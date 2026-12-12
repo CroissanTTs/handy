@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "androidSource": {
+    "url": "https://github.com/moonlight-stream/moonlight-android.git",
+    "commit": "b48494cb96bff23d8886c4775cc4f39a1075495d",
+    "patch": "patches/android.patch",
+    "submodules": "recursive, pinned by upstream gitlinks"
+  },
+  "downloads": {
+    "moonlight": {
+      "file": "moonlight-v12.2.apk",
+      "url": "https://github.com/moonlight-stream/moonlight-android/releases/download/v12.2/app-nonRoot-release.apk",
+      "sha256": "a871f6190365386ef3ac5722a016d4da015ee1555631ec257f6e5dc3f4a45fe0"
+    },
+    "sunshine": {
+      "file": "sunshine-windows.zip",
+      "url": "https://github.com/SunshineStream/Sunshine/releases/download/v2026.914.233613/Sunshine-Windows-AMD64-lite.zip",
+      "sha256": "233008e46f4c0e501a586cbfd6c4fd4a4c0d414a0b5fc7f13c070eb92ec3824b"
+    },
+    "bcprov": {
+      "file": "bcprov-jdk18on-1.85.2.jar",
+      "url": "https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk18on/1.85.2/bcprov-jdk18on-1.85.2.jar",
+      "sha256": "986b0fb92ec10e0c66b43e036ce0077e6150cfaecd1db9fb92b56672e157afe5"
+    },
+    "zxing": {
+      "file": "core-3.5.3.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar",
+      "sha256": "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82"
+    }
+  },
+  "toolchain": {
+    "python": "3.10 or later, Windows x64 with tkinter",
+    "java": "JDK 21 (Java source/target 17)",
+    "androidCompileSdk": 37,
+    "androidPlatform": {
+      "package": "platforms;android-37.0",
+      "revision": 2,
+      "directory": "platforms/android-37.0",
+      "file": "android-platform-37.zip",
+      "url": "https://dl.google.com/android/repository/platform-37.0_r02.zip",
+      "sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d"
+    },
+    "androidTargetSdk": 36,
+    "androidBuildTools": "36.1.0",
+    "gradle": "9.7.1",
+    "androidGradlePlugin": "9.4.0",
+    "okHttp": "5.5.0",
+    "native": "LLVM clang/lld with Android targets, no full NDK required",
+    "gradleDistribution": {
+      "url": "https://downloads.gradle.org/distributions/gradle-9.7.1-bin.zip",
+      "sha256": "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a"
+    }
+  },
+  "desktopVideo": {
+    "package": "av",
+    "version": "17.0.1",
+    "cpuEncoder": "libx264",
+    "ffmpegVersion": "8.0.1",
+    "source": "https://github.com/PyAV-Org/PyAV/tree/v17.0.1",
+    "binarySource": "https://github.com/PyAV-Org/pyav-ffmpeg/releases/tag/8.0.1-5"
+  }
+}

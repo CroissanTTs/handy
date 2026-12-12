@@ -1,0 +1,297 @@
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.net.URLClassLoader;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import javax.tools.ToolProvider;
+
+/** Runs the real renderer with synthetic pixels and small fake Android graphics APIs; no Android runtime. */
+public final class OfficeDesktopLifecycleTest {
+    public static void main(String[] args) throws Exception {
+        Path scratch=Files.createTempDirectory("office-desktop-jvm-");
+        scratch.toFile().deleteOnExit();
+        Path classes=Files.createDirectory(scratch.resolve("classes"));
+        classes.toFile().deleteOnExit();
+        Map<String,String> sources=new LinkedHashMap<>();
+        sources.put("android/content/Context.java", "package android.content; public class Context {}");
+        sources.put("android/graphics/Color.java", "package android.graphics; public class Color { public static final int BLACK=0xff000000,WHITE=0xffffffff; }");
+        sources.put("android/graphics/Paint.java", """
+            package android.graphics;
+            public class Paint {
+                public static final int ANTI_ALIAS_FLAG=1;
+                public enum Style { FILL, STROKE }
+                public Paint() {} public Paint(int flags) {}
+                public void setFilterBitmap(boolean value) {} public void setStyle(Style value) {}
+                public void setColor(int value) {} public void setStrokeWidth(float value) {}
+            }
+            """);
+        sources.put("android/graphics/Path.java", "package android.graphics; public class Path { public void reset() {} public void moveTo(float x,float y) {} public void lineTo(float x,float y) {} public void close() {} }");
+        sources.put("android/graphics/Rect.java", "package android.graphics; public class Rect { public final int left,top,right,bottom; public Rect(int l,int t,int r,int b) { left=l;top=t;right=r;bottom=b; } }");
+        sources.put("android/graphics/Bitmap.java", """
+            package android.graphics;
+            import java.util.Arrays;
+            public class Bitmap {
+                public enum Config { ARGB_8888 }
+                public static int live,peak;
+                public final int[] pixels;
+                private final int width,height;
+                private boolean recycled;
+                private Bitmap(int w,int h) { width=w;height=h;pixels=new int[w*h];live++;peak=Math.max(peak,live); }
+                public static Bitmap createBitmap(int w,int h,Config config) { return new Bitmap(w,h); }
+                public int getWidth() { return width; } public int getHeight() { return height; }
+                public void eraseColor(int color) { check();Arrays.fill(pixels,color); }
+                public boolean isRecycled() { return recycled; }
+                public void recycle() { check();recycled=true;live--; }
+                public void check() { if(recycled) throw new AssertionError("used recycled bitmap"); }
+                public Bitmap copy(Config config,boolean mutable) { check();Bitmap copy=new Bitmap(width,height);System.arraycopy(pixels,0,copy.pixels,0,pixels.length);return copy; }
+            }
+            """);
+        sources.put("android/graphics/BitmapFactory.java", """
+            package android.graphics;
+            import java.io.ByteArrayInputStream;
+            import java.awt.image.BufferedImage;
+            import javax.imageio.ImageIO;
+            public class BitmapFactory {
+                public static class Options {
+                    public boolean inJustDecodeBounds,inScaled;
+                    public Bitmap.Config inPreferredConfig;
+                    public int outWidth,outHeight;
+                    public String outMimeType;
+                }
+                public static Bitmap decodeByteArray(byte[] bytes,int offset,int length,Options options) {
+                    try {
+                        BufferedImage image=ImageIO.read(new ByteArrayInputStream(bytes,offset,length));
+                        if(image==null) return null;
+                        options.outWidth=image.getWidth();options.outHeight=image.getHeight();
+                        options.outMimeType=(bytes[offset]&255)==255 ? "image/jpeg" : "image/png";
+                        if(options.inJustDecodeBounds) return null;
+                        Bitmap bitmap=Bitmap.createBitmap(image.getWidth(),image.getHeight(),Bitmap.Config.ARGB_8888);
+                        image.getRGB(0,0,image.getWidth(),image.getHeight(),bitmap.pixels,0,image.getWidth());
+                        return bitmap;
+                    } catch(java.io.IOException error) { return null; }
+                }
+            }
+            """);
+        sources.put("android/graphics/Canvas.java", """
+            package android.graphics;
+            public class Canvas {
+                private final Bitmap target;
+                public Canvas(Bitmap bitmap) { target=bitmap; }
+                public int save() { return 1; } public void restore() {}
+                public void translate(float x,float y) {} public void scale(float x,float y) {}
+                public void drawPath(Path path,Paint paint) {}
+                public void drawBitmap(Bitmap source,float x,float y,Paint paint) {
+                    drawBitmap(source,new Rect(0,0,source.getWidth(),source.getHeight()),new Rect((int)x,(int)y,(int)x+source.getWidth(),(int)y+source.getHeight()),paint);
+                }
+                public void drawBitmap(Bitmap source,Rect from,Rect to,Paint paint) {
+                    source.check();target.check();
+                    if(from.right-from.left!=to.right-to.left || from.bottom-from.top!=to.bottom-to.top)
+                        throw new AssertionError("fixture does not scale pixels");
+                    for(int y=0;y<to.bottom-to.top;y++) for(int x=0;x<to.right-to.left;x++)
+                        target.pixels[(to.top+y)*target.getWidth()+to.left+x]=source.pixels[(from.top+y)*source.getWidth()+from.left+x];
+                }
+            }
+            """);
+        sources.put("android/view/View.java", """
+            package android.view;
+            import android.content.Context;
+            import android.graphics.Canvas;
+            public class View {
+                public static final int LAYER_TYPE_SOFTWARE=1;
+                public View(Context context) {}
+                public void setBackgroundColor(int color) {} public void setLayerType(int type,Object paint) {}
+                public void setContentDescription(String value) {} public void invalidate() {}
+                public int getWidth() { return 4; } public int getHeight() { return 2; }
+                protected void onSizeChanged(int w,int h,int oldw,int oldh) {}
+                protected void onDraw(Canvas canvas) {}
+                public boolean onTouchEvent(MotionEvent event) { return false; }
+                public boolean performClick() { return true; }
+                public Resources getResources() { return new Resources(); }
+                public static class Resources { public Metrics getDisplayMetrics() { return new Metrics(); } }
+                public static class Metrics { public float density=1; }
+            }
+            """);
+        sources.put("android/view/MotionEvent.java", """
+            package android.view;
+            public class MotionEvent {
+                public static final int ACTION_DOWN=0,ACTION_POINTER_DOWN=5,ACTION_POINTER_UP=6,ACTION_MOVE=2,ACTION_UP=1,ACTION_CANCEL=3;
+                public int getActionMasked() { return 0; } public int getPointerId(int index) { return 0; }
+                public int getActionIndex() { return 0; } public int getPointerCount() { return 1; }
+                public int findPointerIndex(int pointer) { return 0; }
+                public float getX() { return 0; } public float getY() { return 0; }
+                public float getX(int index) { return 0; } public float getY(int index) { return 0; }
+            }
+            """);
+        sources.put("android/view/ScaleGestureDetector.java", """
+            package android.view;
+            import android.content.Context;
+            public class ScaleGestureDetector {
+                public ScaleGestureDetector(Context context,SimpleOnScaleGestureListener listener) {}
+                public static class SimpleOnScaleGestureListener { public boolean onScale(ScaleGestureDetector detector) { return false; } }
+                public float getScaleFactor() { return 1; } public float getFocusX() { return 0; } public float getFocusY() { return 0; }
+                public void onTouchEvent(MotionEvent event) {} public boolean isInProgress() { return false; }
+            }
+            """);
+        sources.put("com/limelight/control/RendererLifecycleAssertions.java", """
+            package com.limelight.control;
+            import android.content.Context;
+            import android.graphics.Bitmap;
+            import android.graphics.Canvas;
+            import java.awt.image.BufferedImage;
+            import java.io.ByteArrayOutputStream;
+            import java.nio.ByteBuffer;
+            import java.util.Arrays;
+            import javax.imageio.ImageIO;
+            public final class RendererLifecycleAssertions {
+                private static void check(boolean okay,String message) { if(!okay) throw new AssertionError(message); }
+                private static Object field(Object object,String name) throws Exception {
+                    java.lang.reflect.Field field=object.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(object);
+                }
+                private static void zoom(OfficeDesktopView view,float value) throws Exception {
+                    java.lang.reflect.Field field=OfficeDesktopView.class.getDeclaredField("zoom");field.setAccessible(true);field.setFloat(view,value);
+                }
+                private static byte[] image(String format,int width,int height,int color) throws Exception {
+                    BufferedImage image=new BufferedImage(width,height,BufferedImage.TYPE_INT_RGB);
+                    for(int y=0;y<height;y++) for(int x=0;x<width;x++) image.setRGB(x,y,color);
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();ImageIO.write(image,format,bytes);return bytes.toByteArray();
+                }
+                private static OfficeFrame visual(long sequence) throws Exception {
+                    return visual(sequence,4,2);
+                }
+                private static OfficeFrame visual(long sequence,int width,int height) throws Exception {
+                    byte[] image=image("JPEG",width,height,0xffcf20a0);
+                    return OfficeFrame.parseVisual(ByteBuffer.allocate(19+image.length).put((byte)1).put((byte)3).putInt((int)sequence)
+                        .putShort((short)width).putShort((short)height).putShort((short)0).putShort((short)0).put((byte)0).putInt(image.length).put(image).array());
+                }
+                private static OfficeFrame largeSingleReset(long sequence) throws Exception {
+                    byte[] tile=image("PNG",64,64,0xff20cc50),bottom=image("PNG",64,32,0xff20cc50);
+                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                    java.io.DataOutputStream out=new java.io.DataOutputStream(bytes);
+                    out.writeByte(1);out.writeByte(3);out.writeInt((int)sequence);out.writeShort(2560);out.writeShort(1440);
+                    out.writeShort(0);out.writeShort(0);out.writeByte(0);out.writeShort(0);out.writeShort(920);
+                    int index=0;
+                    for(int y=0;y<1440;y+=64) for(int x=0;x<2560;x+=64) {
+                        byte[] png=y==1408 ? bottom : tile;
+                        out.writeShort(x);out.writeShort(y);out.writeShort(64);out.writeShort(Math.min(64,1440-y));
+                        out.writeInt(index++%256+1);out.writeInt(png.length);out.write(png);
+                    }
+                    return OfficeFrame.parse(bytes.toByteArray());
+                }
+                private static OfficeFrame frame(long sequence,int flags,int x,int width,int color) throws Exception {
+                    byte[] image=width==0 ? new byte[0] : image("PNG",width,2,color);
+                    ByteBuffer bytes=ByteBuffer.allocate(19+(width==0 ? 0 : 16+image.length));
+                    bytes.put((byte)1).put((byte)flags).putInt((int)sequence).putShort((short)4).putShort((short)2)
+                        .putShort((short)1).putShort((short)1).put((byte)1).putShort((short)0).putShort((short)(width==0 ? 0 : 1));
+                    if(width!=0) bytes.putShort((short)x).putShort((short)0).putShort((short)width).putShort((short)2).putInt(x+1).putInt(image.length).put(image);
+                    return OfficeFrame.parse(bytes.array());
+                }
+                private static void apply(OfficeDesktopView view,OfficeDesktopView.Decoder decoder,OfficeFrame frame) throws Exception {
+                    try(OfficeDesktopView.Batch batch=decoder.decode(frame)) { view.apply(batch); }
+                }
+                private static int[] shown(OfficeDesktopView view) {
+                    Bitmap target=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
+                    try { view.onDraw(new Canvas(target));return target.pixels.clone(); } finally { target.recycle(); }
+                }
+                public static void run() throws Exception {
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    apply(view,decoder,visual(7));
+                    Bitmap original=(Bitmap)field(view,"desktop");int[] originalPixels=shown(view);
+                    check(Bitmap.live==1,"JPEG decoded tile must be released after its batch");
+                    apply(view,decoder,frame(8,2,0,0,0));
+                    check(Arrays.equals(shown(view),originalPixels),"cursor-only F must retain JPEG base");
+                    zoom(view,2);
+                    apply(view,decoder,frame(9,1,0,2,0xff2060ff));
+                    check(Arrays.equals(shown(view),originalPixels),"JPEG must remain visible during first PNG reset batch");
+                    check(field(view,"desktop")==original && !original.isRecycled(),"JPEG base retained until final PNG batch");
+                    check(Bitmap.live==3,"only old desktop, staging canvas and one PNG cache tile may remain");
+                    apply(view,decoder,frame(9,0,2,1,0xffff6030));
+                    check(Arrays.equals(shown(view),originalPixels),"intermediate PNG reset batch must stay hidden");
+                    apply(view,decoder,frame(9,2,3,1,0xff20cc50));
+                    check(original.isRecycled(),"completed PNG reset must recycle JPEG desktop");
+                    check(field(view,"desktop")!=original,"completed PNG reset must atomically swap canvases");
+                    int[] finished=shown(view);
+                    check(Arrays.equals(finished,new int[]{0xff2060ff,0xff2060ff,0xffff6030,0xff20cc50,0xff2060ff,0xff2060ff,0xffff6030,0xff20cc50}),"all PNG batches must appear together");
+                    check(((Float)field(view,"zoom"))==2f,"same-size staging swap must preserve zoom");
+                    // Ordinary PNG resets retain the established incremental drawing semantics.
+                    Bitmap lossless=(Bitmap)field(view,"desktop");
+                    apply(view,decoder,frame(10,1,0,2,0xffffff00));
+                    check(field(view,"desktop")==lossless && shown(view)[3]==0xff000000,"ordinary PNG reset must still draw directly");
+                    apply(view,decoder,frame(10,2,2,2,0xff00ffff));
+                    apply(view,decoder,visual(11));
+                    Bitmap jpeg=(Bitmap)field(view,"desktop");
+                    apply(view,decoder,frame(12,1,0,2,0xff2060ff));
+                    view.close();view.close();decoder.close();decoder.close();
+                    check(jpeg.isRecycled() && Bitmap.live==0,"close during staging must recycle both canvases and cached tiles exactly once");
+                    // Single-batch recovery also swaps at completion without leaving staging allocated.
+                    view=new OfficeDesktopView(new Context());decoder=new OfficeDesktopView.Decoder();
+                    apply(view,decoder,visual(1));original=(Bitmap)field(view,"desktop");
+                    apply(view,decoder,frame(2,3,0,4,0xff00ff00));
+                    check(original.isRecycled() && shown(view)[3]==0xff00ff00,"single-batch recovery must finish the swap");
+                    view.close();decoder.close();
+                    check(Bitmap.live==0,"all synthetic bitmaps must be released");
+                    // A full 2560x1440 lossless reset may fit into one bounded packet; keep only two canvases.
+                    Bitmap.peak=0;
+                    view=new OfficeDesktopView(new Context());decoder=new OfficeDesktopView.Decoder();
+                    apply(view,decoder,visual(1,2560,1440));original=(Bitmap)field(view,"desktop");
+                    apply(view,decoder,largeSingleReset(2));
+                    Bitmap restored=(Bitmap)field(view,"desktop");
+                    check(original.isRecycled() && restored.getWidth()==2560 && restored.getHeight()==1440,"native-size one-batch recovery must swap and recycle");
+                    check(restored.pixels[0]==0xff20cc50 && restored.pixels[restored.pixels.length-1]==0xff20cc50,"all 920 native PNG tiles must be assembled");
+                    check(Bitmap.peak==922 && Bitmap.live==257,"one batch must own 920 tiles plus at most two canvases, retaining only 256 cache entries afterward");
+                    view.close();decoder.close();
+                    check(Bitmap.live==0,"native-size recovery must release both canvases and PNG cache");
+                    view=new OfficeDesktopView(new Context());decoder=new OfficeDesktopView.Decoder();
+                    apply(view,decoder,frame(1,3,0,4,0xff20cc50));
+                    decoder.acceptVideo(2,4,2,true);
+                    for(Object tile:(Object[])field(decoder,"cache")) check(tile==null,"video transition must release PNG tile cache");
+                    final int[] paints={0};
+                    view.afterDraw(() -> paints[0]++);
+                    view.afterDraw(() -> paints[0]++);
+                    check(paints[0]==0,"a queued repaint must not acknowledge before drawing");
+                    view.setContentVisible(false);shown(view);
+                    check(paints[0]==0,"hidden content must retain callbacks without false ACK");
+                    view.setContentVisible(true);shown(view);shown(view);
+                    check(paints[0]==2,"one actual paint must complete both callbacks exactly once without overwrite");
+                    view.afterDraw(() -> paints[0]++);view.afterDraw(() -> paints[0]++);
+                    view.close();decoder.close();
+                    check(paints[0]==2,"close must discard both stale draw callbacks");
+                    decoder=new OfficeDesktopView.Decoder();
+                    apply(view,decoder,frame(3,3,0,4,0xff2060ff));
+                    shown(view);check(paints[0]==2,"new content painted after cancellation must not fire either stale callback");
+                    view.close();decoder.close();
+                    check(Bitmap.live==0,"video transition must not retain PNG bitmaps");
+                }
+            }
+            """);
+        ArrayList<String> arguments=new ArrayList<>();
+        arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
+        Path source=Path.of("android/app/src/main/java/com/limelight/control");
+        for(String name:new String[]{"OfficeFrame.java","OfficeFrameOrder.java","OfficeDesktopView.java"}) arguments.add(source.resolve(name).toString());
+        for(Map.Entry<String,String> entry:sources.entrySet()) {
+            Path file=scratch.resolve(entry.getKey());Files.createDirectories(file.getParent());
+            Files.writeString(file,entry.getValue());file.toFile().deleteOnExit();arguments.add(file.toString());
+        }
+        if(ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,arguments.toArray(String[]::new))!=0)
+            throw new AssertionError("real renderer/fake Android compilation failed");
+        try(URLClassLoader loader=new URLClassLoader(new java.net.URL[]{classes.toUri().toURL()},ClassLoader.getPlatformClassLoader())) {
+            try { loader.loadClass("com.limelight.control.RendererLifecycleAssertions").getMethod("run").invoke(null); }
+            catch(java.lang.reflect.InvocationTargetException wrapped) {
+                if(wrapped.getCause() instanceof Error) throw (Error)wrapped.getCause();
+                if(wrapped.getCause() instanceof Exception) throw (Exception)wrapped.getCause();
+                throw wrapped;
+            }
+        } finally {
+            // Delete only the uniquely created temporary tree owned by this test.
+            try(var paths=Files.walk(scratch)) {
+                for(Path path:paths.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                    if(!path.toAbsolutePath().normalize().startsWith(scratch.toAbsolutePath().normalize()))
+                        throw new AssertionError("temporary cleanup escaped its root");
+                    Files.deleteIfExists(path);
+                }
+            }
+        }
+        System.out.println("OfficeDesktopLifecycleTest passed: retained JPEG, atomic PNG swap, zoom, bitmap ownership and close during staging");
+    }
+}

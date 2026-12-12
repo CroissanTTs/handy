@@ -1,0 +1,363 @@
+"""Tk display window. Opened only once a complete frame is available."""
+import queue
+import time
+import tkinter as tk
+
+from PIL import Image, ImageTk
+
+from windows import pc_clipboard
+from windows.pc_client import Peer
+from windows.pc_controls import Controls, WindowMessages, fit, map_point
+from windows.pc_ui import BG, CARD, MINT, TEXT, Job, button, line, row
+
+SHORTCUTS = (
+    ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
+    ('显示桌面    Win + D', (0x5b, 68)), ('资源管理器    Win + E', (0x5b, 69)),
+    ('运行    Win + R', (0x5b, 82)), ('设置    Win + I', (0x5b, 73)),
+    ('输入法    Win + Space', (0x5b, 32)), ('剪贴板历史    Win + V', (0x5b, 86)),
+    ('截图    Win + Shift + S', (0x5b, 16, 83)), ('任务管理器    Ctrl + Shift + Esc', (17, 16, 27)),
+    ('关闭远端窗口    Alt + F4', (18, 115)), ('菜单键', (93,)), ('Print Screen', (44,)),
+)
+
+
+def menu(parent, title):
+    widget = tk.Menubutton(parent, text=title + ' ▾', bg='#203653', fg=TEXT, activebackground='#304c70',
+                           activeforeground=MINT, relief='flat', padx=10, pady=8, font=('Segoe UI', 10))
+    widget.pack(side='left', padx=(0, 6))
+    dropdown = tk.Menu(widget, tearoff=False, font=('Segoe UI', 10))
+    widget.config(menu=dropdown)
+    return dropdown
+
+
+class Viewer:
+    def __init__(self, hub, desktop, job, config):
+        self.hub, self.desktop, self.job = hub, desktop, job
+        self.address, self.config = job.peer.address, dict(config)
+        self.window = tk.Toplevel(hub.window)
+        self.window.title(self.address + '  ·  LAN Remote')
+        self.window.geometry(f'{min(1280, self.window.winfo_screenwidth()-60)}x{min(820, self.window.winfo_screenheight()-100)}')
+        self.window.minsize(760, 420)
+        self.window.config(bg=BG)
+        self.window.protocol('WM_DELETE_WINDOW', self.close)
+        self.closed = self.full = False
+        self.keyboard = tk.BooleanVar(self.window, True)
+        self.adapt = tk.BooleanVar(self.window, config['adapt'])
+        self.mode = tk.StringVar(self.window, config['strategy'])
+        self.rate = tk.IntVar(self.window, config['rate_kbps'])
+        self.info = tk.StringVar(self.window)
+        self.note = tk.StringVar(self.window, '点击画面控制  ·  Ctrl + Alt + Home 释放键盘')
+        self.clip_job = None
+        self.cross_keys = False
+        self.win_next = False
+        self.clip_option = tk.BooleanVar(self.window, False)
+        self.events = queue.SimpleQueue()
+        self.controls = Controls(desktop.send)
+        self.last_status = 0
+        self.frame = self.photo = self.rendered = self.pending_move = None
+        header = tk.Frame(self.window, bg=CARD, padx=10, pady=8)
+        header.pack(fill='x')
+        button(header, '断开', self.close, side='right')
+        self.full_button = button(header, '全屏', self.fullscreen, side='right')
+        picture = menu(header, '画面')
+        for title, value in (('自动平衡', 'auto'), ('办公清晰', 'office'), ('视频优先', 'video')):
+            picture.add_radiobutton(label=title, variable=self.mode, value=value, command=self.configure)
+        picture.add_separator()
+        for rate in (512,1024,2048,4096):
+            picture.add_radiobutton(label=f'{rate} kbps', value=rate, variable=self.rate, command=self.configure)
+        picture.add_separator()
+        picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
+        keys = menu(header, '键盘')
+        keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
+        keys.add_command(label='下一组按键附加 Win 键', command=self.arm_win)
+        keys.add_separator()
+        for title, codes in SHORTCUTS:
+            keys.add_command(label=title, command=lambda seq=codes: self.chord(seq))
+        button(header, '输入文字', self.text_box)
+        clip = menu(header, '剪贴板')
+        clip.add_checkbutton(label='跨机 Ctrl+C / Ctrl+V', variable=self.clip_option, command=self.toggle_clipboard)
+        clip.add_separator()
+        clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
+        clip.add_command(label='发送并粘贴到远端', command=lambda: self.exchange(True, True))
+        clip.add_command(label='本机复制内容 → 远端剪贴板', command=lambda: self.exchange(True))
+        clip.add_command(label='远端复制内容 → 本机剪贴板', command=lambda: self.exchange(False))
+        clip.add_separator()
+        clip.add_command(label='取消传输', command=self.cancel_clip)
+        button(header, '文件', lambda: self.hub.files(self.address))
+        footer = tk.Frame(self.window, bg=CARD, padx=12, pady=6)
+        footer.pack(side='bottom', fill='x')
+        line(footer, '', 10, MINT, textvariable=self.info).pack(side='right')
+        line(footer, '', textvariable=self.note).pack(side='left', fill='x', expand=True)
+        self.canvas = tk.Canvas(self.window, bg='#030710', highlightthickness=0, takefocus=True)
+        self.canvas.pack(fill='both', expand=True)
+        self.background = self.canvas.create_image(0, 0, anchor='nw')
+        self.marker = self.canvas.create_polygon(0,0,0,0,0,0, fill=MINT, outline=BG, width=2, state='hidden')
+        self.window.update_idletasks()
+        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key)
+        self.canvas.bind('<FocusIn>', lambda e: self.focused())
+        self.canvas.bind('<FocusOut>', lambda e: self.lost_focus())
+        self.canvas.bind('<KeyPress>', lambda e: self.fallback_key(e, True))
+        self.canvas.bind('<KeyRelease>', lambda e: self.fallback_key(e, False))
+        self.canvas.bind('<Motion>', self.move)
+        self.canvas.bind('<MouseWheel>', self.wheel)
+        self.canvas.bind('<Leave>', lambda e: self.cursor())
+        self.canvas.bind('<Enter>', lambda e: self.cursor())
+        for number in (1, 2, 3):
+            self.canvas.bind(f'<ButtonPress-{number}>', lambda e, n=number: self.click(e, n, True))
+            self.canvas.bind(f'<ButtonRelease-{number}>', lambda e, n=number: self.click(e, n, False))
+        self.canvas.focus_set()
+        self.timer = self.window.after(1, self.poll)
+
+    def fullscreen(self):
+        self.release()
+        self.native.close()
+        self.full = not self.full
+        self.window.attributes('-fullscreen', self.full)
+        self.window.update_idletasks()
+        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key)
+        self.full_button.config(text='退出全屏' if self.full else '全屏')
+        self.canvas.focus_set()
+        self.route()
+
+    def configure(self):
+        self.release()
+        self.config.update(strategy=self.mode.get(), video=self.mode.get() != 'office',
+                           adapt=self.adapt.get(), rate_kbps=self.rate.get())
+        self.desktop.send(dict(self.config))
+        self.canvas.focus_set()
+        self.route()
+
+    def route(self):
+        self.release()
+        self.focused()
+
+    def focused(self):
+        # A click can deliver ButtonPress before FocusIn. Keep that drag held.
+        self.native.enabled = (self.keyboard.get() and self.window.focus_get() == self.canvas
+                               and self.clip_job is None)
+        if self.win_next or self.clip_job:
+            return
+        self.note.set('控制中  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled else
+                      ('键盘留在本机  ·  可在“键盘”中切换' if not self.keyboard.get() else '点击画面控制'))
+
+    def release(self):
+        self.native.enabled = False
+        self.pending_move = None
+        self.controls.release()
+        self.win_next = False
+
+    def lost_focus(self):
+        self.release()
+        if self.clip_job and (self.paste or self.copy):
+            self.cancel_clip()
+
+    def arm_win(self):
+        self.keyboard.set(True)
+        self.canvas.focus_set()
+        self.route()
+        self.win_next = True
+        self.note.set('下一组按键将附加远端 Win 键')
+
+    def toggle_clipboard(self):
+        self.cross_keys = self.clip_option.get()
+        self.canvas.focus_set()
+        self.route()
+        self.note.set('已启用跨机复制粘贴' if self.cross_keys else 'Ctrl+C / Ctrl+V 仅操作远端剪贴板')
+
+    def key(self, vk, params, down):
+        # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
+        keys = self.controls.keys.values()
+        if down and vk == 0x24 and any(k in keys for k in (17,162,163)) and any(k in keys for k in (18,164,165)):
+            self.release()
+            self.events.put(None)
+            return
+        if (self.cross_keys and down and vk in (67,86) and keys and
+                all(k in (17,162,163) for k in keys) and not self.win_next):
+            self.controls.release()
+            self.events.put(('clipboard', vk))
+            return
+        if self.win_next and down:
+            self.win_next = False
+            self.controls.keys[0x5b] = 0x5b
+            self.desktop.send(dict(type='key', code=0x5b, down=True))
+        self.controls.key(vk, params, down)
+        if not down and 0x5b in self.controls.keys and vk not in (16,17,18, *range(160,166)):
+            self.controls.keys.pop(0x5b)
+            self.desktop.send(dict(type='key', code=0x5b, down=False))
+
+    def fallback_key(self, event, down):
+        if self.native.enabled:
+            self.key(event.keycode, 0, down)
+            return 'break'
+
+    def chord(self, codes):
+        self.controls.chord(*codes)
+        self.canvas.focus_set()
+        self.route()
+
+    def text_box(self):
+        self.release()
+        popup = tk.Toplevel(self.window)
+        popup.title('发送文字')
+        popup.config(bg=CARD, padx=16, pady=14)
+        popup.transient(self.window)
+        line(popup, '使用本机输入法编辑，确认后输入到远端当前光标位置。').pack(anchor='w')
+        entry = tk.Text(popup, width=52, height=7, bg=BG, fg=TEXT, insertbackground=MINT,
+                        font=('Segoe UI', 11), wrap='word', padx=8, pady=8, relief='flat')
+        entry.pack(pady=12)
+        def submit():
+            from windows.office_input import validate_input
+            try:
+                value = validate_input(dict(type='text', text=entry.get('1.0', 'end-1c')))
+            except ValueError as exc:
+                error.config(text=str(exc))
+                return
+            self.desktop.send(value)
+            popup.destroy()
+            self.canvas.focus_set()
+        actions = row(popup)
+        button(actions, '发送', submit, True, 'right')
+        error = line(actions, '', color=MINT)
+        error.pack(side='left')
+        popup.bind('<Control-Return>', lambda e: submit())
+        popup.bind('<Escape>', lambda e: popup.destroy())
+        entry.focus_set()
+
+    def exchange(self, push, paste=False, copy=False):
+        if self.clip_job:
+            self.note.set('正在传输剪贴板内容…')
+            return
+        self.canvas.focus_set()
+        self.release()
+        self.paste, self.copy = paste, copy
+        send = self.desktop.send
+        trigger = (lambda: Controls(send).chord(17, 67)) if copy else None
+        self.clip_job = Job(Peer(self.hub.data, self.address),
+                            lambda job: pc_clipboard.exchange(job.peer, push, job.progress, trigger))
+
+    def cancel_clip(self):
+        if self.clip_job:
+            self.clip_job.peer.cancel()
+            self.clip_job = None
+            self.route()
+            self.note.set('已取消剪贴板传输')
+
+    def bounds(self):
+        return self.canvas.winfo_width(), self.canvas.winfo_height()
+
+    def point(self, event):
+        if self.frame:
+            return map_point(self.bounds(), self.frame[1].size, event.x, event.y, bool(self.controls.buttons))
+
+    def move(self, event):
+        if self.window.focus_get() == self.canvas:
+            self.pending_move = self.point(event)
+
+    def click(self, event, number, down):
+        point = self.point(event)
+        if point is not None:
+            if down:
+                self.canvas.focus_set()
+                if not self.native.enabled and self.keyboard.get():
+                    self.focused()
+            self.pending_move = None
+            self.controls.button(number, down, point)
+
+    def wheel(self, event):
+        point = self.point(event)
+        if point is not None and self.window.focus_get() == self.canvas:
+            self.pending_move = None
+            shift = event.state & 1
+            self.desktop.send(dict(type='pointer_wheel', x=point[0], y=point[1],
+                                   vertical=0 if shift else event.delta, horizontal=event.delta if shift else 0))
+
+    def cursor(self):
+        if not self.frame:
+            return
+        _, image, (x, y, visible) = self.frame
+        # A native menu outside our canvas may not have a Python widget name.
+        px, py = self.canvas.winfo_pointerxy()
+        inside = (0 <= px - self.canvas.winfo_rootx() < self.canvas.winfo_width()
+                  and 0 <= py - self.canvas.winfo_rooty() < self.canvas.winfo_height())
+        if not visible or (inside and not self.desktop.status.get('remote_cursor')):
+            self.canvas.itemconfigure(self.marker, state='hidden')
+            return
+        left, top, w, h = fit(image.size, self.bounds())
+        x, y = left + x*w/image.width, top + y*h/image.height
+        self.canvas.coords(self.marker, x,y, x+2,y+19, x+7,y+14, x+11,y+21, x+15,y+19, x+11,y+12, x+18,y+11)
+        self.canvas.itemconfigure(self.marker, state='normal')
+
+    def paint(self):
+        new = False
+        try:
+            self.frame = self.desktop.frames.get_nowait()
+            new = True
+        except queue.Empty:
+            pass
+        if not self.frame:
+            return
+        _, image, _ = self.frame
+        bounds = self.bounds()
+        if self.rendered is not image or bounds != self.render_bounds:
+            self.rendered, self.render_bounds = image, bounds
+            left, top, width, height = fit(image.size, bounds)
+            scaled = image.resize((width, height), Image.Resampling.BILINEAR) if image.size != (width,height) else image
+            self.photo = ImageTk.PhotoImage(scaled, master=self.canvas)
+            self.canvas.itemconfigure(self.background, image=self.photo)
+            self.canvas.coords(self.background, left, top)
+            new = True
+        if new:
+            self.cursor()
+
+    def poll(self):
+        if self.job.done.is_set():
+            self.close(self.job.error or '连接已结束')
+            return
+        while not self.events.empty():
+            item = self.events.get()
+            if item is None:
+                self.keyboard.set(False)
+                self.route()
+            elif isinstance(item, tuple):
+                if self.window.focus_get() == self.canvas:
+                    self.exchange(item[1] == 86, paste=item[1] == 86, copy=item[1] == 67)
+            elif isinstance(item, str):
+                self.note.set(item)
+            else:
+                self.hub.files(self.address, paths=item)
+        if self.pending_move is not None:
+            x, y = self.pending_move
+            self.pending_move = None
+            self.desktop.send(dict(type='move_abs', x=x, y=y))
+        self.paint()
+        job = self.clip_job
+        if job:
+            self.note.set(job.note)
+            if job.done.is_set():
+                self.clip_job = None
+                if self.paste and not job.error and self.window.focus_get() == self.canvas:
+                    self.chord((17,86))
+                else:
+                    self.route()
+                self.note.set(job.error or '剪贴板已同步')
+        if self.frame and time.monotonic() - self.last_status > .5:
+            status = self.desktop.status
+            width, height = self.frame[1].size
+            detail = '  ·  未切到 1080p' if self.config['adapt'] and (width,height) != (1920,1080) else ''
+            self.info.set(f"{width} × {height}    {str(status.get('status_codec','')).upper()}    {status.get('fps',0)} fps{detail}")
+            self.last_status = time.monotonic()
+        self.timer = self.window.after(12, self.poll)
+
+    def close(self, reason='已断开远程桌面'):
+        if self.closed:
+            return
+        self.closed = True
+        self.window.after_cancel(self.timer)
+        self.cancel_clip()
+        self.release()
+        self.native.close()
+        self.job.peer.cancel()
+        self.window.destroy()
+        self.hub.viewer = None
+        if not self.hub.closed:
+            self.hub.note.set(reason)
+            self.hub.show()

@@ -1,0 +1,15 @@
+{
+  "scene": "synthetic 1920x1080 static text plus 50px cached animation; CPU encode only",
+  "before": {
+    "frames": 90,
+    "encode_ms_per_frame": 20.578827777676956,
+    "incremental_bytes": 5696,
+    "payload_sha256": "6c2ec55b4fea3771b92aa1d6d02d0757245b0d5c426136abdc43af8283cdce53"
+  },
+  "after": {
+    "frames": 90,
+    "encode_ms_per_frame": 10.582083333146228,
+    "incremental_bytes": 5696,
+    "payload_sha256": "6c2ec55b4fea3771b92aa1d6d02d0757245b0d5c426136abdc43af8283cdce53"
+  }
+}

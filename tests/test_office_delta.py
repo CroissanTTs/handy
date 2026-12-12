@@ -1,0 +1,169 @@
+import importlib.util
+import io
+import random
+import struct
+
+import pytest
+from PIL import Image
+
+HEADER = struct.Struct('!BBIHHHHBHH')
+COPY = struct.Struct('!HHHHHH')
+PATCH = struct.Struct('!HHHHII')
+
+
+class Decoder:
+    def __init__(self):
+        self.image = None
+        self.cache = {}
+        self.sequence = None
+        self.snapshot = None
+        self.copies = self.refs = self.pngs = 0
+
+    def apply(self, chunks):
+        for body in chunks:
+            assert len(body) <= 1048576
+            version, flags, seq, w, h, cx, cy, visible, nc, np = HEADER.unpack_from(body)
+            assert version == 1 and nc <= 32 and np <= 4096
+            if seq != self.sequence:
+                self.sequence = seq
+                self.snapshot = self.image.copy() if self.image else None
+            if flags & 1:
+                self.image = Image.new('RGB', (w, h))
+                self.cache.clear()
+            pos = HEADER.size
+            for _ in range(nc):
+                sx, sy, dx, dy, cw, ch = COPY.unpack_from(body, pos)
+                pos += COPY.size
+                self.image.paste(self.snapshot.crop((sx, sy, sx + cw, sy + ch)), (dx, dy))
+                self.copies += 1
+            for _ in range(np):
+                x, y, pw, ph, cid, size = PATCH.unpack_from(body, pos)
+                pos += PATCH.size
+                assert 0 < pw <= 64 and 0 < ph <= 64 and 1 <= cid <= 256 and size <= 65536
+                if size:
+                    tile = Image.open(io.BytesIO(body[pos:pos + size])).convert('RGB')
+                    assert tile.size == (pw, ph)
+                    self.cache[cid] = tile
+                    self.pngs += 1
+                else:
+                    self.refs += 1
+                pos += size
+                self.image.paste(self.cache[cid], (x, y))
+            assert pos == len(body)
+        if chunks:
+            assert chunks[-1][1] & 2
+        return self.image
+
+
+def encoder():
+    assert importlib.util.find_spec('windows.office_delta') is not None, 'Office tile encoder is missing'
+    from windows.office_delta import TileEncoder
+    return TileEncoder()
+
+
+def test_initial_dirty_cursor_animation_cache_and_resize_are_pixel_exact():
+    e, d = encoder(), Decoder()
+    a = Image.new('RGB', (137, 75), '#112233')
+    assert d.apply(e.encode(a)).tobytes() == a.tobytes()
+    assert e.encode(a) == []
+    b = a.copy()
+    b.paste('#abcdef', (3, 4, 40, 50))
+    assert d.apply(e.encode(b)).tobytes() == b.tobytes()
+    before = d.refs
+    assert d.apply(e.encode(a)).tobytes() == a.tobytes()
+    assert d.refs > before
+    cursor = e.encode(a, (10, 20, True))
+    assert cursor and HEADER.unpack_from(cursor[0])[-1] == 0
+    assert d.apply(cursor).tobytes() == a.tobytes()
+    resized = a.resize((95, 132))
+    chunks = e.encode(resized)
+    assert chunks[0][1] & 1
+    assert d.apply(chunks).tobytes() == resized.tobytes()
+
+
+def test_verified_vertical_scroll_copies_and_repairs_are_exact():
+    e, d = encoder(), Decoder()
+    a = Image.frombytes('RGB', (192, 300), random.Random(4).randbytes(192 * 300 * 3))
+    d.apply(e.encode(a))
+    b = Image.new('RGB', a.size, 'white')
+    b.paste(a.crop((0, 37, 192, 300)), (0, 0))
+    b.paste('red', (11, 270, 30, 280))
+    chunks = e.encode(b)
+    assert d.apply(chunks).tobytes() == b.tobytes()
+    assert d.copies > 0
+
+
+def test_random_large_frame_chunks_cache_eviction_and_unchanged_frame():
+    e, d = encoder(), Decoder()
+    a = Image.frombytes('RGB', (1024, 768), random.Random(9).randbytes(1024 * 768 * 3))
+    chunks = e.encode(a)
+    assert len(chunks) >= 3
+    assert all(not (c[1] & 1) for c in chunks[1:])
+    assert all(not (c[1] & 2) for c in chunks[:-1])
+    assert d.apply(chunks).tobytes() == a.tobytes()
+    for seed in range(3):
+        b = Image.frombytes('RGB', a.size, random.Random(seed).randbytes(1024 * 768 * 3))
+        assert d.apply(e.encode(b)).tobytes() == b.tobytes()
+    assert e.encode(b) == []
+
+
+@pytest.mark.parametrize('size,cursor', [((4097, 1), (0, 0, False)), ((1, 4097), (0, 0, False)), ((5, 5), (5, 0, True))])
+def test_rejects_unrepresentable_dimensions_and_cursor(size, cursor):
+    with pytest.raises(ValueError):
+        encoder().encode(Image.new('RGB', size), cursor)
+
+def test_row_hash_collisions_never_create_unverified_scroll(monkeypatch):
+    import windows.office_delta as module
+    monkeypatch.setattr(module, 'hash', lambda row: 0, raising=False)
+    e, d = encoder(), Decoder()
+    a = Image.frombytes('RGB', (64, 150), random.Random(70).randbytes(64 * 150 * 3))
+    b = Image.frombytes('RGB', a.size, random.Random(71).randbytes(64 * 150 * 3))
+    d.apply(e.encode(a))
+    chunks = e.encode(b)
+    assert HEADER.unpack_from(chunks[0])[-2] == 0
+    assert d.apply(chunks).tobytes() == b.tobytes()
+
+
+def test_content_hash_collisions_do_not_alias_cache_dimensions(monkeypatch):
+    import windows.office_delta as module
+    class ConstantDigest:
+        def digest(self):
+            return bytes(32)
+    monkeypatch.setattr(module.hashlib, 'sha256', lambda raw: ConstantDigest())
+    e, d = encoder(), Decoder()
+    a = Image.new('RGB', (134, 70), 'red')
+    a.paste('blue', (128, 0, 134, 64))
+    a.paste('green', (0, 64, 128, 70))
+    d.apply(e.encode(a))
+    b = a.copy()
+    b.paste('yellow', (0, 0, 64, 64))
+    b.paste('blue', (64, 0, 128, 64))
+    b.paste('black', (128, 64, 134, 70))
+    d.apply(e.encode(b))
+    c = b.copy()
+    c.paste('blue', (0, 0, 64, 64))
+    assert d.apply(e.encode(c)).tobytes() == c.tobytes()
+
+def test_sparse_animation_changes_do_not_emit_redundant_scroll_copies():
+    e, d = encoder(), Decoder()
+    a = Image.new('RGB', (192, 300), 'white')
+    d.apply(e.encode(a))
+    b = a.copy()
+    b.paste('blue', (10, 100, 30, 120))
+    chunks = e.encode(b)
+    assert HEADER.unpack_from(chunks[0])[-2] == 0
+    assert d.apply(chunks).tobytes() == b.tobytes()
+
+def test_scroll_inside_pane_with_static_full_height_sidebars_uses_narrow_copy():
+    e, d = encoder(), Decoder()
+    a = Image.frombytes('RGB', (320, 300), random.Random(91).randbytes(320 * 300 * 3))
+    d.apply(e.encode(a))
+    b = a.copy()
+    b.paste(a.crop((40, 37, 280, 300)), (40, 0))
+    b.paste('white', (40, 263, 280, 300))
+    chunks = e.encode(b)
+    assert HEADER.unpack_from(chunks[0])[-2] > 0
+    copy = COPY.unpack_from(chunks[0], HEADER.size)
+    assert copy[0] == copy[2] == 40
+    assert copy[4] < a.width
+    assert d.apply(chunks).tobytes() == b.tobytes()

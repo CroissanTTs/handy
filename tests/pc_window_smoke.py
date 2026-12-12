@@ -1,0 +1,90 @@
+"""Run explicitly on Windows. Hidden Tk widgets, private messages, synthetic pixels only."""
+import ctypes as c
+from pathlib import Path
+import tempfile
+import threading
+import tkinter as tk
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from PIL import Image
+
+from windows import host, pc_ui
+from windows.pc_client import Peer
+from windows.pc_desktop import Desktop, configuration
+from windows.pc_viewer import Viewer
+
+
+class Hidden(tk.Toplevel):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.withdraw()
+
+
+def main():
+    root = tk.Tk()
+    root.withdraw()
+    errors = []
+    root.report_callback_exception = lambda t, e, tb: errors.append(e)
+    with tempfile.TemporaryDirectory() as folder, patch.object(tk, 'Toplevel', Hidden), patch.object(host, 'TrayIcon'):
+        data = Path(folder)
+        runtime = host.HostRuntime(data/'unused.exe', data)
+        with patch.object(host.Companion, 'start', lambda self: None):
+            app = host.Companion(root, runtime)
+        app.trusted_pcs()
+        app.approval_prompt = True
+        import time
+        with patch.object(Hidden, 'grab_set'):
+            app.show_approval_prompt(dict(id='pc-id', name='TEST', address='192.0.2.1',
+                                          expires=time.time()+90, check='1234 5678 1234'))
+        assert not app.pc_clipboard.get()
+        with patch.object(app, 'allow_request') as approve:
+            app.pc_clipboard.set(True)
+            app.respond_to_request('pc-id', True)
+            approve.assert_called_once_with('pc-id', True)
+        hub = pc_ui.Hub(root, data, [], search=False)
+        app.pc_hub = hub
+        hub.files('192.0.2.1', ([('测试文件.txt', 7)], False))
+        transfer = hub.transfers['192.0.2.1']
+        assert transfer.items.get_children() and transfer.native.handles
+        peer = Peer(data, '192.0.2.1')
+        desk = Desktop(peer)
+        desk.frames.put((1, Image.new('RGB', (320, 180), '#143a60'), (12, 12, True)))
+        job = SimpleNamespace(peer=peer, done=threading.Event(), error=None)
+        viewer = hub.viewer = Viewer(hub, desk, job, configuration())
+        root.update()
+        viewer.paint()
+        assert viewer.photo and viewer.native.handles
+        send = c.WinDLL('user32').SendMessageW
+        send.argtypes = [c.c_void_p, c.c_uint, c.c_size_t, c.c_ssize_t]
+        viewer.native.enabled = True
+        hwnd = viewer.canvas.winfo_id()
+        # Private test HWND; never call SendInput, SetCursorPos or OpenClipboard.
+        for msg in (0x100, 0x101):
+            send(hwnd, msg, 13, 0x11c0000)
+        assert desk.commands.get(timeout=1) == dict(type='key', code=0x19c, down=True)
+        assert desk.commands.get(timeout=1) == dict(type='key', code=0x19c, down=False)
+        viewer.arm_win()
+        viewer.key(68, 0x200000, True)
+        viewer.key(68, 0x200000, False)
+        assert [desk.commands.get(timeout=1)['code'] for _ in range(4)] == [91, 0x120, 0x120, 91]
+        viewer.controls.button(1, True, (12, 20))
+        viewer.focused()
+        assert desk.commands.get(timeout=1)['down']
+        assert not desk.commands.qsize()
+        viewer.lost_focus()
+        assert not desk.commands.get(timeout=1)['down']
+        viewer.mode.set('office')
+        viewer.configure()
+        assert desk.commands.get(timeout=1)['strategy'] == 'office'
+        viewer.text_box()
+        root.update()
+        hub.close()
+        assert peer.cancelled.is_set()
+        root.destroy()
+        assert not errors, errors
+    print('Hidden Windows UI, transfer table, targeted keypad message and close OK')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,1155 @@
+"""Bounded asyncio TLS office transport. No capture occurs before signed auth."""
+import asyncio
+import base64
+from collections import deque
+import concurrent.futures
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import socket
+import ssl
+import struct
+import threading
+import time
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from windows import diagnostics, file_transfer, pc_pairing
+from windows.office_delta import TileEncoder
+from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
+from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
+from windows.office_input_queue import LatestInputQueue
+
+MAX_JSON = 32768
+MAX_LOG = 262144
+IO_TIMEOUT = 5
+FRAME_WRITE_TIMEOUT = 120.0
+MEDIA_STALL_TIMEOUT = 20.0
+MEDIA_POLL_INTERVAL = .25
+SLOW_WRITE_LOG_INTERVAL = 10.0
+WRITE_CHUNK = 16384
+HEARTBEAT_INTERVAL = 1.0
+PEER_TIMEOUT = 10.0
+DISPLAY_REASONS = {'adapted','unchanged','disabled','no_matching_mode','display_unavailable',
+                   'display_failed','user_changed','closed','exact_mode','nearest_mode','exact_rejected'}
+STATUS_REASONS = {'office','first_frame','motion_cost','sparse_motion','video_encode_failed',
+                  'video_decode_failed','pointer_busy','video','static','control','auto',
+                  'video_disabled','video_unavailable','video_priority','configured','reset',
+                  'waiting','budget_limited'}
+
+
+class ProtocolError(ValueError):
+    pass
+
+
+async def _timed(awaitable, timeout):
+    """Absolute deadline without Python 3.10 wait_for's cancellation race."""
+    task = asyncio.ensure_future(awaitable)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=timeout)
+        if not done:
+            raise asyncio.TimeoutError()
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+class _SessionError(Exception):
+    def __init__(self, code, message):
+        self.code, self.message = code, message
+
+
+class _StageFailure(Exception):
+    def __init__(self, stage, error):
+        self.stage, self.error = stage, error
+        self.phase = None
+
+
+async def _at(stage, operation):
+    try:
+        return await operation
+    except _StageFailure as exc:
+        if exc.phase is None and stage in {'first_frame', 'streaming'}:
+            exc.phase = stage
+        raise
+    except Exception as exc:
+        raise _StageFailure(stage, exc) from None
+
+
+def _error_class(error):
+    # The selected class label is useful without exposing exception messages or
+    # arbitrary names supplied by external capture/input implementations.
+    name = type(error).__name__
+    return name if name in {'TimeoutError', 'ProtocolError', 'RuntimeError', 'ValueError',
+        'TypeError', 'OSError', 'PermissionError', 'SSLError', 'ConnectionError',
+        'ConnectionResetError', 'ConnectionAbortedError', 'BrokenPipeError',
+        'IncompleteReadError', 'InvalidSignature', '_SessionError'} else 'Exception'
+
+
+def _json_object(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ProtocolError('Duplicate field')
+        value[key] = item
+    return value
+
+
+def _decode64(value, maximum):
+    if not isinstance(value, str) or len(value) > maximum * 2 or not re.fullmatch(r'[A-Za-z0-9_-]+', value):
+        raise ProtocolError('Invalid encoding')
+    raw = base64.urlsafe_b64decode(value + '=' * (-len(value) % 4))
+    if not raw or len(raw) > maximum or base64.urlsafe_b64encode(raw).decode().rstrip('=') != value:
+        raise ProtocolError('Invalid encoding')
+    return raw
+
+
+def _default_capture():
+    from windows.office_capture import OfficeCapture
+    return OfficeCapture()
+
+
+def _default_input():
+    from windows.office_input import OfficeInput
+    return OfficeInput()
+
+
+def _default_display(data):
+    from windows.office_display import OfficeDisplayLease
+    return OfficeDisplayLease(data)
+
+
+class _ReadOnlyDisplay:
+    async def configure(self, width, height, enabled=False):
+        if enabled:
+            raise ValueError('Controller cannot adapt display')
+        def read():
+            from windows.office_display import NativeDisplay
+            backend = NativeDisplay()
+            mode = backend.current(backend.primary())
+            return dict(width=mode['width'],height=mode['height'],adapted=False,reason='disabled')
+        return await asyncio.to_thread(read)
+
+    async def close(self):
+        pass
+
+
+def _view_config(value, version3=False, role=None):
+    fields = {'type','width','height','display','adapt','video'}
+    if version3:
+        fields |= {'strategy','rate_kbps','role'}
+    if (type(value) is not dict or set(value) != fields
+            or value['type'] != 'config'
+            or any(type(value[k]) is not int or not 1 <= value[k] <= 4096 for k in ('width','height'))
+            or any(type(value[k]) is not bool for k in ('display','adapt','video'))):
+        raise ProtocolError('Invalid view configuration')
+    if version3 and (value['strategy'] not in ('office','auto','video')
+            or type(value['rate_kbps']) is not int or value['rate_kbps'] not in (256,512,1024,2048,4096)
+            or value['role'] not in ('display','controller')
+            or (role is not None and value['role'] != role)
+            or (value['role'] == 'controller' and (value['display'] or value['adapt']))):
+        raise ProtocolError('Invalid collaboration configuration')
+    return dict(value)
+
+
+class _ViewSession:
+    def __init__(self, config, display):
+        self.config, self.display = config, display
+        self.generation, self.applied = 0, -1
+        self.capture = None
+        self.version3 = 'role' in config
+        self.claim = None
+        self.worker = None
+        self.mode = None
+        self.budget = None
+        self.media_bytes = self.encode_ms = self.send_ms = 0
+        self.frames = 0
+        self.frame_times = deque()
+        self.started = time.monotonic()
+        self.status_at = 0
+        self.status_signature = None
+        self.status_dirty = True
+        self.video_error = False
+        self.codec, self.reason = 'control', 'office'
+        self.first_packet = self.first_frame_logged = self.first_ack = False
+        self.sampling_fps=0
+
+    def update(self, config):
+        if config != self.config:
+            self.config = config
+            self.generation += 1
+            self.status_dirty = True
+
+    async def close(self):
+        if self.capture is not None:
+            self.capture.close()
+            self.capture = None
+        if self.display is not None:
+            await self.display.close()
+
+
+class _EncoderWorker:
+    """Single-owner encoder and one pending request; never uses the TLS thread."""
+    def __init__(self, adaptive=False, max_fps=60):
+        self.adaptive = adaptive
+        self.policy = AdaptivePolicy(max_fps) if adaptive else None
+        self.queue = queue.Queue(maxsize=1)
+        self._serial = asyncio.Lock()
+        self.closed = threading.Event()
+        self.last_snapshot = {'codec':'control','reason':'office'}
+        self.thread = threading.Thread(target=self._run, name='office-encoder', daemon=True)
+        self.thread.start()
+
+    @staticmethod
+    def _deliver(future, result, error):
+        if not future.done():
+            if error is not None:
+                future.set_exception(error)
+            else:
+                future.set_result(result)
+
+    def _run(self):
+        encoder = AdaptiveEncoder(policy=self.policy) if self.adaptive else TileEncoder()
+        try:
+            while not self.closed.is_set():
+                try:
+                    loop, future, operation, argument = self.queue.get(timeout=.1)
+                except queue.Empty:
+                    continue
+                result = error = None
+                try:
+                    if not self.closed.is_set():
+                        if operation == 'video':
+                            if hasattr(encoder, 'configure_video'):
+                                encoder.configure_video(argument)
+                        elif operation == 'video_error':
+                            encoder.configure_video(False, decode_failed=True)
+                        elif operation == 'strategy':
+                            encoder.configure_strategy(*argument)
+                        elif operation == 'reset':
+                            encoder.request_reset()
+                        else:
+                            result = encoder.encode(*argument)
+                        if hasattr(encoder, 'diagnostics'):
+                            self.last_snapshot = dict(encoder.diagnostics())
+                except Exception as exc:
+                    error = exc
+                try:
+                    loop.call_soon_threadsafe(self._deliver, future, result, error)
+                except RuntimeError:
+                    pass
+        finally:
+            if hasattr(encoder, 'close'):
+                encoder.close()
+
+    async def _submit(self, operation, argument):
+        async with self._serial:
+            if self.closed.is_set():
+                raise RuntimeError('Encoder closed')
+            loop = asyncio.get_running_loop()
+            future = loop.create_future()
+            self.queue.put_nowait((loop,future,operation,argument))
+            return await future
+
+    async def encode(self, image, cursor):
+        return await self._submit('encode',(image,cursor))
+
+    async def configure_video(self, enabled, decode_failed=False):
+        return await self._submit('video_error' if decode_failed else 'video',enabled)
+
+    async def configure_strategy(self, strategy, rate_kbps):
+        return await self._submit('strategy',(strategy,rate_kbps))
+
+    async def refresh(self):
+        return await self._submit('reset',None)
+
+    def close(self):
+        self.closed.set()
+        try:
+            loop, future, _, _ = self.queue.get_nowait()
+            loop.call_soon_threadsafe(future.cancel)
+        except (queue.Empty, RuntimeError):
+            pass
+
+
+class _InputWorker:
+    def __init__(self, factory):
+        self.queue = LatestInputQueue(maxsize=128)
+        self.closed = threading.Event()
+        self.failed = threading.Event()
+        self.ready = threading.Event()
+        self.finished = threading.Event()
+        self.on_closed = None
+        self.factory = factory
+        self.target = None
+        self.thread = threading.Thread(target=self._run, name='office-input', daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        target = None
+        try:
+            target = self.factory()
+            self.target = target
+            self.ready.set()
+            advance_pointer = getattr(target, 'advance_pointer', None)
+            while not self.closed.is_set():
+                try:
+                    interval = advance_pointer() if advance_pointer is not None else .05
+                    event = self.queue.get(timeout=interval)
+                except queue.Empty:
+                    continue
+                if not self.closed.is_set():
+                    target.apply(event)
+        except Exception:
+            self.failed.set()
+            self.ready.set()
+        finally:
+            self.queue.close_timer()
+            if target is not None:
+                try:
+                    target.release_all()
+                except Exception:
+                    self.failed.set()
+            self.finished.set()
+            if self.on_closed is not None:
+                self.on_closed()
+
+    def apply(self, event):
+        if self.failed.is_set() or self.closed.is_set():
+            raise _SessionError(-6, 'Input unavailable')
+        try:
+            self.queue.put_nowait(event)
+        except queue.Full:
+            raise _SessionError(-1, 'Input queue full') from None
+
+    def close(self, on_closed=None):
+        self.on_closed = on_closed
+        self.closed.set()
+        if self.target is not None and hasattr(self.target, 'request_stop'):
+            self.target.request_stop()
+        if self.finished.is_set() and on_closed is not None:
+            on_closed()
+
+
+class OfficeReceiver:
+    def __init__(self, data, host=None, port=47993, capture_factory=None, input_factory=None, fps=60, display_factory=None,
+                 readonly_display_factory=None):
+        self.data = Path(data)
+        self.host, self.port = host, port
+        self.pc_pairs = pc_pairing.PcPairs(data)
+        self.pc_viewer = None
+        self.capture_factory = capture_factory or _default_capture
+        self.input_factory = input_factory or _default_input
+        self.display_factory = display_factory or _default_display
+        self.readonly_display_factory = readonly_display_factory or (lambda data: _ReadOnlyDisplay())
+        self.fps = max(1, min(60, int(fps)))
+        self._thread = self._loop = self._listener = None
+        self._connections = set()
+        self._active = False
+        self._viewer = None
+        self._collaborators = {}
+        self._shared_input = None
+        self._viewer_mode = None
+        self._claim_lock = threading.Lock()
+        self._log_lock = threading.Lock()
+        self._lifecycle = threading.Lock()
+        self._last_slow_write = None
+
+    def _log(self, event):
+        # Fixed labels and numeric diagnostics only; no certificates or input.
+        try:
+            with self._log_lock:
+                path = self.data / 'office.log'
+                line = (str(int(time.time() * 1000)) + ' ' + event + '\n').encode()
+                if path.exists() and path.stat().st_size + len(line) > MAX_LOG:
+                    os.replace(path, self.data / 'office.log.1')
+                with path.open('ab') as stream:
+                    stream.write(line)
+        except OSError:
+            pass
+
+    def start(self):
+        with self._lifecycle:
+            if self._thread is not None:
+                return
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
+            cert = x509.load_pem_x509_certificate((self.data / 'credentials/cert.pem').read_bytes())
+            self._host_hash = cert.fingerprint(hashes.SHA256()).hex()
+            family = socket.AF_INET6 if (self.host and ':' in self.host) or (self.host is None and socket.has_dualstack_ipv6()) else socket.AF_INET
+            listener = socket.socket(family, socket.SOCK_STREAM)
+            try:
+                if family == socket.AF_INET6 and self.host is None:
+                    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                if os.name == 'nt':
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                listener.bind((self.host or ('::' if family == socket.AF_INET6 else '0.0.0.0'), self.port))
+                listener.listen(8)
+                listener.setblocking(False)
+            except Exception:
+                listener.close()
+                raise
+            self.port = listener.getsockname()[1]
+            self._listener, self._context = listener, context
+            ready = threading.Event()
+            def run():
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                self._loop = loop
+                self._accept_task = loop.create_task(self._accept())
+                ready.set()
+                try:
+                    loop.run_forever()
+                finally:
+                    loop.close()
+            self._thread = threading.Thread(target=run, name='office-tls', daemon=True)
+            self._thread.start()
+            ready.wait(2)
+            self._log('listener_started')
+
+    def stop(self):
+        with self._lifecycle:
+            if self._thread is None:
+                return
+            loop, thread = self._loop, self._thread
+            if loop is not None and loop.is_running():
+                future = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
+                try:
+                    future.result(timeout=1.5)
+                except (TimeoutError, concurrent.futures.CancelledError):
+                    pass
+                loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=.3)
+            self._thread = self._loop = self._listener = None
+            self._log('listener_stopped')
+
+    async def _shutdown(self):
+        self._accept_task.cancel()
+        await asyncio.gather(self._accept_task, return_exceptions=True)
+        self._listener.close()
+        tasks = list(self._connections)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(self._accept_task, *tasks, return_exceptions=True)
+
+    async def _accept(self):
+        loop = asyncio.get_running_loop()
+        while True:
+            raw, _ = await loop.sock_accept(self._listener)
+            if len(self._connections) >= 4:
+                raw.close()
+                continue
+            task = loop.create_task(self._connection(raw))
+            self._connections.add(task)
+            task.add_done_callback(self._connections.discard)
+
+    async def _read(self, reader):
+        prefix = await reader.readexactly(4)
+        length, = struct.unpack('!I', prefix)
+        if not 2 <= length <= MAX_JSON + 1:
+            raise ProtocolError('Invalid packet length')
+        raw = await reader.readexactly(length)
+        if raw[:1] != b'J':
+            raise ProtocolError('Invalid packet type')
+        try:
+            value = json.loads(raw[1:].decode('utf-8'), object_pairs_hook=_json_object,
+                               parse_constant=lambda _: (_ for _ in ()).throw(ProtocolError('Invalid constant')))
+        except (UnicodeError, ValueError, RecursionError) as exc:
+            raise ProtocolError('Invalid JSON') from exc
+        if type(value) is not dict:
+            raise ProtocolError('Invalid message')
+        return value
+
+    async def _write(self, writer, lock, typ, value, queued=None, budget=None, timing=None):
+        body = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8') if typ == b'J' else value
+        async with lock:
+            packet = struct.pack('!I', len(body) + 1) + typ + body
+            if typ == b'J':
+                writer.write(packet)
+                if queued is not None:
+                    queued()
+                await _timed(writer.drain(), IO_TIMEOUT)
+                return
+            # One packet owns the lock across chunks. Slow observable delivery
+            # extends only the stall window, never the overall packet budget.
+            started = time.monotonic()
+            deadline = started + FRAME_WRITE_TIMEOUT
+            queued_bytes = 0
+            try:
+                for offset in range(0, len(packet), WRITE_CHUNK):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise asyncio.TimeoutError()
+                    end = min(len(packet), offset + WRITE_CHUNK)
+                    if budget is not None and typ in (b'F',b'V',b'H'):
+                        # Charge encoded payload only; framing and JSON are free.
+                        charge = end - max(offset,5)
+                        while True:
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                raise asyncio.TimeoutError()
+                            delay = budget.delay_for(charge)
+                            if not delay:
+                                break
+                            waiting=time.monotonic()
+                            await asyncio.sleep(min(delay,remaining))
+                            if timing is not None:
+                                timing['budget_wait']+=max(0,time.monotonic()-waiting)
+                    writer.write(packet[offset:end])
+                    queued_bytes = end
+                    if end == len(packet) and queued is not None:
+                        queued()
+                    draining=time.monotonic()
+                    await self._media_drain(writer, deadline, typ, len(packet), queued_bytes, started)
+                    if timing is not None:
+                        timing['drain']+=max(0,time.monotonic()-draining)
+            except Exception as exc:
+                self._media_log('media_write_failed', typ, len(packet), queued_bytes,
+                                self._write_buffer_size(writer), started)
+                raise _StageFailure('frame_send', exc) from None
+
+    @staticmethod
+    def _write_buffer_size(writer):
+        try:
+            size = writer.transport.get_write_buffer_size()
+            return size if type(size) is int and size >= 0 else -1
+        except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
+            return -1
+
+    def _media_log(self, event, typ, total, queued, buffered, started):
+        kind = 'F' if typ == b'F' else 'V' if typ == b'V' else 'H' if typ == b'H' else 'unknown'
+        self._log(event + ' kind=' + kind + ' total_bytes=' + str(total) +
+                  ' queued_bytes=' + str(queued) + ' buffer_bytes=' + str(buffered) +
+                  ' elapsed_ms=' + str(max(0, int((time.monotonic() - started) * 1000))))
+
+    async def _media_drain(self, writer, deadline, typ, total, queued, started):
+        """Observe one drain task; never restart it or enqueue parallel waiters."""
+        task = asyncio.ensure_future(writer.drain())
+        try:
+            buffered = self._write_buffer_size(writer)
+            progressed = time.monotonic()
+            while True:
+                now = time.monotonic()
+                if now >= deadline:
+                    raise asyncio.TimeoutError()
+                if task.done():
+                    return task.result()
+                current = self._write_buffer_size(writer)
+                if 0 <= current < buffered:
+                    progressed = now
+                buffered = current
+                remaining = min(deadline - now, MEDIA_STALL_TIMEOUT - (now - progressed))
+                if remaining <= 0:
+                    raise asyncio.TimeoutError()
+                if (now - started >= SLOW_WRITE_LOG_INTERVAL and
+                        (self._last_slow_write is None or now - self._last_slow_write >= SLOW_WRITE_LOG_INTERVAL)):
+                    self._last_slow_write = now
+                    self._media_log('media_write_slow', typ, total, queued, buffered, started)
+                await asyncio.wait({task}, timeout=min(MEDIA_POLL_INTERVAL, remaining))
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def _authorize(self, cert):
+        if isinstance(cert, bytes):
+            self.pc_pairs.require(cert)
+        else:
+            diagnostics.authorized_client_name(self.data, cert)
+
+    async def _connection(self, raw):
+        connection_started=time.monotonic()
+        writer = capture = worker = encoder = None
+        view = None
+        tasks = []
+        claimed = False
+        version3 = False
+        closing = asyncio.Event()
+        ready = asyncio.Event()
+        last_seen = [time.monotonic()]
+        claim = object()
+        lock = asyncio.Lock()
+        stage = 'tls'
+        try:
+            loop = asyncio.get_running_loop()
+            reader = asyncio.StreamReader(limit=MAX_JSON + 5)
+            protocol = asyncio.StreamReaderProtocol(reader)
+            transport, _ = await loop.connect_accepted_socket(lambda: protocol, raw, ssl=self._context,
+                                                              ssl_handshake_timeout=IO_TIMEOUT)
+            writer = asyncio.StreamWriter(transport, protocol, reader, loop)
+            stage = 'hello'
+            nonce = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
+            await self._write(writer, lock, b'J', {'type': 'hello', 'host': self._host_hash, 'nonce': nonce})
+            stage = 'auth'
+            auth = await _timed(self._read(reader), IO_TIMEOUT)
+            fields = set(auth)
+            pc = auth.get('type') == 'pc_auth'
+            if pc:
+                try:
+                    cert = pc_pairing.verify(auth, self._host_hash, nonce)
+                except Exception as exc:
+                    raise _SessionError(-2, 'Invalid PC identity') from exc
+                if auth['codec'] == 'pair':
+                    address = writer.get_extra_info('peername')[0].removeprefix('::ffff:')
+                    accepted = await self.pc_pairs.request(auth, address, reader)
+                    await self._write(writer, lock, b'J', dict(type='paired' if accepted else 'denied'))
+                    writer.close()
+                    await _timed(writer.wait_closed(), 2)
+                    return
+            has_codec = pc or fields == {'type', 'cert', 'signature', 'codec'}
+            files = has_codec and auth['codec'] == 'files-v1'
+            adaptive = has_codec and type(auth['codec']) is str and auth['codec'] in {'adaptive-v1','adaptive-v2','adaptive-v3'}
+            version3 = adaptive and auth['codec'] == 'adaptive-v3'
+            version2 = adaptive and auth['codec'] in ('adaptive-v2','adaptive-v3')
+            if not pc and ((fields != {'type', 'cert', 'signature'} and not (adaptive or files)) or auth['type'] != 'auth'):
+                raise ProtocolError('Invalid authentication')
+            try:
+                if not pc:
+                    cert = x509.load_der_x509_certificate(_decode64(auth['cert'], 16384))
+                    signature = _decode64(auth['signature'], 1024)
+                    key = cert.public_key()
+                    if not isinstance(key, rsa.RSAPublicKey):
+                        raise ValueError('Unsupported key')
+                    key.verify(signature, ('LRO1\n' + self._host_hash + '\n' + nonce).encode('ascii'),
+                               padding.PKCS1v15(), hashes.SHA256())
+                self._authorize(cert)
+            except Exception as exc:
+                raise _SessionError(-2, 'Authorization failed') from exc
+            clipboard = pc and auth['codec'] == 'clipboard-v1'
+            if files or clipboard:
+                stage = 'clipboard' if clipboard else 'files'
+                viewer = self.pc_viewer
+                def authorize():
+                    try:
+                        if clipboard:
+                            if not viewer or self.pc_viewer is not viewer or viewer[0] != cert:
+                                raise PermissionError()
+                            self.pc_pairs.require(cert, clipboard=True)
+                        else:
+                            self._authorize(cert)
+                    except PermissionError as exc:
+                        raise _SessionError(-8 if clipboard else -4, 'Authorization revoked') from exc
+                async def receive():
+                    return await _timed(self._read(reader), 30)
+                async def send(message):
+                    await self._write(writer, lock, b'J', message)
+                if clipboard:
+                    from windows import pc_clipboard
+                    authorize()
+                    operation = pc_clipboard.serve(self.data, writer, receive, send, authorize)
+                else:
+                    operation = file_transfer.serve(self.data, reader, writer, receive, send, authorize)
+                tasks = [loop.create_task(operation),
+                         loop.create_task(self._revocation(cert, None, authorize if clipboard else None))]
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+                writer.close()
+                await _timed(writer.wait_closed(), 2)
+                return
+            configuration = _view_config(await _timed(self._read(reader), IO_TIMEOUT),version3) if version2 else None
+            with self._claim_lock:
+                if self._active or (not version3 and self._collaborators):
+                    raise _SessionError(-3, 'Office session already active')
+                if version3:
+                    role = configuration['role']
+                    if (role == 'display' and self._viewer is not None) or (role == 'controller' and
+                            sum(value == 'controller' for value in self._collaborators.values()) >= 3):
+                        raise _SessionError(-3, 'Office role already active')
+                    self._collaborators[claim] = role
+                    if role == 'display':
+                        self._viewer = claim
+                        if pc:
+                            self.pc_viewer = (cert, claim, writer.get_extra_info('peername')[0].removeprefix('::ffff:'))
+                else:
+                    self._active = claim
+                claimed = True
+            self._log('session_authorized')
+            self._log('startup_auth elapsed_ms='+str(max(0,int((time.monotonic()-connection_started)*1000))))
+            self._log('codec_negotiated codec=' + (auth['codec'] if adaptive else 'png-tiles'))
+            stage = 'capture'
+            controller = version3 and configuration['role'] == 'controller'
+            if version2:
+                view = _ViewSession(configuration, None if controller else self.display_factory(self.data))
+                view.claim = claim
+                if version3:
+                    from windows.office_budget import MediaBudget
+                    view.budget = MediaBudget(configuration['rate_kbps'])
+                    self._log_config(configuration)
+            else:
+                capture = self.capture_factory()
+            worker = _InputWorker((lambda:self._input_owner(claim, smooth=controller)) if version3 else self.input_factory)
+            if view is not None:
+                view.worker = worker
+            if not controller:
+                encoder = _EncoderWorker(adaptive=adaptive, max_fps=self.fps)
+            stage = 'session'
+            media = (self._controller_frames(writer,lock,closing,ready,view) if controller else
+                     self._frames_v2(writer, lock, encoder, closing, ready, view) if view else
+                     self._frames(writer, lock, capture, encoder, closing, ready))
+            tasks = [loop.create_task(_at('input', self._inputs(reader, worker, ready, last_seen, encoder, view))),
+                     loop.create_task(_at('frame', media)),
+                     loop.create_task(_at('authorization', self._revocation(cert, worker))),
+                     loop.create_task(_at('heartbeat', self._heartbeat(writer, lock, ready, last_seen)))]
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            phase = None
+            if isinstance(exc, _StageFailure):
+                phase = exc.phase
+                stage, exc = exc.stage, exc.error
+            code = exc.code if isinstance(exc, _SessionError) else (-5 if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) else -1)
+            message = exc.message if isinstance(exc, _SessionError) else ('Connection timed out' if code == -5 else 'Invalid office request')
+            error = exc.__cause__ if isinstance(exc, _SessionError) and exc.__cause__ is not None else exc
+            self._log(('session_rejected' if not claimed else 'session_failed') +
+                      ' stage=' + stage + ' code=' + str(code) + ' class=' + _error_class(error) +
+                      (' phase=' + phase if phase else ''))
+            # A blocked frame drain may own the write lock. Stop production and
+            # release input before trying to send an error on that same stream.
+            closing.set()
+            if capture is not None:
+                capture.close()
+            if encoder is not None:
+                encoder.close()
+            if worker is not None:
+                worker.close()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if writer is not None:
+                try:
+                    await _timed(self._write(writer, lock, b'J', {'type': 'error', 'code': code, 'message': message}), .2)
+                    # Give TLS a bounded close-notify flush before aborting. Input and
+                    # capture were stopped first, even when the peer never reads.
+                    writer.close()
+                    await _timed(writer.wait_closed(), .2)
+                except (Exception, asyncio.CancelledError):
+                    pass
+        finally:
+            closing.set()
+            if self.pc_viewer and self.pc_viewer[1] is claim:
+                self.pc_viewer = None
+            if capture is not None:
+                capture.close()
+            if encoder is not None:
+                encoder.close()
+            if worker is not None:
+                worker.close()
+            if view is not None:
+                try:
+                    await view.close()
+                except Exception as exc:
+                    self._log('display_restore_failed class=' + _error_class(exc))
+            def release_claim():
+                # Only this small state flag crosses threads. TLS objects stay
+                # exclusively on their loop, including during shutdown.
+                with self._claim_lock:
+                    if self._active is claim:
+                        self._active = False
+                    self._collaborators.pop(claim,None)
+                    if self._viewer is claim:
+                        self._viewer = None
+                        self._viewer_mode = None
+            if worker is not None:
+                worker.close(release_claim)
+            elif claimed:
+                release_claim()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if claimed:
+                self._log('session_closed')
+            if writer is not None:
+                writer.transport.abort()
+                try:
+                    await _timed(writer.wait_closed(), .2)
+                except (Exception, asyncio.CancelledError):
+                    pass
+            else:
+                raw.close()
+
+    async def _inputs(self, reader, worker, ready, last_seen, encoder=None, view=None):
+        from windows.office_input import validate_input
+        times = deque()
+        while True:
+            value = await self._read(reader)
+            pong = value.get('type') == 'pong'
+            ack = value.get('type') == 'ack'
+            config = value.get('type') == 'config'
+            video_error = value.get('type') == 'video_error'
+            if pong:
+                if set(value) != {'type'}:
+                    raise ProtocolError('Invalid heartbeat response')
+            elif ack:
+                if (set(value) != {'type', 'sequence'} or type(value['sequence']) is not int
+                        or not 0 <= value['sequence'] <= 0xffffffff
+                        or encoder is None or encoder.policy is None):
+                    raise _StageFailure('ack', ProtocolError('Invalid acknowledgment'))
+            elif config:
+                if view is None:
+                    raise ProtocolError('View configuration requires v2')
+                value = _view_config(value,view.version3,view.config.get('role'))
+            elif video_error:
+                if view is None or set(value) != {'type'}:
+                    raise ProtocolError('Invalid video fallback')
+            else:
+                value = validate_collaboration_input(value) if view is not None and view.version3 else validate_input(value)
+                if value['type'] == 'move_abs' and view is None:
+                    raise ProtocolError('Absolute pointer requires v2')
+            now = time.monotonic()
+            while times and times[0] <= now - 1:
+                times.popleft()
+            if len(times) >= 500:
+                raise _SessionError(-1, 'Input rate exceeded')
+            times.append(now)
+            if config:
+                old = view.config
+                if any(old[k] != value[k] for k in ('width','height','display','adapt')):
+                    worker.apply({'type':'stop'})
+                view.update(value)
+                if view.version3:
+                    view.budget.configure(value['rate_kbps'])
+                    view.status_dirty = True
+                    self._log_config(value)
+                last_seen[0] = now
+                continue
+            if video_error:
+                if view.version3 and encoder is not None:
+                    # Keep pong/input reads independent of CPU encoder work.
+                    # The media owner applies this command on its next pass.
+                    view.video_error = True
+                    view.generation += 1
+                view.update(dict(view.config,video=False))
+                if view.version3:
+                    view.status_dirty = True
+                last_seen[0] = now
+                continue
+            if ack:
+                if not ready.is_set() or not encoder.policy.ack(value['sequence'], now):
+                    raise _StageFailure('ack', ProtocolError('Unknown acknowledgment'))
+                if view is not None and view.first_packet and not view.first_ack:
+                    view.first_ack=True
+                    self._log('startup_first_render first_render_ack_ms='+str(max(0,int((now-view.started)*1000))))
+                last_seen[0] = now
+                continue
+            last_seen[0] = now
+            if pong:
+                continue
+            if value['type'] == 'stop':
+                return
+            if not ready.is_set():
+                raise ProtocolError('Input before initial frame')
+            worker.apply(value)
+
+    def _input_owner(self, claim, *, smooth=False):
+        with self._claim_lock:
+            if self._shared_input is None:
+                self._shared_input = SharedInputArbiter(self.input_factory())
+            return self._shared_input.owner(claim, smooth=smooth)
+
+    def _log_config(self, config):
+        self._log('view_config role=' + config['role'] + ' strategy=' + config['strategy'] +
+                  ' rate_kbps=' + str(config['rate_kbps']) + ' width=' + str(config['width']) +
+                  ' height=' + str(config['height']) + ' display=' + str(int(config['display'])) +
+                  ' adapt=' + str(int(config['adapt'])) + ' video=' + str(int(config['video'])))
+
+    async def _heartbeat(self, writer, lock, ready, last_seen):
+        await ready.wait()
+        last_seen[0] = time.monotonic()
+        while True:
+            await asyncio.sleep(HEARTBEAT_INTERVAL)
+            if time.monotonic()-last_seen[0] >= PEER_TIMEOUT:
+                raise _SessionError(-7, 'Office peer heartbeat timed out')
+            if lock.locked():
+                # Incoming legal input/ACK/pong updates the lease independently.
+                # Waiting for a media-held lock would suspend timeout checks.
+                continue
+            await self._write(writer, lock, b'J', {'type':'ping'})
+
+    async def _frames(self, writer, lock, capture, encoder, closing, ready):
+        last_sent = time.monotonic()
+        first = True
+        while not closing.is_set():
+            start = time.monotonic()
+            policy = encoder.policy
+            if policy is not None:
+                try:
+                    allowed = policy.can_capture(start)
+                except TimeoutError as exc:
+                    raise _StageFailure('ack', exc) from None
+                if not allowed:
+                    # No capture requests or historic image queue while the UI
+                    # is behind. Resume by capturing the newest desktop only.
+                    await asyncio.sleep(.01)
+                    continue
+            image, cursor = await _at('capture', _timed(capture.read(), IO_TIMEOUT))
+            frames = await _at('encode', encoder.encode(image, cursor))
+            if policy is None:
+                frames = [(b'F', frame) for frame in frames]
+            if first:
+                await _at('send', self._write(writer, lock, b'J', {'type': 'ready', 'width': image.width, 'height': image.height,
+                                                     'fps_limit': 60, 'tile': 64, 'codec': 'adaptive-v1' if policy else 'png-tiles'}))
+            total_bytes = sum(len(frame) + 5 for _, frame in frames)
+            send_start = time.monotonic()
+            for index, (kind, frame) in enumerate(frames):
+                # Peer can receive the last packet before our drain resumes.
+                # Mark readiness after queueing it, so its first input is legal.
+                queued = None
+                if index == len(frames) - 1:
+                    sequence = struct.unpack_from('!I', frame, 2)[0]
+                    def queued():
+                        if policy is not None:
+                            policy.sent(sequence, total_bytes)
+                        if first:
+                            ready.set()
+                await _at('first_frame' if first else 'streaming',
+                          self._write(writer, lock, kind, frame, queued=queued))
+            if frames and policy is not None:
+                policy.drained(total_bytes, time.monotonic() - send_start)
+            if first:
+                first = False
+                ready.set()
+            if frames:
+                last_sent = time.monotonic()
+            elif time.monotonic() - last_sent >= 1:
+                await self._write(writer, lock, b'J', {'type': 'keepalive'})
+                last_sent = time.monotonic()
+            fps = policy.settings()[0] if policy is not None else self.fps
+            await asyncio.sleep(max(0, 1 / fps - (time.monotonic() - start)))
+
+    async def _frames_v2(self, writer, lock, encoder, closing, ready, view):
+        announced = False
+        last_sent = time.monotonic()
+        while not closing.is_set():
+            started = time.monotonic()
+            view.sampling_fps=encoder.policy.settings()[0]
+            config = dict(view.config)
+            generation = view.generation
+            if view.applied != generation:
+                display_started=time.monotonic()
+                if not announced:
+                    initial = await _at('display',view.display.configure(config['width'],config['height'],enabled=False))
+                    # This is provisional geometry; state carries the actual
+                    # configured mode. A large original desktop must not stop
+                    # a supported smaller session mode from being selected.
+                    initial_width = max(1,min(4096,initial['width']))
+                    initial_height = max(1,min(4096,initial['height'],8847360//initial_width))
+                    await self._write(writer, lock, b'J', {'type':'ready','width':initial_width,'height':initial_height,
+                        'fps_limit':60,'tile':64,'codec':'adaptive-v3' if view.version3 else 'adaptive-v2'})
+                    announced = True
+                mode = await _at('display', view.display.configure(config['width'], config['height'],
+                                    enabled=config['display'] and config['adapt']))
+                if not view.first_packet:
+                    self._log('startup_display elapsed_ms='+str(max(0,int((time.monotonic()-display_started)*1000))))
+                width, height = mode['width'], mode['height']
+                if (type(width) is not int or type(height) is not int or not 1 <= width <= 4096
+                        or not 1 <= height <= 4096 or width*height > 8847360):
+                    raise ProtocolError('Unsupported desktop size')
+                if view.version3:
+                    await encoder.configure_strategy(config['strategy'],config['rate_kbps'])
+                    view.sampling_fps=encoder.policy.settings()[0]
+                if view.version3:
+                    await encoder.configure_video(config['video'] and config['display'],decode_failed=view.video_error)
+                else:
+                    await encoder.configure_video(config['video'] and config['display'])
+                await encoder.refresh()
+                encoder.policy.reset_delivery()
+                if not config['display']:
+                    if view.capture is not None:
+                        view.capture.close()
+                        view.capture = None
+                reason = mode.get('reason')
+                if not view.version3:
+                    if reason in ('exact_mode','nearest_mode'):
+                        reason = 'adapted' if mode.get('adapted') else 'unchanged'
+                    elif reason == 'exact_rejected':
+                        reason = 'no_matching_mode'
+                view.mode = dict(width=width,height=height,adapted=bool(mode.get('adapted')),
+                                 reason=reason if reason in DISPLAY_REASONS else 'display_unavailable')
+                if view.version3:
+                    self._viewer_mode = dict(view.mode)
+                    self._log('display_result width=' + str(width) + ' height=' + str(height) +
+                              ' reason=' + view.mode['reason'])
+                await self._write(writer, lock, b'J', {'type':'state','width':width,'height':height,
+                    'display':config['display'],'adapted':bool(mode.get('adapted')),
+                    'reason':view.mode['reason']},
+                    queued=ready.set if not config['display'] else None)
+                view.applied = generation
+                last_sent = time.monotonic()
+                if view.generation != generation:
+                    continue
+            if not config['display']:
+                if view.version3:
+                    view.codec = 'control'
+                    view.reason = 'office'
+                    await self._status(writer,lock,view)
+                if time.monotonic()-last_sent >= 1:
+                    await self._write(writer, lock, b'J', {'type':'keepalive'})
+                    last_sent = time.monotonic()
+                await asyncio.sleep(.05)
+                continue
+            try:
+                allowed = encoder.policy.can_capture()
+            except TimeoutError as exc:
+                raise _StageFailure('ack',exc) from None
+            if not allowed:
+                if view.version3:
+                    await self._status(writer,lock,view)
+                await asyncio.sleep(.01)
+                continue
+            if view.capture is None:
+                view.capture = self.capture_factory()
+            capture_started=time.monotonic()
+            image, cursor = await _at('capture', _timed(view.capture.read(), IO_TIMEOUT))
+            capture_ms=max(0,int((time.monotonic()-capture_started)*1000))
+            if (image.width,image.height) != (view.mode['width'],view.mode['height']):
+                if (not 1 <= image.width <= 4096 or not 1 <= image.height <= 4096 or
+                        image.width*image.height > 8847360):
+                    raise ProtocolError('Unsupported desktop size')
+                # A user can change the mode between config requests. Capture
+                # is authoritative for current geometry; do not reapply or
+                # restore a lease here and override that manual choice.
+                view.mode = dict(width=image.width,height=image.height,adapted=False,reason='user_changed')
+                if view.version3:
+                    self._viewer_mode = dict(view.mode)
+                    view.status_dirty = True
+                self._log('display_result width=' + str(image.width) + ' height=' + str(image.height) +
+                          ' reason=user_changed')
+                await self._write(writer,lock,b'J',dict(type='state',display=True,**view.mode))
+            encoding = time.monotonic()
+            frames = await _at('encode', encoder.encode(image, cursor))
+            view.encode_ms = max(0,int((time.monotonic()-encoding)*1000))
+            total = sum(len(body)+5 for _,body in frames)
+            sending = time.monotonic()
+            send_timing={'budget_wait':0.0,'drain':0.0}
+            for index,(kind,body) in enumerate(frames):
+                callback = None
+                if index == len(frames)-1:
+                    sequence = struct.unpack_from('!I',body,2)[0]
+                    def callback():
+                        encoder.policy.sent(sequence,total)
+                        view.first_packet=True
+                        ready.set()
+                await _at('streaming' if ready.is_set() else 'first_frame',
+                          self._write(writer,lock,kind,body,queued=callback,budget=view.budget,timing=send_timing))
+                if view.version3:
+                    view.media_bytes += len(body)
+                    view.codec = {b'F':'png',b'V':'jpeg',b'H':'h264'}[kind]
+            if frames:
+                # Deliberate rate-budget sleep is not network congestion.
+                encoder.policy.drained(total,send_timing['drain'])
+                view.frames += 1
+                view.frame_times.append(time.monotonic())
+                view.send_ms = max(0,int((time.monotonic()-sending)*1000))
+                if not view.first_frame_logged:
+                    view.first_frame_logged=True
+                    self._log('startup_first_frame capture_ms='+str(capture_ms)+' encode_ms='+str(view.encode_ms)+
+                              ' send_ms='+str(view.send_ms)+' budget_wait_ms='+str(max(0,int(send_timing['budget_wait']*1000)))+
+                              ' payload_bytes='+str(sum(len(body) for _,body in frames))+
+                              ' auth_to_sent_ms='+str(max(0,int((time.monotonic()-view.started)*1000))))
+                last_sent = time.monotonic()
+            elif time.monotonic()-last_sent >= 1:
+                await self._write(writer,lock,b'J',{'type':'keepalive'})
+                last_sent = time.monotonic()
+            if view.version3:
+                reason = encoder.last_snapshot.get('reason')
+                view.reason = reason if reason in STATUS_REASONS else 'office'
+                await self._status(writer,lock,view)
+            await asyncio.sleep(max(0,1/encoder.policy.settings()[0]-(time.monotonic()-started)))
+
+    async def _status(self, writer, lock, view):
+        config, mode = view.config, view.mode
+        if mode is None:
+            return
+        with self._claim_lock:
+            peers = max(1,min(4,len(self._collaborators)))
+            shared = self._shared_input
+        pointer_owner = shared.pointer_owner if shared is not None else None
+        target = view.worker.target if view.worker is not None else None
+        busy = target is not None and target.last_reason == 'pointer_busy'
+        remote = config['role'] == 'display' and pointer_owner is not None and pointer_owner is not view.claim
+        reason = 'pointer_busy' if busy else view.reason
+        signature = (view.codec,reason,config['strategy'],config['rate_kbps'],mode['width'],mode['height'],
+                     mode['reason'],peers,remote)
+        now = time.monotonic()
+        while view.frame_times and view.frame_times[0] <= now-5:
+            view.frame_times.popleft()
+        if not view.status_dirty and signature == view.status_signature and now-view.status_at < 5:
+            return
+        value = dict(type='status',status_codec=view.codec,strategy=config['strategy'],rate_kbps=config['rate_kbps'],
+                     width=mode['width'],height=mode['height'],fps=max(0,min(60,int(len(view.frame_times)/max(.001,min(5,now-view.started))))),
+                     media_bytes=view.media_bytes,encode_ms=view.encode_ms,send_ms=view.send_ms,reason=reason,
+                     display_reason=mode['reason'],role=config['role'],peers=peers,remote_cursor=bool(remote))
+        await self._write(writer,lock,b'J',value)
+        view.status_at, view.status_signature, view.status_dirty = now,signature,False
+        self._log('session_status codec=' + view.codec + ' strategy=' + config['strategy'] +
+                  ' rate_kbps=' + str(config['rate_kbps']) + ' role=' + config['role'] +
+                  ' peers=' + str(peers) + ' media_bytes=' + str(view.media_bytes) +
+                  ' fps=' + str(value['fps']) + ' encode_ms=' + str(view.encode_ms) +
+                  ' sampling_fps=' + str(max(0,int(view.sampling_fps))) +
+                  ' send_ms=' + str(view.send_ms) + ' reason=' + reason)
+
+    async def _controller_frames(self, writer, lock, closing, ready, view):
+        reader = None
+        try:
+            if self._viewer_mode is None:
+                reader = self.readonly_display_factory(self.data)
+                mode = await _at('display',reader.configure(view.config['width'],view.config['height'],enabled=False))
+            else:
+                mode = self._viewer_mode
+            width = max(1,min(4096,mode['width']))
+            height = max(1,min(4096,mode['height'],8847360//width))
+            await self._write(writer,lock,b'J',dict(type='ready',width=width,height=height,
+                fps_limit=60,tile=64,codec='adaptive-v3'))
+            fallback = dict(mode)
+            was_viewer = self._viewer_mode is not None
+            read_at = time.monotonic()
+            while not closing.is_set():
+                current = self._viewer_mode
+                if current is None and (was_viewer or time.monotonic()-read_at >= 5):
+                    if reader is None:
+                        reader = self.readonly_display_factory(self.data)
+                    fallback = await _at('display',reader.configure(view.config['width'],view.config['height'],enabled=False))
+                    read_at = time.monotonic()
+                was_viewer = current is not None
+                mode = current or fallback
+                if (type(mode['width']) is not int or type(mode['height']) is not int or
+                        not 1 <= mode['width'] <= 4096 or not 1 <= mode['height'] <= 4096 or
+                        mode['width']*mode['height'] > 8847360):
+                    raise ProtocolError('Unsupported desktop size')
+                reason = mode.get('reason')
+                actual = dict(width=mode['width'],height=mode['height'],adapted=False,
+                              reason=reason if reason in DISPLAY_REASONS else 'display_unavailable')
+                if actual != view.mode or view.applied != view.generation:
+                    view.mode = actual
+                    await self._write(writer,lock,b'J',dict(type='state',display=False,**actual),queued=ready.set)
+                    view.applied = view.generation
+                    view.status_dirty = True
+                await self._status(writer,lock,view)
+                await asyncio.sleep(.05)
+        finally:
+            if reader is not None:
+                await reader.close()
+
+    async def _revocation(self, cert, worker, check=None):
+        while True:
+            await asyncio.sleep(1)
+            try:
+                if check is not None:
+                    check()
+                else:
+                    self._authorize(cert)
+            except PermissionError as exc:
+                raise _SessionError(-4, 'Authorization revoked') from exc
+            if worker is not None and worker.failed.is_set():
+                raise _SessionError(-6, 'Input unavailable')

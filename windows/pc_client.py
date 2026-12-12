@@ -1,0 +1,337 @@
+"""Blocking, cancellable Windows peer transport. Call from a worker thread."""
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import select
+import socket
+import ssl
+import struct
+import tempfile
+import threading
+import time
+
+from windows import file_transfer as files, lan_discovery, pc_pairing
+from windows.office_delta import MAX_FRAME
+
+PORT = 47993
+LENGTH = struct.Struct('!I')
+MESSAGES = {
+    -1: '连接协议不兼容，请确认两台电脑均为 v0.10.0 或更新版本',
+    -2: '这台电脑未获授权，请点击“重新授权”',
+    -3: '远端桌面已被占用，请先断开原来的显示端',
+    -4: '远端已撤销授权',
+    -5: '连接超时，请检查网络和接收端状态',
+    -6: '远端键鼠输入不可用',
+    -7: '传输中断，请检查网络、文件和剩余空间',
+    -8: '未允许剪贴板，请在桌面连接中使用，或重新授权并勾选剪贴板权限',
+    -9: '剪贴板忙或内容不支持，请复制文字或普通文件后重试',
+    -10: '对方剪贴板未更新，请在远端选中要复制的文字或文件再试',
+}
+
+
+class PeerError(Exception):
+    pass
+
+
+def address_of(value):
+    value = value.strip().lower().rstrip('.')
+    if value.endswith(':47993') and value.count(':') == 1:
+        value = value[:-6]
+    try:
+        ip = ipaddress.ip_address(value.strip('[]'))
+    except ValueError:
+        if (not value or len(value) > 253 or re.fullmatch('[.0-9]+', value) or
+                any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', p) for p in value.split('.'))):
+            raise PeerError('请输入电脑 IP 或主机名，电脑连接使用 TCP 47993')
+        return value
+    if ip.is_unspecified or ip.is_multicast or ip.is_loopback:
+        raise PeerError('请输入另一台电脑的地址')
+    return str(ip)
+
+
+def discover(local, timeout=2):
+    nonce = os.urandom(lan_discovery.NONCE_BYTES)
+    found = set()
+    end = time.monotonic() + timeout
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(.25)
+        retry = 0
+        while time.monotonic() < end:
+            if time.monotonic() >= retry:
+                sock.sendto(lan_discovery.QUERY + nonce, ('255.255.255.255', lan_discovery.PORT))
+                retry = time.monotonic() + .7
+            try:
+                reply, (host, port) = sock.recvfrom(128)
+            except (socket.timeout, ConnectionResetError):
+                continue
+            if port == lan_discovery.PORT and host not in local and reply == lan_discovery.RESPONSE + nonce:
+                found.add(host)
+    return sorted(found)
+
+
+class Channel:
+    def __init__(self, sock):
+        self.sock = sock
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exception, value, tb):
+        try:
+            if exception is None and self.sock.fileno() >= 0:
+                self.sock.settimeout(.5)
+                self.sock.unwrap().close()
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.sock.close()
+
+    def exact(self, length):
+        data = bytearray()
+        while len(data) < length:
+            block = self.sock.recv(length - len(data))
+            if not block:
+                raise PeerError('对方已断开连接')
+            data.extend(block)
+        return bytes(data)
+
+    @staticmethod
+    def encode(value):
+        raw = json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()
+        if len(raw) > 32768:
+            raise PeerError('单次内容过长，请分批发送')
+        return LENGTH.pack(len(raw) + 1) + b'J' + raw
+
+    def send(self, value):
+        self.sock.sendall(self.encode(value))
+
+    def packet(self):
+        length, = LENGTH.unpack(self.exact(4))
+        if not 2 <= length <= MAX_FRAME + 1:
+            raise PeerError('远端数据长度异常')
+        return self.decode(self.exact(length))
+
+    @staticmethod
+    def decode(raw):
+        kind = raw[:1]
+        if kind in (b'F', b'V', b'H'):
+            return kind, raw[1:]
+        if kind != b'J' or len(raw) > 32769:
+            raise PeerError('未知的远端数据类型')
+        value = json.loads(raw[1:])
+        if not isinstance(value, dict) or not isinstance(value.get('type'), str):
+            raise PeerError('无效的远端消息')
+        if value['type'] == 'error':
+            raise PeerError(MESSAGES.get(value.get('code'), '远端操作失败'))
+        return kind, value
+
+    def duplex(self, commands, cancelled):
+        """A single owner for the SSL object, including during partial media reads."""
+        received = bytearray()
+        outgoing = b''
+        last = time.monotonic()
+        sock = self.sock
+        sock.setblocking(False)
+        while not cancelled.is_set():
+            if not outgoing:
+                batch = []
+                for _ in range(min(32, commands.qsize())):
+                    batch.append(self.encode(commands.get(block=False)))
+                outgoing = b''.join(batch)
+            pending = sock.pending()
+            readable, writable, _ = select.select([sock], [sock] if outgoing else [], [], 0 if pending else .006)
+            if writable:
+                try:
+                    sent = sock.send(outgoing)
+                except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+                    pass
+                else:
+                    if not sent:
+                        raise PeerError('无法发送控制消息')
+                    outgoing = outgoing[sent:]
+            if time.monotonic() - last > 35:
+                raise PeerError('远端长时间没有响应，连接已断开')
+            if not (readable or pending):
+                continue
+            try:
+                chunk = sock.recv(65536)
+            except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
+                continue
+            if not chunk:
+                raise PeerError('对方已断开连接')
+            last = time.monotonic()
+            received.extend(chunk)
+            while len(received) >= 4:
+                length, = LENGTH.unpack_from(received)
+                if not 2 <= length <= MAX_FRAME + 1:
+                    raise PeerError('远端数据长度异常')
+                if len(received) < length + 4:
+                    break
+                packet = bytes(received[4:4+length])
+                del received[:4+length]
+                yield self.decode(packet)
+
+    def receive(self, *expected):
+        kind, value = self.packet()
+        if kind != b'J' or value['type'] not in expected:
+            raise PeerError('远端响应异常')
+        return value
+
+
+def safe_name(name):
+    if not files._valid_name(name):
+        raise PeerError('文件名不受支持')
+    return name
+
+
+def size_of(size):
+    if type(size) is not int or not 0 <= size < 2**63:
+        raise PeerError('无效的文件大小')
+    return size
+
+
+class Peer:
+    """One operation at a time per instance. Pin is never replaced on failure."""
+    def __init__(self, data, address, port=PORT):
+        self.data, self.address, self.port = Path(data), address, port
+        self.book = self.data / 'pc-peers.json'
+        self.sock = None
+        self.cancelled = threading.Event()
+
+    def cancel(self):
+        self.cancelled.set()
+        sock = self.sock
+        if sock is not None:
+            try:
+                # Wake blocked I/O without mutating the worker-owned SSL state.
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def connect(self, codec, progress=lambda note: None):
+        if self.cancelled.is_set():
+            raise PeerError('已取消')
+        key = pc_pairing.identity(self.data)
+        pin = pc_pairing.read_map(self.book).get(self.address)
+        if codec != 'pair' and not pin:
+            raise PeerError('请先完成电脑授权')
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.check_hostname = False
+        # Self-signed receiver. Verify the exact DER pin before signing any session.
+        context.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((self.address, self.port), timeout=8) as raw:
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock = self.sock = context.wrap_socket(raw)
+        try:
+            fingerprint = hashlib.sha256(sock.getpeercert(True)).hexdigest()
+            if pin is not None and fingerprint != pin:
+                raise PeerError('远端证书已变更，已停止连接。请核实设备后移除旧记录再添加')
+            local = self.data / 'credentials' / 'cert.pem'
+            if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
+                raise PeerError('无法连接本机，请选择另一台电脑')
+            channel = Channel(sock)
+            hello = channel.receive('hello')
+            if self.cancelled.is_set() or hello.get('host') != fingerprint:
+                raise PeerError('接收端身份验证失败或连接已取消')
+            auth = pc_pairing.proof(key, fingerprint, hello['nonce'], codec)
+            if codec == 'pair':
+                progress('请在对方电脑核对 ' + pc_pairing.check_code(auth) + ' 并点击允许')
+            sock.settimeout(100 if codec == 'pair' else 35)
+            channel.send(auth)
+            if codec == 'pair':
+                if channel.receive('paired', 'denied')['type'] != 'paired':
+                    raise PeerError('授权被拒绝、已超时或有重复请求')
+                with pc_pairing.LOCK:
+                    peers = pc_pairing.read_map(self.book)
+                    if peers.get(self.address, fingerprint) != fingerprint or self.cancelled.is_set():
+                        raise PeerError('设备状态已变化，请重试')
+                    peers[self.address] = fingerprint
+                    pc_pairing.write_map(self.book, peers)
+            elif codec == 'files-v1':
+                channel.receive('files')
+            elif codec == 'clipboard-v1':
+                channel.receive('clipboard')
+            return channel
+        except BaseException:
+            sock.close()
+            raise
+
+    def prepare(self, progress, renew=False):
+        if renew or self.address not in pc_pairing.read_map(self.book):
+            with self.connect('pair', progress):
+                pass
+            progress('已获授权，正在建立加密连接…')
+
+    def listing(self, offset=0):
+        channel = self.connect('files-v1')
+        with channel:
+            channel.send(dict(type='list', offset=offset))
+            entries = []
+            while len(entries) <= files.PAGE_SIZE:
+                entry = channel.receive('file', 'end')
+                if entry['type'] == 'end':
+                    return entries, entry['more'] is True
+                entries.append((safe_name(entry['name']), size_of(entry['size'])))
+            raise PeerError('文件列表过长')
+
+    def upload(self, path, progress):
+        path = Path(path)
+        name = safe_name(path.name)
+        stream, info = files._open_download(path.parent, name)
+        with stream:
+            channel = self.connect('files-v1')
+            with channel:
+                channel.send(dict(type='upload', name=name, size=info.st_size))
+                channel.receive('accept')
+                digest, count = hashlib.sha256(), 0
+                while True:
+                    chunk = stream.read(files.CHUNK)
+                    if not chunk:
+                        break
+                    digest.update(chunk)
+                    count += len(chunk)
+                    channel.sock.sendall(LENGTH.pack(len(chunk)) + chunk)
+                    progress(name, count, info.st_size)
+                if count != info.st_size or os.fstat(stream.fileno()).st_mtime_ns != info.st_mtime_ns:
+                    raise PeerError('传输期间文件发生变化')
+                channel.sock.sendall(bytes(4))
+                channel.send(dict(type='finish', size=count, sha256=digest.hexdigest()))
+                return safe_name(channel.receive('saved')['name'])
+
+    def download(self, name, folder, progress):
+        channel = self.connect('files-v1')
+        with channel:
+            channel.send(dict(type='download', name=safe_name(name)))
+            return self.read_file(channel, name, folder, progress)
+
+    def read_file(self, channel, name, folder, progress):
+        target = Path(folder) / safe_name(name)
+        size = size_of(channel.receive('download')['size'])
+        files._check_space(folder, size)
+        digest, count = hashlib.sha256(), 0
+        stream = tempfile.NamedTemporaryFile(dir=folder, prefix=files.TEMP_PREFIX, delete=False)
+        try:
+            with stream:
+                while True:
+                    length, = LENGTH.unpack(channel.exact(4))
+                    if not length:
+                        break
+                    if length > files.CHUNK or count + length > size:
+                        raise PeerError('下载长度异常')
+                    chunk = channel.exact(length)
+                    stream.write(chunk)
+                    count += length
+                    digest.update(chunk)
+                    progress(name, count, size)
+            finish = channel.receive('finish')
+            if (count != size or self.cancelled.is_set() or
+                    finish != dict(type='finish', size=size, sha256=digest.hexdigest())):
+                raise PeerError('文件校验未通过，已丢弃临时文件')
+            return target.parent / files._publish(stream.name, target)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)

@@ -6,11 +6,11 @@ Handy 把远程桌面、触控板、体感鼠标、快捷键和文件传输放�
 
 *Everything at hand. Remote desktop, motion controls, and file sharing for Windows and Android.*
 
-[快速连接](#快速连接) · [一屏多控](#一屏多控) · [从源码构建](#从源码构建) · [开发计划](#开发计划) · [许可证](#许可证)
+[快速连接](#快速连接) · [一屏多控](#一屏多控) · [Mac 开发](#在-mac-上继续开发) · [从源码构建](#从源码构建) · [开发计划](#开发计划) · [许可证](#许可证)
 
 > **开发预览**　Windows v0.10.0 · Android v0.9.3
 >
-> 测试版沿用原名 **LAN Remote**，启动程序为 `LANRemote.exe`。公开仓库尚未提供安装包。已有测试包可按下文连接，构建步骤需要完整源码。
+> 测试版沿用原名 **LAN Remote**，启动程序为 `LANRemote.exe`。本仓库提供项目源码、测试和构建脚本。安装包暂未公开发布。
 
 ## 选择你的用法
 
@@ -110,6 +110,19 @@ Windows 测试包附带 `firewall.ps1`。需要时可在可信专用网络中，
 
 </details>
 
+## 在 Mac 上继续开发
+
+在装有 Xcode 的 Mac 上克隆仓库。Swift 包需要 Swift 5.9 或更高版本，预览运行在 macOS 13 及以上。无需配置 Windows、Android SDK 或签名证书。
+
+```bash
+git clone https://github.com/CroissanTTs/handy.git
+cd handy
+swift test --package-path ipad
+swift run --package-path ipad HandyPreview
+```
+
+点「预览校准」可在合成桌面上切换中心、左上角和右下角。当前预览不联网，真实桌面、键鼠和文件传输尚待接入。用 `open ipad/Package.swift` 在 Xcode 打开项目。模拟器检查、协议入口和联调步骤见 [Mac 开发交接](docs/ipad-handoff.md)。
+
 ## 从源码构建
 
 以下步骤在完整源码根目录的 Windows PowerShell 中运行。需要 Git、带 Tkinter 的 Python 3.10+ 和 Windows x64。首次准备依赖需要联网。
@@ -147,7 +160,7 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 
 </details>
 
-在完整源码中，`windows/` 包含桌面端和传输协议，`native/` 包含 JNI 桥，`tests/` 包含测试。安卓改动通过 `patches/android.patch` 保存。旧版说明和宏配置示例见 `docs/lan-remote-archive.md`。
+[windows/](windows/) 包含桌面端和传输协议，[native/](native/) 包含 JNI 桥，[tests/](tests/) 包含回归测试。Android 的全部定制改动保存在 [补丁](patches/android.patch) 中。在 Mac 或 Windows 上只想阅读或修改 Android 源码时，用 Python 3.10+ 执行 `python3 scripts/prepare.py --android-source-only`（Windows 可用 `python`）。此命令还原上游源码和子模块并应用补丁，跳过安装包等构建依赖。旧版说明和宏配置示例见[历史文档](docs/lan-remote-archive.md)。
 
 ## 开发计划
 
@@ -163,7 +176,7 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 | iPad | 显示原型 | 计划中 |
 | iPhone | 计划中 | 计划中 |
 
-「开发预览」表示已有桌面、输入和双向传输功能，仍需跨设备验证。iPad 的显示原型使用本地模拟画面，尚未接入真实桌面。
+「开发预览」表示已有桌面、输入和双向传输功能，仍需跨设备验证。iPad 的显示原型使用本地模拟画面，尚未接入真实桌面。各组合的进度和验收标准见[跨平台开发与验收清单](docs/roadmap.md)。
 
 - [ ] **先接通 Apple 控制端。** 让 iPad、iPhone 和 Mac 分别连接 Windows，验证首次授权、持续刷新、输入、断线重连和撤销授权。
 - [ ] **让 Mac 接受控制。** 用五种控制端分别连接 Mac，覆盖 Mac 与 Windows 双向互控，以及两台 Mac 之间的控制。
@@ -184,6 +197,6 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 
 ## 许可证
 
-Handy 的自研代码及对 GPL 组件的修改采用 [GNU GPL 第 3 版](https://opensource.org/license/gpl-3.0)。Android 客户端基于 [Moonlight Android](https://github.com/moonlight-stream/moonlight-android)，Windows 端使用 [Sunshine](https://github.com/SunshineStream/Sunshine)，自适应画面处理使用 Pillow、PyAV 和 FFmpeg。
+Handy 的自研代码及对 GPL 组件的修改采用 [GNU GPL 第 3 版](LICENSE)。Android 客户端基于 [Moonlight Android](https://github.com/moonlight-stream/moonlight-android)，Windows 端使用 [Sunshine](https://github.com/SunshineStream/Sunshine)，自适应画面处理使用 Pillow、PyAV 和 FFmpeg。
 
-第三方组件保留各自的版权声明和许可证。完整源码中的 `LICENSE`、`third_party/NOTICES.md` 和 `third_party/PyAV-FFmpeg-NOTICES.md` 记录了许可、依赖来源及二进制分发注意事项。
+第三方组件保留各自的版权声明和许可证。依赖来源和二进制分发注意事项见[第三方声明](third_party/NOTICES.md)和 [PyAV / FFmpeg 说明](third_party/PyAV-FFmpeg-NOTICES.md)。
