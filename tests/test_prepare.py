@@ -42,12 +42,19 @@ def test_patch_applies_and_is_idempotent(source):
 
 def test_source_only_restores_patched_tree_without_binary_inputs(source, monkeypatch):
     repo, commit, patch = source
-    lock = {'androidSource': {'commit': commit, 'patch': patch.name},
+    git(repo, 'tag', 'v1', commit)
+    upstream = repo.rename(repo.parent / 'upstream')
+    (upstream / 'a.txt').write_text('newer upstream\n', encoding='utf-8')
+    git(upstream, 'commit', '-qam', 'later version')
+    lock = {'androidSource': {'url': upstream.as_uri(), 'tag': 'v1',
+                              'commit': commit, 'patch': patch.name},
             'downloads': {'test': {'file': 'must-not-download'}}}
     (repo.parent / 'dependencies.lock.json').write_text(json.dumps(lock), encoding='utf-8')
     monkeypatch.setattr(prepare, 'download', lambda *a: pytest.fail('binary download'))
     for _ in range(2):
         prepare.prepare(root=repo.parent, android_source_only=True)
+    assert git(repo, 'rev-parse', 'HEAD') == commit
+    assert git(repo, 'rev-parse', '--is-shallow-repository') == 'true'
     assert (repo / 'a.txt').read_text(encoding='utf-8') == 'patched\n'
     assert not (repo.parent / '.cache').exists()
     with pytest.raises(ValueError):

@@ -2,6 +2,7 @@
   "schema": 1,
   "androidSource": {
     "url": "https://github.com/moonlight-stream/moonlight-android.git",
+    "tag": "v12.2",
     "commit": "b48494cb96bff23d8886c4775cc4f39a1075495d",
     "patch": "patches/android.patch",
     "submodules": "recursive, pinned by upstream gitlinks"

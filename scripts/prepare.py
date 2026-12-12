@@ -97,13 +97,15 @@ def prepare(root=ROOT, downloads_only=False, android_source_only=False):
     source = lock['androidSource']
     repo = root / 'android'
     if not repo.exists():
-        subprocess.run(['git', 'clone', '--no-checkout', source['url'], str(repo)], check=True)
+        # Only download the selected release. Still require its exact pinned commit.
+        subprocess.run(['git', 'clone', '--no-checkout', '--depth', '1',
+                        '--branch', source['tag'], source['url'], str(repo)], check=True)
         git(repo, 'checkout', '--detach', source['commit'])
     elif not (repo / '.git').exists():
         raise RuntimeError('android/ exists but is not the expected Git checkout; no files changed')
     apply_patch(repo, source['commit'], root / source['patch'])
     # Gitlinks in the locked commit pin all recursive native sources.
-    git(repo, 'submodule', 'update', '--init', '--recursive')
+    git(repo, 'submodule', 'update', '--init', '--recursive', '--depth', '1')
     if android_source_only:
         print('Android sources ready in android/. No APK, JAR or Windows package downloaded.')
         return

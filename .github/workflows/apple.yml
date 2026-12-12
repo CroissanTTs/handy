@@ -6,11 +6,17 @@ on:
     paths:
       - 'ipad/**'
       - 'scripts/check-apple.sh'
+      - 'scripts/prepare.py'
+      - 'dependencies.lock.json'
+      - 'patches/android.patch'
       - '.github/workflows/apple.yml'
   pull_request:
     paths:
       - 'ipad/**'
       - 'scripts/check-apple.sh'
+      - 'scripts/prepare.py'
+      - 'dependencies.lock.json'
+      - 'patches/android.patch'
       - '.github/workflows/apple.yml'
   workflow_dispatch:
 
@@ -28,3 +34,21 @@ jobs:
           persist-credentials: false
       - name: Verify Apple targets
         run: bash scripts/check-apple.sh
+  android-source:
+    name: Restore Android sources on macOS
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Recreate the patched tree and verify a second run
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          python3 scripts/prepare.py --android-source-only
+          python3 scripts/prepare.py --android-source-only
+          test ! -e .cache
+          test -f android/app/src/main/java/com/limelight/control/RemoteCalibration.java
+          git -C android submodule status --recursive
+          test -z "$(git status --porcelain)"
