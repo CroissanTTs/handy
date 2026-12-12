@@ -1,0 +1,30 @@
+name: Apple build and tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ipad/**'
+      - 'scripts/check-apple.sh'
+      - '.github/workflows/apple.yml'
+  pull_request:
+    paths:
+      - 'ipad/**'
+      - 'scripts/check-apple.sh'
+      - '.github/workflows/apple.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    name: Swift tests, macOS preview and iOS simulator checks
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify Apple targets
+        run: bash scripts/check-apple.sh
