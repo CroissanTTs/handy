@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 3,
+  "revision": 4,
   "phase": "active",
-  "tested_commit": "93237793586352134ea63a8d0ef42a570572dc8b",
+  "tested_commit": "bde4411ff42ecbad1769dd6fcba14025368875d3",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -11,17 +11,20 @@
     "Mac 接收端默认关闭。单设备临时授权，主屏幕 JPEG 采集，每帧等待 ACK，键鼠须另行开启。停止接收时清除授权。",
     "Mac 合成联调仅发送测试图，输入只改变测试图，不读取桌面或文件。已发布四段脱敏 Swift 接收端会话及 Windows 回放测试。",
     "Mac、iPhone、iPad 可单独打开 files-v1，也可与桌面并行。Mac 手动选定传输目录后可提供文件服务，支持只开文件。分块校验长度与 SHA-256，防覆盖、拒绝链接和隐藏文件。",
-    "已收到 A-002 revision 1 的修复，Windows 新基线上的正常确认和提前确认用例均通过。"
+    "已收到 A-002 revision 1 的修复，Windows 新基线上的正常确认和提前确认用例均通过。",
+    "Mac 的 ready 按本次授权报告平台与可用能力。合法的重复 display 配置、video_error 和独立剪贴板拒绝不会中断查看。仅查看时在分发前丢弃输入。",
+    "Mac 已取消固定 250 ms 等待。最多一帧在途，等待写入完成和画面确认，按初始码率与实际包长安排下一次采集。相同 JPEG 复用画布，光标 F 包含包头共 24 字节。"
   ],
   "checks": [
-    "Mac 本机 bash scripts/check-apple.sh 通过。21 项独立 XCTest 通过，另 3 项由 Python 在回环中驱动通过。HandyMac 和 HandyMobile 开发版构建与签名校验通过。",
-    "Python 相关回归 41 项通过。Windows 内存布局跳过，Android 专用 JDK 路径用例未纳入。另在 Windows 分支 4fee064 源码副本运行 3 项双向 TLS 回环、1 项离线回放和 A-002 两条时序用例，6 项通过。",
+    "bash scripts/check-apple.sh 通过。25 项独立 XCTest 通过，另 3 项由 Python 在回环中驱动通过。HandyMac 与 HandyMobile 开发版构建及签名校验通过。",
+    "macOS 上以 Windows 分支 4f79b19 源码运行回归，42 项通过，1 项 Windows 内存布局跳过。含合成样例、双向 TLS、A-002、文件和 JDK 21 的 Android 协议用例。两个版本的 Swift 会话样例也已分别离线回放。",
+    "仅查看合成 TLS 回环 960×540。首帧推迟 ACK 180 ms，采集保持一次。重复 5 轮，第 2 至 13 帧解码完成的 11 个间隔耗时 497 至 533 ms，中位数 507 ms。未计实际呈现，不能推断跨机或 1080p 性能。",
     "iPhone 17 Pro 与 iPad Pro 11 英寸模拟器使用独立测试包启动，已检查文件传输入口。未在移动真机传输。",
     "真机跨设备仅验证过 TCP 可达和 TLS 1.3 握手，未真实配对、采集、注入、传输或测量性能。"
   ],
   "next": [
-    "按 W-003 在 ready 声明 macos 与本次获准能力，保留旧客户端兼容，避免配置切换打断画面。优化 ACK 等待与采集节奏。",
-    "由本机用户核对安全码并批准后验证双向首帧、键鼠、断线释放和文件校验。继续推进断线恢复、实体键盘、移动端双指滚动与 H.264。"
+    "验证已配对连接的断线恢复与按键释放，完善实体键盘、移动端双指滚动、H.264 解码和原生采集。",
+    "实机验证需要双方本机用户核对安全码并批准。先用合成联调，再按需单独授权桌面、键鼠或传输文件夹。"
   ],
   "requests": [
     {
@@ -49,6 +52,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "见 docs/protocol/apple-pc-v3-interop.md 的双方操作与字段。tests/test_apple_interop_fixture.py 离线回放通过，含拒绝、允许、文件列表和显示退出。Python Peer 连 Swift MacReceiver 的 TLS 回环通过，含四帧 JPEG、模拟点击、ACK、ping/pong、与桌面并行的 files-v1，双向空文件、二进制和重名校验。跨设备合成模式须用户手动启动 TCP 47993 并核对批准，仅测试图和模拟输入，无文件访问。"
+    },
+    {
+      "id": "W-003",
+      "revision": 1,
+      "status": "done",
+      "evidence": "ready 追加 platform=macos 和 capabilities 数组。role=display 时仅查看为 []，可控制含 input，目录已授权才含 files-v1。合成应用仅含 input。未声明 reconfigure、display-mode、clipboard-v1 或 h264。保留初始配置，Python Peer 重发 video、adapt=true、video_error 和另开剪贴板被拒 -8 后继续解码四个 V 和一个 F。Mac 单帧在途，写入和 ACK 两种先后顺序均已验证，动态采集上限 24 帧/秒。字段与复测见 docs/protocol/apple-pc-v3-interop.md。"
     }
   ],
   "blockers": []
