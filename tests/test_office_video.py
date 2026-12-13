@@ -105,3 +105,35 @@ def test_cpu_gop_emits_periodic_idr_with_repeat_headers():
         assert [index for index, frame in enumerate(frames) if frame.key_frame] == [0, 10]
     finally:
         encoder.close()
+
+
+@pytest.mark.parametrize('strategy,limit,sampling,expected', [
+    ('auto', 4096, 60, 45), ('video', 4096, 60, 60),
+    ('video', 4096, 48, 45), ('auto', 4096, 35, 30),
+    ('auto', 2048, 60, 30), ('video', 512, 60, 30)])
+def test_rate_control_only_accelerates_on_high_bandwidth_and_healthy_feedback(
+        strategy, limit, sampling, expected):
+    from windows.office_adaptive import AdaptiveEncoder, VIDEO_HEADER
+    e = AdaptiveEncoder(enable_video=True)
+    e.configure_strategy(strategy, limit)
+    e.policy.fps, e.policy.quality = sampling, 92
+    image = Image.new('RGB', (640, 360), (130, 34, 180))
+    cursor = (0, 0, False)
+    try:
+        _, first = e._h264(image, cursor, 0)[0]
+        assert first[1] == 3
+        assert e.video_encoder.codec.framerate == e.video_fps == expected
+        e.policy.fps = 30
+        assert e._h264(image, cursor, .05)[0][1][1] == 2
+        assert e.video_fps == expected
+        _, next_packet = e._h264(image, cursor, 2.01)[0]
+        assert next_packet[1] == (2 if expected == 30 else 3)
+        assert e.video_fps == 30
+        e.policy.drained(65536, .8)
+        _, recovery = e._h264(image, cursor, 2.02)[0]
+        assert recovery[1] == 3 and e.video_parameters[2] == 500000
+        assert e.video_fps == 30
+        picture, = av.CodecContext.create('h264', 'r').decode(av.Packet(recovery[VIDEO_HEADER.size:]))
+        assert (picture.width, picture.height) == image.size
+    finally:
+        e.close()

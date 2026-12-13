@@ -218,6 +218,7 @@ class AdaptiveEncoder:
         self.motion_since = None
         self.last_large = None
         self.video_parameters = None
+        self.video_fps = None
         self._bounded_video = False
         self.video_parameter_time = 0.0
         self.image_cost_ewma = self.image_rate_ewma = 0.0
@@ -303,6 +304,7 @@ class AdaptiveEncoder:
             self.video_encoder.close()
         self.video_encoder = None
         self.video_parameters = None
+        self.video_fps = None
 
     def configure_video(self, enabled, decode_failed=False):
         """Configure capability, distinguishing a decoder error from user pause.
@@ -347,7 +349,7 @@ class AdaptiveEncoder:
 
     def _h264(self, image, cursor, now):
         # Feedback maps to broad bands, sampled at most every two seconds.
-        quality = self.policy.settings()[1]
+        sampling, quality = self.policy.settings()
         constrained = self.strategy in ('auto', 'video') and self.policy.constrained()
         bitrate = 1000000 if quality <= 70 else (2000000 if quality <= 87 else 4000000)
         if self.strategy is not None:
@@ -365,13 +367,22 @@ class AdaptiveEncoder:
             cap //= 2
         if constrained:
             bitrate = 500000
+        # At 4 Mbps, budgeting an access unit for 1/30 of a second can
+        # throttle a healthy 60 Hz link behind MediaBudget. Raise the AVC
+        # rate-control cadence only at the top feedback band. The token
+        # bucket, lossless repair and actual desktop dimensions do not change.
+        fps = 30
+        if (self.strategy in ('auto', 'video') and bitrate == 4000000
+                and sampling >= 45 and size[0] * size[1] <= 1920 * 1080):
+            fps = 60 if self.strategy == 'video' and sampling >= 60 else 45
         parameters = (*size, bitrate)
         reset = self.video_encoder is None
         if not reset and (parameters[:2] != self.video_parameters[:2] or
                           (constrained and not self._bounded_video) or
                           (self.strategy is not None and self.video_parameters[2] > cap) or
                           (now - self.video_parameter_time >= 2 and
-                           (parameters != self.video_parameters or constrained != self._bounded_video))):
+                           (parameters != self.video_parameters or constrained != self._bounded_video
+                            or fps != self.video_fps))):
             self._close_video()
             reset = True
         try:
@@ -379,10 +390,11 @@ class AdaptiveEncoder:
             if scaled:
                 image = image.resize(size, Image.Resampling.BILINEAR)
             if reset:
-                self.video_encoder = H264Encoder(image.width, image.height, bitrate=bitrate,
+                self.video_encoder = H264Encoder(image.width, image.height, fps=fps, bitrate=bitrate,
                                                  low_bandwidth=constrained)
                 self._bounded_video = constrained
                 self.video_parameters = parameters
+                self.video_fps = fps
                 self.video_parameter_time = now
             unit = self.video_encoder.encode(image)
             if not unit or len(unit) + header.size > MAX_FRAME:
