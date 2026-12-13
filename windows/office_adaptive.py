@@ -41,6 +41,8 @@ class AdaptivePolicy:
         self._constrained = False
         self._clean_acks = 0
         self._last_ack_ms = 0
+        self._route_samples = None
+        self._next_delay_cut = 0.0
 
     def _back_off(self):
         # The first large ACK can arrive long before the socket actually
@@ -82,6 +84,8 @@ class AdaptivePolicy:
             self.drain_ewma=self.ack_ewma=self.queue_ewma=0.0
             self.byte_ewma=self.bandwidth_ewma=0.0
             self.min_rtt=None
+            self._route_samples = None
+            self._next_delay_cut = 0.0
             self.good=0
 
     def settings(self):
@@ -97,6 +101,8 @@ class AdaptivePolicy:
         with self.lock:
             self._slow_png = False
             self._preview_sequence = None
+            self._route_samples = None
+            self._next_delay_cut = 0.0
             for record in self.history.values():
                 record[2] = True
             self.outstanding_bytes = 0
@@ -136,6 +142,8 @@ class AdaptivePolicy:
 
     def drained(self, size, elapsed):
         with self.lock:
+            if elapsed >= .08:
+                self._route_samples = None
             if self.strategy is not None and elapsed >= .35:
                 self._back_off()
             self.drain_ewma = .5 * self.drain_ewma + .5 * max(0, elapsed)
@@ -146,6 +154,39 @@ class AdaptivePolicy:
             pressure = self.byte_ewma / max(1, self.bandwidth_ewma)
             self._adjust(self.drain_ewma > .08 or pressure > .1,
                          self.drain_ewma < .025 and self.queue_ewma < .08)
+
+    def _queue_delay(self, rtt):
+        # Longer paths have more presentation and scheduling jitter. Keep
+        # some room for it, bounded even on a very slow path.
+        margin = min(.2, .2 * self.min_rtt)
+        return max(0.0, rtt - self.min_rtt - margin)
+
+    def _observe_route(self, entry, rtt, now):
+        # A route can change mid-session. Only raise the delivery baseline
+        # after fresh, small frames also see the new, stable delay. Frames
+        # already in flight at the first slow ACK cannot prove that.
+        if (self._queue_delay(rtt) < .08 or self.drain_ewma >= .025
+                or self._preview_sequence is not None or entry[1] > 65536
+                or self.outstanding_bytes >= MAX_OUTSTANDING_BYTES // 2):
+            self._route_samples = None
+            return
+        if self._route_samples is not None:
+            first, last, initial, low, high, count = self._route_samples
+            low, high = min(low, rtt), max(high, rtt)
+            # Do not ratchet the baseline upwards while the queue is
+            # growing, even if several adjacent samples are close together.
+            spread = min(.45, .13 + low * .35)
+            if 0 <= now - last <= max(2, 2 * low) and high - low <= spread:
+                if (count + 1 >= 6 and now - first >= .6 and entry[0] >= first
+                        and rtt <= initial + .03):
+                    self.min_rtt = low
+                    self.queue_ewma = 0.0
+                    self._route_samples = None
+                    self._next_delay_cut = 0.0
+                else:
+                    self._route_samples = first, now, initial, low, high, count + 1
+                return
+        self._route_samples = now, now, rtt, rtt, rtt, 1
 
     def ack(self, sequence, now=None):
         now = time.monotonic() if now is None else now
@@ -159,15 +200,19 @@ class AdaptivePolicy:
             self._last_ack_ms = int(rtt * 1000)
             self.ack_ewma = .5 * self.ack_ewma + .5 * rtt
             self.min_rtt = rtt if self.min_rtt is None else min(self.min_rtt, rtt)
+            adaptive = self.strategy in ('auto', 'video')
+            if adaptive:
+                self._observe_route(entry, rtt, now)
+            excess = self._queue_delay(rtt) if adaptive else rtt - self.min_rtt
             if self.strategy is not None:
                 preview = self.history.get(self._preview_sequence)
                 slow_preview = preview is not None and now - preview[0] >= 1.0
-                if slow_preview or rtt - self.min_rtt >= .45:
+                if slow_preview or excess >= .45:
                     self._back_off()
                 elif self._constrained:
                     # Don't clear a slow-link finding on duplicate ACKs or a
                     # single fast packet. A steady high RTT can still recover.
-                    if rtt - self.min_rtt < .12 and self.drain_ewma < .08:
+                    if excess < .12 and self.drain_ewma < .08:
                         self._clean_acks += 1
                         if self._clean_acks >= 6:
                             self._constrained = False
@@ -175,7 +220,7 @@ class AdaptivePolicy:
                         self._clean_acks = 0
             # Stable propagation delay is not congestion. Only delay above the
             # observed baseline, write blocking and outstanding bytes matter.
-            self.queue_ewma = .5 * self.queue_ewma + .5 * (rtt - self.min_rtt)
+            self.queue_ewma = .5 * self.queue_ewma + .5 * excess
             # TLS and UI delivery are ordered. A later applied frame also confirms
             # earlier frames; uint32 wrap is handled by insertion order.
             for key, record in self.history.items():
@@ -186,8 +231,21 @@ class AdaptivePolicy:
                         self._preview_sequence = None
                 if key == sequence:
                     break
-            self._adjust(self.queue_ewma > .15 or self.outstanding_bytes >= MAX_OUTSTANDING_BYTES,
-                         self.queue_ewma < .08 and self.drain_ewma < .025)
+            saturated = self.outstanding_bytes >= MAX_OUTSTANDING_BYTES
+            if adaptive and self.queue_ewma > .15 and not saturated:
+                # A batch of delayed ACKs reflects one earlier queue. Allow
+                # new frames to see the previous cut before applying another.
+                # Socket pressure and the in-flight limits remain independent.
+                # For small updates on a freely draining socket the byte
+                # and frame windows already slow delivery. Retain enough
+                # samples to notice when the path improves.
+                light = (self.fps <= 6 and self.drain_ewma < .025
+                         and self.outstanding_bytes < 32768 and entry[1] <= 32768)
+                if light or excess < .08 or now < self._next_delay_cut:
+                    self.good = 0
+                    return True
+                self._next_delay_cut = now + min(1, max(.25, rtt))
+            self._adjust(self.queue_ewma > .15 or saturated, self.queue_ewma < .08 and self.drain_ewma < .025)
             return True
 
     def can_capture(self, now=None):

@@ -1,6 +1,7 @@
 """Replay delayed presentation, sender pressure and recovery without a real network."""
 import struct
 import time
+from collections import deque
 
 import av
 import pytest
@@ -109,6 +110,144 @@ def test_slow_delivery_limits_inflight_work_then_recovers_on_distinct_feedback()
     p.sent(11, 10000, now=14.1, preview=True)
     p.reset_delivery()
     assert not p.preview_pending() and p.can_capture(now=15)
+
+
+def feed(policy, seq, start, rtt, *, size=2048, drain=.001):
+    policy.sent(seq, size, now=start)
+    policy.drained(size, drain)
+    assert policy.ack(seq, now=start + rtt)
+
+
+@pytest.mark.parametrize('mode', ['auto', 'video'])
+@pytest.mark.parametrize('lag', [.35, 1.6])
+def test_new_stable_route_recovers_without_reconnect(mode, lag):
+    policy = AdaptivePolicy()
+    policy.configure_strategy(mode)
+    feed(policy, 0, 0, .02)
+    for i in range(1, 34):
+        feed(policy, i, i * (lag + .1), lag + (i % 3) * .006)
+        if i == 1:
+            assert policy.min_rtt == pytest.approx(.02)
+            if lag >= 1:
+                assert policy.constrained()
+    assert policy.min_rtt == pytest.approx(lag)
+    assert not policy.constrained() and policy.settings()[0] >= 12
+    assert policy.queue_ewma < .03
+    feed(policy, 34, 34 * (lag + .1), .025)
+    assert policy.min_rtt == pytest.approx(.025)
+
+
+def test_one_delayed_flight_cannot_destroy_frame_rate_or_move_baseline():
+    policy = AdaptivePolicy()
+    policy.configure_strategy('auto')
+    feed(policy, 0, 0, .02)
+    for i in range(1, 21):
+        policy.sent(i, 500, now=.1 + i / 60)
+        policy.drained(500, .001)
+    for i in range(1, 21):
+        assert policy.ack(i, now=1.7 + i / 60)
+    assert policy.min_rtt == pytest.approx(.02)
+    assert policy.constrained() and policy.settings()[0] == 12
+    for i in range(21, 28):
+        feed(policy, i, 2.1 + (i - 21) * .1, .03)
+    assert not policy.constrained() and policy.settings()[0] > 12
+
+
+@pytest.mark.parametrize('kind', ['queue', 'blocked', 'large', 'duplicate', 'idle'])
+def test_unreliable_or_incomplete_evidence_cannot_raise_delivery_baseline(kind):
+    policy = AdaptivePolicy()
+    policy.configure_strategy('auto')
+    feed(policy, 0, 0, .02)
+    for i in range(1, 16):
+        if kind == 'duplicate' and i > 1:
+            assert policy.ack(1, now=i)
+            continue
+        feed(policy, i, i * (9 if kind == 'idle' else 2),
+             .65 + (i * .08 if kind == 'queue' else 0),
+             size=400000 if kind == 'large' else 2048,
+             drain=.42 if kind == 'blocked' else .001)
+    assert policy.min_rtt == pytest.approx(.02)
+    assert policy.constrained()
+    assert not policy.ack(1000, now=200)
+    assert policy.outstanding_bytes == 0
+    if kind == 'blocked':
+        assert policy.settings()[0] <= 2
+
+
+def test_delivery_reset_discards_partial_route_evidence():
+    policy = AdaptivePolicy()
+    policy.configure_strategy('video')
+    feed(policy, 0, 0, .02)
+    for i in range(1, 6):
+        feed(policy, i, i, .7)
+    policy.reset_delivery()
+    feed(policy, 6, 6, .7)
+    assert policy.min_rtt == pytest.approx(.02)
+    policy.configure_strategy('auto')
+    feed(policy, 7, 7, .035)
+    assert policy.min_rtt == pytest.approx(.035)
+
+
+@pytest.mark.parametrize('lag, jitter', [(.35, .08), (1.75, .15)])
+def test_variable_but_stable_delivery_resumes_with_a_bounded_margin(lag, jitter):
+    policy = AdaptivePolicy()
+    policy.configure_strategy('auto')
+    feed(policy, 0, 0, .02)
+    for i in range(1, 32):
+        value = lag + jitter * (1, 0, -1, 0, .5, -.5)[(i - 1) % 6]
+        feed(policy, i, i * (lag + jitter + .1), value)
+    assert policy.min_rtt == pytest.approx(lag - jitter)
+    assert not policy.constrained() and policy.settings()[0] >= 12
+    # A fresh large delay must still trip the in-flight limit.
+    feed(policy, 32, 32 * (lag + jitter + .1), lag + .85)
+    assert policy.constrained()
+    policy.sent(33, 33000, now=81)
+    assert not policy.can_capture(now=81.1)
+
+
+def test_delay_is_not_rebased_while_rising_and_backpressure_can_still_cut_to_one():
+    policy = AdaptivePolicy()
+    policy.configure_strategy('video')
+    feed(policy, 0, 0, .02)
+    for i in range(1, 25):
+        feed(policy, i, i * 2, .6 + .02 * i)
+    assert policy.min_rtt == pytest.approx(.02)
+    assert policy.constrained() and 4 <= policy.settings()[0] <= 6
+    for i in range(25, 35):
+        feed(policy, i, i * 2, 1.2, drain=.4)
+    assert policy.settings()[0] == 1
+    assert policy.min_rtt == pytest.approx(.02)
+
+
+def test_ordered_frames_keep_flowing_across_a_delayed_route_and_recovery():
+    policy = AdaptivePolicy()
+    policy.configure_strategy('auto')
+    timeline = deque()
+    sent = 0
+    next_send = 0
+    intervals = []
+    for start, end, lag in ((0, 2, .02), (2, 9, .35), (9, 20, 1.6), (20, 30, .08)):
+        previous = sent
+        for tick in range(start * 200, end * 200):
+            now = tick / 200
+            while timeline and timeline[0][0] <= now:
+                due, seq = timeline.popleft()
+                assert policy.ack(seq, now=due)
+            if now < next_send or not policy.can_capture(now=now):
+                continue
+            sent += 1
+            policy.sent(sent, 2300, now=now)
+            policy.drained(2300, .001)
+            next_send = now + 1 / policy.settings()[0]
+            # Delivery is ordered. A shorter route cannot overtake older frames.
+            delay = lag * (1.05, .95, 1.0)[sent % 3]
+            due = max(now + delay, timeline[-1][0] if timeline else 0)
+            timeline.append((due, sent))
+            assert len(timeline) <= 64
+            assert policy.outstanding_bytes == 2300 * len(timeline)
+        intervals.append(sent - previous)
+    assert intervals[1] >= 84 and intervals[2] >= 44
+    assert intervals[3] >= 150 and not policy.constrained()
 
 
 def test_deferred_preview_does_not_change_lossless_office_contract():
