@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "windows_to_mac": [
+    {
+      "id": "copy-left-control",
+      "mac_shortcuts": true,
+      "physical": [{"vk":17,"scan":29,"extended":false,"down":true},{"vk":67,"scan":46,"extended":false,"down":true},{"vk":67,"scan":46,"extended":false,"down":false},{"vk":17,"scan":29,"extended":false,"down":false}],
+      "wire": [{"type":"key","code":91,"down":true},{"type":"key","code":302,"down":true},{"type":"key","code":302,"down":false},{"type":"key","code":91,"down":false}],
+      "mac_keycodes": [55,8,8,55]
+    },
+    {
+      "id": "interrupt-right-control",
+      "mac_shortcuts": true,
+      "physical": [{"vk":17,"scan":29,"extended":true,"down":true},{"vk":67,"scan":46,"extended":false,"down":true},{"vk":67,"scan":46,"extended":false,"down":false},{"vk":17,"scan":29,"extended":true,"down":false}],
+      "wire": [{"type":"key","code":413,"down":true},{"type":"key","code":302,"down":true},{"type":"key","code":302,"down":false},{"type":"key","code":413,"down":false}],
+      "mac_keycodes": [62,8,8,62]
+    },
+    {
+      "id": "control-with-remap-off",
+      "mac_shortcuts": false,
+      "physical": [{"vk":17,"scan":29,"extended":false,"down":true},{"vk":67,"scan":46,"extended":false,"down":true},{"vk":67,"scan":46,"extended":false,"down":false},{"vk":17,"scan":29,"extended":false,"down":false}],
+      "wire": [{"type":"key","code":285,"down":true},{"type":"key","code":302,"down":true},{"type":"key","code":302,"down":false},{"type":"key","code":285,"down":false}],
+      "mac_keycodes": [59,8,8,59]
+    },
+    {
+      "id": "right-shift-left-arrow",
+      "mac_shortcuts": true,
+      "physical": [{"vk":16,"scan":54,"extended":false,"down":true},{"vk":37,"scan":75,"extended":true,"down":true},{"vk":37,"scan":75,"extended":true,"down":false},{"vk":16,"scan":54,"extended":false,"down":false}],
+      "wire": [{"type":"key","code":310,"down":true},{"type":"key","code":459,"down":true},{"type":"key","code":459,"down":false},{"type":"key","code":310,"down":false}],
+      "mac_keycodes": [60,123,123,60]
+    },
+    {
+      "id": "left-shift-a",
+      "mac_shortcuts": true,
+      "physical": [{"vk":16,"scan":42,"extended":false,"down":true},{"vk":65,"scan":30,"extended":false,"down":true},{"vk":65,"scan":30,"extended":false,"down":false},{"vk":16,"scan":42,"extended":false,"down":false}],
+      "wire": [{"type":"key","code":298,"down":true},{"type":"key","code":286,"down":true},{"type":"key","code":286,"down":false},{"type":"key","code":298,"down":false}],
+      "mac_keycodes": [56,0,0,56]
+    },
+    {
+      "id": "option-left-arrow",
+      "mac_shortcuts": true,
+      "physical": [{"vk":18,"scan":56,"extended":false,"down":true},{"vk":37,"scan":75,"extended":true,"down":true},{"vk":37,"scan":75,"extended":true,"down":false},{"vk":18,"scan":56,"extended":false,"down":false}],
+      "wire": [{"type":"key","code":312,"down":true},{"type":"key","code":459,"down":true},{"type":"key","code":459,"down":false},{"type":"key","code":312,"down":false}],
+      "mac_keycodes": [58,123,123,58]
+    },
+    {
+      "id": "return",
+      "mac_shortcuts": true,
+      "physical": [{"vk":13,"scan":28,"extended":false,"down":true},{"vk":13,"scan":28,"extended":false,"down":false}],
+      "wire": [{"type":"key","code":284,"down":true},{"type":"key","code":284,"down":false}],
+      "mac_keycodes": [36,36]
+    },
+    {
+      "id": "keypad-enter",
+      "mac_shortcuts": true,
+      "physical": [{"vk":13,"scan":28,"extended":true,"down":true},{"vk":13,"scan":28,"extended":true,"down":false}],
+      "wire": [{"type":"key","code":412,"down":true},{"type":"key","code":412,"down":false}],
+      "mac_keycodes": [76,76]
+    },
+    {
+      "id": "forward-delete",
+      "mac_shortcuts": true,
+      "physical": [{"vk":46,"scan":83,"extended":true,"down":true},{"vk":46,"scan":83,"extended":true,"down":false}],
+      "wire": [{"type":"key","code":467,"down":true},{"type":"key","code":467,"down":false}],
+      "mac_keycodes": [117,117]
+    },
+    {
+      "id": "function-12",
+      "mac_shortcuts": true,
+      "physical": [{"vk":123,"scan":88,"extended":false,"down":true},{"vk":123,"scan":88,"extended":false,"down":false}],
+      "wire": [{"type":"key","code":344,"down":true},{"type":"key","code":344,"down":false}],
+      "mac_keycodes": [111,111]
+    },
+    {
+      "id": "focus-loss-release",
+      "mac_shortcuts": true,
+      "physical": [{"vk":17,"scan":29,"extended":false,"down":true},{"vk":16,"scan":42,"extended":false,"down":true},{"vk":90,"scan":44,"extended":false,"down":true},{"release":true}],
+      "wire": [{"type":"key","code":91,"down":true},{"type":"key","code":298,"down":true},{"type":"key","code":300,"down":true},{"type":"key","code":300,"down":false},{"type":"key","code":298,"down":false},{"type":"key","code":91,"down":false}],
+      "mac_keycodes": [55,56,6,6,56,55]
+    },
+    {
+      "id": "copy-menu",
+      "shortcut": [91,67],
+      "wire": [{"type":"key","code":91,"down":true},{"type":"key","code":67,"down":true},{"type":"key","code":67,"down":false},{"type":"key","code":91,"down":false}],
+      "mac_keycodes": [55,8,8,55]
+    },
+    {
+      "id": "toggle-fullscreen-menu",
+      "shortcut": [17,91,70],
+      "wire": [{"type":"key","code":17,"down":true},{"type":"key","code":91,"down":true},{"type":"key","code":70,"down":true},{"type":"key","code":70,"down":false},{"type":"key","code":91,"down":false},{"type":"key","code":17,"down":false}],
+      "mac_keycodes": [59,55,3,3,55,59]
+    },
+    {
+      "id": "toggle-input-source-menu",
+      "shortcut": [17,32],
+      "wire": [{"type":"key","code":17,"down":true},{"type":"key","code":32,"down":true},{"type":"key","code":32,"down":false},{"type":"key","code":17,"down":false}],
+      "mac_keycodes": [59,49,49,59]
+    }
+  ],
+  "apple_to_windows": [
+    {
+      "id": "copy-shortcut",
+      "wire": [{"type":"key","code":17,"down":true},{"type":"key","code":67,"down":true},{"type":"key","code":67,"down":false},{"type":"key","code":17,"down":false}],
+      "win_input": [{"vk":17,"scan":0,"flags":0},{"vk":67,"scan":0,"flags":0},{"vk":67,"scan":0,"flags":2},{"vk":17,"scan":0,"flags":2}]
+    },
+    {
+      "id": "paste-physical",
+      "wire": [{"type":"key","code":285,"down":true},{"type":"key","code":303,"down":true},{"type":"key","code":303,"down":false},{"type":"key","code":285,"down":false}],
+      "win_input": [{"vk":0,"scan":29,"flags":8},{"vk":0,"scan":47,"flags":8},{"vk":0,"scan":47,"flags":10},{"vk":0,"scan":29,"flags":10}]
+    },
+    {
+      "id": "right-control",
+      "wire": [{"type":"key","code":413,"down":true},{"type":"key","code":302,"down":true},{"type":"key","code":302,"down":false},{"type":"key","code":413,"down":false}],
+      "win_input": [{"vk":0,"scan":29,"flags":9},{"vk":0,"scan":46,"flags":8},{"vk":0,"scan":46,"flags":10},{"vk":0,"scan":29,"flags":11}]
+    },
+    {
+      "id": "system-key-explicit",
+      "wire": [{"type":"key","code":91,"down":true},{"type":"key","code":69,"down":true},{"type":"key","code":69,"down":false},{"type":"key","code":91,"down":false}],
+      "win_input": [{"vk":91,"scan":0,"flags":1},{"vk":69,"scan":0,"flags":0},{"vk":69,"scan":0,"flags":2},{"vk":91,"scan":0,"flags":3}]
+    },
+    {
+      "id": "shift-right-arrow",
+      "wire": [{"type":"key","code":298,"down":true},{"type":"key","code":461,"down":true},{"type":"key","code":461,"down":false},{"type":"key","code":298,"down":false}],
+      "win_input": [{"vk":0,"scan":42,"flags":8},{"vk":0,"scan":77,"flags":9},{"vk":0,"scan":77,"flags":11},{"vk":0,"scan":42,"flags":10}]
+    },
+    {
+      "id": "return-keypad-enter",
+      "wire": [{"type":"key","code":284,"down":true},{"type":"key","code":284,"down":false},{"type":"key","code":412,"down":true},{"type":"key","code":412,"down":false}],
+      "win_input": [{"vk":0,"scan":28,"flags":8},{"vk":0,"scan":28,"flags":10},{"vk":0,"scan":28,"flags":9},{"vk":0,"scan":28,"flags":11}]
+    },
+    {
+      "id": "delete-forward",
+      "wire": [{"type":"key","code":467,"down":true},{"type":"key","code":467,"down":false}],
+      "win_input": [{"vk":0,"scan":83,"flags":9},{"vk":0,"scan":83,"flags":11}]
+    },
+    {
+      "id": "held-modifier-with-repeat",
+      "wire": [{"type":"key","code":17,"down":true},{"type":"key","code":17,"down":true},{"type":"key","code":67,"down":true},{"type":"key","code":67,"down":false},{"type":"key","code":67,"down":true},{"type":"key","code":67,"down":false},{"type":"key","code":17,"down":false},{"type":"key","code":17,"down":false}],
+      "win_input": [{"vk":17,"scan":0,"flags":0},{"vk":67,"scan":0,"flags":0},{"vk":67,"scan":0,"flags":2},{"vk":67,"scan":0,"flags":0},{"vk":67,"scan":0,"flags":2},{"vk":17,"scan":0,"flags":2}]
+    },
+    {
+      "id": "stop-releases",
+      "wire": [{"type":"key","code":413,"down":true},{"type":"stop"}],
+      "win_input": [{"vk":0,"scan":29,"flags":9},{"vk":0,"scan":29,"flags":11}]
+    },
+    {
+      "id": "committed-unicode",
+      "wire": [{"type":"text","text":"中A🖱"}],
+      "win_input": [{"vk":0,"scan":20013,"flags":4},{"vk":0,"scan":20013,"flags":6},{"vk":0,"scan":65,"flags":4},{"vk":0,"scan":65,"flags":6},{"vk":0,"scan":55357,"flags":4},{"vk":0,"scan":55357,"flags":6},{"vk":0,"scan":56753,"flags":4},{"vk":0,"scan":56753,"flags":6}]
+    }
+  ]
+}

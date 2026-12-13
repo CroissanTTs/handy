@@ -50,9 +50,15 @@ key.code 支持虚拟键和 PC Set 1 物理扫描码。物理编码为 0x100 | s
 
 ## 双向快捷键约定
 
-Windows 查看器可在「键盘」中选择「控制 Mac 时将左 Ctrl 映射为 ⌘」。默认保留物理键位。启用后，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码 0x19D。菜单中的 Mac 快捷键始终发送明确的虚拟键。例如 ⌘C 为 91 按下、67 按下、67 抬起、91 抬起。实体 C 则会发送物理码 0x12E。退出控制仍用本机 Ctrl + Alt + Home。
+Windows 查看器可在「键盘」中选择「控制 Mac 时将左 Ctrl 映射为 ⌘」。对端明确报告 platform=macos 时默认开启，其他对端默认保留物理键位。启用后，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码 0x19D。菜单中的 Mac 快捷键始终发送明确的虚拟键。例如 ⌘C 为 91 按下、67 按下、67 抬起、91 抬起。实体 C 则会发送物理码 0x12E。退出控制仍用本机 Ctrl + Alt + Home。
 
 建议 Mac 接收端将虚拟键 91、92 分别映射为左右 Command，17 为 Control，18 为 Option，16 为 Shift。请保留物理 Ctrl、Alt、Shift 的原始语义。Mac 控制 Windows 时，可由 Mac 查看器在快捷键模式把 Command 映射成 Windows Ctrl，显式提供 Win 键操作。两端只在发送端选择语义映射，避免重复交换修饰键。
+
+[双向键盘样例](pc-v3-keys.json) 使用合成输入。每条 wire 记录是一条 J 消息的 JSON 内容。只在内存回放，切勿将样例送往真实桌面。
+
+- `windows_to_mac` 有 14 组。physical 中的 vk 是消息虚拟键，scan 是不含前缀的扫描码，extended 表示 E0。release 模拟失去焦点，shortcut 则直接调用菜单组合。mac_keycodes 与 wire 逐项对应，Apple 端可用 `PCKeys.macKey` 核对。0 对应实体 A 键，不能作为未匹配的标记。
+- `apple_to_windows` 有 10 组，覆盖语义快捷键、物理键、重复修饰键、断开释放和已提交的 Unicode 文本。win_input 给出模拟 Windows 接收端产生的 KEYBDINPUT 字段 wVk、wScan、dwFlags，依次记为 vk、scan、flags。text 使用标准 UTF-8 传输，Windows 端逐个 UTF-16 码元生成按下和抬起。stop 用于检查清理，连接中止时也须释放本会话的按键。
+- 使用 `python -m pytest -q tests/test_pc_keyboard_contract.py` 核对 Windows 发送与接收。真实键盘布局、系统保留快捷键和输入法组合状态需要独立验证。
 
 ## 文件
 
