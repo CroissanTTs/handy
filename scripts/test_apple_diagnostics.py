@@ -288,23 +288,31 @@ def test_handycheck_retries_accept_between_plain_and_secure(app_probe, tmp_path)
 
     class Receiver(module.SyntheticReceiver):
         accepts = 0
+        interruptions = 0
 
         async def _accept_socket(self, loop):
-            self.accepts += 1
-            if self.accepts == 2:
-                # Simulate one accept failure after plain TCP. No OS reset or extra client.
+            # In every other comparison fail once between plain TCP and TLS.
+            # The same receiver must continue accepting without restarting.
+            if self.accepts == 4 * self.interruptions + 1:
+                self.interruptions += 1
                 raise ConnectionResetError()
-            return await super()._accept_socket(loop)
+            raw = await super()._accept_socket(loop)
+            self.accepts += 1
+            return raw
 
     receiver = Receiver(tmp_path, "127.0.0.1", "127.0.0.1", 0)
     receiver.start()
     try:
-        drive(app_probe, "compare_hello", tmp_path, receiver.port)
-        assert not receiver._accept_task.done()
-        assert receiver.tally["accept_errors"] == 1 and not receiver.tally["filtered"]
-        assert receiver.tally["connections"] == 2 and receiver.tally["hello"] == 1
-        assert not any(receiver.tally[k] for k in ("requests", "paired", "ready", "ack", "media_bytes"))
-        assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
+        for count in range(1, 25):
+            # Both route preferences see six ordinary and six interrupted comparisons.
+            case = "compare_preferred" if count % 4 in (2, 3) else "compare_hello"
+            drive(app_probe, case, tmp_path, receiver.port)
+            assert not receiver._accept_task.done()
+            assert receiver.tally["accept_errors"] == receiver.interruptions == (count + 1) // 2
+            assert receiver.tally["connections"] == receiver.accepts == count * 2
+            assert receiver.tally["hello"] == count
+            assert not any(receiver.tally[k] for k in ("filtered", "requests", "paired", "ready", "ack", "media_bytes"))
+            assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
     finally:
         receiver.stop()
 
