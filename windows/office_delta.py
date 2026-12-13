@@ -72,6 +72,9 @@ class TileEncoder:
                     offsets[sy - y] += 1
         best = (0, 0, 0)
         for delta, _ in offsets.most_common(6):
+            # Only a strictly longer run can replace the current candidate.
+            if h - abs(delta) <= best[2]:
+                continue
             start, run = max(0, -delta), 0
             for y in range(start, min(h, h - delta)):
                 if ar[y + delta] == br[y]:
@@ -83,10 +86,15 @@ class TileEncoder:
         if best[2] >= 64:
             sy, dy, height = best
             if width != w:
-                src = old.crop((left, top + sy, right, top + sy + height))
-                dst = new.crop((left, top + dy, right, top + dy + height))
-                if ImageChops.difference(src, dst).getbbox() is not None:
-                    return None
+                # Row samples only locate a candidate. Compare every RGB byte
+                # in bounded strips, avoiding two full crops plus a diff image.
+                rows = min(128, 65536 // w)
+                for y in range(0, height, rows):
+                    end = min(y + rows, height)
+                    src = old.crop((left, top + sy + y, right, top + sy + end))
+                    dst = new.crop((left, top + dy + y, right, top + dy + end))
+                    if src.tobytes() != dst.tobytes():
+                        return None
             return (left, top + sy, left, top + dy, w, height)
         return None
 

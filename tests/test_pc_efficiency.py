@@ -83,6 +83,38 @@ def test_scroll_sample_never_hides_an_unsampled_pixel(dy):
     assert d.apply(e.encode(moved)).tobytes() == moved.tobytes()
 
 
+def test_scroll_verification_bounds_scratch_size_and_checks_every_strip(monkeypatch):
+    # Off-centre scrolling pane, not an entire desktop. At 1024 pixels
+    # across, 64 rows are a full strip and the last strip is incomplete.
+    width, height, dy = 1024, 349, 9
+    size = (width, height)
+    pane = Image.frombytes('RGB', size, random.Random(8).randbytes(width * height * 3))
+    old = Image.new('RGB', (width + 31, height + 25), 'black')
+    old.paste(pane, (11, 13))
+    new = old.copy()
+    new.paste(ImageChops.offset(pane, 0, -dy), (11, 13))
+    box = (11, 13, 11 + width, 13 + height)
+    crop = Image.Image.crop
+    scratch = []
+
+    def bounded_crop(image, bounds):
+        left, top, right, bottom = bounds
+        scratch.append((right - left) * (bottom - top))
+        return crop(image, bounds)
+
+    monkeypatch.setattr(Image.Image, 'crop', bounded_crop)
+    assert TileEncoder._scroll(old, new, box) == (11, 13 + dy, 11, 13, width, height - dy)
+    assert max(scratch) <= 65536
+    for index, row in enumerate((0, 63, 64, 127, 128, 191, 192, 255, 256, 319, 320, height - dy - 1)):
+        point = (11, 13 + row)  # Left edge is outside the sampled columns.
+        original = new.getpixel(point)
+        changed = list(original)
+        changed[index % 3] ^= 1
+        new.putpixel(point, tuple(changed))
+        assert TileEncoder._scroll(old, new, box) is None
+        new.putpixel(point, original)
+
+
 def test_correctness_across_fast_motion_single_pixel_and_quiet_repair(monkeypatch):
     # Codec selection is tested independently from x264 speed.
     monkeypatch.setattr(H264Encoder, 'encode', lambda *args: b'\0\0\0\1\x65\x01')
