@@ -138,17 +138,14 @@ public final class PCSession {
     }
 
     private func openingError(_ error: NWError, waiting: Bool) {
-        let denied = connection?.currentPath?.unsatisfiedReason == .localNetworkDenied
-        if let (step, reason) = PCStep.transportIssue(error, localNetworkDenied: denied) {
-            reached(step)
-            if step == .permission {
-                // The system may still be showing its first-use prompt.
-                if !waiting { finish(reason) }
-            } else if !waiting || error == .posix(.ECONNREFUSED) {
-                finish(reason, .transport(error))
-            }
-        } else if !waiting {
-            finish("连接失败，请检查网络和对方接收状态", .transport(error))
+        var current = step
+        if let path = connection?.currentPath, path.status != .satisfied {
+            current = current.pathUpdate(path.status, reason: path.unsatisfiedReason)
+        }
+        let issue = current.transportIssue(error, waiting: waiting)
+        reached(issue.step)
+        if let failure = issue.failure {
+            finish(failure, issue.step.blocksRetry ? .terminal : .transport(error))
         }
     }
 
@@ -156,11 +153,15 @@ public final class PCSession {
         queue.async {
             guard self.connection == nil, self.stage == .opening else { return }
             guard self.pair || pin != nil else { return self.finish("请先配对") }
-            guard port > 0, let endpoint = NWEndpoint.Port(rawValue: port),
-                  let host = PCDestination.validated(host) else { return self.finish("请输入有效的 IP 或主机名，无需端口") }
+            guard port > 0, let endpoint = NWEndpoint.Port(rawValue: port) else { return self.finish("端口无效") }
+            let destination: String
+            switch PCDestination.parse(host) {
+            case .success(let name): destination = name
+            case .failure(let error): return self.finish(error.rawValue)
+            }
             self.started = ProcessInfo.processInfo.systemUptime
             self.reached(.tcp)
-            let link = PCTransport.client(host: host, port: endpoint, pin: pin, pair: self.pair,
+            let link = PCTransport.client(host: destination, port: endpoint, pin: pin, pair: self.pair,
                                           queue: self.queue) { [weak self] fingerprint in
                 self?.reached(.tls)
                 guard let fingerprint else {
@@ -172,8 +173,7 @@ public final class PCSession {
             self.connection = link
             link.pathUpdateHandler = { [weak self] path in
                 guard let self, self.stage == .opening else { return }
-                if path.unsatisfiedReason == .localNetworkDenied { self.reached(.permission) }
-                else if self.step == .permission && path.status == .satisfied { self.reached(.tcp) }
+                self.reached(self.step.pathUpdate(path.status, reason: path.unsatisfiedReason))
             }
             link.stateUpdateHandler = { [weak self] state in
                 guard let self, self.stage != .ended else { return }
@@ -195,8 +195,7 @@ public final class PCSession {
                 if let repair = self.repairDeadline, repair <= (self.firstFrameDeadline ?? .distantFuture) {
                     self.finish("等待无损恢复超时")
                 } else {
-                    let terminal = self.step == .approval || self.step == .permission
-                    self.finish(self.step.timeout, terminal ? .terminal : .network)
+                    self.finish(self.step.timeout, self.step.blocksRetry ? .terminal : .network)
                 }
             }
             self.deadline = timer

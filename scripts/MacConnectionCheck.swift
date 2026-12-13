@@ -5,12 +5,13 @@ import OfficeDisplayCore
 /// In-memory stand-in for the user's normal Keychain. The temporary route must never consult it.
 private enum MemoryStore: ClientDeviceStore {
     static var reads = 0, writes = 0
+    static var lastHost: String?
     static var saved: String? = String(repeating: "0", count: 64)
     static let key = Curve25519.Signing.PrivateKey()
     static func read(_ account: String) -> Data? { reads += 1; return key.rawRepresentation }
     static func identity() -> Curve25519.Signing.PrivateKey { reads += 1; return key }
-    static func pin(_ address: String) -> String? { reads += 1; return saved }
-    static func remember(_ address: String, fingerprint: String) { saved = fingerprint; writes += 1 }
+    static func pin(_ address: String) -> String? { lastHost = address; reads += 1; return saved }
+    static func remember(_ address: String, fingerprint: String) { lastHost = address; saved = fingerprint; writes += 1 }
     static func forget(_ address: String) { saved = nil; writes += 1 }
 }
 
@@ -54,10 +55,15 @@ struct MacConnectionCheck {
                             limits: .init(approvalSeconds: test == "approval" ? 1 : 10,
                                           firstFrameSeconds: test == "first_frame" ? 1 : 10))
         defer { remote.disconnect() }
-        let temporary = !["pin", "permanent"].contains(test)
+        let temporary = !["pin", "pin_port", "permanent", "wrong_port"].contains(test)
         if test == "permanent" { MemoryStore.saved = nil }
         let oldBinding = MemoryStore.saved
-        remote.address = test == "address" ? "host:wrong" : "127.0.0.1"
+        switch test {
+        case "address": remote.address = "host:wrong"
+        case "wrong_port": remote.address = "127.0.0.1:1234"
+        case "default_port", "pin_port": remote.address = " 127.0.0.1:47993 "
+        default: remote.address = "127.0.0.1"
+        }
         if test == "invalid_mode" { remote.mode = .control }
         remote.connect(temporary: temporary)
         try await waitFor { !remote.busy || remote.code != nil }
@@ -76,7 +82,10 @@ struct MacConnectionCheck {
         let times = remote.diagnostics.map(\.elapsedMS)
         try require(times == times.sorted() && steps.first == .address, "Invalid timeline")
         try require(!remote.status.contains(remote.address) && !remote.status.contains("NWError"), "Unsanitized status")
-        if ["success", "pattern", "permanent", "drop"].contains(test) {
+        if ["default_port", "pin_port"].contains(test) {
+            try require(remote.address == "127.0.0.1", "Host changed by default port")
+        }
+        if ["success", "default_port", "pattern", "permanent", "drop"].contains(test) {
             let expected: [PCStep] = [.address, temporary ? .temporaryIdentity : .identity, .tcp, .tls, .hello, .approval, .confirmation,
                                      .tcp, .tls, .hello, .authorization, .firstFrame, .ready]
             try require(steps == expected, "Unexpected progression")
@@ -107,6 +116,8 @@ struct MacConnectionCheck {
         } else {
             let failures: [String: (PCStep, String)] = [
                 "address": (.address, "有效的 IP"), "invalid_mode": (.address, "仅支持显示"),
+                "wrong_port": (.address, "仅使用 TCP 47993"), "tls": (.tls, "TLS 握手失败"),
+                "pin_port": (.tls, "证书指纹已变更"),
                 "refused": (.tcp, "连接被拒绝"), "silent": (.tcp, "尚未收到主机证书"), "pin": (.tls, "证书"),
                 "hello": (.hello, "主机身份"), "approval": (.approval, "批准配对超时"),
                 "denied": (.approval, "拒绝"), "first_frame": (.firstFrame, "首帧超时"),
@@ -132,6 +143,11 @@ struct MacConnectionCheck {
             try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "Normal pin not saved")
         } else {
             try require(MemoryStore.writes == 0 && MemoryStore.saved == oldBinding, "Mismatched pin overwritten")
+            if test == "wrong_port" {
+                try require(MemoryStore.reads == 0 && steps == [.address], "Unsupported port reached identity")
+            } else {
+                try require(MemoryStore.lastHost == "127.0.0.1", "Wrong Keychain lookup")
+            }
         }
         print("Verified", test, "stages", steps.count)
     }

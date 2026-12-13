@@ -64,7 +64,7 @@ struct Home: View {
             NavigationStack {
                 Form {
                     Section("被控电脑") {
-                        TextField("IP 地址或主机名", text: $remote.address)
+                        TextField("IP 或主机名（可带 :47993）", text: $remote.address)
                             .autocorrectionDisabled()
                             #if os(iOS)
                             .textInputAutocapitalization(.never)

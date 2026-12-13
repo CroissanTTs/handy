@@ -4,31 +4,86 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCDiagnosticsTests: XCTestCase {
-    func testDestinationRejectsPortsMalformedAddressesAndURLs() {
-        XCTAssertEqual(PCDestination.validated("  OFFICE-PC.local \n"), "office-pc.local")
-        XCTAssertEqual(PCDestination.validated("127.0.0.1"), "127.0.0.1")
-        XCTAssertEqual(PCDestination.validated("::1"), "::1")
-        XCTAssertEqual(PCDestination.validated("test-machine"), "test-machine")
-        for bad in ["", ":::", "x:47993", "[::1]:47993", "example.invalid/path", "https://example.invalid",
-                    "127.0.0.1:80", "127.0.1", "127.0.0.999", "127.0..1", "..", ".", "-x", "y-", "z..t",
+    func testDefaultPortAndBareHostUseTheSameBinding() {
+        for name in ["127.0.0.1", "test-machine", "office-pc.local", "host.example.invalid."] {
+            XCTAssertEqual(PCDestination.validated(name), name)
+            XCTAssertEqual(PCDestination.validated("  " + name.uppercased() + ":47993\n"), name)
+        }
+        for port in ["0", "1", "47992", "65535", "65536", "047993"] {
+            for name in ["127.0.0.1", "test-machine", "[::1]"] {
+                XCTAssertEqual(PCDestination.parse(name + ":" + port), .failure(.port))
+            }
+        }
+    }
+
+    func testBareIPv6IsNeverSplitAtItsLastGroup() {
+        for ip in ["::1", "2001:db8::4799", "2001:db8:0:0:0:0:0:99", "::ffff:127.0.0.1"] {
+            XCTAssertEqual(PCDestination.validated(ip), ip)
+            XCTAssertEqual(PCDestination.validated("[" + ip + "]"), ip)
+            XCTAssertEqual(PCDestination.validated("[" + ip + "]:47993"), ip)
+        }
+        XCTAssertEqual(PCDestination.parse("2001:db8::1:47993"), .failure(.ipv6))
+    }
+
+    func testDestinationRejectsMalformedAddressesAndURLs() {
+        for bad in ["", ":::", ":47993", "x:", "x:bad", "example.invalid/path", "https://example.invalid",
+                    "[::1", "[::1]:", "[]:47993", "host]", "x[:47993", "[::1]x", "[::1]:47993:47993",
+                    "[127.0.0.1]:47993", "127.0.1", "127.0.0.999", "127.0..1", "..", ".", "-x", "y-", "z..t",
                     "test @host", "a." + String(repeating: "b", count: 64), "user@example.invalid"] {
             XCTAssertNil(PCDestination.validated(bad), bad)
         }
     }
 
+    func testPathRestrictionSurvivesGenericWaitingAndCanClear() {
+        var paths: [(NWPath.UnsatisfiedReason, PCStep)] = [
+            (.localNetworkDenied, .localNetworkDenied), (.wifiDenied, .wifiDenied),
+            (.cellularDenied, .cellularDenied)
+        ]
+        if #available(iOS 17, macOS 14, *) { paths.append((.vpnInactive, .vpnInactive)) }
+        for (reason, expected) in paths {
+            let denied = PCStep.tcp.pathUpdate(.unsatisfied, reason: reason)
+            XCTAssertEqual(denied, expected)
+            XCTAssertTrue(denied.blocksRetry)
+            XCTAssertEqual(denied.pathUpdate(.unsatisfied, reason: .notAvailable), expected)
+            let waiting = denied.transportIssue(.posix(.ENETDOWN), waiting: true)
+            XCTAssertEqual(waiting.step, expected)
+            XCTAssertNil(waiting.failure)
+            XCTAssertEqual(denied.transportIssue(.posix(.EPERM), waiting: false).failure, expected.timeout)
+            XCTAssertEqual(PCStep.unreachable.pathUpdate(.unsatisfied, reason: reason), expected)
+            XCTAssertEqual(denied.pathUpdate(.satisfied, reason: .notAvailable), .tcp)
+        }
+        XCTAssertTrue(PCStep.localNetworkDenied.timeout.contains("本地网络"))
+        XCTAssertEqual(PCStep.tls.pathUpdate(.satisfied, reason: .notAvailable), .tls)
+    }
+
     func testPermissionNeedsAnExplicitSystemSignal() {
-        XCTAssertEqual(PCStep.transportIssue(.posix(.ENETDOWN), localNetworkDenied: true)?.0, .permission)
         for code in [POSIXErrorCode.EPERM, .EACCES] {
-            XCTAssertEqual(PCStep.transportIssue(.posix(code), localNetworkDenied: false)?.0, .permission)
+            XCTAssertEqual(PCStep.tcp.transportIssue(.posix(code), waiting: true).step, .permission)
         }
-        for code in [POSIXErrorCode.ENETDOWN, .ECONNREFUSED, .EHOSTUNREACH] {
-            XCTAssertEqual(PCStep.transportIssue(.posix(code), localNetworkDenied: false)?.0, .tcp)
+        for code in [POSIXErrorCode.ENETDOWN, .ENETUNREACH, .EHOSTUNREACH] {
+            let issue = PCStep.tcp.transportIssue(.posix(code), waiting: true)
+            XCTAssertEqual(issue.step, .unreachable)
+            XCTAssertNil(issue.failure)
+            XCTAssertFalse(issue.step.blocksRetry)
         }
-        XCTAssertEqual(PCStep.transportIssue(.tls(errSSLBadCert), localNetworkDenied: false)?.0, .tls)
+        XCTAssertEqual(PCStep.tcp.pathUpdate(.requiresConnection, reason: .notAvailable), .waiting)
+        XCTAssertEqual(PCStep.tcp.transportIssue(.posix(.ETIMEDOUT), waiting: true).step, .waiting)
+        XCTAssertEqual(PCStep.tcp.transportIssue(.dns(0), waiting: true).step, .dns)
+        for waiting in [true, false] {
+            let tls = PCStep.tcp.transportIssue(.tls(errSSLBadCert), waiting: waiting)
+            XCTAssertEqual(tls.step, .tls)
+            XCTAssertTrue(tls.step.blocksRetry)
+            XCTAssertTrue(tls.failure?.contains("TLS 握手失败") == true)
+            let refusal = PCStep.tcp.transportIssue(.posix(.ECONNREFUSED), waiting: waiting)
+            XCTAssertEqual(refusal.step, .tcp)
+            XCTAssertTrue(refusal.failure?.contains("TCP 连接被拒绝") == true)
+        }
     }
 
     func testTimeoutDescriptionsAndLimits() {
-        let phases: [PCStep] = [.tcp, .permission, .tls, .hello, .approval, .authorization, .firstFrame, .controls, .ready]
+        let phases: [PCStep] = [.tcp, .waiting, .permission, .localNetworkDenied, .wifiDenied, .cellularDenied,
+                                .vpnInactive, .dns, .unreachable, .tls, .hello, .approval, .authorization,
+                                .firstFrame, .controls, .ready]
         XCTAssertEqual(Set(phases.map(\.timeout)).count, phases.count)
         XCTAssertEqual(PCStartLimits().approval, 100)
         XCTAssertEqual(PCStartLimits().firstFrame, 35)

@@ -1,8 +1,10 @@
 """Run the real Swift app model against scoped test fixtures. No live receiver or user identity."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import platform
 import socket
+import ssl
 import subprocess
 import time
 
@@ -54,7 +56,7 @@ def drive(program, case, folder, port, receiver=None, seen=None):
                 child.terminate()
 
 
-@pytest.mark.parametrize("case", ["address", "invalid_mode", "refused", "silent"])
+@pytest.mark.parametrize("case", ["address", "invalid_mode", "wrong_port", "refused", "silent"])
 def test_no_listener(app_probe, tmp_path, case):
     # On macOS a bound TCP socket can silently drop SYNs. Close it for the refused case.
     with socket.socket() as unused:
@@ -67,8 +69,30 @@ def test_no_listener(app_probe, tmp_path, case):
         drive(app_probe, case, tmp_path, port)
 
 
-@pytest.mark.parametrize("case", ["pin", "hello", "approval", "denied", "address_change", "rotated",
-                                  "unauthorized", "first_frame", "success", "permanent", "drop"])
+def test_tls_failure(app_probe, tmp_path):
+    # A TLS server with no certificate rejects the ClientHello before any PC handshake.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    with socket.socket() as server, ThreadPoolExecutor(max_workers=1) as worker:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        server.settimeout(12)
+
+        def reject():
+            client, (host, _) = server.accept()
+            with client:
+                assert host == "127.0.0.1"
+                client.settimeout(5)
+                with pytest.raises(ssl.SSLError):
+                    context.wrap_socket(client, server_side=True)
+
+        refusal = worker.submit(reject)
+        drive(app_probe, "tls", tmp_path, server.getsockname()[1])
+        refusal.result(timeout=10)
+
+
+@pytest.mark.parametrize("case", ["pin", "pin_port", "hello", "approval", "denied", "address_change", "rotated",
+                                  "unauthorized", "first_frame", "success", "default_port", "permanent", "drop"])
 def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
@@ -112,8 +136,8 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         monkeypatch.setattr(receiver, "_frames_v2", keepalive_without_picture)
     drive(app_probe, case, folder, receiver.port, receiver,
           lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events))
-    expected = [] if case in ("pin", "hello") else ["pair"]
-    if case in ("first_frame", "success", "permanent", "drop", "unauthorized"):
+    expected = [] if case in ("pin", "pin_port", "hello") else ["pair"]
+    if case in ("first_frame", "success", "default_port", "permanent", "drop", "unauthorized"):
         expected.append("adaptive-v3")
     assert [p["codec"] for p in proofs] == expected
     if len(expected) == 2:
@@ -121,9 +145,9 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert proofs[0]["signature"] != proofs[1]["signature"]
     if case == "first_frame":
         assert len(pongs) >= 5
-    if case not in ("success", "permanent", "drop"):
+    if case not in ("success", "default_port", "permanent", "drop"):
         assert not captures
-    if case in ("success", "permanent"):
+    if case in ("success", "default_port", "permanent"):
         events = [e for target in inputs for e in target.events]
         assert [e["down"] for e in events if e["type"] == "button"] == [True, False]
         assert [e["text"] for e in events if e["type"] == "text"] == ["SYNTHETIC"]

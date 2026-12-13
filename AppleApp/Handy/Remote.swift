@@ -77,8 +77,11 @@ final class Remote: ObservableObject {
         diagnostics.removeAll()
         endMS = nil
         record(.address)
-        guard let host = PCDestination.validated(address) else {
-            status = "请输入有效的 IP 或主机名，无需端口"
+        let host: String
+        switch PCDestination.parse(address) {
+        case .success(let name): host = name
+        case .failure(let error):
+            status = error.rawValue
             return
         }
         address = host
