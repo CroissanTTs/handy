@@ -57,9 +57,28 @@ def test_media_timing_separates_budget_wait_from_actual_drain(monkeypatch,tmp_pa
     assert 0<timing['drain']<.02
 
 
-def test_startup_diagnostics_record_completed_mode_and_first_render_ack(service):
+@pytest.mark.parametrize('early_ack', [False, True])
+def test_startup_diagnostics_record_completed_mode_and_first_render_ack(service, monkeypatch, early_ack):
     receiver,connect,auth,captures,inputs,_,path=service
     displays,_=setup(receiver)
+    if early_ack:
+        # The receiver registers the sequence when the last bytes are queued.
+        # Its control task can see the ACK before the media drain task resumes.
+        drain, log = receiver._media_drain, receiver._log
+        acknowledged = threading.Event()
+        def record(message):
+            log(message)
+            if 'first_render_ack_ms=' in message:
+                acknowledged.set()
+        async def finish_after_ack(writer, deadline, typ, total, queued, started):
+            await drain(writer, deadline, typ, total, queued, started)
+            if total == queued and not acknowledged.is_set():
+                until_ack = time.monotonic() + 1
+                while not acknowledged.is_set() and time.monotonic() < until_ack:
+                    await asyncio.sleep(.005)
+                await asyncio.sleep(.03)
+        monkeypatch.setattr(receiver, '_log', record)
+        monkeypatch.setattr(receiver, '_media_drain', finish_after_ack)
     class CheckedCapture(FakeCapture):
         async def read(self):
             assert displays[0].calls[-1][2], 'Capture starts only after display configuration completes'
@@ -72,15 +91,19 @@ def test_startup_diagnostics_record_completed_mode_and_first_render_ack(service)
             kind,payload=receive(sock)
             if kind in (b'F',b'V'):break
         send(sock,{'type':'ack','sequence':struct.unpack_from('!I',payload,2)[0]})
-        deadline=time.monotonic()+1
+        fields = ('startup_display elapsed_ms=', 'startup_first_frame capture_ms=',
+                  'budget_wait_ms=', 'sampling_fps=', 'first_render_ack_ms=')
+        deadline=time.monotonic()+2
         while time.monotonic()<deadline:
             text=(path/'office.log').read_text()
-            if 'first_render_ack_ms=' in text:break
+            if all(field in text for field in fields):break
             time.sleep(.01)
         assert 'startup_display elapsed_ms=' in text
         assert 'startup_first_frame capture_ms=' in text
         assert 'budget_wait_ms=' in text and 'sampling_fps=' in text
         assert 'first_render_ack_ms=' in text
+        if early_ack:
+            assert text.index('first_render_ack_ms=') < text.index('startup_first_frame capture_ms=')
 
 
 def join(sock, auth, value=None):
