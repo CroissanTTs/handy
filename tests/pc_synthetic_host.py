@@ -6,6 +6,7 @@ too. Do not replace a trusted production entry with this test identity.
 """
 import argparse
 from collections import Counter, deque
+from datetime import datetime, timedelta, timezone
 import ipaddress
 from pathlib import Path
 import statistics
@@ -15,15 +16,29 @@ import threading
 import time
 import tkinter as tk
 
-from cryptography.hazmat.primitives import serialization
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from PIL import Image, ImageDraw, ImageFont, ImageChops
 
-from tests.test_office_server import identity
 from windows.office_server import OfficeReceiver, ProtocolError
 
 
 SIZE = 1920, 1080
 clock = time.perf_counter
+
+
+def identity():
+    """The pattern receiver never loads a private identity from the real app."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    common = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Handy synthetic test')])
+    now = datetime.now(timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(common).issuer_name(common)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5)).not_valid_after(now + timedelta(minutes=20))
+            .sign(key, hashes.SHA256()))
+    return key, cert
 
 
 def private_ip(value):
@@ -108,6 +123,7 @@ class Pattern:
     def close(self):
         pass
 
+
 class SyntheticReceiver(OfficeReceiver):
     def __init__(self, folder, bind, peer, port=47993):
         # A new private temporary directory only, never an existing host identity.
@@ -128,6 +144,8 @@ class SyntheticReceiver(OfficeReceiver):
         self.first = None
         self.done_at = None
         self.active_at = None
+        self.last_stage = ''
+        self.last_arrival = 0
         super().__init__(data, host=private_ip(bind), port=port, capture_factory=lambda:self.pattern,
                          input_factory=lambda:self.pattern, display_factory=lambda _:Display(),
                          readonly_display_factory=lambda _:Display())
@@ -137,6 +155,7 @@ class SyntheticReceiver(OfficeReceiver):
             raw.close()
             return
         self.tally['connections'] += 1
+        self.last_arrival = clock()
         await super()._connection(raw)
 
     async def _read(self, reader):
@@ -145,6 +164,7 @@ class SyntheticReceiver(OfficeReceiver):
         if kind in ('auth', 'pc_auth'):
             if kind != 'pc_auth' or message.get('codec') not in ('pair', 'adaptive-v3'):
                 raise ProtocolError('Test pattern only')
+            self.tally['requests'] += 1
         if kind == 'config':
             if (message.get('role') != 'display' or message.get('display') is not True
                     or message.get('adapt') is not False):
@@ -167,8 +187,12 @@ class SyntheticReceiver(OfficeReceiver):
         return message
 
     async def _write(self, writer, lock, typ, value, *args, **kwargs):
-        if typ == b'J' and value.get('type') == 'ready':
-            value = dict(value,capabilities=['input','h264'])
+        if typ == b'J':
+            kind = value.get('type')
+            if kind in ('hello', 'paired', 'denied', 'ready'):
+                self.tally[kind] += 1
+            if kind == 'ready':
+                value = dict(value,capabilities=['input','h264'])
         elif typ in (b'V',b'F',b'H'):
             if value[1] & 2:
                 self.tally[typ.decode()] += 1
@@ -185,7 +209,8 @@ class SyntheticReceiver(OfficeReceiver):
             self.done_at = clock()
         if event.startswith(('session_failed','session_rejected')):
             self.tally['failed'] += 1
-            print('Receiver stage',event.split(' stage=')[-1].split(' ')[0] if ' stage=' in event else 'failed',flush=True)
+            self.last_stage = event.split(' stage=')[-1].split(' ')[0] if ' stage=' in event else 'failed'
+            print('Receiver stage', self.last_stage, flush=True)
 
     def summary(self):
         acks = list(self.acks)

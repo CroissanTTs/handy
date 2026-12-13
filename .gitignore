@@ -44,5 +44,6 @@ Transfers/
 paired-state*.json
 pc-authorized.json
 pc-peers.json
+targets.json
 sunshine.conf
 sunshine_state.json

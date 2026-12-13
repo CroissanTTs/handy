@@ -74,10 +74,39 @@ def test_test_pattern_receives_only_fake_events_and_acknowledgments(tmp_path):
                     desk.send(dict(type='pointer_button',button=1,down=down,x=73,y=75))
                 desk.send(dict(type='text',text='SYNTHETIC'))
                 wait_for(lambda: server.pattern.counts['text']==1 and server.tally['ack']>=1)
+                assert server.tally['connections'] == server.tally['hello'] == server.tally['requests'] == 2
+                assert server.tally['paired'] == server.tally['ready'] == 1
                 assert server.pattern.cursor_position() == (73,75)
                 assert server.pattern.counts['button'] == 2
                 assert 'SYNTHETIC' not in str(server.summary())
             finally:
                 desk.peer.cancel()
+    finally:
+        server.stop()
+
+
+def test_distinguish_tcp_probe_from_tls_and_pc_request(tmp_path):
+    import socket
+    import ssl
+
+    server = SyntheticReceiver(tmp_path, '127.0.0.1', '127.0.0.1', 0)
+    server.start()
+    try:
+        target = (server.host, server.port)
+        with socket.create_connection(target, timeout=3):
+            pass
+        wait_for(lambda: server.last_stage == 'tls')
+        assert server.tally['connections'] == 1
+        assert not server.tally['hello'] and not server.tally['requests']
+        assert not server.done_at and not server.pc_pairs.reviews()
+        context = ssl.create_default_context(cafile=str(tmp_path/'credentials'/'cert.pem'))
+        context.check_hostname = False
+        with socket.create_connection(target, timeout=3) as raw:
+            with context.wrap_socket(raw) as encrypted:
+                assert encrypted.recv(5)[-1:] == b'J'
+                assert server.tally['connections'] == 2
+                assert server.tally['hello'] == 1 and not server.tally['requests']
+        wait_for(lambda: server.last_stage == 'auth')
+        assert not server.done_at and not server.pc_pairs.reviews()
     finally:
         server.stop()
