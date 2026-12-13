@@ -6,6 +6,34 @@ import av
 from PIL import Image
 
 
+def _pack_rgb(image, frame):
+    """Pack directly into a reusable, aligned RGB plane in bounded chunks."""
+    plane = frame.planes[0]
+    stride = plane.line_size
+    target = memoryview(plane)
+    total = stride * image.height
+    if (image.mode != 'RGB' or frame.format.name != 'rgb24'
+            or image.size != (frame.width, frame.height)
+            or stride < 3 * image.width or len(target) != total):
+        raise ValueError('Unexpected RGB layout')
+    image.load()
+    # Same raw encoder as Image.tobytes, without its list of chunks and
+    # the subsequent multi-megabyte join. Pillow's raw encoder is optional.
+    encoder = Image.core.raw_encoder('RGB', 'RGB', stride, 1)
+    encoder.setimage(image.im, (0, 0, *image.size))
+    offset = 0
+    while True:
+        count, status, block = encoder.encode(256 * 1024)
+        if count != len(block) or offset + count > total or status < 0 or (not status and not count):
+            raise ValueError('Incomplete RGB block')
+        target[offset:offset+count] = block
+        offset += count
+        if status:
+            if status != 1 or offset != total:
+                raise ValueError('Incomplete RGB frame')
+            break
+
+
 class H264Encoder:
     def __init__(self, width, height, fps=30, bitrate=2000000, *, low_bandwidth=False):
         if (type(width) is not int or type(height) is not int or
@@ -25,6 +53,8 @@ class H264Encoder:
         # Reuse swscale across pictures instead of starting an automatic
         # machine-wide worker pool for each RGB conversion.
         self.converter = av.video.reformatter.VideoReformatter()
+        self._rgb = None
+        self._pack = width * height >= 640 * 360
         self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2
         self.codec.thread_count = self.workers
         self.codec.gop_size = fps * 2
@@ -53,8 +83,18 @@ class H264Encoder:
             if self.height % 2:
                 padded.paste(padded.crop((0, self.height - 1, self.coded_width, self.height)), (0, self.height))
             image = padded
-        frame = self.converter.reformat(av.VideoFrame.from_image(image), format='yuv420p',
-                                        threads=self.workers)
+        if self._rgb is None:
+            self._rgb = av.VideoFrame(*image.size, format='rgb24')
+        if self._pack:
+            try:
+                _pack_rgb(image, self._rgb)
+            except (AttributeError, TypeError, BufferError, RuntimeError, ValueError, OverflowError):
+                # Different Pillow/PyAV builds can change the raw interface.
+                # Replace every visible row before reusing this frame.
+                self._pack = False
+        if not self._pack:
+            self._rgb.set_image(image)
+        frame = self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers)
         frame.pts = self.index
         self.index += 1
         packets = self.codec.encode(frame)
@@ -71,3 +111,4 @@ class H264Encoder:
         # releases the AVCodecContext on its single worker thread.
         self.codec = None
         self.converter = None
+        self._rgb = None

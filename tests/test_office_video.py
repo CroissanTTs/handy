@@ -1,11 +1,45 @@
 """CPU-only synthetic H.264 encode/decode; never capture a real desktop."""
 import io
+import random
 
 import av
 import pytest
 from PIL import Image, ImageDraw
 
-from windows.office_video import H264Encoder
+from windows.office_video import H264Encoder, _pack_rgb
+
+
+@pytest.mark.parametrize('size', [(2, 2), (322, 182), (640, 360), (1278, 720), (1920, 1080)])
+def test_chunked_plane_and_reuse_preserve_every_rgb_row(size):
+    frame = av.VideoFrame(*size, format='rgb24')
+    for n in (0, 1):
+        raw = random.Random(n).randbytes(3 * size[0] * size[1])
+        _pack_rgb(Image.frombytes('RGB', size, raw), frame)
+        plane = frame.planes[0]
+        assert Image.frombytes('RGB', size, plane, 'raw', 'RGB', plane.line_size, 1).tobytes() == raw
+
+
+def test_partial_rgb_write_recovers_same_access_units_and_stays_on_fallback(monkeypatch):
+    from windows import office_video
+    enc = H264Encoder(641, 361)
+    ref = H264Encoder(641, 361)
+    ref._pack = False
+    failures = []
+    def incompatible(image, frame):
+        failures.append(1)
+        memoryview(frame.planes[0])[:50] = bytes(50)
+        raise ValueError('Simulated unavailable raw encoder')
+    try:
+        for n, image in enumerate(clip(641, 361, 6)):
+            if n == 2:
+                assert enc._pack
+                monkeypatch.setattr(office_video, '_pack_rgb', incompatible)
+            assert enc.encode(image) == ref.encode(image)
+        assert not enc._pack and failures == [1]
+    finally:
+        enc.close()
+        ref.close()
+    assert enc._rgb is ref._rgb is None
 
 
 def clip(width=321, height=181, count=45):

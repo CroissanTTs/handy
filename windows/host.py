@@ -510,15 +510,21 @@ def main():
         from windows.office_video import H264Encoder
         auth = pc_pairing.proof(Ed25519PrivateKey.generate(), '1'*64, 'A'*43, 'adaptive-v3')
         pc_pairing.verify(auth, '1'*64, 'A'*43)
-        encoder = H264Encoder(128,72)
+        size = (1920, 1080)
+        encoder = H264Encoder(*size)
         decoder = Decoder()
         count = total = 0
         try:
             for value in range(8):
-                packet = encoder.encode(Image.new('RGB',(128,72),(value*20,40,90)))
+                rgb = (value * 20, 40, 90)
+                packet = encoder.encode(Image.new('RGB', size, rgb))
                 total += len(packet)
-                header = VIDEO_HEADER.pack(1, 3 if not value else 2, value, 128, 72, 0, 0, 0, len(packet))
-                if decoder.decode(b'H', header + packet)[1].size == (128,72):
+                header = VIDEO_HEADER.pack(1, 3 if not value else 2, value, *size, 0, 0, 0, len(packet))
+                image = decoder.decode(b'H', header + packet)[1]
+                if image.size == size and all(
+                    max(abs(a-b) for a, b in zip(image.getpixel(point), rgb)) <= 14
+                    for point in ((0, 0), (960, 540), (1919, 1079))
+                ):
                     count += 1
         finally:
             encoder.close()
@@ -527,6 +533,7 @@ def main():
         if count != 8 or frame[1].tobytes() != sample.tobytes():
             raise RuntimeError('Synthetic codec verification failed')
         args.synthetic_codec_check.write_text(json.dumps({'synthetic_frames':count,'encoded_bytes':total,
+            'size':size,'chunked_rgb':encoder._pack,
             'av':av.__version__, 'windows_peer':'signature, h264, tiles'}),encoding='utf-8')
         return
     data = args.data_dir or Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'LANRemote'
