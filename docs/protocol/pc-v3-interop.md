@@ -58,6 +58,22 @@ Windows 查看器可在「键盘」中选择「控制 Mac 时将左 Ctrl 映射�
 
 每个操作单独用 files-v1 签名连接，等待 files 消息。上传时发送 upload(name,size)，待 accept 再发文件。下载时发送 download(name)，先收 download(size)。数据块使用 4 字节大端长度和原始文件字节，每块最多 65536 字节，不加 J 类型字节。发送 0 长度结束后恢复 J 消息，发送 finish(size,sha256)，摘要用小写十六进制。上传成功回复 saved(name)。列表使用 list(offset) 和多条 file(name,size)，以 end(more) 结束。临时文件校验通过才发布，名称只接受单层普通文件。clipboard-v1 需要额外的剪贴板授权和同一身份的活动显示连接。
 
+## PC 接收端可选能力
+
+在完成 PC 认证后的 ready 中，可以附带 platform 和 capabilities。Windows 显示会话使用 platform 值 windows，macOS 使用 macos。capabilities 是字符串数组，空数组表示仅观看。客户端忽略陌生能力。没有该字段的旧版 Windows 沿用原有操作。早期 Mac 接收端报告的上限是 4 fps，缺少能力数组时，Windows 查看器不会在同一连接中再次发送 config。
+
+| 能力 | 含义 |
+| --- | --- |
+| input | 当前会话允许发送键鼠和文字 |
+| reconfigure | 连接中接受后续 config |
+| display-mode | 支持临时更改显示模式，仍需用户主动选择 |
+| viewport | 支持可选 display_target 字段匹配平板像素 |
+| files-v1 | 可另开签名文件通道 |
+| clipboard-v1 | 允许活动显示会话另开剪贴板通道 |
+| h264 | 接收端能编码 H.264 |
+
+能力列表用于界面提示。接收端仍要对每个操作独立验证授权。不会因客户端声明能力而授予权限。桌面与文件操作保留独立通道。仅在 PC 身份通道增加这些字段，移动端原有认证和消息格式保持兼容。
+
 ## 自测
 
 [五段会话样例](pc-v3-sessions.json) 来自 Windows v0.10.0 协议基线 7dca67f 的本机 TLS 回环。使用同一临时接收端和同一合成控制端，每段建立新的 TLS 连接。方向以主控端为 client、被控端为 host。J 的 message 是解码后的 JSON，媒体的 wire_base64 是包含长度和类型的完整包。check 是本地展示的核对码，revoke_after_event_count 表示执行撤销前已记录的事件数。这两个值都不放入协议字段。

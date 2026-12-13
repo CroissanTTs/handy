@@ -11,7 +11,7 @@ from PIL import Image
 
 from windows import host, pc_ui
 from windows.pc_client import Peer
-from windows.pc_desktop import Desktop, configuration
+from windows.pc_desktop import Desktop, ReceiverFeatures, configuration
 from windows.pc_viewer import Viewer
 
 
@@ -100,7 +100,24 @@ def main():
         assert desk.commands.get(timeout=1)['strategy'] == 'office'
         viewer.text_box()
         root.update()
+        hub.closed = True
+        viewer.close()
+        hub.closed = False
+        remote = Peer(data, '192.0.2.2')
+        apple = Desktop(remote)
+        apple.receiver = ReceiverFeatures(dict(platform='macos', capabilities=[], fps_limit=4))
+        apple.frames.put((1, Image.new('RGB', (128, 64)), (17, 6, True)))
+        job = SimpleNamespace(peer=remote, done=threading.Event(), error=None)
+        viewer = hub.viewer = Viewer(hub, apple, job, configuration())
+        viewer.paint()
+        viewer.focused()
+        assert viewer.controls.mac_shortcuts and not viewer.native.enabled
+        assert viewer.point(SimpleNamespace(x=1, y=1)) is None
+        assert '仅查看' in viewer.note.get()
+        viewer.configure()
+        assert not apple.commands.qsize()
         hub.close()
+        assert remote.cancelled.is_set()
         assert peer.cancelled.is_set()
         root.destroy()
         assert not errors, errors

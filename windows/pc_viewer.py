@@ -48,10 +48,12 @@ class Viewer:
         self.window.config(bg=BG)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.closed = self.full = False
-        self.keyboard = tk.BooleanVar(self.window, True)
-        self.mac_keys = tk.BooleanVar(self.window, False)
+        features = self.desktop.receiver
+        self.interactive = features.supports('input')
+        self.keyboard = tk.BooleanVar(self.window, self.interactive)
+        self.mac_keys = tk.BooleanVar(self.window, features.platform == 'macos')
         self.diagnostics = tk.BooleanVar(self.window, False)
-        self.adapt = tk.BooleanVar(self.window, config['adapt'])
+        self.adapt = tk.BooleanVar(self.window, config['adapt'] and features.supports('display-mode'))
         self.mode = tk.StringVar(self.window, config['strategy'])
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
         self.info = tk.StringVar(self.window)
@@ -62,6 +64,7 @@ class Viewer:
         self.clip_option = tk.BooleanVar(self.window, False)
         self.events = queue.SimpleQueue()
         self.controls = Controls(desktop.send)
+        self.controls.set_mac_shortcuts(self.mac_keys.get())
         self.last_status = 0
         self.paint_ack = None
         self.active_until = self.last_move = 0
@@ -71,13 +74,19 @@ class Viewer:
         button(header, '断开', self.close, side='right')
         self.full_button = button(header, '全屏', self.fullscreen, side='right')
         picture = menu(header, '画面')
-        for title, value in (('自动平衡', 'auto'), ('办公清晰', 'office'), ('视频优先', 'video')):
-            picture.add_radiobutton(label=title, variable=self.mode, value=value, command=self.configure)
-        picture.add_separator()
-        for rate in (512,1024,2048,4096):
-            picture.add_radiobutton(label=f'{rate} kbps', value=rate, variable=self.rate, command=self.configure)
-        picture.add_separator()
-        picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
+        if features.supports('reconfigure'):
+            for title, value in (('自动平衡', 'auto'), ('办公清晰', 'office'), ('视频优先', 'video')):
+                if value != 'video' or features.supports('h264'):
+                    picture.add_radiobutton(label=title, variable=self.mode, value=value, command=self.configure)
+            picture.add_separator()
+            for rate in (512,1024,2048,4096):
+                picture.add_radiobutton(label=f'{rate} kbps', value=rate, variable=self.rate, command=self.configure)
+            picture.add_separator()
+            if features.supports('display-mode'):
+                picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
+        else:
+            picture.add_command(label='画面参数由接收端设置', state='disabled')
+            picture.add_separator()
         picture.add_checkbutton(label='显示性能详情', variable=self.diagnostics)
         keys = menu(header, '键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
@@ -90,7 +99,7 @@ class Viewer:
             keys.add_cascade(label=platform, menu=group)
             for title, codes in shortcuts:
                 group.add_command(label=title, command=lambda seq=codes: self.chord(seq))
-        button(header, '输入文字', self.text_box)
+        text_button = button(header, '输入文字', self.text_box)
         clip = menu(header, '剪贴板')
         clip.add_checkbutton(label='跨机 Ctrl+C / Ctrl+V', variable=self.clip_option, command=self.toggle_clipboard)
         clip.add_separator()
@@ -100,7 +109,15 @@ class Viewer:
         clip.add_command(label='远端复制内容 → 本机剪贴板', command=lambda: self.exchange(False))
         clip.add_separator()
         clip.add_command(label='取消传输', command=self.cancel_clip)
-        button(header, '文件', lambda: self.hub.files(self.address))
+        file_button = button(header, '文件', lambda: self.hub.files(self.address))
+        if not self.interactive:
+            keys.master.configure(state='disabled')
+            text_button.state(['disabled'])
+            self.note.set('仅查看  ·  远端尚未允许键鼠控制')
+        if not self.interactive or not features.supports('clipboard-v1'):
+            clip.master.configure(state='disabled')
+        if not features.supports('files-v1'):
+            file_button.state(['disabled'])
         footer = tk.Frame(self.window, bg=CARD, padx=12, pady=6)
         footer.pack(side='bottom', fill='x')
         line(footer, '', 10, MINT, textvariable=self.info).pack(side='right')
@@ -137,8 +154,12 @@ class Viewer:
         self.route()
 
     def configure(self):
+        if not self.desktop.receiver.supports('reconfigure'):
+            self.note.set('画面参数由接收端设置')
+            return
         self.release()
-        self.config.update(strategy=self.mode.get(), video=self.mode.get() != 'office',
+        self.config.update(strategy=self.mode.get(), video=self.mode.get() != 'office' and
+                           self.desktop.receiver.supports('h264'),
                            adapt=self.adapt.get(), rate_kbps=self.rate.get())
         self.desktop.send(dict(self.config))
         self.canvas.focus_set()
@@ -150,6 +171,10 @@ class Viewer:
 
     def focused(self):
         # A click can deliver ButtonPress before FocusIn. Keep that drag held.
+        if not self.interactive:
+            self.native.enabled = False
+            self.note.set('仅查看  ·  远端尚未允许键鼠控制')
+            return
         self.native.enabled = (self.keyboard.get() and self.window.focus_get() == self.canvas
                                and self.clip_job is None)
         if self.win_next or self.clip_job:
@@ -277,7 +302,7 @@ class Viewer:
         return self.canvas.winfo_width(), self.canvas.winfo_height()
 
     def point(self, event):
-        if self.frame:
+        if self.interactive and self.frame:
             return map_point(self.bounds(), self.frame[1].size, event.x, event.y, bool(self.controls.buttons))
 
     def move(self, event):
@@ -321,7 +346,7 @@ class Viewer:
         px, py = self.canvas.winfo_pointerxy()
         inside = (0 <= px - self.canvas.winfo_rootx() < self.canvas.winfo_width()
                   and 0 <= py - self.canvas.winfo_rooty() < self.canvas.winfo_height())
-        if not visible or (inside and not self.desktop.status.get('remote_cursor')):
+        if not visible or (self.interactive and inside and not self.desktop.status.get('remote_cursor')):
             self.canvas.itemconfigure(self.marker, state='hidden')
             return
         left, top, w, h = fit(image.size, self.bounds())
@@ -389,8 +414,10 @@ class Viewer:
                     self.exchange(item[1] == 86, paste=item[1] == 86, copy=item[1] == 67)
             elif isinstance(item, str):
                 self.note.set(item)
-            else:
+            elif self.desktop.receiver.supports('files-v1'):
                 self.hub.files(self.address, paths=item)
+            else:
+                self.note.set('接收端暂不支持文件传输')
         self.flush_move()
         self.paint()
         job = self.clip_job
@@ -406,14 +433,17 @@ class Viewer:
         if self.frame and time.monotonic() - self.last_status > .5:
             status = self.desktop.status
             width, height = self.frame[1].size
-            detail = '  ·  未切到 1080p' if self.config['adapt'] and (width,height) != (1920,1080) else ''
+            detail = '  ·  未切到 1080p' if self.adapt.get() and (width,height) != (1920,1080) else ''
+            limit = self.desktop.receiver.fps_limit
+            if limit and limit < 30:
+                detail += f'  ·  对端上限 {limit} fps'
             stats = self.desktop.metrics()
             if self.diagnostics.get():
-                self.info.set(f"发送 {status.get('fps', 0)}   显示 {stats['fps']} fps    "
+                self.info.set(f"发送 {status.get('fps', '—')}   显示 {stats['fps']} fps    "
                               f"解码 {stats['decode_ms']} ms    收帧到绘制 {stats['local_ms']} ms    "
                               f"画面 {stats['media_bytes']/1048576:.1f} MiB")
             else:
-                self.info.set(f"{width} × {height}    {str(status.get('status_codec','')).upper()}    显示 {stats['fps']} fps{detail}")
+                self.info.set(f"{width} × {height}    {self.desktop.codec.upper()}    显示 {stats['fps']} fps{detail}")
             self.last_status = time.monotonic()
         # On Windows a short multi-ms wait commonly rounds up to 15.6 ms.
         # Poll quickly only during activity; an idle desktop uses a longer wait.

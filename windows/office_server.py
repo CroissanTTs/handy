@@ -180,6 +180,7 @@ class _ViewSession:
         self.generation, self.applied = 0, -1
         self.capture = None
         self.version3 = 'role' in config
+        self.pc_ready = {}
         self.spatial = False
         self.claim = None
         self.worker = None
@@ -761,6 +762,15 @@ class OfficeReceiver:
             controller = version3 and configuration['role'] == 'controller'
             if version2:
                 view = _ViewSession(configuration, None if controller else self.display_factory(self.data))
+                if pc:
+                    # UI hints apply only to PC clients. Each sensitive operation
+                    # still runs its own authorization and revocation checks.
+                    features = ['input', 'files-v1']
+                    if not controller:
+                        features.extend(['reconfigure', 'display-mode', 'viewport', 'h264'])
+                        if self.pc_pairs.devices().get(cert.hex(), {}).get('clipboard') is True:
+                            features.append('clipboard-v1')
+                    view.pc_ready = dict(platform='windows', capabilities=features)
                 view.spatial = spatial
                 view.claim = claim
                 if version3:
@@ -1049,7 +1059,7 @@ class OfficeReceiver:
                     initial_width = max(1,min(4096,initial['width']))
                     initial_height = max(1,min(4096,initial['height'],8847360//initial_width))
                     await self._write(writer, lock, b'J', {'type':'ready','width':initial_width,'height':initial_height,
-                        'fps_limit':60,'tile':64,'codec':'adaptive-v3' if view.version3 else 'adaptive-v2'})
+                        'fps_limit':60,'tile':64,'codec':'adaptive-v3' if view.version3 else 'adaptive-v2',**view.pc_ready})
                     announced = True
                 options = {'enabled': config['display'] and config['adapt']}
                 if config.get('display_target') == 'viewport':
@@ -1227,7 +1237,7 @@ class OfficeReceiver:
             width = max(1,min(4096,mode['width']))
             height = max(1,min(4096,mode['height'],8847360//width))
             await self._write(writer,lock,b'J',dict(type='ready',width=width,height=height,
-                fps_limit=60,tile=64,codec='adaptive-v3'))
+                fps_limit=60,tile=64,codec='adaptive-v3',**view.pc_ready))
             fallback = dict(mode)
             was_viewer = self._viewer_mode is not None
             read_at = time.monotonic()

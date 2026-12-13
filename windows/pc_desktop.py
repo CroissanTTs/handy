@@ -36,6 +36,32 @@ class VideoError(Exception):
     pass
 
 
+class ReceiverFeatures:
+    """Optional UI hints. The host still enforces its own permissions."""
+    def __init__(self, ready=None):
+        ready = ready or {}
+        self.platform = ready.get('platform', '')
+        features = ready.get('capabilities')
+        if 'capabilities' in ready:
+            if (not isinstance(features, list) or len(features) > 64
+                    or any(not isinstance(name, str) or len(name) > 64 for name in features)):
+                raise PeerError('接收端功能列表无效')
+            self.features = frozenset(features)
+        else:
+            self.features = None
+        limit = ready.get('fps_limit')
+        self.fps_limit = limit if type(limit) is int and 0 < limit <= 240 else None
+
+    def supports(self, name):
+        if self.features is not None:
+            return name in self.features
+        # The early four-fps Apple prototype closes its stream on a second
+        # config. Do not infer a keyboard mapping from a frame rate.
+        if self.platform == 'macos' or (self.fps_limit == 4 and not self.platform):
+            return name == 'input'
+        return name in ('input', 'files-v1', 'clipboard-v1', 'display-mode', 'reconfigure', 'h264')
+
+
 class Decoder:
     def __init__(self):
         self.canvas = self.snapshot = self.video = self.partial = None
@@ -159,6 +185,8 @@ class Desktop:
         self.commands = LatestInputQueue(256)
         self.frames = queue.Queue(1)
         self.status = {}
+        self.receiver = ReceiverFeatures()
+        self.codec = ''
         self.error = None
         self.wake = None
         self.ack_on_paint = ack_on_paint
@@ -171,6 +199,11 @@ class Desktop:
         self._media = self._skipped = 0
 
     def send(self, event):
+        action = event.get('type')
+        if action == 'config' and not self.receiver.supports('reconfigure'):
+            return
+        if action not in ('ack', 'pong', 'video_error', 'stop', 'config') and not self.receiver.supports('input'):
+            return
         if not self.peer.cancelled.is_set():
             try:
                 self.commands.put_nowait(event)
@@ -230,6 +263,7 @@ class Desktop:
                 decode += time.perf_counter() - start
                 if frame is None:
                     continue
+                self.codec = {b'H': 'h264', b'V': 'jpeg', b'F': 'png'}[kind]
                 if kind != b'H':
                     fallback = False
                 viewport = self.viewport
@@ -270,7 +304,10 @@ class Desktop:
         try:
             with channel.sock:
                 channel.send(config)
-                channel.receive('ready')
+                ready = channel.receive('ready')
+                if ready.get('codec') != 'adaptive-v3' or ready.get('tile') != 64:
+                    raise PeerError('接收端没有启用兼容的桌面协议')
+                self.receiver = ReceiverFeatures(ready)
                 self._started = time.perf_counter()
                 worker = threading.Thread(target=self._decode, args=(packets, wake),
                                           name='Handy desktop decoder', daemon=True)
