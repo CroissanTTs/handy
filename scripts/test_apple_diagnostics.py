@@ -327,7 +327,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
     read, write = receiver._read, receiver._write
-    proofs, pongs, viewers = [], [], []
+    proofs, pongs, viewers, configs = [], [], [], []
     replacement = rotated_loopback_context(folder) if case == "rotated" else None
 
     async def receive(reader):
@@ -336,6 +336,8 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             proofs.append(value)
             if case == "unauthorized" and value["codec"] == "adaptive-v3":
                 receiver.pc_pairs.remove(value["key"])
+        elif value["type"] == "config":
+            configs.append(value)
         elif value["type"] == "pong":
             pongs.append(True)
         elif value["type"] == "text" and case == "drop":
@@ -375,6 +377,10 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert proofs[0]["signature"] != proofs[1]["signature"]
     if case == "first_frame":
         assert len(pongs) >= 5
+    if case in ("success", "default_port", "permanent", "drop", "first_frame"):
+        rates = {"success": 256, "default_port": 512, "permanent": 1024, "drop": 2048}
+        assert [(v["rate_kbps"], v["strategy"], v["role"]) for v in configs] == [
+            (rates.get(case, 4096), "office", "display")]
     if case not in ("success", "default_port", "permanent", "drop"):
         assert not captures
     if case in ("success", "default_port", "permanent"):
@@ -390,11 +396,15 @@ def test_current_windows_pattern(app_probe, tmp_path, case):
 
     class CheckedReceiver(module.SyntheticReceiver):
         stops = 0
+        config = None
 
         async def _read(self, reader):
             message = await super()._read(reader)
             if message == {"type": "stop"}:
                 self.stops += 1
+            if message["type"] == "config":
+                assert self.config is None
+                self.config = (message["strategy"], message["rate_kbps"])
             return message
 
     receiver = CheckedReceiver(tmp_path, "127.0.0.1", "127.0.0.1", 0)
@@ -404,6 +414,7 @@ def test_current_windows_pattern(app_probe, tmp_path, case):
               seen=lambda: receiver.pattern.counts["text"] == 1 and receiver.tally["ack"] >= 2,
               closed=lambda: receiver.done_at is not None)
         assert receiver.stops == 1
+        assert receiver.config == (("auto", 2048) if case == "pattern_auto" else ("office", 4096))
         assert receiver.pattern.cursor_position() == (73, 75)
         assert receiver.pattern.counts["button"] == 2
         assert receiver.pattern.counts["wheel"] == 2

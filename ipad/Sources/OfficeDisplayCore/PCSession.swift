@@ -6,9 +6,16 @@ public enum PCStrategy: String, CaseIterable {
     case office, auto, video
 }
 
+/// Initial display-only media budget, independent of the host's codec policy.
+public enum PCDisplayRate: Int, CaseIterable, Sendable {
+    case kbps256 = 256, kbps512 = 512, kbps1024 = 1024, kbps2048 = 2048, kbps4096 = 4096
+}
+
 /// Optional PC ready hints. The host still checks the signed identity on every channel.
 public struct PCFeatures {
     public let macOS, input, files: Bool
+    /// Nil when the host predates capability announcements.
+    public let canReconfigure: Bool?
 
     init(platform: String?, capabilities: [String]?) throws {
         guard (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
@@ -16,6 +23,7 @@ public struct PCFeatures {
         macOS = platform == "macos"
         input = capabilities?.contains("input") ?? true
         files = capabilities?.contains("files-v1") ?? true
+        canReconfigure = capabilities?.contains("reconfigure")
     }
 }
 
@@ -23,8 +31,8 @@ public enum PCMode: String, CaseIterable {
     case desktop = "显示与控制", view = "仅显示", control = "仅控制", text = "纯文字输入"
     public var displays: Bool { self == .desktop || self == .view }
 
-    func configuration(_ strategy: PCStrategy = .office) throws -> Data {
-        if displays { return try OfficeWire.displayConfiguration(rateKbps: 4096, strategy: strategy) }
+    func configuration(_ strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096) throws -> Data {
+        if displays { return try OfficeWire.displayConfiguration(rateKbps: rate.rawValue, strategy: strategy) }
         return try OfficeWire.message(["type": "config", "width": 1920, "height": 1080,
             "role": "controller", "strategy": "office", "rate_kbps": 4096,
             "display": false, "adapt": false, "video": false])
@@ -76,6 +84,8 @@ public enum PCInput: Equatable {
 }
 
 public struct PCMetrics {
+    /// The request sent in this connection's config, not a measurement or a host guarantee.
+    public internal(set) var requestedRate: PCDisplayRate?
     public internal(set) var received = 0, sent = 0, frames = 0, firstFrameMS = 0
     public internal(set) var decodeMS = 0, encodeMS = 0, pendingWrites = 0
     public internal(set) var codec = ""
@@ -104,6 +114,7 @@ public final class PCSession {
     private var step: PCStep = .address
     private var firstFrameDeadline: DispatchTime?
     private let strategy: PCStrategy
+    private let rate: PCDisplayRate
     private let mediaStream: PCMediaStream
     private var stage = Stage.opening
     private var connection: NWConnection?
@@ -119,18 +130,21 @@ public final class PCSession {
     private var started = ProcessInfo.processInfo.systemUptime
 
     public convenience init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
-                            strategy: PCStrategy = .office, event: @escaping (PCEvent) -> Void) {
-        self.init(identity: identity, mode: mode, pair: pair, strategy: strategy,
+                            strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
+                            event: @escaping (PCEvent) -> Void) {
+        self.init(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate,
                   onEnd: { reason, _ in event(.closed(reason)) }, event: event)
     }
 
     init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy,
+         rate: PCDisplayRate = .kbps4096,
          limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
          onEnd: @escaping (String, PCEndCause) -> Void, event: @escaping (PCEvent) -> Void) {
         self.identity = identity
         self.mode = mode
         self.pair = pair
         self.strategy = strategy
+        self.rate = rate
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
         self.event = event
         self.onEnd = onEnd
@@ -371,7 +385,8 @@ public final class PCSession {
             } else {
                 stage = .ready
                 reached(.authorization)
-                write(try mode.configuration(strategy))
+                write(try mode.configuration(strategy, rate: rate))
+                if mode.displays { metrics.requestedRate = rate }
             }
         case (.approval, "denied"): finish("授权被拒绝或已超时")
         case (.approval, "paired"):

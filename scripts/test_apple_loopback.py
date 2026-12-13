@@ -24,7 +24,8 @@ def run_swift_client(service, case, env):
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
                               "PCSessionTests.testPythonHelloCheck"):
         assert "," not in simulator
-        for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT"):
+        for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
+                    "HANDY_TEST_VIEW_ONLY"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
         root = root / "ipad"
@@ -93,20 +94,37 @@ def test_swift_hello_only(service, monkeypatch):
     assert not captures and not inputs
 
 
-def test_swift_desktop(service, monkeypatch):
+@pytest.mark.parametrize("view_only", [False, True], ids=["desktop", "view"])
+def test_swift_desktop(service, monkeypatch, view_only):
     receiver, _, _, captures, inputs, _, folder = service
     displays, _ = setup(receiver)
-    original_read, pointer = receiver._read, []
+    original_read, original_write = receiver._read, receiver._write
+    pointer, configs = [], []
 
     async def read(reader):
         value = await original_read(reader)
+        if value["type"] == "config":
+            configs.append((value["role"], value["strategy"], value["rate_kbps"]))
         if value["type"] in ("pointer_button", "pointer_wheel", "wheel", "move", "move_abs", "button"):
             pointer.append(value)
         return value
 
+    async def write(writer, lock, kind, value, *args, **kwargs):
+        if view_only and kind == b"J" and value["type"] == "ready":
+            # Advertise input but no live reconfiguration. Local view-only still wins.
+            value = dict(value, capabilities=["input"])
+        return await original_write(writer, lock, kind, value, *args, **kwargs)
+
     monkeypatch.setattr(receiver, "_read", read)
-    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder))
+    monkeypatch.setattr(receiver, "_write", write)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
+               HANDY_TEST_VIEW_ONLY=str(int(view_only)))
     run_swift_client(service, "PCSessionTests.testPythonLoopback", env)
+    assert configs == [("display", "auto", 512) if view_only else ("display", "office", 4096)]
+    if view_only:
+        assert not pointer and all(not target.events for target in inputs)
+        assert captures and all(c.closed for c in captures)
+        return
     assert pointer == [
         dict(type="pointer_button", button=1, down=True, x=12, y=30),
         dict(type="pointer_button", button=1, down=False, x=12, y=30),
@@ -283,6 +301,8 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     assert len(viewers) == (4 if scenario == "flap" else 2 if recovered else 1)
     assert len(configs) == (attempts if scenario != "reauth" else 1)
     assert all(c == configs[0] and not c["adapt"] for c in configs)
+    requested = {"desktop": 256, "busy": 512, "flap": 1024, "heartbeat": 2048}.get(scenario, 4096)
+    assert [c["rate_kbps"] for c in configs] == [requested] * len(configs)
     assert (not captures) == (scenario == "controller")
     # The server unregisters the claim only after the input worker releases held keys.
     # Even a closed capture can precede that asynchronous cleanup.

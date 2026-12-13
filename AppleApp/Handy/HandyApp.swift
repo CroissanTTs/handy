@@ -112,6 +112,13 @@ struct Home: View {
                                 Text("自动 · 支持 H.264").tag(PCStrategy.auto)
                                 Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
                             }
+                            Picker("画面流量上限", selection: $remote.displayRate) {
+                                ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                                    Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                                }
+                            }
+                            .accessibilityIdentifier("connection.displayRate")
+                            .help("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
                         }
                         Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
                     }.disabled(remote.busy)
@@ -400,6 +407,18 @@ struct Desktop: View {
                         .font(.caption.monospacedDigit())
                 }
                 if expanded && stats, let m = remote.metrics {
+                    if let rate = m.requestedRate {
+                        Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")
+                            .font(.caption.monospacedDigit())
+                            .accessibilityIdentifier("desktop.requestedRate")
+                        if remote.features?.canReconfigure == false {
+                            Text("对方不支持在线调整，请断开后更改上限。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("更改上限请断开后重新连接。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if !m.codec.isEmpty {
                         Text(m.codec + (m.hardwareVideo.map { $0 ? " · 硬件解码" : " · 软件解码" } ?? ""))
                             .font(.caption.bold())

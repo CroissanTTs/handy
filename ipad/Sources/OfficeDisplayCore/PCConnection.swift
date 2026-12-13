@@ -12,6 +12,7 @@ public final class PCConnection {
     private let mode: PCMode
     private let pair: Bool
     private let strategy: PCStrategy
+    private let rate: PCDisplayRate
     private let preference: PCPathPreference
     private let limits: PCStartLimits
     private let progress: (PCStep) -> Void
@@ -33,7 +34,8 @@ public final class PCConnection {
     /// The callback is never used to enroll a device or change its certificate.
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
-                strategy: PCStrategy = .office, preference: PCPathPreference = .system,
+                strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
+                preference: PCPathPreference = .system,
                 validateBinding: (() -> Bool)? = nil,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
                 event: @escaping (PCEvent) -> Void) {
@@ -44,6 +46,7 @@ public final class PCConnection {
         self.mode = mode
         self.pair = pair
         self.strategy = strategy
+        self.rate = rate
         self.preference = preference
         self.limits = limits
         self.progress = progress
@@ -107,7 +110,7 @@ public final class PCConnection {
                 self.accept(.frame(frame), token: token)
             }
         }
-        let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy,
+        let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate,
                              limits: limits, progress: { [weak self] step in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }

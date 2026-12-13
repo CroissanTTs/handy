@@ -3,6 +3,32 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCSessionTests: XCTestCase {
+    func testDisplayRateOnlyChangesTheDisplayBudget() throws {
+        XCTAssertEqual(PCDisplayRate.allCases.map(\.rawValue), [256, 512, 1024, 2048, 4096])
+        func fields(_ wire: Data) throws -> NSDictionary {
+            let header = try OfficeWire.header(wire.prefix(5))
+            XCTAssertEqual(header.kind, .json)
+            XCTAssertEqual(header.payloadBytes, wire.count - 5)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: wire.dropFirst(5)) as? NSDictionary)
+        }
+        for mode in PCMode.allCases {
+            for strategy in PCStrategy.allCases {
+                let original = try fields(mode.configuration(strategy))
+                XCTAssertEqual(original["rate_kbps"] as? Int, 4096)
+                for rate in PCDisplayRate.allCases {
+                    let request = try fields(mode.configuration(strategy, rate: rate))
+                    let expected = try XCTUnwrap(original.mutableCopy() as? NSMutableDictionary)
+                    if mode.displays { expected["rate_kbps"] = rate.rawValue }
+                    XCTAssertEqual(request, expected)
+                }
+            }
+        }
+        for invalid in [0, 255, 257, 768, 4097, Int.max] {
+            XCTAssertNil(PCDisplayRate(rawValue: invalid))
+            XCTAssertThrowsError(try OfficeWire.displayConfiguration(rateKbps: invalid))
+        }
+    }
+
     func testDisplayStrategiesAndLegacyCapabilities() throws {
         for mode in PCMode.allCases {
             for choice in PCStrategy.allCases {
@@ -14,8 +40,11 @@ final class PCSessionTests: XCTestCase {
             }
         }
         let legacy = try PCFeatures(platform: nil, capabilities: nil)
+        XCTAssertNil(legacy.canReconfigure)
         XCTAssertTrue(legacy.input && legacy.files && !legacy.macOS)
         let view = try PCFeatures(platform: "macos", capabilities: [])
+        XCTAssertEqual(view.canReconfigure, false)
+        XCTAssertEqual(try PCFeatures(platform: "windows", capabilities: ["reconfigure"]).canReconfigure, true)
         XCTAssertTrue(view.macOS && !view.input && !view.files)
         let limited = try PCFeatures(platform: "windows", capabilities: ["files-v1", "future"])
         XCTAssertTrue(limited.files && !limited.input && !limited.macOS)
@@ -114,13 +143,27 @@ final class PCSessionTests: XCTestCase {
         wait(for: [mismatch], timeout: 5)
         let received = expectation(description: "first frame")
         let closed = expectation(description: "stop")
-        let session = PCSession(identity: key, mode: .desktop, pair: false) { event in
+        let viewOnly = ProcessInfo.processInfo.environment["HANDY_TEST_VIEW_ONLY"] == "1"
+        let rate: PCDisplayRate = viewOnly ? .kbps512 : .kbps4096
+        var sawBudget = false, sawFeatures = false
+        let session = PCSession(identity: key, mode: viewOnly ? .view : .desktop, pair: false,
+                                strategy: viewOnly ? .auto : .office, rate: rate) { event in
             switch event {
+            case .features(let features):
+                if viewOnly {
+                    XCTAssertTrue(features.input)
+                    XCTAssertEqual(features.canReconfigure, false)
+                }
+                sawFeatures = true
+            case .metrics(let metrics):
+                XCTAssertEqual(metrics.requestedRate, rate)
+                sawBudget = true
             case .frame(let frame):
                 XCTAssertEqual(frame.image.width, 80)
                 if frame.sequence == 1 { received.fulfill() }
             case .closed(let reason):
                 XCTAssertEqual(reason, "已断开")
+                XCTAssertTrue(sawFeatures && sawBudget)
                 closed.fulfill()
             default: break
             }
@@ -188,8 +231,16 @@ final class PCSessionTests: XCTestCase {
             }
         }
         weak var current: PCConnection?
+        let rate: PCDisplayRate
+        switch scenario {
+        case "desktop", "controller": rate = .kbps256
+        case "busy": rate = .kbps512
+        case "flap": rate = .kbps1024
+        case "heartbeat": rate = .kbps2048
+        default: rate = .kbps4096
+        }
         let connection = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
-                                      mode: mode, pair: false, validateBinding: validate) { event in
+                                      mode: mode, pair: false, rate: rate, validateBinding: validate) { event in
             switch event {
             case .features: sawReady = false
             case .frame, .controlsReady:
@@ -217,7 +268,8 @@ final class PCSessionTests: XCTestCase {
                 failure = reason
                 outcome.fulfill()
             case .check, .paired: XCTFail("No automatic pairing during reconnect")
-            case .metrics: break
+            case .metrics(let metrics):
+                XCTAssertEqual(metrics.requestedRate, mode.displays ? rate : nil)
             }
         }
         current = connection

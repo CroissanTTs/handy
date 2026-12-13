@@ -231,6 +231,16 @@ V 正文上限取 1048576 字节和初始码率 8 秒对应字节数中的较小
 
 第 2 版另用 [Windows 合成样例](pc-v3-refine.json) 验证。样例与 b780db2 逐字节一致。`PCVideoTests.testWindowsProgressiveRepaintAfterJPEGAndAVC` 在同一个 PCDecoder 中顺序解码全部 11 包，逐包检查长度、类型、标志、序号、576 × 512 尺寸与光标。第 2、10 帧仅更新光标，复用原图。第 4、9、10、11 帧按左上角起逐行紧密排列的 RGB8 核对 SHA-256。第 7 帧右下角 (575, 511) 为 RGB (255, 0, 127)。最后重新读取 11 份快照，像素均保持不变。macOS、iPhone 和 iPad 模拟器均通过。
 
+## W-014 显示连接的画面流量上限
+
+构建 15 只设置已有的 config.rate_kbps。显示连接支持 256、512、1024、2048、4096 kbps，默认 4096。每次 PCConnection 创建时固定本次选择，各次重拨建立新的 PCSession 并发送相同的显示配置。纯控制和文字连接保留原有 controller 配置，配对、文件和只读连接诊断均不附加显示配置。低层 OfficeWire 示例的默认参数仍为 2048，应用会话显式传入所选档位。
+
+统计区取值来自本次会话发出的配置，不能据此推断实际吞吐量或接收端是否按该值限速。已声明能力但未声明 reconfigure 时，明确提示对方不支持在线调整。构建 15 只在连接前选择，连接中不重发配置、不切换显示模式。
+
+- `swift test --package-path ipad --filter PCSessionTests.testDisplay` 核对五档、三种策略和四种模式的 60 种组合，检查只有带画面的请求才会随选择改变 rate_kbps，非法档位仍被拒绝。
+- `python -m pytest -q scripts/test_apple_loopback.py::test_swift_desktop scripts/test_apple_loopback.py::test_swift_reconnect` 在 TLS 回环核对服务端实际收到的配置。仅显示时选择自动策略和 512 kbps，即便对方允许输入，模拟键鼠与文字也不得发出。重连覆盖 256、512、1024、2048 kbps 和默认档，纯控制仍使用 4096。
+- `python -m pytest -q scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity` 覆盖通过实际 Mac 应用模型建立的临时和正式合成会话。只使用测试内存身份、合成屏幕与回环地址。
+
 ## 互通范围
 
 - TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。一次接收期间只允许一个已批准的客户端公钥和一个 display 画面连接。每条数据通道重新验证签名。

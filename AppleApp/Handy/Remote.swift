@@ -45,6 +45,7 @@ final class Remote: ObservableObject {
     private var activePreference = PCPathPreference.system
     @Published var mode = PCMode.desktop
     @Published var strategy = PCStrategy.office
+    @Published var displayRate = PCDisplayRate.kbps4096
     @Published var autoReconnect = true
     @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
@@ -255,7 +256,8 @@ final class Remote: ObservableObject {
             }
         }
         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
-                                strategy: strategy, preference: activePreference, validateBinding: validate,
+                                strategy: strategy, rate: displayRate, preference: activePreference,
+                                validateBinding: validate,
                                 limits: limits, progress: { [weak self] step in
             if step != .ready { self?.record(step) }
         }) { [weak self] event in

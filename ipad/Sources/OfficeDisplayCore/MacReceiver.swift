@@ -251,7 +251,7 @@ public final class MacReceiver {
         func displayRate() throws -> Int {
             guard type == "config", display == true, role == "display",
                   video != nil, adapt != nil, ["auto", "office", "video"].contains(strategy ?? ""),
-                  let rate_kbps, [256,512,1024,2048,4096].contains(rate_kbps),
+                  let rate_kbps, PCDisplayRate(rawValue: rate_kbps) != nil,
                   let width, let height, (1...4096).contains(width), (1...4096).contains(height)
             else { throw MacHostIdentity.Failure.protocolError }
             if let display_target {

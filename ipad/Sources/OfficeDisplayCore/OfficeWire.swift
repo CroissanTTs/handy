@@ -86,7 +86,7 @@ public enum OfficeWire {
             let rate_kbps: Int
         }
         guard (1...4096).contains(width), (1...4096).contains(height),
-              [256, 512, 1024, 2048, 4096].contains(rateKbps) else {
+              PCDisplayRate(rawValue: rateKbps) != nil else {
             throw Failure.invalidConfiguration
         }
         return try jsonPacket(Config(strategy: strategy.rawValue, video: strategy != .office,

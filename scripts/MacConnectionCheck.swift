@@ -69,6 +69,14 @@ struct MacConnectionCheck {
         default: remote.address = "127.0.0.1"
         }
         if test == "invalid_mode" { remote.mode = .control }
+        try require(remote.displayRate == .kbps4096, "Unexpected initial display rate")
+        switch test {
+        case "success": remote.displayRate = .kbps256
+        case "default_port": remote.displayRate = .kbps512
+        case "permanent": remote.displayRate = .kbps1024
+        case "drop", "pattern_auto": remote.displayRate = .kbps2048
+        default: break
+        }
         if test == "pattern_auto" { remote.strategy = .auto }
         try require(!remote.preferDirect, "Path preference persisted")
         remote.preferDirect = direct
@@ -184,6 +192,7 @@ struct MacConnectionCheck {
                                      .tcp, .tls, .hello, .authorization, .firstFrame, .ready]
             try require(steps == expected, "Unexpected progression")
             try require(remote.ready && remote.isTemporary == temporary, "No usable session")
+            try await waitFor { remote.metrics?.requestedRate == remote.displayRate }
             try require(remote.frame?.image.width == (pattern ? 1920 : 80) &&
                         remote.frame?.image.height == (pattern ? 1080 : 80), "Incorrect frame")
             if temporary {
