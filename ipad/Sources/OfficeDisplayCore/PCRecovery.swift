@@ -1,0 +1,113 @@
+import Foundation
+import Network
+import Security
+
+/// A protocol refusal or deliberate disconnect must never be inferred from localized UI strings.
+enum PCEndCause {
+    case network, busy, terminal
+
+    static func transport(_ error: NWError?) -> Self {
+        guard let error else { return .network }  // EOF without a stop/disconnect message.
+        switch error {
+        case .posix(.EACCES), .posix(.EPERM), .posix(.EINVAL), .posix(.ECANCELED): return .terminal
+        case .posix, .dns: return .network
+        case .tls(let status):
+            return status == errSSLClosedAbort || status == errSSLClosedNoNotify ? .network : .terminal
+        default: return .terminal
+        }
+    }
+
+    static func peer(_ code: Int?, streaming: Bool = false) -> Self {
+        switch code {
+        case -3: return .busy
+        case -5: return .network
+        // Windows uses -7 for a missed desktop heartbeat and for unrelated file errors.
+        case -7 where streaming: return .network
+        default: return .terminal
+        }
+    }
+}
+
+public struct PCRecoveryReport: Equatable, Sendable {
+    public let interruptions: Int
+    public let attempts: Int
+    /// From noticing the disconnect to accepting the first new frame or controller state.
+    public let elapsedMS: Int
+}
+
+struct PCRecoveryPlan {
+    struct Retry {
+        let attempt, delay: Int
+    }
+
+    static let delays = [1, 2, 4]
+    private var onlineSince: TimeInterval?
+    private var interruptedAt: TimeInterval?
+    private var attemptsUsed = 0
+    private var interruptions = 0
+    private var attemptsThisTime = 0
+
+    var expires: TimeInterval? { interruptedAt.map { $0 + 20 } }
+
+    mutating func becameReady(at now: TimeInterval) -> PCRecoveryReport? {
+        guard onlineSince == nil else { return nil }
+        onlineSince = now
+        guard let start = interruptedAt else { return nil }
+        interruptedAt = nil
+        return PCRecoveryReport(interruptions: interruptions, attempts: attemptsThisTime,
+                                elapsedMS: Int(max(0, now - start) * 1000))
+    }
+
+    mutating func retry(_ cause: PCEndCause, at now: TimeInterval) -> Retry? {
+        // An occupied desktop is retryable only while the previous socket is being released.
+        guard cause == .network || (cause == .busy && interruptedAt != nil) else { return nil }
+        if let since = onlineSince {
+            if now - since >= 30 { attemptsUsed = 0 }
+            interruptedAt = now
+            onlineSince = nil
+            interruptions += 1
+            attemptsThisTime = 0
+        }
+        guard let expires, attemptsUsed < Self.delays.count else { return nil }
+        let delay = Self.delays[attemptsUsed]
+        guard now + Double(delay) < expires else { return nil }
+        attemptsUsed += 1
+        attemptsThisTime += 1
+        return Retry(attempt: attemptsUsed, delay: delay)
+    }
+}
+
+/// Lives for exactly one TLS channel. No motion, text or completed action can be replayed.
+struct PCHeldInputs {
+    private enum Held: Equatable { case key(Int), button(Int) }
+    private var order: [Held] = []
+
+    /// Ignore late key-up and pointer-up events once focus loss or a disconnect released them.
+    @discardableResult
+    mutating func record(_ input: PCInput) -> Bool {
+        let item: Held, down: Bool
+        switch input {
+        case .key(let code, let pressed): item = .key(code); down = pressed
+        case .button(let button, let pressed), .click(_, _, let button, let pressed):
+            item = .button(button); down = pressed
+        default: return true
+        }
+        if down {
+            if !order.contains(item) { order.append(item) }
+        } else {
+            guard let index = order.firstIndex(of: item) else { return false }
+            order.remove(at: index)
+        }
+        return true
+    }
+
+    mutating func release() -> [PCInput] {
+        defer { order.removeAll() }
+        return order.reversed().map {
+            switch $0 {
+            case .key(let code): return .key(code, false)
+            case .button(let button): return .button(button, false)
+            }
+        }
+    }
+}

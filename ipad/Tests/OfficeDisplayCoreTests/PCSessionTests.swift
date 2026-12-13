@@ -38,7 +38,6 @@ final class PCSessionTests: XCTestCase {
         XCTAssertNoThrow(try PCInput.text("中😀\n").packet(.text))
     }
 
-    #if os(macOS)
     private func pairForPython() throws -> (UInt16, Curve25519.Signing.PrivateKey, String) {
         let env = ProcessInfo.processInfo.environment
         guard let port = UInt16(env["HANDY_TEST_PORT"] ?? ""), let folder = env["HANDY_TEST_DIR"]
@@ -66,6 +65,7 @@ final class PCSessionTests: XCTestCase {
         return (port, key, expected)
     }
 
+    #if os(macOS)
     func testPythonVideo() throws {
         guard let damage = ProcessInfo.processInfo.environment["HANDY_TEST_AVC_DAMAGE"] else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
@@ -137,4 +137,128 @@ final class PCSessionTests: XCTestCase {
         withExtendedLifetime((wrong, session)) {}
     }
     #endif
+
+    @MainActor
+    func testPythonReconnect() async throws {
+        guard let scenario = ProcessInfo.processInfo.environment["HANDY_TEST_RECONNECT"] else {
+            throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
+        }
+        let (port, key, pin) = try pairForPython()
+        let first = expectation(description: "Initial connection is usable")
+        let outcome = expectation(description: "Restored, cancelled or stopped")
+        let mode: PCMode = scenario == "controller" ? .control : .desktop
+        var bindingChecks = 0, retries = 0, readyCount = 0
+        var firstFrames = [UInt32]()
+        var failure: String?
+        var summary: PCRecoveryReport?
+        var sawReady = false
+        var firstLoss: TimeInterval?
+        var validate: (() -> Bool)?
+        if scenario != "disabled" {
+            validate = {
+                bindingChecks += 1
+                return scenario != "binding"
+            }
+        }
+        weak var current: PCConnection?
+        let connection = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                      mode: mode, pair: false, validateBinding: validate) { event in
+            switch event {
+            case .features: sawReady = false
+            case .frame, .controlsReady:
+                if sawReady { return }
+                sawReady = true
+                readyCount += 1
+                if case .frame(let frame) = event { firstFrames.append(frame.sequence) }
+                if readyCount == 1 { first.fulfill() }
+            case .reconnecting(let attempt, let limit, _):
+                if firstLoss == nil { firstLoss = ProcessInfo.processInfo.systemUptime }
+                retries += 1
+                XCTAssertEqual(attempt, retries)
+                XCTAssertEqual(limit, 3)
+                current?.input(.text("stale"))
+                current?.resumeInput()
+                if scenario == "cancel" { current?.stop(); outcome.fulfill() }
+            case .restored(let recovered):
+                summary = recovered
+                current?.input(.text("before user resumed"))
+                if scenario == "flap" {
+                    XCTAssertEqual(recovered.interruptions, retries)
+                    XCTAssertEqual(recovered.attempts, 1)
+                } else { outcome.fulfill() }
+            case .closed(let reason):
+                failure = reason
+                outcome.fulfill()
+            case .check, .paired: XCTFail("No automatic pairing during reconnect")
+            case .metrics: break
+            }
+        }
+        current = connection
+        connection.start()
+        defer { connection.stop() }
+        await fulfillment(of: [first], timeout: 6)
+        connection.input(.key(65, true))
+        connection.input(.button(1, true))
+        connection.input(.text("before"))
+        await fulfillment(of: [outcome], timeout: scenario == "stall" ? 27 : 14)
+        if scenario == "flap" || scenario == "stall" {
+            let elapsed = ProcessInfo.processInfo.systemUptime - (try XCTUnwrap(firstLoss))
+            let stalled = scenario == "stall"
+            let reason = try XCTUnwrap(failure)
+            XCTAssertTrue(reason.contains(stalled ? "重连超时" : "已停止重连"), reason)
+            XCTAssertGreaterThanOrEqual(elapsed, stalled ? 19.9 : 6.9)
+            XCTAssertLessThan(elapsed, stalled ? 25 : 13)
+            XCTAssertEqual(bindingChecks, stalled ? 1 : 3)
+            XCTAssertEqual(retries, bindingChecks)
+            XCTAssertEqual(readyCount, stalled ? 1 : 4)
+            XCTAssertEqual(firstFrames, Array(repeating: 1, count: readyCount))
+            XCTAssertEqual(summary?.interruptions, stalled ? nil : 3)
+            print("Synthetic \(scenario) stopped after \(Int(elapsed * 1000)) ms, attempts \(retries)")
+            return
+        }
+        let shouldRecover = ["desktop", "controller", "busy", "heartbeat"].contains(scenario)
+        if shouldRecover {
+            let report = try XCTUnwrap(summary, failure ?? "No recovery")
+            let attempts = scenario == "busy" ? 2 : 1
+            XCTAssertEqual(report.interruptions, 1)
+            XCTAssertEqual(report.attempts, attempts)
+            XCTAssertGreaterThanOrEqual(report.elapsedMS, attempts == 1 ? 1000 : 3000)
+            XCTAssertEqual(readyCount, 2)
+            XCTAssertEqual(firstFrames, mode.displays ? [1, 1] : [])
+            XCTAssertEqual(bindingChecks, attempts)
+            XCTAssertEqual(retries, attempts)
+            print("Synthetic \(scenario) recovery after \(report.elapsedMS) ms, attempts \(attempts)")
+            connection.input(.text("still paused"))
+            connection.resumeInput()
+            connection.input(.key(65, false))
+            connection.input(.button(1, false))
+            connection.input(.key(66, true))
+            connection.input(.button(2, true))
+            connection.releaseInputs()
+            connection.input(.button(2, false))
+            connection.input(.text("after"))
+            connection.input(.key(67, true))
+            connection.stop()
+            let directory = try XCTUnwrap(ProcessInfo.processInfo.environment["HANDY_TEST_DIR"])
+            let marker = URL(fileURLWithPath: directory).appendingPathComponent("stop-seen")
+            for _ in 0..<100 where !FileManager.default.fileExists(atPath: marker.path) {
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+            return
+        }
+        if scenario == "cancel" {
+            try await Task.sleep(nanoseconds: 1_250_000_000)
+            XCTAssertNil(failure)
+        } else {
+            let reason = try XCTUnwrap(failure)
+            let expected = ["revoked": "撤销", "reauth": "未授权", "rotate": "证书", "binding": "原配对",
+                            "stop": "对方已断开", "invalid": "数据无效"]
+            if let text = expected[scenario] { XCTAssertTrue(reason.contains(text), reason) }
+        }
+        XCTAssertEqual(retries, ["cancel", "binding", "rotate", "reauth"].contains(scenario) ? 1 : 0)
+        XCTAssertEqual(bindingChecks, ["binding", "rotate", "reauth"].contains(scenario) ? 1 : 0)
+        XCTAssertEqual(readyCount, 1)
+        XCTAssertNil(summary)
+    }
 }

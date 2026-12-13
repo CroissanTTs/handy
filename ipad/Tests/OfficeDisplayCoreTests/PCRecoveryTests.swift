@@ -1,0 +1,91 @@
+import Network
+import Security
+import XCTest
+@testable import OfficeDisplayCore
+
+final class PCRecoveryTests: XCTestCase {
+    func testNetworkLossNeverIncludesTrustRefusalOrRevocation() {
+        for code in [-1, -2, -4, -6, -7, -8, -9, 0] {
+            XCTAssertEqual(PCEndCause.peer(code), .terminal)
+        }
+        XCTAssertEqual(PCEndCause.peer(nil), .terminal)
+        XCTAssertEqual(PCEndCause.peer(-3), .busy)
+        XCTAssertEqual(PCEndCause.peer(-5), .network)
+        XCTAssertEqual(PCEndCause.peer(-7, streaming: true), .network)
+        XCTAssertEqual(PCEndCause.peer(-4, streaming: true), .terminal)
+        XCTAssertEqual(PCEndCause.transport(.tls(errSSLBadCert)), .terminal)
+        XCTAssertEqual(PCEndCause.transport(.tls(errSSLClosedGraceful)), .terminal)
+        XCTAssertEqual(PCEndCause.transport(.posix(.EACCES)), .terminal)
+        XCTAssertEqual(PCEndCause.transport(.posix(.ECONNRESET)), .network)
+        XCTAssertEqual(PCEndCause.transport(.tls(errSSLClosedAbort)), .network)
+    }
+
+    func testOnlyUnexpectedLossOfALiveSessionStartsRecovery() throws {
+        var plan = PCRecoveryPlan()
+        XCTAssertNil(plan.retry(.network, at: 1))
+        XCTAssertNil(plan.retry(.busy, at: 1))
+        XCTAssertNil(plan.becameReady(at: 2))
+        XCTAssertNil(plan.retry(.busy, at: 3))
+        XCTAssertNil(plan.retry(.terminal, at: 3))
+        let retry = try XCTUnwrap(plan.retry(.network, at: 5))
+        XCTAssertEqual(retry.attempt, 1)
+        XCTAssertEqual(retry.delay, 1)
+        XCTAssertEqual(plan.expires, 25)
+        XCTAssertNil(plan.retry(.terminal, at: 5.5))
+        XCTAssertEqual(plan.retry(.busy, at: 6)?.delay, 2)
+        let report = try XCTUnwrap(plan.becameReady(at: 8.25))
+        XCTAssertEqual(report.interruptions, 1)
+        XCTAssertEqual(report.attempts, 2)
+        XCTAssertEqual(report.elapsedMS, 3250)
+        XCTAssertNil(plan.expires)
+        XCTAssertNil(plan.becameReady(at: 8.75))
+    }
+
+    func testBriefConnectionsDoNotGrantInfiniteRetries() throws {
+        var plan = PCRecoveryPlan()
+        _ = plan.becameReady(at: 0)
+        XCTAssertEqual(plan.retry(.network, at: 1)?.delay, 1)
+        XCTAssertEqual(plan.becameReady(at: 2)?.interruptions, 1)
+        XCTAssertEqual(plan.retry(.network, at: 3)?.delay, 2)
+        XCTAssertEqual(plan.retry(.network, at: 5)?.delay, 4)
+        let recovered = try XCTUnwrap(plan.becameReady(at: 9))
+        XCTAssertEqual(recovered.attempts, 2)
+        XCTAssertEqual(recovered.interruptions, 2)
+        XCTAssertNil(plan.retry(.network, at: 9.5))
+    }
+
+    func testStableSessionRefillsBudgetAndDeadlineBoundsAttempts() {
+        var plan = PCRecoveryPlan()
+        _ = plan.becameReady(at: 1)
+        _ = plan.retry(.network, at: 2)
+        _ = plan.becameReady(at: 3)
+        XCTAssertEqual(plan.retry(.network, at: 34)?.delay, 1)
+        XCTAssertEqual(plan.expires, 54)
+        XCTAssertNil(plan.retry(.network, at: 52))
+        XCTAssertNil(plan.retry(.busy, at: 54))
+    }
+
+    func testReleaseOnlyHeldKeysAndButtonsInReverseOrder() throws {
+        var held = PCHeldInputs()
+        held.record(.key(17, true))
+        held.record(.key(65, true))
+        held.record(.key(65, true))
+        held.record(.button(2, true))
+        held.record(.button(2, false))
+        held.record(.click(20, 10, 1, true))
+        held.record(.scroll(120, 0))
+        held.record(.text("合成"))
+        let releases = try held.release().map { try $0.packet(.desktop) }
+        XCTAssertEqual(releases.count, 3)
+        let decoded = try releases.map { try JSONSerialization.jsonObject(with: $0.dropFirst(5)) as? NSDictionary }
+        XCTAssertEqual(decoded[0], ["type": "button", "button": 1, "down": false] as NSDictionary)
+        XCTAssertEqual(decoded[1], ["type": "key", "code": 65, "down": false] as NSDictionary)
+        XCTAssertEqual(decoded[2], ["type": "key", "code": 17, "down": false] as NSDictionary)
+        XCTAssertTrue(held.release().isEmpty)
+        XCTAssertFalse(held.record(.key(17, false)))
+        XCTAssertFalse(held.record(.click(2, 2, 1, false)))
+        XCTAssertTrue(held.record(.click(2, 2, 1, true)))
+        XCTAssertTrue(held.record(.button(1, false)))
+        XCTAssertFalse(held.record(.button(1, false)))
+    }
+}

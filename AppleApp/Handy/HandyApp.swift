@@ -20,7 +20,8 @@ struct Home: View {
     @State private var forget = false
 
     var body: some View {
-        Group {
+        // Keep lifecycle handlers attached while switching between desktop and connection form.
+        ZStack {
             if remote.ready { Desktop(remote: remote) }
             else {
                 NavigationStack {
@@ -49,6 +50,7 @@ struct Home: View {
                                     Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
                                 }
                             }
+                            Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
                         }.disabled(remote.busy)
                         Section("连接状态") {
                             HStack {
@@ -91,9 +93,18 @@ struct Home: View {
         }
         .sheet(item: $remote.fileTarget) { FileBrowser(target: $0) }
         .onChange(of: phase) { value in
+            if value == .inactive { remote.releaseInputs() }
             if value == .background && (remote.busy || remote.fileTarget != nil) { remote.disconnect("已进入后台，连接结束") }
         }
-        .onDisappear { if remote.busy { remote.disconnect() } }
+        #if os(macOS)
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+            if remote.busy || remote.fileTarget != nil { remote.disconnect("电脑进入睡眠，连接结束") }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in
+            if remote.busy || remote.fileTarget != nil { remote.disconnect("用户已切换，连接结束") }
+        }
+        #endif
+        .onDisappear { if remote.busy || remote.fileTarget != nil { remote.disconnect() } }
     }
 }
 
@@ -139,8 +150,15 @@ struct Desktop: View {
                         Label("工具栏", systemImage: expanded ? "chevron.right" : "ellipsis")
                     }
                 }.labelStyle(.iconOnly)
-                if expanded && remote.mode.displays && !remote.canInput {
+                if remote.needsResume {
+                    Button("已重连，继续控制") { remote.resumeInput() }
+                        .buttonStyle(.borderedProminent)
+                } else if expanded && remote.mode.displays && !remote.canInput {
                     Label("仅查看", systemImage: "eye").font(.caption)
+                }
+                if expanded && stats, let last = remote.recovery {
+                    Text("断线 \(last.interruptions) 次 · 上次尝试 \(last.attempts) 次 · 恢复 \(last.elapsedMS) ms")
+                        .font(.caption.monospacedDigit())
                 }
                 if expanded && stats, let m = remote.metrics {
                     if !m.codec.isEmpty {

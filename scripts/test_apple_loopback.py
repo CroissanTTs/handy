@@ -19,8 +19,19 @@ def run_swift_client(service, case, env):
     receiver, _, _, captures, inputs, _, folder = service
     assert receiver.host == "127.0.0.1"
     root = Path(__file__).resolve().parents[1]
-    with subprocess.Popen(["swift", "test", "--package-path", "ipad", "--filter",
-                           case], env=env, cwd=root) as child:
+    command = ["swift", "test", "--package-path", "ipad", "--filter", case]
+    simulator = env.get("HANDY_TEST_SIMULATOR")
+    if simulator and case == "PCSessionTests.testPythonReconnect":
+        assert "," not in simulator
+        for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT"):
+            env["TEST_RUNNER_" + key] = env[key]
+        root = root / "ipad"
+        build = hashlib.sha256(simulator.encode()).hexdigest()[:12]
+        command = ["xcodebuild", "test", "-scheme", "OfficeDisplayCore-Package",
+                   "-destination", f"platform=iOS Simulator,name={simulator}",
+                   "-derivedDataPath", f"../.tmp/RecoveryTests-{build}", "-parallel-testing-enabled", "NO",
+                   "-only-testing:OfficeDisplayCoreTests/PCSessionTests/testPythonReconnect"]
+    with subprocess.Popen(command, env=env, cwd=root) as child:
         try:
             deadline = time.monotonic() + 90
             while child.poll() is None and time.monotonic() < deadline:
@@ -125,6 +136,121 @@ def test_swift_video(service, monkeypatch, damage):
     while receiver._collaborators and time.monotonic() < deadline:
         time.sleep(.01)
     assert not receiver._collaborators and all(not target.events for target in inputs)
+
+
+def rotated_loopback_context(folder):
+    """A different ephemeral certificate on the same synthetic test listener."""
+    import ssl
+    import tempfile
+    from cryptography.hazmat.primitives import serialization
+    from tests.test_office_server import identity
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        key, cert = identity()
+        leaf, secret = Path(tmp) / "cert.pem", Path(tmp) / "key.pem"
+        leaf.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        secret.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                             serialization.NoEncryption()))
+        context.load_cert_chain(leaf, secret)
+    return context
+
+
+@pytest.mark.parametrize("scenario", ["desktop", "controller", "busy", "flap", "stall", "cancel", "disabled",
+                                      "binding", "rotate", "revoked", "reauth", "stop", "invalid", "heartbeat"])
+def test_swift_reconnect(service, monkeypatch, scenario):
+    """Drop a live test socket while fake inputs are held. Observe both sides of the next handshake."""
+    from windows.office_server import _SessionError
+
+    receiver, _, _, captures, inputs, _, folder = service
+    setup(receiver)
+    original_read, original_write = receiver._read, receiver._write
+    viewers, proofs, configs, commands, faults = [], [], [], [], []
+    replacement = rotated_loopback_context(folder) if scenario == "rotate" else None
+
+    async def write(writer, lock, kind, value, *args, **kwargs):
+        if kind == b"J" and value["type"] == "ready":
+            if scenario == "stall" and viewers:
+                # The new TLS connection succeeds, but no ready/frame arrives before expiry.
+                await asyncio.sleep(28)
+            viewers.append((writer, lock))
+        return await original_write(writer, lock, kind, value, *args, **kwargs)
+
+    async def interrupt():
+        deadline = time.monotonic() + 2
+        while not any(e.get("text") == "before" for target in inputs for e in target.events):
+            assert time.monotonic() < deadline
+            await asyncio.sleep(.01)
+        writer, lock = viewers[0]
+        if scenario in ("revoked", "reauth"):
+            receiver.pc_pairs.remove(proofs[0]["key"])
+            if scenario == "revoked":
+                return  # Let the Windows revocation watcher send -4 and release this owner.
+        if scenario in ("stop", "invalid"):
+            await receiver._write(writer, lock, b"J", dict(type=scenario))
+            return
+        if scenario == "heartbeat":
+            await receiver._write(writer, lock, b"J", dict(type="error", code=-7))
+            return
+        if replacement is not None:
+            receiver._context = replacement
+        writer.transport.abort()
+
+    async def read(reader):
+        message = await original_read(reader)
+        action = message["type"]
+        if action == "pc_auth":
+            proofs.append(message)
+        elif action == "config":
+            configs.append(message)
+            if scenario == "busy" and len(configs) == 2:
+                raise _SessionError(-3, "Simulated previous viewer still closing")
+        elif scenario == "flap" and action == "ack" and message["sequence"] == 1 and len(viewers) > 1:
+            viewers[-1][0].transport.abort()
+        elif action in ("key", "button", "text", "stop"):
+            commands.append(message)
+            if message.get("text") == "before":
+                faults.append(asyncio.create_task(interrupt()))
+            if action == "stop":
+                (folder / "stop-seen").touch()
+        return message
+
+    monkeypatch.setattr(receiver, "_read", read)
+    monkeypatch.setattr(receiver, "_write", write)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
+               HANDY_TEST_RECONNECT=scenario)
+    run_swift_client(service, "PCSessionTests.testPythonReconnect", env)
+    assert len(faults) == 1 and faults[0].done()
+    faults[0].result()
+    recovered = scenario in ("desktop", "controller", "busy", "heartbeat")
+    attempts = {"busy": 3, "flap": 4, "stall": 2, "reauth": 2}.get(scenario, 2 if recovered else 1)
+    assert [p["codec"] for p in proofs] == ["pair"] + ["adaptive-v3"] * attempts
+    assert len({p["key"] for p in proofs}) == 1
+    assert len({p["signature"] for p in proofs}) == len(proofs)
+    assert len(viewers) == (4 if scenario == "flap" else 2 if recovered else 1)
+    assert len(configs) == (attempts if scenario != "reauth" else 1)
+    assert all(c == configs[0] and not c["adapt"] for c in configs)
+    assert (not captures) == (scenario == "controller")
+    # The server unregisters the claim only after the input worker releases held keys.
+    # Even a closed capture can precede that asynchronous cleanup.
+    deadline = time.monotonic() + 2
+    while receiver._collaborators and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert not receiver._collaborators
+    assert all(c.closed for c in captures)
+    assert not receiver.pc_pairs.reviews()
+    events = [e for target in inputs for e in target.events]
+    for kind, field, code in (("key", "code", 65), ("button", "button", 1)):
+        assert [e["down"] for e in events if e["type"] == kind and e[field] == code] == [True, False]
+    assert commands[:3] == [dict(type="key", code=65, down=True), dict(type="button", button=1, down=True),
+                           dict(type="text", text="before")]
+    assert commands[3:] == ([
+        dict(type="key", code=66, down=True), dict(type="button", button=2, down=True),
+        dict(type="button", button=2, down=False), dict(type="key", code=66, down=False),
+        dict(type="text", text="after"), dict(type="key", code=67, down=True),
+        dict(type="key", code=67, down=False), dict(type="stop")
+    ] if recovered else [])
 
 
 def test_mac_receiver(tmp_path, monkeypatch):

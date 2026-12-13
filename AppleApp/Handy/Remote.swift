@@ -6,8 +6,13 @@ final class Remote: ObservableObject {
     @Published var address = ""
     @Published var mode = PCMode.desktop
     @Published var strategy = PCStrategy.office
+    @Published var autoReconnect = true
+    @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
-    var canInput: Bool { ready && mode != .view && features?.input == true }
+    @Published private var inputPaused = false
+    private var supportsInput: Bool { ready && mode != .view && features?.input == true }
+    var canInput: Bool { supportsInput && !inputPaused }
+    var needsResume: Bool { supportsInput && inputPaused }
     @Published var devices = UserDefaults.standard.stringArray(forKey: "devices") ?? []
     @Published var status = "在被控电脑上启动 LAN Remote"
     @Published var code: String?
@@ -18,9 +23,7 @@ final class Remote: ObservableObject {
     @Published var metrics: PCMetrics?
     @Published var fileTarget: FileTarget?
     private var fileIntent = false
-    private var session: PCSession?
-    private var generation = UUID()
-    private var displayTask: Task<Void, Never>?
+    private var session: PCConnection?
 
     func connect(renew: Bool = false, files: Bool = false) {
         guard !busy else { return }
@@ -39,28 +42,23 @@ final class Remote: ObservableObject {
                 return
             }
             busy = true
-            let token = UUID()
-            generation = token
             status = pair ? "正在请求配对…" : "正在连接并校验证书…"
-            // Decode all deltas. At most one complete frame may wait for the UI.
-            let (stream, frames) = AsyncStream<PCFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
-            displayTask = Task { [weak self] in
-                for await frame in stream {
-                    guard let self, self.generation == token else { return }
-                    self.frame = frame
-                    self.session?.presented(frame.sequence)
-                    self.ready = true
+            var validate: (() -> Bool)?
+            if autoReconnect, !pair, !files, let pin {
+                validate = { [address] in
+                    do {
+                        guard try Devices.pin(address) == pin,
+                              let stored = try Devices.read("ed25519") else { return false }
+                        return stored == identity.rawRepresentation
+                    } catch { return false }
                 }
             }
-            let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy) { [weak self] event in
-                if case .frame(let picture) = event { frames.yield(picture); return }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.generation == token else { return }
-                    self.accept(event)
-                }
+            let link = PCConnection(host: address, pin: pin, identity: identity, mode: mode, pair: pair,
+                                    strategy: strategy, validateBinding: validate) { [weak self] event in
+                self?.accept(event)
             }
             session = link
-            link.start(host: address, pin: pin)
+            link.start()
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 
@@ -71,7 +69,17 @@ final class Remote: ObservableObject {
         case .controlsReady: ready = true
         case .features(let value): features = value
         case .metrics(let value): metrics = value
-        case .frame: break
+        case .frame(let picture): frame = picture; ready = true
+        case .reconnecting(let attempt, let limit, let reason):
+            ready = false
+            frame = nil
+            features = nil
+            metrics = nil
+            status = "\(reason)，正在重连（\(attempt)/\(limit)）"
+        case .restored(let report):
+            inputPaused = true
+            recovery = report
+            status = "连接已恢复"
         case .closed(let reason):
             if pending == nil { disconnect(reason) }
         }
@@ -100,9 +108,6 @@ final class Remote: ObservableObject {
     }
 
     func disconnect(_ reason: String = "已断开") {
-        generation = UUID()
-        displayTask?.cancel()
-        displayTask = nil
         session?.stop()
         session = nil
         code = nil
@@ -113,6 +118,8 @@ final class Remote: ObservableObject {
         fileTarget = nil
         frame = nil
         metrics = nil
+        recovery = nil
+        inputPaused = false
         features = nil
         status = reason
     }
@@ -129,6 +136,14 @@ final class Remote: ObservableObject {
     func input(_ event: PCInput) {
         guard canInput else { return }
         session?.input(event)
+    }
+
+    func releaseInputs() { session?.releaseInputs() }
+
+    func resumeInput() {
+        guard needsResume else { return }
+        session?.resumeInput()
+        inputPaused = false
     }
 
     func chord(_ keys: [Int]) {

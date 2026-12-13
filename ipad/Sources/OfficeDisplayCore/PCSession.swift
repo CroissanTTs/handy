@@ -79,17 +79,19 @@ public struct PCMetrics {
 public enum PCEvent {
     case check(String), paired(String), controlsReady, frame(PCFrame), metrics(PCMetrics)
     case features(PCFeatures)
+    case reconnecting(attempt: Int, limit: Int, reason: String), restored(PCRecoveryReport)
     case closed(String)
 }
 
 /// All protocol state and callbacks are serialized. Each connection owns exactly one TLS channel.
 public final class PCSession {
-    private enum Stage { case opening, hello, approval, ready, state, streaming, ended }
+    private enum Stage { case opening, hello, approval, ready, state, streaming, closing, ended }
     private let queue = DispatchQueue(label: "handy.pc.session", qos: .userInitiated)
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
     private let event: (PCEvent) -> Void
+    private let onEnd: (String, PCEndCause) -> Void
     private let strategy: PCStrategy
     private let mediaStream: PCMediaStream
     private var stage = Stage.opening
@@ -99,19 +101,27 @@ public final class PCSession {
     private var geometry: (Int, Int)?
     private var interactive = false
     private var inputAvailable = false
+    private var held = PCHeldInputs()
     private var awaitingPresentation = [UInt32]()
     private var repairDeadline: DispatchTime?
     private var metrics = PCMetrics()
     private var started = ProcessInfo.processInfo.systemUptime
 
-    public init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy = .office,
-                event: @escaping (PCEvent) -> Void) {
+    public convenience init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
+                            strategy: PCStrategy = .office, event: @escaping (PCEvent) -> Void) {
+        self.init(identity: identity, mode: mode, pair: pair, strategy: strategy,
+                  onEnd: { reason, _ in event(.closed(reason)) }, event: event)
+    }
+
+    init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy,
+         onEnd: @escaping (String, PCEndCause) -> Void, event: @escaping (PCEvent) -> Void) {
         self.identity = identity
         self.mode = mode
         self.pair = pair
         self.strategy = strategy
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
         self.event = event
+        self.onEnd = onEnd
     }
 
     public func start(host: String, pin: String?, port: UInt16 = OfficeWire.port) {
@@ -135,12 +145,17 @@ public final class PCSession {
                 case .ready:
                     self.stage = .hello
                     self.receive()
-                case .failed, .cancelled: self.finish("网络或 TLS 连接失败")
+                case .failed(let error): self.finish("网络或 TLS 连接失败", .transport(error))
+                case .cancelled: self.finish("连接已取消")
                 default: break
                 }
             }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.setEventHandler { [weak self] in self?.finish("连接超时") }
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                if self.repairDeadline != nil { self.finish("等待无损恢复超时") }
+                else { self.finish("连接超时", .network) }
+            }
             self.deadline = timer
             timer.schedule(deadline: .now() + 10)
             timer.resume()
@@ -151,9 +166,29 @@ public final class PCSession {
     public func input(_ value: PCInput) {
         queue.async {
             guard self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
-            do { self.write(try value.packet(self.mode)) }
+            do {
+                let data = try value.packet(self.mode)
+                guard self.held.record(value) else { return }
+                self.write(data)
+            }
             catch { self.finish("输入格式或长度无效") }
         }
+    }
+
+    public func releaseInputs() {
+        queue.async {
+            guard self.stage == .streaming else { return }
+            do {
+                let data = try self.releases()
+                if !data.isEmpty { self.write(data) }
+            } catch { self.finish("无法释放按键，已断开") }
+        }
+    }
+
+    private func releases() throws -> Data {
+        var data = Data()
+        for input in held.release() { data.append(try input.packet(mode)) }
+        return data
     }
 
     /// Cumulative ACK only after a complete frame has been accepted by the display.
@@ -171,10 +206,13 @@ public final class PCSession {
 
     public func stop() {
         queue.async {
+            guard self.stage != .closing && self.stage != .ended else { return }
             guard self.stage == .streaming, let link = self.connection,
-                  let data = try? OfficeWire.jsonPacket(["type": "stop"]) else {
+                  var data = try? self.releases(), let stop = try? OfficeWire.jsonPacket(["type": "stop"]) else {
                 return self.finish("已断开")
             }
+            data.append(stop)
+            self.stage = .closing
             self.interactive = false
             self.deadline?.schedule(deadline: .now() + 1)
             link.send(content: data, completion: .contentProcessed { _ in self.finish("已断开") })
@@ -183,13 +221,14 @@ public final class PCSession {
 
     deinit { connection?.cancel(); deadline?.cancel() }
 
-    private func finish(_ reason: String) {
+    private func finish(_ reason: String, _ cause: PCEndCause = .terminal) {
         guard stage != .ended else { return }
+        let stopping = stage == .closing
         stage = .ended
         deadline?.cancel()
         connection?.cancel()
         connection = nil
-        event(.closed(reason))
+        onEnd(stopping ? "已断开" : reason, stopping ? .terminal : cause)
     }
 
     private func write(_ data: Data) {
@@ -199,7 +238,7 @@ public final class PCSession {
         connection?.send(content: data, completion: .contentProcessed { [weak self] error in
             guard let self else { return }
             self.metrics.pendingWrites -= 1
-            if error != nil { self.finish("发送失败") }
+            if let error { self.finish("发送失败", .transport(error)) }
             else { self.metrics.sent += data.count }
         })
     }
@@ -207,8 +246,10 @@ public final class PCSession {
     private func read(_ count: Int, then: @escaping (PCSession, Data) throws -> Void) {
         connection?.receive(minimumIncompleteLength: count, maximumLength: count) {
             [weak self] data, _, _, error in
-            guard let self, self.stage != .ended else { return }
-            guard error == nil, let data, data.count == count else { return self.finish("远端已断开") }
+            guard let self, self.stage != .ended, self.stage != .closing else { return }
+            guard error == nil, let data, data.count == count else {
+                return self.finish("远端连接中断", .transport(error))
+            }
             self.metrics.received += count
             do { try then(self, data) } catch { self.finish("远端数据无效，已断开") }
         }
@@ -240,7 +281,8 @@ public final class PCSession {
         let value = try JSONDecoder().decode(Control.self, from: data)
         if value.type == "error" {
             return finish([-2: "设备未授权，请重新配对", -3: "远端显示已占用", -4: "对方已撤销授权",
-                           -5: "对方连接超时", -6: "对方输入不可用"][value.code ?? 0] ?? "远端拒绝请求")
+                           -5: "对方连接超时", -6: "对方输入不可用", -7: "远端传输中断"][value.code ?? 0] ?? "远端拒绝请求",
+                          .peer(value.code, streaming: stage == .streaming))
         }
         let invalid = OfficeWire.Failure.invalidConfiguration
         func size() throws -> (Int, Int) {

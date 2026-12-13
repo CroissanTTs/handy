@@ -35,6 +35,25 @@ JSON 事件的 message 不含传输头，V 和 F 的 wire_base64 含四字节大
 
 在根目录执行 `python -m pytest -q scripts/test_apple_loopback.py`。依赖与 Xcode 入口见 [Apple 运行说明](../apple-prototype.md)。Python 端与 Swift 端只监听回环地址的系统分配端口，读写测试专用临时文件。逆向测试还会让 Windows Peer 在桌面连接存在时读取文件列表，检查独立通道。测试不申请屏幕录制或辅助功能权限。
 
+## Apple 控制端断线测试
+
+在 Mac 的项目根目录执行。第二条命令可指定本机已安装的 iPhone 或 iPad 模拟器，测试仍通过本机回环连接到 Python 接收端。仅测试进程接收本次端口和临时目录。
+
+```bash
+python -m pytest -q -s scripts/test_apple_loopback.py::test_swift_reconnect
+HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q -s scripts/test_apple_loopback.py::test_swift_reconnect
+```
+
+| 场景 | 预期 |
+| --- | --- |
+| desktop、controller、heartbeat | 断流或桌面保活超时（-7）后新建 TLS 连接，控制角色不启动画面采集 |
+| busy、flap、stall | 原显示通道暂时占用（-3）后继续重试。频繁掉线最多重试 3 次。重新签名后迟迟没有 ready 时，恢复限时 20 秒 |
+| cancel、disabled、binding | 取消、禁用重连、无法确认原绑定时不再发起连接 |
+| rotate、revoked、reauth | 换证后不签名。收到撤销（-4）或重试时未获授权（-2）后停止，不请求重新配对 |
+| stop、invalid | 对方主动停止或消息无效时不重连 |
+
+每轮只模拟一次 pair。重新建立 adaptive-v3 时核对同一公钥、新挑战签名和原始配置。显示角色的首帧序号重新从 1 开始。测试检查原连接按下的键鼠全部释放，重连期间和点击继续控制之前没有输入发出，正常退出先释放按键再发 stop。计时从发现中断到接收首帧或控制就绪状态，包含重试等待。
+
 ## 可选的跨设备合成联调
 
 只有两端本机用户在场时执行。无需开启屏幕录制、辅助功能或文件共享。
