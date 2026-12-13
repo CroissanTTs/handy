@@ -229,6 +229,8 @@ V 正文上限取 1048576 字节和初始码率 8 秒对应字节数中的较小
 
 这些结果限 Swift 查看器。未调整正式解码规则，不能据此假设其他平台也可省略重置。
 
+第 2 版另用 [Windows 合成样例](pc-v3-refine.json) 验证。样例与 b780db2 逐字节一致。`PCVideoTests.testWindowsProgressiveRepaintAfterJPEGAndAVC` 在同一个 PCDecoder 中顺序解码全部 11 包，逐包检查长度、类型、标志、序号、576 × 512 尺寸与光标。第 2、10 帧仅更新光标，复用原图。第 4、9、10、11 帧按左上角起逐行紧密排列的 RGB8 核对 SHA-256。第 7 帧右下角 (575, 511) 为 RGB (255, 0, 127)。最后重新读取 11 份快照，像素均保持不变。macOS、iPhone 和 iPad 模拟器均通过。
+
 ## 互通范围
 
 - TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。一次接收期间只允许一个已批准的客户端公钥和一个 display 画面连接。每条数据通道重新验证签名。

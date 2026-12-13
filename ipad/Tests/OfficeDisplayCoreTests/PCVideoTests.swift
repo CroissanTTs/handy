@@ -175,6 +175,60 @@ final class PCVideoTests: XCTestCase {
         }
     }
 
+    func testWindowsProgressiveRepaintAfterJPEGAndAVC() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("docs/protocol/pc-v3-refine.json"))
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(fixture["schema"] as? Int, 1)
+        XCTAssertEqual(fixture["codec"] as? String, "adaptive-v3")
+        XCTAssertEqual(fixture["rate_kbps"] as? Int, 256)
+        let items = try XCTUnwrap(fixture["packets"] as? [[String: Any]])
+        let decoder = PCDecoder()
+        var saved = [(image: CGImage, pixels: [UInt8])]()
+        let counts = [0, 0, 64, 8, 0, 1, 1, 64, 6, 0, 72]
+        guard items.count == counts.count else { return XCTFail("Expected 11 complete packets") }
+        for (index, item) in items.enumerated() {
+            let n = index + 1
+            let raw = try wire(item)
+            let header = try OfficeWire.header(raw.prefix(5))
+            let body = Data(raw.dropFirst(5))
+            XCTAssertEqual(header.payloadBytes, body.count)
+            XCTAssertEqual(header.kind, n == 1 ? .visual : (n == 5 ? .h264 : .tiles))
+            XCTAssertEqual(String(UnicodeScalar(header.kind.rawValue)), item["kind"] as? String)
+            guard body.count >= 19 else { return XCTFail("Truncated frame \(n)") }
+            XCTAssertEqual(Int(body[1]), item["flags"] as? Int)
+            XCTAssertEqual(body[1], [1, 5, 11].contains(n) ? 3 : 2)
+            if header.kind == .tiles {
+                XCTAssertEqual(Array(body[15..<19]), [0, 0, 0, UInt8(counts[index])])
+            }
+            let frame = try XCTUnwrap(decoder.decode(header.kind, body), "No complete frame at \(n)")
+            XCTAssertEqual(Int(frame.sequence), n)
+            XCTAssertEqual(n, item["sequence"] as? Int)
+            XCTAssertEqual([frame.image.width, frame.image.height], [576, 512])
+            XCTAssertEqual([frame.image.width, frame.image.height], item["size"] as? [Int])
+            XCTAssertEqual([frame.x, frame.y, frame.visible] as NSArray, item["cursor"] as? NSArray)
+            let pixels = try rgb(frame.image)
+            if n == 2 || n == 10 {
+                XCTAssertTrue(frame.image === saved.last?.image)
+                XCTAssertTrue(pixels == saved.last?.pixels)
+            }
+            if n == 7 { XCTAssertEqual(Array(pixels.suffix(4).prefix(3)), [255, 0, 127]) }
+            if [4, 9, 10, 11].contains(n) {
+                var rgb8 = Data(capacity: frame.image.width * frame.image.height * 3)
+                for i in stride(from: 0, to: pixels.count, by: 4) {
+                    rgb8.append(contentsOf: pixels[i..<(i + 3)])
+                }
+                XCTAssertEqual(SHA256.hash(data: rgb8).hex, item["rgb8_sha256"] as? String, "Frame \(n)")
+            }
+            saved.append((frame.image, pixels))
+        }
+        for (index, snapshot) in saved.enumerated() {
+            XCTAssertTrue(try rgb(snapshot.image) == snapshot.pixels, "Modified snapshot \(index + 1)")
+        }
+        XCTAssertTrue(saved[3].pixels == saved[10].pixels)
+    }
+
     func testRejectsIncompleteOrJoinedPicturesAndDimensionMismatch() throws {
         let packets = try packets()
         let first = try Data(wire(packets[0]).dropFirst(5))
