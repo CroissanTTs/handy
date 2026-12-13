@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "source_commit": "9f90124f7ed72995b7636a8490714cbe1c29971c",
+  "usage": "Synthetic offline test only. No live identity or private key.",
+  "pairing": {
+    "host": "674a340355bea551d9e5616bb643015f9c49562014512946933a7300ccac5c57",
+    "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "auth": {
+      "type": "pc_auth",
+      "key": "453b7d3f533c23b69222d5a121b7af424194d92255b9c63f16ae1a8ea47d5ffd",
+      "name": "Handy Test",
+      "codec": "pair",
+      "signature": "9e8f48f55f3806156916098d152faa99ec28c67d9ee23c0919df624b9759e9deecdbcfa4cb926201710bd3340a574ae7db0950e3a9016a99a2548805302a1a0b"
+    },
+    "check": "2C48 3043 4145"
+  },
+  "packets": [
+    {
+      "kind": "J",
+      "wire_base64": "AAAAjkp7InR5cGUiOiJjb25maWciLCJ3aWR0aCI6MTkyMCwiaGVpZ2h0IjoxMDgwLCJkaXNwbGF5Ijp0cnVlLCJhZGFwdCI6ZmFsc2UsInZpZGVvIjpmYWxzZSwic3RyYXRlZ3kiOiJvZmZpY2UiLCJyYXRlX2ticHMiOjQwOTYsInJvbGUiOiJkaXNwbGF5In0=",
+      "expected": {
+        "type": "config",
+        "width": 1920,
+        "height": 1080,
+        "display": true,
+        "adapt": false,
+        "video": false,
+        "strategy": "office",
+        "rate_kbps": 4096,
+        "role": "display"
+      }
+    },
+    {
+      "kind": "V",
+      "wire_base64": "AAADHFYBAwAAAAEAgABAAAAAAAEAAAMI/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAsICAoIBwsKCQoNDAsNERwSEQ8PESIZGhQcKSQrKigkJyctMkA3LTA9MCcnOEw5PUNFSElIKzZPVU5GVEBHSEX/2wBDAQwNDREPESESEiFFLicuRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUX/wAARCABAAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwAooor3zwQooooAKKKKACiiigDjqKKK809IKKKKACiiigAooooA7GiiivSPNCiiigAooooAKKKKAOOooorzT0gooooAKKKKACiiigDsaKKK9I80KKKKACiiigAooooA46iiivNPSCiiigAooooAKKKKAOxooor0jzQooooAKKKKACiiigDjqKKK809IKKKKACiiigAooooA/9k=",
+      "sequence": 1,
+      "size": [
+        128,
+        64
+      ],
+      "cursor": [
+        0,
+        0,
+        true
+      ]
+    },
+    {
+      "kind": "F",
+      "wire_base64": "AAABd0YBAwAAAAIAgABAAAkABAEAAAACAAAAAABAAEAAAAABAAAAoYlQTkcNChoKAAAADUlIRFIAAABAAAAAQAgCAAAAJQvmiQAAAGhJREFUeF7t0QEJACEABEE12Uc0m4nkUyzCTII7dn77jJetl8f/HKgpUFOgpkBNgZoCNQVqCtQUqClQU6CmQE2BmgI1BWoK1BSoKVBToKZATYGaAjUFagrUFKgpUFOgpkBNgZoCNQVqFwo/AiL7hEllAAAAAElFTkSuQmCCAEAAAABAAEAAAAACAAAAoolQTkcNChoKAAAADUlIRFIAAABAAAAAQAgCAAAAJQvmiQAAAGlJREFUeF7t0QEJACEABEE1yzcxif1LyKdYhJkEd+z89hkvWy+P/zlQU6CmQE2BmgI1BWoK1BSoKVBToKZATYGaAjUFagrUFKgpUFOgpkBNgZoCNQVqCtQUqClQU6CmQE2BmgI1BWoK1C7zUgFI15EZ1gAAAABJRU5ErkJggg==",
+      "sequence": 2,
+      "size": [
+        128,
+        64
+      ],
+      "cursor": [
+        9,
+        4,
+        true
+      ],
+      "rgb8_sha256": "0f5e7a7419f5e49de1da38f7f1ed95351e862b81a87b7aaf8513c68894ab048f"
+    },
+    {
+      "kind": "F",
+      "wire_base64": "AAAAxUYBAgAAAAMAgABAABIACAEAAAABAAAAAABAAEAAAAADAAAAoYlQTkcNChoKAAAADUlIRFIAAABAAAAAQAgCAAAAJQvmiQAAAGhJREFUeF7t0QEJACEABEE14kcyjTHlUyzCTII7dn5nj5etl8f/HKgpUFOgpkBNgZoCNQVqCtQUqClQU6CmQE2BmgI1BWoK1BSoKVBToKZATYGaAjUFagrUFKgpUFOgpkBNgZoCNQVqF+D1AfyOutveAAAAAElFTkSuQmCC",
+      "sequence": 3,
+      "size": [
+        128,
+        64
+      ],
+      "cursor": [
+        18,
+        8,
+        true
+      ],
+      "rgb8_sha256": "1cc0fdd164c3825b83bb421ed9829cfc5d15a3078efd287d7c450c35323d9e79"
+    },
+    {
+      "kind": "F",
+      "wire_base64": "AAAAJEYBAgAAAAQAgABAABsADAEAAAABAAAAAABAAEAAAAABAAAAAA==",
+      "sequence": 4,
+      "size": [
+        128,
+        64
+      ],
+      "cursor": [
+        27,
+        12,
+        true
+      ],
+      "rgb8_sha256": "0f5e7a7419f5e49de1da38f7f1ed95351e862b81a87b7aaf8513c68894ab048f"
+    },
+    {
+      "kind": "F",
+      "wire_base64": "AAAAFEYBAgAAAAUAgABAABsAEAEAAAAA",
+      "sequence": 5,
+      "size": [
+        128,
+        64
+      ],
+      "cursor": [
+        27,
+        16,
+        true
+      ],
+      "rgb8_sha256": "0f5e7a7419f5e49de1da38f7f1ed95351e862b81a87b7aaf8513c68894ab048f"
+    }
+  ]
+}
