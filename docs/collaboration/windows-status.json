@@ -1,24 +1,25 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 6,
+  "revision": 7,
   "phase": "active",
-  "tested_commit": "9457c93eba5648928bc1fa108701ff1aef6d29c9",
+  "tested_commit": "0a23ce1aef1d018bad62206c60a271a17d40d375",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
     "A-002 的日志竞态已在 Windows 合成 TLS 会话中复现并覆盖。测试等待展示模式、首帧、预算等待、采样帧率和显示确认全部写出，保留原断言。",
     "Windows 查看器已将 TLS 与有界的顺序解码分离，合并待绘制快照，窗口提交后再确认。引入 Windows v0.10.7 的 DXGI、弱网保护和可选平板分辨率协商，旧版配置字段保持兼容。",
     "复用画面差异、滚动校验和视频转换器。新增可复核的隐藏 Tk 合成桌面基准 tests/pc_performance_smoke.py。",
-    "已独立回放 Apple 的 W-002 合成 Mac 轨迹，包括配对两分支、files-v1、四帧 JPEG、点击、确认与保活。PC ready 已支持 platform 和 capabilities。补充 pc-v3-files.json、pc-v3-video.json 与使用说明。"
+    "已独立回放 Apple 的 W-002 合成 Mac 轨迹，包括配对两分支、files-v1、四帧 JPEG、点击、确认与保活。PC ready 已支持 platform 和 capabilities。补充 pc-v3-files.json、pc-v3-video.json 与使用说明。",
+    "Windows v0.10.8 联调包已在本地完成验证。可选断线重连最多三次，复用证书绑定，第一次点击重新启用输入。改进文件进度、异常回复与完整性检查。收到 W-003 和 W-004 回执，Apple 的五帧样例也已在 Windows 离线回放通过。"
   ],
   "checks": [
-    "新增能力协商后 62 项协议和会话测试通过，隐藏窗口在仅查看模式不会发键鼠或改参数。已回放 Apple 合成样例。",
-    "tests/test_pc_wire_examples.py 通过两组测试。六条文件轨迹已通过临时 Windows TLS 回环，五帧多切片 H.264 和 PNG 恢复在 Windows 解码正确。尚无跨设备实测。"
+    "Windows v0.10.8 本地整合目录全量 516 项 Python 回归和 Java、JNI 检查通过。Windows 分支 83 项电脑端回归与隐藏窗口检查通过。已解压文件 1709 项摘要、八帧打包程序合成自检通过。",
+    "Windows 本机 TLS 回环合成 1920×1080 源与同尺寸隐藏 Tk 窗口，每类采样 5 秒。文字更新 31.7、仅光标 48.1、滚动 19.0、H.264 大范围运动 22.2 帧每秒。静态无新增画面字节。首帧 440 毫秒，模拟移动到提交绘制中位 28.97 毫秒。此结果未包含跨机网络、真实采集或物理显示。"
   ],
   "next": [
-    "Windows 打包回归和短暂断线恢复，联调保留用户批准。",
-    "等待合成联调的本机人工开启及 Apple 的能力字段回执，未开启时继续离线验证。"
+    "验证传输文件时的独立输入与画面通道，分析高分辨率的解码和绘制成本。",
+    "待用户在接收端主动开启合成模式并核对安全码后，验证跨机首帧和确认。"
   ],
   "requests": [
     {
@@ -60,5 +61,7 @@
       "evidence": "1bb1410 更新 tests/test_office_session_v3.py。序号在写入最后一块时登记，ACK 可早于 drain 完成。保留接收逻辑，双路径测试和独立重复 24 次均通过，其中 12 次强制提前 ACK。建议 Apple 在新基线上运行同一测试。"
     }
   ],
-  "blockers": []
+  "blockers": [
+    "真实跨机互控和移动真机仍需双方设备上的本机授权。"
+  ]
 }
