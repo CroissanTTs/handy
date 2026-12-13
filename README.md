@@ -121,7 +121,7 @@ swift test --package-path ipad
 swift run --package-path ipad HandyPreview
 ```
 
-点「预览校准」可在合成桌面上切换中心、左上角和右下角。当前预览不联网，真实桌面、键鼠和文件传输尚待接入。用 `open ipad/Package.swift` 在 Xcode 打开项目。模拟器检查、协议入口和联调步骤见 [Mac 开发交接](docs/ipad-handoff.md)。
+点「预览校准」可在合成桌面上切换中心、左上角和右下角。预览不联网。要试用联网桌面，请打开 [Handy.xcodeproj](AppleApp/Handy.xcodeproj)，按 [Apple 双向桌面开发版](docs/apple-prototype.md) 操作。文件传输尚待接入。用 `open ipad/Package.swift` 在 Xcode 打开项目。模拟器检查、协议入口和联调步骤见 [Mac 开发交接](docs/ipad-handoff.md)。
 
 ## 从源码构建
 
@@ -170,13 +170,13 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 
 | 发起控制的设备 | 控制 Windows | 控制 Mac |
 | --- | --- | --- |
-| Windows 电脑 | 开发预览 | 计划中 |
-| Mac | 计划中 | 计划中 |
+| Windows 电脑 | 开发预览 | 桌面原型 |
+| Mac | 桌面原型 | 计划中 |
 | Android 手机或平板 | 开发预览 | 计划中 |
-| iPad | 显示原型 | 计划中 |
-| iPhone | 计划中 | 计划中 |
+| iPad | 桌面原型 | 计划中 |
+| iPhone | 桌面原型 | 计划中 |
 
-「开发预览」表示已有桌面、输入和双向传输功能，仍需跨设备验证。iPad 的显示原型使用本地模拟画面，尚未接入真实桌面。各组合的进度和验收标准见[跨平台开发与验收清单](docs/roadmap.md)。
+「开发预览」表示已有桌面、输入和双向传输功能，仍需跨设备验证。Apple 桌面原型已通过合成数据回环或模拟器启动检查，仍需实机配对、输入和性能验收。各组合的进度和验收标准见[跨平台开发与验收清单](docs/roadmap.md)。
 
 - [ ] **先接通 Apple 控制端。** 让 iPad、iPhone 和 Mac 分别连接 Windows，验证首次授权、持续刷新、输入、断线重连和撤销授权。
 - [ ] **让 Mac 接受控制。** 用五种控制端分别连接 Mac，覆盖 Mac 与 Windows 双向互控，以及两台 Mac 之间的控制。

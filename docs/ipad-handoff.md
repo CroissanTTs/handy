@@ -1,6 +1,6 @@
 # 在 Mac 上接续 Handy 开发
 
-> [Swift 包](../ipad/) 已包含本地预览、协议封包、坐标映射和测试。Mac、iPad、iPhone 的联网控制与文件传输还在开发计划中，详见[跨平台开发与验收清单](roadmap.md)。
+> 现有 macOS、iPhone、iPad 工程支持电脑端 Ed25519 配对和办公桌面原型。见 [运行与验证](apple-prototype.md)。下文保留原型设计背景和真机验收要求。
 
 第一阶段要在 iPad 上查看 Windows 桌面，同时用 Android 手机控制 Windows 光标。两台移动设备各自连接 Windows，分别获得授权。GitHub 用于同步开发，设备间通信走可信局域网或现有虚拟局域网。
 
@@ -32,23 +32,15 @@ swift run --package-path ipad HandyPreview
 
 ### 在 iPad 或 iPhone 模拟器中打开界面
 
-1. 仓库中暂未包含 iOS App 工程。在 Xcode 建一个 iOS SwiftUI App，最低版本设为 iOS 16，把项目放在仓库根目录下的 `AppleApp/`。将 `ipad/` 作为本地 Swift Package 依赖并给 App target 加入 `OfficeDisplayCore`。把 [`LANRemotePreviewApp.swift`](../ipad/Example/LANRemotePreviewApp.swift) 加入 target，保留这一个 `@main`。
-2. 选 iPad 或 iPhone 模拟器启动示例。切换横竖屏，核对桌面比例、黑边和校准点。
-3. 加入真实网络功能时，为 target 设置 `NSLocalNetworkUsageDescription`。用实体设备核对局域网授权、Windows 配对和重连。模拟器适合先验证布局和解码，传感器操作、校园网和实时画面用真机验收。
+打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMobile 和目标模拟器。检查未连接时只显示设备与连接状态。局域网授权、Windows 配对、传感器和实际操作延迟须单独在真机验收。
 
 [Xcode 模拟器与真机运行](https://developer.apple.com/documentation/Xcode/running-your-app-on-simulated-or-physical-devices) · [Xcode 本地 Swift Package](https://developer.apple.com/documentation/xcode/organizing-your-code-with-local-packages) · [Apple 局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 
-## 原生连接实现顺序
+## 协议入口
 
-建议第一项任务是用同一个 Apple 设备身份打通首次授权、桌面和文件连接。先阅读 [Windows 电脑配对](../windows/pc_pairing.py)、[主控端](../windows/pc_client.py)和[文件传输](../windows/file_transfer.py)，验证是否可以共用现有 Ed25519 授权流程。当前 [OfficeWire](../ipad/Sources/OfficeDisplayCore/OfficeWire.swift) 仅实现下方 Android 兼容方案的部分封包，没有注册设备或建立 TLS 连接。两种认证消息不能混用。
+电脑端认证使用 [PCProof](../ipad/Sources/OfficeDisplayCore/PCPairing.swift) 和 [PCSession](../ipad/Sources/OfficeDisplayCore/PCSession.swift)。原 [OfficeWire](../ipad/Sources/OfficeDisplayCore/OfficeWire.swift) 的 RSA 辅助函数保留给旧协议。两种身份不可混用。显示端禁用输入是本地选项，Windows v3 的 display 角色本身允许输入。
 
-1. **设备身份。** iPad 创建独立 RSA 身份并将私钥保存在 Keychain。从 Windows 二维码取得主机指纹，要求 Windows 本机确认此设备，绑定当前请求及客户端证书。把已批准证书接入现有 Windows 授权与吊销流程。开发期使用合成身份做回环测试。
-2. **会话。** 使用 TLS 1.2+ 直连主机 TCP 47993。握手阶段核对实际叶证书，使用其 DER SHA-256 校验 `hello.host`。用 iPad 私钥以 RSA PKCS#1 v1.5 和 SHA-256 签名 `LRO1\n<host>\n<nonce>`。依次发送 `auth` 与 `config`，处理 `ready`、实际 `state` 尺寸、错误和掉线，收到 `ping` 后及时发送 `pong`。生产握手实现还须严格校验 JSON 键、报文类型和读写时限。
-3. **第一幅和后续画面。** 初版请求 `role=display, strategy=office, display=true, adapt=false, video=false`。先解首帧 `V` JPEG，再实现 `F` 的 PNG、缓存引用和滚动复制。按序验证序号与尺寸，完整批次到齐后提交到屏幕，并同步光标的位置和可见状态。保留 Windows 原分辨率，iPad 等比完整显示。H.264 留到办公链路通过验收后。
-4. **显示权限。** 当前 v3 的 `display` 角色还供安卓桌面控制使用，主机会接收其键鼠输入。iPad 第一版客户端只发连接与保活报文。若要求 Windows 强制 iPad 只能看，按已授权设备身份加服务端权限，并由 Windows 拒绝这类设备的输入报文。
-5. **三点配合。** 手机选择「参照：iPad」，启用传感器。等 iPad 上的 Windows 光标实际出现在目标位置，将手机顶端对准该点，再点手机上的确认。顺序为中心、画面左上、画面右下。以实际画面边缘为准，略过黑边。换站位、移动 iPad 或改变其窗口或方向后重新校准。实机联调再决定是否加入显示端校准标记及几何变化提醒。
-
-实现参照 [Windows 会话](../windows/office_server.py)、[图块编码](../windows/office_delta.py)、[媒体切换](../windows/office_adaptive.py)、[多连接与角色回环](../tests/test_office_session_v3.py)。安卓解析和配对流程随 [Android 补丁](../patches/android.patch) 一起提交。
+**三点配合。** 手机选择「参照：iPad」，启用传感器。等 iPad 上的 Windows 光标实际出现在目标位置，将手机顶端对准该点，再点手机上的确认。顺序为中心、画面左上、画面右下。以实际画面边缘为准，略过黑边。换站位、移动 iPad 或改变其窗口或方向后重新校准。实机联调再决定是否加入显示端校准标记及几何变化提醒。
 
 ## 真机验收清单
 
@@ -60,14 +52,6 @@ swift run --package-path ipad HandyPreview
 
 ## Windows 与 Mac 同步
 
-两台电脑各自克隆同一仓库。开始一项新工作前，在工作区干净时更新 `main`，再从它创建分支。下面以 Apple 配对为例。
-
-```bash
-git switch main
-git pull --ff-only
-git switch -c feature/apple-pairing
-```
-
-提交后用 `git push -u origin feature/apple-pairing` 共享分支，通过 PR 合并。另一台电脑可用 `git fetch origin` 和 `git switch --track origin/feature/apple-pairing` 首次接手。运行数据、配对证书、私钥、日志、安装包和签名文件都留在本地。
+双方分别使用 codex/apple 和 codex/windows，按 Windows 分支 docs/collaboration/README.md 的规则用各自状态文件交接。真实设备信息、证书、私钥、日志、安装包和签名文件只留在本地。
 
 Windows 端改动放在 `windows/`，Apple 共享代码和测试放在 `ipad/`。如需对照 Android 实现，安装 Python 3.10+ 后在仓库根目录运行 `python3 scripts/prepare.py --android-source-only`。生成的 `android/` 是独立的上游工作目录，外层 Git 忽略它。修改 Android 后须将新增源文件和已有改动一起导出至 `patches/android.patch`，核对文件清单，避免导出签名、依赖或生成物。提交前在干净副本验证还原。

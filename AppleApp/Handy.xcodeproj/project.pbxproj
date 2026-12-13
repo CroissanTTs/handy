@@ -1,0 +1,442 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93EB6D253710838EE893A8 /* Devices.swift */; };
+		2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
+		466854E4AAA203A68DB7316E /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
+		4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
+		5A217F423877F4381936FCF0 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
+		A4410B3DDDAEDFB5EC30D935 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = E7AB810A699E674330794FF3 /* OfficeDisplayCore */; };
+		AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
+		B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93EB6D253710838EE893A8 /* Devices.swift */; };
+		C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
+		DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
+		E6B3A6D30F70AC3C52D58D03 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1CFEB712F6462093B9C533A0 /* OfficeDisplayCore */; };
+		EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0C8A4E332CCDBB25DB8EC7F4 /* HandyMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HandyMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		51F8408D367C8BE0B01F3114 /* MacSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSharing.swift; sourceTree = "<group>"; };
+		54F11031FBC36722CAD2E370 /* HandyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandyApp.swift; sourceTree = "<group>"; };
+		7F89F96FCAECE0119E73E1FF /* HandyMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HandyMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		852B2A7455F939A6867B43C6 /* PointerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerSurface.swift; sourceTree = "<group>"; };
+		BF93EB6D253710838EE893A8 /* Devices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Devices.swift; sourceTree = "<group>"; };
+		D00F217B04D6CF147551C93F /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
+		F81FFBA634E45E90FB410393 /* ipad */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ipad; path = ../ipad; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		1AFF244B67A3EB0BC8993828 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E6B3A6D30F70AC3C52D58D03 /* OfficeDisplayCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D45568B02F0AB5229AF2B160 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A4410B3DDDAEDFB5EC30D935 /* OfficeDisplayCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4B2962B88435CC33275FA3F0 = {
+			isa = PBXGroup;
+			children = (
+				6E0151017D5996C0DD7B7390 /* Handy */,
+				4D6586C3559B17670599EF12 /* Packages */,
+				EB5BD9E30F130463A6A1582F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4D6586C3559B17670599EF12 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				F81FFBA634E45E90FB410393 /* ipad */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		6E0151017D5996C0DD7B7390 /* Handy */ = {
+			isa = PBXGroup;
+			children = (
+				BF93EB6D253710838EE893A8 /* Devices.swift */,
+				54F11031FBC36722CAD2E370 /* HandyApp.swift */,
+				51F8408D367C8BE0B01F3114 /* MacSharing.swift */,
+				852B2A7455F939A6867B43C6 /* PointerSurface.swift */,
+				D00F217B04D6CF147551C93F /* Remote.swift */,
+			);
+			path = Handy;
+			sourceTree = "<group>";
+		};
+		EB5BD9E30F130463A6A1582F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7F89F96FCAECE0119E73E1FF /* HandyMac.app */,
+				0C8A4E332CCDBB25DB8EC7F4 /* HandyMobile.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1119680AB5DA17C7090C2F12 /* HandyMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B6EDEE1C5CC8A70E73BC5036 /* Build configuration list for PBXNativeTarget "HandyMac" */;
+			buildPhases = (
+				B6CED63C7412A057FD390C84 /* Sources */,
+				D45568B02F0AB5229AF2B160 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HandyMac;
+			packageProductDependencies = (
+				E7AB810A699E674330794FF3 /* OfficeDisplayCore */,
+			);
+			productName = HandyMac;
+			productReference = 7F89F96FCAECE0119E73E1FF /* HandyMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4DC914B181E6F325BDA4B0C9 /* HandyMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6A8CBF593E84BBDD93F5021C /* Build configuration list for PBXNativeTarget "HandyMobile" */;
+			buildPhases = (
+				D1FE17447CC35017698B8D62 /* Sources */,
+				1AFF244B67A3EB0BC8993828 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HandyMobile;
+			packageProductDependencies = (
+				1CFEB712F6462093B9C533A0 /* OfficeDisplayCore */,
+			);
+			productName = HandyMobile;
+			productReference = 0C8A4E332CCDBB25DB8EC7F4 /* HandyMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		CFC033FECF609120EED2B859 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = C0141A10B1BFC1150F89BDD2 /* Build configuration list for PBXProject "Handy" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 4B2962B88435CC33275FA3F0;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				7044DDA94F0205193BAC8DF8 /* XCLocalSwiftPackageReference "../ipad" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = EB5BD9E30F130463A6A1582F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1119680AB5DA17C7090C2F12 /* HandyMac */,
+				4DC914B181E6F325BDA4B0C9 /* HandyMobile */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B6CED63C7412A057FD390C84 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */,
+				AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */,
+				C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */,
+				2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */,
+				466854E4AAA203A68DB7316E /* Remote.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D1FE17447CC35017698B8D62 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */,
+				DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */,
+				EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */,
+				4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */,
+				5A217F423877F4381936FCF0 /* Remote.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0F51C34967B1CB624AEB0740 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.lanremote.handy.mobile;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		1C352E41022A765F83D85EFA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.lanremote.handy.mac;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		1CD3228430C7F90A84B6040D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "LAN Remote";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你选择的局域网电脑并传输桌面画面和操作。";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		3823B476FE13EBBE21CFECE7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "LAN Remote";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你选择的局域网电脑并传输桌面画面和操作。";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MARKETING_VERSION = 0.1;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		6C1EBF1FE42E399BAF87E669 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.lanremote.handy.mobile;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		CE61CC020CCFBAB2678468F3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.lanremote.handy.mac;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6A8CBF593E84BBDD93F5021C /* Build configuration list for PBXNativeTarget "HandyMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0F51C34967B1CB624AEB0740 /* Debug */,
+				6C1EBF1FE42E399BAF87E669 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B6EDEE1C5CC8A70E73BC5036 /* Build configuration list for PBXNativeTarget "HandyMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CE61CC020CCFBAB2678468F3 /* Debug */,
+				1C352E41022A765F83D85EFA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C0141A10B1BFC1150F89BDD2 /* Build configuration list for PBXProject "Handy" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1CD3228430C7F90A84B6040D /* Debug */,
+				3823B476FE13EBBE21CFECE7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		7044DDA94F0205193BAC8DF8 /* XCLocalSwiftPackageReference "../ipad" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../ipad;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		1CFEB712F6462093B9C533A0 /* OfficeDisplayCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OfficeDisplayCore;
+		};
+		E7AB810A699E674330794FF3 /* OfficeDisplayCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = OfficeDisplayCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = CFC033FECF609120EED2B859 /* Project object */;
+}

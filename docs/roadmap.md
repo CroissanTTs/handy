@@ -9,11 +9,11 @@
 | 控制端 → 被控端 | 已有基础 | 桌面和输入 | 重连及撤销 | 上传 | 下载 |
 | --- | --- | --- | --- | --- | --- |
 | Windows → Windows | 开发预览，已有回环测试 | ☐ | ☐ | ☐ | ☐ |
-| Mac → Windows | 待接入 | ☐ | ☐ | ☐ | ☐ |
+| Mac → Windows | TLS 回环 | ☐ | ☐ | ☐ | ☐ |
 | Android → Windows | 开发预览，已有手机使用记录 | ☐ | ☐ | ☐ | ☐ |
-| iPad → Windows | Swift 模拟画面 | ☐ | ☐ | ☐ | ☐ |
-| iPhone → Windows | 待接入 | ☐ | ☐ | ☐ | ☐ |
-| Windows → Mac | 待开发 Mac 被控端 | ☐ | ☐ | ☐ | ☐ |
+| iPad → Windows | 模拟器启动 | ☐ | ☐ | ☐ | ☐ |
+| iPhone → Windows | 模拟器启动 | ☐ | ☐ | ☐ | ☐ |
+| Windows → Mac | TLS 回环 | ☐ | ☐ | ☐ | ☐ |
 | Mac → Mac | 待接入两台 Mac | ☐ | ☐ | ☐ | ☐ |
 | Android → Mac | 待接入 | ☐ | ☐ | ☐ | ☐ |
 | iPad → Mac | 待接入 | ☐ | ☐ | ☐ | ☐ |
@@ -28,7 +28,7 @@
 3. **复用连接和文件代码。** iPhone 优先验证竖屏触控、切换应用和输入法。Mac 优先验证窗口缩放、实体键盘、触控板和焦点变化。各平台分别测试，不能用一台设备的结果代替另一台。
 4. **协同操作。** iPad 显示桌面，Android 或 iPhone 独立连接并以 iPad 画面为参照做三点校准。分别断开其中一台，另一台仍能工作，离线设备持有的按键全部释放。
 
-[Apple 交接记录](ipad-handoff.md)中的 Swift 代码目前只覆盖部分封包、坐标映射和预览。现有 [Swift 封包](../ipad/Sources/OfficeDisplayCore/OfficeWire.swift) 与 Android 采用的签名格式相同，Windows 电脑互控另有 [配对流程](../windows/pc_pairing.py)。建议先做独立测试，用合成身份确认新客户端可复用哪条配对路径，再接真机。不要假设两种签名或已授权身份可以互换。
+[Apple 开发版](apple-prototype.md) 已接入电脑端 Ed25519、TLS 和桌面原型，使用合成数据进行双向回环测试。表中验收项保留到跨设备实测完成。
 
 ### 第二阶段 · Mac 接受控制
 

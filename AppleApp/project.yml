@@ -1,0 +1,47 @@
+name: Handy
+options:
+  deploymentTarget:
+    iOS: "16.0"
+    macOS: "13.0"
+packages:
+  OfficeDisplayCore:
+    path: ../ipad
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_CFBundleDisplayName: LAN Remote
+    INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接你选择的局域网电脑并传输桌面画面和操作。
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: 1
+targets:
+  HandyMac:
+    platform: macOS
+    type: application
+    sources: [Handy]
+    dependencies:
+      - package: OfficeDisplayCore
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.lanremote.handy.mac
+      ENABLE_HARDENED_RUNTIME: YES
+  HandyMobile:
+    platform: iOS
+    type: application
+    sources: [Handy]
+    dependencies:
+      - package: OfficeDisplayCore
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.lanremote.handy.mobile
+      TARGETED_DEVICE_FAMILY: "1,2"
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+      INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown
+schemes:
+  HandyMac:
+    build:
+      targets:
+        HandyMac: all
+  HandyMobile:
+    build:
+      targets:
+        HandyMobile: all

@@ -24,4 +24,10 @@ public struct DesktopViewport {
         return CGPoint(x: rect.minX + (CGFloat(x) + 0.5) / CGFloat(width) * rect.width,
                        y: rect.minY + (CGFloat(y) + 0.5) / CGFloat(height) * rect.height)
     }
+
+    public func pixel(at point: CGPoint) -> (x: Int, y: Int)? {
+        guard rect.contains(point) else { return nil }
+        return (min(width - 1, Int((point.x - rect.minX) * CGFloat(width) / rect.width)),
+                min(height - 1, Int((point.y - rect.minY) * CGFloat(height) / rect.height)))
+    }
 }

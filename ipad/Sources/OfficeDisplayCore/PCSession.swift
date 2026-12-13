@@ -1,0 +1,301 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+
+public enum PCMode: String, CaseIterable {
+    case desktop = "显示与控制", view = "仅显示", control = "仅控制", text = "纯文字输入"
+    public var displays: Bool { self == .desktop || self == .view }
+
+    func configuration() throws -> Data {
+        if displays { return try OfficeWire.displayConfiguration(rateKbps: 4096) }
+        return try OfficeWire.message(["type": "config", "width": 1920, "height": 1080,
+            "role": "controller", "strategy": "office", "rate_kbps": 4096,
+            "display": false, "adapt": false, "video": false])
+    }
+}
+
+extension OfficeWire {
+    static func message(_ fields: [String: Any]) throws -> Data {
+        let data = try JSONSerialization.data(withJSONObject: fields)
+        guard data.count <= 32768 else { throw Failure.invalidLength }
+        var length = UInt32(data.count + 1).bigEndian
+        return withUnsafeBytes(of: &length) { Data($0) } + [Kind.json.rawValue] + data
+    }
+}
+
+public enum PCInput {
+    case move(Int, Int), click(Int, Int, Int, Bool), button(Int, Bool)
+    case scroll(Int, Int), key(Int, Bool), text(String), relative(Int, Int)
+
+    func packet(_ mode: PCMode) throws -> Data {
+        guard mode != .view else { throw OfficeWire.Failure.invalidConfiguration }
+        if case let .text(value) = self {
+            guard value.utf8.count <= 16384, value.unicodeScalars.allSatisfy({
+                $0.value >= 32 && $0.value != 127 || [9, 10, 13].contains($0.value)
+            }) else { throw OfficeWire.Failure.invalidLength }
+            return try OfficeWire.message(["type": "text", "text": value])
+        }
+        guard mode != .text else { throw OfficeWire.Failure.invalidConfiguration }
+        let fields: [String: Any]
+        switch self {
+        case let .move(x, y): fields = ["type": "move_abs", "x": x, "y": y]
+        case let .relative(x, y): fields = ["type": "move", "dx": x, "dy": y]
+        case let .click(x, y, button, down):
+            fields = ["type": "pointer_button", "x": x, "y": y, "button": button, "down": down]
+        case let .button(button, down): fields = ["type": "button", "button": button, "down": down]
+        case let .key(code, down): fields = ["type": "key", "code": code, "down": down]
+        case let .scroll(v, h): fields = ["type": "wheel", "vertical": v, "horizontal": h]
+        case .text: throw OfficeWire.Failure.invalidConfiguration
+        }
+        return try OfficeWire.message(fields)
+    }
+}
+
+public struct PCMetrics {
+    public internal(set) var received = 0, sent = 0, frames = 0, firstFrameMS = 0
+    public internal(set) var decodeMS = 0, encodeMS = 0, pendingWrites = 0
+}
+
+public enum PCEvent {
+    case check(String), paired(String), controlsReady, frame(PCFrame), metrics(PCMetrics)
+    case closed(String)
+}
+
+/// All protocol state and callbacks are serialized. Each connection owns exactly one TLS channel.
+public final class PCSession {
+    private enum Stage { case opening, hello, approval, ready, state, streaming, ended }
+    private let queue = DispatchQueue(label: "handy.pc.session", qos: .userInitiated)
+    private let identity: Curve25519.Signing.PrivateKey
+    private let mode: PCMode
+    private let pair: Bool
+    private let event: (PCEvent) -> Void
+    private let decoder = PCDecoder()
+    private var stage = Stage.opening
+    private var connection: NWConnection?
+    private var fingerprint: String?
+    private var deadline: DispatchSourceTimer?
+    private var geometry: (Int, Int)?
+    private var interactive = false
+    private var awaitingPresentation = [UInt32]()
+    private var fallback = false
+    private var metrics = PCMetrics()
+    private var started = ProcessInfo.processInfo.systemUptime
+
+    public init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
+                event: @escaping (PCEvent) -> Void) {
+        self.identity = identity
+        self.mode = mode
+        self.pair = pair
+        self.event = event
+    }
+
+    public func start(host: String, pin: String?, port: UInt16 = OfficeWire.port) {
+        queue.async {
+            guard self.connection == nil, self.stage == .opening else { return }
+            guard self.pair || pin != nil, let endpoint = NWEndpoint.Port(rawValue: port),
+                  !host.isEmpty else { return self.finish("请先配对") }
+            self.started = ProcessInfo.processInfo.systemUptime
+            let tls = NWProtocolTLS.Options()
+            sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+            sec_protocol_options_set_tls_resumption_enabled(tls.securityProtocolOptions, false)
+            sec_protocol_options_set_tls_tickets_enabled(tls.securityProtocolOptions, false)
+            sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { [weak self] _, trust, done in
+                guard let self, let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue())
+                        as? [SecCertificate], let leaf = chain.first else { return done(false) }
+                let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).hex
+                guard actual == pin || (pin == nil && self.pair) else {
+                    done(false)
+                    self.finish("证书指纹已变更，已停止连接")
+                    return
+                }
+                self.fingerprint = actual
+                done(true)
+            }, self.queue)
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            let link = NWConnection(host: NWEndpoint.Host(host), port: endpoint,
+                                    using: NWParameters(tls: tls, tcp: tcp))
+            self.connection = link
+            link.stateUpdateHandler = { [weak self] state in
+                guard let self, self.stage != .ended else { return }
+                switch state {
+                case .ready:
+                    self.stage = .hello
+                    self.receive()
+                case .failed, .cancelled: self.finish("网络或 TLS 连接失败")
+                default: break
+                }
+            }
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.setEventHandler { [weak self] in self?.finish("连接超时") }
+            self.deadline = timer
+            timer.schedule(deadline: .now() + 10)
+            timer.resume()
+            link.start(queue: self.queue)
+        }
+    }
+
+    public func input(_ value: PCInput) {
+        queue.async {
+            guard self.interactive, self.stage == .streaming else { return }
+            do { self.write(try value.packet(self.mode)) }
+            catch { self.finish("输入格式或长度无效") }
+        }
+    }
+
+    /// Cumulative ACK only after a complete frame has been accepted by the display.
+    public func presented(_ sequence: UInt32) {
+        queue.async {
+            guard self.stage == .streaming,
+                  let index = self.awaitingPresentation.firstIndex(of: sequence) else { return }
+            self.awaitingPresentation.removeFirst(index + 1)
+            do {
+                self.write(try OfficeWire.message(["type": "ack", "sequence": sequence]))
+                self.interactive = true
+            } catch { self.finish("无法确认画面") }
+        }
+    }
+
+    public func stop() {
+        queue.async {
+            guard self.stage == .streaming, let link = self.connection,
+                  let data = try? OfficeWire.jsonPacket(["type": "stop"]) else {
+                return self.finish("已断开")
+            }
+            self.interactive = false
+            self.deadline?.schedule(deadline: .now() + 1)
+            link.send(content: data, completion: .contentProcessed { _ in self.finish("已断开") })
+        }
+    }
+
+    deinit { connection?.cancel(); deadline?.cancel() }
+
+    private func finish(_ reason: String) {
+        guard stage != .ended else { return }
+        stage = .ended
+        deadline?.cancel()
+        connection?.cancel()
+        connection = nil
+        event(.closed(reason))
+    }
+
+    private func write(_ data: Data) {
+        guard stage != .ended else { return }
+        guard metrics.pendingWrites < 128 else { return finish("发送积压，已断开以释放按键") }
+        metrics.pendingWrites += 1
+        connection?.send(content: data, completion: .contentProcessed { [weak self] error in
+            guard let self else { return }
+            self.metrics.pendingWrites -= 1
+            if error != nil { self.finish("发送失败") }
+            else { self.metrics.sent += data.count }
+        })
+    }
+
+    private func read(_ count: Int, then: @escaping (PCSession, Data) throws -> Void) {
+        connection?.receive(minimumIncompleteLength: count, maximumLength: count) {
+            [weak self] data, _, _, error in
+            guard let self, self.stage != .ended else { return }
+            guard error == nil, let data, data.count == count else { return self.finish("远端已断开") }
+            self.metrics.received += count
+            do { try then(self, data) } catch { self.finish("远端数据无效，已断开") }
+        }
+    }
+
+    private func receive() {
+        guard stage != .ended else { return }
+        let timeout = stage == .approval ? 100 : (stage == .hello ? 10 : 35)
+        deadline?.schedule(deadline: .now() + .seconds(timeout))
+        read(5) { session, prefix in
+            let header = try OfficeWire.header(prefix)
+            session.read(header.payloadBytes) { session, data in
+                if header.kind == .json { try session.message(data) }
+                else { try session.media(header.kind, data) }
+                session.receive()
+            }
+        }
+    }
+
+    private struct Control: Decodable {
+        let type: String
+        let host, nonce, codec, role: String?
+        let width, height, tile, code, encode_ms: Int?
+        let display: Bool?
+    }
+
+    private func message(_ data: Data) throws {
+        let value = try JSONDecoder().decode(Control.self, from: data)
+        if value.type == "error" {
+            return finish([-2: "设备未授权，请重新配对", -3: "远端显示已占用", -4: "对方已撤销授权",
+                           -5: "对方连接超时", -6: "对方输入不可用"][value.code ?? 0] ?? "远端拒绝请求")
+        }
+        let invalid = OfficeWire.Failure.invalidConfiguration
+        func size() throws -> (Int, Int) {
+            guard let w = value.width, let h = value.height, (1...4096).contains(w),
+                  (1...4096).contains(h), w * h <= 8_847_360 else { throw invalid }
+            return (w, h)
+        }
+        switch (stage, value.type) {
+        case (.hello, "hello"):
+            guard let fingerprint, value.host == fingerprint, let nonce = value.nonce else {
+                throw OfficeWire.Failure.invalidHello
+            }
+            let proof = try PCProof(identity: identity, host: fingerprint, nonce: nonce,
+                                    channel: pair ? .pair : .desktop, name: "Handy Apple")
+            write(try OfficeWire.jsonPacket(proof))
+            if pair {
+                stage = .approval
+                event(.check(try proof.checkCode()))
+            } else {
+                stage = .ready
+                write(try mode.configuration())
+            }
+        case (.approval, "denied"): finish("授权被拒绝或已超时")
+        case (.approval, "paired"):
+            guard let fingerprint else { throw invalid }
+            event(.paired(fingerprint))
+            finish("对方已批准")
+        case (.ready, "ready"):
+            guard value.codec == "adaptive-v3", value.tile == 64 else { throw invalid }
+            _ = try size()
+            stage = .state
+        case (.state, "state"), (.streaming, "state"):
+            guard value.display == mode.displays else { throw invalid }
+            geometry = try size()
+            stage = .streaming
+            interactive = !mode.displays
+            if interactive { event(.controlsReady) }
+        case (.streaming, "ping"): write(try OfficeWire.pong())
+        case (.streaming, "keepalive"): break
+        case (.streaming, "status"):
+            guard value.role == (mode.displays ? "display" : "controller"),
+                  let geometry, try size() == geometry else { throw invalid }
+            metrics.encodeMS = value.encode_ms ?? 0
+            event(.metrics(metrics))
+        case (.streaming, "stop"), (.streaming, "disconnect"): finish("对方已断开")
+        default: throw invalid
+        }
+    }
+
+    private func media(_ kind: OfficeWire.Kind, _ data: Data) throws {
+        guard stage == .streaming, mode.displays, let geometry else {
+            throw OfficeWire.Failure.invalidConfiguration
+        }
+        if kind == .h264 {
+            if !fallback { write(try OfficeWire.jsonPacket(["type": "video_error"])) }
+            fallback = true
+            return
+        }
+        let began = ProcessInfo.processInfo.systemUptime
+        guard let frame = try decoder.decode(kind, data) else { return }
+        guard (frame.image.width, frame.image.height) == geometry else { throw PCDecoder.Failure.header }
+        let now = ProcessInfo.processInfo.systemUptime
+        metrics.decodeMS = Int((now - began) * 1000)
+        metrics.frames += 1
+        if metrics.frames == 1 { metrics.firstFrameMS = Int((now - started) * 1000) }
+        guard awaitingPresentation.count < 128 else { throw PCDecoder.Failure.sequence }
+        awaitingPresentation.append(frame.sequence)
+        event(.frame(frame))
+        if metrics.frames == 1 { event(.metrics(metrics)) }
+    }
+}
