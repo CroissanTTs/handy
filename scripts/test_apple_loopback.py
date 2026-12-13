@@ -153,7 +153,10 @@ def test_mac_receiver(tmp_path, monkeypatch):
             with peer.connect("adaptive-v3") as channel:
                 scenario = None
                 channel.send(configuration("office"))
-                assert channel.receive("ready")["codec"] == "adaptive-v3"
+                ready = channel.receive("ready")
+                assert ready["codec"] == "adaptive-v3" and ready["platform"] == "macos"
+                assert ready["capabilities"] == ["input", "files-v1"]
+                assert ready["fps_limit"] == 24
                 assert channel.receive("state")["display"]
                 decoder = Decoder()
                 for expected in (1, 2, 3, 4):
@@ -162,11 +165,22 @@ def test_mac_receiver(tmp_path, monkeypatch):
                     assert cursor == ((17, 6, True) if seq == 1 else (37, 12, True))
                     if expected == 1:
                         channel.send(dict(type="pointer_button", button=1, down=True, x=37, y=12))
+                        # Legacy Windows viewers send config again even when reconfigure is absent.
+                        channel.send(configuration("video", adapt=True, rate=512))
+                        channel.send(dict(type="video_error"))
+                        with pytest.raises(PeerError, match="剪贴板"):
+                            peer.connect("clipboard-v1")
                     channel.send(dict(type="ack", sequence=seq))
                 channel.receive("ping")
                 channel.send(dict(type="pong"))
+                kind, body = channel.packet()
+                assert kind == b"F" and len(body) == 19
+                seq, next_image, cursor = decoder.decode(kind, body)
+                assert seq == 5 and cursor == (82, 23, True)
+                assert next_image.tobytes() == image.tobytes()
                 # A separate file socket must not disconnect the viewer.
                 assert len(peer.listing()[0]) == 4
+                channel.send(dict(type="ack", sequence=5))
                 channel.send(dict(type="stop"))
             assert child.wait(timeout=10) == 0
             verify_apple_sessions(sessions)

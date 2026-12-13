@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "description": "Synthetic MacReceiver loopback only. Temporary TLS server, temporary client, compact 128x64 pattern and simulated input. No real credentials, files, input or screen data.",
-  "format": "Each session is a fresh TLS connection. J.message is decoded JSON. V.wire_base64 includes the four-byte length, V and body. check is out of band.",
+  "format": "Each session is a fresh TLS connection. J.message is decoded JSON. V and F wire_base64 include the four-byte length, kind and body. check is out of band.",
   "sessions": [
     {
       "scenario": "pair_denied",
@@ -10,9 +10,9 @@
           "direction": "host_to_client",
           "kind": "J",
           "message": {
-            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
-            "nonce": "1Hppv0IqxwStf5q69_AWQO271J8E2awQq-CAu1BZbkI",
-            "type": "hello"
+            "type": "hello",
+            "nonce": "vfQPVxfX2WdgslVNMSsrnNXsqKwETDlqDgKxNcUGFj4",
+            "host": "5c095a63d98188ad3e911e35dad7c06eafa214bcb05843e05a425be965556ceb"
           }
         },
         {
@@ -20,8 +20,8 @@
           "kind": "J",
           "message": {
             "type": "pc_auth",
-            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
-            "signature": "d8a8831e9e778a6c0173d8f01679f785026415b0cf213d2806ee390ef104cde3b05293d4d37946aef8f3488ca9e77a27aeee4fb3a9ff8b7bddd71e032925fc00",
+            "key": "2eb51ccfa03daee23ee971c7c39b0bfbae1f79defb122daae17f02d51b3f9f69",
+            "signature": "1762d088c7de1be01bbf7e62c0131f759eb2a4b79027cf307bdee9b4324eeb5e779140a02f6b412a2b850c476fbb5158a469e64a36cbb27f6974b0b013dd9603",
             "name": "Handy Loopback",
             "codec": "pair"
           }
@@ -35,7 +35,7 @@
         }
       ],
       "codec": "pair",
-      "check": "CD87 5B41 3162"
+      "check": "90C0 B60A 1283"
     },
     {
       "scenario": "pair_allowed",
@@ -44,9 +44,9 @@
           "direction": "host_to_client",
           "kind": "J",
           "message": {
-            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
-            "nonce": "Jc6OK9JMAv54_OUDxYy5pV1b1v6RVWon5GqfwH5dpQY",
-            "type": "hello"
+            "nonce": "gNUEHARL14Gg8TYv_i-T4q1S8vEi8PoCHrkL4yMQgsI",
+            "type": "hello",
+            "host": "5c095a63d98188ad3e911e35dad7c06eafa214bcb05843e05a425be965556ceb"
           }
         },
         {
@@ -54,8 +54,8 @@
           "kind": "J",
           "message": {
             "type": "pc_auth",
-            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
-            "signature": "1077ec255b4831099cf170c8ed9771ea05bdc0d7a38eca0bf115bdcfa53ab215048e5293bcd153f8dff5375dd33265284f4c6ca346da683cc67a4157ba00ab0c",
+            "key": "2eb51ccfa03daee23ee971c7c39b0bfbae1f79defb122daae17f02d51b3f9f69",
+            "signature": "afc6676f1423c6b16a1d1e630942abfe99ad78e465bf424e16c28a2931545c3132c49218f0e644433ab068b01001a9c0e40eaf2d01800cddb538659d68e94705",
             "name": "Handy Loopback",
             "codec": "pair"
           }
@@ -69,7 +69,7 @@
         }
       ],
       "codec": "pair",
-      "check": "B892 F74C E6A4"
+      "check": "BAAF 1166 0A0A"
     },
     {
       "scenario": "files_list",
@@ -78,9 +78,9 @@
           "direction": "host_to_client",
           "kind": "J",
           "message": {
-            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
-            "nonce": "uFyIW1nEGbgdIRZyCow2GDxmYO-zhSxVVXNoGzjQlOA",
-            "type": "hello"
+            "nonce": "EYGQ2cuq_K4Uc1P_shOhc1qRwedEKNNsNSDm5XIO5V4",
+            "type": "hello",
+            "host": "5c095a63d98188ad3e911e35dad7c06eafa214bcb05843e05a425be965556ceb"
           }
         },
         {
@@ -88,8 +88,8 @@
           "kind": "J",
           "message": {
             "type": "pc_auth",
-            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
-            "signature": "7746695c318ea0015853432ceed3db0736fe71e4efbed9b76550360c0b8dcf962b3c83d4eda45758d740ce16d73ea54b774f1cf668d1693a48f2c84fc5712906",
+            "key": "2eb51ccfa03daee23ee971c7c39b0bfbae1f79defb122daae17f02d51b3f9f69",
+            "signature": "69acdcd89bb2a3eda8d7813efabae518919a352604e851341f3228e6e4099f113f7ffb49a80bec19a83c1fbf985f27330bc390482f6a4ecc9288f7624cd2f606",
             "name": "Handy Loopback",
             "codec": "files-v1"
           }
@@ -113,8 +113,8 @@
           "direction": "host_to_client",
           "kind": "J",
           "message": {
-            "more": false,
-            "type": "end"
+            "type": "end",
+            "more": false
           }
         }
       ],
@@ -127,9 +127,9 @@
           "direction": "host_to_client",
           "kind": "J",
           "message": {
-            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
-            "nonce": "WLQewPkcUAMIfp8Ap1YyUoP4GyvNg9YDPyeRtoEwEV4",
-            "type": "hello"
+            "type": "hello",
+            "nonce": "hEmUQySabpo4cAGdpJnRHG-Nz4qQDjxzx6Bgj1S22bk",
+            "host": "5c095a63d98188ad3e911e35dad7c06eafa214bcb05843e05a425be965556ceb"
           }
         },
         {
@@ -137,8 +137,8 @@
           "kind": "J",
           "message": {
             "type": "pc_auth",
-            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
-            "signature": "0fd8597232fed3c0bfa894dd5de2c09f46951a4005a0d6b2b48e39646b3390ef80d172dff0e47202abc72d09bc43c2d25e5a6ed327070d76509d5dfd5b009c0c",
+            "key": "2eb51ccfa03daee23ee971c7c39b0bfbae1f79defb122daae17f02d51b3f9f69",
+            "signature": "f4cd530f445df663943bf05be28c8a0fb526040d8582d56e6b1fda915457ad970d5125c4acc4d47379ccd126ab08d6a5f7bfdbc0bb7507f213373f5b232f5e0d",
             "name": "Handy Loopback",
             "codec": "adaptive-v3"
           }
@@ -162,24 +162,29 @@
           "direction": "host_to_client",
           "kind": "J",
           "message": {
-            "height": 64,
-            "tile": 64,
-            "fps_limit": 4,
+            "capabilities": [
+              "input",
+              "files-v1"
+            ],
             "type": "ready",
             "codec": "adaptive-v3",
-            "width": 128
+            "tile": 64,
+            "fps_limit": 24,
+            "width": 128,
+            "height": 64,
+            "platform": "macos"
           }
         },
         {
           "direction": "host_to_client",
           "kind": "J",
           "message": {
-            "height": 64,
             "display": true,
-            "reason": "disabled",
             "type": "state",
+            "width": 128,
             "adapted": false,
-            "width": 128
+            "height": 64,
+            "reason": "disabled"
           }
         },
         {
@@ -196,6 +201,28 @@
             "down": true,
             "x": 37,
             "y": 12
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "config",
+            "width": 1920,
+            "height": 1080,
+            "display": true,
+            "adapt": true,
+            "video": true,
+            "strategy": "video",
+            "rate_kbps": 512,
+            "role": "display"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "video_error"
           }
         },
         {
@@ -257,6 +284,19 @@
           "kind": "J",
           "message": {
             "type": "pong"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "F",
+          "wire_base64": "AAAAFEYBAgAAAAUAgABAAFIAFwEAAAAA"
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "ack",
+            "sequence": 5
           }
         },
         {

@@ -27,9 +27,9 @@ try { & $python -m pytest -q tests/test_apple_interop_fixture.py } finally { Pop
 | pair_denied | 拒绝后返回 denied，没有授权 |
 | pair_allowed | 相同合成公钥使用新挑战签名，手动批准流程由回环测试模拟 |
 | files_list | 独立 files-v1 会话，空目录、offset 0、more false |
-| display_stop | display 角色，先 config 再 ready 和 state。四帧 128 × 64 JPEG，首帧光标 (17, 6)，模拟按下左键后为 (37, 12)，最后 stop |
+| display_stop | display 角色，先 config 再 ready 和 state。四帧 128 × 64 JPEG，首帧光标 (17, 6)，模拟按下左键后为 (37, 12)。途中追加 config 和 video_error，最后仅光标更新为 (82, 23)，ACK 后 stop |
 
-JSON 事件的 message 不含传输头，V 的 wire_base64 含四字节大端长度和类型。check 只供两端界面显示。文件数据本身不在样例中。
+JSON 事件的 message 不含传输头，V 和 F 的 wire_base64 含四字节大端长度和类型。check 只供两端界面显示。文件数据本身不在样例中。
 
 ## 在 Mac 运行双向回环
 
@@ -44,9 +44,36 @@ JSON 事件的 message 不含传输头，V 的 wire_base64 含四字节大端长
 3. Windows 应显示 960 × 540 的四色测试图。上方滑块随已确认的画面移动，下方白条表示收到的模拟事件，圆环跟随模拟光标。按键和文字只改变计数，不向操作系统发事件，不保存文本。
 4. Windows 断开后，Mac 用户点击「停止接收并撤销授权」。再次接收需要重新批准。合成模式禁用文件访问。如需验证文件，停止合成模式后另选空传输文件夹，关闭「共享主屏幕」，重新启动和授权。
 
+## W-003 会话能力与兼容性
+
+Mac 在原有 ready 中追加可选字段 `platform` 和 `capabilities`。以下是带模拟输入和临时传输目录的**回环样例**。旧接收端可以不发这两个字段。查看器遇到空数组时应保留查看，关闭对应操作。
+
+```json
+{"type":"ready","width":128,"height":64,"tile":64,"codec":"adaptive-v3","fps_limit":24,"platform":"macos","capabilities":["input","files-v1"]}
+```
+
+| Mac 上的本次授权 | capabilities |
+| --- | --- |
+| 仅查看 | `[]` |
+| 查看和键鼠 | `["input"]` |
+| 合成联调 | `["input"]`，输入只送入合成图 |
+| 查看和文件 | `["files-v1"]` |
+| 查看、键鼠和文件 | `["input","files-v1"]` |
+| 仅文件 | 拒绝桌面通道，没有 ready |
+
+仅查看和允许控制都使用 `role=display`。Mac 在分发前检查是否允许输入，真实注入还检查本机授权和系统权限。每个文件通道都要重新签名。已批准设备另开 `clipboard-v1` 会收到 `-8`，不影响已有桌面。
+
+Mac 暂不声明 `reconfigure`、`display-mode`、`clipboard-v1` 或 `h264`。旧版 Windows 在查看时重发合法的 display 配置（含画质、码率、适配或 viewport 请求）或上报 video_error，Mac 保留初始码率与原始分辨率，继续原有序号和画面，拒绝切换角色。客户端应以 state 的实际尺寸和 adapted 为准。
+
+## 帧确认与复测
+
+1. 在 Mac 执行 `swift test --package-path ipad --filter TransferPermissionTests.testReadOnlyViewerSurvivesConfigurationAndRefusesInput`。使用 960 × 540 合成图，首帧延迟确认 180 毫秒，检查采集次数保持为 1。输入和再次配置后继续解码至第 13 帧。计时范围为第 2 至第 13 帧解码完成之间的 11 个间隔，不包含实际屏幕呈现。
+2. 执行 `swift test --package-path ipad --filter MacFrameWindowTests`。验证先收到 ACK 和先完成写入两种顺序、重复与错误 ACK、防积压、码率等待以及光标包复用。
+3. 发送端只允许一帧等待写入和确认，动态采集上限为 24 帧/秒。按初始 rate_kbps 和上一帧的媒体字节计算下一次采集时间，允许单帧突发。静止时的采集上限为 8 帧/秒。JPEG 字节相同则复用画布，只发 24 字节 F 包（含传输头），没有复制和 PNG 图块。采集上限与实测屏幕帧率分别记录。
+
 ## 互通范围
 
 - TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。一次接收期间只允许一个已批准的客户端公钥和一个 display 画面连接。每条数据通道重新验证签名。
-- Mac 接收端目前使用原分辨率 V 帧，收到上一帧 ACK 后再启动下一轮采集。支持 config 中的 office、auto 和 video 策略值，实际输出均为 JPEG。尚无 controller 角色、H.264、分辨率切换或独立 status 性能报告。
+- Mac 接收端使用原分辨率 V 帧和仅更新光标的 F 帧。接受 config 中的 office、auto 和 video 策略值，画面变化时均使用 JPEG。尚无 controller 角色、H.264、分辨率切换或独立 status 性能报告。
 - 输入类型为 move_abs(x,y)、move(dx,dy)、button(button,down)、pointer_button(x,y,button,down)、wheel(vertical,horizontal)、pointer_wheel(x,y,vertical,horizontal)、key(code,down)、text(text)。真实模式须额外开启键鼠权限。Windows 虚拟键 91、92 对应左右 Command，0x19D 保持右 Control。支持常用物理键，尚未覆盖所有布局。
 - files-v1 每次连接执行一次 list、upload 或 download，每页最多 64 项，分块最多 65536 字节。SHA-256 和长度校验通过后才发布，重名自动编号。Mac 端只公开用户选定目录的非隐藏普通文件，不跟随链接。剪贴板仍关闭。

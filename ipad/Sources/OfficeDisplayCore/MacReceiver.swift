@@ -13,7 +13,13 @@ public struct HostPicture {
         self.cursor = cursor
     }
 
-    func packet(sequence: UInt32) throws -> Data {
+    struct Encoded {
+        let wire: Data
+        let jpeg: Data
+        let cursorOnly: Bool
+    }
+
+    func packet(sequence: UInt32, previous: Data?) throws -> Encoded {
         let w = image.width, h = image.height
         guard max(w, h) <= 4096, w * h <= 8_847_360 else { throw PCDecoder.Failure.header }
         for quality in [0.7, 0.45, 0.25] {
@@ -24,12 +30,16 @@ public struct HostPicture {
                 [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
             guard CGImageDestinationFinalize(destination) else { throw PCDecoder.Failure.image }
             guard jpeg.length + 19 <= 1_048_576 else { continue }
+            let compressed = jpeg as Data
+            // V establishes the canvas. Identical JPEG pixels can reuse it with an empty F update.
+            let cursorOnly = previous == compressed
             var data = Data()
             func append<T: FixedWidthInteger>(_ value: T) {
                 withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) }
             }
-            append(UInt32(jpeg.length + 20))
-            data.append(contentsOf: [OfficeWire.Kind.visual.rawValue, 1, 3])
+            append(UInt32(cursorOnly ? 20 : jpeg.length + 20))
+            let kind: OfficeWire.Kind = cursorOnly ? .tiles : .visual
+            data.append(contentsOf: [kind.rawValue, 1, cursorOnly ? 2 : 3])
             append(sequence)
             append(UInt16(w))
             append(UInt16(h))
@@ -37,9 +47,10 @@ public struct HostPicture {
             append(UInt16(point?.x ?? 0))
             append(UInt16(point?.y ?? 0))
             data.append(point == nil ? 0 : 1)
-            append(UInt32(jpeg.length))
-            data.append(jpeg as Data)
-            return data
+            // A zero copy count and zero patch count occupy the same four bytes as a V length.
+            append(UInt32(cursorOnly ? 0 : jpeg.length))
+            if !cursorOnly { data.append(compressed) }
+            return Encoded(wire: data, jpeg: compressed, cursorOnly: cursorOnly)
         }
         throw PCDecoder.Failure.image
     }
@@ -64,6 +75,7 @@ public final class MacReceiver {
     private var active: NWConnection?
     private var pending: (UUID, String)?
     private let allowDisplay: Bool
+    private let allowInput: Bool
     private let shared: TransferDirectory?
     private var fileSessions = 0
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
@@ -71,20 +83,23 @@ public final class MacReceiver {
     private var stage = Stage.closing
     private var watchdog: Task<Void, Never>?
     private var work: Task<Void, Never>?
-    private var sequence: UInt32 = 0
-    private var acknowledged = false
+    private var frames = MacFrameWindow()
+    private var previousJPEG: Data?
+    private var previousCursor: CGPoint?
+    private var rateKbps = 4096
     private var geometry: (Int, Int)?
     private var stopped = false
     private var windowStart: TimeInterval = 0
     private var messageCount = 0
 
     public init(identity: MacHostIdentity, loopback: Bool = false,
-                sharedFolder: URL? = nil, allowDisplay: Bool = true,
+                sharedFolder: URL? = nil, allowDisplay: Bool = true, allowInput: Bool = false,
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
         guard allowDisplay || sharedFolder != nil else { throw TransferError.permission }
         shared = try sharedFolder.map(TransferDirectory.init)
         self.allowDisplay = allowDisplay
+        self.allowInput = allowDisplay && allowInput
         self.host = identity.fingerprint
         self.capture = capture
         self.input = input
@@ -166,6 +181,9 @@ public final class MacReceiver {
                 event(.review(id, proof.name, check))
             } else {
                 guard proof.key == allowed else { throw TransferError.permission }
+                if proof.codec == .clipboard {
+                    return try await channel.message(["type": "error", "code": -8])
+                }
                 if proof.codec == .files, let shared {
                     fileSessions += 1
                     event(.fileSessions(fileSessions))
@@ -210,8 +228,9 @@ public final class MacReceiver {
         watchdog?.cancel()
         pending = nil
         geometry = nil
-        sequence = 0
-        acknowledged = false
+        frames = MacFrameWindow()
+        previousJPEG = nil
+        previousCursor = nil
         input(nil)
         event(.disconnected)
     }
@@ -273,8 +292,22 @@ public final class MacReceiver {
         let sequence: UInt32?
         let x, y, dx, dy, button, vertical, horizontal, code: Int?
         let down, display, adapt, video: Bool?
-        let text, role, strategy: String?
+        let text, role, strategy, display_target: String?
         let width, height, rate_kbps: Int?
+
+        func displayRate() throws -> Int {
+            guard type == "config", display == true, role == "display",
+                  video != nil, adapt != nil, ["auto", "office", "video"].contains(strategy ?? ""),
+                  let rate_kbps, [256,512,1024,2048,4096].contains(rate_kbps),
+                  let width, let height, (1...4096).contains(width), (1...4096).contains(height)
+            else { throw MacHostIdentity.Failure.protocolError }
+            if let display_target {
+                guard display_target == "viewport", adapt == true,
+                      min(width, height) >= 600, width * height <= 8_847_360
+                else { throw MacHostIdentity.Failure.protocolError }
+            }
+            return rate_kbps
+        }
     }
 
     private func handle(_ data: Data) throws {
@@ -286,24 +319,26 @@ public final class MacReceiver {
         let r = try JSONDecoder().decode(Request.self, from: data)
         switch stage {
         case .config:
-            guard r.type == "config", r.display == true, r.role == "display",
-                  r.video != nil, r.adapt != nil, ["auto", "office", "video"].contains(r.strategy ?? ""),
-                  [256,512,1024,2048,4096].contains(r.rate_kbps ?? 0),
-                  (1...4096).contains(r.width ?? 0), (1...4096).contains(r.height ?? 0) else { throw invalid }
+            rateKbps = try r.displayRate()
             stage = .stream
             event(.sharing)
             nextFrame()
         case .stream:
             if r.type == "stop" { return close() }
-            if r.type == "pong" { return }
+            if r.type == "pong" || r.type == "video_error" { return }
+            // Older viewers re-send config on every quality or display-mode change. The current
+            // Mac sender keeps its original size, bitrate and codec, without resetting the canvas.
+            if r.type == "config" { _ = try r.displayRate(); return }
             if r.type == "ack" {
-                guard geometry != nil, !acknowledged, r.sequence == sequence else { throw invalid }
-                acknowledged = true
-                timeout(15)
-                nextFrame()
+                if try frames.acknowledge(r.sequence) { nextFrame() }
                 return
             }
-            guard let (w, h) = geometry, sequence != 0 else { throw invalid }
+            guard let (w, h) = geometry else { throw invalid }
+            guard allowInput else {
+                if ["move_abs", "pointer_button", "pointer_wheel", "move", "wheel", "button", "key", "text"]
+                    .contains(r.type) { return }
+                throw invalid
+            }
             switch r.type {
             case "move_abs", "pointer_button", "pointer_wheel":
                 guard let x = r.x, let y = r.y, (0..<w).contains(x), (0..<h).contains(y) else { throw invalid }
@@ -342,32 +377,62 @@ public final class MacReceiver {
         }
     }
 
-    // Keep one JPEG in flight. A slow viewer never accumulates a queue of old captures.
+    private var capabilities: [String] {
+        var result = [String]()
+        if allowInput { result.append("input") }
+        if shared != nil { result.append("files-v1") }
+        return result
+    }
+
+    // Start a capture only after the previous write and the presentation ACK have both completed.
     private func nextFrame() {
-        let current = active
+        guard let current = active, stage == .stream else { return }
+        let delay = frames.remaining(at: ProcessInfo.processInfo.systemUptime)
+        timeout(15 + UInt64(ceil(delay)))
         work = Task { [weak self] in
             guard let self else { return }
             do {
-                if self.sequence != 0 { try await Task.sleep(nanoseconds: 250_000_000) }
+                while true {
+                    try Task.checkCancellation()
+                    guard self.active === current, self.stage == .stream else { return }
+                    let remaining = self.frames.remaining(at: ProcessInfo.processInfo.systemUptime)
+                    if remaining <= 0 { break }
+                    try await Task.sleep(nanoseconds: UInt64(min(3, remaining) * 1_000_000_000))
+                    if remaining > 3 && self.active === current && self.stage == .stream {
+                        self.send(["type": "ping"])
+                    }
+                }
+                let started = ProcessInfo.processInfo.systemUptime
                 let picture = try await self.capture()
-                let number = self.sequence &+ 1
-                let data = try await Task.detached { try picture.packet(sequence: number) }.value
-                guard !Task.isCancelled, let current, self.active === current, self.stage == .stream else { return }
+                try Task.checkCancellation()
+                let number = self.frames.sequence &+ 1
+                let previous = self.previousJPEG
+                let encoded = try await Task.detached(priority: .userInitiated) {
+                    try picture.packet(sequence: number, previous: previous)
+                }.value
+                guard !Task.isCancelled, self.active === current, self.stage == .stream else { return }
                 let w = picture.image.width, h = picture.image.height
                 if self.geometry == nil {
                     self.send(["type": "ready", "width": w, "height": h, "codec": "adaptive-v3",
-                               "tile": 64, "fps_limit": 4])
+                               "tile": 64, "fps_limit": MacFrameWindow.fpsLimit,
+                               "platform": "macos", "capabilities": self.capabilities])
                 }
                 if self.geometry?.0 != w || self.geometry?.1 != h {
                     self.geometry = (w, h)
                     self.send(["type": "state", "width": w, "height": h, "display": true,
                                "adapted": false, "reason": "disabled"])
                 }
-                self.sequence = number
-                self.acknowledged = false
-                current.send(content: data, completion: .contentProcessed { [weak self, weak current] error in
+                try self.frames.sent(start: started, now: ProcessInfo.processInfo.systemUptime,
+                                     bytes: encoded.wire.count - 5, rateKbps: self.rateKbps,
+                                     idle: encoded.cursorOnly && picture.cursor == self.previousCursor)
+                self.previousJPEG = encoded.jpeg
+                self.previousCursor = picture.cursor
+                self.timeout(15)
+                current.send(content: encoded.wire, completion: .contentProcessed { [weak self, weak current] error in
                     MainActor.assumeIsolated {
-                        if let self, let current, self.active === current, error != nil { self.close() }
+                        guard let self, let current, self.active === current, self.stage == .stream else { return }
+                        if error != nil { return self.close() }
+                        if self.frames.written() { self.nextFrame() }
                     }
                 })
                 if number % 4 == 0 { self.send(["type": "ping"]) }

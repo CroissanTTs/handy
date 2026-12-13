@@ -20,13 +20,20 @@ final class MacReceiverTests: XCTestCase {
         var receiver: MacReceiver?
         var reviews = 0, reads = 0
         var clicked = false, released = false
+        var last: HostPicture?
         let stopped = expectation(description: "user disconnect after input")
         let pattern = SyntheticDesktop(compact: true)
         let shared = folder.appendingPathComponent("shared")
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
-        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared, capture: {
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
+                                     allowInput: true, capture: {
             reads += 1
-            return try pattern.capture()
+            if reads == 5, let last {
+                return HostPicture(image: last.image, cursor: CGPoint(x: 82, y: 23))
+            }
+            let frame = try pattern.capture()
+            last = frame
+            return frame
         }, input: { input in
             pattern.apply(input)
             switch input {
@@ -63,7 +70,7 @@ final class MacReceiverTests: XCTestCase {
         defer { server.stop(); receiver = nil }
         await fulfillment(of: [stopped], timeout: 20)
         XCTAssertEqual(reviews, 2)
-        XCTAssertGreaterThanOrEqual(reads, 4)
+        XCTAssertGreaterThanOrEqual(reads, 5)
         XCTAssertTrue(released)
     }
 }

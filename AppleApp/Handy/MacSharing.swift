@@ -59,7 +59,8 @@ private final class Sharing: ObservableObject {
                 try Devices.add("host-tls", JSONEncoder().encode(identity))
             }
             let server = try MacReceiver(identity: identity, sharedFolder: synthetic ? nil : folder,
-                                         allowDisplay: synthetic || display, capture: { [weak self] in
+                                         allowDisplay: synthetic || display,
+                                         allowInput: synthetic || control, capture: { [weak self] in
                 guard let self else { throw CancellationError() }
                 if self.synthetic { return try self.pattern.capture() }
                 return try await self.capture()
