@@ -86,6 +86,7 @@ public enum PCInput: Equatable {
 public struct PCMetrics {
     /// The request sent in this connection's config, not a measurement or a host guarantee.
     public internal(set) var requestedRate: PCDisplayRate?
+    public internal(set) var presentation = PCPresentationStats()
     public internal(set) var received = 0, sent = 0, frames = 0, firstFrameMS = 0
     public internal(set) var decodeMS = 0, encodeMS = 0, pendingWrites = 0
     public internal(set) var codec = ""
@@ -95,6 +96,8 @@ public struct PCMetrics {
 
 public enum PCEvent {
     case check(String), paired(String), controlsReady, frame(PCFrame), metrics(PCMetrics)
+    /// The previous canvas is no longer valid. Wait for a fresh full frame before enabling input.
+    case displayPending
     case features(PCFeatures)
     case reconnecting(attempt: Int, limit: Int, reason: String), restored(PCRecoveryReport)
     case closed(String)
@@ -124,7 +127,8 @@ public final class PCSession {
     private var interactive = false
     private var inputAvailable = false
     private var held = PCHeldInputs()
-    private var awaitingPresentation = [UInt32]()
+    private var presentation = PCPresentation()
+    private var reportScheduled = false
     private var repairDeadline: DispatchTime?
     private var metrics = PCMetrics()
     private var started = ProcessInfo.processInfo.systemUptime
@@ -267,15 +271,40 @@ public final class PCSession {
 
     /// Cumulative ACK only after a complete frame has been accepted by the display.
     public func presented(_ sequence: UInt32) {
+        let accepted = ProcessInfo.processInfo.systemUptime
         queue.async {
-            guard self.stage == .streaming,
-                  let index = self.awaitingPresentation.firstIndex(of: sequence) else { return }
-            self.awaitingPresentation.removeFirst(index + 1)
+            guard self.stage == .streaming, self.presentation.accept(sequence, at: accepted) else { return }
             do {
                 self.write(try OfficeWire.message(["type": "ack", "sequence": sequence]))
                 self.interactive = true
+                self.scheduleReport()
             } catch { self.finish("无法确认画面") }
         }
+    }
+
+    private func report() {
+        metrics.presentation = presentation.stats
+        event(.metrics(metrics))
+    }
+
+    // A Mac host may never send a status packet. Report the final acceptance even if
+    // the desktop goes idle, without a repeating timer or a callback per decoded frame.
+    private func scheduleReport() {
+        guard !reportScheduled else { return }
+        reportScheduled = true
+        queue.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.stage == .streaming else { return }
+            self.reportScheduled = false
+            if self.metrics.presentation.accepted != self.presentation.stats.accepted { self.report() }
+        }
+    }
+
+    private func invalidateDisplay() throws {
+        interactive = false
+        presentation.invalidate()
+        let data = try releases()
+        if !data.isEmpty { write(data) }
+        if metrics.frames > 0 { event(.displayPending) }
     }
 
     public func stop() {
@@ -406,10 +435,16 @@ public final class PCSession {
             reached(mode.displays ? .firstFrame : .controls)
         case (.state, "state"), (.streaming, "state"):
             guard value.display == mode.displays else { throw invalid }
-            geometry = try size()
+            let updated = try size()
+            if mode.displays, let geometry, geometry != updated {
+                try invalidateDisplay()
+                // A stream of pings or repeated changes must not hide a missing replacement.
+                if firstFrameDeadline == nil { firstFrameDeadline = .now() + .seconds(limits.firstFrame) }
+            }
+            geometry = updated
             stage = .streaming
-            interactive = !mode.displays
-            if interactive {
+            if !mode.displays {
+                interactive = true
                 firstFrameDeadline = nil
                 reached(.ready)
                 event(.controlsReady)
@@ -420,7 +455,7 @@ public final class PCSession {
             guard value.role == (mode.displays ? "display" : "controller"),
                   let geometry, try size() == geometry else { throw invalid }
             metrics.encodeMS = value.encode_ms ?? 0
-            event(.metrics(metrics))
+            report()
         case (.streaming, "stop"), (.streaming, "disconnect"): finish("对方已断开")
         default: throw invalid
         }
@@ -434,11 +469,12 @@ public final class PCSession {
         let frame: PCFrame
         switch try mediaStream.consume(kind, data, geometry: geometry) {
         case .repair:
+            try invalidateDisplay()
             metrics.videoFallback = true
             metrics.hardwareVideo = nil
             repairDeadline = .now() + .seconds(15)
             write(try OfficeWire.jsonPacket(["type": "video_error"]))
-            event(.metrics(metrics))
+            report()
             return
         case .waiting: return
         case .frame(let complete): frame = complete
@@ -451,11 +487,10 @@ public final class PCSession {
         metrics.decodeMS = Int((now - began) * 1000)
         metrics.frames += 1
         if metrics.frames == 1 { metrics.firstFrameMS = Int((now - started) * 1000) }
-        guard awaitingPresentation.count < 128 else { throw PCDecoder.Failure.sequence }
-        awaitingPresentation.append(frame.sequence)
+        try presentation.decoded(frame.sequence, at: now)
         firstFrameDeadline = nil
         reached(.ready)
         event(.frame(frame))
-        if metrics.frames == 1 || metrics.codec != previousCodec { event(.metrics(metrics)) }
+        if metrics.frames == 1 || metrics.codec != previousCodec { report() }
     }
 }

@@ -21,7 +21,7 @@ public final class PCConnection {
     private var plan = PCRecoveryPlan()
     private var session: PCSession?
     private var generation = UUID()
-    private var displayTask: Task<Void, Never>?
+    private var display: PCDisplayBuffer?
     private var retryTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var started = false
@@ -83,7 +83,7 @@ public final class PCConnection {
     }
 
     deinit {
-        displayTask?.cancel()
+        display?.close()
         retryTask?.cancel()
         expiryTask?.cancel()
         session?.stop()
@@ -92,8 +92,8 @@ public final class PCConnection {
     private func clearAttempt() {
         generation = UUID()
         ready = false
-        displayTask?.cancel()
-        displayTask = nil
+        display?.close()
+        display = nil
         session?.stop()
         session = nil
     }
@@ -101,15 +101,8 @@ public final class PCConnection {
     private func dial() {
         guard !stopped else { return }
         let token = generation
-        // Every delta is decoded on the session's serial queue. Only the latest complete
-        // image can wait for the UI. Never mix buffers or presentation callbacks across links.
-        let (stream, frames) = AsyncStream<PCFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        displayTask = Task { [weak self] in
-            for await frame in stream {
-                guard let self, self.generation == token else { return }
-                self.accept(.frame(frame), token: token)
-            }
-        }
+        let buffer = PCDisplayBuffer()
+        display = buffer
         let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate,
                              limits: limits, progress: { [weak self] step in
             DispatchQueue.main.async { [weak self] in
@@ -117,15 +110,23 @@ public final class PCConnection {
                 self.progress(step)
             }
         }, onEnd: { [weak self] reason, cause in
+            buffer.close()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.ended(reason, cause: cause)
             }
         }, event: { [weak self] value in
-            if case .frame(let picture) = value { frames.yield(picture); return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == token else { return }
-                self.accept(value, token: token)
+            switch value {
+            case .displayPending, .frame, .metrics:
+                guard buffer.offer(value) else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.generation == token, let update = buffer.take() else { return }
+                    if update.invalidated { self.accept(.displayPending, token: token) }
+                    if let frame = update.frame { self.accept(.frame(frame), token: token) }
+                    if let metrics = update.metrics { self.accept(.metrics(metrics), token: token) }
+                }
+            default:
+                DispatchQueue.main.async { [weak self] in self?.accept(value, token: token) }
             }
         })
         session = link
@@ -133,7 +134,11 @@ public final class PCConnection {
     }
 
     private func accept(_ value: PCEvent, token: UUID) {
+        guard generation == token else { return }
         switch value {
+        case .displayPending:
+            ready = false
+            event(value)
         case .frame, .controlsReady:
             if let expires = plan.expires, now >= expires { return timedOut() }
             let report = plan.becameReady(at: now)

@@ -22,10 +22,10 @@ def run_swift_client(service, case, env):
     command = ["swift", "test", "--package-path", "ipad", "--filter", case]
     simulator = env.get("HANDY_TEST_SIMULATOR")
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
-                              "PCSessionTests.testPythonHelloCheck"):
+                              "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
-                    "HANDY_TEST_VIEW_ONLY"):
+                    "HANDY_TEST_VIEW_ONLY", "HANDY_TEST_BUSY_DISPLAY"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
         root = root / "ipad"
@@ -144,6 +144,100 @@ def test_swift_desktop(service, monkeypatch, view_only):
     assert dict(type="key", code=65, down=True) in events
     assert dict(type="key", code=65, down=False) in events
     assert "first_render_ack_ms=" in (folder / "office.log").read_text()
+
+
+@pytest.mark.parametrize("scenario", ["burst", "resize", "repair"])
+def test_swift_busy_display(service, monkeypatch, scenario):
+    """Block only the test UI while the TLS receiver decodes a dependent tile burst."""
+    receiver, _, _, captures, _, _, folder = service
+    setup(receiver)
+    resize = scenario == "resize"
+    repair = scenario == "repair"
+    final = 7 if repair else 6 if resize else 5
+    base = Path(__file__).resolve().parents[1] / "docs/protocol"
+    original = receiver._read
+    commands = []
+
+    def packets(file):
+        items = json.loads((base / file).read_text(encoding="utf-8"))["packets"]
+        return [base64.b64decode(item["wire_base64"], validate=True) for item in items]
+
+    frames = packets("pc-v3-fixture.json")[1:]
+    reset = packets("pc-v3-refine.json")[0]
+
+    async def read(reader):
+        message = await original(reader)
+        if message["type"] not in ("config", "pc_auth"):
+            commands.append(message)
+        return message
+
+    async def wait_until(condition):
+        deadline = time.monotonic() + 6
+        while not condition() and time.monotonic() < deadline:
+            await asyncio.sleep(.005)
+        assert condition()
+
+    async def replay(writer, lock, encoder, closing, ready, view):
+        async def message(kind, **fields):
+            await receiver._write(writer, lock, b"J", dict(type=kind, **fields))
+
+        async def frame(wire, number):
+            body = wire[5:7] + struct.pack("!I", number) + wire[11:]
+
+            def register():
+                encoder.policy.sent(number, len(body) + 5)
+                ready.set()
+
+            await receiver._write(writer, lock, wire[4:5], body, queued=register)
+
+        await message("ready", width=128, height=64, tile=64, fps_limit=60, codec="adaptive-v3",
+                      platform="windows", capabilities=["input"])
+        await message("state", width=128, height=64, display=True)
+        await frame(frames[0], 1)
+        await wait_until(lambda: any(c["type"] == "pointer_button" for c in commands))
+        for n, wire in enumerate(frames[1:], 2):
+            await frame(wire, n)
+        width, height = (576, 512) if resize else (128, 64)
+        if resize:
+            await message("state", width=width, height=height, display=True, reason="user_changed")
+        if repair:
+            # A truncated AVC access unit must invalidate earlier unaffirmed frames.
+            damaged = packets("pc-v3-video.json")[0][:-1]
+            await frame(damaged, 6)
+        for i in range(1, 25):
+            await message("status", role="display", width=width, height=height, encode_ms=i)
+        await message("ping")
+        await wait_until(lambda: {"type": "pong"} in commands)
+        (folder / "decoded").touch()
+        await wait_until(lambda: (folder / "resumed").exists())
+        if resize:
+            await frame(reset, 6)
+        if repair:
+            await frame(frames[0], 7)
+        await wait_until(lambda: dict(type="ack", sequence=final) in commands)
+        await message("status", role="display", width=width, height=height, encode_ms=900)
+        await closing.wait()
+
+    monkeypatch.setattr(receiver, "_read", read)
+    monkeypatch.setattr(receiver, "_frames_v2", replay)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
+               HANDY_TEST_BUSY_DISPLAY=scenario)
+    run_swift_client(service, "PCSessionTests.testPythonBusyDisplay", env)
+    assert not captures
+    down = [dict(type="key", code=65, down=True),
+            dict(type="pointer_button", x=7, y=5, button=1, down=True)]
+    released = [dict(type="button", button=1, down=False), dict(type="key", code=65, down=False)]
+    fresh = dict(type="text", text="fresh")
+    ack = dict(type="ack", sequence=final)
+    before = [dict(type="ack", sequence=1), *down]
+    if resize or repair:
+        before.extend(released)
+    if repair:
+        before.append(dict(type="video_error"))
+    expected = [dict(type="pong"), ack, fresh]
+    if not (resize or repair):
+        expected.extend(released)
+    assert commands == [*before, *expected, dict(type="stop")]
 
 
 @pytest.mark.parametrize("damage", [False, True])

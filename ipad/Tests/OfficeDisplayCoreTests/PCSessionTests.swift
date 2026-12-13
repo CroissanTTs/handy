@@ -190,6 +190,84 @@ final class PCSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testPythonBusyDisplay() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let scenario = env["HANDY_TEST_BUSY_DISPLAY"], let path = env["HANDY_TEST_DIR"] else {
+            throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let resize = scenario == "resize", repair = scenario == "repair"
+        let reset = resize || repair
+        let final: UInt32 = repair ? 7 : (resize ? 6 : 5)
+        let (port, key, pin) = try pairForPython()
+        let displayed = expectation(description: "Final frame accepted")
+        let reported = expectation(description: "Statistics after cumulative ACK")
+        var frames = [UInt32](), updates = [Int](), invalidations = 0
+        weak var current: PCConnection?
+        // Do not pump the UI queue. The synthetic peer signals after a pong proves that the
+        // session queue has processed the whole burst, including the resize when present.
+        func occupyUI() {
+            current?.input(.key(65, true))
+            current?.input(.click(7, 5, 1, true))
+            let file = folder.appendingPathComponent("decoded")
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while !FileManager.default.fileExists(atPath: file.path), ProcessInfo.processInfo.systemUptime < deadline {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+            DispatchQueue.main.async {
+                if reset {
+                    current?.input(.text("stale"))
+                    current?.input(.click(7, 5, 1, false))
+                    current?.input(.key(65, false))
+                }
+                do { try Data().write(to: folder.appendingPathComponent("resumed")) }
+                catch { XCTFail("Could not signal the synthetic peer") }
+            }
+        }
+        let link = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                mode: .desktop, pair: false, strategy: repair ? .auto : .office) { event in
+            switch event {
+            case .displayPending:
+                invalidations += 1
+                XCTAssertEqual(frames, [1])
+            case .frame(let frame):
+                frames.append(frame.sequence)
+                if frame.sequence == 1 { DispatchQueue.main.async { occupyUI() } }
+                if frame.sequence == final {
+                    XCTAssertEqual(frame.image.width, resize ? 576 : 128)
+                    XCTAssertEqual(frame.x, reset ? 0 : 27)
+                    displayed.fulfill()
+                }
+            case .metrics(let m):
+                if (1...24).contains(m.encodeMS), m.frames == 5, m.presentation.accepted == 1 {
+                    updates.append(m.encodeMS)
+                }
+                if m.encodeMS == 900 {
+                    let p = m.presentation
+                    XCTAssertEqual(m.frames, reset ? 6 : 5)
+                    XCTAssertEqual(m.videoFallback, repair)
+                    XCTAssertEqual([p.accepted, p.pending, p.peak], [2, 0, 4])
+                    XCTAssertEqual(p.coalesced, reset ? 0 : 3)
+                    XCTAssertEqual(p.discarded, reset ? 4 : 0)
+                    XCTAssertNotNil(p.waitMS)
+                    reported.fulfill()
+                }
+            case .closed(let reason): XCTFail(reason)
+            default: break
+            }
+        }
+        current = link
+        link.start()
+        defer { link.stop() }
+        await fulfillment(of: [displayed, reported], timeout: 12)
+        XCTAssertEqual(frames, [1, final])
+        XCTAssertEqual(invalidations, reset ? 1 : 0)
+        XCTAssertEqual(updates, [24])
+        link.input(.text("fresh"))
+    }
+
+    @MainActor
     func testPythonHelloCheck() async throws {
         guard let port = UInt16(ProcessInfo.processInfo.environment["HANDY_TEST_HELLO_PORT"] ?? "") else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
@@ -242,7 +320,7 @@ final class PCSessionTests: XCTestCase {
         let connection = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
                                       mode: mode, pair: false, rate: rate, validateBinding: validate) { event in
             switch event {
-            case .features: sawReady = false
+            case .features, .displayPending: sawReady = false
             case .frame, .controlsReady:
                 if sawReady { return }
                 sawReady = true

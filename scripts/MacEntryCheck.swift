@@ -306,6 +306,22 @@ struct MacEntryCheck {
             guard find(desktop, "desktop.keyboard") == nil else { throw Failure("Restricted keyboard mode") }
         }
         model.mode = .desktop
+        settle(desktop)
+        guard model.waitingForDisplay, !model.canInput, find(desktop, "desktop.keyboard") == nil else {
+            throw Failure("Controls available without a current canvas")
+        }
+        let canvas = try SyntheticDesktop(compact: true).capture().image
+        model.frame = PCFrame(sequence: 1, image: canvas, x: 7, y: 5, visible: true)
+        settle(desktop)
+        guard model.canInput, !model.waitingForDisplay, find(desktop, "desktop.keyboard") != nil else {
+            throw Failure("Fresh canvas did not enable the approved controls")
+        }
+        model.frame = nil
+        settle(desktop)
+        guard model.waitingForDisplay, !model.canInput, find(desktop, "desktop.keyboard") == nil else {
+            throw Failure("Input survived canvas invalidation")
+        }
+        model.frame = PCFrame(sequence: 2, image: canvas, x: 8, y: 6, visible: true)
         model.features = try PCFeatures(platform: "macos", capabilities: [])
         settle(desktop)
         guard find(desktop, "desktop.keyboard") == nil else { throw Failure("Missing input capability") }

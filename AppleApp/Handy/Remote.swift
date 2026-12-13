@@ -50,7 +50,8 @@ final class Remote: ObservableObject {
     @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
     @Published private var inputPaused = false
-    private var supportsInput: Bool { ready && mode != .view && features?.input == true }
+    var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
+    private var supportsInput: Bool { ready && !waitingForDisplay && mode != .view && features?.input == true }
     var canInput: Bool { supportsInput && !inputPaused }
     var needsResume: Bool { supportsInput && inputPaused }
     var canOpenFiles: Bool { ready && !isTemporary && features?.files == true }
@@ -274,6 +275,8 @@ final class Remote: ObservableObject {
         case .controlsReady: record(.ready); ready = true
         case .features(let value): features = value
         case .metrics(let value): metrics = value
+        case .displayPending:
+            frame = nil
         case .frame(let picture):
             if !ready { record(.ready) }
             frame = picture

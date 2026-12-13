@@ -366,7 +366,8 @@ struct Desktop: View {
                 }
             } else {
                 Color.black.ignoresSafeArea()
-                Text(remote.mode.rawValue).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(remote.waitingForDisplay ? "正在等待新画面…" : remote.mode.rawValue)
+                    .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if remote.canInput && (remote.mode == .control || pad) {
                 Trackpad(remote: remote)
@@ -395,37 +396,17 @@ struct Desktop: View {
                 if remote.needsResume {
                     Button(remote.isTemporary ? "确认是测试图，启用操作" : "已重连，继续控制") { remote.resumeInput() }
                         .buttonStyle(.borderedProminent)
+                } else if expanded && remote.waitingForDisplay {
+                    Label("等待新画面", systemImage: "clock").font(.caption)
+                        .accessibilityIdentifier("desktop.waitingForDisplay")
                 } else if expanded && remote.mode.displays && !remote.canInput {
                     Label("仅查看", systemImage: "eye").font(.caption)
                 }
-                if expanded && stats, let last = remote.recovery {
-                    Text("断线 \(last.interruptions) 次 · 上次尝试 \(last.attempts) 次 · 恢复 \(last.elapsedMS) ms")
-                        .font(.caption.monospacedDigit())
-                }
-                if expanded && stats, remote.recovery == nil, let last = remote.diagnostics.last, last.step == .ready {
-                    Text("从连接到就绪 \(last.elapsedMS) ms（含人工核对）")
-                        .font(.caption.monospacedDigit())
-                }
-                if expanded && stats, let m = remote.metrics {
-                    if let rate = m.requestedRate {
-                        Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")
-                            .font(.caption.monospacedDigit())
-                            .accessibilityIdentifier("desktop.requestedRate")
-                        if remote.features?.canReconfigure == false {
-                            Text("对方不支持在线调整，请断开后更改上限。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text("更改上限请断开后重新连接。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
+                if expanded && stats {
+                    ViewThatFits(in: .vertical) {
+                        statistics.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { statistics }.frame(maxWidth: 310)
                     }
-                    if !m.codec.isEmpty {
-                        Text(m.codec + (m.hardwareVideo.map { $0 ? " · 硬件解码" : " · 软件解码" } ?? ""))
-                            .font(.caption.bold())
-                    }
-                    if m.videoFallback { Text("视频解码已停用，回退至办公画面").font(.caption) }
-                    Text("首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n编码 \(m.encodeMS) ms · 解码 \(m.decodeMS) ms\n收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
-                        .font(.caption.monospacedDigit())
                 }
                 if expanded && remote.canInput && remote.isTemporary {
                     HStack {
@@ -470,6 +451,47 @@ struct Desktop: View {
             }
             .buttonStyle(.bordered)
             .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(8)
+        }
+    }
+
+    private var statistics: some View {
+        VStack(alignment: .trailing, spacing: 5) {
+            if let last = remote.recovery {
+                Text("断线 \(last.interruptions) 次 · 上次尝试 \(last.attempts) 次 · 恢复 \(last.elapsedMS) ms")
+                    .font(.caption.monospacedDigit())
+            }
+            if remote.recovery == nil, let last = remote.diagnostics.last, last.step == .ready {
+                Text("从连接到就绪 \(last.elapsedMS) ms（含人工核对）")
+                    .font(.caption.monospacedDigit())
+            }
+            if let m = remote.metrics {
+                if let rate = m.requestedRate {
+                    Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")
+                        .font(.caption.monospacedDigit())
+                        .accessibilityIdentifier("desktop.requestedRate")
+                    if remote.features?.canReconfigure == false {
+                        Text("对方不支持在线调整，请断开后更改上限。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("更改上限请断开后重新连接。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !m.codec.isEmpty {
+                    Text(m.codec + (m.hardwareVideo.map { $0 ? " · 硬件解码" : " · 软件解码" } ?? ""))
+                        .font(.caption.bold())
+                }
+                if m.videoFallback { Text("视频解码已停用，回退至办公画面").font(.caption) }
+                Text("首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n编码 \(m.encodeMS) ms · 解码 \(m.decodeMS) ms\n收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
+                    .font(.caption.monospacedDigit())
+                if m.requestedRate != nil {
+                    let p = m.presentation
+                    let wait = p.waitMS.map { "\($0) ms" } ?? "—"
+                    Text(verbatim: "界面接收 \(p.accepted) 帧 · 解码后等待 \(wait)\n待确认 \(p.pending) 帧 · 峰值 \(p.peak) 帧\n合并 \(p.coalesced) 帧 · 切换丢弃 \(p.discarded) 帧")
+                        .font(.caption.monospacedDigit())
+                        .accessibilityIdentifier("desktop.presentation")
+                }
+            }
         }
     }
 }
