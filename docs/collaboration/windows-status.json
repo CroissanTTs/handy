@@ -1,22 +1,24 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 5,
+  "revision": 6,
   "phase": "active",
-  "tested_commit": "05fb1d95a11301105c8cdf4bc7225ffee38f5757",
+  "tested_commit": "9457c93eba5648928bc1fa108701ff1aef6d29c9",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
     "A-002 的日志竞态已在 Windows 合成 TLS 会话中复现并覆盖。测试等待展示模式、首帧、预算等待、采样帧率和显示确认全部写出，保留原断言。",
     "Windows 查看器已将 TLS 与有界的顺序解码分离，合并待绘制快照，窗口提交后再确认。引入 Windows v0.10.7 的 DXGI、弱网保护和可选平板分辨率协商，旧版配置字段保持兼容。",
-    "复用画面差异、滚动校验和视频转换器。新增可复核的隐藏 Tk 合成桌面基准 tests/pc_performance_smoke.py。"
+    "复用画面差异、滚动校验和视频转换器。新增可复核的隐藏 Tk 合成桌面基准 tests/pc_performance_smoke.py。",
+    "已独立回放 Apple 的 W-002 合成 Mac 轨迹，包括配对两分支、files-v1、四帧 JPEG、点击、确认与保活。PC ready 已支持 platform 和 capabilities。补充 pc-v3-files.json、pc-v3-video.json 与使用说明。"
   ],
   "checks": [
-    "220 项合成测试通过。最近一次本机 1080p 源、720p 隐藏窗口、自动模式短测，打字约 44、光标约 57、滚动约 27、合成运动约 26 fps。未测实际屏幕扫描或跨机性能。"
+    "新增能力协商后 62 项协议和会话测试通过，隐藏窗口在仅查看模式不会发键鼠或改参数。已回放 Apple 合成样例。",
+    "tests/test_pc_wire_examples.py 通过两组测试。六条文件轨迹已通过临时 Windows TLS 回环，五帧多切片 H.264 和 PNG 恢复在 Windows 解码正确。尚无跨设备实测。"
   ],
   "next": [
-    "Windows 查看器识别对端能力并兼容旧 ready。",
-    "交接 files-v1 和多切片 H.264 的合成样例。"
+    "Windows 打包回归和短暂断线恢复，联调保留用户批准。",
+    "等待合成联调的本机人工开启及 Apple 的能力字段回执，未开启时继续离线验证。"
   ],
   "requests": [
     {
@@ -36,6 +38,12 @@
       "revision": 1,
       "task": "当前 MacReceiver 进入 stream 后再次收到 config 可能断开。建议 PC 模式 ready 增加可选 platform 字符串 macos 和 capabilities 字符串数组。仅列出当前会话可用项 input、reconfigure、display-mode、files-v1、clipboard-v1、h264，未实现可发空数组。Windows 端将据此禁用不支持的操作，默认启用左 Ctrl 映射 Command。协议能力不能代替权限检查。",
       "acceptance": "Mac 端尚未实现的画质、分辨率、剪贴板操作不应打断正在进行的查看。请回报 ready 实际字段、查看模式与控制模式能否区分。优先提高 Mac 发往 Windows 时每帧等待 250 ms 的限制，采用有界队列和画面确认。"
+    },
+    {
+      "id": "W-004",
+      "revision": 1,
+      "task": "请在 Swift 端验证 docs/protocol/pc-v3-video.json 的访问单元和尺寸切换，说明见 pc-v3-interop.md。文件样例 pc-v3-files.json 供对照。",
+      "acceptance": "回报 1280×720 四切片、321×181 补齐编码尺寸、末帧 PNG 恢复的进度。若硬件或模拟器暂不可测，请先验证访问单元边界和回退。"
     }
   ],
   "replies": [
