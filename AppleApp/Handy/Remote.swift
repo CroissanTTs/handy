@@ -72,7 +72,12 @@ final class Remote: ObservableObject {
     @Published var ready = false
     @Published var frame: PCFrame?
     @Published var metrics: PCMetrics?
-    @Published var fileTarget: FileTarget?
+    @Published var fileTarget: FileTarget? {
+        willSet {
+            // End file access immediately, before the sheet's dismissal animation.
+            if fileTarget?.id != newValue?.id { fileTarget?.model.close() }
+        }
+    }
     private var fileIntent = false
     private var session: PCConnection?
     private var check: PCHelloCheck?
@@ -361,9 +366,10 @@ final class Remote: ObservableObject {
     }
 
     func openFiles() {
-        guard canOpenFiles, address == target else { return }
+        guard canOpenFiles, address == target, fileTarget == nil else { return }
         do {
             guard let pin = try store.pin(address) else { return disconnect("本地配对已移除") }
+            releaseInputs()
             fileTarget = FileTarget(address: address,
                                     client: PCFiles(host: address, pin: pin, identity: try store.identity(),
                                                     port: port, preference: activePreference))

@@ -61,6 +61,83 @@ final class TransferPermissionTests: XCTestCase {
         } catch { link.cancel(); throw error }
     }
 
+    func testInterruptedUploadDoesNotBlockDesktopOrExposePartialFile() async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let pattern = SyntheticDesktop(compact: true)
+        let (receiver, client, key, port, pin) = try await fixture(folder: folder, display: true,
+            capture: { try pattern.capture() }, input: { pattern.apply($0) })
+        defer { receiver.stop() }
+        let initial = expectation(description: "Desktop ready")
+        let moved = expectation(description: "Synthetic input applied while receiving a file")
+        let resumed = expectation(description: "Desktop still active after file retry")
+        var cursor = 0
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false) { event in
+            if case .frame(let frame) = event, frame.x != cursor {
+                cursor = frame.x
+                if cursor == 17 { initial.fulfill() }
+                if cursor == 81 { moved.fulfill() }
+                if cursor == 98 { resumed.fulfill() }
+            }
+            if case .closed(let reason) = event { XCTFail(reason) }
+        }
+        desktop.start()
+        defer { desktop.stop() }
+        await fulfillment(of: [initial], timeout: 4)
+        let name = "测试.bin"
+        let original = folder.appendingPathComponent(name)
+        let contents = Data(repeating: 0x24, count: 65537)
+        try contents.write(to: original)
+        func partialUpload() async throws -> PCStream {
+            let stream = try await channel(.files, key: key, port: port, pin: pin)
+            for kind in ["files", "accept"] {
+                let data = try await stream.json(timeout: 3)
+                XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data), ["type": kind])
+                if kind == "files" {
+                    try await stream.message(["type": "upload", "name": name, "size": -1])
+                }
+            }
+            try await stream.send(Data([0, 1, 0, 0]) + contents.prefix(65536))
+            for _ in 0..<200 {
+                let items = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                if let temp = items.first(where: { $0.lastPathComponent.hasPrefix(PCFileEntry.temporaryPrefix) }),
+                   try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize == 65536 { return stream }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            stream.link.cancel()
+            throw TransferError.timeout
+        }
+        func checkCleanup(_ expected: Set<String>) async throws {
+            for _ in 0..<200 {
+                if try Set(fm.contentsOfDirectory(atPath: folder.path)) == expected { return }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            XCTFail("Partial upload survived cancellation")
+        }
+        let interrupted = try await partialUpload()
+        desktop.input(.move(81, 25))
+        await fulfillment(of: [moved], timeout: 3)
+        let page = try await client.list()
+        XCTAssertEqual(page.entries.map(\.name), [name])
+        interrupted.link.cancel()
+        try await checkCleanup([name])
+        let saved = try await client.upload(original)
+        XCTAssertEqual(saved, "测试 (1).bin")
+        desktop.input(.move(98, 30))
+        await fulfillment(of: [resumed], timeout: 3)
+        let revoked = try await partialUpload()
+        desktop.stop()
+        receiver.stop()
+        try await checkCleanup([name, saved])
+        revoked.link.cancel()
+        for item in [name, saved] {
+            XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(item)), contents)
+        }
+    }
+
     func testWindowsFileTranscriptsAgainstMacReceiver() async throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

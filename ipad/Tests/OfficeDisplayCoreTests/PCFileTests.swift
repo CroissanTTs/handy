@@ -128,8 +128,9 @@ final class PCFileTests: XCTestCase {
             XCTAssertThrowsError(try TransferSource(shared: dir, name: bad))
         }
     }
+    #endif
 
-    func testPythonFileChannel() async throws {
+    private func pairedFileChannel() async throws -> (PCFiles, Curve25519.Signing.PrivateKey, UInt16, String) {
         let env = ProcessInfo.processInfo.environment
         guard let port = UInt16(env["HANDY_FILE_PORT"] ?? ""), let pin = env["HANDY_FILE_PIN"],
               let directory = env["HANDY_FILE_TEST_DIR"] else {
@@ -151,6 +152,11 @@ final class PCFileTests: XCTestCase {
         pair.start(host: "127.0.0.1", pin: pin, port: port)
         await fulfillment(of: [paired], timeout: 8)
         defer { pair.stop() }
+        return (client, key, port, pin)
+    }
+
+    func testPythonFileChannel() async throws {
+        let (client, key, port, _) = try await pairedFileChannel()
         let bad = PCFiles(host: "127.0.0.1", pin: String(repeating: "0", count: 64), identity: key, port: port)
         do { _ = try await bad.list(); XCTFail("Incorrect leaf accepted") }
         catch TransferError.identity {}
@@ -174,5 +180,118 @@ final class PCFileTests: XCTestCase {
         do { _ = try await client.download("../outside", to: folder); XCTFail() }
         catch TransferError.invalidName {}
     }
-    #endif
+
+    @MainActor
+    func testPythonFileRecovery() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HANDY_FILE_TEST_DIR"] else {
+            throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
+        }
+        let (client, key, port, pin) = try await pairedFileChannel()
+        let ready = expectation(description: "Desktop active")
+        let moved = expectation(description: "Frame delivered during stalled download")
+        let resumed = expectation(description: "Peer applied input after the final file operation")
+        var sawCursor = false, sawRetry = false
+        let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                   mode: .desktop, pair: false) { event in
+            switch event {
+            case .frame(let frame):
+                if frame.sequence == 1 { ready.fulfill() }
+                if !sawCursor && frame.x == 13 && frame.y == 19 {
+                    sawCursor = true
+                    let marker = URL(fileURLWithPath: path).appendingPathComponent("input-frame")
+                    do { try String(frame.sequence).write(to: marker, atomically: true, encoding: .utf8) }
+                    catch { XCTFail("Could not signal the synthetic frame") }
+                    moved.fulfill()
+                }
+                if !sawRetry && frame.x == 42 && frame.y == 32 {
+                    sawRetry = true
+                    resumed.fulfill()
+                }
+            case .closed(let reason): XCTFail(reason)
+            default: break
+            }
+        }
+        desktop.start()
+        defer { desktop.stop() }
+        await fulfillment(of: [ready], timeout: 5)
+        let local = try XCTUnwrap(folder)
+        let name = "并行.bin"
+        let url = local.appendingPathComponent(name)
+        let bytes = Data((0..<131073).map { UInt8($0 % 251) })
+        try bytes.write(to: url)
+        let cancelFirstChunk: FileProgress = { count, total in
+            XCTAssertEqual(total, Int64(bytes.count))
+            if count == 65536 { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+        let upload = Task { try await client.upload(url, progress: cancelFirstChunk) }
+        do { _ = try await upload.value; XCTFail("Cancelled upload succeeded") }
+        catch is CancellationError {}
+        let lastChunk = Task {
+            try await client.upload(url) { count, total in
+                if count == total { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        do { _ = try await lastChunk.value; XCTFail("Payload completion was mistaken for a save") }
+        catch is CancellationError {}
+        let empty = try await client.list()
+        XCTAssertTrue(empty.entries.isEmpty)
+        let retry = try await client.upload(url)
+        XCTAssertEqual(retry, name)
+        let duplicate = try await client.upload(url)
+        XCTAssertEqual(duplicate, "并行 (1).bin")
+
+        // The synthetic server holds this download until input and its resulting frame ACK arrive.
+        let original = Data("保留".utf8)
+        try original.write(to: url)
+        do {
+            _ = try await client.download(name, to: local) { count, _ in
+                if count == 65536 {
+                    Task { @MainActor in
+                        desktop.input(.key(65, true))
+                        desktop.input(.key(65, false))
+                        desktop.input(.text("传输中"))
+                    }
+                }
+            }
+            XCTFail("Truncated download succeeded")
+        } catch TransferError.transport {}
+        await fulfillment(of: [moved], timeout: 3)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: local.path), [name])
+        let download = Task { try await client.download(name, to: local, progress: cancelFirstChunk) }
+        do { _ = try await download.value; XCTFail("Cancelled download succeeded") }
+        catch is CancellationError {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: local.path), [name])
+        let copy = try await client.download(name, to: local)
+        XCTAssertEqual(copy, "并行 (1).bin")
+        XCTAssertEqual(try Data(contentsOf: local.appendingPathComponent(copy)), bytes)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+
+        for file in ["回执.bin", "取消确认.bin", "空文件.bin", "异常.bin", "拒绝.bin"] {
+            let source = local.appendingPathComponent(file)
+            try (file == "空文件.bin" ? Data() : bytes).write(to: source)
+            let task = Task { try await client.upload(source) }
+            if file == "取消确认.bin" {
+                let marker = URL(fileURLWithPath: path).appendingPathComponent("saved-wait")
+                for _ in 0..<300 where !FileManager.default.fileExists(atPath: marker.path) {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
+                task.cancel()
+                XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+            }
+            do { _ = try await task.value; XCTFail("Missing or invalid confirmation reported success") }
+            catch {
+                if file == "拒绝.bin" {
+                    XCTAssertEqual(error as? TransferError, .peer)
+                } else {
+                    XCTAssertEqual(error as? TransferError, .uploadUnconfirmed, file)
+                }
+            }
+        }
+        let page = try await client.list()
+        XCTAssertEqual(Set(page.entries.map(\.name)), [name, duplicate, "回执.bin", "取消确认.bin", "空文件.bin", "异常.bin"])
+        XCTAssertFalse(page.more)
+        desktop.input(.text("重试完成"))
+        // Teardown can retire queued input. Require a visible synthetic response before stopping.
+        await fulfillment(of: [resumed], timeout: 4)
+    }
 }

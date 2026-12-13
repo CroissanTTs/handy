@@ -43,9 +43,95 @@ struct MacEntryCheck {
         try checkKeyboard()
         try checkScroll()
         try checkPointer()
+        try checkFileResults()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
+    }
+
+    private enum FileProbe: FileBrowserClient {
+        case interrupted, lostReceipt, saved
+
+        func upload(_ url: URL, progress: @escaping FileProgress) async throws -> String {
+            if self == .saved { return "测试 (1).bin" }
+            progress(self == .interrupted ? 65536 : 65537, 65537)
+            do { try await Task.sleep(nanoseconds: 5_000_000_000) }
+            catch where self == .lostReceipt { throw TransferError.uploadUnconfirmed }
+            throw Failure("The transfer should have been cancelled")
+        }
+
+        func list(offset: Int) async throws -> PCFilePage {
+            if self == .saved { try await Task.sleep(nanoseconds: 5_000_000_000) }
+            return PCFilePage(entries: [try PCFileEntry("测试.bin", size: 65537)], more: false)
+        }
+
+        func download(_ name: String, to folder: URL, progress: @escaping FileProgress) async throws -> String {
+            progress(65536, 65537)
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+            throw Failure("The download should have been cancelled")
+        }
+    }
+
+    private static func checkFileResults() throws {
+        func waitUntil(_ ready: () -> Bool) throws {
+            let limit = ProcessInfo.processInfo.systemUptime + 2
+            while !ready(), ProcessInfo.processInfo.systemUptime < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard ready() else { throw Failure("File state did not settle") }
+        }
+        let selection = FileManager.default.temporaryDirectory.appendingPathComponent("测试.bin")
+        for (outcome, cancelTitle) in [(FileProbe.interrupted, "取消"), (.lostReceipt, "停止等待"), (.saved, "停止刷新")] {
+            let model = FileBrowserModel(outcome)
+            model.transfer(selected: selection, download: nil)
+            if outcome == .saved {
+                try waitUntil { model.status.contains("已校验并保存") }
+            } else {
+                try waitUntil { model.progress != nil }
+            }
+            guard model.cancelTitle == cancelTitle else { throw Failure("Wrong cancellation action") }
+            model.cancel()
+            try waitUntil { !model.busy }
+            guard model.progress == nil else { throw Failure("Stale file progress") }
+            switch outcome {
+            case .interrupted:
+                guard model.status.contains("已取消上传") else { throw Failure("Early cancellation was ambiguous") }
+            case .lostReceipt:
+                guard model.status.contains("可能已保存") else { throw Failure("Late cancellation hid a possible save") }
+                model.load(0)
+                try waitUntil { !model.busy }
+                guard model.entries.count == 1, model.unconfirmedName == "测试.bin",
+                      model.status.contains("不会重新上传") else {
+                    throw Failure("Lost the filename during manual refresh")
+                }
+                model.finishReview()
+                guard model.unconfirmedName == nil else { throw Failure("Review notice remained visible") }
+                model.transfer(selected: selection.deletingLastPathComponent(), download: model.entries[0])
+                try waitUntil { model.progress != nil }
+                model.cancel()
+                try waitUntil { !model.busy }
+                guard model.status.contains("已取消下载"), model.progress == nil else {
+                    throw Failure("Cancelled download looked successful")
+                }
+            case .saved:
+                guard model.status.contains("已校验并保存 测试 (1).bin") else {
+                    throw Failure("Cancelling refresh hid confirmed upload")
+                }
+            }
+        }
+        let session = Remote()
+        let target = FileTarget(address: "合成文件", client: FileProbe.interrupted)
+        session.fileTarget = target
+        target.model.transfer(selected: selection, download: nil)
+        try waitUntil { target.model.progress != nil }
+        session.disconnect()
+        try waitUntil { !target.model.busy }
+        target.model.transfer(selected: selection, download: nil)
+        target.model.load(0)
+        guard !target.model.busy, session.fileTarget == nil else {
+            throw Failure("A late picker callback reopened a dismissed transfer")
+        }
+        print("File cancellation, missing receipt, interrupted refresh and dismissal passed")
     }
 
     private static func checkLocalSummary() throws {

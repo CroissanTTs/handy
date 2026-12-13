@@ -2,61 +2,102 @@ import OfficeDisplayCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+protocol FileBrowserClient {
+    func list(offset: Int) async throws -> PCFilePage
+    func upload(_ url: URL, progress: @escaping FileProgress) async throws -> String
+    func download(_ name: String, to folder: URL, progress: @escaping FileProgress) async throws -> String
+}
+
+extension PCFiles: FileBrowserClient {}
+
 struct FileTarget: Identifiable {
     let id = UUID()
     let address: String
-    let client: PCFiles
+    let model: FileBrowserModel
+
+    @MainActor init(address: String, client: any FileBrowserClient) {
+        self.address = address
+        model = FileBrowserModel(client)
+    }
 }
 
 @MainActor
-private final class FileBrowserModel: ObservableObject {
-    private let client: PCFiles
+final class FileBrowserModel: ObservableObject {
+    private enum Phase { case idle, listing, uploading, downloading, refreshingAfterSave }
+    private let client: any FileBrowserClient
     @Published private(set) var entries = [PCFileEntry]()
     @Published private(set) var more = false
     @Published private(set) var offset = 0
-    @Published private(set) var busy = false
+    @Published private var phase = Phase.idle
+    @Published private(set) var unconfirmedName: String?
     @Published private(set) var status = ""
     @Published private(set) var progress: (completed: Int64, total: Int64)?
     private var operation: Task<Void, Never>?
     private var token = UUID()
+    private var closed = false
 
-    init(_ client: PCFiles) { self.client = client }
+    init(_ client: any FileBrowserClient) { self.client = client }
+
+    var busy: Bool { phase != .idle }
+    var awaitingReceipt: Bool {
+        guard phase == .uploading, let progress else { return false }
+        return progress.completed == progress.total
+    }
+    var cancelTitle: String {
+        if phase == .refreshingAfterSave { return "停止刷新" }
+        return awaitingReceipt ? "停止等待" : "取消"
+    }
 
     func load(_ start: Int) {
-        run("正在读取对方传输文件夹…") { [client] model, _ in
+        run(.listing, "正在读取对方传输文件夹…") { [client] model, _ in
             let page = try await client.list(offset: start)
             try Task.checkCancellation()
             model.entries = page.entries
             model.more = page.more
             model.offset = start
+            if model.unconfirmedName != nil {
+                return "请核对文件名、大小和带编号的副本。刷新列表不会重新上传。"
+            }
             return page.entries.isEmpty ? "本页没有可用文件" : "选择文件下载到本机"
         }
     }
 
     func transfer(selected: URL, download: PCFileEntry?) {
+        guard !busy, !closed else { return }
+        unconfirmedName = nil
         let title = download.map { "正在下载 \($0.name)" } ?? "正在上传 \(selected.lastPathComponent)"
-        run(title) { [client] model, update in
-            let scoped = selected.startAccessingSecurityScopedResource()
-            defer { if scoped { selected.stopAccessingSecurityScopedResource() } }
-            if let download {
-                let name = try await client.download(download.name, to: selected, progress: update)
-                return "已校验并保存到 \(selected.lastPathComponent) / \(name)"
+        run(download == nil ? .uploading : .downloading, title) { [client] model, update in
+            let saved: String
+            do {
+                let scoped = selected.startAccessingSecurityScopedResource()
+                defer { if scoped { selected.stopAccessingSecurityScopedResource() } }
+                if let download {
+                    let name = try await client.download(download.name, to: selected, progress: update)
+                    return "已校验并保存到 \(selected.lastPathComponent) / \(name)"
+                }
+                saved = try await client.upload(selected, progress: update)
+            } catch TransferError.uploadUnconfirmed {
+                model.unconfirmedName = selected.lastPathComponent
+                throw TransferError.uploadUnconfirmed
             }
-            let saved = try await client.upload(selected, progress: update)
-            // A failed refresh must not make a completed upload look like a failed transfer.
-            if let page = try? await client.list(), !Task.isCancelled {
-                model.entries = page.entries
-                model.more = page.more
-                model.offset = 0
+            let receipt = "对方已校验并保存 \(saved)"
+            model.phase = .refreshingAfterSave
+            model.progress = nil
+            model.status = receipt + "，正在刷新列表…"
+            guard let page = try? await client.list(offset: 0), !Task.isCancelled else {
+                return receipt + "。列表尚未刷新。"
             }
-            return "对方已校验并保存 \(saved)"
+            model.entries = page.entries
+            model.more = page.more
+            model.offset = 0
+            return receipt
         }
     }
 
-    private func run(_ title: String,
+    private func run(_ phase: Phase, _ title: String,
                      action: @escaping @MainActor (FileBrowserModel, @escaping FileProgress) async throws -> String) {
-        guard !busy else { return }
-        busy = true
+        guard !busy, !closed else { return }
+        self.phase = phase
         progress = nil
         status = title
         let current = UUID()
@@ -66,7 +107,7 @@ private final class FileBrowserModel: ObservableObject {
             guard let self else { return }
             let reader = Task { [weak self] in
                 for await event in updates {
-                    guard let self, self.token == current, self.busy else { return }
+                    guard let self, self.token == current, self.phase == phase else { return }
                     self.progress = event
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
@@ -74,33 +115,50 @@ private final class FileBrowserModel: ObservableObject {
             defer {
                 sender.finish()
                 reader.cancel()
-                self.busy = false
+                self.phase = .idle
                 self.operation = nil
                 self.progress = nil
             }
             do {
+                try Task.checkCancellation()
                 self.status = try await action(self) { sent, total in sender.yield((sent, total)) }
+            } catch is CancellationError {
+                switch phase {
+                case .uploading: self.status = "已取消上传"
+                case .downloading: self.status = "已取消下载，未保存新文件"
+                default: self.status = "已取消刷新"
+                }
             } catch {
-                if Task.isCancelled { self.status = "已取消，请刷新确认对方文件状态" }
-                else { self.status = (error as? TransferError)?.errorDescription ?? "文件不可用或连接失败，请刷新重试" }
+                self.status = (error as? TransferError)?.errorDescription ?? "文件不可用或连接失败，请刷新重试"
             }
         }
     }
 
     func cancel() { operation?.cancel() }
+
+    func close() {
+        closed = true
+        cancel()
+    }
+
+    func finishReview() {
+        guard !busy, unconfirmedName != nil else { return }
+        unconfirmedName = nil
+        status = "已收起核对提示"
+    }
 }
 
 struct FileBrowser: View {
     let address: String
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var model: FileBrowserModel
+    @ObservedObject private var model: FileBrowserModel
     @State private var picking = false
     @State private var download: PCFileEntry?
     @State private var failedSelection = false
 
     init(target: FileTarget) {
         address = target.address
-        _model = StateObject(wrappedValue: FileBrowserModel(target.client))
+        model = target.model
     }
 
     var body: some View {
@@ -115,20 +173,37 @@ struct FileBrowser: View {
                             picking = true
                         } label: { Label("上传文件", systemImage: "arrow.up.doc") }
                         .buttonStyle(.borderedProminent)
-                        Button("刷新") { model.load(0) }
+                        .accessibilityIdentifier("files.upload")
+                        Button(model.unconfirmedName == nil ? "刷新" : "刷新核对") { model.load(0) }
                             .buttonStyle(.bordered)
+                            .accessibilityIdentifier("files.refresh")
                         Spacer()
                         if model.busy { ProgressView().controlSize(.small) }
                     }.disabled(model.busy)
-                    Text(model.status).font(.callout).foregroundStyle(.secondary)
+                    if let name = model.unconfirmedName {
+                        HStack {
+                            Label("待核对 · \(name)", systemImage: "exclamationmark.triangle")
+                                .font(.callout.bold()).lineLimit(1).truncationMode(.middle)
+                                .accessibilityIdentifier("files.unconfirmed")
+                            Spacer()
+                            Button { model.finishReview() } label: { actionLabel("收起提示") }
+                                .disabled(model.busy)
+                                .accessibilityIdentifier("files.dismissWarning")
+                        }
+                    }
+                    Text(model.awaitingReceipt ? "正在等待对方校验并确认保存…" : model.status)
+                        .font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(3).truncationMode(.middle)
+                        .accessibilityIdentifier("files.status")
                     if model.busy {
                         HStack {
-                            if let progress = model.progress {
+                            if let progress = model.progress, progress.total > 0 {
                                 ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total)))
                                 Text("\(bytes(progress.completed)) / \(bytes(progress.total))")
                                     .font(.caption.monospacedDigit())
                             }
-                            Button("取消", role: .cancel) { model.cancel() }
+                            Button(role: .cancel) { model.cancel() } label: { actionLabel(model.cancelTitle) }
+                                .accessibilityIdentifier("files.cancel")
                         }
                     }
                 }.padding()
@@ -164,7 +239,11 @@ struct FileBrowser: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("关闭") { model.close(); dismiss() }
+                }
+            }
         }
         #if os(macOS)
         .frame(minWidth: 500, minHeight: 420)
@@ -178,6 +257,15 @@ struct FileBrowser: View {
             }
         }
         .alert("无法读取所选文件或文件夹", isPresented: $failedSelection) { Button("好") {} }
+    }
+
+    private func actionLabel(_ title: String) -> some View {
+        Text(title)
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            #endif
+            .fixedSize()
     }
 
     private func bytes(_ value: Int64) -> String {

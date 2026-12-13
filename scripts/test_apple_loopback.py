@@ -22,10 +22,12 @@ def run_swift_client(service, case, env):
     command = ["swift", "test", "--package-path", "ipad", "--filter", case]
     simulator = env.get("HANDY_TEST_SIMULATOR")
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
-                              "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay"):
+                              "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
+                              "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
-                    "HANDY_TEST_VIEW_ONLY", "HANDY_TEST_BUSY_DISPLAY"):
+                    "HANDY_TEST_VIEW_ONLY", "HANDY_TEST_BUSY_DISPLAY", "HANDY_FILE_PORT",
+                    "HANDY_FILE_PIN", "HANDY_FILE_TEST_DIR"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
         root = root / "ipad"
@@ -62,6 +64,105 @@ def test_swift_files(service):
     assert not captures and not inputs
     assert (folder / "Transfers" / "中文 空格.dat").read_bytes() == bytes(i % 251 for i in range(151257))
     assert (folder / "Transfers" / "empty (1).bin").read_bytes() == b""
+
+
+def test_swift_file_recovery(service, monkeypatch):
+    """Interrupt only file connections. The signed desktop stays up throughout the test."""
+    from windows import file_transfer
+
+    receiver, _, _, captures, inputs, _, folder = service
+    setup(receiver)
+    capture = receiver.capture_factory
+    original_read = receiver._read
+    original_download, original_upload = file_transfer._download, file_transfer._upload
+    uploads, downloads, acks, interrupted_at = [], [], [], []
+    feedback = folder / "input-frame"
+    cursor = (0, 0, False)
+
+    def make_capture():
+        item = capture()
+        sample = item.read
+
+        async def read():
+            image, _ = await sample()
+            if inputs and dict(type="text", text="重试完成") in inputs[0].events:
+                return image, (42, 32, True)
+            return image, cursor
+
+        item.read = read
+        return item
+
+    async def command(reader):
+        value = await original_read(reader)
+        if value["type"] == "ack":
+            acks.append(value["sequence"])
+        return value
+
+    async def download(directory, name, writer, send):
+        nonlocal cursor
+        downloads.append(name)
+        if len(downloads) > 1:
+            return await original_download(directory, name, writer, send)
+        # Do not send a second chunk. Return and close this socket after the desktop round trip.
+        data = (directory / name).read_bytes()
+        await send(dict(type="download", size=len(data)))
+        writer.write(struct.pack("!I", 65536) + data[:65536])
+        await writer.drain()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if dict(type="text", text="传输中") in inputs[0].events:
+                cursor = (13, 19, True)
+            if feedback.exists() and int(feedback.read_text()) in acks:
+                interrupted_at.append(int(feedback.read_text()))
+                return
+            await asyncio.sleep(.005)
+        raise AssertionError("Desktop did not update during the download")
+
+    async def upload(directory, request, reader, receive, send, authorize):
+        name = request["name"]
+        uploads.append(name)
+
+        async def response(value):
+            if value["type"] == "saved":
+                if name == "回执.bin":
+                    return
+                if name == "取消确认.bin":
+                    (folder / "saved-wait").touch()
+                    await asyncio.wait_for(reader.read(1), 5)
+                    return
+                if name == "空文件.bin":
+                    value = dict(value, name="../invalid")
+                if name == "异常.bin":
+                    value = dict(type="error")
+            await send(value)
+
+        async def finish():
+            value = await receive()
+            return dict(value, sha256="0" * 64) if name == "拒绝.bin" else value
+
+        await original_upload(directory, request, reader, finish, response, authorize)
+
+    monkeypatch.setattr(receiver, "capture_factory", make_capture)
+    monkeypatch.setattr(receiver, "_read", command)
+    monkeypatch.setattr(file_transfer, "_download", download)
+    monkeypatch.setattr(file_transfer, "_upload", upload)
+    env = dict(os.environ, HANDY_FILE_PORT=str(receiver.port), HANDY_FILE_TEST_DIR=str(folder),
+               HANDY_FILE_PIN=hashlib.sha256((folder / "host.der").read_bytes()).hexdigest())
+    run_swift_client(service, "PCFileTests.testPythonFileRecovery", env)
+    deadline = time.monotonic() + 2
+    while receiver._collaborators and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert len(captures) == len(inputs) == 1 and captures[0].closed
+    assert not receiver._collaborators and interrupted_at == [int(feedback.read_text())]
+    assert [e for e in inputs[0].events if e["type"] in ("text", "key")] == [
+        dict(type="key", code=65, down=True), dict(type="key", code=65, down=False),
+        dict(type="text", text="传输中"), dict(type="text", text="重试完成")]
+    assert uploads == ["并行.bin"] * 4 + ["回执.bin", "取消确认.bin", "空文件.bin", "异常.bin", "拒绝.bin"]
+    assert downloads == ["并行.bin"] * 3
+    data = bytes(i % 251 for i in range(131073))
+    expected = dict.fromkeys(("并行.bin", "并行 (1).bin", "回执.bin", "取消确认.bin", "异常.bin"), data)
+    expected["空文件.bin"] = b""
+    assert {p.name: p.read_bytes() for p in (folder / "Transfers").iterdir()} == expected
 
 
 def test_swift_hello_only(service, monkeypatch):

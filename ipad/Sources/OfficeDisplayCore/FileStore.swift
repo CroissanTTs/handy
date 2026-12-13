@@ -5,6 +5,8 @@ import Foundation
 public enum TransferError: LocalizedError, Equatable {
     case invalidName, unavailable, modified, checksum, size, noSpace, storage, conflict
     case protocolViolation, transport, timeout, identity, permission, peer
+    /// The finish message could have reached the host. Retrying may create a second file.
+    case uploadUnconfirmed
 
     public var errorDescription: String? {
         switch self {
@@ -22,6 +24,7 @@ public enum TransferError: LocalizedError, Equatable {
         case .identity: return "主机证书不匹配，已停止连接"
         case .permission: return "未获文件授权，请在被控电脑检查权限"
         case .peer: return "对方未能完成操作，请检查文件和磁盘空间"
+        case .uploadUnconfirmed: return "未收到有效回执，文件可能已保存。请先刷新对方的文件列表，核对后再决定是否重新上传。"
         }
     }
 }

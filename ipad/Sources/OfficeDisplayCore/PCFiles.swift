@@ -22,7 +22,8 @@ private extension PCStream {
         let data = try await json(timeout: timeout)
         let value = try JSONDecoder().decode(FileMessage.self, from: data)
         if value.type == "error" {
-            switch value.code {
+            guard let code = value.code, code < 0 else { throw TransferError.protocolViolation }
+            switch code {
             case -2, -4: throw TransferError.permission
             default: throw TransferError.peer
             }
@@ -44,7 +45,9 @@ private extension PCStream {
         return value
     }
 
-    func sendFile(_ file: TransferSource, progress: FileProgress) async throws {
+    /// Send the chunks and their terminator. The peer cannot publish until it receives
+    /// the returned finish packet, even for an empty file.
+    func sendChunks(_ file: TransferSource, progress: FileProgress) async throws -> Data {
         var digest = SHA256()
         let size = file.entry.size
         var sent: Int64 = 0
@@ -62,7 +65,25 @@ private extension PCStream {
         }
         try file.checkUnchanged()
         try await send(Data(repeating: 0, count: 4))
-        try await message(["type": "finish", "size": sent, "sha256": digest.finalize().hex])
+        return try OfficeWire.message(["type": "finish", "size": sent, "sha256": digest.finalize().hex])
+    }
+
+    func confirmUpload(_ finish: Data) async throws -> String {
+        // PCStream.send checks cancellation before submitting any bytes. Once submitted,
+        // a socket error or cancelling the wait cannot revoke a possible remote save.
+        do { try await send(finish) }
+        catch is CancellationError { throw CancellationError() }
+        catch { throw TransferError.uploadUnconfirmed }
+        do {
+            guard let saved = try await receive("saved").name, PCFileEntry.valid(saved) else {
+                throw TransferError.protocolViolation
+            }
+            return saved
+        } catch let error as TransferError where error == .peer || error == .permission {
+            throw error
+        } catch {
+            throw TransferError.uploadUnconfirmed
+        }
     }
 
     func receiveFile(_ sink: TransferSink, size: Int64?, progress: FileProgress) async throws -> String {
@@ -120,6 +141,9 @@ public struct PCFiles {
                 _ = try await channel.receive("files")
                 return try await operation(channel)
             } onCancel: { link.cancel() }
+        } catch TransferError.uploadUnconfirmed {
+            // Preserve the uncertain outcome even if the user cancelled the wait for "saved".
+            throw TransferError.uploadUnconfirmed
         } catch {
             try Task.checkCancellation()
             if trust.rejected { throw TransferError.identity }
@@ -156,20 +180,21 @@ public struct PCFiles {
         }
     }
 
+    /// Progress reports payload bytes. Only a valid "saved" response confirms publication.
+    /// Do not automatically retry an uploadUnconfirmed result, including after cancellation.
     public func upload(_ url: URL, progress: @escaping FileProgress = { _, _ in }) async throws -> String {
+        try Task.checkCancellation()
         let source = try TransferSource(selected: url)
         return try await withChannel { channel in
             try await channel.message(["type": "upload", "name": source.entry.name, "size": source.entry.size])
             _ = try await channel.receive("accept")
-            try await channel.sendFile(source, progress: progress)
-            guard let saved = try await channel.receive("saved").name, PCFileEntry.valid(saved) else {
-                throw TransferError.protocolViolation
-            }
-            return saved
+            let finish = try await channel.sendChunks(source, progress: progress)
+            return try await channel.confirmUpload(finish)
         }
     }
 
     public func download(_ name: String, to folder: URL, progress: @escaping FileProgress = { _, _ in }) async throws -> String {
+        try Task.checkCancellation()
         guard PCFileEntry.valid(name) else { throw TransferError.invalidName }
         let directory = try TransferDirectory(folder)
         return try await withChannel { channel in
@@ -199,7 +224,8 @@ extension PCStream {
             guard let name = request.name else { throw TransferError.protocolViolation }
             let source = try TransferSource(shared: directory, name: name)
             try await message(["type": "download", "size": source.entry.size])
-            try await sendFile(source) { _, _ in }
+            let finish = try await sendChunks(source) { _, _ in }
+            try await send(finish)
         case "upload":
             guard let name = request.name, PCFileEntry.shareable(name), let declared = request.size, declared >= -1 else {
                 throw TransferError.protocolViolation

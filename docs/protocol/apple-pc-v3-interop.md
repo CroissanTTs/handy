@@ -304,6 +304,18 @@ Mac、iPhone 和 iPad 仍在会话队列按顺序解码所有媒体包。主线�
 - 输入类型为 move_abs(x,y)、move(dx,dy)、button(button,down)、pointer_button(x,y,button,down)、wheel(vertical,horizontal)、pointer_wheel(x,y,vertical,horizontal)、key(code,down)、text(text)。真实模式须额外开启键鼠权限。Windows 虚拟键 91、92 对应左右 Command，0x19D 保持右 Control。支持常用物理键，尚未覆盖所有布局。
 - files-v1 每次连接执行一次 list、upload 或 download，每页最多 64 项，分块最多 65536 字节。SHA-256 和长度校验通过后才发布，重名自动编号。Mac 端只公开用户选定目录的非隐藏普通文件，不跟随链接。剪贴板仍关闭。
 
+## 构建 18 的文件取消与保存确认
+
+沿用 files-v1，每个操作单独建立认证连接。最后一个数据块和零长度结束标记都不能单独触发落盘发布。发送端还要发送含长度和 SHA-256 的 `finish`，接收端核对后才发布并通过 `saved.name` 返回实际文件名。
+
+Swift 上传接口在提交 `finish` 前取消会抛出 `CancellationError`。提交后如连接中断、等待被取消或回执无效，返回 `TransferError.uploadUnconfirmed`。此时对方可能已有完整文件，应用允许手动刷新列表，不自动补发。对方明确返回校验失败或未授权时仍按拒绝处理。合法回执后的列表刷新使用独立连接，失败不会改变已确认的保存结果。未增加线上字段或新的授权方式。
+
+- `python -m pytest -q scripts/test_apple_loopback.py::test_swift_files scripts/test_apple_loopback.py::test_swift_file_recovery` 连接本机 Python 合成接收端。可设置 `HANDY_TEST_SIMULATOR` 选择 iPhone 或 iPad 模拟器。保持同一条桌面连接，分别在上传第一个分块和最后一个分块后取消。用 131,073 字节测试文件重试和重名。下载暂停在 65,536 字节时，先验证按键、中文文本、光标画面及该帧 ACK，再中断文件连接。另行取消一次下载，最后核对成功重试的全部字节和保留的同名原文件。
+- 同一测试在发布后分别丢弃回执、等待取消、返回无效名称或缺少错误码的响应。四次均要求提示待核对，包含空文件。另用错误摘要验证明确拒绝。检查请求次数、最终目录和文件内容，确保没有自动重传或遗留临时文件。
+- 最后再发送一条合成文字，等测试端应用后移动光标，并等查看器收到相应画面再断开。此前在本机观察到，发送文字后立即停止会话时，输入可能尚未应用。测试只验证连接期间的输入和画面反馈，不保证断开前排队的输入全部执行。
+- `swift test --package-path ipad --filter TransferPermissionTests.testInterruptedUpload` 反向验证 Mac 接收端。独立的 TLS 连接上传长度未知的文件，收到第一块后保持等待，同时通过桌面移动模拟光标、列出共享文件。临时文件不可见。断开上传后重新传输并核对编号副本，再在下一次上传中停止接收，确认临时文件清理完成。
+- `bash scripts/check-mac-entry.sh` 使用离屏模型核对取消上传、取消下载、回执缺失、刷新中止、关闭会话和迟到的文件选择回调。以上仅用合成内容，未连接真实电脑或测试第三方文件提供方。
+
 ## W-004 Windows 视频与文件回放
 
 两份合成样例来自 Windows 分支的 9457c93。以下测试使用仓库内相同的原始字节。Mac 运行 Swift 包测试时可用 `swift test --package-path ipad --filter PCVideoTests` 单独复测视频。
