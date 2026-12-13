@@ -24,6 +24,9 @@ struct MacFrameWindow {
     private var earliest: TimeInterval = 0
     private var lastStart: TimeInterval = 0
     private var spacing: TimeInterval = 0
+    private var nextCursor: TimeInterval?
+    private var lastPresentationDelay: TimeInterval = 0
+    private static let cursorInterval: TimeInterval = 0.05
     private var lastActivity: TimeInterval?
     private var waitingForIdlePong = false
 
@@ -48,12 +51,29 @@ struct MacFrameWindow {
         return max(0, next - now)
     }
 
-    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, delta: Bool, video: Bool = false) throws {
+    /// Only sample the pointer on a fully presented canvas. Leave enough time
+    /// for a cursor ACK before the next image, using the last observed delay.
+    func cursorDelay(at now: TimeInterval) -> TimeInterval? {
+        guard canSample, pending.isEmpty, let nextCursor,
+              max(now, nextCursor) + max(Self.cursorInterval, lastPresentationDelay) < earliest
+        else { return nil }
+        return max(0, nextCursor - now)
+    }
+
+    mutating func cursorUnchanged(at now: TimeInterval) {
+        nextCursor = now + Self.cursorInterval
+    }
+
+    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, delta: Bool,
+                       video: Bool = false, earlyCursor: Bool = false) throws {
         guard canSample, !(video && delta), bytes >= 24, bytes <= OfficeWire.mediaLimit + OfficeWire.headerLength else {
             throw MacHostIdentity.Failure.protocolError
         }
+        if earlyCursor, !delta || bytes != 24 || cursorDelay(at: start) != 0 {
+            throw MacHostIdentity.Failure.protocolError
+        }
         if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
-        draining = retired == 0 || !delta || bytes > min(Self.maxDelta, byteLimit)
+        draining = earlyCursor || retired == 0 || !delta || bytes > min(Self.maxDelta, byteLimit)
         videoPending = video
         sequence &+= 1
         writing = sequence
@@ -62,8 +82,13 @@ struct MacFrameWindow {
         lastActivity = now
         waitingForIdlePong = false
         lastStart = start
-        // Charge the entire framed packet. Encoding and ACK time already spent are not slept twice.
-        earliest = max(start + 1 / Double(Self.fpsLimit), now + Double(bytes) / Double(bytesPerSecond))
+        // Sending a pointer during a long wait adds to the outstanding charge.
+        // Never replace the still-unpaid bytes of the previous desktop image.
+        let charge = Double(bytes) / Double(bytesPerSecond)
+        let base = earlyCursor ? max(now, earliest) : now
+        earliest = max(start + 1 / Double(Self.fpsLimit), base + charge)
+        let allowCursor = earlyCursor || (!video && draining && charge >= 0.125)
+        nextCursor = allowCursor ? now + Self.cursorInterval : nil
     }
 
     /// Discard a sample that needed a larger packet. Resample after the last ACK, even
@@ -74,6 +99,7 @@ struct MacFrameWindow {
 
     mutating func skipped(start: TimeInterval, now: TimeInterval) throws -> Bool {
         guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
+        nextCursor = nil
         earliest = start + 0.125
         guard pending.isEmpty, now - lastActivity >= 3 else { return false }
         self.lastActivity = now
@@ -99,7 +125,8 @@ struct MacFrameWindow {
         let sent = pending[index].sent
         retire(through: index, at: now)
         // Spread small packets across a long RTT. Reserve two slots for coalesced paints.
-        spacing = min(0.25, max(0, now - sent) / Double(Self.maxFrames - 2))
+        lastPresentationDelay = max(0, now - sent)
+        spacing = min(0.25, lastPresentationDelay / Double(Self.maxFrames - 2))
         return sent
     }
 

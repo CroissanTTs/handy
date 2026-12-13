@@ -10,6 +10,8 @@ public struct MacHostMetrics {
     public private(set) var pendingFrames = 0, pendingBytes = 0, peakPendingFrames = 0
     public private(set) var mediaBytes = 0
     public private(set) var fullFrames = 0, tileFrames = 0, cursorFrames = 0, skipped = 0
+    /// Subset of cursorFrames sent without another desktop capture.
+    public private(set) var earlyCursorFrames = 0
     /// Cost at the configured rate, in seconds. Independent of timing and ACK measurements.
     public private(set) var lastJPEGCharge: TimeInterval?
     public private(set) var lastJPEGBytes = 0, softenedPreviews = 0
@@ -35,8 +37,12 @@ public struct MacHostMetrics {
 
     mutating func record(_ packet: MacFrameEncoder.Encoded?, began: TimeInterval,
                          captured: TimeInterval, now: TimeInterval) -> Bool {
-        captureMS = (captured - began) * 1000
-        encodeMS = (now - captured) * 1000
+        if packet?.earlyCursor == true {
+            earlyCursorFrames += 1
+        } else {
+            captureMS = (captured - began) * 1000
+            encodeMS = (now - captured) * 1000
+        }
         if let packet {
             mediaBytes += packet.wire.count
             sampleFrames += 1

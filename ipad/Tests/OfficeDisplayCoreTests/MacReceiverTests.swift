@@ -28,13 +28,18 @@ final class MacReceiverTests: XCTestCase {
         let preview = ProcessInfo.processInfo.environment["HANDY_TEST_LARGE_PREVIEW"] == "1"
         let base = preview ? try MacTestPicture.texture(4095, 2159) : nil
         let edit = preview ? try MacTestPicture.texture(4095, 2159, edited: true) : nil
-        var step = 0, sharing = false
+        var step = 0, sharing = false, earlyCursor = false
         weak var host: MacReceiver?
-        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, capture: {
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, readCursor: {
+            guard preview else { return nil }
+            // The user has moved and edited the desktop. Only the position
+            // should be sent before the next full capture is affordable.
+            return HostCursor(width: 4095, height: 2159, position: CGPoint(x: 350, y: 350))
+        }, capture: {
             defer { step += 1 }
             if let base, let edit {
                 if step == 0 { return base }
-                return HostPicture(image: step == 1 ? base.image : edit.image, cursor: CGPoint(x: 350, y: 350))
+                return HostPicture(image: edit.image, cursor: CGPoint(x: 350, y: 350))
             }
             return try MacTestPicture.motion(min(5, step))
         }, input: { XCTAssertNil($0) }, event: { event in
@@ -44,6 +49,12 @@ final class MacReceiverTests: XCTestCase {
                 catch { XCTFail("Cannot signal loopback port") }
             case .review(let id, _, let check): self.checkLoopback(check, folder: folder, id: id, host: host)
             case .sharing: sharing = true
+            case .metrics(let metrics) where preview && metrics.earlyCursorFrames > 0:
+                if !earlyCursor {
+                    XCTAssertEqual(step, 1)
+                    XCTAssertEqual(metrics.earlyCursorFrames, 1)
+                    earlyCursor = true
+                }
             case .metrics(let metrics) where metrics.videoFallback:
                 XCTAssertTrue([2, 5].contains(metrics.videoFrames))
                 XCTAssertNotNil(metrics.firstAckMS)
@@ -56,7 +67,10 @@ final class MacReceiverTests: XCTestCase {
         server.start()
         defer { server.stop() }
         await fulfillment(of: [finished], timeout: 105)
-        XCTAssertGreaterThan(step, preview ? 2 : 6)
+        if preview {
+            XCTAssertTrue(earlyCursor)
+            XCTAssertGreaterThanOrEqual(step, 2)
+        } else { XCTAssertGreaterThan(step, 6) }
     }
 
     func testCertificateRoundTrip() throws {

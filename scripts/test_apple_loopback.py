@@ -722,6 +722,7 @@ def test_windows_mac_preview(mac_preview_host, tmp_path, monkeypatch, rate):
 
     peer = synthetic_viewer(mac_preview_host, tmp_path, monkeypatch)
     decoder = Decoder()
+    arrivals = []
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("office", rate=rate))
         assert channel.receive("ready")["capabilities"] == []
@@ -733,9 +734,11 @@ def test_windows_mac_preview(mac_preview_host, tmp_path, monkeypatch, rate):
                 channel.send(dict(type="pong"))
                 kind, body = channel.packet()
             seq, image, cursor = decoder.decode(kind, body)
+            arrivals.append(time.monotonic())
             assert seq == expected and image.size == (4095, 2159)
             if expected == 1:
                 assert kind == b"V" and len(body) + 5 <= max(120512, rate * 125)
+                charge = (len(body) + 5) / (rate * 125)
                 assert cursor == (4094, 2158, True)
                 assert image.getpixel((110, 110))[2] > 180
                 assert image.getpixel((3985, 2049))[0] > 180
@@ -751,6 +754,10 @@ def test_windows_mac_preview(mac_preview_host, tmp_path, monkeypatch, rate):
                     assert image.getpixel((110, 110)) == base.getpixel((110, 110))
             channel.send(dict(type="ack", sequence=seq))
         channel.send(dict(type="stop"))
+    cursor_seconds, edit_seconds = (t - arrivals[0] for t in arrivals[1:])
+    assert cursor_seconds < charge
+    assert edit_seconds > cursor_seconds
+    print("Preview to cursor and edit, milliseconds", round(cursor_seconds * 1000), round(edit_seconds * 1000))
 
 
 @pytest.mark.parametrize("strategy,enabled,rate,reject_at", [

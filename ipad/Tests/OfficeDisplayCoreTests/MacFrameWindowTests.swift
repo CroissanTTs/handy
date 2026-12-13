@@ -151,6 +151,65 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertEqual(w.remaining(at: 4), 0.125)
     }
 
+    func testEarlyCursorRequiresPresentationAndWriteAndPaysEveryByte() throws {
+        for rate in [256, 512, 1024, 2048, 4096] {
+            let budget = rate * 125
+            var w = MacFrameWindow(rateKbps: rate, sequence: .max - 1)
+            XCTAssertNil(w.cursorDelay(at: 0))
+            try w.sent(start: 0, now: 0, bytes: budget, delta: false)
+            XCTAssertNil(w.cursorDelay(at: 0.06))
+            XCTAssertEqual(try w.acknowledge(.max, at: 0.01), 0)
+            XCTAssertNil(w.cursorDelay(at: 0.06), "ACK cannot complete a local write")
+            XCTAssertTrue(w.written(.max))
+            XCTAssertGreaterThan(try XCTUnwrap(w.cursorDelay(at: 0.01)), 0)
+            XCTAssertThrowsError(try w.sent(start: 0.01, now: 0.01, bytes: 24, delta: true, earlyCursor: true))
+            XCTAssertThrowsError(try w.sent(start: 0.06, now: 0.06, bytes: 25, delta: true, earlyCursor: true))
+            XCTAssertThrowsError(try w.sent(start: 0.06, now: 0.06, bytes: 24, delta: false, earlyCursor: true))
+            for i in 0..<12 {
+                let t = Double(i + 1) * 0.06
+                XCTAssertEqual(w.cursorDelay(at: t), 0)
+                try w.sent(start: t, now: t, bytes: 24, delta: true, earlyCursor: true)
+                XCTAssertEqual(w.sequence, UInt32(i))
+                XCTAssertEqual(w.pendingBytes, 24)
+                XCTAssertFalse(w.written(w.sequence))
+                XCTAssertNil(w.cursorDelay(at: t + 0.055))
+                XCTAssertEqual(try w.acknowledge(w.sequence, at: t + 0.01), t)
+                XCTAssertEqual(w.remaining(at: t), Double(budget + 24 * (i + 1)) / Double(budget) - t,
+                               accuracy: 0.000001)
+            }
+            w.cursorUnchanged(at: 0.81)
+            XCTAssertGreaterThan(try XCTUnwrap(w.cursorDelay(at: 0.82)), 0)
+            XCTAssertEqual(w.remaining(at: 1), 288 / Double(budget), accuracy: 0.000001)
+            XCTAssertNil(w.cursorDelay(at: 0.99), "Do not delay the next image to send another cursor")
+            XCTAssertEqual(w.remaining(at: 1.01), 0)
+            XCTAssertFalse(try w.skipped(start: 1.01, now: 1.01))
+            XCTAssertNil(w.cursorDelay(at: 1.02))
+        }
+    }
+
+    func testEarlyCursorStaysOutOfVideoRecoveryAndAllowsLargeExclusiveTiles() throws {
+        var w = try opened(rate: 1024)
+        for reject in [false, true] {
+            let t = reject ? 2.0 : 1.0
+            try w.sent(start: t, now: t, bytes: 64_000, delta: false, video: true)
+            XCTAssertFalse(w.written(w.sequence))
+            if reject { XCTAssertTrue(w.rejectVideo(at: t + 0.01)) }
+            else { _ = try w.acknowledge(w.sequence, at: t + 0.01) }
+            XCTAssertNil(w.cursorDelay(at: t + 0.06))
+            XCTAssertThrowsError(try w.sent(start: t + 0.1, now: t + 0.1, bytes: 24, delta: true, earlyCursor: true))
+        }
+        try w.sent(start: 3, now: 3, bytes: 64_000, delta: true)
+        XCTAssertFalse(w.written(w.sequence))
+        XCTAssertNil(w.cursorDelay(at: 3.1))
+        _ = try w.acknowledge(w.sequence, at: 3.1)
+        XCTAssertEqual(w.cursorDelay(at: 3.1), 0)
+        XCTAssertNil(w.cursorDelay(at: 3.45), "Leave room for the observed acknowledgement delay")
+        try w.sent(start: 4, now: 4, bytes: 2048, delta: false)
+        XCTAssertFalse(w.written(w.sequence))
+        _ = try w.acknowledge(w.sequence, at: 4.01)
+        XCTAssertNil(w.cursorDelay(at: 4.02))
+    }
+
     func testIdleKeepaliveDoesNotConsumeASequenceOrMaskAStuckFrame() throws {
         var w = MacFrameWindow()
         XCTAssertThrowsError(try w.skipped(start: 1, now: 1))

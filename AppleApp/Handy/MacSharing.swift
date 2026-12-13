@@ -56,6 +56,7 @@ struct MacHostSetup {
     let allowDisplay: Bool
     let allowInput: Bool
     let controllerSize: MacReceiver.ControllerSize
+    let readCursor: MacReceiver.ReadCursor
     let capture: MacReceiver.Capture
     let input: MacReceiver.Input
     let event: (MacHostEvent) -> Void
@@ -71,7 +72,7 @@ struct MacHostSetup {
         }
         return try MacReceiver(identity: identity, sharedFolder: sharedFolder, allowDisplay: allowDisplay,
                                allowInput: allowInput, controllerSize: controllerSize,
-                               capture: capture, input: input, event: event)
+                               readCursor: readCursor, capture: capture, input: input, event: event)
     }
 }
 
@@ -164,6 +165,7 @@ private final class Sharing: ObservableObject {
             let setup = MacHostSetup(sharedFolder: synthetic ? nil : folder, allowDisplay: synthetic || display,
                                      allowInput: synthetic || control,
                                      controllerSize: { [weak self] in self?.controllerSize() },
+                                     readCursor: { [weak self] in self?.readCursor() },
                                      capture: { [weak self] in
                 guard let self else { throw CancellationError() }
                 if synthetic { return try self.pattern.capture() }
@@ -223,6 +225,17 @@ private final class Sharing: ObservableObject {
         transfers = 0
         metrics = nil
         note = "接收已关闭"
+    }
+
+    private func readCursor() -> HostCursor? {
+        guard approved, !controllerOnly, !resizing, metrics?.firstAckMS != nil else { return nil }
+        if synthetic { return pattern.cursorSample }
+        guard display, CGPreflightScreenCaptureAccess(), let id = displayID, id == CGMainDisplayID(),
+              CGDisplayBounds(id) == capturedBounds, let mode = CGDisplayCopyDisplayMode(id),
+              dimensions == CGSize(width: mode.pixelWidth, height: mode.pixelHeight),
+              let location = CGEvent(source: nil)?.location else { return nil }
+        return HostCursor(width: mode.pixelWidth, height: mode.pixelHeight,
+                          position: location.mapToPixels(in: capturedBounds, size: dimensions))
     }
 
     private func capture() async throws -> HostPicture {
@@ -611,6 +624,9 @@ private struct SenderMetrics: View {
             LabeledContent("首帧确认 / 最近确认", value: "\(number(value.firstAckMS)) / \(number(value.ackMS)) ms")
             LabeledContent("待确认 / 峰值", value: "\(value.pendingFrames) / \(value.peakPendingFrames) 帧 · 当前 \(number(Double(value.pendingBytes) / 1024)) KiB")
             LabeledContent("整帧 / 增量 / 光标", value: "\(value.fullFrames) / \(value.tileFrames) / \(value.cursorFrames)")
+            if value.earlyCursorFrames > 0 {
+                LabeledContent("其中提前更新光标", value: "\(value.earlyCursorFrames) 帧")
+            }
             if let charge = value.lastJPEGCharge {
                 LabeledContent("最近 JPEG 发送预算", value: "\(number(Double(value.lastJPEGBytes) / 1024)) KiB · \(number(charge * 1000)) ms")
                 if value.softenedPreviews > 0 {

@@ -20,6 +20,9 @@ public enum MacHostEvent {
 @MainActor
 public final class MacReceiver {
     public typealias Capture = () async throws -> HostPicture
+    /// Read the current position without a screen capture. Return nil if the
+    /// authorized display or its mapping has changed or is unavailable.
+    public typealias ReadCursor = () -> HostCursor?
     public typealias Input = (PCInput?) -> Void
     /// Returns the authorized input coordinate space without capturing a screen.
     public typealias ControllerSize = () -> (Int, Int)?
@@ -27,6 +30,7 @@ public final class MacReceiver {
     private let host: String
     private let event: (MacHostEvent) -> Void
     private let capture: Capture
+    private let readCursor: ReadCursor?
     private let input: Input
     private var allowed: String?
     private let allowDisplay: Bool
@@ -39,7 +43,7 @@ public final class MacReceiver {
     private var ownership = MacInputOwnership()
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared != nil,
-        controllerSize: controllerSize, capture: capture,
+        controllerSize: controllerSize, readCursor: readCursor, capture: capture,
         input: { [weak self] in self?.route($0, from: .primary) },
         event: { [weak self] in self?.primaryEvent($0) })
     private var companion: MacPeer?
@@ -49,7 +53,7 @@ public final class MacReceiver {
 
     public init(identity: MacHostIdentity, loopback: Bool = false,
                 sharedFolder: URL? = nil, allowDisplay: Bool = true, allowInput: Bool = false,
-                controllerSize: ControllerSize? = nil,
+                controllerSize: ControllerSize? = nil, readCursor: ReadCursor? = nil,
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
         guard allowDisplay || (allowInput && controllerSize != nil) || sharedFolder != nil else {
@@ -60,6 +64,7 @@ public final class MacReceiver {
         self.allowInput = allowInput
         self.controllerSize = allowInput ? controllerSize : nil
         self.host = identity.fingerprint
+        self.readCursor = allowDisplay ? readCursor : nil
         self.capture = capture
         self.input = input
         self.event = event
@@ -296,6 +301,7 @@ public final class MacReceiver {
 private final class MacPeer {
     private let allowDisplay, allowInput, files: Bool
     private let controllerSize: MacReceiver.ControllerSize?
+    private let readCursor: MacReceiver.ReadCursor?
     private let capture: MacReceiver.Capture
     private let input: MacReceiver.Input
     private let event: (MacHostEvent) -> Void
@@ -319,12 +325,14 @@ private final class MacPeer {
     private var messageCount = 0
 
     init(allowDisplay: Bool, allowInput: Bool, files: Bool, controllerSize: MacReceiver.ControllerSize?,
+         readCursor: MacReceiver.ReadCursor? = nil,
          capture: @escaping MacReceiver.Capture, input: @escaping MacReceiver.Input,
          event: @escaping (MacHostEvent) -> Void) {
         self.allowDisplay = allowDisplay
         self.allowInput = allowInput
         self.files = files
         self.controllerSize = controllerSize
+        self.readCursor = readCursor
         self.capture = capture
         self.input = input
         self.event = event
@@ -613,22 +621,51 @@ private final class MacPeer {
             // only ever be one sampler, including across a rapid disconnect/reconnect.
             defer { if self.active === current { self.work = nil } }
             do {
+                var nextPing = ProcessInfo.processInfo.systemUptime + 3
                 while self.active === current, self.stage == .stream, self.frames.canSample {
                     try Task.checkCancellation()
-                    let remaining = self.frames.remaining(at: ProcessInfo.processInfo.systemUptime)
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let remaining = self.frames.remaining(at: now)
                     if remaining > 0 {
-                        try await Task.sleep(nanoseconds: UInt64(min(3, remaining) * 1_000_000_000))
-                        if remaining > 3 && self.active === current && self.stage == .stream {
+                        if now >= nextPing {
                             self.send(["type": "ping"])
+                            nextPing = now + 3
                         }
+                        var wait = min(nextPing - now, remaining)
+                        if let readCursor = self.readCursor, self.displayedSize != nil,
+                           let delay = self.frames.cursorDelay(at: now) {
+                            if delay == 0 {
+                                try await self.sampleCursor(current, read: readCursor, started: now)
+                                continue
+                            }
+                            wait = min(wait, delay)
+                        }
+                        try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                         continue
                     }
                     try await self.sample(current)
+                    nextPing = ProcessInfo.processInfo.systemUptime + 3
                 }
             } catch {
                 if !Task.isCancelled && self.active === current { self.close() }
             }
         }
+    }
+
+    private func sampleCursor(_ current: NWConnection, read: MacReceiver.ReadCursor,
+                              started: TimeInterval) async throws {
+        let number = frames.sequence &+ 1
+        guard let size = displayedSize, let pointer = read(), size == (pointer.width, pointer.height) else {
+            frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
+            return
+        }
+        let packet = try await encoder.encodeCursor(pointer, sequence: number)
+        guard !Task.isCancelled, active === current, stage == .stream else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let packet else { return frames.cursorUnchanged(at: now) }
+        let report = metrics.record(packet, began: started, captured: started, now: now)
+        try write(packet, to: current, number: number, started: started, now: now,
+                  report: report || metrics.earlyCursorFrames == 1)
     }
 
     private func sample(_ current: NWConnection) async throws {
@@ -660,10 +697,10 @@ private final class MacPeer {
         }
         guard !Task.isCancelled, active === current, stage == .stream else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        var report = metrics.record(encoded, began: started, captured: captured, now: now)
-        defer { if report { event(.metrics(metrics)) } }
+        let report = metrics.record(encoded, began: started, captured: captured, now: now)
         guard let encoded else {
             if try frames.skipped(start: started, now: now) { send(["type": "ping"]) }
+            if report { event(.metrics(metrics)) }
             return
         }
 
@@ -675,12 +712,17 @@ private final class MacPeer {
             send(["type": "state", "width": w, "height": h, "display": true,
                   "adapted": false, "reason": "disabled"])
         }
+        try write(encoded, to: current, number: number, started: started, now: now, report: report)
+    }
+
+    private func write(_ encoded: MacFrameEncoder.Encoded, to current: NWConnection, number: UInt32,
+                       started: TimeInterval, now: TimeInterval, report: Bool) throws {
         if encoded.videoFailed { strategy = .office }
         try frames.sent(start: started, now: now, bytes: encoded.wire.count, delta: encoded.isDelta,
-                        video: encoded.isVideo)
+                        video: encoded.isVideo, earlyCursor: encoded.earlyCursor)
         if resize == .resampling { resize = .awaiting(number) }
         // A full window stops sampling, so publish a new peak even before the next one-second sample.
-        if frames.count > metrics.peakPendingFrames { report = true }
+        let newPeak = frames.count > metrics.peakPendingFrames
         metrics.observe(frames)
         if frames.count == 1 { timeout(15) }
         current.send(content: encoded.wire, completion: .contentProcessed { [weak self, weak current] error in
@@ -691,6 +733,7 @@ private final class MacPeer {
             }
         })
         if number % 4 == 0 { send(["type": "ping"]) }
+        if report || newPeak { event(.metrics(metrics)) }
     }
 }
 #endif

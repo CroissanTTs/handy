@@ -17,6 +17,12 @@ public final class SyntheticDesktop {
 
     public var inputSize: (Int, Int) { (width, height) }
 
+    /// Reading the pointer must not advance animation, consume a rotation or draw a bitmap.
+    public var cursorSample: HostCursor? {
+        guard !rotateNextCapture else { return nil }
+        return HostCursor(width: width, height: height, position: CGPoint(x: x, y: y))
+    }
+
     public init(compact: Bool = false) {
         width = compact ? 128 : 960
         height = compact ? 64 : 540

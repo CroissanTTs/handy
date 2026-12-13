@@ -214,7 +214,10 @@ final class TransferPermissionTests: XCTestCase {
     func testControllerOnlyAcceptsInputWithoutAllowingDisplay() async throws {
         let delivered = expectation(description: "Text and trackpad reached the synthetic host")
         var received = [PCInput]()
-        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: false, input: { value in
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: false, readCursor: {
+            XCTFail("A controller must not sample the host pointer")
+            return nil
+        }, input: { value in
             guard let value else { return }
             received.append(value)
             if case .text = value { delivered.fulfill() }
@@ -616,14 +619,20 @@ final class TransferPermissionTests: XCTestCase {
 
     func testWeakPreviewKeepsInputLiveAndSamplesOnlyTheLatestCursor() async throws {
         let image = try MacTestPicture.texture(1920, 1080).image
-        var cursor = CGPoint(x: 0, y: 0), captures = 0, events = [PCInput]()
-        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+        var cursor = CGPoint(x: 0, y: 0), captures = 0, reads = 0, events = [PCInput]()
+        var sent: MacHostMetrics?
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, readCursor: {
+            reads += 1
+            return HostCursor(width: image.width, height: image.height, position: cursor)
+        }, capture: {
             captures += 1
             return HostPicture(image: image, cursor: cursor)
         }, input: { event in
             guard let event else { return }
             events.append(event)
             if case let .move(x, y) = event { cursor = CGPoint(x: x, y: y) }
+        }, observe: { event in
+            if case .metrics(let value) = event { sent = value }
         })
         defer { receiver.stop() }
         let stream = try await channel(.desktop, key: key, port: port, pin: pin)
@@ -641,7 +650,10 @@ final class TransferPermissionTests: XCTestCase {
         let batch: [PCInput] = [.move(5, 7), .key(65, true), .key(65, false), .text("联调"), .move(1919, 1079)]
         for event in batch { try await stream.send(event.packet(.desktop)) }
         try await waitForHost { events == batch }
+        try await Task.sleep(nanoseconds: 85_000_000)
         XCTAssertEqual(captures, 1)
+        XCTAssertEqual(reads, 0)
+        let ack = ProcessInfo.processInfo.systemUptime
         try await stream.message(["type": "ack", "sequence": 1])
         let next = try OfficeWire.header(await stream.read(5, timeout: 4))
         let body = try await stream.read(next.payloadBytes, timeout: 3)
@@ -652,9 +664,100 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(moved.sequence, 2)
         XCTAssertEqual([moved.x, moved.y], [1919, 1079])
         XCTAssertTrue(moved.image === initial.image)
+        XCTAssertLessThan(elapsed, 0.75, "Cursor waited for the whole JPEG charge")
+        XCTAssertEqual(captures, 1, "Pointer feedback should not require a second desktop capture")
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(sent?.earlyCursorFrames, 1)
+        XCTAssertEqual(sent?.mediaBytes, header.payloadBytes + 5 + 24)
+        let afterAck = ProcessInfo.processInfo.systemUptime - ack
+        for value in [PCInput.move(0, 2), .move(3, 4)] { try await stream.send(value.packet(.desktop)) }
+        try await waitForHost { events.count == 7 }
+        try await Task.sleep(nanoseconds: 85_000_000)
+        XCTAssertEqual(reads, 1, "Only one early cursor may be awaiting presentation")
         try await stream.message(["type": "ack", "sequence": 2])
+        let last = try OfficeWire.header(await stream.read(5, timeout: 3))
+        let finalData = try await stream.read(last.payloadBytes, timeout: 3)
+        XCTAssertEqual(last.kind, .tiles)
+        XCTAssertEqual(last.payloadBytes, 19)
+        let final = try XCTUnwrap(decoder.decode(.tiles, finalData))
+        XCTAssertEqual(final.sequence, 3)
+        XCTAssertEqual([final.x, final.y], [3, 4])
+        XCTAssertTrue(final.image === initial.image)
+        XCTAssertEqual(captures, 1)
+        try await stream.message(["type": "ack", "sequence": 3])
         try await stream.message(["type": "stop"])
-        print("Synthetic preview TLS 256 kbps: first body to latest cursor \(elapsed) s")
+        print("Synthetic preview TLS 256 kbps: first body to latest cursor \(elapsed) s, after ACK \(afterAck) s")
+    }
+
+    func testCursorPollDoesNotBypassGeometryChangeOrSuppressKeepalive() async throws {
+        let first = try MacTestPicture.texture(4095, 2159)
+        let rotated = try MacTestPicture.texture(1080, 1920)
+        var captures = 0, checks = 0, resizing = false, stopped = false
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, readCursor: {
+            checks += 1
+            XCTAssertFalse(resizing)
+            if captures == 1 {
+                // Missing, unchanged and changed coordinate spaces must all be silent.
+                if checks == 1 { return nil }
+                if checks == 2 { return HostCursor(width: 4095, height: 2159, position: first.cursor) }
+            }
+            return HostCursor(width: 1080, height: 1920, position: CGPoint(x: 18, y: 30))
+        }, capture: {
+            captures += 1
+            return captures == 1 ? first : rotated
+        }, observe: { event in
+            if case .resizing(let flag) = event { resizing = flag }
+            if case .disconnected = event, captures > 0 { stopped = true }
+        })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(PCMode.view.configuration(.office, rate: .kbps256))
+        _ = try await controllerReply(stream, "ready")
+        _ = try await controllerReply(stream, "state")
+        let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(header.kind, .visual)
+        XCTAssertGreaterThan(header.payloadBytes, 96_000)
+        for offset in stride(from: 0, to: header.payloadBytes, by: 65_536) {
+            _ = try await stream.read(min(65_536, header.payloadBytes - offset), timeout: 3)
+        }
+        try await stream.message(["type": "ack", "sequence": 1])
+        _ = try await controllerReply(stream, "ping", timeout: 5)
+        XCTAssertTrue((3...61).contains(checks))
+        XCTAssertEqual(captures, 1)
+        try await stream.message(["type": "pong"])
+        let state = try await controllerReply(stream, "state")
+        XCTAssertEqual(state["width"] as? Int, 1080)
+        let fresh = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(fresh.kind, .visual)
+        let decoder = PCDecoder()
+        let data = try await stream.read(fresh.payloadBytes, timeout: 3)
+        let canvas = try XCTUnwrap(decoder.decode(.visual, data))
+        XCTAssertEqual(canvas.sequence, 2)
+        XCTAssertEqual(captures, 2)
+        XCTAssertTrue(resizing)
+        let paused = checks
+        try await stream.message(["type": "ack", "sequence": 1])
+        try await Task.sleep(nanoseconds: 110_000_000)
+        XCTAssertEqual(checks, paused)
+        try await stream.message(["type": "ack", "sequence": 2])
+        let h = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(h.kind, .tiles)
+        XCTAssertEqual(h.payloadBytes, 19)
+        let body = try await stream.read(h.payloadBytes, timeout: 3)
+        let update = try XCTUnwrap(decoder.decode(.tiles, body))
+        XCTAssertEqual(update.sequence, 3)
+        XCTAssertTrue(update.image === canvas.image)
+        XCTAssertEqual([update.x, update.y], [18, 30])
+        XCTAssertFalse(resizing)
+        XCTAssertEqual(captures, 2)
+        try await stream.message(["type": "ack", "sequence": 3])
+        try await stream.message(["type": "stop"])
+        try await waitForHost { stopped }
+        let final = checks
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(checks, final)
+        XCTAssertEqual(captures, 2)
     }
 
     func testCumulativePresentationReleasesOnlyCoveredFramesAndResamples() async throws {
@@ -1031,7 +1134,8 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
-    private func fixture(folder: URL?, display: Bool, capture: MacReceiver.Capture? = nil,
+    private func fixture(folder: URL?, display: Bool, readCursor: MacReceiver.ReadCursor? = nil,
+                         capture: MacReceiver.Capture? = nil,
                          input: MacReceiver.Input? = nil,
                          controllerSize: MacReceiver.ControllerSize? = { (128, 64) },
                          observe: @escaping (MacHostEvent) -> Void = { _ in }) async throws
@@ -1049,6 +1153,7 @@ final class TransferPermissionTests: XCTestCase {
         }
         let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder, allowDisplay: display,
                                      allowInput: input != nil, controllerSize: controllerSize,
+                                     readCursor: readCursor,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },
                                      input: input ?? { if $0 != nil { XCTFail("Unexpected input") } }) { event in
             observe(event)

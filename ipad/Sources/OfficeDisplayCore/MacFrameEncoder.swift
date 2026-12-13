@@ -12,6 +12,18 @@ public struct HostPicture: Sendable {
     }
 }
 
+/// Pointer location in the last captured pixel space. A nil position hides the pointer.
+public struct HostCursor: Sendable {
+    public let width, height: Int
+    public let position: CGPoint?
+
+    public init(width: Int, height: Int, position: CGPoint?) {
+        self.width = width
+        self.height = height
+        self.position = position
+    }
+}
+
 private extension Data {
     mutating func put<T: FixedWidthInteger>(_ value: T) {
         Swift.withUnsafeBytes(of: value.bigEndian) { append(contentsOf: $0) }
@@ -34,6 +46,7 @@ actor MacFrameEncoder {
         let videoFailed: Bool
         let jpegCharge: TimeInterval?
         let softened: Bool
+        let earlyCursor: Bool
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
         var isDelta: Bool { cursorOnly || patches > 0 || isScroll }
@@ -42,9 +55,9 @@ actor MacFrameEncoder {
     private struct Cursor: Equatable {
         var x: UInt16 = 0, y: UInt16 = 0
         var visible = false
-        init(_ picture: HostPicture) {
-            if let p = picture.cursor, p.x >= 0, p.y >= 0,
-               p.x < CGFloat(picture.image.width), p.y < CGFloat(picture.image.height) {
+        init(_ position: CGPoint?, width: Int, height: Int) {
+            if let p = position, p.x >= 0, p.y >= 0,
+               p.x < CGFloat(width), p.y < CGFloat(height) {
                 x = UInt16(p.x)
                 y = UInt16(p.y)
                 visible = true
@@ -510,6 +523,48 @@ actor MacFrameEncoder {
         throw PCDecoder.Failure.image
     }
 
+    private static func frame(_ kind: OfficeWire.Kind, sequence: UInt32, width: Int, height: Int,
+                              point: Cursor, body: Data, patches: Int = 0, copy: Bool = false,
+                              idr: Bool = false) -> Data {
+        var wire = Data(capacity: 24 + body.count)
+        wire.put(UInt32(20 + body.count))
+        wire.append(contentsOf: [kind.rawValue, 1, kind == .visual || idr ? 3 : 2])
+        wire.put(sequence)
+        wire.put(UInt16(width))
+        wire.put(UInt16(height))
+        wire.put(point.x)
+        wire.put(point.y)
+        wire.append(point.visible ? 1 : 0)
+        if kind != .tiles {
+            wire.put(UInt32(body.count))
+        } else {
+            wire.put(UInt16(copy ? 1 : 0))
+            wire.put(UInt16(patches))
+        }
+        wire.append(body)
+        return wire
+    }
+
+    /// A pointer observation carries no evidence of a new image. Keep the last
+    /// pixel reference, cache and motion history. Never interrupt an AVC chain.
+    func encodeCursor(_ sample: HostCursor, sequence: UInt32) throws -> Encoded? {
+        try Task.checkCancellation()
+        guard videoEncoder == nil, let previous,
+              previous.width == sample.width, previous.height == sample.height else { return nil }
+        let point = Cursor(sample.position, width: sample.width, height: sample.height)
+        guard point != cursor else { return nil }
+        let wire = Self.frame(.tiles, sequence: sequence, width: sample.width, height: sample.height,
+                              point: point, body: Data())
+        cursor = point
+        repair?.quietSince = nil
+        if let window = motionWindow {
+            let charge = Double(wire.count) / Double(rateKbps * 125)
+            motionWindow = window.lowerBound...(window.upperBound + charge)
+        }
+        return Encoded(wire: wire, patches: 0, references: 0, isRepair: false, isScroll: false,
+                       hardwareVideo: nil, videoFailed: false, jpegCharge: nil, softened: false, earlyCursor: true)
+    }
+
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
                 lastInput: TimeInterval? = nil, deltaLimit: Int? = nil) throws -> Encoded? {
         try Task.checkCancellation()
@@ -528,39 +583,25 @@ actor MacFrameEncoder {
         }
         let bitmap = try scratch ?? Bitmap(width: w, height: h)
         bitmap.draw(picture.image)
-        let point = Cursor(picture)
+        let point = Cursor(picture.cursor, width: w, height: h)
 
         func packet(_ kind: OfficeWire.Kind, body: Data, patches: Int = 0, references: Int = 0,
                     isRepair: Bool = false, scroll: Scroll? = nil, idr: Bool = false,
                     videoFailed: Bool = false, softened: Bool = false) -> Encoded {
-            var wire = Data(capacity: 24 + body.count)
-            wire.put(UInt32(20 + body.count))
-            wire.append(contentsOf: [kind.rawValue, 1, kind == .visual || idr ? 3 : 2])
-            wire.put(sequence)
-            wire.put(UInt16(w))
-            wire.put(UInt16(h))
-            wire.put(point.x)
-            wire.put(point.y)
-            wire.append(point.visible ? 1 : 0)
+            let wire = Self.frame(kind, sequence: sequence, width: w, height: h, point: point, body: body,
+                                  patches: patches, copy: scroll != nil, idr: idr)
             // Both viewers must be able to discard the AVC predictor on any non-video frame.
             if kind != .h264 { videoEncoder = nil }
-            if kind != .tiles {
-                wire.put(UInt32(body.count))
-            } else {
-                wire.put(UInt16(scroll == nil ? 0 : 1))
-                wire.put(UInt16(patches))
-            }
-            wire.append(body)
             let charge = Double(wire.count) / Double(rateKbps * 125)
             // Time deliberately spent pacing the last full update is not idle
-            // desktop time. A first paint or any F still ends the motion run.
+            // desktop time. First paint or an F based on a new capture ends the run.
             motionWindow = kind != .tiles && previous != nil ? now...(now + charge + 0.5) : nil
             scratch = previous
             previous = bitmap
             cursor = point
             return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
                            isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
-                           jpegCharge: kind == .visual ? charge : nil, softened: softened)
+                           jpegCharge: kind == .visual ? charge : nil, softened: softened, earlyCursor: false)
         }
 
         let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)

@@ -495,7 +495,8 @@ struct MacEntryCheck {
         settle(sample)
         fake.setup?.event(.review(UUID(), "Synthetic", "TEST CODE"))
         settle(sample)
-        guard fake.decisions == 0, fake.starts == 1, fake.stops == 0, fake.setup?.controllerSize() == nil else {
+        guard fake.decisions == 0, fake.starts == 1, fake.stops == 0,
+              fake.setup?.controllerSize() == nil, fake.setup?.readCursor() == nil else {
             throw Failure("A request must wait for the user")
         }
         // An event from the in-memory fixture only. No decision or system input is sent.
@@ -512,15 +513,19 @@ struct MacEntryCheck {
         var stats = MacHostMetrics(start: 0)
         fake.setup?.event(.metrics(stats))
         settle(sample)
-        guard find(sample, "share.invite") == nil, find(sample, "share.rotate") == nil,
+        guard fake.setup?.readCursor() == nil, find(sample, "share.invite") == nil, find(sample, "share.rotate") == nil,
               find(sample, "share.motion") == nil else {
             throw Failure("Invitation or rotation before first ACK")
         }
         _ = stats.acknowledge(sent: 0, at: 0.1)
         fake.setup?.event(.metrics(stats))
         settle(sample)
+        fake.setup?.input(.move(42, 18))
+        guard let pointer = fake.setup?.readCursor(), pointer.width == 960, pointer.height == 540,
+              pointer.position == CGPoint(x: 42, y: 18) else { throw Failure("Missing acknowledged synthetic cursor") }
         try visible(sample, "share.motion", "播放动态测试图").performClick(nil)
         try visible(sample, "share.rotate", "切换测试图横竖方向").performClick(nil)
+        guard fake.setup?.readCursor() == nil else { throw Failure("Cursor used pending rotation") }
         fake.setup?.event(.resizing(true))
         settle(sample)
         guard find(sample, "share.invite") == nil, find(sample, "share.rotate")?.isEnabled == false,
@@ -556,7 +561,7 @@ struct MacEntryCheck {
         print("Manual invite, independent review, resize pause and revoke passed")
         fake.setup?.event(.failed)
         settle(sample)
-        guard fake.stops == 1, fake.decisions == 0, fake.setup?.controllerSize() == nil,
+        guard fake.stops == 1, fake.decisions == 0, fake.setup?.controllerSize() == nil, fake.setup?.readCursor() == nil,
               find(sample, "synthetic.start") != nil else {
             throw Failure("Failed listener did not return to manual setup")
         }
