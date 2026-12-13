@@ -1,0 +1,311 @@
+{
+  "schema": 1,
+  "codec": "files-v1",
+  "description": "Post-authentication Windows sessions in order, each on a new TLS stream over the same originally empty test folder. For every file, byte at offset i (zero-based) is i modulo 251. Raw chunk uint32 lengths include no type byte. The all-zero digest in reject_checksum is deliberately incorrect.",
+  "sessions": [
+    {
+      "scenario": "upload_empty",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "files"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "upload",
+            "name": "空文件.txt",
+            "size": 0
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "accept"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "chunks": [
+            {
+              "prefix_hex": "00000000",
+              "length": 0
+            }
+          ]
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "finish",
+            "size": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "saved",
+            "name": "空文件.txt"
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "upload_boundary",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "files"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "upload",
+            "name": "协作 café 📄.bin",
+            "size": 65537
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "accept"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "chunks": [
+            {
+              "prefix_hex": "00010000",
+              "length": 65536,
+              "sha256": "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2"
+            },
+            {
+              "prefix_hex": "00000001",
+              "length": 1,
+              "sha256": "68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4"
+            },
+            {
+              "prefix_hex": "00000000",
+              "length": 0
+            }
+          ]
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "finish",
+            "size": 65537,
+            "sha256": "237356e18b503616912abb8ffaed3a72591e397d4ac294c4637917d48a3f529d"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "saved",
+            "name": "协作 café 📄.bin"
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "upload_collision",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "files"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "upload",
+            "name": "协作 café 📄.bin",
+            "size": 65537
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "accept"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "chunks": [
+            {
+              "prefix_hex": "00010000",
+              "length": 65536,
+              "sha256": "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2"
+            },
+            {
+              "prefix_hex": "00000001",
+              "length": 1,
+              "sha256": "68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4"
+            },
+            {
+              "prefix_hex": "00000000",
+              "length": 0
+            }
+          ]
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "finish",
+            "size": 65537,
+            "sha256": "237356e18b503616912abb8ffaed3a72591e397d4ac294c4637917d48a3f529d"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "saved",
+            "name": "协作 café 📄 (1).bin"
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "reject_checksum",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "files"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "upload",
+            "name": "检验.bin",
+            "size": 131072
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "accept"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "chunks": [
+            {
+              "prefix_hex": "00010000",
+              "length": 65536,
+              "sha256": "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2"
+            },
+            {
+              "prefix_hex": "00010000",
+              "length": 65536,
+              "sha256": "fe89f108b4028dc360cbe69ce0ccbe4d9bc8af0123f731304b77327fd495a1f6"
+            },
+            {
+              "prefix_hex": "00000000",
+              "length": 0
+            }
+          ]
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "finish",
+            "size": 131072,
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "error",
+            "code": -7,
+            "message": "checksum"
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "download_boundary",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "files"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "download",
+            "name": "协作 café 📄.bin"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "download",
+            "size": 65537
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "chunks": [
+            {
+              "prefix_hex": "00010000",
+              "length": 65536,
+              "sha256": "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2"
+            },
+            {
+              "prefix_hex": "00000001",
+              "length": 1,
+              "sha256": "68aa2e2ee5dff96e3355e6c7ee373e3d6a4e17f75f9518d843709c0c9bc3e3d4"
+            },
+            {
+              "prefix_hex": "00000000",
+              "length": 0
+            }
+          ]
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "finish",
+            "size": 65537,
+            "sha256": "237356e18b503616912abb8ffaed3a72591e397d4ac294c4637917d48a3f529d"
+          }
+        }
+      ]
+    },
+    {
+      "scenario": "list_end",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "files"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "message": {
+            "type": "list",
+            "offset": 3
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "message": {
+            "type": "end",
+            "more": false
+          }
+        }
+      ]
+    }
+  ]
+}

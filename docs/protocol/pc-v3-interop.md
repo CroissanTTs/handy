@@ -74,6 +74,16 @@ Windows 查看器可在「键盘」中选择「控制 Mac 时将左 Ctrl 映射�
 
 能力列表用于界面提示。接收端仍要对每个操作独立验证授权。不会因客户端声明能力而授予权限。桌面与文件操作保留独立通道。仅在 PC 身份通道增加这些字段，移动端原有认证和消息格式保持兼容。
 
+## 视频和文件联调
+
+[视频样例](pc-v3-video.json) 记录 Windows 编码器生成的五个 H 包和一个无损 F 重置包。每个 wire_base64 包含四字节大端长度、类型和正文。H 正文的 v1 头为 version(u8)、flags(u8)、sequence(u32)、桌面宽高(u16 × 2)、光标 x 和 y(u16 × 2)、visible(u8)、压缩数据字节数(u32)，全部使用大端序。flags 的位 0 表示重置，位 1 表示完整帧。
+
+每个 H 包包含一个完整的 Annex B 访问单元。同一帧可能含多个切片，起始码可能为三或四字节。遇到重置时读取新的 SPS 和 PPS，按帧提交全部切片。coded_size 是编码尺寸，奇数宽高的最后一个补齐像素不属于桌面，显示和输入均用 size。验证时按 rgb_samples 中的 x、y、R、G、B 比较，允许各通道相差 rgb_tolerance。不同硬件色彩转换可能有微小差别。最后的 F 清空缓存并按 RGB8 行序校验 SHA-256。无法解码 H 时，一次发送 video_error 请求无损恢复，避免继续使用失去参考帧的预测链。
+
+[文件样例](pc-v3-files.json) 展示同一空目录中先后执行的六个操作，每次新建已经授权的 files-v1 通道。每个文件第 i 个字节为 i 对 251 取余，i 从 0 开始。message 是 J 包正文，chunks 是未经 J 封装的数据块。prefix_hex 表示长度的四字节大端编码。单块摘要只供自测，线上仅发送最终文件摘要。校验失败的测试特意用错误摘要，应收到错误且目录中没有残留。样例里的重名后缀为 Windows 保存结果，客户端应使用对端实际返回的名称。
+
+从仓库根目录执行 `python -m pytest -q tests/test_pc_wire_examples.py` 可离线解码 H/F 并用临时目录和真实 Windows TLS 接收代码回放文件操作。性能测量入口为 tests/pc_performance_smoke.py，需要将仓库根目录加入 PYTHONPATH。使用隐藏窗口与合成内容，不会采集或控制真实桌面。帧率统计到 Tk 提交绘制为止，不包含硬件扫描输出。
+
 ## 自测
 
 [五段会话样例](pc-v3-sessions.json) 来自 Windows v0.10.0 协议基线 7dca67f 的本机 TLS 回环。使用同一临时接收端和同一合成控制端，每段建立新的 TLS 连接。方向以主控端为 client、被控端为 host。J 的 message 是解码后的 JSON，媒体的 wire_base64 是包含长度和类型的完整包。check 是本地展示的核对码，revoke_after_event_count 表示执行撤销前已记录的事件数。这两个值都不放入协议字段。
