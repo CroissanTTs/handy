@@ -72,6 +72,31 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertThrowsError(try w.acknowledge(4, at: 19))
     }
 
+    func testVideoErrorCannotFreeAnotherFrameOrCancelTheWriteAndPacingBarriers() throws {
+        var window = try opened(rate: 1024)
+        XCTAssertFalse(window.rejectVideo(at: 0.5))
+        XCTAssertThrowsError(try window.sent(start: 1, now: 1, bytes: 512, delta: true, video: true))
+        try window.sent(start: 1, now: 1, bytes: 32_000, delta: false, video: true)
+        XCTAssertTrue(window.rejectVideo(at: 1.01))
+        XCTAssertEqual(window.remaining(at: 1.01), 0.24, accuracy: 0.00001)
+        XCTAssertFalse(window.canSample)
+        XCTAssertEqual(window.pendingBytes, 0)
+        XCTAssertNil(window.ackDeadline)
+        XCTAssertFalse(window.rejectVideo(at: 1.02))
+        XCTAssertTrue(window.written(2))
+        try window.sent(start: 1.25, now: 1.25, bytes: 2048, delta: false)
+        XCTAssertFalse(window.written(3))
+        XCTAssertFalse(window.rejectVideo(at: 1.26))
+        XCTAssertNil(try window.acknowledge(2, at: 1.27))
+        XCTAssertEqual(window.pendingBytes, 2048)
+        XCTAssertEqual(try window.acknowledge(3, at: 1.28), 1.25)
+        try window.sent(start: 2, now: 2, bytes: 512, delta: false, video: true)
+        XCTAssertFalse(window.written(4))
+        XCTAssertFalse(window.canSample)
+        XCTAssertTrue(window.rejectVideo(at: 2.05))
+        XCTAssertTrue(window.canSample)
+    }
+
     func testCountByteBudgetAndExclusiveFrames() throws {
         for (rate, cap) in [(256, 16000), (512, 32000), (1024, 64000), (2048, 65536), (4096, 65536)] {
             var w = try opened(rate: rate)

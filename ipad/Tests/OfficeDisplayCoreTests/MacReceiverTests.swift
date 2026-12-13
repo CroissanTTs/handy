@@ -3,6 +3,55 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacReceiverTests: XCTestCase {
+    @MainActor
+    private func checkLoopback(_ check: String, folder: URL, id: UUID, host: MacReceiver?) {
+        Task { @MainActor [weak host] in
+            let file = folder.appendingPathComponent("synthetic-check")
+            for _ in 0..<200 {
+                if (try? String(contentsOf: file, encoding: .utf8)) == check {
+                    host?.decide(id, allow: true)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTFail("No matching loopback challenge")
+        }
+    }
+
+    @MainActor
+    func testVideoHost() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HANDY_VIDEO_HOST_DIR"] else {
+            throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let finished = expectation(description: "Video viewer disconnected")
+        var step = 0, sharing = false
+        weak var host: MacReceiver?
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, capture: {
+            defer { step += 1 }
+            return try MacTestPicture.motion(min(5, step))
+        }, input: { XCTAssertNil($0) }, event: { event in
+            switch event {
+            case .listening(let port):
+                do { try String(port).write(to: folder.appendingPathComponent("port"), atomically: true, encoding: .utf8) }
+                catch { XCTFail("Cannot signal loopback port") }
+            case .review(let id, _, let check): self.checkLoopback(check, folder: folder, id: id, host: host)
+            case .sharing: sharing = true
+            case .metrics(let metrics) where metrics.videoFallback:
+                XCTAssertTrue([2, 5].contains(metrics.videoFrames))
+                XCTAssertNotNil(metrics.firstAckMS)
+            case .disconnected where sharing: finished.fulfill()
+            case .failed, .controlling, .fileSessions: XCTFail("Unexpected video host event")
+            default: break
+            }
+        })
+        host = server
+        server.start()
+        defer { server.stop() }
+        await fulfillment(of: [finished], timeout: 105)
+        XCTAssertGreaterThan(step, 6)
+    }
+
     func testCertificateRoundTrip() throws {
         let identity = try MacHostIdentity()
         let stored = try JSONEncoder().encode(identity)
@@ -62,17 +111,7 @@ final class MacReceiverTests: XCTestCase {
                 case .listening(let port): mark("port", String(port))
                 case .review(let id, _, let check), .companion(.review(let id, _, let check)):
                     reviews += 1
-                    Task { @MainActor in
-                        let file = folder.appendingPathComponent("synthetic-check")
-                        for _ in 0..<200 {
-                            if (try? String(contentsOf: file, encoding: .utf8)) == check {
-                                host?.decide(id, allow: true)
-                                return
-                            }
-                            try? await Task.sleep(nanoseconds: 20_000_000)
-                        }
-                        XCTFail("No matching loopback challenge")
-                    }
+                    self.checkLoopback(check, folder: folder, id: id, host: host)
                 case .controlling(let w, let h):
                     XCTAssertFalse(dual)
                     XCTAssertEqual([w, h], [128, 64])

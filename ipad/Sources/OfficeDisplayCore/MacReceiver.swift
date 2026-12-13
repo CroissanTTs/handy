@@ -307,6 +307,7 @@ private final class MacPeer {
     private var work: Task<Void, Never>?
     private var frames = MacFrameWindow()
     private var encoder = MacFrameEncoder()
+    private var strategy = PCStrategy.office
     private var metrics = MacHostMetrics(start: 0)
     private var rateKbps = 4096
     private var lastInput: TimeInterval?
@@ -371,6 +372,7 @@ private final class MacPeer {
         awaitingControllerPong = false
         lastInput = nil
         frames = MacFrameWindow()
+        strategy = .office
         encoder = MacFrameEncoder()
         metrics = MacHostMetrics(start: 0)
         input(nil)
@@ -462,7 +464,9 @@ private final class MacPeer {
             rateKbps = try r.configuration(controller: controller)
             if controller { return startController() }
             guard allowDisplay else { throw invalid }
-            encoder = MacFrameEncoder(rateKbps: rateKbps)
+            let requested = r.video == true ? PCStrategy(rawValue: r.strategy ?? "") ?? .office : .office
+            strategy = MacFrameEncoder.strategy(requested, rateKbps: rateKbps)
+            encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy)
             frames = MacFrameWindow(rateKbps: rateKbps)
             stage = .stream
             metrics = MacHostMetrics(start: now)
@@ -480,7 +484,19 @@ private final class MacPeer {
                 } else if frames.idlePong() { timeout(15) }
                 return
             }
-            if r.type == "video_error", stage == .stream { return }
+            if r.type == "video_error", stage == .stream {
+                // Both viewers omit the ACK on decode failure. Sample a fresh JPEG even
+                // if the desktop has stopped moving, keeping this session on office media.
+                guard frames.rejectVideo(at: now) else { return }
+                strategy = .office
+                encoder = MacFrameEncoder(rateKbps: rateKbps)
+                metrics.videoRejected()
+                metrics.observe(frames)
+                event(.metrics(metrics))
+                timeout(15 + frames.remaining(at: now))
+                nextFrame()
+                return
+            }
             // Older viewers re-send config on every quality or display-mode change. The current
             // Mac sender keeps its original size, bitrate and codec, without resetting the canvas.
             if r.type == "config" { _ = try r.configuration(controller: stage == .controller); return }
@@ -552,6 +568,7 @@ private final class MacPeer {
         var result = [String]()
         if allowInput { result.append("input") }
         if files { result.append("files-v1") }
+        if stage == .stream, strategy != .office { result.append("h264") }
         return result
     }
 
@@ -629,7 +646,7 @@ private final class MacPeer {
             // Never send a stale speculative sample. Even if the size reverts while draining,
             // send a full image so there is a definite ACK to reopen the input path.
             guard frames.count == 0 else { return frames.waitForDrain() }
-            encoder = MacFrameEncoder(rateKbps: rateKbps)
+            encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy)
         }
         let number = frames.sequence &+ 1
         let encoded: MacFrameEncoder.Encoded?
@@ -658,7 +675,9 @@ private final class MacPeer {
             send(["type": "state", "width": w, "height": h, "display": true,
                   "adapted": false, "reason": "disabled"])
         }
-        try frames.sent(start: started, now: now, bytes: encoded.wire.count, delta: encoded.isDelta)
+        if encoded.videoFailed { strategy = .office }
+        try frames.sent(start: started, now: now, bytes: encoded.wire.count, delta: encoded.isDelta,
+                        video: encoded.isVideo)
         if resize == .resampling { resize = .awaiting(number) }
         // A full window stops sampling, so publish a new peak even before the next one-second sample.
         if frames.count > metrics.peakPendingFrames { report = true }

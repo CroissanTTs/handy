@@ -1,0 +1,168 @@
+#if os(macOS)
+import CoreGraphics
+import Foundation
+import VideoToolbox
+
+/// Owned by one MacFrameEncoder. No frame queue or predictor is shared across viewers.
+final class MacVideoEncoder {
+    struct Picture {
+        let body: Data
+        let idr: Bool
+    }
+
+    // VideoToolbox can call back inline or on a worker. CompleteFrames joins that
+    // callback before the owning encoder reads the result or submits another image.
+    private final class Output: @unchecked Sendable {
+        private let lock = NSLock()
+        private var sample: CMSampleBuffer?
+        func store(_ value: CMSampleBuffer) { lock.withLock { sample = value } }
+        func read() -> CMSampleBuffer? { lock.withLock { sample } }
+    }
+
+    private let session: VTCompressionSession
+    private let width, height, limit: Int
+    private var index: Int64 = 0
+    private static let fps = MacFrameWindow.fpsLimit
+    private static let invalid = PCDecoder.Failure.video
+    let hardware: Bool?
+
+    init(width: Int, height: Int, rateKbps: Int) throws {
+        self.width = width
+        self.height = height
+        // Bound a video burst to half a second, including the adaptive-v3 envelope.
+        limit = min(OfficeWire.mediaLimit - 19, rateKbps * 125 / 2 - 24)
+        let codedWidth = width + width % 2, codedHeight = height + height % 2
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey: codedWidth, kCVPixelBufferHeightKey: codedHeight,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+        ]
+        let specification = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true]
+        var created: VTCompressionSession?
+        guard VTCompressionSessionCreate(allocator: kCFAllocatorDefault, width: Int32(codedWidth),
+            height: Int32(codedHeight), codecType: kCMVideoCodecType_H264,
+            encoderSpecification: specification as CFDictionary, imageBufferAttributes: attributes as CFDictionary,
+            compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
+            compressionSessionOut: &created) == noErr, let created else { throw Self.invalid }
+        let settings: [CFString: Any] = [
+            kVTCompressionPropertyKey_RealTime: true,
+            kVTCompressionPropertyKey_AllowFrameReordering: false,
+            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
+            kVTCompressionPropertyKey_ExpectedFrameRate: Self.fps,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: 2 * Self.fps,
+            kVTCompressionPropertyKey_AverageBitRate: rateKbps * 850,
+            kVTCompressionPropertyKey_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4
+        ]
+        guard VTSessionSetProperties(created, propertyDictionary: settings as CFDictionary) == noErr,
+              VTCompressionSessionPrepareToEncodeFrames(created) == noErr else {
+            VTCompressionSessionInvalidate(created)
+            throw Self.invalid
+        }
+        session = created
+        var value: Unmanaged<CFTypeRef>?
+        let copied = withUnsafeMutablePointer(to: &value) { pointer in
+            VTSessionCopyProperty(created, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+                                  allocator: kCFAllocatorDefault, valueOut: pointer)
+        }
+        hardware = copied == noErr ? value?.takeRetainedValue() as? Bool : nil
+    }
+
+    deinit { VTCompressionSessionInvalidate(session) }
+
+    // Borrow the already normalized opaque BGRA capture, including its original top row.
+    // Both viewers crop even-sized 4:2:0 to the unpadded coordinates in the H header.
+    private func buffer(_ bitmap: CGContext) throws -> CVPixelBuffer {
+        var value: CVPixelBuffer?
+        guard bitmap.width == width, bitmap.height == height, bitmap.bitsPerPixel == 32,
+              let source = bitmap.data, let pool = VTCompressionSessionGetPixelBufferPool(session),
+              CVPixelBufferPoolCreatePixelBuffer(nil, pool, &value) == kCVReturnSuccess, let value,
+              CVPixelBufferGetWidth(value) == width + width % 2,
+              CVPixelBufferGetHeight(value) == height + height % 2,
+              CVPixelBufferGetPixelFormatType(value) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferLockBaseAddress(value, []) == kCVReturnSuccess else { throw Self.invalid }
+        defer { CVPixelBufferUnlockBaseAddress(value, []) }
+        guard let destination = CVPixelBufferGetBaseAddress(value) else { throw Self.invalid }
+        let stride = CVPixelBufferGetBytesPerRow(value)
+        for y in 0..<height {
+            let row = destination + y * stride
+            memcpy(row, source + y * bitmap.bytesPerRow, width * 4)
+            if width % 2 != 0 { memcpy(row + width * 4, row + (width - 1) * 4, 4) }
+        }
+        if height % 2 != 0 {
+            memcpy(destination + height * stride, destination + (height - 1) * stride, (width + width % 2) * 4)
+        }
+        CVBufferSetAttachment(value, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+                              .shouldPropagate)
+        return value
+    }
+
+    func encode(_ bitmap: CGContext) throws -> Picture {
+        let output = Output()
+        let time = CMTime(value: index, timescale: Int32(Self.fps))
+        let force = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
+        let status = VTCompressionSessionEncodeFrame(session, imageBuffer: try buffer(bitmap),
+            presentationTimeStamp: time, duration: CMTime(value: 1, timescale: time.timescale),
+            frameProperties: index == 0 ? force : nil, infoFlagsOut: nil) { status, flags, sample in
+                if status == noErr, !flags.contains(.frameDropped), let sample { output.store(sample) }
+            }
+        guard status == noErr, VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) == noErr,
+              let sample = output.read(), CMSampleBufferGetNumSamples(sample) == 1,
+              let format = CMSampleBufferGetFormatDescription(sample),
+              let block = CMSampleBufferGetDataBuffer(sample) else { throw Self.invalid }
+        let size = CMBlockBufferGetDataLength(block)
+        guard size > 0, size <= limit else { throw Self.invalid }
+        var data = Data(count: size)
+        let copied = data.withUnsafeMutableBytes {
+            CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: $0.baseAddress!)
+        }
+        guard copied == noErr else { throw Self.invalid }
+        var length: Int32 = 0
+        func parameter(_ number: Int) throws -> Data {
+            var bytes: UnsafePointer<UInt8>?, count = 0
+            guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: number,
+                parameterSetPointerOut: &bytes, parameterSetSizeOut: &count, parameterSetCountOut: nil,
+                nalUnitHeaderLengthOut: &length) == noErr, let bytes, (2...4096).contains(count)
+            else { throw Self.invalid }
+            return Data(bytes: bytes, count: count)
+        }
+        let sps = try parameter(0), pps = try parameter(1)
+        let picture = try Self.annexB(data, length: Int(length), sps: sps, pps: pps, limit: limit)
+        guard index > 0 || picture.idr else { throw Self.invalid }
+        index += 1
+        return picture
+    }
+
+    /// Convert one length-prefixed AVC sample, preserving all slices. Parameter sets come
+    /// from the format description, once per IDR. Never put a partial sample on the wire.
+    static func annexB(_ data: Data, length: Int, sps: Data, pps: Data, limit: Int) throws -> Picture {
+        guard [1, 2, 4].contains(length), data.count <= limit, sps.first.map({ $0 & 31 }) == 7,
+              pps.first.map({ $0 & 31 }) == 8 else { throw invalid }
+        var rest = data, slices = [Data](), kind: UInt8?
+        while !rest.isEmpty {
+            guard rest.count >= length, slices.count < 254 else { throw invalid }
+            let count = rest.prefix(length).reduce(0) { ($0 << 8) | Int($1) }
+            rest = rest.dropFirst(length)
+            guard count >= 2, count <= rest.count, let first = rest.first, first & 128 == 0 else { throw invalid }
+            let type = first & 31
+            switch type {
+            case 1, 5:
+                guard kind == nil || kind == type else { throw invalid }
+                kind = type
+            case 6, 12: break
+            case 7, 8, 9: rest = rest.dropFirst(count); continue
+            default: throw invalid
+            }
+            slices.append(rest.prefix(count))
+            rest = rest.dropFirst(count)
+        }
+        guard let kind else { throw invalid }
+        var body = Data(capacity: min(data.count + sps.count + pps.count + 8, limit))
+        for nal in (kind == 5 ? [sps, pps] : []) + slices {
+            guard body.count + 4 + nal.count <= limit else { throw invalid }
+            body.append(contentsOf: [0, 0, 0, 1])
+            body.append(nal)
+        }
+        return Picture(body: body, idr: kind == 5)
+    }
+}
+#endif

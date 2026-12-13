@@ -10,6 +10,10 @@ public struct MacHostMetrics {
     public private(set) var pendingFrames = 0, pendingBytes = 0, peakPendingFrames = 0
     public private(set) var mediaBytes = 0
     public private(set) var fullFrames = 0, tileFrames = 0, cursorFrames = 0, skipped = 0
+    /// Video is included in fullFrames. Report the last encoder's actual acceleration, if available.
+    public private(set) var videoFrames = 0, videoBytes = 0
+    public private(set) var hardwareVideo: Bool?
+    public private(set) var videoFallback = false
     public private(set) var patches = 0, references = 0
     /// Subset of tileFrames and mediaBytes, never an additional charge.
     public private(set) var repairFrames = 0, repairBytes = 0
@@ -36,6 +40,12 @@ public struct MacHostMetrics {
             sampleBytes += packet.wire.count
             patches += packet.patches
             references += packet.references
+            if packet.isVideo {
+                videoFrames += 1
+                videoBytes += packet.wire.count
+                hardwareVideo = packet.hardwareVideo
+            }
+            if packet.videoFailed { videoFallback = true }
             if packet.isRepair {
                 repairFrames += 1
                 repairBytes += packet.wire.count
@@ -59,6 +69,8 @@ public struct MacHostMetrics {
         sampleStart = now
         return true
     }
+
+    mutating func videoRejected() { videoFallback = true }
 
     mutating func observe(_ window: MacFrameWindow) {
         pendingFrames = window.count

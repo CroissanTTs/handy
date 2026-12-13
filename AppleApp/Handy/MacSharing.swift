@@ -122,6 +122,11 @@ private final class Sharing: ObservableObject {
         pattern.requestRotation()
     }
 
+    func playPattern() {
+        guard synthetic, metrics?.firstAckMS != nil, !resizing else { return }
+        pattern.requestMotion()
+    }
+
     private func controllerSize() -> (Int, Int)? {
         guard approved else { return nil }
         if synthetic { return pattern.inputSize }
@@ -511,6 +516,10 @@ private struct ActiveSharing: View {
                 }
                 if sharing.synthetic {
                     if sharing.metrics?.firstAckMS != nil {
+                        MacAction(title: "播放动态测试图", symbol: "play.rectangle", id: "share.motion") {
+                            sharing.playPattern()
+                        }
+                        .disabled(sharing.resizing)
                         MacAction(title: "切换测试图横竖方向", symbol: "rotate.right", id: "share.rotate") {
                             sharing.rotatePattern()
                         }
@@ -602,6 +611,13 @@ private struct SenderMetrics: View {
             LabeledContent("首帧确认 / 最近确认", value: "\(number(value.firstAckMS)) / \(number(value.ackMS)) ms")
             LabeledContent("待确认 / 峰值", value: "\(value.pendingFrames) / \(value.peakPendingFrames) 帧 · 当前 \(number(Double(value.pendingBytes) / 1024)) KiB")
             LabeledContent("整帧 / 增量 / 光标", value: "\(value.fullFrames) / \(value.tileFrames) / \(value.cursorFrames)")
+            if value.videoFrames > 0 {
+                let encoder = value.hardwareVideo.map { $0 ? "硬件" : "软件" } ?? "未识别"
+                LabeledContent("其中 H.264", value: "\(value.videoFrames) 帧 · \(number(Double(value.videoBytes) / 1024)) KiB · \(encoder)编码")
+            }
+            if value.videoFallback {
+                Text("本次连接已停用视频编码，继续发送 JPEG 和 PNG。").font(.caption)
+            }
             LabeledContent("其中滚动复用", value: "\(value.scrollFrames) 帧 · \(number(Double(value.scrollBytes) / 1024)) KiB")
             LabeledContent("其中静止修复", value: "\(value.repairFrames) 帧 · \(number(Double(value.repairBytes) / 1024)) KiB")
             LabeledContent("缓存命中 / 图块", value: "\(value.references) / \(value.patches)")

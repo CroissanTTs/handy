@@ -512,16 +512,19 @@ struct MacEntryCheck {
         var stats = MacHostMetrics(start: 0)
         fake.setup?.event(.metrics(stats))
         settle(sample)
-        guard find(sample, "share.invite") == nil, find(sample, "share.rotate") == nil else {
+        guard find(sample, "share.invite") == nil, find(sample, "share.rotate") == nil,
+              find(sample, "share.motion") == nil else {
             throw Failure("Invitation or rotation before first ACK")
         }
         _ = stats.acknowledge(sent: 0, at: 0.1)
         fake.setup?.event(.metrics(stats))
         settle(sample)
+        try visible(sample, "share.motion", "播放动态测试图").performClick(nil)
         try visible(sample, "share.rotate", "切换测试图横竖方向").performClick(nil)
         fake.setup?.event(.resizing(true))
         settle(sample)
-        guard find(sample, "share.invite") == nil, find(sample, "share.rotate")?.isEnabled == false else {
+        guard find(sample, "share.invite") == nil, find(sample, "share.rotate")?.isEnabled == false,
+              find(sample, "share.motion")?.isEnabled == false else {
             throw Failure("Invitation or rotation during resize")
         }
         fake.setup?.event(.resizing(false))

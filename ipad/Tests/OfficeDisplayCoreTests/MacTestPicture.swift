@@ -18,6 +18,19 @@ enum MacTestPicture {
         return HostPicture(image: try XCTUnwrap(canvas.makeImage()), cursor: cursor)
     }
 
+    // Slow full-screen colour change, moving white bar and high-contrast odd edges.
+    static func motion(_ step: Int, width: Int = 321, height: Int = 181) throws -> HostPicture {
+        try draw(width, height, cursor: CGPoint(x: width - 1, y: height - 1)) { canvas in
+            let t = CGFloat((step % 12) * 4) / 255
+            canvas.setFillColor(red: 0.8, green: 0.2 + t, blue: 0.1, alpha: 1)
+            canvas.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            canvas.setFillColor(red: 0.1, green: 0.2 + t, blue: 0.8, alpha: 1)
+            canvas.fill(CGRect(x: 0, y: height / 2, width: width, height: height - height / 2))
+            canvas.setFillColor(gray: 1, alpha: 1)
+            canvas.fill(CGRect(x: 32 + (step % 12) * 16, y: 0, width: 16, height: height))
+        }
+    }
+
     static func sample(_ step: Int, cursor: CGPoint? = nil) throws -> HostPicture {
         try draw(cursor: cursor) { canvas in
             func stripe(_ x: Int, _ y: Int) {

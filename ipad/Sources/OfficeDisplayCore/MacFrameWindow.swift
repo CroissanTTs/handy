@@ -20,6 +20,7 @@ struct MacFrameWindow {
     private(set) var pendingBytes = 0
     private var retired: UInt32 = 0
     private var draining = false
+    private var videoPending = false
     private var earliest: TimeInterval = 0
     private var lastStart: TimeInterval = 0
     private var spacing: TimeInterval = 0
@@ -37,7 +38,7 @@ struct MacFrameWindow {
     var canSample: Bool {
         writing == nil && !draining && count < Self.maxFrames && byteLimit - pendingBytes >= 24
     }
-    /// nil permits an exclusive JPEG, resize or large delta on an empty window.
+    /// nil permits an exclusive JPEG, AVC picture, resize or large delta on an empty window.
     var deltaLimit: Int? {
         pending.isEmpty ? nil : min(Self.maxDelta, byteLimit - pendingBytes)
     }
@@ -47,12 +48,13 @@ struct MacFrameWindow {
         return max(0, next - now)
     }
 
-    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, delta: Bool) throws {
-        guard canSample, bytes >= 24, bytes <= OfficeWire.mediaLimit + OfficeWire.headerLength else {
+    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, delta: Bool, video: Bool = false) throws {
+        guard canSample, !(video && delta), bytes >= 24, bytes <= OfficeWire.mediaLimit + OfficeWire.headerLength else {
             throw MacHostIdentity.Failure.protocolError
         }
         if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
         draining = retired == 0 || !delta || bytes > min(Self.maxDelta, byteLimit)
+        videoPending = video
         sequence &+= 1
         writing = sequence
         pending.append(Flight(number: sequence, sent: now, bytes: bytes))
@@ -95,14 +97,27 @@ struct MacFrameWindow {
             return nil
         }
         let sent = pending[index].sent
+        retire(through: index, at: now)
+        // Spread small packets across a long RTT. Reserve two slots for coalesced paints.
+        spacing = min(0.25, max(0, now - sent) / Double(Self.maxFrames - 2))
+        return sent
+    }
+
+    /// video_error carries no sequence. It can retire only the one exclusive AVC picture.
+    /// Keep its bandwidth charge and write barrier, without recording a presentation or RTT.
+    mutating func rejectVideo(at now: TimeInterval) -> Bool {
+        guard videoPending, count == 1 else { return false }
+        retire(through: 0, at: now)
+        return true
+    }
+
+    private mutating func retire(through index: Int, at now: TimeInterval) {
+        videoPending = false
         for entry in pending.prefix(index + 1) { pendingBytes -= entry.bytes }
         pending.removeFirst(index + 1)
         retired = min(0x8000_0000, retired + UInt32(index + 1))
         if pending.isEmpty { draining = false }
         lastActivity = now
-        // Spread small packets across a long RTT. Reserve two slots for coalesced paints.
-        spacing = min(0.25, max(0, now - sent) / Double(Self.maxFrames - 2))
-        return sent
     }
 
     mutating func written(_ number: UInt32) -> Bool {

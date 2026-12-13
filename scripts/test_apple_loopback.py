@@ -23,7 +23,7 @@ def swift_client_command(case, env):
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
                               "PCSessionTests.testPythonLiveRates", "PCSessionTests.testAppleControllerClient",
-                              "PCSessionTests.testAppleCompanionDisplay",
+                              "PCSessionTests.testAppleCompanionDisplay", "PCSessionTests.testAppleVideoDisplay",
                               "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
@@ -648,8 +648,8 @@ def test_mac_tile_viewer_snapshots(mac_tile_packets):
     assert bottom.getpixel((1023, 1023)) == (1, 0, 255)
 
 
-@pytest.fixture(params=["standalone", "companion"])
-def mac_controller_host(tmp_path, request):
+@pytest.fixture
+def mac_test_bundle():
     """An isolated Swift host. Run the bundle directly so a second SwiftPM client can build."""
     root = Path(__file__).resolve().parents[1]
     build = ["swift", "build", "--package-path", "ipad"]
@@ -657,6 +657,94 @@ def mac_controller_host(tmp_path, request):
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=root, text=True).strip())
     bundle = products / "OfficeDisplayCorePackageTests.xctest"
     assert bundle.is_dir()
+    return root, bundle
+
+
+@pytest.fixture
+def mac_video_host(tmp_path, mac_test_bundle):
+    root, bundle = mac_test_bundle
+    env = dict(os.environ, HANDY_VIDEO_HOST_DIR=str(tmp_path))
+    command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/testVideoHost", str(bundle)]
+    with subprocess.Popen(command, env=env, cwd=root) as child:
+        try:
+            deadline = time.monotonic() + 10
+            port = tmp_path / "port"
+            while not port.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert port.exists()
+            yield int(port.read_text())
+            assert child.wait(timeout=10) == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+
+
+def test_swift_mac_video(mac_video_host, tmp_path):
+    env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_video_host))
+    command, root = swift_client_command("PCSessionTests.testAppleVideoDisplay", env)
+    subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
+
+
+@pytest.mark.parametrize("strategy,enabled,rate,reject_at", [
+    ("video", True, 4096, None), ("video", True, 4096, 2), ("video", True, 4096, 5),
+    ("auto", True, 4096, None), ("video", False, 4096, None), ("video", True, 512, None),
+])
+def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enabled, rate, reject_at):
+    from windows import pc_pairing
+    from windows.pc_client import Peer
+    from windows.pc_desktop import Decoder, VideoError, configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    peer = Peer(tmp_path / "synthetic", "127.0.0.1", mac_video_host)
+
+    def check(note):
+        if note.startswith("请在对方电脑核对 "):
+            (tmp_path / "synthetic-check").write_text(note.split("核对 ")[1][:14])
+
+    peer.prepare(check)
+    decoder = Decoder()
+    with peer.connect("adaptive-v3") as channel:
+        channel.send(dict(configuration(strategy, rate=rate), video=enabled))
+        expect_video = strategy != "office" and enabled and rate >= 1024
+        first_video = 2 if strategy == "auto" else 1
+        ready = channel.receive("ready")
+        assert ready["platform"] == "macos"
+        assert ready["capabilities"] == (["h264"] if expect_video else [])
+        assert channel.receive("state")["width"] == 321
+        # Failure on the last motion still needs a fresh JPEG before any repair.
+        repair = 7 if reject_at == 5 else 6
+        for step in range(repair + 1):
+            kind, body = channel.packet()
+            if kind == b"J":
+                assert body == {"type": "ping"}
+                channel.send(dict(type="pong"))
+                kind, body = channel.packet()
+            if step == repair:
+                assert kind == b"F"
+            elif not expect_video or step < first_video or (reject_at is not None and step > reject_at):
+                assert kind == b"V" and body[1] == 3
+            else:
+                assert kind == b"H" and body[1] == (3 if step == first_video else 2)
+            if step == reject_at:
+                # Damage the predictive picture only at the viewer. Real viewers skip its ACK.
+                with pytest.raises(VideoError):
+                    decoder.decode(kind, body[:19] + bytes(len(body) - 19))
+                channel.send(dict(type="video_error"))
+                channel.send(dict(type="video_error"))
+                continue
+            seq, image, cursor = decoder.decode(kind, body)
+            assert seq == step + 1 and image.size == (321, 181) and cursor == (320, 180, True)
+            t = min(step, 5)
+            for point, rgb in [((0, 0), (204, 51 + 4 * t, 26)), ((320, 180), (26, 51 + 4 * t, 204)),
+                               ((40 + 16 * t, 20), (255, 255, 255))]:
+                assert max(abs(a - b) for a, b in zip(image.getpixel(point), rgb)) <= (1 if step == repair else 14)
+            channel.send(dict(type="ack", sequence=seq))
+        channel.send(dict(type="stop"))
+
+
+@pytest.fixture(params=["standalone", "companion"])
+def mac_controller_host(tmp_path, request, mac_test_bundle):
+    root, bundle = mac_test_bundle
     dual = request.param == "companion"
     env = dict(os.environ, HANDY_CONTROLLER_HOST_DIR=str(tmp_path), HANDY_COMPANION_DISPLAY=str(int(dual)))
     command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/testControllerHost",

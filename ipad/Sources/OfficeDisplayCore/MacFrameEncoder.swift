@@ -30,6 +30,9 @@ actor MacFrameEncoder {
         let references: Int
         let isRepair: Bool
         let isScroll: Bool
+        let hardwareVideo: Bool?
+        let videoFailed: Bool
+        var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
         var isDelta: Bool { cursorOnly || patches > 0 || isScroll }
     }
@@ -295,7 +298,7 @@ actor MacFrameEncoder {
         }
     }
 
-    /// A JPEG preview has no exact pixels we can rely on. Keep only tile positions,
+    /// A JPEG or AVC preview has no exact pixels we can rely on. Keep only tile positions,
     /// never a second queue of images. Read every repair from the latest capture.
     private struct Repair {
         let columns: Int
@@ -347,9 +350,17 @@ actor MacFrameEncoder {
     private var patchBudget = 0
     private var repair: Repair?
     private let rateKbps: Int
+    private var strategy: PCStrategy
+    private var lastLargeChange: TimeInterval?
+    private var videoEncoder: MacVideoEncoder?
 
-    init(rateKbps: Int = 4096) {
+    static func strategy(_ requested: PCStrategy, rateKbps: Int) -> PCStrategy {
+        rateKbps >= 1024 ? requested : .office
+    }
+
+    init(rateKbps: Int = 4096, strategy: PCStrategy = .office) {
         self.rateKbps = rateKbps
+        self.strategy = Self.strategy(strategy, rateKbps: rateKbps)
     }
 
     private func nextRepair(_ bitmap: Bitmap, at now: TimeInterval, lastInput: TimeInterval?,
@@ -436,24 +447,29 @@ actor MacFrameEncoder {
             scratch = nil
             cache = Cache()
             repair = nil
+            videoEncoder = nil
+            lastLargeChange = nil
         }
         let bitmap = try scratch ?? Bitmap(width: w, height: h)
         bitmap.draw(picture.image)
         let point = Cursor(picture)
 
         func packet(_ kind: OfficeWire.Kind, body: Data, patches: Int = 0, references: Int = 0,
-                    isRepair: Bool = false, scroll: Scroll? = nil) -> Encoded {
+                    isRepair: Bool = false, scroll: Scroll? = nil, idr: Bool = false,
+                    videoFailed: Bool = false) -> Encoded {
             var wire = Data(capacity: 24 + body.count)
             wire.put(UInt32(20 + body.count))
-            wire.append(contentsOf: [kind.rawValue, 1, kind == .visual ? 3 : 2])
+            wire.append(contentsOf: [kind.rawValue, 1, kind == .visual || idr ? 3 : 2])
             wire.put(sequence)
             wire.put(UInt16(w))
             wire.put(UInt16(h))
             wire.put(point.x)
             wire.put(point.y)
             wire.append(point.visible ? 1 : 0)
-            // F has two 16-bit counts (copies, patches). V has a 32-bit JPEG length.
-            if kind == .visual {
+            // Both viewers must be able to discard the AVC predictor on any non-video frame.
+            if kind != .h264 { videoEncoder = nil }
+            if kind == .tiles { lastLargeChange = nil }
+            if kind != .tiles {
                 wire.put(UInt32(body.count))
             } else {
                 wire.put(UInt16(scroll == nil ? 0 : 1))
@@ -464,7 +480,7 @@ actor MacFrameEncoder {
             previous = bitmap
             cursor = point
             return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
-                           isScroll: scroll != nil)
+                           isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed)
         }
 
         let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)
@@ -512,6 +528,28 @@ actor MacFrameEncoder {
         }
 
         guard deltaLimit == nil else { throw NeedsDrain() }
+        // Keep JPEG for first paint and geometry changes. Only large updates left after
+        // tiles and scroll detection are candidates for a one-in-flight AVC picture.
+        var videoFailed = false
+        // Windows starts in auto. Keep isolated page changes on JPEG and wait for a
+        // second full change within half a second before paying for an AVC session.
+        let repeated = lastLargeChange.map { now >= $0 && now - $0 <= 0.5 } ?? false
+        if previous != nil { lastLargeChange = now }
+        if strategy == .video || (strategy == .auto && repeated), previous != nil, min(w, h) >= 64 {
+            do {
+                let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps)
+                let picture = try encoder.encode(bitmap.context)
+                videoEncoder = encoder
+                cache = Cache()
+                repair = Repair(width: w, height: h, rateKbps: rateKbps)
+                return packet(.h264, body: picture.body, idr: picture.idr)
+            } catch {
+                // Never send a later P-picture after dropping a reference, even for an oversized IDR.
+                strategy = .office
+                videoEncoder = nil
+                videoFailed = true
+            }
+        }
         guard let image = bitmap.context.makeImage() else { throw PCDecoder.Failure.image }
         let jpeg = try preview(image)
         cache = Cache()
@@ -519,7 +557,7 @@ actor MacFrameEncoder {
         // Allow a single high-entropy tile even on a plain desktop. Bound larger updates
         // by the last full frame and an absolute limit to avoid long bursts on slow links.
         patchBudget = min(128 * 1024, max(16 * 1024, jpeg.count))
-        return packet(.visual, body: jpeg)
+        return packet(.visual, body: jpeg, videoFailed: videoFailed)
     }
 }
 #endif

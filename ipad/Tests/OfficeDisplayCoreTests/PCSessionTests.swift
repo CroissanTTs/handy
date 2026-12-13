@@ -189,6 +189,38 @@ final class PCSessionTests: XCTestCase {
         withExtendedLifetime((wrong, session)) {}
     }
 
+    func testAppleVideoDisplay() throws {
+        let (port, key, pin) = try pairForPython()
+        let repaired = expectation(description: "Mac motion and lossless repair")
+        let closed = expectation(description: "Video display stopped")
+        var seen = [UInt32](), sawVideo = false
+        weak var display: PCSession?
+        let client = PCSession(identity: key, mode: .view, pair: false, strategy: .video) { event in
+            switch event {
+            case .frame(let frame):
+                seen.append(frame.sequence)
+                XCTAssertEqual([frame.image.width, frame.image.height, frame.x, frame.y], [321, 181, 320, 180])
+                XCTAssertTrue(frame.visible)
+                display?.presented(frame.sequence)
+                if frame.sequence == 7 { repaired.fulfill() }
+            case .metrics(let value):
+                if value.codec == "H.264" { sawVideo = true }
+                XCTAssertFalse(value.videoFallback)
+            case .closed(let reason):
+                XCTAssertEqual(seen, [1, 2, 3, 4, 5, 6, 7], reason)
+                XCTAssertTrue(sawVideo)
+                closed.fulfill()
+            case .displayPending, .controlsReady: XCTFail("Unexpected video viewer event")
+            default: break
+            }
+        }
+        display = client
+        client.start(host: "127.0.0.1", pin: pin, port: port)
+        wait(for: [repaired], timeout: 12)
+        client.stop()
+        wait(for: [closed], timeout: 3)
+    }
+
     func testAppleCompanionDisplay() throws {
         let (port, key, pin) = try pairForPython()
         let directory = try XCTUnwrap(ProcessInfo.processInfo.environment["HANDY_TEST_DIR"])
