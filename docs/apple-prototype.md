@@ -4,7 +4,7 @@
 
 ## 在 Mac 上找到合成联调
 
-1. 在构建这份开发版的 Mac 上打开 `build/Apple-019/HandyMac.app`，确认左上角显示「构建 19」。构建 12 至 19 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 18 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
+1. 在构建这份开发版的 Mac 上打开 `build/Apple-020/HandyMac.app`，确认左上角显示「构建 20」。构建 12 至 20 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 19 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
 2. 首页右上角点击「合成联调」，确认出现四色图和「接收已关闭」。这一步只预览测试图。手动点击「开始接收」后，左上角应显示「合成联调」和「正在等待电脑连接」。
 3. Windows 端输入 Mac 地址并选择远程桌面。核实设备、两端安全码和「合成联调 · 仅测试图」后，再由 Mac 用户允许。无需授权真实桌面或键鼠。完成后点击「停止接收并撤销授权」。
 
@@ -128,6 +128,20 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 - 恢复后先检查新画面。需要输入时点击「已重连，继续控制」。恢复前的按键、拖动和文字不会重发。失去焦点时会尝试松开按键和鼠标按钮，正常断开时先发送松开事件，再发送 stop。连接骤断时由接收端清理该连接的输入。
 - 「统计」显示中断次数、上次尝试次数与恢复耗时。耗时截止到主线程接收新连接首幅完整画面或控制就绪状态，包含退避和重新认证。实际屏幕呈现及用户点击继续控制的时间另计。
 
+## Mac、iPhone 和 iPad 只控制 Mac，不传画面
+
+从构建 20 起，Mac 可以独立接收键鼠和文字，无需开启屏幕录制。首次试用可先在被控 Mac 选「合成联调」，手动开始接收。此模式只更新模拟标记，不会在真实应用中打字。
+
+1. 需要真实操作时，在被控 Mac 上打开「共享此 Mac」，关闭「共享主屏幕」。切换屏幕选项会清除键鼠勾选。请由本机用户在「系统设置 / 隐私与安全性 / 辅助功能」中允许当前版本。
+2. 返回 Handy，勾选「允许已批准的设备使用键鼠和文字输入」。如不需要传文件，保留文件夹为空。点击「开始接收」。
+3. 在控制设备选择「仅控制」或「纯文字输入」，填入被控 Mac 地址并点击「连接」。Mac 每次重新开始接收都需要新授权。控制端已有这台 Mac 的记录时，选择「重新请求授权」。核对两端安全码、设备名称及共享范围，由被控 Mac 用户批准，再在控制设备上点「安全码一致，保存并连接」。等待就绪后再操作。
+4. 「仅控制」支持相对移动、滚动、鼠标按钮、快捷键和文字。Mac 控制端也可单独开启实体键盘转发。「纯文字输入」只提供文字发送入口，文字会进入被控 Mac 当前聚焦的输入框。可先用一个空白文档验证。
+5. 在被控 Mac 点「停止接收并撤销授权」结束授权。单独断开控制设备只结束连接。切换到其他设备前请停止接收，再重新开始并核对安全码。
+
+**权限范围**　两种模式都申请同一项键鼠和文字权限。「纯文字输入」仅限制控制端的界面和发送行为。获准的设备仍可改用「仅控制」重新连接。只批准可信设备。若只需传文件，请同时关闭主屏幕和键鼠。
+
+同一时间只接收一个桌面或控制连接。已授权的文件操作可并行。没有画面时不会产生预览、图块和画面 ACK。切换主显示器、输入坐标范围改变或失去辅助功能权限时，当前控制连接会结束。检查本机权限和显示设置后再连接。
+
 ## Windows 控制 Mac
 
 需要 macOS 14 或更高版本。Mac 控制端和合成预览支持 macOS 13 起。
@@ -178,11 +192,15 @@ python -m pytest -q scripts/test_apple_loopback.py::test_swift_busy_display
 # 复测速率、静止归零、媒体分段和独立文件通道
 swift test --package-path ipad --filter PCSessionRateTests
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_live_rates
+# Mac 只接收输入。用合成事件验证权限、断线时释放、心跳以及跨进程连接
+swift test --package-path ipad --filter TransferPermissionTests.testController
+python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller
+HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller
 # 复测并行桌面、文件中断、重试与回执丢失
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_file_recovery
 swift test --package-path ipad --filter TransferPermissionTests.testInterruptedUpload
 python -m pytest -q scripts/test_apple_diagnostics.py
-# 使用本机安装的 XcodeGen 和模拟器复测触控、桌面统计与仅控制模式
+# 使用本机安装的 XcodeGen 和模拟器复测触控、桌面统计、仅控制和纯文字输入
 xcodegen generate --spec scripts/touch-ui/project.yml
 xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -parallel-testing-enabled NO
@@ -193,6 +211,6 @@ cd ipad
 xcodebuild test -scheme OfficeDisplayCore-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:OfficeDisplayCoreTests
 ```
 
-Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[键盘样例](protocol/pc-v3-keys.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。macOS 有九项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
+Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[键盘样例](protocol/pc-v3-keys.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。macOS 有 11 项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
 
 客户端逐包解码，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。设备发现、更多键盘布局和移动端实体键盘转发、跨设备剪贴板和 Mac 端 H.264 编码仍在开发计划中。

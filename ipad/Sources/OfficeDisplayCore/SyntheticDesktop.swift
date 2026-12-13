@@ -12,6 +12,8 @@ public final class SyntheticDesktop {
     private var activity = 0
     private var tick = 0
 
+    public var inputSize: (Int, Int) { (width, height) }
+
     public init(compact: Bool = false) {
         width = compact ? 128 : 960
         height = compact ? 64 : 540

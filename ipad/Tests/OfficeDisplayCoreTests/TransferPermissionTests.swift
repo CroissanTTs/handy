@@ -198,6 +198,186 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 3)
     }
 
+    func testControllerRequiresExplicitInputAndNeverStartsScreenCapture() async throws {
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true)
+        defer { receiver.stop() }
+        let link = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { link.link.cancel() }
+        try await link.send(PCMode.control.configuration())
+        let body = try await link.json(timeout: 3)
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(reply["type"] as? String, "error")
+        XCTAssertEqual(reply["code"] as? Int, -6)
+    }
+
+    func testControllerOnlyAcceptsInputWithoutAllowingDisplay() async throws {
+        let delivered = expectation(description: "Text and trackpad reached the synthetic host")
+        var received = [PCInput]()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: false, input: { value in
+            guard let value else { return }
+            received.append(value)
+            if case .text = value { delivered.fulfill() }
+        })
+        defer { receiver.stop() }
+        let link = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { link.link.cancel() }
+        try await link.send(PCMode.control.configuration())
+        for type in ["ready", "state"] {
+            let body = try await link.json(timeout: 3)
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            XCTAssertEqual(reply["type"] as? String, type)
+            if type == "state" { XCTAssertEqual(reply["display"] as? Bool, false) }
+        }
+        let expected: [PCInput] = [.relative(12, -8), .scroll(120, 0), .button(1, true), .key(65, true), .text("输入🖱")]
+        for input in expected { try await link.send(input.packet(.control)) }
+        await fulfillment(of: [delivered], timeout: 3)
+        XCTAssertEqual(received, expected)
+        try await link.send(PCMode.desktop.configuration())
+        let body = try await link.json(timeout: 3)
+        let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(reply["type"] as? String, "error")
+    }
+
+    func testControllerLosesAccessBeforeNextInputAndReleasesHeldKeys() async throws {
+        var trusted = true
+        var received = [PCInput?]()
+        let held = expectation(description: "Synthetic key held")
+        let released = expectation(description: "Input cleared after revocation")
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: false, input: { value in
+            if value != nil || !received.isEmpty { received.append(value) }
+            if value == .key(65, true) { held.fulfill() }
+            if value == nil, !received.isEmpty { released.fulfill() }
+        }, controllerSize: { trusted ? (128, 64) : nil })
+        defer { receiver.stop() }
+        let transport = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { transport.link.cancel() }
+        try await transport.send(PCMode.control.configuration())
+        _ = try await controllerReply(transport, "ready")
+        _ = try await controllerReply(transport, "state")
+        try await transport.send(PCInput.key(65, true).packet(.control))
+        await fulfillment(of: [held], timeout: 2)
+        trusted = false
+        try await transport.send(PCInput.text("blocked").packet(.control))
+        let refused = try await controllerReply(transport, "error")
+        XCTAssertEqual(refused["code"] as? Int, -6)
+        await fulfillment(of: [released], timeout: 2)
+        XCTAssertEqual(received, [.key(65, true), nil])
+    }
+
+    private func controllerReply(_ transport: PCStream, _ type: String, timeout: Int = 3) async throws -> [String: Any] {
+        let body = try await transport.json(timeout: timeout)
+        let value = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(value["type"] as? String, type)
+        return value
+    }
+
+    func testControllerRejectsDisplayConfigInvalidGeometryAndFakeFrameACK() async throws {
+        var size: (Int, Int)? = (128, 64)
+        var sessions = 0
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: false,
+            input: { if $0 != nil { XCTFail("Unexpected input") } }, controllerSize: { size },
+            observe: { if case .controlling = $0 { sessions += 1 } })
+        defer { receiver.stop() }
+        let fields = try PCMode.control.configuration().dropFirst(5)
+        let config = try XCTUnwrap(JSONSerialization.jsonObject(with: fields) as? [String: Any])
+        func rejected(_ message: [String: Any], code: Int) async throws {
+            let connection = try await channel(.desktop, key: key, port: port, pin: pin)
+            defer { connection.link.cancel() }
+            try await connection.message(message)
+            let reply = try await controllerReply(connection, "error")
+            XCTAssertEqual(reply["code"] as? Int, code)
+        }
+        for update: [String: Any] in [["display": true], ["adapt": true], ["display_target": "viewport"],
+                                      ["role": "display", "display": true], ["role": "unknown"],
+                                      ["width": 4097], ["video_scale": "compact"], ["rate_kbps": 0]] {
+            try await rejected(config.merging(update) { _, new in new }, code: -1)
+        }
+        for invalid: (Int, Int)? in [nil, (0, 64), (128, -1), (4096, 4096), (Int.max, 1)] {
+            size = invalid
+            try await rejected(config, code: -6)
+        }
+        XCTAssertEqual(sessions, 0)
+        size = (128, 64)
+        let active = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { active.link.cancel() }
+        try await active.message(config)
+        _ = try await controllerReply(active, "ready")
+        _ = try await controllerReply(active, "state")
+        try await active.message(["type": "ack", "sequence": 1])
+        let error = try await controllerReply(active, "error")
+        XCTAssertEqual(error["code"] as? Int, -1)
+        XCTAssertEqual(sessions, 1)
+    }
+
+    func testControllerSharesOnlyFilesAndReleasesOnAbruptDisconnect() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var captures = 0, received = [PCInput?]()
+        let down = expectation(description: "Held mouse button")
+        let release = expectation(description: "Released on abrupt controller disconnect")
+        let (receiver, files, key, port, pin) = try await fixture(folder: folder, display: true, capture: {
+            captures += 1
+            return try SyntheticDesktop(compact: true).capture()
+        }, input: { event in
+            if event == .button(1, true) { received.append(event); down.fulfill() }
+            else if event == nil, received.count == 1 { received.append(nil); release.fulfill() }
+        })
+        defer { receiver.stop() }
+        let control = try await channel(.desktop, key: key, port: port, pin: pin)
+        try await control.send(PCMode.control.configuration())
+        let ready = try await controllerReply(control, "ready")
+        XCTAssertEqual(ready["capabilities"] as? [String], ["input", "files-v1"])
+        _ = try await controllerReply(control, "state")
+        try await control.send(PCInput.button(1, true).packet(.control))
+        await fulfillment(of: [down], timeout: 2)
+        for (identity, error) in [(key, -3), (Curve25519.Signing.PrivateKey(), -2)] {
+            let other = try await channel(.desktop, key: identity, port: port, pin: pin)
+            defer { other.link.cancel() }
+            let denied = try await controllerReply(other, "error")
+            XCTAssertEqual(denied["code"] as? Int, error)
+        }
+        let listing = try await files.list()
+        XCTAssertTrue(listing.entries.isEmpty)
+        XCTAssertEqual(captures, 0)
+        XCTAssertEqual(received, [.button(1, true)])
+        control.link.cancel()
+        await fulfillment(of: [release], timeout: 3)
+        XCTAssertEqual(received, [.button(1, true), nil])
+        let display = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.view.configuration())
+        _ = try await controllerReply(display, "ready")
+        let state = try await controllerReply(display, "state")
+        XCTAssertEqual(state["display"] as? Bool, true)
+        let header = try OfficeWire.header(await display.read(5, timeout: 3))
+        XCTAssertEqual(header.kind, .visual)
+        XCTAssertEqual(captures, 1)
+    }
+
+    func testControllerPongRenewsWatchdogThenSilenceReleasesHeldKey() async throws {
+        var held = false
+        let release = expectation(description: "Silent controller released")
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: false, input: { value in
+            if value == .key(65, true) { held = true }
+            if value == nil, held { held = false; release.fulfill() }
+        })
+        defer { receiver.stop() }
+        let link = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { link.link.cancel() }
+        try await link.send(PCMode.control.configuration())
+        _ = try await controllerReply(link, "ready")
+        _ = try await controllerReply(link, "state")
+        try await link.send(PCInput.key(65, true).packet(.control))
+        _ = try await controllerReply(link, "ping", timeout: 6)
+        XCTAssertTrue(held)
+        let start = ProcessInfo.processInfo.systemUptime
+        try await link.send(OfficeWire.pong())
+        await fulfillment(of: [release], timeout: 20)
+        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - start, 14.5)
+        XCTAssertFalse(held)
+    }
+
     func testMacReceivesAtomicAndRelativeWheelInOrder() async throws {
         let pattern = SyntheticDesktop(compact: true)
         var inputs = [PCInput]()
@@ -475,7 +655,9 @@ final class TransferPermissionTests: XCTestCase {
     }
 
     private func fixture(folder: URL?, display: Bool, capture: MacReceiver.Capture? = nil,
-                         input: MacReceiver.Input? = nil) async throws
+                         input: MacReceiver.Input? = nil,
+                         controllerSize: MacReceiver.ControllerSize? = { (128, 64) },
+                         observe: @escaping (MacHostEvent) -> Void = { _ in }) async throws
         -> (MacReceiver, PCFiles, Curve25519.Signing.PrivateKey, UInt16, String) {
         let identity = try MacHostIdentity()
         let key = Curve25519.Signing.PrivateKey()
@@ -489,9 +671,10 @@ final class TransferPermissionTests: XCTestCase {
             if let review, let check, review.1 == check { accepting?.decide(review.0, allow: true) }
         }
         let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder, allowDisplay: display,
-                                     allowInput: input != nil,
+                                     allowInput: input != nil, controllerSize: controllerSize,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },
                                      input: input ?? { if $0 != nil { XCTFail("Unexpected input") } }) { event in
+            observe(event)
             switch event {
             case .listening(let value): port = value; ready.fulfill()
             case .review(let id, _, let code): review = (id, code); match()

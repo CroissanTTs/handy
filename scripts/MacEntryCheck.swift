@@ -45,9 +45,35 @@ struct MacEntryCheck {
         try checkPointer()
         try checkFileResults()
         try checkRateLabels()
+        try checkControllerAccess()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
+    }
+
+    private static func checkControllerAccess() throws {
+        var checks = 0
+        func screen() -> Bool { checks += 1; return false }
+        let controller = MacSharingAccess(display: false, control: true, folder: nil)
+        guard controller.canStart(screen: screen(), input: true),
+              !controller.canStart(screen: screen(), input: false), checks == 0,
+              controller.permissions.contains("不共享画面"),
+              !MacSharingAccess(display: false, control: false, folder: nil).canStart(screen: true, input: true),
+              MacSharingAccess(display: false, control: false, folder: URL(fileURLWithPath: "/"))
+                .canStart(screen: false, input: false),
+              !MacSharingAccess(display: false, control: true, folder: URL(fileURLWithPath: "/"))
+                .canStart(screen: false, input: false),
+              !MacSharingAccess(display: true, control: true, folder: nil).canStart(screen: screen(), input: true),
+              checks == 1,
+              MacSharingAccess(display: true, control: false, folder: nil).canStart(screen: true, input: false)
+        else { throw Failure("Unexpected control, screen or file access") }
+        guard let normal = MacSharingAccess.inputSize(CGSize(width: 1920, height: 1080)),
+              normal == (1920, 1080),
+              let large = MacSharingAccess.inputSize(CGSize(width: 5120, height: 2880)),
+              large.0 <= 4096, large.1 <= 4096, large.0 * large.1 <= 8_847_360,
+              abs(large.0 * 9 - large.1 * 16) < 16,
+              MacSharingAccess.inputSize(.zero) == nil else { throw Failure("Controller coordinate space") }
+        print("Independent controller permission and input coordinate checks passed")
     }
 
     private static func checkRateLabels() throws {
@@ -466,12 +492,23 @@ struct MacEntryCheck {
         settle(sample)
         fake.setup?.event(.review(UUID(), "Synthetic", "TEST CODE"))
         settle(sample)
-        guard fake.decisions == 0, fake.starts == 1, fake.stops == 0 else {
+        guard fake.decisions == 0, fake.starts == 1, fake.stops == 0, fake.setup?.controllerSize() == nil else {
             throw Failure("A request must wait for the user")
         }
+        // An event from the in-memory fixture only. No decision or system input is sent.
+        fake.setup?.event(.authorized)
+        guard let size = fake.setup?.controllerSize(), size == (960, 540) else {
+            throw Failure("Missing synthetic controller coordinates")
+        }
+        fake.setup?.event(.controlling(width: size.0, height: size.1))
+        fake.setup?.input(.relative(8, -5))
+        fake.setup?.input(nil)
+        fake.setup?.event(.disconnected)
+        settle(sample)
         fake.setup?.event(.failed)
         settle(sample)
-        guard fake.stops == 1, fake.decisions == 0, find(sample, "synthetic.start") != nil else {
+        guard fake.stops == 1, fake.decisions == 0, fake.setup?.controllerSize() == nil,
+              find(sample, "synthetic.start") != nil else {
             throw Failure("Failed listener did not return to manual setup")
         }
         print("Manual synthetic start, page changes, pending review and failure passed")

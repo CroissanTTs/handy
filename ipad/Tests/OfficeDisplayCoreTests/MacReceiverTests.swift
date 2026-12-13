@@ -12,6 +12,73 @@ final class MacReceiverTests: XCTestCase {
     }
 
     @MainActor
+    func testControllerHost() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HANDY_CONTROLLER_HOST_DIR"] else {
+            throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let finished = expectation(description: "Both no-display clients disconnected")
+        var seen = [PCInput](), sessions = 0, reviews = 0, active = false
+        weak var host: MacReceiver?
+        func mark(_ name: String, _ value: String = "") {
+            do { try value.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+            catch { XCTFail("Cannot signal synthetic controller") }
+        }
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowDisplay: false,
+            allowInput: true, controllerSize: { (128, 64) }, capture: {
+                XCTFail("Controller requested a frame")
+                throw CancellationError()
+            }, input: { value in
+                if let value {
+                    XCTAssertTrue(active)
+                    seen.append(value)
+                    if case .text = value { mark("delivered-\(sessions)") }
+                } else if active {
+                    active = false
+                    if sessions == 1 {
+                        XCTAssertEqual(seen, [.relative(12, -8), .scroll(120, 0), .key(65, true),
+                                              .button(1, true), .text("控制😀"), .button(1, false), .key(65, false)])
+                    } else {
+                        XCTAssertEqual(seen, [.text("纯文字🙂\n")])
+                    }
+                    seen.removeAll()
+                    mark("released-\(sessions)")
+                    if sessions == 2 { finished.fulfill() }
+                }
+            }, event: { event in
+                switch event {
+                case .listening(let port): mark("port", String(port))
+                case .review(let id, _, let check):
+                    reviews += 1
+                    Task { @MainActor in
+                        let file = folder.appendingPathComponent("synthetic-check")
+                        for _ in 0..<200 {
+                            if (try? String(contentsOf: file, encoding: .utf8)) == check {
+                                host?.decide(id, allow: true)
+                                return
+                            }
+                            try? await Task.sleep(nanoseconds: 20_000_000)
+                        }
+                        XCTFail("No matching loopback challenge")
+                    }
+                case .controlling(let w, let h):
+                    XCTAssertEqual([w, h], [128, 64])
+                    XCTAssertFalse(active)
+                    sessions += 1
+                    active = true
+                case .sharing, .metrics, .fileSessions, .failed: XCTFail("Unexpected host event")
+                default: break
+                }
+            })
+        host = server
+        server.start()
+        defer { server.stop() }
+        await fulfillment(of: [finished], timeout: 100)
+        XCTAssertEqual(reviews, 1)
+        XCTAssertEqual(sessions, 2)
+    }
+
+    @MainActor
     func testWindowsClient() async throws {
         guard let directory = ProcessInfo.processInfo.environment["HANDY_REVERSE_TEST_DIR"] else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")

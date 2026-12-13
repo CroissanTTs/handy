@@ -7,7 +7,8 @@ struct TouchFixture: App {
     var body: some Scene {
         WindowGroup {
             if CommandLine.arguments.contains("--rates") {
-                RateFixture(controller: CommandLine.arguments.contains("--controller"))
+                let mode: PCMode = CommandLine.arguments.contains("--controller") ? .control : .desktop
+                RateFixture(mode: CommandLine.arguments.contains("--text") ? .text : mode)
             } else {
                 TouchCounters()
             }
@@ -17,13 +18,15 @@ struct TouchFixture: App {
 
 /// No connection or device lookup. Supply the production desktop with synthetic counters.
 private struct RateFixture: View {
-    let controller: Bool
+    let mode: PCMode
     @StateObject private var remote = Remote()
 
     var body: some View {
         Desktop(remote: remote).onAppear {
-            remote.mode = controller ? .control : .desktop
-            remote.features = try? PCFeatures(platform: "windows", capabilities: ["input", "files-v1"])
+            let controller = !mode.displays
+            remote.mode = mode
+            remote.features = try? PCFeatures(platform: controller ? "macos" : "windows",
+                                              capabilities: controller ? ["input"] : ["input", "files-v1"])
             var m = PCMetrics()
             m.received = 260000
             m.sent = 400

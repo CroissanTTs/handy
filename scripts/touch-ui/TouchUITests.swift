@@ -23,7 +23,33 @@ final class TouchUITests: XCTestCase {
         for id in ["desktop.frameRates", "desktop.presentation", "desktop.requestedRate"] {
             XCTAssertFalse(app.staticTexts[id].firstMatch.exists)
         }
+        for title in ["左键", "右键", "上滚", "下滚", "快捷键"] {
+            XCTAssertTrue(app.buttons[title].firstMatch.isHittable)
+        }
+        XCTAssertFalse(app.buttons["文件传输"].firstMatch.exists)
         XCTAssertTrue(app.buttons["发送"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testTextModeOnlyOffersTextInput() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--text"]
+        app.launch()
+        let send = app.buttons["发送"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertFalse(send.isEnabled)
+        for title in ["触控板", "左键", "右键", "上滚", "下滚", "快捷键", "文件传输"] {
+            XCTAssertFalse(app.buttons[title].firstMatch.exists)
+        }
+        let input = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        XCTAssertTrue(input.isHittable)
+        input.tap()
+        input.typeText("Handy")
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertTrue(app.buttons["断开"].firstMatch.isHittable)
     }
 
     @MainActor

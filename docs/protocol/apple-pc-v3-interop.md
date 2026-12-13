@@ -173,9 +173,11 @@ Mac 在原有 ready 中追加可选字段 `platform` 和 `capabilities`。以下
 | 合成联调 | `["input"]`，输入只送入合成图 |
 | 查看和文件 | `["files-v1"]` |
 | 查看、键鼠和文件 | `["input","files-v1"]` |
+| 仅键鼠和文字 | `["input"]`，仅接受 controller |
+| 键鼠、文字和文件，不共享画面 | `["input","files-v1"]`，仅接受 controller 和独立文件通道 |
 | 仅文件 | 拒绝桌面通道，没有 ready |
 
-仅查看和允许控制都使用 `role=display`。Mac 在分发前检查是否允许输入，真实注入还检查本机授权和系统权限。每个文件通道都要重新签名。已批准设备另开 `clipboard-v1` 会收到 `-8`，不影响已有桌面。
+需要画面的连接使用 `role=display`。构建 20 起，无画面输入使用 `role=controller`。Mac 在分发前检查是否允许输入，真实注入还检查本机授权和系统权限。每个文件通道都要重新签名。已批准设备另开 `clipboard-v1` 会收到 `-8`，不影响已有桌面。
 
 Mac 暂不声明 `reconfigure`、`display-mode`、`clipboard-v1` 或 `h264`。旧版 Windows 在查看时重发合法的 display 配置（含画质、码率、适配或 viewport 请求）或上报 video_error，Mac 保留初始码率与原始分辨率，继续原有序号和画面，拒绝切换角色。客户端应以 state 的实际尺寸和 adapted 为准。
 
@@ -318,10 +320,30 @@ Apple 查看器只在本机计算，沿用现有消息和确认时机。累计�
 
 第一组有 15 个窗口收到了媒体字节但没有新的完整帧，确认序号只覆盖预览和重绘完成的画面。数据来自本机 TLS 回环，未测量跨机吞吐量、输入到画面延迟或实际屏幕帧率。
 
+## 构建 20 的 Mac 无画面控制
+
+沿用 `adaptive-v3` 的 TLS 认证及签名。Apple 客户端的「仅控制」和「纯文字输入」发送相同的配置。纯文字限制由客户端执行，主机的授权范围包含键鼠和文字。接收端默认关闭输入，用户可独立选择是否共享画面。
+
+```json
+{"type":"config","width":1920,"height":1080,"role":"controller","strategy":"office","rate_kbps":4096,"display":false,"adapt":false,"video":false}
+```
+
+1. 校验配置、权限和输入坐标范围。控制连接要求 `display=false`、`adapt=false`，不接受 `display_target` 或 `video_scale`。未启用输入或无法取得有效坐标范围时返回 `-6`。纯文件接收端在认证阶段拒绝桌面通道。无效配置或同一连接更换角色返回 `-1`。
+2. 依次发出 `ready` 和 `state`。两者使用相同的输入坐标范围，后者含 `display=false`、`adapted=false`、`reason="disabled"`。从主屏幕逻辑边界等比缩小至协议允许的范围，原尺寸合规时直接使用。既不采集屏幕，也不切换显示模式。测试图使用自身的尺寸。
+3. 仅在收到有效 `state` 后开放控制。无画面连接没有 V、F、H 或画面 ACK，接收端每 3 秒发送 ping，收到相应 pong 后重置 15 秒超时。没有待响应 ping 时的 pong 不延长时限。控制连接误发画面 ACK 返回 `-1`。
+4. 收到输入和心跳检查时重新确认权限及坐标范围。如果输入权限失效、主显示器切换或坐标范围改变，结束当前控制连接。在断线、超时或停止接收时清理按键和按钮状态。停止接收会撤销授权。
+5. 同一已批准设备另开桌面或控制连接时收到 `-3`。其他设备未获授权时返回 `-2`。已单独授权的文件通道可并行使用。尚不支持多设备同时操作同一个 Mac。
+
+### 复测方式
+
+- `swift test --package-path ipad --filter TransferPermissionTests.testController` 验证授权、无画面输入、错误配置、坐标边界、按住键时撤权、并行文件和同一时刻只有一个输入所有者。先回复一次 ping，再停止响应并检查超时释放。
+- `python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller` 分别用 Swift 和 Windows Python Peer 驱动独立的 Mac XCTest 接收进程。第一次连接发送移动、滚动、按键、鼠标按钮和合成文字，按相反顺序释放。第二次只发送含 emoji 和换行的文字。两次共用同一次合成授权。测试接收端仅监听回环地址，若调用采集或产生画面统计，测试失败。
+- 设置 `HANDY_TEST_SIMULATOR` 为已安装的模拟器名称可用 iPhone 或 iPad 运行上述 Swift 客户端。Windows 用例组装了现有协议的 controller 配置，未验证 Windows 产品界面入口。以上检查未操作实际键鼠、真实桌面或移动真机。
+
 ## 互通范围
 
-- TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。一次接收期间只允许一个已批准的客户端公钥和一个 display 画面连接。每条数据通道重新验证签名。
-- Mac 接收端使用原分辨率 V 帧和含 PNG 图块、缓存引用或光标的 F 帧。接受 config 中的 office、auto 和 video 策略值，均由同一编码器处理。尚无 controller 角色、H.264 编码、分辨率切换或独立 status 性能报告。发送统计仅在 Mac 本地可见。
+- TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。一次接收期间只允许一个已批准的客户端公钥。display 和 controller 共用一个活动连接名额。每条数据通道重新验证签名。
+- Mac 接收端使用原分辨率 V 帧和含 PNG 图块、缓存引用或光标的 F 帧。接受 config 中的 office、auto 和 video 策略值，均由同一编码器处理。尚无 H.264 编码、分辨率切换或独立 status 性能报告。发送统计仅在 Mac 本地可见。
 - 输入类型为 move_abs(x,y)、move(dx,dy)、button(button,down)、pointer_button(x,y,button,down)、wheel(vertical,horizontal)、pointer_wheel(x,y,vertical,horizontal)、key(code,down)、text(text)。真实模式须额外开启键鼠权限。Windows 虚拟键 91、92 对应左右 Command，0x19D 保持右 Control。支持常用物理键，尚未覆盖所有布局。
 - files-v1 每次连接执行一次 list、upload 或 download，每页最多 64 项，分块最多 65536 字节。SHA-256 和长度校验通过后才发布，重名自动编号。Mac 端只公开用户选定目录的非隐藏普通文件，不跟随链接。剪贴板仍关闭。
 

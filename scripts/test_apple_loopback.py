@@ -15,15 +15,13 @@ from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
 
 
-def run_swift_client(service, case, env):
-    receiver, _, _, captures, inputs, _, folder = service
-    assert receiver.host == "127.0.0.1"
+def swift_client_command(case, env):
     root = Path(__file__).resolve().parents[1]
     command = ["swift", "test", "--package-path", "ipad", "--filter", case]
     simulator = env.get("HANDY_TEST_SIMULATOR")
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
-                              "PCSessionTests.testPythonLiveRates",
+                              "PCSessionTests.testPythonLiveRates", "PCSessionTests.testAppleControllerClient",
                               "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
@@ -37,6 +35,13 @@ def run_swift_client(service, case, env):
                    "-destination", f"platform=iOS Simulator,name={simulator}",
                    "-derivedDataPath", f"../.tmp/RecoveryTests-{build}", "-parallel-testing-enabled", "NO",
                    "-only-testing:OfficeDisplayCoreTests/" + case.replace(".", "/")]
+    return command, root
+
+
+def run_swift_client(service, case, env):
+    receiver, _, _, captures, inputs, _, folder = service
+    assert receiver.host == "127.0.0.1"
+    command, root = swift_client_command(case, env)
     with subprocess.Popen(command, env=env, cwd=root) as child:
         try:
             deadline = time.monotonic() + 90
@@ -639,6 +644,85 @@ def test_mac_tile_viewer_snapshots(mac_tile_packets):
     assert first.getbbox() is None
     assert band.getbbox() == (0, 0, 1024, 256)
     assert bottom.getpixel((1023, 1023)) == (1, 0, 255)
+
+
+@pytest.fixture
+def mac_controller_host(tmp_path):
+    """An isolated Swift host. Run the bundle directly so a second SwiftPM client can build."""
+    root = Path(__file__).resolve().parents[1]
+    build = ["swift", "build", "--package-path", "ipad"]
+    subprocess.run(build + ["--build-tests"], cwd=root, check=True, timeout=180)
+    products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=root, text=True).strip())
+    bundle = products / "OfficeDisplayCorePackageTests.xctest"
+    assert bundle.is_dir()
+    env = dict(os.environ, HANDY_CONTROLLER_HOST_DIR=str(tmp_path))
+    command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/testControllerHost",
+               str(bundle)]
+    with subprocess.Popen(command, env=env, cwd=root) as child:
+        try:
+            deadline = time.monotonic() + 10
+            port = tmp_path / "port"
+            while not port.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert port.exists()
+            yield int(port.read_text())
+            assert (tmp_path / "released-2").exists()
+            assert child.wait(timeout=10) == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+
+
+def test_swift_mac_controller(mac_controller_host, tmp_path):
+    env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_controller_host))
+    command, root = swift_client_command("PCSessionTests.testAppleControllerClient", env)
+    subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
+
+
+def test_windows_mac_controller(mac_controller_host, tmp_path, monkeypatch):
+    from windows import pc_pairing
+    from windows.pc_client import Peer, PeerError
+    from windows.pc_desktop import configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    peer = Peer(tmp_path / "synthetic", "127.0.0.1", mac_controller_host)
+
+    def check(note):
+        if note.startswith("请在对方电脑核对 "):
+            (tmp_path / "synthetic-check").write_text(note.split("核对 ")[1][:14])
+
+    peer.prepare(check)
+    for number in (1, 2):
+        with peer.connect("adaptive-v3") as channel:
+            config = dict(configuration("office"), role="controller", display=False)
+            channel.send(config)
+            ready = channel.receive("ready")
+            assert ready["platform"] == "macos" and ready["capabilities"] == ["input"]
+            state = channel.receive("state")
+            assert not state["display"] and not state["adapted"]
+            assert (state["width"], state["height"]) == (128, 64)
+            if number == 1:
+                channel.send(config)
+                channel.send(dict(type="move", dx=12, dy=-8))
+                channel.send(dict(type="wheel", vertical=120, horizontal=0))
+                channel.send(dict(type="key", code=65, down=True))
+                channel.send(dict(type="button", button=1, down=True))
+                channel.send(dict(type="text", text="控制😀"))
+                with pytest.raises(PeerError, match="占用"):
+                    with peer.connect("adaptive-v3") as other:
+                        other.receive("ready")
+                channel.sock.settimeout(7)
+                channel.receive("ping")
+                channel.send(dict(type="pong"))
+                channel.send(dict(type="button", button=1, down=False))
+                channel.send(dict(type="key", code=65, down=False))
+            else:
+                channel.send(dict(type="text", text="纯文字🙂\n"))
+            channel.send(dict(type="stop"))
+        deadline = time.monotonic() + 4
+        while not (tmp_path / f"released-{number}").exists():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
 
 
 def test_mac_receiver(tmp_path, monkeypatch):

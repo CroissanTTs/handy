@@ -5,15 +5,18 @@ import Network
 
 public enum MacHostEvent {
     case metrics(MacHostMetrics)
+    case controlling(width: Int, height: Int)
     case listening(UInt16), review(UUID, String, String), authorized, sharing, fileSessions(Int), disconnected, failed
 }
 
-/// Single viewer. The authorization expires when the local user stops the listener.
+/// One display or controller at a time. Authorization expires when the local user stops the listener.
 /// A new client cannot replace the approved public key during a sharing session.
 @MainActor
 public final class MacReceiver {
     public typealias Capture = () async throws -> HostPicture
     public typealias Input = (PCInput?) -> Void
+    /// Returns the authorized input coordinate space without capturing a screen.
+    public typealias ControllerSize = () -> (Int, Int)?
     private let listener: NWListener
     private let host: String
     private let event: (MacHostEvent) -> Void
@@ -24,10 +27,11 @@ public final class MacReceiver {
     private var pending: (UUID, String)?
     private let allowDisplay: Bool
     private let allowInput: Bool
+    private let controllerSize: ControllerSize?
     private let shared: TransferDirectory?
     private var fileSessions = 0
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
-    private enum Stage { case review, config, stream, closing }
+    private enum Stage { case review, config, stream, controller, closing }
     private var stage = Stage.closing
     private var watchdog: Task<Void, Never>?
     private var work: Task<Void, Never>?
@@ -37,18 +41,23 @@ public final class MacReceiver {
     private var rateKbps = 4096
     private var lastInput: TimeInterval?
     private var geometry: (Int, Int)?
+    private var awaitingControllerPong = false
     private var stopped = false
     private var windowStart: TimeInterval = 0
     private var messageCount = 0
 
     public init(identity: MacHostIdentity, loopback: Bool = false,
                 sharedFolder: URL? = nil, allowDisplay: Bool = true, allowInput: Bool = false,
+                controllerSize: ControllerSize? = nil,
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
-        guard allowDisplay || sharedFolder != nil else { throw TransferError.permission }
+        guard allowDisplay || (allowInput && controllerSize != nil) || sharedFolder != nil else {
+            throw TransferError.permission
+        }
         shared = try sharedFolder.map(TransferDirectory.init)
         self.allowDisplay = allowDisplay
-        self.allowInput = allowDisplay && allowInput
+        self.allowInput = allowInput
+        self.controllerSize = allowInput ? controllerSize : nil
         self.host = identity.fingerprint
         self.capture = capture
         self.input = input
@@ -147,7 +156,9 @@ public final class MacReceiver {
                     catch { try? await channel.message(["type": "error", "code": -7]) }
                     return
                 }
-                guard proof.codec == .desktop, allowDisplay else { throw TransferError.permission }
+                guard proof.codec == .desktop, allowDisplay || controllerSize != nil else {
+                    throw TransferError.permission
+                }
                 guard active == nil else { return try await channel.message(["type": "error", "code": -3]) }
                 active = link
                 stage = .config
@@ -175,12 +186,14 @@ public final class MacReceiver {
     private func close() {
         guard let link = active else { return }
         active = nil
+        stage = .closing
         link.cancel()
         work?.cancel()
         work = nil
         watchdog?.cancel()
         pending = nil
         geometry = nil
+        awaitingControllerPong = false
         lastInput = nil
         frames = MacFrameWindow()
         encoder = MacFrameEncoder()
@@ -246,15 +259,20 @@ public final class MacReceiver {
         let sequence: UInt32?
         let x, y, dx, dy, button, vertical, horizontal, code: Int?
         let down, display, adapt, video: Bool?
-        let text, role, strategy, display_target: String?
+        let text, role, strategy, display_target, video_scale: String?
         let width, height, rate_kbps: Int?
 
-        func displayRate() throws -> Int {
-            guard type == "config", display == true, role == "display",
+        func configuration(controller: Bool) throws -> Int {
+            guard type == "config", display == !controller, role == (controller ? "controller" : "display"),
                   video != nil, adapt != nil, ["auto", "office", "video"].contains(strategy ?? ""),
                   let rate_kbps, PCDisplayRate(rawValue: rate_kbps) != nil,
                   let width, let height, (1...4096).contains(width), (1...4096).contains(height)
             else { throw MacHostIdentity.Failure.protocolError }
+            if controller {
+                guard adapt == false, display_target == nil, video_scale == nil else {
+                    throw MacHostIdentity.Failure.protocolError
+                }
+            }
             if let display_target {
                 guard display_target == "viewport", adapt == true,
                       min(width, height) >= 600, width * height <= 8_847_360
@@ -273,7 +291,10 @@ public final class MacReceiver {
         let r = try JSONDecoder().decode(Request.self, from: data)
         switch stage {
         case .config:
-            rateKbps = try r.displayRate()
+            let controller = r.role == "controller"
+            rateKbps = try r.configuration(controller: controller)
+            if controller { return startController() }
+            guard allowDisplay else { throw invalid }
             encoder = MacFrameEncoder(rateKbps: rateKbps)
             frames = MacFrameWindow(rateKbps: rateKbps)
             stage = .stream
@@ -281,17 +302,23 @@ public final class MacReceiver {
             timeout(15)
             event(.sharing)
             nextFrame()
-        case .stream:
+        case .stream, .controller:
             if r.type == "stop" { return close() }
             if r.type == "pong" {
-                if frames.idlePong() { timeout(15) }
+                if stage == .controller {
+                    if awaitingControllerPong {
+                        awaitingControllerPong = false
+                        timeout(15)
+                    }
+                } else if frames.idlePong() { timeout(15) }
                 return
             }
-            if r.type == "video_error" { return }
+            if r.type == "video_error", stage == .stream { return }
             // Older viewers re-send config on every quality or display-mode change. The current
             // Mac sender keeps its original size, bitrate and codec, without resetting the canvas.
-            if r.type == "config" { _ = try r.displayRate(); return }
+            if r.type == "config" { _ = try r.configuration(controller: stage == .controller); return }
             if r.type == "ack" {
+                guard stage == .stream else { throw invalid }
                 guard let sent = try frames.acknowledge(r.sequence, at: now) else { return }
                 // Never extend another frame's life by accepting a partial or repeated ACK.
                 if let deadline = frames.ackDeadline { timeout(deadline - now) }
@@ -306,6 +333,11 @@ public final class MacReceiver {
                 if ["move_abs", "pointer_button", "pointer_wheel", "move", "wheel", "button", "key", "text"]
                     .contains(r.type) { return }
                 throw invalid
+            }
+            if stage == .controller {
+                guard let size = controllerSize?(), size == (w, h) else {
+                    return send(["type": "error", "code": -6], final: true)
+                }
             }
             switch r.type {
             case "move_abs", "pointer_button", "pointer_wheel":
@@ -350,6 +382,38 @@ public final class MacReceiver {
         if allowInput { result.append("input") }
         if shared != nil { result.append("files-v1") }
         return result
+    }
+
+    private func ready(width: Int, height: Int) {
+        send(["type": "ready", "width": width, "height": height, "codec": "adaptive-v3",
+              "tile": 64, "fps_limit": MacFrameWindow.fpsLimit,
+              "platform": "macos", "capabilities": capabilities])
+    }
+
+    private func startController() {
+        guard let current = active, let controllerSize, let (width, height) = controllerSize(),
+              (1...4096).contains(width), (1...4096).contains(height), width * height <= 8_847_360 else {
+            return send(["type": "error", "code": -6], final: true)
+        }
+        stage = .controller
+        geometry = (width, height)
+        timeout(15)
+        ready(width: width, height: height)
+        send(["type": "state", "width": width, "height": height, "display": false,
+              "adapted": false, "reason": "disabled"])
+        // No capture, frame ACKs or media deadlines on the controller channel.
+        work = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                guard let self, self.active === current, self.stage == .controller else { return }
+                guard let size = controllerSize(), size == (width, height) else {
+                    return self.send(["type": "error", "code": -6], final: true)
+                }
+                self.awaitingControllerPong = true
+                self.send(["type": "ping"])
+            }
+        }
+        event(.controlling(width: width, height: height))
     }
 
     // A write completion or a cumulative ACK can free space. Both converge on a single sampler.
@@ -405,9 +469,7 @@ public final class MacReceiver {
 
         let w = picture.image.width, h = picture.image.height
         if geometry == nil {
-            send(["type": "ready", "width": w, "height": h, "codec": "adaptive-v3",
-                  "tile": 64, "fps_limit": MacFrameWindow.fpsLimit,
-                  "platform": "macos", "capabilities": capabilities])
+            ready(width: w, height: h)
         }
         if geometry?.0 != w || geometry?.1 != h {
             geometry = (w, h)

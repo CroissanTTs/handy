@@ -190,6 +190,54 @@ final class PCSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testAppleControllerClient() async throws {
+        let (port, key, pin) = try pairForPython()
+        let folder = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["HANDY_TEST_DIR"]))
+        func waitForHost(_ name: String) async throws {
+            let file = folder.appendingPathComponent(name)
+            for _ in 0..<200 {
+                if FileManager.default.fileExists(atPath: file.path) { return }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTFail("Missing synthetic host marker \(name)")
+        }
+        for (index, mode) in [PCMode.control, .text].enumerated() {
+            let ready = expectation(description: "No-display state received")
+            var authorized = false
+            let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                      mode: mode, pair: false) { event in
+                switch event {
+                case .features(let features):
+                    authorized = features.macOS && features.input && !features.files
+                case .controlsReady:
+                    XCTAssertTrue(authorized)
+                    ready.fulfill()
+                case .metrics(let m):
+                    XCTAssertNil(m.requestedRate)
+                    XCTAssertEqual(m.mediaReceived, 0)
+                    XCTAssertEqual(m.frames, 0)
+                case .closed(let reason): XCTFail(reason)
+                default: XCTFail("Unexpected event for a controller")
+                }
+            }
+            client.start()
+            defer { client.stop() }
+            client.input(.text("before ready"))
+            await fulfillment(of: [ready], timeout: 5)
+            if mode == .control {
+                client.input(.relative(12, -8))
+                client.input(.scroll(120, 0))
+                client.input(.key(65, true))
+                client.input(.button(1, true))
+                client.input(.text("控制😀"))
+            } else { client.input(.text("纯文字🙂\n")) }
+            try await waitForHost("delivered-\(index + 1)")
+            client.stop()
+            try await waitForHost("released-\(index + 1)")
+        }
+    }
+
+    @MainActor
     func testPythonLiveRates() async throws {
         let (port, key, pin) = try pairForPython()
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["HANDY_TEST_DIR"])
