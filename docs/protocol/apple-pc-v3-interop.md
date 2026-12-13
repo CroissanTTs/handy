@@ -103,6 +103,21 @@ Mac 用户按[对照步骤](../apple-prototype.md#在同一个-mac-应用里对�
 
 测试用 `python -m pytest -q scripts/test_apple_diagnostics.py -k 'compare or comparison or probe_against'`。回环验证第一条连接零字节，第二条只有 TLS 握手，没有应用消息。HandyCheck r2 对照增量为 TCP 2、TLS 1、身份请求 0、批准 0、帧 0。接收端分别在等待 TLS 和认证时断开，两个结束事件没有固定顺序。另覆盖拒绝、无应答、无证书、握手拒绝、主机不符、重复点击、更改地址以及两个阶段的取消。`bash scripts/check-mac-entry.sh` 用合成结果验证独立进程读取、冲突、过期与清除。以上验证均在本机完成。
 
+### W-010 双向键盘
+
+[原始键盘样例](pc-v3-keys.json) 来自 Windows 分支 d2d96ed，与 1fb3371 逐字节相同。运行 `swift test --package-path ipad --filter PCKeyboard`。Swift 测试只使用内存，Windows 测试使用替代输入接收器。不得把样例送往真实桌面。
+
+| 方向 | 在内存中核对的内容 |
+| --- | --- |
+| Windows 控制 Mac | 14 组、52 个事件。每条 wire 都经过 PCKeys.macKey 和 MacKeyState，核对 Mac 键码、按下与松开、修饰状态及最终无残留。键码 0 是 A。 |
+| Apple 控制 Windows | 10 组、37 条消息。核对 J 头、键值或确认文字、UTF-16 代理对及模拟接收端的 42 个输入结构。另在 Windows 源码副本运行 `tests/test_pc_keyboard_contract.py`。 |
+
+Mac 发送端用 PC Set 1 将物理按键编码为 `0x100 | scan`，扩展键再置 `0x80`。主回车、数字键盘回车分别为 `0x11c` 和 `0x19c`。语义菜单使用明确的虚拟键，Windows 复制为 17 和 67，Win+E 为 91 和 69。按下时确定键码并保留至抬起。左右 Command 同时映射到 Ctrl 时只在最后一个抬起时松开。失焦或中断按相反顺序释放，忽略迟到的抬起事件。
+
+测试同时回放原始和实际会话路径。`held-modifier-with-repeat` 样例含多余的修饰键按下与抬起，真实会话会过滤已释放的抬起事件。`stop-releases` 样例直接结束，Apple 正常停止时会在 stop 前显式补发松键。两条路径的模拟 Windows 输入结果均与样例一致。Mac 端也会在连接意外结束时释放本会话仍持有的键。
+
+[Mac 实体键盘](../apple-prototype.md#mac-实体键盘)仅处理用户启用后送达该按钮的 AppKit 事件。`bash scripts/check-mac-entry.sh` 在离屏窗口核对焦点、快捷键、左右 Shift、Esc、改映射、切换输入框及受限模式。真实键盘布局、系统保留快捷键、输入法与实际注入仍需单独验收。
+
 ## 桌面指针与滚动
 
 桌面画面上的滚动使用现有的 `pointer_wheel`，在同一条消息中携带原图坐标和滚动量。浮动触控板使用 `wheel`，保持远端光标位置。正的 vertical 向上滚动，正的 horizontal 向右滚动。Mac 将横向值反号后交给 Quartz。两个分量都限制在有符号 16 位内。

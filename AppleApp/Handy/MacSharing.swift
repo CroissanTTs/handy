@@ -61,7 +61,7 @@ private final class Sharing: ObservableObject {
     private var approved = false
     private var dimensions = CGSize.zero
     private var displayID: CGDirectDisplayID?
-    private var keys = Set<CGKeyCode>()
+    private var keys = MacKeyState()
     private var buttons = Set<Int>()
     private let open: @MainActor (MacHostSetup) throws -> any MacListener
 
@@ -173,7 +173,7 @@ private final class Sharing: ObservableObject {
 
     private func apply(_ input: PCInput?) {
         guard let input else {
-            for key in keys.sorted() { keyboard(key, false) }
+            for transition in keys.release() { keyboard(transition) }
             for button in buttons.sorted() { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
             dimensions = .zero
             displayID = nil
@@ -201,7 +201,7 @@ private final class Sharing: ObservableObject {
             apply(.move(x, y))
             MacScroll.event(vertical: v, horizontal: h, at: point(x, y))?.post(tap: .cghidEventTap)
         case .key(let code, let down):
-            if let key = PCKeys.macKey(code) { keyboard(key, down) }
+            if let transition = keys.apply(code: code, down: down) { keyboard(transition) }
         case .text(let text):
             for scalar in text.unicodeScalars {
                 let units = Array(String(scalar).utf16)
@@ -218,10 +218,9 @@ private final class Sharing: ObservableObject {
         }
     }
 
-    private func keyboard(_ key: CGKeyCode, _ down: Bool) {
-        guard keys.contains(key) != down else { return }
-        if down { keys.insert(key) } else { keys.remove(key) }
-        let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
+    private func keyboard(_ transition: MacKeyState.Transition) {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
+        let keys = transition.modifiers
         var flags = CGEventFlags()
         if !keys.isDisjoint(with: [54, 55]) { flags.insert(.maskCommand) }
         if !keys.isDisjoint(with: [56, 60]) { flags.insert(.maskShift) }

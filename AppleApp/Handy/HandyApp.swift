@@ -318,6 +318,9 @@ struct Desktop: View {
     @State private var expanded = true
     @State private var stats = false
     @State private var pad = false
+    #if os(macOS)
+    @State private var commandAsControl = true
+    #endif
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -396,11 +399,22 @@ struct Desktop: View {
                         let mac = remote.features?.macOS == true
                         let modifier = mac ? 91 : 17
                         let key = mac ? "⌘" : "Ctrl+"
+                        #if os(macOS)
+                        MacKeyboard(command: mac || !commandAsControl ? .system : .control,
+                                    macHost: mac, send: remote.input)
+                            .frame(width: 184, height: 28)
+                        #endif
                         Menu("快捷键") {
                             Button("复制  \(key)C") { remote.chord([modifier, 67]) }
                             Button("粘贴  \(key)V") { remote.chord([modifier, 86]) }
                             Button("保存  \(key)S") { remote.chord([modifier, 83]) }
                             Button(mac ? "切换应用  ⌘Tab" : "切换窗口  Alt+Tab") { remote.chord([mac ? 91 : 18, 9]) }
+                            if !mac {
+                                Button("文件资源管理器  Win+E") { remote.chord([91, 69]) }
+                                #if os(macOS)
+                                Toggle("转发时将 ⌘ 映射为 Ctrl", isOn: $commandAsControl)
+                                #endif
+                            }
                             Button("回车") { remote.chord([13]) }
                             Button("退格") { remote.chord([8]) }
                             Button("Esc") { remote.chord([27]) }

@@ -1,5 +1,6 @@
 import AppKit
-import OfficeDisplayCore
+import IOKit.hidsystem
+@testable import OfficeDisplayCore
 import SwiftUI
 
 // Only renders the current process's hidden content view. No screen capture, global
@@ -39,6 +40,7 @@ struct MacEntryCheck {
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
         try checkLocalSummary()
+        try checkKeyboard()
         try checkScroll()
         try checkPointer()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
@@ -74,6 +76,76 @@ struct MacEntryCheck {
     private final class TestWindow: NSWindow {
         var focused = true
         override var isKeyWindow: Bool { focused }
+    }
+
+    /// Synthetic NSEvents are passed directly to the hidden button. Never enqueue system input.
+    private static func checkKeyboard() throws {
+        let bounds = NSRect(x: 0, y: 0, width: 320, height: 90)
+        let window = TestWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        let parent = NSView(frame: bounds)
+        window.contentView = parent
+        var inputs = [PCInput]()
+        let button = MacKeyboardButton(command: .control, macHost: false) { inputs.append($0) }
+        button.frame = NSRect(x: 5, y: 5, width: 184, height: 28)
+        parent.addSubview(button)
+        let field = NSTextField(frame: NSRect(x: 5, y: 44, width: 240, height: 24))
+        parent.addSubview(field)
+        window.layoutIfNeeded()
+        func key(_ code: UInt16, _ type: NSEvent.EventType = .keyDown,
+                 _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 1,
+                windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                isARepeat: false, keyCode: code) else { throw Failure("Missing synthetic key") }
+            return event
+        }
+        let copy = try key(8, .keyDown, .command)
+        guard !window.isVisible, !button.forwarding, !button.performKeyEquivalent(with: copy),
+              inputs.isEmpty else { throw Failure("Unrequested forwarding") }
+        button.performClick(nil)
+        guard button.forwarding, window.firstResponder === button else { throw Failure("Missing local focus") }
+        button.flagsChanged(with: try key(55, .flagsChanged, .command))
+        guard button.performKeyEquivalent(with: copy),
+              !button.performKeyEquivalent(with: try key(12, .keyDown, .command)) else {
+            throw Failure("Local or remote shortcut routed incorrectly")
+        }
+        button.keyUp(with: try key(8, .keyUp, .command))
+        button.flagsChanged(with: try key(55, .flagsChanged))
+        guard inputs == PCKeys.chord([17, 67]) else { throw Failure("Command shortcut was not balanced") }
+        inputs.removeAll()
+        let left = NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICELSHIFTKEYMASK)).union(.shift)
+        let both = left.union(NSEvent.ModifierFlags(rawValue: UInt(NX_DEVICERSHIFTKEYMASK)))
+        button.flagsChanged(with: try key(56, .flagsChanged, left))
+        button.flagsChanged(with: try key(60, .flagsChanged, both))
+        button.flagsChanged(with: try key(60, .flagsChanged, left))
+        button.keyDown(with: try key(0, .keyDown, left))
+        guard window.makeFirstResponder(field), !button.forwarding,
+              !button.performKeyEquivalent(with: copy),
+              inputs == [.key(298, true), .key(310, true), .key(310, false), .key(286, true),
+                         .key(286, false), .key(298, false)] else { throw Failure("Text field or modifier ownership") }
+        inputs.removeAll()
+        button.performClick(nil)
+        button.keyDown(with: try key(76))
+        button.keyDown(with: try key(53))
+        guard !button.forwarding, inputs == [.key(412, true), .key(412, false)] else {
+            throw Failure("Escape did not release the keypad")
+        }
+        inputs.removeAll()
+        button.performClick(nil)
+        button.flagsChanged(with: try key(62, .flagsChanged, .control))
+        window.focused = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        button.performClick(nil)
+        guard !button.forwarding, inputs == [.key(413, true), .key(413, false)] else {
+            throw Failure("Unfocused button retained or resumed input")
+        }
+        window.focused = true
+        button.performClick(nil)
+        button.flagsChanged(with: try key(55, .flagsChanged, .command))
+        button.configure(command: .system, macHost: false) { inputs.append($0) }
+        guard !button.forwarding, inputs.suffix(2) == [.key(17, true), .key(17, false)] else {
+            throw Failure("Changed mapping while key held")
+        }
+        print("Focused keyboard passed deliberate start, shortcut, both shifts, text field, Escape and focus loss")
     }
 
     private static func checkPointer() throws {
@@ -215,6 +287,28 @@ struct MacEntryCheck {
         entry.performClick(nil)
         settle(home)
         _ = try visible(home, "synthetic.start", "开始接收")
+        // The toolbar uses an unconnected model. The input trigger must also disappear
+        // when state or capabilities change without recreating the desktop.
+        let model = Remote()
+        model.address = "example.invalid"
+        model.features = try PCFeatures(platform: "windows", capabilities: ["input"])
+        model.ready = true
+        model.mode = .control
+        let desktop = show(Desktop(remote: model))
+        settle(desktop)
+        let button = try visible(desktop, "desktop.keyboard", "转发键盘 · ⌘ 对应 Ctrl")
+        guard button.intrinsicContentSize.width <= button.frame.width + 1 else {
+            throw Failure("Clipped keyboard button")
+        }
+        for mode in [PCMode.view, .text] {
+            model.mode = mode
+            settle(desktop)
+            guard find(desktop, "desktop.keyboard") == nil else { throw Failure("Restricted keyboard mode") }
+        }
+        model.mode = .desktop
+        model.features = try PCFeatures(platform: "macos", capabilities: [])
+        settle(desktop)
+        guard find(desktop, "desktop.keyboard") == nil else { throw Failure("Missing input capability") }
         // The second pass uses the same MacHome and an in-memory listener instead
         // of a network service. Only this instance ever receives a Start click.
         let fake = TestListener()

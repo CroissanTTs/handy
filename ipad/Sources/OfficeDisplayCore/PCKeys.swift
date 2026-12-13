@@ -33,5 +33,18 @@ public enum PCKeys {
         return keys
     }()
 
+    private static let scansByKey = Dictionary(uniqueKeysWithValues: mapping.compactMap { code, key in
+        (0x101...0x1fe).contains(code) ? (key, code) : nil
+    })
+
     public static func macKey(_ wireCode: Int) -> UInt16? { mapping[wireCode] }
+    public static func scanCode(_ macKey: UInt16) -> Int? { scansByKey[macKey] }
+
+    static func letter(_ macKey: UInt16) -> Int? {
+        letters.firstIndex(of: macKey).map { 65 + $0 }
+    }
+
+    public static func chord(_ keys: [Int]) -> [PCInput] {
+        keys.map { .key($0, true) } + keys.reversed().map { .key($0, false) }
+    }
 }

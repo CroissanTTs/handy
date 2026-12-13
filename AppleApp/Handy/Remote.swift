@@ -355,7 +355,6 @@ final class Remote: ObservableObject {
     }
 
     func chord(_ keys: [Int]) {
-        for key in keys { input(.key(key, true)) }
-        for key in keys.reversed() { input(.key(key, false)) }
+        PCKeys.chord(keys).forEach(input)
     }
 }
