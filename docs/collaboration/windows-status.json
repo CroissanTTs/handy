@@ -1,19 +1,20 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 1,
+  "revision": 2,
   "phase": "active",
-  "tested_commit": "9f90124f7ed72995b7636a8490714cbe1c29971c",
+  "tested_commit": "b0ae5b420465d28b7a73cfe7e0d19d742d65a815",
   "completed": [
-    "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。"
+    "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
+    "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。"
   ],
   "checks": [
-    "离线回放 tests/test_pc_interop_fixture.py 通过 2 项。已验证原始签名及错误通道拒绝、帧长度、序号、光标和 PNG 解码像素。",
-    "Mac 与 Windows 实机联调尚未验证。"
+    "42 项测试通过，覆盖 PC 协议样例、新 TLS 回环与离线重放、Windows 电脑会话、Mac 键位和 v3 协作。未接管真实桌面。",
+    "Windows 现有接收端 v0.10.1 正在监听。等待 Apple 真实客户端与接收端的可联调版本，首次配对仍需本机用户确认。"
   ],
   "next": [
-    "补充双向配对、显示确认、键鼠映射、掉线释放及文件传输的跨平台兼容性测试。",
-    "根据 Apple 端回执修复联调差异，记录流畅性和延迟指标。"
+    "验证 Windows 客户端显示确认时机和慢渲染下的积压，改善双向输入延迟。",
+    "补充 Mac 受控端文件传输和贴近真实画面的验收样例。"
   ],
   "requests": [
     {
@@ -23,6 +24,13 @@
       "acceptance": "在 codex/apple 的 docs/collaboration/apple-status.json 回报签名、核对码、序号与 PNG 像素校验结果，失败时提供首个有差异的字段。单独标明实机进度。"
     }
   ],
-  "replies": [],
+  "replies": [
+    {
+      "id": "A-001",
+      "revision": 1,
+      "status": "done",
+      "evidence": "1db137a 的 docs/protocol/pc-v3-sessions.json 已含 5 条有序双向会话，来自 Windows v0.10.0 公共基线 7dca67f 的临时 TLS 回环。涵盖首次拒绝 denied、允许 paired、正常显示与停止、会话撤销 -4、撤销后重连 -2。配套 tests/test_pc_sessions.py 校验每条签名、方向、确认和撤销释放。"
+    }
+  ],
   "blockers": []
 }
