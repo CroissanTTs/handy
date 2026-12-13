@@ -88,7 +88,7 @@ class Companion:
         self.label(heading, 'LAN Remote', 24).pack(side='left')
         ttk.Button(heading, text='连接电脑', style='Accent.TButton', command=self.connect_pc).pack(side='right', padx=(10, 0))
         ttk.Button(heading, text='打开传输文件夹', command=self.open_transfers).pack(side='right')
-        self.pc_banner = self.label(outer, '本机接收  /  Windows 与安卓', 11, '#b3c5d4')
+        self.pc_banner = self.label(outer, '本机接收  /  电脑与移动设备', 11, '#b3c5d4')
         self.pc_banner.pack(anchor='w', pady=(4, 0))
         self.status = tk.StringVar(value='准备启动接收端…')
         tk.Label(outer, textvariable=self.status, bg='#112b33', fg='#7de6d3',
@@ -145,7 +145,7 @@ class Companion:
                                  padx=6, pady=6, font=('Segoe UI', 10))
         self.qr_label.pack(pady=(14, 10))
         self.label(right, '在安卓 App 扫码，再在此处允许。', 10, '#b3c5d4', '#111d30').pack()
-        ttk.Button(right, text='已授权的 Windows 电脑', command=self.trusted_pcs).pack(fill='x', pady=(14, 0))
+        ttk.Button(right, text='已授权的电脑', command=self.trusted_pcs).pack(fill='x', pady=(14, 0))
         self.desktop_mode = tk.BooleanVar(value=runtime.stream_mode == 'desktop')
         self.saved_stream_mode = runtime.stream_mode
         ttk.Checkbutton(right, text='视频模式空闲省流', variable=self.desktop_mode,
@@ -331,9 +331,9 @@ class Companion:
             return
         viewer = getattr(self.runtime.office, 'pc_viewer', None)
         if viewer:
-            self.pc_banner.config(text=f'远程桌面连接中    {viewer[2]}    ·    可在“已授权的 Windows 电脑”中撤销', fg='#81e2cc')
+            self.pc_banner.config(text=f'远程桌面连接中    {viewer[2]}    ·    可在“已授权的电脑”中撤销', fg='#81e2cc')
         else:
-            self.pc_banner.config(text='本机接收  /  Windows 与安卓', fg='#b3c5d4')
+            self.pc_banner.config(text='本机接收  /  电脑与移动设备', fg='#b3c5d4')
         if not self.working and not self.approval_prompt and self.runtime.client is not None:
             self.background(self.runtime.approval_requests, self.update_requests)
         self.root.after(1500, self.poll_requests)

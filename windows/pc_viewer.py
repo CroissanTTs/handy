@@ -19,6 +19,14 @@ SHORTCUTS = (
     ('关闭远端窗口    Alt + F4', (18, 115)), ('菜单键', (93,)), ('Print Screen', (44,)),
 )
 
+MAC_SHORTCUTS = (
+    ('全选    ⌘ A', (91, 65)), ('复制    ⌘ C', (91, 67)),
+    ('粘贴    ⌘ V', (91, 86)), ('撤销    ⌘ Z', (91, 90)),
+    ('保存    ⌘ S', (91, 83)), ('切换应用    ⌘ Tab', (91, 9)),
+    ('聚焦搜索    ⌘ 空格', (91, 32)), ('切换输入法    Control 空格', (17, 32)),
+    ('关闭窗口    ⌘ W', (91, 87)), ('切换全屏    Control ⌘ F', (17, 91, 70)),
+)
+
 
 def menu(parent, title):
     widget = tk.Menubutton(parent, text=title + ' ▾', bg='#203653', fg=TEXT, activebackground='#304c70',
@@ -41,6 +49,7 @@ class Viewer:
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.closed = self.full = False
         self.keyboard = tk.BooleanVar(self.window, True)
+        self.mac_keys = tk.BooleanVar(self.window, False)
         self.adapt = tk.BooleanVar(self.window, config['adapt'])
         self.mode = tk.StringVar(self.window, config['strategy'])
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
@@ -68,10 +77,15 @@ class Viewer:
         picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
         keys = menu(header, '键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
-        keys.add_command(label='下一组按键附加 Win 键', command=self.arm_win)
+        keys.add_checkbutton(label='控制 Mac 时将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
+                             command=self.change_keys)
+        keys.add_command(label='下一组按键附加 Win / ⌘', command=self.arm_win)
         keys.add_separator()
-        for title, codes in SHORTCUTS:
-            keys.add_command(label=title, command=lambda seq=codes: self.chord(seq))
+        for platform, shortcuts in (('Windows 快捷键', SHORTCUTS), ('Mac 快捷键', MAC_SHORTCUTS)):
+            group = tk.Menu(keys, tearoff=False, font=('Segoe UI', 10))
+            keys.add_cascade(label=platform, menu=group)
+            for title, codes in shortcuts:
+                group.add_command(label=title, command=lambda seq=codes: self.chord(seq))
         button(header, '输入文字', self.text_box)
         clip = menu(header, '剪贴板')
         clip.add_checkbutton(label='跨机 Ctrl+C / Ctrl+V', variable=self.clip_option, command=self.toggle_clipboard)
@@ -136,7 +150,8 @@ class Viewer:
                                and self.clip_job is None)
         if self.win_next or self.clip_job:
             return
-        self.note.set('控制中  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled else
+        mode = '左 Ctrl → ⌘，右 Ctrl → Control' if self.controls.mac_shortcuts else '控制中'
+        self.note.set(mode + '  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled else
                       ('键盘留在本机  ·  可在“键盘”中切换' if not self.keyboard.get() else '点击画面控制'))
 
     def release(self):
@@ -155,7 +170,17 @@ class Viewer:
         self.canvas.focus_set()
         self.route()
         self.win_next = True
-        self.note.set('下一组按键将附加远端 Win 键')
+        self.note.set('下一组按键将附加远端 Win / ⌘')
+
+    def change_keys(self):
+        if self.clip_job:
+            self.mac_keys.set(self.controls.mac_shortcuts)
+            self.note.set('请在剪贴板传输结束后切换键位')
+            return
+        self.release()
+        self.controls.set_mac_shortcuts(self.mac_keys.get())
+        self.canvas.focus_set()
+        self.focused()
 
     def toggle_clipboard(self):
         self.cross_keys = self.clip_option.get()
@@ -171,16 +196,18 @@ class Viewer:
             self.events.put(None)
             return
         if (self.cross_keys and down and vk in (67,86) and keys and
+                (not self.controls.mac_shortcuts or 0x5b in self.controls.keys) and
                 all(k in (17,162,163) for k in keys) and not self.win_next):
             self.controls.release()
             self.events.put(('clipboard', vk))
             return
         if self.win_next and down:
             self.win_next = False
-            self.controls.keys[0x5b] = 0x5b
-            self.desktop.send(dict(type='key', code=0x5b, down=True))
+            if self.controls.wire_code(vk, params) != 0x5b:
+                self.controls.keys[0x5b] = 0x5b
+                self.desktop.send(dict(type='key', code=0x5b, down=True))
         self.controls.key(vk, params, down)
-        if not down and 0x5b in self.controls.keys and vk not in (16,17,18, *range(160,166)):
+        if not down and self.controls.keys.get(0x5b) == 0x5b and vk not in (16,17,18, *range(160,166)):
             self.controls.keys.pop(0x5b)
             self.desktop.send(dict(type='key', code=0x5b, down=False))
 
@@ -230,7 +257,8 @@ class Viewer:
         self.release()
         self.paste, self.copy = paste, copy
         send = self.desktop.send
-        trigger = (lambda: Controls(send).chord(17, 67)) if copy else None
+        modifier = self.controls.shortcut_modifier
+        trigger = (lambda: Controls(send).chord(modifier, 67)) if copy else None
         self.clip_job = Job(Peer(self.hub.data, self.address),
                             lambda job: pc_clipboard.exchange(job.peer, push, job.progress, trigger))
 
@@ -335,7 +363,7 @@ class Viewer:
             if job.done.is_set():
                 self.clip_job = None
                 if self.paste and not job.error and self.window.focus_get() == self.canvas:
-                    self.chord((17,86))
+                    self.chord((self.controls.shortcut_modifier,86))
                 else:
                     self.route()
                 self.note.set(job.error or '剪贴板已同步')

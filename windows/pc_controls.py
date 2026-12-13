@@ -36,11 +36,29 @@ class Controls:
         self.send = send
         self.keys = {}
         self.buttons = set()
+        self.mac_shortcuts = False
+
+    @property
+    def shortcut_modifier(self):
+        return 0x5b if self.mac_shortcuts else 17
+
+    def set_mac_shortcuts(self, enabled):
+        # Key-up must be sent in the same layout as the corresponding key-down.
+        if bool(enabled) != self.mac_shortcuts:
+            self.release()
+            self.mac_shortcuts = bool(enabled)
+
+    def wire_code(self, vk, params):
+        # Left Ctrl acts as Command. Right Ctrl (E0 1D) stays a genuine Control
+        # key for terminals and Ctrl-click.
+        if self.mac_shortcuts and (vk == 0xa2 or (vk == 17 and not params & (1 << 24))):
+            return 0x5b
+        return physical_key(vk, params)
 
     def key(self, vk, params, down):
         if not 1 <= vk <= 254 or vk in (0x5b, 0x5c, 0xe5, 0xe7):
             return
-        code = physical_key(vk, params)
+        code = self.wire_code(vk, params)
         if down:
             if code in self.keys:
                 if vk in (16, 17, 18, 20, 144, 145, *range(160, 166)):

@@ -88,7 +88,7 @@ def launch(task):
 
 
 def trusted_pcs(root, data):
-    window, body = panel(root, '已授权的 Windows 电脑')
+    window, body = panel(root, '已授权的电脑')
     line(body, '允许访问本机的电脑', 18, TEXT).pack(anchor='w')
     line(body, '撤销后，该电脑的现有连接会断开。下次访问需要重新授权。').pack(anchor='w', pady=(6,14))
     pairs = pc_pairing.PcPairs(data)
