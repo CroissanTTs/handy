@@ -82,6 +82,99 @@ final class PCVideoTests: XCTestCase {
         print("PC synthetic AVC maximum RGB channel difference: \(largestDifference)")
     }
 
+    // W-013. Reuse the synthetic green 64x64 PNG, cursor and full reset from
+    // the Windows fixtures. Only the envelope geometry and sequence change.
+    func testSelfContainedPNGAfterJPEGAndAVC() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("docs/protocol/pc-v3-fixture.json"))
+        let fixture = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let items = try XCTUnwrap(fixture["packets"] as? [[String: Any]])
+        let office = try items.filter { ($0["kind"] as? String) != "J" }.map { try Data(wire($0).dropFirst(5)) }
+        let video = try packets().map { try Data(wire($0).dropFirst(5)) }
+        XCTAssertEqual(Array(office[2][15..<19]), [0, 0, 0, 1])
+        XCTAssertEqual(Array(office[2][31..<35]), [0, 0, 0, 161])
+
+        for avc in [false, true] {
+            let size = avc ? (321, 181) : (128, 64)
+            let base = avc ? video[4] : office[0]
+            func next(_ packet: Data, _ sequence: UInt32) -> Data {
+                var result = packet
+                result.replaceSubrange(2..<6, with: withUnsafeBytes(of: sequence.bigEndian) { Data($0) })
+                result.replaceSubrange(6..<10, with: base[6..<10])
+                return result
+            }
+            func start(_ media: PCMediaStream) throws -> PCFrame {
+                if avc {
+                    guard case .frame = try media.consume(.h264, video[3], geometry: size)
+                    else { throw PCDecoder.Failure.video }
+                }
+                guard case .frame(let frame) = try media.consume(avc ? .h264 : .visual, base, geometry: size)
+                else { throw PCDecoder.Failure.image }
+                return frame
+            }
+            for cursorFirst in [false, true] {
+                let media = PCMediaStream(video: avc)
+                let original = try start(media)
+                let initial = try rgb(original.image)
+                var sequence = original.sequence
+                func apply(_ packet: Data) throws -> PCFrame {
+                    sequence += 1
+                    guard case .frame(let frame) = try media.consume(.tiles, next(packet, sequence), geometry: size)
+                    else { throw PCDecoder.Failure.tile }
+                    XCTAssertEqual(frame.sequence, sequence)
+                    return frame
+                }
+                if cursorFirst {
+                    let cursor = try apply(office[4])
+                    XCTAssertTrue(cursor.image === original.image)
+                    XCTAssertEqual([cursor.x, cursor.y], [27, 16])
+                    XCTAssertNil(media.hardwareVideo)
+                }
+                let patch = try apply(office[2])
+                XCTAssertNil(media.hardwareVideo)
+                XCTAssertEqual([patch.x, patch.y], [18, 8])
+                var expected = initial
+                for y in 0..<64 {
+                    for x in 0..<64 {
+                        let i = (y * size.0 + x) * 4
+                        expected[i] = 82
+                        expected[i + 1] = 168
+                        expected[i + 2] = 130
+                    }
+                }
+                XCTAssertTrue(try rgb(patch.image) == expected, "PNG must leave the rest of the base intact")
+                let cursor = try apply(office[4])
+                XCTAssertTrue(cursor.image === patch.image)
+                XCTAssertTrue(cursor.visible)
+                let reset = avc ? video[5] : office[1]
+                let independent = try XCTUnwrap(PCDecoder().decode(.tiles, reset))
+                let restored = try apply(reset)
+                XCTAssertTrue(try rgb(restored.image) == rgb(independent.image))
+                XCTAssertTrue(try rgb(original.image) == initial)
+                XCTAssertTrue(try rgb(patch.image) == expected)
+            }
+            let media = PCMediaStream(video: avc)
+            let frame = try start(media)
+            // An ID from a pre-video cache cannot supply the first patch.
+            XCTAssertThrowsError(try media.consume(.tiles, next(office[3], frame.sequence + 1), geometry: size))
+            let wrong = PCMediaStream(video: avc)
+            _ = try start(wrong)
+            var mismatch = next(office[2], frame.sequence + 1)
+            mismatch[7] &+= 1
+            XCTAssertThrowsError(try wrong.consume(.tiles, mismatch, geometry: size))
+            if avc {
+                let interrupted = PCMediaStream(video: true)
+                _ = try start(interrupted)
+                guard case .frame = try interrupted.consume(.tiles, next(office[2], 6), geometry: size),
+                      case .repair = try interrupted.consume(.h264, next(video[4], 7), geometry: size),
+                      case .waiting = try interrupted.consume(.tiles, next(office[2], 8), geometry: size),
+                      case .frame = try interrupted.consume(.tiles, next(video[5], 9), geometry: size)
+                else { return XCTFail("After F, an AVC prediction needs a new keyframe. Lost bases require reset.") }
+            }
+        }
+    }
+
     func testRejectsIncompleteOrJoinedPicturesAndDimensionMismatch() throws {
         let packets = try packets()
         let first = try Data(wire(packets[0]).dropFirst(5))

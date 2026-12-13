@@ -26,6 +26,7 @@ actor MacFrameEncoder {
         let patches: Int
         let references: Int
         let isRepair: Bool
+        let isScroll: Bool
         var cursorOnly: Bool { wire.count == 24 }
     }
 
@@ -44,6 +45,11 @@ actor MacFrameEncoder {
 
     private struct Region {
         let x, y, width, height: Int
+    }
+
+    private struct Scroll {
+        let destination: Region
+        let offset: Int  // Source row minus destination row.
     }
 
     /// Normalize stride, pixel format and color space before comparing captures. The bitmap's
@@ -100,6 +106,109 @@ actor MacFrameEncoder {
                 }
             }
             return changes
+        }
+
+        // Exclude fixed sidebars, including those with a different pattern on each row.
+        // All columns outside the result are byte-identical at their original positions.
+        private func changedColumns(from base: Bitmap) -> Range<Int> {
+            let bytes = context.data!, old = base.context.data!
+            var left = width, right = 0
+            for y in 0..<height {
+                let a = bytes + y * width * 4, b = old + y * width * 4
+                if left > 0, memcmp(a, b, left * 4) != 0 {
+                    var x = 0
+                    while x < left && memcmp(a + x * 4, b + x * 4, 4) == 0 { x += 1 }
+                    left = x
+                }
+                if right < width, memcmp(a + right * 4, b + right * 4, (width - right) * 4) != 0 {
+                    var x = width
+                    while x > right && memcmp(a + (x - 1) * 4, b + (x - 1) * 4, 4) == 0 { x -= 1 }
+                    right = x
+                }
+                if left == 0 && right == width { break }
+            }
+            return min(left, right)..<right
+        }
+
+        // Fingerprints only nominate a vertical shift. Never use them as proof of equality.
+        func scroll(from base: Bitmap) -> Scroll? {
+            guard height >= 128 else { return nil }
+            let columns = changedColumns(from: base)
+            guard columns.count >= 64 else { return nil }
+            let step = (columns.count + 95) / 96
+            func signature(_ pointer: UnsafeRawPointer, _ y: Int) -> UInt64 {
+                let row = pointer + y * width * 4
+                var key: UInt64 = 0
+                for x in stride(from: columns.lowerBound, to: columns.upperBound, by: step) {
+                    key = (key &* 16_777_619) ^ UInt64(row.load(fromByteOffset: x * 4, as: UInt32.self))
+                }
+                return key
+            }
+            let old = base.context.data!, bytes = context.data!
+            let keys = (0..<height).map { signature(old, $0) }
+            var rows = [UInt64: [Int]]()
+            for (y, key) in keys.enumerated() { rows[key, default: []].append(y) }
+            var votes: [Int: (count: Int, first: Int, last: Int)] = [:]
+            for y in 0..<height {
+                let key = signature(bytes, y)
+                guard keys[y] != key, let matches = rows[key], matches.count <= 64 else { continue }
+                for source in matches where abs(source - y) <= 512 {
+                    let delta = source - y
+                    let vote = votes[delta] ?? (0, y, y)
+                    votes[delta] = (vote.count + 1, vote.first, y)
+                }
+            }
+            guard let (offset, vote) = votes.max(by: {
+                if $0.value.count != $1.value.count { return $0.value.count < $1.value.count }
+                if abs($0.key) == abs($1.key) { return $0.key < $1.key }
+                return abs($0.key) > abs($1.key)
+            }), vote.count >= 8, vote.last - vote.first >= 63 else { return nil }
+
+            // Repeated blank rows cannot vote but can still belong to the move.
+            // Extend across exact matches, trimming unchanged outer margins.
+            func edge(from anchor: Int, by step: Int) -> Int {
+                var end = anchor, y = anchor + step
+                while (0..<height).contains(y), (0..<height).contains(y + offset) {
+                    let start = (y * width + columns.lowerBound) * 4
+                    if memcmp(bytes + start, old + start + offset * width * 4, columns.count * 4) != 0 { break }
+                    if memcmp(bytes + start, old + start, columns.count * 4) != 0 { end = y }
+                    y += step
+                }
+                return end
+            }
+            let top = edge(from: vote.first, by: -1), bottom = edge(from: vote.last, by: 1)
+            let target = Region(x: columns.lowerBound, y: top, width: columns.count, height: bottom - top + 1)
+            return Scroll(destination: target, offset: offset)
+        }
+
+        // Compare against the exact result of applying COPY to the previous capture.
+        // This also catches edits between the sample columns. Pack short exposed strips
+        // from their first changed row, without rounding up to a full row of tiles.
+        func residuals(from base: Bitmap, after scroll: Scroll) -> [Region]? {
+            let old = base.context.data!, bytes = context.data!, p = scroll.destination
+            let moved = p.y..<(p.y + p.height)
+            let width = self.width, height = self.height
+            var regions = [Region](), area = 0
+            for x in stride(from: p.x, to: p.x + p.width, by: 64) {
+                let w = min(64, p.x + p.width - x)
+                var first: Int?, last = 0
+                for y in 0...height {
+                    if let start = first, y == height || y - start == 64 {
+                        let h = last - start + 1
+                        area += w * h
+                        guard regions.count < 64, area <= width * height / 4 else { return nil }
+                        regions.append(Region(x: x, y: start, width: w, height: h))
+                        first = nil
+                    }
+                    if y == height { break }
+                    let source = moved.contains(y) ? y + scroll.offset : y
+                    if memcmp(bytes + (y * width + x) * 4, old + (source * width + x) * 4, w * 4) != 0 {
+                        if first == nil { first = y }
+                        last = y
+                    }
+                }
+            }
+            return regions
         }
 
         func tile(_ p: Region) -> Tile {
@@ -202,6 +311,29 @@ actor MacFrameEncoder {
         mutating func covered(_ regions: [Region]) {
             for p in regions { pending[(p.y / 64) * columns + p.x / 64] = false }
         }
+
+        // A copy moves the viewer's JPEG approximation too. A shifted tile may
+        // straddle two source rows. Carry over both using the pre-copy map, keep
+        // partial edges conservative, and never replenish this JPEG's budget.
+        mutating func moved(_ scroll: Scroll) {
+            quietSince = nil
+            let prior = pending, p = scroll.destination
+            for row in (p.y / 64)...((p.y + p.height - 1) / 64) {
+                let top = max(row * 64, p.y)
+                let bottom = min(row * 64 + 63, p.y + p.height - 1)
+                let first = (top + scroll.offset) / 64
+                let last = (bottom + scroll.offset) / 64
+                for col in (p.x / 64)...((p.x + p.width - 1) / 64) {
+                    let index = row * columns + col
+                    if prior[first * columns + col] || prior[last * columns + col] {
+                        pending[index] = true
+                        next = min(next, index)
+                    } else if bottom - top == 63 && col * 64 >= p.x && (col + 1) * 64 <= p.x + p.width {
+                        pending[index] = false
+                    }
+                }
+            }
+        }
     }
 
     private var previous: Bitmap?
@@ -236,6 +368,7 @@ actor MacFrameEncoder {
             // packet stays pending, without publishing its cache ID in this batch.
             let result = try batch.append(region, from: bitmap, limit: limit, tileLimit: min(6144, limit))
             if result == .full { break }
+            if result == .added { plan.pending[index] = false }
             plan.next += 1
         }
         if batch.count > 0 { plan.remainingBytes -= 24 + batch.body.count }
@@ -251,6 +384,36 @@ actor MacFrameEncoder {
         CGImageDestinationAddImage(destination, image, options)
         guard CGImageDestinationFinalize(destination) else { throw PCDecoder.Failure.image }
         return data as Data
+    }
+
+    private func preview(_ image: CGImage) throws -> Data {
+        // Avoid charging more than eight seconds at the negotiated rate for one V.
+        // This is a media budget, not a deadline for delivery or presentation.
+        let limit = min(1_048_576, rateKbps * 125 * 8) - 19
+        for quality in [0.7, 0.45, 0.25, 0.16] {
+            try Task.checkCancellation()
+            let jpeg = try Self.compress(image, as: .jpeg, quality: quality)
+            if jpeg.count <= limit { return jpeg }
+            if jpeg.count > limit * 3 { break }
+        }
+        // High-frequency detail can exceed the wire limit even at minimum JPEG
+        // quality. Smooth only the preview. Input coordinates, the delta reference
+        // and all subsequent PNGs still use the original full-resolution capture.
+        let w = image.width, h = image.height
+        let full = try Bitmap(width: w, height: h)
+        full.context.interpolationQuality = .high
+        for divisor in [4, 8, 16, 32] {
+            try Task.checkCancellation()
+            let small = try Bitmap(width: max(1, w / divisor), height: max(1, h / divisor))
+            small.context.interpolationQuality = .high
+            small.draw(image)
+            guard let reduced = small.context.makeImage() else { throw PCDecoder.Failure.image }
+            full.draw(reduced)
+            guard let smooth = full.context.makeImage() else { throw PCDecoder.Failure.image }
+            let jpeg = try Self.compress(smooth, as: .jpeg, quality: 0.25)
+            if jpeg.count <= limit { return jpeg }
+        }
+        throw PCDecoder.Failure.image
     }
 
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
@@ -270,7 +433,7 @@ actor MacFrameEncoder {
         let point = Cursor(picture)
 
         func packet(_ kind: OfficeWire.Kind, body: Data, patches: Int = 0, references: Int = 0,
-                    isRepair: Bool = false) -> Encoded {
+                    isRepair: Bool = false, scroll: Scroll? = nil) -> Encoded {
             var wire = Data(capacity: 24 + body.count)
             wire.put(UInt32(20 + body.count))
             wire.append(contentsOf: [kind.rawValue, 1, kind == .visual ? 3 : 2])
@@ -280,13 +443,19 @@ actor MacFrameEncoder {
             wire.put(point.x)
             wire.put(point.y)
             wire.append(point.visible ? 1 : 0)
-            // F has zero copies and a 16-bit patch count. V has a 32-bit JPEG length.
-            wire.put(UInt32(kind == .visual ? body.count : patches))
+            // F has two 16-bit counts (copies, patches). V has a 32-bit JPEG length.
+            if kind == .visual {
+                wire.put(UInt32(body.count))
+            } else {
+                wire.put(UInt16(scroll == nil ? 0 : 1))
+                wire.put(UInt16(patches))
+            }
             wire.append(body)
             scratch = previous
             previous = bitmap
             cursor = point
-            return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair)
+            return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
+                           isScroll: scroll != nil)
         }
 
         if let previous, let regions = bitmap.changes(from: previous) {
@@ -309,21 +478,33 @@ actor MacFrameEncoder {
                 repair?.covered(regions)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
             }
+        } else if let previous, let scroll = bitmap.scroll(from: previous),
+                  let regions = bitmap.residuals(from: previous, after: scroll) {
+            try Task.checkCancellation()
+            var batch = Batch(cache: cache)
+            let p = scroll.destination
+            for n in [p.x, p.y + scroll.offset, p.x, p.y, p.width, p.height] {
+                batch.body.put(UInt16(n))
+            }
+            for region in regions {
+                if try batch.append(region, from: bitmap, limit: patchBudget) != .added { break }
+            }
+            if batch.count == regions.count {
+                cache = batch.cache
+                repair?.moved(scroll)
+                return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references,
+                              scroll: scroll)
+            }
         }
 
         guard let image = bitmap.context.makeImage() else { throw PCDecoder.Failure.image }
-        for quality in [0.7, 0.45, 0.25] {
-            try Task.checkCancellation()
-            let jpeg = try Self.compress(image, as: .jpeg, quality: quality)
-            guard jpeg.count + 19 <= 1_048_576 else { continue }
-            cache = Cache()
-            repair = Repair(width: w, height: h, rateKbps: rateKbps)
-            // Allow a single high-entropy tile even on a plain desktop. Bound larger updates
-            // by the last full frame and an absolute limit to avoid long bursts on slow links.
-            patchBudget = min(128 * 1024, max(16 * 1024, jpeg.count))
-            return packet(.visual, body: jpeg)
-        }
-        throw PCDecoder.Failure.image
+        let jpeg = try preview(image)
+        cache = Cache()
+        repair = Repair(width: w, height: h, rateKbps: rateKbps)
+        // Allow a single high-entropy tile even on a plain desktop. Bound larger updates
+        // by the last full frame and an absolute limit to avoid long bursts on slow links.
+        patchBudget = min(128 * 1024, max(16 * 1024, jpeg.count))
+        return packet(.visual, body: jpeg)
     }
 }
 #endif

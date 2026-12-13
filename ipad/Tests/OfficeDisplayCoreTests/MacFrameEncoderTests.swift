@@ -372,6 +372,145 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual([m.patches, m.references], [3, 1])
     }
 
+    func testFullHDScrollReusesPixelsInBothDirections() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let original = try MacTestPicture.scrolling(0)
+        let initial = try await encode(encoder, 1, original)
+        var last = try decode(initial, decoder, .visual, 1)
+        _ = try await encoder.encode(original, sequence: 2, at: 0)
+        for tick in 1...16 {
+            guard let packet = try await encoder.encode(original, sequence: last.sequence + 1,
+                                                        at: Double(tick)) else { break }
+            last = try decode(packet, decoder, .tiles, last.sequence + 1)
+        }
+        XCTAssertEqual(try rgb(last.image), try rgb(original.image))
+        for offset in [23, 8] {
+            let next = try MacTestPicture.scrolling(offset)
+            let full = try await encode(MacFrameEncoder(), 1, next)
+            let packet = try await encode(encoder, last.sequence + 1, next)
+            print("Scroll \(offset): \(packet.wire.count) B vs JPEG \(full.wire.count) B")
+            XCTAssertLessThan(packet.wire.count * 3, full.wire.count)
+            let header = try OfficeWire.header(packet.wire.prefix(5))
+            guard header.kind == .tiles else { return XCTFail("Expected a copy and the exposed strip") }
+            XCTAssertEqual(Array(packet.wire[20...21]), [0, 1])
+            last = try decode(packet, decoder, .tiles, last.sequence + 1)
+            XCTAssertEqual(try rgb(last.image), try rgb(next.image))
+        }
+    }
+
+    func testScrollDuringPartialRepairRestartsQuietPeriodAndMovesUnfinishedContent() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let page = try MacTestPicture.scrolling(0, width: 1024, height: 768)
+        let moved = try MacTestPicture.scrolling(31, width: 1024, height: 768, edit: true)
+        try decode(try await encode(encoder, 1, page), decoder, .visual, 1)
+        _ = try await encoder.encode(page, sequence: 2, at: 0)
+        let first = try await encoder.encode(page, sequence: 2, at: 1)
+        let partial = try XCTUnwrap(first)
+        XCTAssertEqual(partial.patches, 64)
+        try decode(partial, decoder, .tiles, 2)
+        let next = try await encoder.encode(moved, sequence: 3, at: 1.1)
+        let motion = try XCTUnwrap(next)
+        XCTAssertFalse(motion.isRepair)
+        XCTAssertEqual(Array(motion.wire[20...21]), [0, 1])
+        var last = try decode(motion, decoder, .tiles, 3)
+        let settle = try await encoder.encode(moved, sequence: 4, at: 1.2)
+        XCTAssertNil(settle, "A scroll starts a fresh stillness check")
+        let early = try await encoder.encode(moved, sequence: 4, at: 1.69)
+        XCTAssertNil(early)
+        for tick in 2...12 {
+            let number = last.sequence + 1
+            if let packet = try await encoder.encode(moved, sequence: number, at: Double(tick)) {
+                XCTAssertTrue(packet.isRepair)
+                last = try decode(packet, decoder, .tiles, number)
+            }
+        }
+        XCTAssertEqual(try rgb(last.image), try rgb(moved.image))
+    }
+
+    func testCopyWithoutExposedPixelsCountsAsOneDelta() async throws {
+        func page(shifted: Bool) throws -> HostPicture {
+            try MacTestPicture.draw(256, 256) { canvas in
+                for y in 0..<256 {
+                    let line = shifted && y < 240 ? y + 16 : y
+                    canvas.setFillColor(gray: CGFloat(line) / 255, alpha: 1)
+                    canvas.fill(CGRect(x: 0, y: y, width: 256, height: 1))
+                }
+            }
+        }
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let original = try page(shifted: false), next = try page(shifted: true)
+        try decode(try await encode(encoder, 1, original), decoder, .visual, 1)
+        _ = try await encoder.encode(original, sequence: 2, at: 0)
+        let restoration = try await encoder.encode(original, sequence: 2, at: 1)
+        let prior = try decode(try XCTUnwrap(restoration), decoder, .tiles, 2)
+        let motion = try await encode(encoder, 3, next)
+        XCTAssertEqual(motion.wire.count, 36)
+        XCTAssertEqual(motion.patches, 0)
+        XCTAssertFalse(motion.cursorOnly)
+        let frame = try decode(motion, decoder, .tiles, 3)
+        XCTAssertEqual(try rgb(frame.image), try rgb(next.image))
+        XCTAssertEqual(try rgb(prior.image), try rgb(original.image))
+        var m = MacHostMetrics(start: 0)
+        _ = m.record(motion, began: 0, captured: 0.001, now: 0.002)
+        XCTAssertEqual([m.fullFrames, m.tileFrames, m.cursorFrames], [0, 1, 0])
+        XCTAssertEqual([m.scrollFrames, m.scrollBytes, m.repairFrames, m.repairBytes], [1, 36, 0, 0])
+        XCTAssertEqual(m.mediaBytes, 36)
+    }
+
+    func testDense4KDocumentKeepsNativeGeometryAndScrolls() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let page = try MacTestPicture.scrolling(0, width: 3840, height: 2160)
+        let first = try await encode(encoder, 1, page)
+        XCTAssertLessThanOrEqual(first.wire.count - 5, 1_048_576)
+        var frame = try decode(first, decoder, .visual, 1)
+        XCTAssertEqual([frame.image.width, frame.image.height], [3840, 2160])
+        _ = try await encoder.encode(page, sequence: 2, at: 0)
+        for tick in 1...64 {
+            guard let packet = try await encoder.encode(page, sequence: frame.sequence + 1,
+                                                        at: Double(tick)) else { break }
+            frame = try decode(packet, decoder, .tiles, frame.sequence + 1)
+        }
+        XCTAssertEqual(try rgb(frame.image), try rgb(page.image))
+        // Blank rows around the viewport do not vote. Missing them can force two
+        // strips of ~60 patches, exceeding the single-frame limit on a 4K screen.
+        for offset in [23, 46, 69, 46, 23, 0] {
+            let moved = try MacTestPicture.scrolling(offset, width: 3840, height: 2160, edit: offset == 23)
+            let motion = try await encode(encoder, frame.sequence + 1, moved)
+            guard motion.isScroll else { return XCTFail("Unexpected full frame at offset \(offset)") }
+            XCTAssertLessThanOrEqual(motion.patches, 64)
+            XCTAssertLessThan(motion.wire.count * 4, first.wire.count)
+            frame = try decode(motion, decoder, .tiles, frame.sequence + 1)
+            XCTAssertEqual(try rgb(frame.image), try rgb(moved.image))
+            print("Scroll 4K: \(motion.wire.count) B vs initial \(first.wire.count) B")
+        }
+    }
+
+    func testComplex4KPreviewDoesNotBreakSessionOrReplaceTheReference() async throws {
+        let noisy = try MacTestPicture.draw(3840, 2160) { canvas in
+            let pixels = canvas.data!.assumingMemoryBound(to: UInt32.self)
+            var state: UInt32 = 2735
+            for i in 0..<(3840 * 2160) {
+                state = state &* 1664525 &+ 1013904223
+                pixels[i] = state | 0xff00_0000
+            }
+        }
+        for rate in [256, 4096] {
+            let encoder = MacFrameEncoder(rateKbps: rate)
+            let preview = try await encode(encoder, 1, noisy)
+            XCTAssertLessThanOrEqual(preview.wire.count - 5, min(1_048_576, rate * 125 * 8))
+            let decoder = PCDecoder()
+            let first = try decode(preview, decoder, .visual, 1)
+            XCTAssertEqual([first.image.width, first.image.height], [3840, 2160])
+            let cursor = HostPicture(image: noisy.image, cursor: CGPoint(x: 3839, y: 2159))
+            let change = try await encode(encoder, 2, cursor)
+            XCTAssertTrue(change.cursorOnly)
+            let second = try decode(change, decoder, .tiles, 2)
+            XCTAssertEqual([second.x, second.y], [3839, 2159])
+            XCTAssertTrue(first.image === second.image)
+            print("4K noise \(rate) kbps: \(preview.wire.count) B, cursor \(change.wire.count) B")
+        }
+    }
+
     func testSyntheticFullHDStaticAndLocalEditCosts() async throws {
         // Fixed inputs outside the timed section. These numbers measure local encoding only.
         func document(_ edit: Bool) throws -> HostPicture {

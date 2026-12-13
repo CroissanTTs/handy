@@ -12,6 +12,7 @@ public struct MacHostMetrics {
     public private(set) var patches = 0, references = 0
     /// Subset of tileFrames and mediaBytes, never an additional charge.
     public private(set) var repairFrames = 0, repairBytes = 0
+    public private(set) var scrollFrames = 0, scrollBytes = 0
     public private(set) var framesPerSecond: Double?
     public private(set) var bytesPerSecond: Double?
 
@@ -40,8 +41,12 @@ public struct MacHostMetrics {
                 repairFrames += 1
                 repairBytes += packet.wire.count
             }
+            if packet.isScroll {
+                scrollFrames += 1
+                scrollBytes += packet.wire.count
+            }
             if packet.cursorOnly { cursorFrames += 1 }
-            else if packet.patches > 0 { tileFrames += 1 }
+            else if packet.isScroll || packet.patches > 0 { tileFrames += 1 }
             else { fullFrames += 1 }
         } else {
             skipped += 1

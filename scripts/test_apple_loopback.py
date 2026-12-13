@@ -562,6 +562,30 @@ def test_mac_receiver(tmp_path, monkeypatch):
                         channel.send(dict(type="pong"))
                     channel.send(dict(type="ack", sequence=seq))
 
+                # Both wheel forms move only the blue rules. A fixed red caret crosses
+                # the copy boundary, so the post-copy PNGs must restore it too.
+                for number, event, y0, count, copy in (
+                    (9, dict(type="pointer_wheel", x=120, y=85, vertical=120, horizontal=0),
+                     8, 8, (2, 3, 2, 8, 509, 497)),
+                    # The reverse move includes five trailing blank rows, leaving only the caret.
+                    (10, dict(type="wheel", vertical=-120, horizontal=0),
+                     3, 1, (2, 8, 2, 3, 509, 502)),
+                ):
+                    channel.send(event)
+                    kind, body = channel.packet()
+                    assert kind == b"F" and len(body) + 5 <= 3200
+                    assert struct.unpack_from("!HH", body, 15) == (1, count)
+                    assert struct.unpack_from("!6H", body, 19) == copy
+                    seq, image, cursor = decoder.decode(kind, body)
+                    expected.paste("white", (0, 0, 513, 513))
+                    for y in range(y0, 513, 16):
+                        expected.paste("blue", (2, y, 511, y + 1))
+                    expected.paste("red", (510, 510, 513, 513))
+                    expected.paste("red", (12, 5, 13, 18))
+                    assert seq == number and cursor == (0, 0, False)
+                    assert image.tobytes() == expected.tobytes()
+                    channel.send(dict(type="ack", sequence=seq))
+
                 # Outlast the 15 s watchdog with only J keepalives. Motion resumes at
                 # the next sequence without sending any of the unchanged captures.
                 idle = time.monotonic()
@@ -573,7 +597,7 @@ def test_mac_receiver(tmp_path, monkeypatch):
                 kind, body = channel.packet()
                 assert kind == b"F" and len(body) == 19
                 seq, image, cursor = decoder.decode(kind, body)
-                assert seq == 9 and cursor == (258, 130, True)
+                assert seq == 11 and cursor == (258, 130, True)
                 assert image.tobytes() == expected.tobytes()
                 channel.send(dict(type="ack", sequence=seq))
                 # A silent peer must still lose control despite continued static capture.

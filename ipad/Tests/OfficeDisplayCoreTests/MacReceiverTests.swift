@@ -22,7 +22,7 @@ final class MacReceiverTests: XCTestCase {
         var clicked = false, released = false
         var last: HostPicture?
         var samples = 0, cursor: CGPoint?
-        var document = false, edited = false
+        var document = false, edited = false, shifted = false
         var metrics: MacHostMetrics?
         let stopped = expectation(description: "unresponsive viewer released after idle")
         let pattern = SyntheticDesktop(compact: true)
@@ -30,7 +30,9 @@ final class MacReceiverTests: XCTestCase {
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
         let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
                                      allowInput: true, capture: {
-            if document { return try MacTestPicture.document(513, 513, cursor: cursor, edited: edited) }
+            if document {
+                return try MacTestPicture.document(513, 513, cursor: cursor, edited: edited, shifted: shifted)
+            }
             if released {
                 samples += 1
                 return try MacTestPicture.sample(samples, cursor: cursor)
@@ -53,6 +55,8 @@ final class MacReceiverTests: XCTestCase {
             case .move(258, 130) where released: cursor = CGPoint(x: 258, y: 130)
             case .move(10, 10) where released: document = true
             case .key(65, true) where document: edited = true
+            case .scrollAt(x: 120, y: 85, vertical: 120, horizontal: 0) where edited: shifted = true
+            case .scroll(-120, 0) where shifted: shifted = false
             case nil where cursor != nil: stopped.fulfill()
             default: break
             }
@@ -91,12 +95,15 @@ final class MacReceiverTests: XCTestCase {
         let stats = try XCTUnwrap(metrics)
         XCTAssertTrue(edited)
         XCTAssertEqual(stats.fullFrames, 2)
-        XCTAssertEqual(stats.tileFrames, 6)
+        XCTAssertEqual(stats.tileFrames, 8)
+        XCTAssertEqual(stats.scrollFrames, 2)
+        XCTAssertGreaterThan(stats.scrollBytes, 72)
+        XCTAssertLessThan(stats.scrollBytes, 2 * 3200)
         XCTAssertEqual(stats.repairFrames, 3)
         XCTAssertGreaterThan(stats.repairBytes, 0)
         XCTAssertLessThanOrEqual(stats.repairBytes, 3 * 3200)
         XCTAssertEqual(stats.cursorFrames, 1)
-        XCTAssertEqual(stats.patches, 15 + 81 + 1)
+        XCTAssertEqual(stats.patches, 15 + 81 + 1 + 8 + 1)
         XCTAssertGreaterThan(stats.references, 64)
         XCTAssertGreaterThan(stats.skipped, 10)
         XCTAssertEqual(stats.bytesPerSecond, 0)
