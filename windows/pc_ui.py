@@ -1,4 +1,5 @@
 """Windows peer picker and transfer windows. Tk updates stay on the owner thread."""
+from dataclasses import dataclass, replace
 from pathlib import Path
 import queue
 import socket
@@ -8,7 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from windows import file_transfer, pc_pairing
-from windows.pc_client import Peer, PeerError, address_of, discover
+from windows.pc_client import Peer, PeerError, address_of, discover, transient
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
 
@@ -127,6 +128,18 @@ def trusted_pcs(root, data):
     refresh()
 
 
+@dataclass(frozen=True)
+class Reconnect:
+    """Never retain input events, clipboard contents, or transfer jobs."""
+    address: str
+    fingerprint: str
+    config: dict
+    keyboard: bool
+    mac_keys: bool
+    attempts: int = 0
+    delays = (800, 1800, 4000)
+
+
 class Job:
     """One isolated connection with throttled progress and an explicit cancel action."""
     def __init__(self, peer, operation):
@@ -135,11 +148,14 @@ class Job:
         self.fraction = self.last = 0
         self.done = threading.Event()
         self.error = self.result = None
+        self.retryable = False
+        self.resume = None
 
         def run():
             try:
                 self.result = operation(self)
             except Exception as exc:
+                self.retryable = transient(exc)
                 self.error = message(exc)
             finally:
                 self.done.set()
@@ -165,6 +181,7 @@ class Hub:
         self.book = self.data / 'pc-peers.json'
         self.nearby = []
         self.job = self.desktop = self.viewer = None
+        self.retry_timer = None
         self.transfers = {}
         self.searching = self.closed = self.show_search_note = False
         top = row(body)
@@ -251,10 +268,37 @@ class Hub:
         except (PeerError, ValueError, OSError) as exc:
             self.note.set(message(exc))
 
-    def start(self, mode):
+    def reconnect(self, plan):
+        if self.closed or self.job or self.viewer or self.retry_timer is not None:
+            return
+        if plan.attempts >= len(plan.delays):
+            self.note.set('自动重连未成功，请检查网络后手动连接')
+            return
+        delay = plan.delays[plan.attempts]
+        plan = replace(plan, attempts=plan.attempts+1)
+        self.note.set(f'连接中断，将在 {delay/1000:g} 秒后重连 {plan.address}  ·  {plan.attempts}/{len(plan.delays)}')
+        self.cancel_button.state(['!disabled'])
+        def retry():
+            self.retry_timer = None
+            if self.closed or self.job or self.viewer:
+                return
+            try:
+                current = address_of(self.address.get())
+            except PeerError:
+                current = None
+            if current != plan.address:
+                self.note.set('地址已更改，已停止自动重连')
+                self.cancel_button.state(['disabled'])
+                return
+            self.start('desktop', resume=plan)
+        self.retry_timer = self.window.after(delay, retry)
+
+    def start(self, mode, *, resume=None):
         self.show_search_note = False
         if self.job:
             return
+        if self.retry_timer is not None:
+            self.cancel()
         if mode == 'desktop' and self.viewer:
             self.show()
             return
@@ -268,19 +312,21 @@ class Hub:
         if mode == 'files' and ip in self.transfers:
             self.files(ip)
             return
-        peer = Peer(self.data, ip)
+        peer = Peer(self.data, ip, resume_pin=resume.fingerprint if resume else None)
         self.mode = mode
-        config = configuration(adapt=self.adapt.get())
+        config = dict(resume.config) if resume else configuration(adapt=self.adapt.get())
         desk = self.desktop = Desktop(peer, ack_on_paint=True) if mode == 'desktop' else None
         def operation(job):
-            peer.prepare(job.report, mode == 'renew')
+            if not resume:
+                peer.prepare(job.report, mode == 'renew')
             if mode == 'desktop':
-                job.report('正在接收首帧，画面就绪后将自动打开…')
+                job.report('正在重新连接，等待新画面…' if resume else '正在接收首帧，画面就绪后将自动打开…')
                 desk.run(config)
             elif mode == 'files':
                 return peer.listing()
         self.config = config
         self.job = Job(peer, operation)
+        self.job.resume = resume
         self.cancel_button.state(['!disabled'])
 
     def files(self, address, listing=None, paths=None):
@@ -294,6 +340,11 @@ class Hub:
                 dialog.drop(paths)
 
     def cancel(self):
+        if self.retry_timer is not None:
+            self.window.after_cancel(self.retry_timer)
+            self.retry_timer = None
+            self.note.set('已取消自动重连')
+            self.cancel_button.state(['disabled'])
         if self.job:
             self.job.peer.cancel()
             self.job = self.desktop = None
@@ -316,6 +367,8 @@ class Hub:
                 self.refresh()
                 self.cancel_button.state(['disabled'])
                 self.note.set(job.error or '已完成')
+                if job.resume and job.retryable:
+                    self.reconnect(job.resume)
                 if not job.error and self.mode == 'files':
                     self.files(job.peer.address, job.result)
             elif self.desktop and not self.desktop.frames.empty():

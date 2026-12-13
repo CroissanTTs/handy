@@ -116,7 +116,26 @@ def main():
         assert '仅查看' in viewer.note.get()
         viewer.configure()
         assert not apple.commands.qsize()
+        hub.closed = True
+        viewer.close()
+        hub.closed = False
+        restored = Desktop(Peer(data, '192.0.2.3'))
+        restored.frames.put((1, Image.new('RGB', (320, 180)), (12, 12, True)))
+        plan = pc_ui.Reconnect(restored.peer.address, 'a'*64, configuration(), True, True, 1)
+        job = SimpleNamespace(peer=restored.peer, done=threading.Event(), error=None, resume=plan)
+        viewer = hub.viewer = Viewer(hub, restored, job, configuration())
+        viewer.bounds = lambda: (320, 180)
+        viewer.paint()
+        viewer.focused()
+        assert viewer.resume_wait and not viewer.native.enabled and viewer.mac_keys.get()
+        for down in (True, False):
+            viewer.click(SimpleNamespace(x=4, y=4), 1, down)
+        assert not viewer.resume_wait and not restored.commands.qsize()
+        for down in (True, False):
+            viewer.click(SimpleNamespace(x=7, y=4), 1, down)
+        assert [restored.commands.get(block=False)['down'] for _ in range(2)] == [True, False]
         hub.close()
+        assert restored.peer.cancelled.is_set()
         assert remote.cancelled.is_set()
         assert peer.cancelled.is_set()
         root.destroy()

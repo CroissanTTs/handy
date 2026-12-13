@@ -8,7 +8,7 @@ from PIL import Image, ImageTk
 from windows import pc_clipboard
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fit, map_point
-from windows.pc_ui import BG, CARD, MINT, TEXT, Job, button, line, row
+from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, button, line, row
 
 SHORTCUTS = (
     ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
@@ -49,15 +49,21 @@ class Viewer:
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.closed = self.full = False
         features = self.desktop.receiver
+        resume = getattr(job, 'resume', None)
+        self.reconnect_option = tk.BooleanVar(self.window, resume is not None)
+        self.connected_at = time.monotonic()
         self.interactive = features.supports('input')
-        self.keyboard = tk.BooleanVar(self.window, self.interactive)
-        self.mac_keys = tk.BooleanVar(self.window, features.platform == 'macos')
+        self.resume_wait = bool(resume and self.interactive)
+        self.keyboard = tk.BooleanVar(self.window, self.interactive and (not resume or resume.keyboard))
+        self.mac_keys = tk.BooleanVar(self.window, resume.mac_keys if resume else features.platform == 'macos')
         self.diagnostics = tk.BooleanVar(self.window, False)
         self.adapt = tk.BooleanVar(self.window, config['adapt'] and features.supports('display-mode'))
         self.mode = tk.StringVar(self.window, config['strategy'])
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
         self.info = tk.StringVar(self.window)
         self.note = tk.StringVar(self.window, '点击画面控制  ·  Ctrl + Alt + Home 释放键盘')
+        if self.resume_wait:
+            self.note.set('画面已恢复  ·  点击画面继续控制')
         self.clip_job = None
         self.cross_keys = False
         self.win_next = False
@@ -88,6 +94,7 @@ class Viewer:
             picture.add_command(label='画面参数由接收端设置', state='disabled')
             picture.add_separator()
         picture.add_checkbutton(label='显示性能详情', variable=self.diagnostics)
+        picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
         keys = menu(header, '键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
         keys.add_checkbutton(label='控制 Mac 时将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
@@ -171,6 +178,10 @@ class Viewer:
 
     def focused(self):
         # A click can deliver ButtonPress before FocusIn. Keep that drag held.
+        if self.resume_wait:
+            self.native.enabled = False
+            self.note.set('画面已恢复  ·  点击画面继续控制')
+            return
         if not self.interactive:
             self.native.enabled = False
             self.note.set('仅查看  ·  远端尚未允许键鼠控制')
@@ -195,6 +206,8 @@ class Viewer:
             self.cancel_clip()
 
     def arm_win(self):
+        if self.resume_wait:
+            return
         self.keyboard.set(True)
         self.canvas.focus_set()
         self.route()
@@ -246,11 +259,15 @@ class Viewer:
             return 'break'
 
     def chord(self, codes):
+        if self.resume_wait:
+            return
         self.controls.chord(*codes)
         self.canvas.focus_set()
         self.route()
 
     def text_box(self):
+        if self.resume_wait:
+            return
         self.release()
         popup = tk.Toplevel(self.window)
         popup.title('发送文字')
@@ -279,6 +296,8 @@ class Viewer:
         entry.focus_set()
 
     def exchange(self, push, paste=False, copy=False):
+        if self.resume_wait:
+            return
         if self.clip_job:
             self.note.set('正在传输剪贴板内容…')
             return
@@ -306,7 +325,7 @@ class Viewer:
             return map_point(self.bounds(), self.frame[1].size, event.x, event.y, bool(self.controls.buttons))
 
     def move(self, event):
-        if self.window.focus_get() == self.canvas:
+        if not self.resume_wait and self.window.focus_get() == self.canvas:
             self.pending_move = self.point(event)
             now = time.perf_counter()
             self.active_until = now + .08
@@ -323,6 +342,14 @@ class Viewer:
     def click(self, event, number, down):
         point = self.point(event)
         if point is not None:
+            if self.resume_wait:
+                if down:
+                    # The first click only arms the restored desktop. A previous
+                    # drag, key chord or clipboard operation is never replayed.
+                    self.resume_wait = False
+                    self.canvas.focus_set()
+                    self.focused()
+                return
             if down:
                 self.canvas.focus_set()
                 if not self.native.enabled and self.keyboard.get():
@@ -332,7 +359,7 @@ class Viewer:
 
     def wheel(self, event):
         point = self.point(event)
-        if point is not None and self.window.focus_get() == self.canvas:
+        if point is not None and not self.resume_wait and self.window.focus_get() == self.canvas:
             self.pending_move = None
             shift = event.state & 1
             self.desktop.send(dict(type='pointer_wheel', x=point[0], y=point[1],
@@ -346,7 +373,7 @@ class Viewer:
         px, py = self.canvas.winfo_pointerxy()
         inside = (0 <= px - self.canvas.winfo_rootx() < self.canvas.winfo_width()
                   and 0 <= py - self.canvas.winfo_rooty() < self.canvas.winfo_height())
-        if not visible or (self.interactive and inside and not self.desktop.status.get('remote_cursor')):
+        if not visible or (self.interactive and not self.resume_wait and inside and not self.desktop.status.get('remote_cursor')):
             self.canvas.itemconfigure(self.marker, state='hidden')
             return
         left, top, w, h = fit(image.size, self.bounds())
@@ -402,7 +429,16 @@ class Viewer:
     def poll(self):
         started = time.perf_counter()
         if self.job.done.is_set():
+            plan = None
+            if (self.reconnect_option.get() and getattr(self.job, 'retryable', False)
+                    and self.job.peer.fingerprint):
+                prior = self.job.resume
+                attempts = prior.attempts if prior and time.monotonic() - self.connected_at < 60 else 0
+                plan = Reconnect(self.address, self.job.peer.fingerprint, dict(self.config),
+                                 self.keyboard.get(), self.mac_keys.get(), attempts)
             self.close(self.job.error or '连接已结束')
+            if plan:
+                self.hub.reconnect(plan)
             return
         while not self.events.empty():
             item = self.events.get()

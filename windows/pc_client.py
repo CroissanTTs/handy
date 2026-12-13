@@ -36,6 +36,14 @@ class PeerError(Exception):
     pass
 
 
+class StreamLost(PeerError):
+    """Loss of an existing transport. Denials and protocol errors are final."""
+
+
+def transient(error):
+    return isinstance(error, (StreamLost, ConnectionError, TimeoutError, socket.gaierror, ssl.SSLEOFError))
+
+
 class StreamWake:
     """Wake the single TLS owner for input or available decode capacity."""
     def __init__(self):
@@ -131,7 +139,7 @@ class Channel:
         while len(data) < length:
             block = self.sock.recv(length - len(data))
             if not block:
-                raise PeerError('对方已断开连接')
+                raise StreamLost('对方已断开连接')
             data.extend(block)
         return bytes(data)
 
@@ -208,10 +216,10 @@ class Channel:
                     pass
                 else:
                     if not sent:
-                        raise PeerError('无法发送控制消息')
+                        raise StreamLost('无法发送控制消息')
                     outgoing = outgoing[sent:]
             if time.monotonic() - last > 35:
-                raise PeerError('远端长时间没有响应，连接已断开')
+                raise StreamLost('远端长时间没有响应，连接已断开')
             if complete:
                 packet = bytes(received[4:4+length])
                 del received[:4+length]
@@ -224,7 +232,7 @@ class Channel:
             except (ssl.SSLWantReadError, ssl.SSLWantWriteError, BlockingIOError):
                 continue
             if not chunk:
-                raise PeerError('对方已断开连接')
+                raise StreamLost('对方已断开连接')
             last = time.monotonic()
             received.extend(chunk)
 
@@ -249,8 +257,10 @@ def size_of(size):
 
 class Peer:
     """One operation at a time per instance. Pin is never replaced on failure."""
-    def __init__(self, data, address, port=PORT):
+    def __init__(self, data, address, port=PORT, *, resume_pin=None):
         self.data, self.address, self.port = Path(data), address, port
+        self.resume_pin = resume_pin
+        self.fingerprint = None
         self.book = self.data / 'pc-peers.json'
         self.sock = None
         self.cancelled = threading.Event()
@@ -268,8 +278,11 @@ class Peer:
     def connect(self, codec, progress=lambda note: None):
         if self.cancelled.is_set():
             raise PeerError('已取消')
-        key = pc_pairing.identity(self.data)
         pin = pc_pairing.read_map(self.book).get(self.address)
+        if self.resume_pin is not None and (codec != 'adaptive-v3' or pin != self.resume_pin
+                                            or not (self.data/'credentials'/'pc-client.key').is_file()):
+            raise PeerError('设备或授权记录已变化，请手动连接')
+        key = pc_pairing.identity(self.data)
         if codec != 'pair' and not pin:
             raise PeerError('请先完成电脑授权')
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -284,6 +297,7 @@ class Peer:
             fingerprint = hashlib.sha256(sock.getpeercert(True)).hexdigest()
             if pin is not None and fingerprint != pin:
                 raise PeerError('远端证书已变更，已停止连接。请核实设备后移除旧记录再添加')
+            self.fingerprint = fingerprint
             local = self.data / 'credentials' / 'cert.pem'
             if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
                 raise PeerError('无法连接本机，请选择另一台电脑')
