@@ -4,7 +4,7 @@
 
 ## 在 Mac 上找到合成联调
 
-1. 在构建这份开发版的 Mac 上打开 `build/Apple-018/HandyMac.app`，确认左上角显示「构建 18」。构建 12 至 18 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 17 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
+1. 在构建这份开发版的 Mac 上打开 `build/Apple-019/HandyMac.app`，确认左上角显示「构建 19」。构建 12 至 19 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 18 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
 2. 首页右上角点击「合成联调」，确认出现四色图和「接收已关闭」。这一步只预览测试图。手动点击「开始接收」后，左上角应显示「合成联调」和「正在等待电脑连接」。
 3. Windows 端输入 Mac 地址并选择远程桌面。核实设备、两端安全码和「合成联调 · 仅测试图」后，再由 Mac 用户允许。无需授权真实桌面或键鼠。完成后点击「停止接收并撤销授权」。
 
@@ -28,6 +28,12 @@
 从构建 15 起，Mac、iPhone 和 iPad 在「显示与控制」或「仅显示」模式下都能在连接前选择「画面流量上限」。可选 256、512、1024、2048、4096 kbps，默认 4096 kbps。这个选项与画面策略相互独立。它只影响画面请求，文件传输、控制消息和加密开销另计，首屏等单次传输可能短时超过所选速率。
 
 进入桌面后点「统计」查看本次请求的上限。这里显示的是连接时发出的配置，实际流量还受接收端、画面内容和网络状况影响。自动重连保留原值。需要更改时先断开，在连接页重新选择。退出应用后恢复默认值。
+
+构建 19 起，Mac、iPhone 和 iPad 的「统计」约每秒更新一次。最初显示「速率采样中…」，静止一个完整采样周期后归零，重连后重新采样。
+
+- 「下行」「上行」和累计收发量只计算当前桌面或控制连接的应用层字节，包含消息头、输入、确认和心跳，排除文件连接及网络和 TLS 开销。1 KB 为 1,000 字节，1 MB 为 1,000,000 字节。画面上限使用每秒千比特，比较时应先换算单位。
+- 「其中画面」是下行中属于画面的部分。大包尚未收完时也能看到进度。桌面静止时，心跳和状态消息仍可能带来少量流量。
+- 「解码」和「界面接收」分别按成功解码的完整帧和界面回调完成的帧计数。界面繁忙时两者可能不同。物理屏幕刷新率需要另外测量。仅控制和纯文字模式不显示画面指标。
 
 构建 17 起，Mac、iPhone 和 iPad 在主线程忙碌时仍按顺序解码图块，主线程恢复后直接取最新完整画面。「界面接收」按主线程完成回调的次数计数。「解码后等待」是最近一帧从解码完成到回调结束的时间，不含屏幕刷新。「待确认」和「峰值」只统计尚待回调的序号。一次确认覆盖的较早帧计入「合并」，画布失效时撤销的未确认帧计入「切换丢弃」。这些数值在重新连接后重新累计。
 
@@ -169,11 +175,14 @@ python -m pip install pytest cryptography Pillow av==17.0.1
 python -m pytest -q scripts/test_apple_loopback.py tests/test_apple_interop_fixture.py
 # 单独复测主线程繁忙、桌面改尺寸和视频回退
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_busy_display
+# 复测速率、静止归零、媒体分段和独立文件通道
+swift test --package-path ipad --filter PCSessionRateTests
+python -m pytest -q scripts/test_apple_loopback.py::test_swift_live_rates
 # 复测并行桌面、文件中断、重试与回执丢失
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_file_recovery
 swift test --package-path ipad --filter TransferPermissionTests.testInterruptedUpload
 python -m pytest -q scripts/test_apple_diagnostics.py
-# 使用本机安装的 XcodeGen 和模拟器运行隔离触摸界面测试
+# 使用本机安装的 XcodeGen 和模拟器复测触控、桌面统计与仅控制模式
 xcodegen generate --spec scripts/touch-ui/project.yml
 xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -parallel-testing-enabled NO
@@ -184,6 +193,6 @@ cd ipad
 xcodebuild test -scheme OfficeDisplayCore-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:OfficeDisplayCoreTests
 ```
 
-Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[键盘样例](protocol/pc-v3-keys.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。macOS 有六项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
+Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[键盘样例](protocol/pc-v3-keys.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。macOS 有九项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
 
 客户端逐包解码，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。设备发现、更多键盘布局和移动端实体键盘转发、跨设备剪贴板和 Mac 端 H.264 编码仍在开发计划中。

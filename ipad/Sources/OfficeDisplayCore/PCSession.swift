@@ -87,6 +87,9 @@ public struct PCMetrics {
     /// The request sent in this connection's config, not a measurement or a host guarantee.
     public internal(set) var requestedRate: PCDisplayRate?
     public internal(set) var presentation = PCPresentationStats()
+    /// Nil until the first interval after the initial state packet.
+    public internal(set) var rates: PCSessionRates?
+    public internal(set) var mediaReceived = 0
     public internal(set) var received = 0, sent = 0, frames = 0, firstFrameMS = 0
     public internal(set) var decodeMS = 0, encodeMS = 0, pendingWrites = 0
     public internal(set) var codec = ""
@@ -128,7 +131,8 @@ public final class PCSession {
     private var inputAvailable = false
     private var held = PCHeldInputs()
     private var presentation = PCPresentation()
-    private var reportScheduled = false
+    private var meter = PCSessionRateMeter()
+    private var partialMedia = Data()
     private var repairDeadline: DispatchTime?
     private var metrics = PCMetrics()
     private var started = ProcessInfo.processInfo.systemUptime
@@ -273,11 +277,12 @@ public final class PCSession {
     public func presented(_ sequence: UInt32) {
         let accepted = ProcessInfo.processInfo.systemUptime
         queue.async {
-            guard self.stage == .streaming, self.presentation.accept(sequence, at: accepted) else { return }
+            guard self.stage == .streaming else { return }
+            self.startSampling()
+            guard self.presentation.accept(sequence, at: accepted) else { return }
             do {
                 self.write(try OfficeWire.message(["type": "ack", "sequence": sequence]))
                 self.interactive = true
-                self.scheduleReport()
             } catch { self.finish("无法确认画面") }
         }
     }
@@ -287,15 +292,24 @@ public final class PCSession {
         event(.metrics(metrics))
     }
 
-    // A Mac host may never send a status packet. Report the final acceptance even if
-    // the desktop goes idle, without a repeating timer or a callback per decoded frame.
-    private func scheduleReport() {
-        guard !reportScheduled else { return }
-        reportScheduled = true
+    // Capture counters before the first event after silence. No regular host status is required.
+    private func startSampling() {
+        guard stage == .streaming, !meter.active,
+              meter.begin(metrics, accepted: presentation.stats.accepted, at: ProcessInfo.processInfo.systemUptime)
+        else { return }
+        scheduleSample()
+    }
+
+    private func scheduleSample() {
         queue.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.stage == .streaming else { return }
-            self.reportScheduled = false
-            if self.metrics.presentation.accepted != self.presentation.stats.accepted { self.report() }
+            if let rates = self.meter.sample(self.metrics, accepted: self.presentation.stats.accepted,
+                                             at: ProcessInfo.processInfo.systemUptime) {
+                self.metrics.rates = rates
+                self.report()
+            }
+            // Publish a final zero interval, then sleep until there is new traffic.
+            if self.meter.active { self.scheduleSample() }
         }
     }
 
@@ -342,7 +356,10 @@ public final class PCSession {
             guard let self else { return }
             self.metrics.pendingWrites -= 1
             if let error { self.finish("发送失败", .transport(error)) }
-            else { self.metrics.sent += data.count }
+            else {
+                self.startSampling()
+                self.metrics.sent += data.count
+            }
         })
     }
 
@@ -350,15 +367,33 @@ public final class PCSession {
         stage == .hello ? "TLS 已建立，连接在收到完整 hello 前中断" : "远端连接中断"
     }
 
-    private func read(_ count: Int, then: @escaping (PCSession, Data) throws -> Void) {
-        connection?.receive(minimumIncompleteLength: count, maximumLength: count) {
-            [weak self] data, _, _, error in
+    private func read(_ count: Int, media: Bool = false, then: @escaping (PCSession, Data) throws -> Void) {
+        connection?.receive(minimumIncompleteLength: media ? min(8192, count) : count, maximumLength: count) {
+            [weak self] data, _, complete, error in
             guard let self, self.stage != .ended, self.stage != .closing else { return }
-            guard error == nil, let data, data.count == count else {
+            guard error == nil, let data, !data.isEmpty, data.count <= count,
+                  data.count == count || (media && !complete) else {
                 return self.finish(self.interrupted, .transport(error))
             }
-            self.metrics.received += count
-            do { try then(self, data) } catch { self.finish("远端数据无效，已断开") }
+            self.startSampling()
+            self.metrics.received += data.count
+            if media { self.metrics.mediaReceived += data.count }
+            // Only a validated media body can be fragmented. Keep the original packet
+            // deadline and pass the decoder exactly one complete, bounded payload.
+            if data.count < count {
+                if self.partialMedia.isEmpty { self.partialMedia.reserveCapacity(count) }
+                self.partialMedia.append(data)
+                return self.read(count - data.count, media: true, then: then)
+            }
+            do {
+                if self.partialMedia.isEmpty { try then(self, data) }
+                else {
+                    self.partialMedia.append(data)
+                    let payload = self.partialMedia
+                    self.partialMedia = Data()
+                    try then(self, payload)
+                }
+            } catch { self.finish("远端数据无效，已断开") }
         }
     }
 
@@ -369,7 +404,9 @@ public final class PCSession {
         deadline?.schedule(deadline: min(cutoff, .now() + .seconds(timeout)))
         read(5) { session, prefix in
             let header = try OfficeWire.header(prefix)
-            session.read(header.payloadBytes) { session, data in
+            let media = header.kind != .json
+            if media { session.metrics.mediaReceived += prefix.count }
+            session.read(header.payloadBytes, media: media) { session, data in
                 if header.kind == .json { try session.message(data) }
                 else { try session.media(header.kind, data) }
                 session.receive()
@@ -443,11 +480,13 @@ public final class PCSession {
             }
             geometry = updated
             stage = .streaming
+            startSampling()
             if !mode.displays {
                 interactive = true
                 firstFrameDeadline = nil
                 reached(.ready)
                 event(.controlsReady)
+                report()
             }
         case (.streaming, "ping"): write(try OfficeWire.pong())
         case (.streaming, "keepalive"): break

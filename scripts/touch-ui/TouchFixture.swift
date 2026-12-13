@@ -1,35 +1,83 @@
-import OfficeDisplayCore
+@testable import OfficeDisplayCore
 import SwiftUI
 
 /// Simulator-only fixture. Exercise the app's actual touch view, with a counter in place of a session.
 @main
 struct TouchFixture: App {
+    var body: some Scene {
+        WindowGroup {
+            if CommandLine.arguments.contains("--rates") {
+                RateFixture(controller: CommandLine.arguments.contains("--controller"))
+            } else {
+                TouchCounters()
+            }
+        }
+    }
+}
+
+/// No connection or device lookup. Supply the production desktop with synthetic counters.
+private struct RateFixture: View {
+    let controller: Bool
+    @StateObject private var remote = Remote()
+
+    var body: some View {
+        Desktop(remote: remote).onAppear {
+            remote.mode = controller ? .control : .desktop
+            remote.features = try? PCFeatures(platform: "windows", capabilities: ["input", "files-v1"])
+            var m = PCMetrics()
+            m.received = 260000
+            m.sent = 400
+            m.rates = PCSessionRates(interval: 1.25, receivedBytes: 250000, sentBytes: 150,
+                                     mediaBytes: controller ? 0 : 240000, decodedFrames: controller ? 0 : 5,
+                                     acceptedFrames: controller ? 0 : 2)
+            if !controller {
+                m.requestedRate = .kbps2048
+                m.codec = "JPEG"
+                m.frames = 5
+                var p = PCPresentation()
+                for n in 1...5 { try? p.decoded(UInt32(n), at: Double(n)) }
+                _ = p.accept(1, at: 1.125)
+                _ = p.accept(5, at: 5.125)
+                m.presentation = p.stats
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 64)).image { context in
+                    UIColor.darkGray.setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 128, height: 64))
+                }
+                if let cgImage = image.cgImage {
+                    remote.frame = PCFrame(sequence: 5, image: cgImage, x: 0, y: 0, visible: true)
+                }
+            }
+            remote.metrics = m
+            remote.ready = true
+        }
+    }
+}
+
+private struct TouchCounters: View {
     @State private var downs = 0
     @State private var ups = 0
     @State private var wheels = 0
     @State private var dragged = false
     @State private var moved = false
 
-    var body: some Scene {
-        WindowGroup {
-            VStack(spacing: 12) {
-                Text("D\(downs) U\(ups) W\(wheels) drag\(dragged ? 1 : 0) move\(moved ? 1 : 0)")
-                    .accessibilityIdentifier("summary")
-                MobileTouchSurface(surface: .desktop(width: 800, height: 400), send: record)
-                    .frame(width: 300, height: 240)
-                    .background { Color.teal.frame(height: 150) }
-                    .background(.black)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Desktop")
-                    .accessibilityIdentifier("desktop")
-                Text("Trackpad")
-                    .frame(width: 300, height: 150)
-                    .background(.thinMaterial)
-                    .overlay { MobileTouchSurface(surface: .trackpad, send: record) }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Trackpad")
-                    .accessibilityIdentifier("pad")
-            }
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("D\(downs) U\(ups) W\(wheels) drag\(dragged ? 1 : 0) move\(moved ? 1 : 0)")
+                .accessibilityIdentifier("summary")
+            MobileTouchSurface(surface: .desktop(width: 800, height: 400), send: record)
+                .frame(width: 300, height: 240)
+                .background { Color.teal.frame(height: 150) }
+                .background(.black)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Desktop")
+                .accessibilityIdentifier("desktop")
+            Text("Trackpad")
+                .frame(width: 300, height: 150)
+                .background(.thinMaterial)
+                .overlay { MobileTouchSurface(surface: .trackpad, send: record) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Trackpad")
+                .accessibilityIdentifier("pad")
         }
     }
 

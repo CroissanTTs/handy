@@ -23,6 +23,7 @@ def run_swift_client(service, case, env):
     simulator = env.get("HANDY_TEST_SIMULATOR")
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
+                              "PCSessionTests.testPythonLiveRates",
                               "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
@@ -247,6 +248,70 @@ def test_swift_desktop(service, monkeypatch, view_only):
     assert "first_render_ack_ms=" in (folder / "office.log").read_text()
 
 
+async def wait_until(condition):
+    deadline = time.monotonic() + 8
+    while not condition() and time.monotonic() < deadline:
+        await asyncio.sleep(.005)
+    assert condition()
+
+
+def test_swift_live_rates(service, monkeypatch):
+    """Stop inside a valid JPEG until the client reports partial bytes without a second frame."""
+    receiver, _, _, captures, inputs, _, folder = service
+    setup(receiver)
+    fixture = Path(__file__).resolve().parents[1] / "docs/protocol/pc-v3-fixture.json"
+    wire = base64.b64decode(json.loads(fixture.read_text())["packets"][1]["wire_base64"], validate=True)
+    assert len(wire) == 800 and wire[4:5] == b"V" and wire[24:26] == b"\xff\xd8"
+    # A JPEG application segment grows the payload without changing a pixel.
+    jpeg = wire[24:26] + b"\xff\xe2" + struct.pack("!H", 60002) + bytes(60000) + wire[26:]
+    body = wire[4:7] + struct.pack("!I", 2) + wire[11:20] + struct.pack("!I", len(jpeg)) + jpeg
+    second = struct.pack("!I", len(body)) + body
+    original = receiver._read
+    replies = []
+
+    async def read(reader):
+        value = await original(reader)
+        if value["type"] in ("ack", "pong"):
+            replies.append(value)
+        return value
+
+    async def quiet(*args):
+        # The scripted ping below is the only heartbeat in this measurement.
+        await asyncio.Future()
+
+    async def replay(writer, lock, encoder, closing, ready, view):
+        async def message(kind, **fields):
+            await receiver._write(writer, lock, b"J", dict(type=kind, **fields))
+
+        await message("ready", width=128, height=64, tile=64, fps_limit=60, codec="adaptive-v3",
+                      platform="windows", capabilities=["files-v1"])
+        await message("state", width=128, height=64, display=True)
+        encoder.policy.sent(1, len(wire))
+        ready.set()
+        await receiver._write(writer, lock, wire[4:5], wire[5:])
+        await wait_until(lambda: (folder / "start-large").exists())
+        assert replies == [dict(type="ack", sequence=1)]
+        async with lock:
+            writer.write(second[:32773])
+            await writer.drain()
+            await wait_until(lambda: (folder / "finish-large").exists())
+            assert replies == [dict(type="ack", sequence=1)]
+            encoder.policy.sent(2, len(second))
+            writer.write(second[32773:])
+            await writer.drain()
+        await wait_until(lambda: dict(type="ack", sequence=2) in replies)
+        await message("ping")
+        await closing.wait()
+
+    monkeypatch.setattr(receiver, "_read", read)
+    monkeypatch.setattr(receiver, "_heartbeat", quiet)
+    monkeypatch.setattr(receiver, "_frames_v2", replay)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder))
+    run_swift_client(service, "PCSessionTests.testPythonLiveRates", env)
+    assert not captures and not any(target.events for target in inputs)
+    assert replies == [dict(type="ack", sequence=1), dict(type="ack", sequence=2), dict(type="pong")]
+
+
 @pytest.mark.parametrize("scenario", ["burst", "resize", "repair"])
 def test_swift_busy_display(service, monkeypatch, scenario):
     """Block only the test UI while the TLS receiver decodes a dependent tile burst."""
@@ -271,12 +336,6 @@ def test_swift_busy_display(service, monkeypatch, scenario):
         if message["type"] not in ("config", "pc_auth"):
             commands.append(message)
         return message
-
-    async def wait_until(condition):
-        deadline = time.monotonic() + 6
-        while not condition() and time.monotonic() < deadline:
-            await asyncio.sleep(.005)
-        assert condition()
 
     async def replay(writer, lock, encoder, closing, ready, view):
         async def message(kind, **fields):

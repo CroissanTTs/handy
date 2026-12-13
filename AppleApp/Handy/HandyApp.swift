@@ -338,6 +338,34 @@ struct TrialConfirmation: View {
     }
 }
 
+struct DesktopRateLabels {
+    let throughput: String
+    let frames: String?
+
+    init(_ metrics: PCMetrics) {
+        guard let rates = metrics.rates else {
+            throughput = "速率采样中…"
+            frames = nil
+            return
+        }
+        func decimal(_ value: Double) -> String {
+            String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), value)
+        }
+        func bytes(_ value: Double) -> String {
+            if value >= 1_000_000 { return "\(decimal(value / 1_000_000)) MB/s" }
+            if value >= 1_000 { return "\(decimal(value / 1_000)) KB/s" }
+            return "\(Int(value.rounded())) B/s"
+        }
+        throughput = "下行 \(bytes(rates.receivedBytesPerSecond)) · 上行 \(bytes(rates.sentBytesPerSecond))"
+        if metrics.requestedRate != nil {
+            frames = "其中画面 \(bytes(rates.mediaBytesPerSecond))\n" +
+                "解码 \(decimal(rates.decodedFPS)) 帧/秒 · 界面接收 \(decimal(rates.acceptedFPS)) 帧/秒"
+        } else {
+            frames = nil
+        }
+    }
+}
+
 struct Desktop: View {
     @ObservedObject var remote: Remote
     @State private var draft = ""
@@ -465,6 +493,17 @@ struct Desktop: View {
                     .font(.caption.monospacedDigit())
             }
             if let m = remote.metrics {
+                let labels = DesktopRateLabels(m)
+                Text(verbatim: labels.throughput)
+                    .font(.caption.monospacedDigit().bold())
+                    .accessibilityIdentifier("desktop.throughput")
+                if let frames = labels.frames {
+                    Text(verbatim: frames)
+                        .font(.caption.monospacedDigit())
+                        .accessibilityIdentifier("desktop.frameRates")
+                }
+                Text("收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
+                    .font(.caption.monospacedDigit())
                 if let rate = m.requestedRate {
                     Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")
                         .font(.caption.monospacedDigit())
@@ -482,9 +521,11 @@ struct Desktop: View {
                         .font(.caption.bold())
                 }
                 if m.videoFallback { Text("视频解码已停用，回退至办公画面").font(.caption) }
-                Text("首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n编码 \(m.encodeMS) ms · 解码 \(m.decodeMS) ms\n收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
-                    .font(.caption.monospacedDigit())
                 if m.requestedRate != nil {
+                    if m.frames > 0 {
+                        Text("首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n编码 \(m.encodeMS) ms · 解码 \(m.decodeMS) ms")
+                            .font(.caption.monospacedDigit())
+                    }
                     let p = m.presentation
                     let wait = p.waitMS.map { "\($0) ms" } ?? "—"
                     Text(verbatim: "界面接收 \(p.accepted) 帧 · 解码后等待 \(wait)\n待确认 \(p.pending) 帧 · 峰值 \(p.peak) 帧\n合并 \(p.coalesced) 帧 · 切换丢弃 \(p.discarded) 帧")

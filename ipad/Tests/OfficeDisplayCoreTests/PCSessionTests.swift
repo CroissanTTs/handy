@@ -190,6 +190,89 @@ final class PCSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testPythonLiveRates() async throws {
+        let (port, key, pin) = try pairForPython()
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["HANDY_TEST_DIR"])
+        let folder = URL(fileURLWithPath: path)
+        let first = expectation(description: "First frame accepted, then idle")
+        let partial = expectation(description: "Partial bytes before second frame")
+        let stalled = expectation(description: "Back to zero during the paused JPEG")
+        let last = expectation(description: "Second frame accepted, then idle")
+        var baseline: PCMetrics?, final: PCMetrics?
+        var progress = 0, stopped = false
+        var bytesIn = 0, bytesOut = 0, media = 0, decoded = 0, accepted = 0
+        let link = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                mode: .view, pair: false) { event in
+            switch event {
+            case .metrics(let m):
+                guard let r = m.rates else { return }
+                guard let baseline else {
+                    if r.isIdle, m.frames == 1, m.presentation.accepted == 1 {
+                        XCTAssertEqual(m.mediaReceived, 800)
+                        baseline = m
+                        first.fulfill()
+                    }
+                    return
+                }
+                // With no host status or codec switch, each event is a new local interval.
+                bytesIn += r.receivedBytes
+                bytesOut += r.sentBytes
+                media += r.mediaBytes
+                decoded += r.decodedFrames
+                accepted += r.acceptedFrames
+                if m.frames == 1 {
+                    XCTAssertEqual(m.presentation.accepted, 1)
+                    XCTAssertEqual(r.decodedFPS, 0)
+                    XCTAssertEqual(r.acceptedFPS, 0)
+                    XCTAssertEqual(m.sent, baseline.sent)
+                    XCTAssertEqual(m.received - baseline.received, media)
+                    XCTAssertEqual(m.mediaReceived - baseline.mediaReceived, media)
+                    XCTAssertLessThanOrEqual(media, 32773)
+                    if progress == 0, media >= 16384 {
+                        XCTAssertGreaterThan(r.mediaBytesPerSecond, 0)
+                        XCTAssertEqual(r.receivedBytesPerSecond, r.mediaBytesPerSecond)
+                        progress = media
+                        partial.fulfill()
+                    } else if progress > 0, r.isIdle, !stopped {
+                        stopped = true
+                        stalled.fulfill()
+                    }
+                } else if m.frames == 2, m.presentation.accepted == 2, r.isIdle, final == nil {
+                    final = m
+                    last.fulfill()
+                }
+            case .closed(let reason): XCTFail(reason)
+            default: break
+            }
+        }
+        link.start()
+        defer { link.stop() }
+        await fulfillment(of: [first], timeout: 6)
+        try Data().write(to: folder.appendingPathComponent("start-large"))
+        await fulfillment(of: [partial], timeout: 4)
+        // A separate authenticated upload and download must not inflate desktop rates.
+        let files = PCFiles(host: "127.0.0.1", pin: pin, identity: key, port: port)
+        let source = folder.appendingPathComponent("other-channel.bin")
+        let content = Data(repeating: 71, count: 256 * 1024)
+        try content.write(to: source)
+        let remote = try await files.upload(source)
+        let copy = try await files.download(remote, to: folder)
+        XCTAssertNotEqual(copy, source.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(copy)), content)
+        await fulfillment(of: [stalled], timeout: 4)
+        try Data().write(to: folder.appendingPathComponent("finish-large"))
+        await fulfillment(of: [last], timeout: 5)
+        let before = try XCTUnwrap(baseline), after = try XCTUnwrap(final)
+        XCTAssertEqual([decoded, accepted], [1, 1])
+        XCTAssertEqual(media, 60804)
+        XCTAssertEqual(bytesIn, try media + OfficeWire.message(["type": "ping"]).count)
+        XCTAssertEqual(bytesOut, try OfficeWire.message(["type": "ack", "sequence": 2]).count + OfficeWire.pong().count)
+        XCTAssertEqual(after.received - before.received, bytesIn)
+        XCTAssertEqual(after.sent - before.sent, bytesOut)
+        XCTAssertEqual(after.mediaReceived, 800 + media)
+    }
+
+    @MainActor
     func testPythonBusyDisplay() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let scenario = env["HANDY_TEST_BUSY_DISPLAY"], let path = env["HANDY_TEST_DIR"] else {
@@ -295,6 +378,10 @@ final class PCSessionTests: XCTestCase {
         let first = expectation(description: "Initial connection is usable")
         let outcome = expectation(description: "Restored, cancelled or stopped")
         let mode: PCMode = scenario == "controller" ? .control : .desktop
+        let checkRates = scenario == "desktop" || scenario == "controller"
+        var sample = checkRates ? expectation(description: "Measured traffic before interruption") : nil
+        var fresh = checkRates ? expectation(description: "Fresh metrics after reconnect") : nil
+        let beforeLoss = sample, afterLoss = fresh
         var bindingChecks = 0, retries = 0, readyCount = 0
         var firstFrames = [UInt32]()
         var failure: String?
@@ -348,6 +435,18 @@ final class PCSessionTests: XCTestCase {
             case .check, .paired: XCTFail("No automatic pairing during reconnect")
             case .metrics(let metrics):
                 XCTAssertEqual(metrics.requestedRate, mode.displays ? rate : nil)
+                if readyCount == 1, let r = metrics.rates, r.sentBytes > 0, sample != nil {
+                    if !mode.displays {
+                        XCTAssertEqual(r.mediaBytes, 0)
+                        XCTAssertEqual(r.decodedFrames, 0)
+                    }
+                    sample?.fulfill()
+                    sample = nil
+                } else if readyCount == 2, fresh != nil {
+                    XCTAssertNil(metrics.rates)
+                    fresh?.fulfill()
+                    fresh = nil
+                }
             }
         }
         current = connection
@@ -356,8 +455,10 @@ final class PCSessionTests: XCTestCase {
         await fulfillment(of: [first], timeout: 6)
         connection.input(.key(65, true))
         connection.input(.button(1, true))
+        if let beforeLoss { await fulfillment(of: [beforeLoss], timeout: 4) }
         connection.input(.text("before"))
         await fulfillment(of: [outcome], timeout: scenario == "stall" ? 27 : 14)
+        if let afterLoss { await fulfillment(of: [afterLoss], timeout: 4) }
         if scenario == "flap" || scenario == "stall" {
             let elapsed = ProcessInfo.processInfo.systemUptime - (try XCTUnwrap(firstLoss))
             let stalled = scenario == "stall"

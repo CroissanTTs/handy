@@ -44,9 +44,37 @@ struct MacEntryCheck {
         try checkScroll()
         try checkPointer()
         try checkFileResults()
+        try checkRateLabels()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
+    }
+
+    private static func checkRateLabels() throws {
+        var metrics = PCMetrics()
+        let waiting = DesktopRateLabels(metrics)
+        guard waiting.throughput == "速率采样中…", waiting.frames == nil else {
+            throw Failure("Waiting for a sample should not show zero FPS")
+        }
+        metrics.rates = PCSessionRates(interval: 1.25, receivedBytes: 1550000, sentBytes: 150,
+                                       mediaBytes: 64000, decodedFrames: 30, acceptedFrames: 25)
+        let control = DesktopRateLabels(metrics)
+        guard control.throughput == "下行 1.2 MB/s · 上行 120 B/s", control.frames == nil else {
+            throw Failure("Unexpected controller rates")
+        }
+        metrics.requestedRate = .kbps512
+        let display = DesktopRateLabels(metrics)
+        guard display.frames == "其中画面 51.2 KB/s\n解码 24.0 帧/秒 · 界面接收 20.0 帧/秒" else {
+            throw Failure("Missing media or presentation rate")
+        }
+        metrics.rates = PCSessionRates(interval: 1, receivedBytes: 0, sentBytes: 0,
+                                       mediaBytes: 0, decodedFrames: 0, acceptedFrames: 0)
+        let idle = DesktopRateLabels(metrics)
+        guard idle.throughput == "下行 0 B/s · 上行 0 B/s",
+              idle.frames == "其中画面 0 B/s\n解码 0.0 帧/秒 · 界面接收 0.0 帧/秒" else {
+            throw Failure("Idle desktop still displaying activity")
+        }
+        print("Desktop rates, media, display and controller labels passed")
     }
 
     private enum FileProbe: FileBrowserClient {

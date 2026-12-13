@@ -17,13 +17,15 @@ targets:
     type: application
     sources:
       - TouchFixture.swift
-      - ../../AppleApp/Handy/PointerSurface.swift
+      - ../../AppleApp/Handy
     dependencies:
       - package: OfficeDisplayCore
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: org.lanremote.handy.tests.touch
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HANDY_ENTRY_CHECK"
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+      INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown
   TouchUITests:
     platform: iOS
     type: bundle.ui-testing
