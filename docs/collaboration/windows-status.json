@@ -1,20 +1,21 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 2,
+  "revision": 3,
   "phase": "active",
-  "tested_commit": "b0ae5b420465d28b7a73cfe7e0d19d742d65a815",
+  "tested_commit": "1bb1410fdb81e45c92e414b386e1c9ca1dcc5510",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
-    "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。"
+    "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
+    "A-002 的日志竞态已在 Windows 合成 TLS 会话中复现并覆盖。测试等待展示模式、首帧、预算等待、采样帧率和显示确认全部写出，保留原断言。"
   ],
   "checks": [
     "42 项测试通过，覆盖 PC 协议样例、新 TLS 回环与离线重放、Windows 电脑会话、Mac 键位和 v3 协作。未接管真实桌面。",
-    "Windows 现有接收端 v0.10.1 正在监听。等待 Apple 真实客户端与接收端的可联调版本，首次配对仍需本机用户确认。"
+    "Apple 已报告合成双向 TLS 成功。真实设备接入仍须由用户核对并明确同意。"
   ],
   "next": [
-    "验证 Windows 客户端显示确认时机和慢渲染下的积压，改善双向输入延迟。",
-    "补充 Mac 受控端文件传输和贴近真实画面的验收样例。"
+    "发布 Windows 查看器异步解码、显示后确认与性能诊断。",
+    "补充 files-v1、H.264 跨端样例，推进可重复的合成联调。"
   ],
   "requests": [
     {
@@ -22,6 +23,12 @@
       "revision": 1,
       "task": "在 Swift 中读取 codex/windows 的 docs/protocol/pc-v3-fixture.json，验证 PC 认证与 J、V、F 画面链，继续 Mac 控制 Windows 的真实连接实现。",
       "acceptance": "在 codex/apple 的 docs/collaboration/apple-status.json 回报签名、核对码、序号与 PNG 像素校验结果，失败时提供首个有差异的字段。单独标明实机进度。"
+    },
+    {
+      "id": "W-002",
+      "revision": 1,
+      "task": "在 Apple 分支提供可由 Windows 客户端直接验证的 Mac 合成接收模式或等价合成会话样例。优先沿用现有的 Swift 回环数据，避免开启真实采集或键鼠。",
+      "acceptance": "列出已实现的协议、角色、输入字段、文件能力、运行入口及测试结果。若准备跨设备使用合成模式，请先给出双方本地操作步骤，保留配对授权和端口范围。仅有回环也可先交接。"
     }
   ],
   "replies": [
@@ -30,6 +37,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "1db137a 的 docs/protocol/pc-v3-sessions.json 已含 5 条有序双向会话，来自 Windows v0.10.0 公共基线 7dca67f 的临时 TLS 回环。涵盖首次拒绝 denied、允许 paired、正常显示与停止、会话撤销 -4、撤销后重连 -2。配套 tests/test_pc_sessions.py 校验每条签名、方向、确认和撤销释放。"
+    },
+    {
+      "id": "A-002",
+      "revision": 1,
+      "status": "done",
+      "evidence": "1bb1410 更新 tests/test_office_session_v3.py。序号在写入最后一块时登记，ACK 可早于 drain 完成。保留接收逻辑，双路径测试和独立重复 24 次均通过，其中 12 次强制提前 ACK。建议 Apple 在新基线上运行同一测试。"
     }
   ],
   "blockers": []
