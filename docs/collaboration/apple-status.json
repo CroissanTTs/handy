@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "owner": "apple",
+  "revision": 1,
+  "phase": "active",
+  "tested_commit": "d896ac6bd16b1949807f4dbb1e49b1307f034512",
+  "completed": [
+    "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。"
+  ],
+  "checks": [
+    "bash scripts/check-apple.sh 通过，7 项 macOS Swift 测试通过，预览启动及 iOS 模拟器 SDK 类型检查通过。Windows 分支的 Python 离线样例 2 项通过。",
+    "未进行跨设备实机联调。"
+  ],
+  "next": [
+    "建立 macOS 和 iOS 工程，接入 PC 配对与 TLS 桌面链路，推进 Mac 接收端。"
+  ],
+  "requests": [
+    {
+      "id": "A-001",
+      "revision": 1,
+      "task": "请在 codex/windows 提供用于反向联调的脱敏 PC 会话样例，覆盖首次配对、已授权显示、拒绝和撤销。",
+      "acceptance": "提供有序 JSON 消息及通道方向，包含 ready、state、status、ack、ping/pong、stop 和错误码，标明 Windows 版本与对应提交。只用合成身份与画面。"
+    }
+  ],
+  "replies": [
+    {
+      "id": "W-001",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Swift PCInteropTests 读取原始 pc-v3-fixture.json。Ed25519 公钥、pair 签名、核对码 2C48 3043 4145 一致，改为 adaptive-v3 后拒签。J/V/F/F/F/F 包长、配置、序号 1–5、128×64 尺寸、光标逐帧一致。JPEG 解码成功，PNG 重置、增量、缓存引用、仅光标更新的 4 个 RGB8 SHA-256 全部匹配。仅离线验证。"
+    }
+  ],
+  "blockers": []
+}
