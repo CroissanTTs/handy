@@ -19,6 +19,8 @@ enum MacScroll {
 protocol MacListener: AnyObject {
     func start()
     func stop()
+    func inviteController()
+    func revokeController()
     func decide(_ id: UUID, allow: Bool)
 }
 
@@ -78,6 +80,7 @@ struct MacHostSetup {
 private final class Sharing: ObservableObject {
     @Published private(set) var receiver: (any MacListener)?
     @Published var review: (UUID, String, String)?
+    @Published private(set) var companion: MacCompanionState = .closed
     @Published var control = false
     @Published var display = true
     @Published var folder: URL?
@@ -97,6 +100,15 @@ private final class Sharing: ObservableObject {
     init(open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) { self.open = open }
 
     var access: MacSharingAccess { MacSharingAccess(display: display, control: control, folder: folder) }
+
+    var indicator: String {
+        switch companion {
+        case .review: return "请核对第二台设备的安全码"
+        case .connected: return "第二台控制设备已连接"
+        case .approved: return "第二台控制设备已获授权"
+        default: return review == nil ? note : "请核对安全码"
+        }
+    }
 
     var permissions: String {
         synthetic ? "操作合成色块（不共享真实桌面、键鼠或文件）" : access.permissions
@@ -152,6 +164,7 @@ private final class Sharing: ObservableObject {
                 switch event {
                 case .listening: self.note = "正在等待设备连接"
                 case .review(let id, let name, let code): self.review = (id, name, code)
+                case .companion(let state): self.companion = state
                 case .authorized: self.approved = true; self.review = nil
                 case .sharing:
                     self.note = synthetic ? "正在发送测试图" : (self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
@@ -165,6 +178,7 @@ private final class Sharing: ObservableObject {
                 case .metrics(let metrics): self.metrics = metrics
                 case .fileSessions(let active): self.transfers = active
                 case .disconnected:
+                    self.companion = .closed
                     self.metrics = nil
                     self.review = nil
                     self.note = self.approved ? "等待已授权设备重连" : "正在等待设备连接"
@@ -185,6 +199,7 @@ private final class Sharing: ObservableObject {
         receiver?.stop()
         receiver = nil
         review = nil
+        companion = .closed
         approved = false
         synthetic = false
         control = false
@@ -329,7 +344,7 @@ struct MacHome<Client: View>: View {
                         }
                         HStack(spacing: 6) {
                             Circle().fill(sharing.receiver == nil ? Color.secondary : .green).frame(width: 7, height: 7)
-                            Text(sharing.review == nil ? sharing.note : "请核对安全码")
+                            Text(sharing.indicator)
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                     }
@@ -362,6 +377,9 @@ struct MacHome<Client: View>: View {
         .onChange(of: connected) { active in if active { page = .client } }
         .onChange(of: sharing.review?.0) { id in
             if id != nil { page = sharing.synthetic ? .synthetic : .share }
+        }
+        .onChange(of: sharing.companion) { state in
+            if case .review = state { page = sharing.synthetic ? .synthetic : .share }
         }
         .onChange(of: phase) { _ in
             if sharing.receiver != nil && !sharing.synthetic &&
@@ -481,16 +499,19 @@ private struct ActiveSharing: View {
             if let (id, name, code) = sharing.review {
                 Section("请求授权") {
                     Text(name).lineLimit(2)
-                    Text(code).font(.title.monospacedDigit())
+                    Text(code).font(.title.monospacedDigit()).privacySensitive()
                     HStack {
                         Button("拒绝", role: .cancel) { sharing.receiver?.decide(id, allow: false) }
                         Button("安全码一致，允许本次共享") { sharing.receiver?.decide(id, allow: true) }
                     }
                 }
             }
+            if (sharing.control || sharing.synthetic), sharing.metrics?.firstAckMS != nil {
+                CompanionControls(sharing: sharing)
+            }
             Section {
                 Button("停止接收并撤销授权", role: .destructive) { sharing.stop() }
-                Text("已批准的设备可在停止接收前重新连接。切换共享权限需先手动停止。").font(.caption)
+                Text("主设备可在停止接收前重新连接。切换共享权限需先手动停止。").font(.caption)
             }
             if let metrics = sharing.metrics {
                 Section {
@@ -500,6 +521,37 @@ private struct ActiveSharing: View {
                 }
             }
         }.formStyle(.grouped)
+    }
+}
+
+@available(macOS 14, *)
+private struct CompanionControls: View {
+    @ObservedObject var sharing: Sharing
+
+    var body: some View {
+        Section("第二台控制设备") {
+            Text(sharing.synthetic ? "只能操作测试图，不能接收画面或文件。" :
+                    "仅允许键鼠和文字输入，不提供画面或文件。两台设备共用键盘，拖拽时独占指针。")
+                .font(.caption)
+            switch sharing.companion {
+            case .closed:
+                MacAction(title: "邀请一台控制设备", id: "share.invite") { sharing.receiver?.inviteController() }
+            case .waiting:
+                Text("90 秒内选择「仅控制」或「纯文字输入」并配对。已有记录时选「重新请求授权」。")
+                MacAction(title: "取消邀请", id: "share.cancelInvite") { sharing.receiver?.revokeController() }
+            case .review(let id, let name, let code):
+                Text(name).lineLimit(2)
+                Text(code).font(.title.monospacedDigit()).privacySensitive()
+                HStack {
+                    MacAction(title: "拒绝邀请", id: "share.reject") { sharing.receiver?.decide(id, allow: false) }
+                    Button("安全码一致，允许第二台设备输入") { sharing.receiver?.decide(id, allow: true) }
+                }
+            case .approved, .connected:
+                Text(sharing.companion == .connected ? "第二台设备已连接" : "已授权，等待第二台设备连接")
+                Text("主桌面断开前可重连，断开后授权失效。").font(.caption)
+                MacAction(title: "撤销第二台设备", id: "share.revoke") { sharing.receiver?.revokeController() }
+            }
+        }
     }
 }
 

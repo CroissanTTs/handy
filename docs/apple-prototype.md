@@ -4,7 +4,7 @@
 
 ## 在 Mac 上找到合成联调
 
-1. 在构建这份开发版的 Mac 上打开 `build/Apple-020/HandyMac.app`，确认左上角显示「构建 20」。构建 12 至 20 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 19 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
+1. 在构建这份开发版的 Mac 上打开 `build/Apple-021/HandyMac.app`，确认左上角显示「构建 21」。构建 12 至 21 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 20 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
 2. 首页右上角点击「合成联调」，确认出现四色图和「接收已关闭」。这一步只预览测试图。手动点击「开始接收」后，左上角应显示「合成联调」和「正在等待电脑连接」。
 3. Windows 端输入 Mac 地址并选择远程桌面。核实设备、两端安全码和「合成联调 · 仅测试图」后，再由 Mac 用户允许。无需授权真实桌面或键鼠。完成后点击「停止接收并撤销授权」。
 
@@ -140,7 +140,21 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 
 **权限范围**　两种模式都申请同一项键鼠和文字权限。「纯文字输入」仅限制控制端的界面和发送行为。获准的设备仍可改用「仅控制」重新连接。只批准可信设备。若只需传文件，请同时关闭主屏幕和键鼠。
 
-同一时间只接收一个桌面或控制连接。已授权的文件操作可并行。没有画面时不会产生预览、图块和画面 ACK。切换主显示器、输入坐标范围改变或失去辅助功能权限时，当前控制连接会结束。检查本机权限和显示设置后再连接。
+单独接收输入时只允许一台控制设备。已授权的文件操作可并行。没有画面时不会产生预览、图块和画面 ACK。切换主显示器、输入坐标范围改变或失去辅助功能权限时，当前控制连接会结束。检查本机权限和显示设置后再连接。
+
+## iPad 显示 Mac，iPhone 控制
+
+构建 21 支持一台主设备接收画面，另一台设备发送键鼠和文字。先用「合成联调」验证。该模式只显示色块和模拟光标，不会操作 Mac 上的真实应用。
+
+1. 在 Mac 手动开始接收。iPad 选择「仅显示」并连接。两端核对安全码后，等待 iPad 出现画面。
+2. 在 Mac 当前接收页点「邀请一台控制设备」。iPhone 选择「仅控制」，填入同一台 Mac 的地址。初次配对点「连接」，此前配对过则点「重新请求授权」。
+3. 在邀请发出后的 90 秒内，单独核对 iPhone 和 Mac 的安全码、设备名称和权限。在 Mac 点「安全码一致，允许第二台设备输入」，再在 iPhone 确认。超时后在 Mac 重新邀请。
+4. 在 iPhone 触控板上移动手指，检查 iPad 上的模拟光标是否跟随。可断开 iPhone，改用「纯文字输入」重连，发送一段测试文字。色块活动条会变化，测试图不显示文字内容。
+5. 点击 Mac 上的「撤销第二台设备」可保留 iPad 的画面。关闭 iPad 桌面会话会自动撤销第二台设备的授权。要清除主设备授权，请在 Mac 点「停止接收并撤销授权」。
+
+需要操作真实应用时，请在 Mac 的「共享此 Mac」同时开启主屏幕和键鼠权限，按系统提示手动授权。只共享画面时没有邀请入口。iPad 的「仅显示」限制本机输入，主设备在 Mac 上仍有本次勾选的权限。请只批准可信设备。第二台设备不能获取画面、文件或剪贴板，但即使选择「纯文字输入」，也拥有键鼠权限。
+
+两台设备共用一个键盘和指针。任一设备按住修饰键都会影响另一台的操作。两台都按住同一个键时，最后一方松开才会生效。拖拽期间，另一台设备的移动、点击和滚动会被忽略，直到拖拽方松开全部按钮或断开。
 
 ## Windows 控制 Mac
 
@@ -148,7 +162,7 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 
 1. 如需共享真实桌面，点击 HandyMac 顶部「共享此 Mac」并授权「屏幕录制」。如需远端键鼠控制，在「系统设置 / 隐私与安全性 / 辅助功能」允许本开发版，按系统提示重新打开应用，再勾选键鼠选项。
 2. 在可信网络点击「开始接收」。服务在 TCP 47993 等待连接，默认仅查看。Windows 端输入 Mac 地址并请求配对。核对安全码后由 Mac 本机用户批准。反向授权独立于正向配对。
-3. 本轮只允许一个已批准的公钥，每次启动接收服务须重新授权。已绑定的 Windows 端如收到未授权提示，请选择重新授权。停止接收即断开并清除本次授权。不要将端口映射到公网。
+3. 每次启动接收服务都须重新批准主设备。已绑定的 Windows 端如收到未授权提示，请选择重新授权。只有 Mac 用户另行邀请并批准，第二台设备才能加入控制。停止接收即断开并清除本次授权。不要将端口映射到公网。
 4. 使用主屏幕原始像素尺寸。没有更改显示模式。单边上限为 4096，总像素上限为 8,847,360。Windows 查看器的 Mac 模式可将左 Ctrl 作为 Command，右 Ctrl 仍为物理 Control。
 5. Mac 按本次授权报告键鼠与文件能力。旧查看器在连接中切换画质或请求改变分辨率时，Mac 会继续使用初始配置。键鼠未开启时，来自旧客户端的输入会被忽略。
 6. 从构建 16 起，首屏确认后可连续发送小图块和光标，最多 8 帧待确认，总量按所选码率限制在半秒流量内，最高 64 KiB。达到任一上限就暂停采集，有空位再采最新画面。首屏、尺寸变化、整幅 JPEG 和较大的增量仍单独等待确认。动态采集上限 24 帧/秒，受码率、包长和确认速度限制。只有光标移动时发送 24 字节的增量包。纵向滚动能复用时，只补发新露出和同时修改的区域。超大预览会降低细节，桌面尺寸和输入坐标不变。真实桌面帧率待测，Mac 发送端尚未接入 H.264。
@@ -196,6 +210,10 @@ python -m pytest -q scripts/test_apple_loopback.py::test_swift_live_rates
 swift test --package-path ipad --filter TransferPermissionTests.testController
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller
+# iPad 显示、iPhone 控制，两台模拟器同时连接同一台回环 Mac 测试主机
+swift test --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'
+HANDY_TEST_DISPLAY_SIMULATOR='iPad Pro 11-inch (M5)' HANDY_TEST_SIMULATOR='iPhone 17 Pro' \
+  python -m pytest -q 'scripts/test_apple_loopback.py::test_swift_mac_controller[companion]'
 # 复测并行桌面、文件中断、重试与回执丢失
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_file_recovery
 swift test --package-path ipad --filter TransferPermissionTests.testInterruptedUpload

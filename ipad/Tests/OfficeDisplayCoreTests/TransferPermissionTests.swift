@@ -43,7 +43,7 @@ final class TransferPermissionTests: XCTestCase {
     }
 
     private func channel(_ codec: PCChannel, key: Curve25519.Signing.PrivateKey,
-                         port: UInt16, pin: String) async throws -> PCStream {
+                         port: UInt16, pin: String, check: ((String) -> Void)? = nil) async throws -> PCStream {
         let queue = DispatchQueue(label: "test.macos.channel")
         let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
                                       pin: pin, queue: queue) { XCTAssertEqual($0.fingerprint, pin) }
@@ -56,6 +56,7 @@ final class TransferPermissionTests: XCTestCase {
             XCTAssertEqual(hello["host"], pin)
             let proof = try PCProof(identity: key, host: pin, nonce: XCTUnwrap(hello["nonce"]),
                                     channel: codec, name: "Handy Loopback")
+            try check?(proof.checkCode())
             try await transport.send(OfficeWire.jsonPacket(proof))
             return transport
         } catch { link.cancel(); throw error }
@@ -269,6 +270,206 @@ final class TransferPermissionTests: XCTestCase {
         let value = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(value["type"] as? String, type)
         return value
+    }
+
+    private func waitForHost(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition(), "Missing loopback event", file: file, line: line)
+    }
+
+    private func startDisplay(_ key: Curve25519.Signing.PrivateKey, _ port: UInt16, _ pin: String,
+                              beforeACK: () -> Void = {}) async throws -> PCStream {
+        let display = try await channel(.desktop, key: key, port: port, pin: pin)
+        try await display.send(PCMode.desktop.configuration())
+        _ = try await controllerReply(display, "ready")
+        _ = try await controllerReply(display, "state")
+        let header = try OfficeWire.header(await display.read(5, timeout: 3))
+        _ = try await display.read(header.payloadBytes, timeout: 3)
+        beforeACK()
+        try await display.message(["type": "ack", "sequence": 1])
+        return display
+    }
+
+    func testCompanionInvitationExpiresAndPrimaryDisconnectEndsActiveControl() async throws {
+        var state = MacCompanionState.closed, displayed = false
+        var received = [PCInput?]()
+        let picture = try SyntheticDesktop(compact: true).capture()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { picture }, input: { if displayed { received.append($0) } }, observe: { event in
+                if case .companion(let next) = event { state = next }
+                if case .metrics(let metrics) = event { displayed = metrics.firstAckMS != nil }
+            })
+        defer { receiver.stop() }
+        let display = try await startDisplay(key, port, pin)
+        try await waitForHost { displayed }
+        let guest = Curve25519.Signing.PrivateKey()
+        receiver.inviteController(until: .now + .seconds(1))
+        let slow = try await channel(.pair, key: guest, port: port, pin: pin)
+        defer { slow.link.cancel() }
+        try await waitForHost { state != .waiting }
+        guard case .review(let expired, _, _) = state else { return XCTFail("Missing pending review") }
+        try await waitForHost { state == .closed }
+        receiver.decide(expired, allow: true)
+        XCTAssertEqual(state, .closed)
+        receiver.inviteController()
+        var check: String?
+        let pair = try await channel(.pair, key: guest, port: port, pin: pin) { check = $0 }
+        defer { pair.link.cancel() }
+        try await waitForHost { state != .waiting }
+        guard case .review(let id, _, let code) = state, check == code else { return XCTFail("Missing review") }
+        receiver.decide(id, allow: true)
+        _ = try await controllerReply(pair, "paired")
+        let control = try await channel(.desktop, key: guest, port: port, pin: pin)
+        defer { control.link.cancel() }
+        try await control.send(PCMode.control.configuration())
+        _ = try await controllerReply(control, "ready")
+        _ = try await controllerReply(control, "state")
+        try await control.send(PCInput.button(3, true).packet(.control))
+        try await waitForHost { received == [.button(3, true)] }
+        display.link.cancel()
+        try await waitForHost { state == .closed }
+        XCTAssertEqual(received, [.button(3, true), .button(3, false), nil])
+        let refused = try await channel(.desktop, key: guest, port: port, pin: pin)
+        defer { refused.link.cancel() }
+        let error = try await controllerReply(refused, "error")
+        XCTAssertEqual(error["code"] as? Int, -2)
+    }
+
+    func testCompanionNeedsSeparateReviewAndCannotReadFilesOrDisplay() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var state = MacCompanionState.closed, displayed = false, trusted = true
+        let picture = try SyntheticDesktop(compact: true).capture()
+        let (receiver, files, key, port, pin) = try await fixture(folder: folder, display: true,
+            capture: { picture }, input: { if $0 != nil { XCTFail("Unexpected input") } },
+            controllerSize: { trusted ? (128, 64) : nil }, observe: { event in
+                if case .companion(let next) = event { state = next }
+                if case .metrics(let metrics) = event { displayed = metrics.firstAckMS != nil }
+            })
+        defer { receiver.stop() }
+        let guest = Curve25519.Signing.PrivateKey()
+        let display = try await startDisplay(key, port, pin) {
+            receiver.inviteController()
+            XCTAssertEqual(state, .closed)
+        }
+        defer { display.link.cancel() }
+        try await waitForHost { displayed }
+
+        func denied(_ identity: Curve25519.Signing.PrivateKey) async throws {
+            let pair = try await channel(.pair, key: identity, port: port, pin: pin)
+            defer { pair.link.cancel() }
+            _ = try await controllerReply(pair, "denied")
+        }
+        func request() async throws -> (PCStream, UUID) {
+            receiver.inviteController()
+            XCTAssertEqual(state, .waiting)
+            try await denied(key)
+            var check: String?
+            let pair = try await channel(.pair, key: guest, port: port, pin: pin) { check = $0 }
+            try await waitForHost { state != .waiting }
+            guard case .review(let id, let name, let code) = state, code == check, name == "Handy Loopback" else {
+                pair.link.cancel()
+                throw OfficeWire.Failure.invalidIdentity
+            }
+            return (pair, id)
+        }
+        try await denied(guest)
+        let (first, staleID) = try await request()
+        receiver.revokeController()
+        first.link.cancel()
+        let (second, secondID) = try await request()
+        defer { second.link.cancel() }
+        receiver.decide(staleID, allow: true)
+        guard case .review(let pending, _, _) = state, pending == secondID else { return XCTFail("Stale grant") }
+        trusted = false
+        receiver.decide(secondID, allow: true)
+        _ = try await controllerReply(second, "denied")
+        try await waitForHost { state == .closed }
+        trusted = true
+        let (pair, id) = try await request()
+        defer { pair.link.cancel() }
+        receiver.decide(id, allow: true)
+        _ = try await controllerReply(pair, "paired")
+        try await denied(Curve25519.Signing.PrivateKey())
+        for codec in [PCChannel.files, .clipboard, .desktop] {
+            let other = try await channel(codec, key: guest, port: port, pin: pin)
+            defer { other.link.cancel() }
+            if codec == .desktop { try await other.send(PCMode.view.configuration()) }
+            let error = try await controllerReply(other, "error")
+            XCTAssertEqual(error["code"] as? Int, codec == .desktop ? -1 : -2)
+        }
+        let listing = try await files.list()
+        XCTAssertTrue(listing.entries.isEmpty)
+        try await waitForHost { state == .approved }
+        try await display.message(["type": "stop"])
+        try await waitForHost { state == .closed }
+        let expired = try await channel(.desktop, key: guest, port: port, pin: pin)
+        defer { expired.link.cancel() }
+        let refusal = try await controllerReply(expired, "error")
+        XCTAssertEqual(refusal["code"] as? Int, -2)
+    }
+
+    func testCompanionDragAndSharedKeySurviveDisconnectAndRevocation() async throws {
+        var received = [PCInput?](), state = MacCompanionState.closed, displayed = false
+        let picture = try SyntheticDesktop(compact: true).capture()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { picture }, input: { if displayed { received.append($0) } }, observe: { event in
+                if case .companion(let next) = event { state = next }
+                if case .metrics(let metrics) = event { displayed = metrics.firstAckMS != nil }
+            })
+        defer { receiver.stop() }
+        let display = try await startDisplay(key, port, pin)
+        defer { display.link.cancel() }
+        try await waitForHost { displayed }
+        let guest = Curve25519.Signing.PrivateKey()
+        receiver.inviteController()
+        var check: String?
+        let pair = try await channel(.pair, key: guest, port: port, pin: pin) { check = $0 }
+        defer { pair.link.cancel() }
+        try await waitForHost { state != .waiting }
+        guard case .review(let id, _, let code) = state, check == code else { return XCTFail("Missing review") }
+        receiver.decide(id, allow: true)
+        _ = try await controllerReply(pair, "paired")
+        try await display.send(PCInput.key(17, true).packet(.desktop))
+        try await waitForHost { received.last == .some(.key(17, true)) }
+
+        func connect() async throws -> PCStream {
+            let link = try await channel(.desktop, key: guest, port: port, pin: pin)
+            try await link.send(PCMode.control.configuration())
+            let ready = try await controllerReply(link, "ready")
+            XCTAssertEqual(ready["capabilities"] as? [String], ["input"])
+            let info = try await controllerReply(link, "state")
+            XCTAssertEqual(info["display"] as? Bool, false)
+            XCTAssertEqual(state, .connected)
+            return link
+        }
+        let first = try await connect()
+        try await first.send(PCInput.key(0x11d, true).packet(.control))
+        try await first.send(PCInput.button(1, true).packet(.control))
+        try await waitForHost { received.last == .some(.button(1, true)) }
+        try await display.send(PCInput.move(1, 2).packet(.desktop))
+        try await display.send(PCInput.text("主").packet(.desktop))
+        try await waitForHost { received.last == .some(.text("主")) }
+        first.link.cancel()
+        try await waitForHost { state == .approved }
+        XCTAssertEqual(received, [.key(17, true), .button(1, true), .text("主"), .button(1, false)])
+        let second = try await connect()
+        defer { second.link.cancel() }
+        try await second.send(PCInput.key(65, true).packet(.control))
+        try await waitForHost { received.last == .some(.key(65, true)) }
+        receiver.revokeController()
+        XCTAssertEqual(state, .closed)
+        let revoked = try await channel(.desktop, key: guest, port: port, pin: pin)
+        defer { revoked.link.cancel() }
+        let error = try await controllerReply(revoked, "error")
+        XCTAssertEqual(error["code"] as? Int, -2)
+        try await display.send(PCInput.key(17, false).packet(.desktop))
+        try await display.send(PCInput.move(1, 2).packet(.desktop))
+        try await waitForHost { received.last == .some(.move(1, 2)) }
+        XCTAssertEqual(received.suffix(4), [.key(65, true), .key(65, false), .key(17, false), .move(1, 2)])
+        XCTAssertFalse(received.contains(nil))
     }
 
     func testControllerRejectsDisplayConfigInvalidGeometryAndFakeFrameACK() async throws {

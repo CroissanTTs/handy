@@ -1,6 +1,7 @@
 """Run with python -m pytest scripts/test_apple_loopback.py on macOS."""
 import asyncio
 import base64
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ def swift_client_command(case, env):
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
                               "PCSessionTests.testPythonLiveRates", "PCSessionTests.testAppleControllerClient",
+                              "PCSessionTests.testAppleCompanionDisplay",
                               "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
@@ -646,8 +648,8 @@ def test_mac_tile_viewer_snapshots(mac_tile_packets):
     assert bottom.getpixel((1023, 1023)) == (1, 0, 255)
 
 
-@pytest.fixture
-def mac_controller_host(tmp_path):
+@pytest.fixture(params=["standalone", "companion"])
+def mac_controller_host(tmp_path, request):
     """An isolated Swift host. Run the bundle directly so a second SwiftPM client can build."""
     root = Path(__file__).resolve().parents[1]
     build = ["swift", "build", "--package-path", "ipad"]
@@ -655,22 +657,45 @@ def mac_controller_host(tmp_path):
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=root, text=True).strip())
     bundle = products / "OfficeDisplayCorePackageTests.xctest"
     assert bundle.is_dir()
-    env = dict(os.environ, HANDY_CONTROLLER_HOST_DIR=str(tmp_path))
+    dual = request.param == "companion"
+    env = dict(os.environ, HANDY_CONTROLLER_HOST_DIR=str(tmp_path), HANDY_COMPANION_DISPLAY=str(int(dual)))
     command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/testControllerHost",
                str(bundle)]
-    with subprocess.Popen(command, env=env, cwd=root) as child:
+    with ExitStack() as stack:
+        child = stack.enter_context(subprocess.Popen(command, env=env, cwd=root))
+        display = None
         try:
             deadline = time.monotonic() + 10
             port = tmp_path / "port"
             while not port.exists() and child.poll() is None and time.monotonic() < deadline:
                 time.sleep(.02)
             assert port.exists()
+            if dual:
+                # Run the viewer independently so the controller has its own identity and TLS session.
+                viewer = dict(os.environ, HANDY_TEST_PORT=port.read_text(), HANDY_TEST_DIR=str(tmp_path))
+                simulator = viewer.get("HANDY_TEST_DISPLAY_SIMULATOR")
+                if simulator:
+                    assert simulator != viewer.get("HANDY_TEST_SIMULATOR")
+                    viewer["HANDY_TEST_SIMULATOR"] = simulator
+                    cmd, cwd = swift_client_command("PCSessionTests.testAppleCompanionDisplay", viewer)
+                else:
+                    cmd = ["xcrun", "xctest", "-XCTest",
+                           "OfficeDisplayCoreTests.PCSessionTests/testAppleCompanionDisplay", str(bundle)]
+                    cwd = root
+                display = stack.enter_context(subprocess.Popen(cmd, env=viewer, cwd=cwd))
+                deadline = time.monotonic() + 90
+                while not (tmp_path / "invited").exists():
+                    assert child.poll() is None and display.poll() is None and time.monotonic() < deadline
+                    time.sleep(.02)
             yield int(port.read_text())
             assert (tmp_path / "released-2").exists()
+            if display:
+                assert display.wait(timeout=15) == 0
             assert child.wait(timeout=10) == 0
         finally:
-            if child.poll() is None:
-                child.terminate()
+            for process in (display, child):
+                if process and process.poll() is None:
+                    process.terminate()
 
 
 def test_swift_mac_controller(mac_controller_host, tmp_path):

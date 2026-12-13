@@ -1,0 +1,47 @@
+import XCTest
+@testable import OfficeDisplayCore
+
+final class MacInputOwnershipTests: XCTestCase {
+    func testWireAliasesAndReverseReleasePreserveTheOtherOwnersModifier() {
+        var input = MacInputOwnership()
+        XCTAssertEqual(input.accept(.key(17, true), from: .primary), .key(17, true))
+        XCTAssertNil(input.accept(.key(0x11d, true), from: .primary))
+        XCTAssertNil(input.accept(.key(0x11d, true), from: .companion))
+        XCTAssertEqual(input.accept(.key(0x19d, true), from: .companion), .key(0x19d, true))
+        XCTAssertEqual(input.accept(.button(3, true), from: .companion), .button(3, true))
+        XCTAssertEqual(input.accept(.key(65, true), from: .companion), .key(65, true))
+        XCTAssertNil(input.accept(.key(65, false), from: .primary))
+        XCTAssertEqual(input.release(.companion), [.key(65, false), .button(3, false), .key(0x19d, false)])
+        XCTAssertEqual(input.release(.companion), [])
+        XCTAssertEqual(input.release(.primary), [.key(17, false)])
+    }
+
+    func testFirstOwnerMayReleaseFirstAndUnknownKeyCannotAccumulate() {
+        var input = MacInputOwnership()
+        XCTAssertEqual(input.accept(.key(65, true), from: .primary), .key(65, true))
+        XCTAssertNil(input.accept(.key(0x11e, true), from: .companion))
+        XCTAssertNil(input.accept(.key(65, false), from: .primary))
+        XCTAssertNil(input.accept(.key(65535, true), from: .companion))
+        XCTAssertEqual(input.accept(.key(65, false), from: .companion), .key(65, false))
+        XCTAssertTrue(input.release(.companion).isEmpty)
+    }
+
+    func testDragExcludesEveryForeignPointerCommandUntilLastButtonUp() {
+        var input = MacInputOwnership()
+        let start = PCInput.click(12, 20, 1, true)
+        XCTAssertEqual(input.accept(start, from: .primary), start)
+        XCTAssertNotNil(input.accept(.button(3, true), from: .primary))
+        for other in [PCInput.move(80, 22), .relative(-4, 9), .button(1, false), .click(1, 2, 3, true),
+                      .scroll(120, 0), .scrollAt(x: 1, y: 2, vertical: 120, horizontal: 0)] {
+            XCTAssertNil(input.accept(other, from: .companion))
+        }
+        XCTAssertEqual(input.accept(.text("合成"), from: .companion), .text("合成"))
+        XCTAssertNotNil(input.accept(.move(40, 8), from: .primary))
+        XCTAssertNotNil(input.accept(.click(40, 8, 1, false), from: .primary))
+        XCTAssertNil(input.accept(.relative(1, 1), from: .companion))
+        XCTAssertEqual(input.release(.primary), [.button(3, false)])
+        XCTAssertNil(input.accept(.click(4, 5, 3, false), from: .companion))
+        XCTAssertNotNil(input.accept(.relative(1, 1), from: .companion))
+        XCTAssertTrue(input.release(.companion).isEmpty)
+    }
+}

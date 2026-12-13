@@ -332,17 +332,32 @@ Apple 查看器只在本机计算，沿用现有消息和确认时机。累计�
 2. 依次发出 `ready` 和 `state`。两者使用相同的输入坐标范围，后者含 `display=false`、`adapted=false`、`reason="disabled"`。从主屏幕逻辑边界等比缩小至协议允许的范围，原尺寸合规时直接使用。既不采集屏幕，也不切换显示模式。测试图使用自身的尺寸。
 3. 仅在收到有效 `state` 后开放控制。无画面连接没有 V、F、H 或画面 ACK，接收端每 3 秒发送 ping，收到相应 pong 后重置 15 秒超时。没有待响应 ping 时的 pong 不延长时限。控制连接误发画面 ACK 返回 `-1`。
 4. 收到输入和心跳检查时重新确认权限及坐标范围。如果输入权限失效、主显示器切换或坐标范围改变，结束当前控制连接。在断线、超时或停止接收时清理按键和按钮状态。停止接收会撤销授权。
-5. 同一已批准设备另开桌面或控制连接时收到 `-3`。其他设备未获授权时返回 `-2`。已单独授权的文件通道可并行使用。尚不支持多设备同时操作同一个 Mac。
+5. 同一已批准设备另开桌面或控制连接时收到 `-3`。其他设备未获授权时返回 `-2`。已单独授权的文件通道可并行使用。单独控制时不能再邀请另一台设备。
 
 ### 复测方式
 
-- `swift test --package-path ipad --filter TransferPermissionTests.testController` 验证授权、无画面输入、错误配置、坐标边界、按住键时撤权、并行文件和同一时刻只有一个输入所有者。先回复一次 ping，再停止响应并检查超时释放。
+- `swift test --package-path ipad --filter TransferPermissionTests.testController` 验证授权、无画面输入、错误配置、坐标边界、按住键时撤权、并行文件和同一密钥重复连接被拒绝。先回复一次 ping，再停止响应并检查超时释放。
 - `python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller` 分别用 Swift 和 Windows Python Peer 驱动独立的 Mac XCTest 接收进程。第一次连接发送移动、滚动、按键、鼠标按钮和合成文字，按相反顺序释放。第二次只发送含 emoji 和换行的文字。两次共用同一次合成授权。测试接收端仅监听回环地址，若调用采集或产生画面统计，测试失败。
 - 设置 `HANDY_TEST_SIMULATOR` 为已安装的模拟器名称可用 iPhone 或 iPad 运行上述 Swift 客户端。Windows 用例组装了现有协议的 controller 配置，未验证 Windows 产品界面入口。以上检查未操作实际键鼠、真实桌面或移动真机。
 
+## 构建 21 的双设备协作
+
+沿用现有 `pair` 和 `adaptive-v3`，没有增加协议角色或字段。邀请和撤销只在 Mac 本地操作。默认仍只接受一个主设备。
+
+1. 主设备以 `role=display` 连接且 Mac 收到首帧 ACK 后，只有已启用输入的接收端才允许邀请。Mac 用户点击邀请后有 90 秒核对另一台设备。配对必须使用邀请后发出的挑战、不同的 Ed25519 公钥和独立安全码。等待决定时再次检查邀请是否有效、主桌面是否仍在共享及当前输入权限。过期、拒绝、取消或撤销的请求号不能再次使用。
+2. 第二台设备只允许 `role=controller` 和 `display=false`。与主桌面共用像素坐标范围，独立收发心跳和限制消息速率。它的 `ready.capabilities` 只有 `input`，不会获得画面、文件或剪贴板。请求显示返回 `-1`，请求文件或剪贴板返回 `-2`。同一公钥重复占用活动连接返回 `-3`。主设备文件通道的授权和传输不变。
+3. 每个设备分别记录映射到的 Mac 键位。两个键码指向同一个键时，第一次按下和最后一次释放才产生系统事件。第一个按住鼠标按钮的设备独占指针，其他设备的移动、点击和滚动直接丢弃，不会事后补发。文字和键盘仍共用同一个输入焦点。
+4. 第二台设备断开时，以按下顺序的逆序清理其独占按键和按钮。主桌面在线时可用已批准的密钥重连。Mac 用户可撤销第二台设备而不关闭桌面。主桌面断开会清除邀请、第二台设备的授权及全部输入状态，主设备重连后仍需重新邀请。
+
+### 复测方式
+
+- `swift test --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'` 检查键位别名、拖拽互斥、异常断线、拒绝跨角色、撤销、授权过期和主桌面断开。超时用例将邀请期限缩短到 1 秒，同时验证待确认的请求不会延长期限。
+- `python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller` 分别执行单控制器和双设备两组。双设备测试中，独立 Swift 查看器收到 128 × 64 合成图并确认首帧后，测试主机才邀请另一台设备。控制端移动光标、滚动、按键、按住鼠标按钮、发送文字并断开，之后以同一身份重连发送含换行和 emoji 的文字。查看器在第二次断开后仍须收到光标从 (17, 6) 移至 (29, 0) 的画面。
+- [双模拟器命令](../apple-prototype.md#验证和限制)使用 `HANDY_TEST_DISPLAY_SIMULATOR` 指定显示端、`HANDY_TEST_SIMULATOR` 指定控制端。省略两者时使用独立 Mac 测试进程。iPad 和 iPhone 模拟器互换角色均已通过。检查的是本机 TLS、解码和合成输入。未测移动真机、物理显示刷新或 Windows 跨机控制。
+
 ## 互通范围
 
-- TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。一次接收期间只允许一个已批准的客户端公钥。display 和 controller 共用一个活动连接名额。每条数据通道重新验证签名。
+- TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。主设备只能使用一个 display 或 controller 连接。主设备显示画面时，Mac 用户可另行审批一个仅供 controller 使用的公钥。每条数据通道重新验证签名。
 - Mac 接收端使用原分辨率 V 帧和含 PNG 图块、缓存引用或光标的 F 帧。接受 config 中的 office、auto 和 video 策略值，均由同一编码器处理。尚无 H.264 编码、分辨率切换或独立 status 性能报告。发送统计仅在 Mac 本地可见。
 - 输入类型为 move_abs(x,y)、move(dx,dy)、button(button,down)、pointer_button(x,y,button,down)、wheel(vertical,horizontal)、pointer_wheel(x,y,vertical,horizontal)、key(code,down)、text(text)。真实模式须额外开启键鼠权限。Windows 虚拟键 91、92 对应左右 Command，0x19D 保持右 Control。支持常用物理键，尚未覆盖所有布局。
 - files-v1 每次连接执行一次 list、upload 或 download，每页最多 64 项，分块最多 65536 字节。SHA-256 和长度校验通过后才发布，重名自动编号。Mac 端只公开用户选定目录的非隐藏普通文件，不跟随链接。剪贴板仍关闭。

@@ -3,14 +3,19 @@ import CryptoKit
 import Foundation
 import Network
 
+public enum MacCompanionState: Equatable {
+    case closed, waiting, review(UUID, String, String), approved, connected
+}
+
 public enum MacHostEvent {
+    case companion(MacCompanionState)
     case metrics(MacHostMetrics)
     case controlling(width: Int, height: Int)
     case listening(UInt16), review(UUID, String, String), authorized, sharing, fileSessions(Int), disconnected, failed
 }
 
-/// One display or controller at a time. Authorization expires when the local user stops the listener.
-/// A new client cannot replace the approved public key during a sharing session.
+/// The primary key is fixed until stop. An explicit, separate invitation can add one
+/// input-only peer for the lifetime of an acknowledged display connection.
 @MainActor
 public final class MacReceiver {
     public typealias Capture = () async throws -> HostPicture
@@ -23,28 +28,22 @@ public final class MacReceiver {
     private let capture: Capture
     private let input: Input
     private var allowed: String?
-    private var active: NWConnection?
-    private var pending: (UUID, String)?
     private let allowDisplay: Bool
     private let allowInput: Bool
     private let controllerSize: ControllerSize?
     private let shared: TransferDirectory?
     private var fileSessions = 0
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
-    private enum Stage { case review, config, stream, controller, closing }
-    private var stage = Stage.closing
-    private var watchdog: Task<Void, Never>?
-    private var work: Task<Void, Never>?
-    private var frames = MacFrameWindow()
-    private var encoder = MacFrameEncoder()
-    private var metrics = MacHostMetrics(start: 0)
-    private var rateKbps = 4096
-    private var lastInput: TimeInterval?
-    private var geometry: (Int, Int)?
-    private var awaitingControllerPong = false
     private var stopped = false
-    private var windowStart: TimeInterval = 0
-    private var messageCount = 0
+    private var ownership = MacInputOwnership()
+    private lazy var primary = MacPeer(
+        allowDisplay: allowDisplay, allowInput: allowInput, files: shared != nil,
+        controllerSize: controllerSize, capture: capture,
+        input: { [weak self] in self?.route($0, from: .primary) }, event: event)
+    private var companion: MacPeer?
+    private var controllerKey: String?
+    private var invitation: Task<Void, Never>?
+    private var inviteDeadline: ContinuousClock.Instant?
 
     public init(identity: MacHostIdentity, loopback: Bool = false,
                 sharedFolder: URL? = nil, allowDisplay: Bool = true, allowInput: Bool = false,
@@ -101,11 +100,15 @@ public final class MacReceiver {
     private func accept(_ link: NWConnection) async {
         guard !stopped, !Task.isCancelled else { return link.cancel() }
         let channel = PCStream(link)
+        // A challenge opened before an invitation or left over from an old one cannot claim it.
+        let invited = companion
         link.stateUpdateHandler = { [weak self, weak link] state in
             MainActor.assumeIsolated {
-                guard let self, let link, self.active === link else { return }
+                guard let self, let link else { return }
                 switch state {
-                case .failed, .cancelled: self.close()
+                case .failed, .cancelled:
+                    if self.primary.active === link { self.primary.close() }
+                    else if self.companion?.active === link { self.companion?.close() }
                 default: break
                 }
             }
@@ -127,16 +130,22 @@ public final class MacReceiver {
             _ = try proof.verify(host: host, nonce: nonce)
             guard !stopped, !Task.isCancelled else { return }
             if proof.codec == .pair {
-                guard active == nil, allowed == nil || allowed == proof.key else {
-                    return try await channel.message(["type": "denied"])
-                }
                 let id = UUID()
                 let check = try proof.checkCode()
-                active = link
-                pending = (id, proof.key)
-                stage = .review
-                timeout(90)
-                event(.review(id, proof.name, check))
+                if primary.active == nil, allowed == nil || allowed == proof.key {
+                    primary.begin(link, review: (id, proof.key))
+                    event(.review(id, proof.name, check))
+                } else if let companion, invited === companion, companion.active == nil,
+                          controllerKey == nil, proof.key != allowed, companionSize() != nil {
+                    companion.begin(link, review: (id, proof.key))
+                    event(.companion(.review(id, proof.name, check)))
+                } else {
+                    return try await channel.message(["type": "denied"])
+                }
+            } else if proof.key == controllerKey, let companion, invited === companion {
+                guard proof.codec == .desktop, companionSize() != nil else { throw TransferError.permission }
+                guard companion.active == nil else { return try await channel.message(["type": "error", "code": -3]) }
+                companion.begin(link)
             } else {
                 guard proof.key == allowed else { throw TransferError.permission }
                 if proof.codec == .clipboard {
@@ -159,16 +168,98 @@ public final class MacReceiver {
                 guard proof.codec == .desktop, allowDisplay || controllerSize != nil else {
                     throw TransferError.permission
                 }
-                guard active == nil else { return try await channel.message(["type": "error", "code": -3]) }
-                active = link
-                stage = .config
-                timeout(10)
+                guard primary.active == nil else { return try await channel.message(["type": "error", "code": -3]) }
+                primary.begin(link)
             }
             handedOff = true
-            messageCount = 0
-            read()
         } catch {
             try? await channel.message(["type": "error", "code": -2])
+        }
+    }
+
+    public func decide(_ id: UUID, allow: Bool) {
+        if let pending = primary.review, pending.0 == id {
+            if allow { allowed = pending.1 }
+            primary.answer(allow)
+            if allow { event(.authorized) }
+        } else if let companion, let pending = companion.review, pending.0 == id {
+            let permit = allow && pending.1 != allowed && companionSize() != nil
+            if permit {
+                controllerKey = pending.1
+                cancelInvitation()
+            }
+            companion.answer(permit)
+            if permit { event(.companion(.approved)) }
+        }
+    }
+
+    // Check current input permission and display identity, then use the same pixel coordinates
+    // as the visible desktop. The standalone controller's logical size can differ on Retina.
+    private func companionSize() -> (Int, Int)? {
+        guard !stopped, allowInput, controllerSize?() != nil else { return nil }
+        if let inviteDeadline, .now >= inviteDeadline { return nil }
+        return primary.displayedSize
+    }
+
+    public func inviteController() {
+        inviteController(until: .now + .seconds(90))
+    }
+
+    func inviteController(until deadline: ContinuousClock.Instant) {
+        guard companion == nil, companionSize() != nil, deadline > .now else { return }
+        inviteDeadline = deadline
+        companion = MacPeer(
+            allowDisplay: false, allowInput: true, files: false,
+            controllerSize: { [weak self] in self?.companionSize() },
+            capture: { throw CancellationError() },
+            input: { [weak self] in self?.route($0, from: .companion) },
+            event: { [weak self] in self?.companionEvent($0) })
+        invitation = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.revokeController()
+        }
+        event(.companion(.waiting))
+    }
+
+    private func cancelInvitation() {
+        invitation?.cancel()
+        invitation = nil
+        inviteDeadline = nil
+    }
+
+    public func revokeController() {
+        guard let peer = companion else { return }
+        companion = nil
+        controllerKey = nil
+        cancelInvitation()
+        peer.close()
+        event(.companion(.closed))
+    }
+
+    private func companionEvent(_ update: MacHostEvent) {
+        guard companion != nil else { return }
+        switch update {
+        case .controlling: event(.companion(.connected))
+        case .disconnected:
+            if controllerKey != nil, companionSize() != nil { event(.companion(.approved)) }
+            else { revokeController() }
+        default: break
+        }
+    }
+
+    private func route(_ value: PCInput?, from owner: MacInputOwnership.Owner) {
+        if let value {
+            if let accepted = ownership.accept(value, from: owner) {
+                primary.noteInput()
+                input(accepted)
+            }
+        } else if owner == .primary {
+            revokeController()
+            ownership = MacInputOwnership()
+            input(nil)
+        } else {
+            for up in ownership.release(.companion) { input(up) }
         }
     }
 
@@ -180,10 +271,72 @@ public final class MacReceiver {
             value.operation.cancel()
             value.link.cancel()
         }
-        close()
+        revokeController()
+        primary.close()
+    }
+}
+
+/// Each peer owns its own transport, watchdog, rate limit and protocol state. It cannot
+/// grant permissions or route file channels. Only the primary receives a capture closure.
+@MainActor
+private final class MacPeer {
+    private let allowDisplay, allowInput, files: Bool
+    private let controllerSize: MacReceiver.ControllerSize?
+    private let capture: MacReceiver.Capture
+    private let input: MacReceiver.Input
+    private let event: (MacHostEvent) -> Void
+    private(set) var active: NWConnection?
+    private var pending: (UUID, String)?
+    private enum Stage { case review, config, stream, controller, closing }
+    private var stage = Stage.closing
+    private var watchdog: Task<Void, Never>?
+    private var work: Task<Void, Never>?
+    private var frames = MacFrameWindow()
+    private var encoder = MacFrameEncoder()
+    private var metrics = MacHostMetrics(start: 0)
+    private var rateKbps = 4096
+    private var lastInput: TimeInterval?
+    private var geometry: (Int, Int)?
+    private var awaitingControllerPong = false
+    private var windowStart: TimeInterval = 0
+    private var messageCount = 0
+
+    init(allowDisplay: Bool, allowInput: Bool, files: Bool, controllerSize: MacReceiver.ControllerSize?,
+         capture: @escaping MacReceiver.Capture, input: @escaping MacReceiver.Input,
+         event: @escaping (MacHostEvent) -> Void) {
+        self.allowDisplay = allowDisplay
+        self.allowInput = allowInput
+        self.files = files
+        self.controllerSize = controllerSize
+        self.capture = capture
+        self.input = input
+        self.event = event
     }
 
-    private func close() {
+    var displayedSize: (Int, Int)? {
+        stage == .stream && metrics.firstAckMS != nil ? geometry : nil
+    }
+
+    var review: (UUID, String)? { stage == .review ? pending : nil }
+
+    func begin(_ link: NWConnection, review: (UUID, String)? = nil) {
+        active = link
+        pending = review
+        stage = review == nil ? .config : .review
+        windowStart = ProcessInfo.processInfo.systemUptime
+        messageCount = 0
+        timeout(review == nil ? 10 : 90)
+        read()
+    }
+
+    func answer(_ allow: Bool) {
+        pending = nil
+        send(["type": allow ? "paired" : "denied"], final: true)
+    }
+
+    func noteInput() { lastInput = ProcessInfo.processInfo.systemUptime }
+
+    func close() {
         guard let link = active else { return }
         active = nil
         stage = .closing
@@ -219,14 +372,6 @@ public final class MacReceiver {
                 if final || error != nil { self.close() }
             }
         })
-    }
-
-    public func decide(_ id: UUID, allow: Bool) {
-        guard stage == .review, let pending, pending.0 == id else { return }
-        if allow { allowed = pending.1 }
-        self.pending = nil
-        send(["type": allow ? "paired" : "denied"], final: true)
-        if allow { event(.authorized) }
     }
 
     private func read() {
@@ -372,7 +517,6 @@ public final class MacReceiver {
                 input(.text(text))
             default: throw invalid
             }
-            lastInput = now
         case .review, .closing: throw invalid
         }
     }
@@ -380,7 +524,7 @@ public final class MacReceiver {
     private var capabilities: [String] {
         var result = [String]()
         if allowInput { result.append("input") }
-        if shared != nil { result.append("files-v1") }
+        if files { result.append("files-v1") }
         return result
     }
 

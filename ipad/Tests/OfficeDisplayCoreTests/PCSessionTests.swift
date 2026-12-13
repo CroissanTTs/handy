@@ -189,6 +189,38 @@ final class PCSessionTests: XCTestCase {
         withExtendedLifetime((wrong, session)) {}
     }
 
+    func testAppleCompanionDisplay() throws {
+        let (port, key, pin) = try pairForPython()
+        let directory = try XCTUnwrap(ProcessInfo.processInfo.environment["HANDY_TEST_DIR"])
+        let released = URL(fileURLWithPath: directory).appendingPathComponent("released-2")
+        let feedback = expectation(description: "Controller moved the cursor and reconnected for text")
+        let closed = expectation(description: "Display stopped")
+        var done = false
+        weak var display: PCSession?
+        let client = PCSession(identity: key, mode: .view, pair: false) { event in
+            switch event {
+            case .frame(let frame):
+                XCTAssertEqual([frame.image.width, frame.image.height], [128, 64])
+                if frame.sequence == 1 { XCTAssertEqual([frame.x, frame.y], [17, 6]) }
+                display?.presented(frame.sequence)
+                if !done, frame.x == 29, frame.y == 0, FileManager.default.fileExists(atPath: released.path) {
+                    done = true
+                    feedback.fulfill()
+                }
+            case .closed(let reason):
+                XCTAssertTrue(done, reason)
+                closed.fulfill()
+            case .controlsReady: XCTFail("Display became a controller")
+            default: break
+            }
+        }
+        display = client
+        client.start(host: "127.0.0.1", pin: pin, port: port)
+        wait(for: [feedback], timeout: 95)
+        client.stop()
+        wait(for: [closed], timeout: 3)
+    }
+
     @MainActor
     func testAppleControllerClient() async throws {
         let (port, key, pin) = try pairForPython()

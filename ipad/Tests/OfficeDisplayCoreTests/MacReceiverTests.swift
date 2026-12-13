@@ -17,6 +17,9 @@ final class MacReceiverTests: XCTestCase {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
         }
         let folder = URL(fileURLWithPath: path)
+        let dual = ProcessInfo.processInfo.environment["HANDY_COMPANION_DISPLAY"] == "1"
+        let pattern = SyntheticDesktop(compact: true)
+        var invited = false
         let finished = expectation(description: "Both no-display clients disconnected")
         var seen = [PCInput](), sessions = 0, reviews = 0, active = false
         weak var host: MacReceiver?
@@ -24,31 +27,35 @@ final class MacReceiverTests: XCTestCase {
             do { try value.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
             catch { XCTFail("Cannot signal synthetic controller") }
         }
-        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowDisplay: false,
+        func released() {
+            guard active else { return }
+            active = false
+            if sessions == 1 {
+                XCTAssertEqual(seen, [.relative(12, -8), .scroll(120, 0), .key(65, true),
+                                      .button(1, true), .text("控制😀"), .button(1, false), .key(65, false)])
+            } else {
+                XCTAssertEqual(seen, [.text("纯文字🙂\n")])
+            }
+            seen.removeAll()
+            mark("released-\(sessions)")
+            if !dual, sessions == 2 { finished.fulfill() }
+        }
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowDisplay: dual,
             allowInput: true, controllerSize: { (128, 64) }, capture: {
+                if dual { return try pattern.capture() }
                 XCTFail("Controller requested a frame")
                 throw CancellationError()
             }, input: { value in
                 if let value {
                     XCTAssertTrue(active)
                     seen.append(value)
+                    if dual { pattern.apply(value) }
                     if case .text = value { mark("delivered-\(sessions)") }
-                } else if active {
-                    active = false
-                    if sessions == 1 {
-                        XCTAssertEqual(seen, [.relative(12, -8), .scroll(120, 0), .key(65, true),
-                                              .button(1, true), .text("控制😀"), .button(1, false), .key(65, false)])
-                    } else {
-                        XCTAssertEqual(seen, [.text("纯文字🙂\n")])
-                    }
-                    seen.removeAll()
-                    mark("released-\(sessions)")
-                    if sessions == 2 { finished.fulfill() }
-                }
+                } else if !dual { released() }
             }, event: { event in
                 switch event {
                 case .listening(let port): mark("port", String(port))
-                case .review(let id, _, let check):
+                case .review(let id, _, let check), .companion(.review(let id, _, let check)):
                     reviews += 1
                     Task { @MainActor in
                         let file = folder.appendingPathComponent("synthetic-check")
@@ -62,19 +69,37 @@ final class MacReceiverTests: XCTestCase {
                         XCTFail("No matching loopback challenge")
                     }
                 case .controlling(let w, let h):
+                    XCTAssertFalse(dual)
                     XCTAssertEqual([w, h], [128, 64])
                     XCTAssertFalse(active)
                     sessions += 1
                     active = true
-                case .sharing, .metrics, .fileSessions, .failed: XCTFail("Unexpected host event")
+                case .sharing: XCTAssertTrue(dual)
+                case .metrics(let metrics):
+                    XCTAssertTrue(dual)
+                    if !invited, metrics.firstAckMS != nil {
+                        invited = true
+                        host?.inviteController()
+                    }
+                case .companion(.waiting): mark("invited")
+                case .companion(.connected):
+                    XCTAssertTrue(dual && invited && !active)
+                    sessions += 1
+                    active = true
+                case .companion(.approved): released()
+                case .disconnected where invited:
+                    XCTAssertFalse(active)
+                    XCTAssertEqual(sessions, 2)
+                    finished.fulfill()
+                case .fileSessions, .failed: XCTFail("Unexpected host event")
                 default: break
                 }
             })
         host = server
         server.start()
         defer { server.stop() }
-        await fulfillment(of: [finished], timeout: 100)
-        XCTAssertEqual(reviews, 1)
+        await fulfillment(of: [finished], timeout: dual ? 195 : 100)
+        XCTAssertEqual(reviews, dual ? 2 : 1)
         XCTAssertEqual(sessions, 2)
     }
 

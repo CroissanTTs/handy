@@ -16,12 +16,15 @@ struct MacEntryCheck {
     @MainActor
     private final class TestListener: MacListener {
         var starts = 0, stops = 0, decisions = 0
+        var invites = 0, revocations = 0
         var setup: MacHostSetup?
         func start() {
             starts += 1
             setup?.event(.listening(OfficeWire.port))
         }
         func stop() { stops += 1 }
+        func inviteController() { invites += 1; setup?.event(.companion(.waiting)) }
+        func revokeController() { revocations += 1; setup?.event(.companion(.closed)) }
         func decide(_ id: UUID, allow: Bool) { decisions += 1 }
     }
 
@@ -505,6 +508,33 @@ struct MacEntryCheck {
         fake.setup?.input(nil)
         fake.setup?.event(.disconnected)
         settle(sample)
+        fake.setup?.event(.sharing)
+        var stats = MacHostMetrics(start: 0)
+        fake.setup?.event(.metrics(stats))
+        settle(sample)
+        guard find(sample, "share.invite") == nil else { throw Failure("Invitation before first ACK") }
+        _ = stats.acknowledge(sent: 0, at: 0.1)
+        fake.setup?.event(.metrics(stats))
+        settle(sample)
+        try visible(sample, "share.invite", "邀请一台控制设备").performClick(nil)
+        settle(sample)
+        _ = try visible(sample, "share.cancelInvite", "取消邀请")
+        try visible(sample, "home.client", "连接电脑").performClick(nil)
+        settle(sample)
+        fake.setup?.event(.companion(.review(UUID(), "Controller", "TEST CODE")))
+        settle(sample)
+        _ = try visible(sample, "share.reject", "拒绝邀请")
+        guard fake.invites == 1, fake.decisions == 0 else {
+            throw Failure("Separate review must return to the host page and wait for a decision")
+        }
+        fake.setup?.event(.companion(.connected))
+        settle(sample)
+        try visible(sample, "share.revoke", "撤销第二台设备").performClick(nil)
+        settle(sample)
+        guard fake.revocations == 1, fake.stops == 0, find(sample, "share.invite") != nil else {
+            throw Failure("Companion revocation disturbed the display")
+        }
+        print("Manual invite, independent review and revoke passed")
         fake.setup?.event(.failed)
         settle(sample)
         guard fake.stops == 1, fake.decisions == 0, fake.setup?.controllerSize() == nil,
