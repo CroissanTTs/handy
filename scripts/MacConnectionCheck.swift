@@ -47,6 +47,7 @@ struct MacConnectionCheck {
         }
         let test = arguments[1]
         let pattern = test == "pattern" || test == "pattern_auto"
+        let checking = test.hasPrefix("probe_")
         let suite = "handy.fixture." + UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { throw Failure(reason: "Missing fixture") }
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -67,8 +68,30 @@ struct MacConnectionCheck {
         }
         if test == "invalid_mode" { remote.mode = .control }
         if test == "pattern_auto" { remote.strategy = .auto }
-        remote.connect(temporary: temporary)
+        if checking {
+            remote.address = "[::1]:47993"
+            try require(remote.prepareTrial(.hello)?.endpoint == "[::1]:47993", "Ambiguous IPv6 target")
+            remote.address = " 127.0.0.1:47993 "
+            guard let trial = remote.prepareTrial(.hello) else { throw Failure(reason: "Missing confirmation") }
+            try require(trial.endpoint == "127.0.0.1:47993" && remote.diagnostics.isEmpty && !remote.busy,
+                        "Confirmation changed connection state")
+            if test == "probe_changed" { remote.address = "other.invalid" }
+            remote.startTrial(trial)
+            if test == "probe_cancel" {
+                try await waitFor { remote.diagnostics.last?.step == .connectedTCP }
+                remote.disconnect("诊断已取消")
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+        } else if temporary {
+            if let trial = remote.prepareTrial(.pair) {
+                try require(trial.endpoint == "127.0.0.1:47993" && !remote.busy, "Unexpected pairing target")
+                remote.startTrial(trial)
+            }
+        } else {
+            remote.connect()
+        }
         try await waitFor { !remote.busy || remote.code != nil }
+        if checking { try require(remote.code == nil, "Check attempted to pair") }
         if let code = remote.code {
             let marker = URL(fileURLWithPath: "synthetic-check")
             try code.write(to: marker, atomically: true, encoding: .utf8)
@@ -87,7 +110,40 @@ struct MacConnectionCheck {
         if ["default_port", "pin_port"].contains(test) {
             try require(remote.address == "127.0.0.1", "Host changed by default port")
         }
-        if pattern || ["success", "default_port", "permanent", "drop"].contains(test) {
+        if checking {
+            let expected: [String: (PCStep, String)] = [
+                "probe_changed": (.address, "地址已更改"),
+                "probe_unanswered": (.checkingTCP, "未确认 TCP 建立"),
+                "probe_refused": (.checkingTCP, "连接被拒绝"),
+                "probe_silent": (.connectedTCP, "未收到 TLS 主机证书"),
+                "probe_cancel": (.connectedTCP, "诊断已取消"),
+                "probe_tls": (.tls, "TLS 握手失败"),
+                "probe_host": (.hello, "不符"),
+                "probe_nonce": (.hello, "格式无效"),
+                "probe_header": (.hello, "首包"),
+                "probe_partial": (.hello, "不完整"),
+                "probe_wait": (.hello, "超时"),
+                "probe_hello": (.checkedHello, "未发起配对")
+            ]
+            guard let (phase, hint) = expected[test] else { throw Failure(reason: "Unknown diagnostic") }
+            let path: [PCStep] = [.address, .checkingTCP, .connectedTCP, .tls, .hello, .checkedHello]
+            if test == "probe_unanswered" {
+                // The system may report a waiting event before the application's deadline.
+                try require(steps.starts(with: [.address, .checkingTCP]) &&
+                            steps.dropFirst(2).allSatisfy({ $0 == .waiting || $0 == .checkingTCP }),
+                            "Unanswered TCP attempt progressed past the transport")
+            } else {
+                try require(steps.last == phase && path.starts(with: steps),
+                            "Incorrect diagnostic steps " + steps.map(\.rawValue).joined(separator: " / "))
+            }
+            try require(remote.status.contains(hint), "Unexpected diagnostic hint")
+            try require(!remote.status.contains("127.0.0.1") && !remote.status.contains("other.invalid"),
+                        "Diagnostic leaked target")
+            if ["probe_unanswered", "probe_silent", "probe_wait"].contains(test) {
+                guard let total = remote.endMS else { throw Failure(reason: "Missing timeout") }
+                try require((9_500...13_000).contains(total), "Unexpected check timeout")
+            }
+        } else if pattern || ["success", "default_port", "permanent", "drop"].contains(test) {
             let expected: [PCStep] = [.address, temporary ? .temporaryIdentity : .identity, .tcp, .tls, .hello, .approval, .confirmation,
                                      .tcp, .tls, .hello, .authorization, .firstFrame, .ready]
             try require(steps == expected, "Unexpected progression")

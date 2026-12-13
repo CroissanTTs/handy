@@ -14,6 +14,17 @@ extension Devices: ClientDeviceStore {}
 
 @MainActor
 final class Remote: ObservableObject {
+    struct Trial: Identifiable {
+        enum Action { case hello, pair }
+        let id = UUID()
+        let action: Action
+        let host: String
+        var endpoint: String {
+            let display = host.contains(":") ? "[\(host)]" : host
+            return "\(display):\(OfficeWire.port)"
+        }
+    }
+
     struct Milestone: Identifiable {
         let id = UUID()
         let step: PCStep
@@ -45,6 +56,7 @@ final class Remote: ObservableObject {
     @Published var fileTarget: FileTarget?
     private var fileIntent = false
     private var session: PCConnection?
+    private var check: PCHelloCheck?
     private var pairingKey: Curve25519.Signing.PrivateKey?
     private var target: String?
     private var began: TimeInterval = 0
@@ -71,12 +83,47 @@ final class Remote: ObservableObject {
         status = (retryNumber ?? "") + step.rawValue
     }
 
-    func connect(renew: Bool = false, files: Bool = false, temporary: Bool = false) {
-        guard !busy, fileTarget == nil else { return }
+    private func beginTimeline() {
         began = ProcessInfo.processInfo.systemUptime
         diagnostics.removeAll()
         endMS = nil
         record(.address)
+    }
+
+    /// Freeze the destination for the local confirmation sheet. Opening it performs no I/O.
+    func prepareTrial(_ action: Trial.Action) -> Trial? {
+        guard !busy, fileTarget == nil else { return nil }
+        switch PCDestination.parse(address) {
+        case .success(let name): return Trial(action: action, host: name)
+        case .failure(let error):
+            beginTimeline()
+            status = error.rawValue
+            return nil
+        }
+    }
+
+    func startTrial(_ trial: Trial) {
+        guard !busy, fileTarget == nil else { return }
+        guard PCDestination.validated(address) == trial.host else {
+            beginTimeline()
+            status = "地址已更改，请重新核对目标"
+            return
+        }
+        if trial.action == .pair {
+            connect(temporary: true)
+            return
+        }
+        beginTimeline()
+        busy = true
+        let check = PCHelloCheck(progress: { [weak self] in self?.record($0) },
+                                 completed: { [weak self] in self?.disconnect($0) })
+        self.check = check
+        check.start(host: trial.host, port: port)
+    }
+
+    func connect(renew: Bool = false, files: Bool = false, temporary: Bool = false) {
+        guard !busy, fileTarget == nil else { return }
+        beginTimeline()
         let host: String
         switch PCDestination.parse(address) {
         case .success(let name): host = name
@@ -201,6 +248,8 @@ final class Remote: ObservableObject {
 
     func disconnect(_ reason: String = "已断开") {
         if busy { endMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
+        check?.cancel()
+        check = nil
         session?.stop()
         session = nil
         code = nil

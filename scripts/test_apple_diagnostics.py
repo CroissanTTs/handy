@@ -1,10 +1,13 @@
 """Run the real Swift app model against scoped test fixtures. No live receiver or user identity."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
 from pathlib import Path
 import platform
 import socket
 import ssl
+import struct
 import subprocess
 import time
 
@@ -56,20 +59,27 @@ def drive(program, case, folder, port, receiver=None, seen=None):
                 child.terminate()
 
 
-@pytest.mark.parametrize("case", ["address", "invalid_mode", "wrong_port", "refused", "silent"])
+@pytest.mark.parametrize("case", ["address", "invalid_mode", "wrong_port", "refused", "silent",
+                                  "probe_changed", "probe_refused", "probe_unanswered", "probe_silent", "probe_cancel"])
 def test_no_listener(app_probe, tmp_path, case):
     # On macOS a bound TCP socket can silently drop SYNs. Close it for the refused case.
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         port = unused.getsockname()[1]
-        if case == "refused":
+        if case in ("refused", "probe_refused"):
             unused.close()
-        elif case == "silent":
+        elif case in ("silent", "probe_silent", "probe_cancel"):
             unused.listen(1)  # Complete TCP but never supply a TLS certificate.
         drive(app_probe, case, tmp_path, port)
+        if case in ("probe_silent", "probe_cancel"):
+            unused.settimeout(2)
+            with unused.accept()[0] as accepted:
+                if case == "probe_silent":
+                    assert accepted.recv(1) == b"\x16"  # TLS ClientHello
 
 
-def test_tls_failure(app_probe, tmp_path):
+@pytest.mark.parametrize("case", ["tls", "probe_tls"])
+def test_tls_failure(app_probe, tmp_path, case):
     # A TLS server with no certificate rejects the ClientHello before any PC handshake.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.maximum_version = ssl.TLSVersion.TLSv1_2
@@ -87,8 +97,64 @@ def test_tls_failure(app_probe, tmp_path):
                     context.wrap_socket(client, server_side=True)
 
         refusal = worker.submit(reject)
-        drive(app_probe, "tls", tmp_path, server.getsockname()[1])
+        drive(app_probe, case, tmp_path, server.getsockname()[1])
         refusal.result(timeout=10)
+
+
+@pytest.mark.parametrize("case", ["probe_hello", "probe_host", "probe_nonce", "probe_header",
+                                  "probe_partial", "probe_wait"])
+def test_read_only_hello(app_probe, service, case):
+    _, _, _, captures, inputs, _, folder = service
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "credentials/cert.pem", folder / "credentials/key.pem")
+    host = hashlib.sha256((folder / "host.der").read_bytes()).hexdigest()
+    hello = dict(type="hello", host="0"*64 if case == "probe_host" else host,
+                 nonce="!"*43 if case == "probe_nonce" else "A"*43)
+    data = b"J" + json.dumps(hello).encode()
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(5)
+
+        def respond():
+            client, (peer, _) = listener.accept()
+            assert peer == "127.0.0.1"
+            client.settimeout(14)
+            with context.wrap_socket(client, server_side=True) as channel:
+                if case == "probe_header":
+                    channel.sendall(struct.pack("!I", 65536) + b"J")
+                elif case == "probe_partial":
+                    channel.sendall(struct.pack("!I", len(data)) + data[:8])
+                    channel.shutdown(socket.SHUT_WR)
+                    return
+                elif case != "probe_wait":
+                    channel.sendall(struct.pack("!I", len(data)) + data)
+                assert channel.recv(1) == b""  # No pc_auth or other application bytes.
+
+        result = worker.submit(respond)
+        drive(app_probe, case, folder, listener.getsockname()[1])
+        result.result(timeout=6)
+        listener.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            listener.accept()
+    assert not captures and not inputs and not (folder / "synthetic-check").exists()
+
+
+def test_probe_against_handycheck(app_probe, tmp_path):
+    module = pytest.importorskip("tests.pc_synthetic_host", reason="Windows synthetic fixture required")
+    receiver = module.SyntheticReceiver(tmp_path, "127.0.0.1", "127.0.0.1", 0)
+    receiver.start()
+    try:
+        drive(app_probe, "probe_hello", tmp_path, receiver.port)
+        deadline = time.monotonic() + 2
+        while receiver.last_stage != "auth" and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert receiver.last_stage == "auth"
+        assert receiver.tally["connections"] == receiver.tally["hello"] == 1
+        assert not any(receiver.tally[k] for k in ("requests", "paired", "ready", "ack", "media_bytes"))
+        assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
+    finally:
+        receiver.stop()
 
 
 @pytest.mark.parametrize("case", ["pin", "pin_port", "hello", "approval", "denied", "address_change", "rotated",

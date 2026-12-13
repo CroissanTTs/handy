@@ -7,6 +7,8 @@ public enum PCStep: String, Equatable, Sendable {
     case identity = "检查本地身份"
     case temporaryIdentity = "生成一次性身份"
     case tcp = "等待 TCP 连接和主机证书"
+    case checkingTCP = "等待 TCP 连接"
+    case connectedTCP = "TCP 已建立，等待 TLS 主机证书"
     case waiting = "系统正在等待可用网络，请检查路由和 VPN"
     case dns = "等待主机名解析，请检查名称和 DNS"
     case unreachable = "网络或主机不可达，请检查两端网络和地址"
@@ -16,7 +18,8 @@ public enum PCStep: String, Equatable, Sendable {
     case cellularDenied = "系统限制了蜂窝数据访问，请检查蜂窝网络设置"
     case vpnInactive = "所需 VPN 未连接，请检查 VPN 状态"
     case tls = "验证 TLS 证书"
-    case hello = "等待主机身份挑战"
+    case hello = "TLS 已建立，等待主机 hello"
+    case checkedHello = "hello 与本次证书一致"
     case approval = "等待对方批准配对"
     case confirmation = "等待本机核对安全码"
     case authorization = "等待主机验证授权"
@@ -26,6 +29,8 @@ public enum PCStep: String, Equatable, Sendable {
 
     var timeout: String {
         switch self {
+        case .checkingTCP: return "未确认 TCP 建立，请核对目标和 HandyCheck 的 TCP 到达计数"
+        case .connectedTCP: return "TCP 已建立，未收到 TLS 主机证书，请核对服务和 TLS 计数"
         case .tcp: return "连接超时，尚未收到主机证书，请检查地址、网络和对方接收状态"
         case .dns: return "无法解析主机名，请核对名称和 DNS"
         case .waiting, .permission, .localNetworkDenied, .wifiDenied, .cellularDenied, .vpnInactive, .unreachable:

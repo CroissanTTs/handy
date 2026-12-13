@@ -36,11 +36,11 @@ public enum OfficeWire {
         return Header(kind: kind, payloadBytes: payloadBytes)
     }
 
-    public static func helloChallenge(_ payload: Data, pinnedHostFingerprint: String) throws -> Data {
+    static func validatedHello(_ payload: Data, fingerprint: String) throws -> String {
         struct Hello: Decodable { let type: String; let host: String; let nonce: String }
         guard payload.count <= jsonLimit,
               let hello = try? JSONDecoder().decode(Hello.self, from: payload),
-              hello.type == "hello", hello.host == pinnedHostFingerprint,
+              hello.type == "hello", hello.host == fingerprint,
               hello.host.utf8.count == 64,
               hello.host.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
               hello.nonce.utf8.count == 43,
@@ -50,7 +50,12 @@ public enum OfficeWire {
               nonce.count == 32, base64URL(nonce) == hello.nonce else {
             throw Failure.invalidHello
         }
-        return Data("LRO1\n\(hello.host)\n\(hello.nonce)".utf8)
+        return hello.nonce
+    }
+
+    public static func helloChallenge(_ payload: Data, pinnedHostFingerprint: String) throws -> Data {
+        let nonce = try validatedHello(payload, fingerprint: pinnedHostFingerprint)
+        return Data("LRO1\n\(pinnedHostFingerprint)\n\(nonce)".utf8)
     }
 
     /// The signature covers helloChallenge's bytes with RSA PKCS#1 v1.5 and SHA-256.

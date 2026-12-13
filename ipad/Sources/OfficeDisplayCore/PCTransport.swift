@@ -3,10 +3,33 @@ import Foundation
 import Network
 import Security
 
+/// A transparent Network.framework layer directly above TCP. It never reads or changes TLS bytes.
+private final class PCTransportMarker: NWProtocolFramerImplementation {
+    static let label = "Handy TCP milestone"
+    static let definition = NWProtocolFramer.Definition(implementation: PCTransportMarker.self)
+
+    required init(framer: NWProtocolFramer.Instance) {}
+
+    func start(framer: NWProtocolFramer.Instance) -> NWProtocolFramer.StartResult {
+        framer.passThroughInput()
+        framer.passThroughOutput()
+        (framer.options["connected"] as? () -> Void)?()
+        return .ready
+    }
+
+    func handleInput(framer: NWProtocolFramer.Instance) -> Int { 0 }
+    func handleOutput(framer: NWProtocolFramer.Instance, message: NWProtocolFramer.Message,
+                      messageLength: Int, isComplete: Bool) {}
+    func wakeup(framer: NWProtocolFramer.Instance) {}
+    func stop(framer: NWProtocolFramer.Instance) -> Bool { true }
+    func cleanup(framer: NWProtocolFramer.Instance) {}
+}
+
 /// A fresh certificate check is required on every PC channel, including file connections.
 enum PCTransport {
     static func client(host: String, port: NWEndpoint.Port, pin: String?, pair: Bool = false,
-                       queue: DispatchQueue, verified: @escaping (String?) -> Void) -> NWConnection {
+                       queue: DispatchQueue, connected: (() -> Void)? = nil,
+                       verified: @escaping (String?) -> Void) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
@@ -23,7 +46,14 @@ enum PCTransport {
         }, queue)
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
-        return NWConnection(host: NWEndpoint.Host(host), port: port, using: NWParameters(tls: tls, tcp: tcp))
+        let parameters = NWParameters(tls: tls, tcp: tcp)
+        if let connected {
+            // Only the explicit hello check requests this milestone. TLS stays above the marker.
+            let marker = NWProtocolFramer.Options(definition: PCTransportMarker.definition)
+            marker["connected"] = { queue.async { connected() } } as () -> Void
+            parameters.defaultProtocolStack.applicationProtocols.append(marker)
+        }
+        return NWConnection(host: NWEndpoint.Host(host), port: port, using: parameters)
     }
 }
 

@@ -147,6 +147,25 @@ final class PCSessionTests: XCTestCase {
     }
 
     @MainActor
+    func testPythonHelloCheck() async throws {
+        guard let port = UInt16(ProcessInfo.processInfo.environment["HANDY_TEST_HELLO_PORT"] ?? "") else {
+            throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
+        }
+        let ended = expectation(description: "Read-only check stopped after hello")
+        var steps = [PCStep]()
+        let check = PCHelloCheck(progress: { steps.append($0) }, completed: { reason in
+            XCTAssertTrue(reason.contains("未发起配对"))
+            XCTAssertFalse(reason.contains("127.0.0.1"))
+            ended.fulfill()
+        })
+        check.start(host: "127.0.0.1", port: port)
+        check.start(host: "127.0.0.1", port: port)
+        await fulfillment(of: [ended], timeout: 8)
+        check.cancel()
+        XCTAssertEqual(steps, [.checkingTCP, .connectedTCP, .tls, .hello, .checkedHello])
+    }
+
+    @MainActor
     func testPythonReconnect() async throws {
         guard let scenario = ProcessInfo.processInfo.environment["HANDY_TEST_RECONNECT"] else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")

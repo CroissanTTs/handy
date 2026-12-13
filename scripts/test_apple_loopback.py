@@ -21,9 +21,10 @@ def run_swift_client(service, case, env):
     root = Path(__file__).resolve().parents[1]
     command = ["swift", "test", "--package-path", "ipad", "--filter", case]
     simulator = env.get("HANDY_TEST_SIMULATOR")
-    if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback"):
+    if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
+                              "PCSessionTests.testPythonHelloCheck"):
         assert "," not in simulator
-        for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT"):
+        for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
         root = root / "ipad"
@@ -38,6 +39,7 @@ def run_swift_client(service, case, env):
             while child.poll() is None and time.monotonic() < deadline:
                 check = folder / "synthetic-check"
                 if check.exists():
+                    assert case != "PCSessionTests.testPythonHelloCheck"
                     for item in receiver.pc_pairs.reviews():
                         if item["address"] == "127.0.0.1" and item["check"] == check.read_text():
                             assert not captures and not inputs
@@ -59,6 +61,36 @@ def test_swift_files(service):
     assert not captures and not inputs
     assert (folder / "Transfers" / "中文 空格.dat").read_bytes() == bytes(i % 251 for i in range(151257))
     assert (folder / "Transfers" / "empty (1).bin").read_bytes() == b""
+
+
+def test_swift_hello_only(service, monkeypatch):
+    receiver, _, _, captures, inputs, _, _ = service
+    original = receiver._connection
+    read = receiver._read
+    sessions, commands = [], []
+
+    async def connection(raw):
+        sessions.append("opened")
+        try:
+            return await original(raw)
+        finally:
+            sessions.append("closed")
+
+    async def receive(reader):
+        value = await read(reader)
+        commands.append(value["type"])
+        return value
+
+    monkeypatch.setattr(receiver, "_connection", connection)
+    monkeypatch.setattr(receiver, "_read", receive)
+    env = dict(os.environ, HANDY_TEST_HELLO_PORT=str(receiver.port))
+    run_swift_client(service, "PCSessionTests.testPythonHelloCheck", env)
+    deadline = time.monotonic() + 2
+    while "closed" not in sessions and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert sessions == ["opened", "closed"]
+    assert not commands and not receiver.pc_pairs.reviews()
+    assert not captures and not inputs
 
 
 def test_swift_desktop(service, monkeypatch):

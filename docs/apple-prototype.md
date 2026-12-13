@@ -4,7 +4,7 @@
 
 ## 在 Mac 上找到合成联调
 
-1. 在构建这份开发版的 Mac 上打开 `build/Apple-008/HandyMac.app`，确认左上角显示「构建 8」。本地产物未提交。也可在 Xcode 选择 HandyMac 运行。构建 7 仍能完成临时配对和测试图联调。若旧版正在使用，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
+1. 在构建这份开发版的 Mac 上打开 `build/Apple-009/HandyMac.app`，确认左上角显示「构建 9」。本地产物未提交。也可在 Xcode 选择 HandyMac 运行。构建 7 仍能完成临时配对和测试图联调。若旧版正在使用，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
 2. 首页右上角点击「合成联调」，确认出现四色图和「接收已关闭」。这一步只预览测试图。手动点击「开始接收」后，左上角应显示「合成联调」和「正在等待电脑连接」。
 3. Windows 端输入 Mac 地址并选择远程桌面。核实设备、两端安全码和「合成联调 · 仅测试图」后，再由 Mac 用户允许。无需授权真实桌面或键鼠。完成后点击「停止接收并撤销授权」。
 
@@ -40,13 +40,21 @@
 ### Apple 临时连接 Windows 测试图
 
 1. 先由 Windows 本机用户在 HandyCheck 开启专用短时测试图接收端，确认地址和允许的对端。Mac 在首页选「连接电脑」。右上角「合成联调」用于相反方向。iPhone 和 iPad 直接使用连接页。
-2. 输入 Windows 地址，选择「显示与控制」或「仅显示」。点「临时测试 Windows…」，由用户确认 Windows 正在显示测试窗口后发起临时配对。正式接收端使用普通「连接」。
+2. 输入 Windows 地址，选择「显示与控制」或「仅显示」。点「临时测试 Windows…」，在确认页核对本机构建和目标地址、端口，确认 Windows 正在显示测试窗口后再发起临时配对。正式接收端使用普通「连接」。
 3. 双方核对安全码，Windows 用户批准后在 Apple 点「安全码一致，仅连接本次」。等待完整首帧。若画面或身份不符合预期，直接断开。需要控制时点击「确认是测试图，启用操作」，再试移动、点击、测试按键或测试文字。
 4. 临时模式每次生成独立的 Ed25519 密钥。配对和同一次桌面连接使用同一把密钥，桌面通道必须匹配本次证书。即使地址已经配对，临时模式也不会读取或写入正式密钥与指纹。断开后丢弃本次身份和绑定。文件、剪贴板和自动重连均不启用。
 
 要同时检查视频切换，连接前选「自动」。顺利时 HandyCheck 可见两次 TCP 连接、两次 TLS 握手、一次批准和持续增加的画面确认。观察色块上的 Wheel 计数即可确认滚动送达。仅本机用户明确开启并核对临时窗口后再连接。
 
 在连接页展开「本次连接诊断」可看阶段和相对耗时。记录只存在内存，至多保留 32 条。时间从点击连接起算，包含人工核对，不等同于网络延迟。诊断不含地址、证书、核对码或系统原始错误。收到 ready 后最多等待 35 秒获得完整首帧或可用的控制状态。连续收到保活包也不会延长这个期限。
+
+### 仅诊断连接
+
+构建 9 起，可在配对前做一次独立检查。Windows 用户手动启动 HandyCheck，记下当前四项计数。Mac 选「连接电脑」，输入 Windows 测试窗口显示的地址，点「仅诊断连接…」。先核对本机构建、目标和 TCP 47993，再点「开始单次诊断」。打开确认页不会连接，取消不发请求。
+
+正常时 Windows 新增 1 次 TCP、1 次 TLS、0 次配对和 0 次画面确认。Mac 核对首个 hello 与本次 TLS 证书一致即断开。Windows 可能显示在等待认证时断开，这是预期结果。检查不验证设备归属，不保存指纹，不请求授权或桌面。要看测试图，另行发起临时配对并人工核对安全码。
+
+TCP 和 TLS 合计等待最多 10 秒，TLS 建立后再等最多 10 秒接收完整 hello。若超时，请对照 Mac 最后阶段和 Windows 计数增量。未确认 TCP 建立、TCP 已建立但未收到证书、TLS 已建立但缺少 hello 含义不同。仅反馈阶段和计数，请勿公开地址、核对码、截图或原始日志。
 
 ### 地址与连接排查
 
@@ -106,11 +114,12 @@ xcodegen generate --spec scripts/touch-ui/project.yml
 xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -parallel-testing-enabled NO
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_desktop
+HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_hello_only
 # 在已安装的模拟器上运行 Swift 包测试，按本机设备名选择目的地
 cd ipad
 xcodebuild test -scheme OfficeDisplayCore-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:OfficeDisplayCoreTests
 ```
 
-Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。macOS 有五项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
+Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。macOS 有六项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
 
 客户端逐包解码，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。设备发现、完整实体键盘转发、跨设备剪贴板和 Mac 端 H.264 编码仍在开发计划中。

@@ -20,7 +20,7 @@ struct Home: View {
     @StateObject private var remote = Remote()
     @Environment(\.scenePhase) private var phase
     @State private var forget = false
-    @State private var testWindows = false
+    @State private var trial: Remote.Trial?
 
     var body: some View {
         // Keep lifecycle handlers attached while switching between desktop and connection form.
@@ -43,6 +43,12 @@ struct Home: View {
             #endif
         }
         .sheet(item: $remote.fileTarget) { FileBrowser(target: $0) }
+        .sheet(item: $trial) { target in
+            TrialConfirmation(target: target, cancel: { trial = nil }) {
+                trial = nil
+                remote.startTrial(target)
+            }
+        }
         .onChange(of: phase) { value in
             if value == .inactive { remote.releaseInputs() }
             if value == .background && (remote.busy || remote.fileTarget != nil) { remote.disconnect("已进入后台，连接结束") }
@@ -113,19 +119,11 @@ struct Home: View {
                             Button { remote.connect(files: true) } label: {
                                 Label("文件传输", systemImage: "folder")
                             }.disabled(remote.address.isEmpty)
-                            if remote.mode.displays {
-                                Button { testWindows = true } label: {
-                                    Label("临时测试 Windows…", systemImage: "rectangle.dashed")
-                                }
-                                .disabled(remote.address.isEmpty)
-                                .confirmationDialog("请先在 Windows 开启合成测试图", isPresented: $testWindows,
-                                                    titleVisibility: .visible) {
-                                    Button("已开启测试图，发起临时配对") { remote.connect(temporary: true) }
-                                    Button("取消", role: .cancel) {}
-                                } message: {
-                                    Text("仅用于双方确认的短时联调。使用一次性身份，不读取或更改正式主机绑定，不传文件。请核对安全码和测试图，只发送测试内容。")
-                                }
-                            }
+                            #if os(macOS)
+                            HStack { trialButtons }.buttonStyle(.bordered)
+                            #else
+                            trialButtons
+                            #endif
                             if remote.devices.contains(remote.address) {
                                 Button("重新请求授权") { remote.connect(renew: true) }
                                 Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
@@ -161,6 +159,62 @@ struct Home: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var trialButtons: some View {
+        if remote.mode.displays {
+            Button { trial = remote.prepareTrial(.pair) } label: {
+                Label("临时测试 Windows…", systemImage: "rectangle.dashed")
+            }
+            .accessibilityIdentifier("connection.temporary")
+            .disabled(remote.address.isEmpty)
+        }
+        Button { trial = remote.prepareTrial(.hello) } label: {
+            Label("仅诊断连接…", systemImage: "stethoscope")
+        }
+        .accessibilityIdentifier("connection.check")
+        .disabled(remote.address.isEmpty)
+    }
+}
+
+struct TrialConfirmation: View {
+    let target: Remote.Trial
+    let cancel: () -> Void
+    let start: () -> Void
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "开发版"
+    private var checking: Bool { target.action == .hello }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(checking ? "仅诊断连接" : "临时测试 Windows").font(.headline)
+                Spacer()
+                Text("构建 \(build)").foregroundStyle(.secondary).font(.caption)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("本次目标 · TCP").font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: target.endpoint)
+                    .font(.body.monospaced().bold()).fixedSize(horizontal: false, vertical: true)
+                    .privacySensitive().accessibilityIdentifier("trial.destination")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+            Text("请确认 Windows 已开启 HandyCheck，且目标与 Windows 窗口中的本机地址一致。")
+            Text(checking
+                 ? "只连接一次。检查 TCP、TLS 和主机 hello 后立即断开。不发送设备身份，不配对，不获取桌面或文件。检查通过不代表已确认对方身份。"
+                 : "使用一次性身份，不读取或更改正式配对，不传文件。请核对两端安全码和测试图，只发送测试内容。")
+                .font(.callout).foregroundStyle(.secondary)
+            Button(checking ? "开始单次诊断" : "已开启测试图，发起临时配对", action: start)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("trial.start")
+            Button("取消", role: .cancel, action: cancel).accessibilityIdentifier("trial.cancel")
+        }
+        .padding(22)
+        #if os(macOS)
+        .frame(width: 450)
+        #else
+        .presentationDetents([.large])
+        #endif
     }
 }
 
