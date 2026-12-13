@@ -7,6 +7,7 @@ public struct MacHostMetrics {
     public private(set) var captureMS = 0.0, encodeMS = 0.0
     public private(set) var firstAckMS: Double?
     public private(set) var ackMS: Double?
+    public private(set) var pendingFrames = 0, pendingBytes = 0, peakPendingFrames = 0
     public private(set) var mediaBytes = 0
     public private(set) var fullFrames = 0, tileFrames = 0, cursorFrames = 0, skipped = 0
     public private(set) var patches = 0, references = 0
@@ -17,7 +18,6 @@ public struct MacHostMetrics {
     public private(set) var bytesPerSecond: Double?
 
     private let start: TimeInterval
-    private var sent: TimeInterval?
     private var sampleStart: TimeInterval
     private var sampleFrames = 0, sampleBytes = 0
 
@@ -31,7 +31,6 @@ public struct MacHostMetrics {
         captureMS = (captured - began) * 1000
         encodeMS = (now - captured) * 1000
         if let packet {
-            sent = now
             mediaBytes += packet.wire.count
             sampleFrames += 1
             sampleBytes += packet.wire.count
@@ -61,9 +60,13 @@ public struct MacHostMetrics {
         return true
     }
 
-    mutating func acknowledge(at now: TimeInterval) -> Bool {
-        guard let sent else { return false }
-        self.sent = nil
+    mutating func observe(_ window: MacFrameWindow) {
+        pendingFrames = window.count
+        pendingBytes = window.pendingBytes
+        peakPendingFrames = max(peakPendingFrames, pendingFrames)
+    }
+
+    mutating func acknowledge(sent: TimeInterval, at now: TimeInterval) -> Bool {
         ackMS = (now - sent) * 1000
         guard firstAckMS == nil else { return false }
         firstAckMS = (now - start) * 1000

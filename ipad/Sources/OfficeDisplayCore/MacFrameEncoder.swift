@@ -19,8 +19,11 @@ private extension Data {
 }
 
 /// One encoder per approved display connection. Its two bitmaps and cache never cross sessions.
-/// Only call again after the viewer has acknowledged the preceding non-nil result.
+/// The caller sends every non-nil result in order, and discards the encoder on write failure.
 actor MacFrameEncoder {
+    /// Nothing from this sample was committed. Sample again when a full packet is allowed.
+    struct NeedsDrain: Error {}
+
     struct Encoded: Sendable {
         let wire: Data
         let patches: Int
@@ -28,6 +31,7 @@ actor MacFrameEncoder {
         let isRepair: Bool
         let isScroll: Bool
         var cursorOnly: Bool { wire.count == 24 }
+        var isDelta: Bool { cursorOnly || patches > 0 || isScroll }
     }
 
     private struct Cursor: Equatable {
@@ -348,7 +352,8 @@ actor MacFrameEncoder {
         self.rateKbps = rateKbps
     }
 
-    private func nextRepair(_ bitmap: Bitmap, at now: TimeInterval, lastInput: TimeInterval?) throws -> Batch? {
+    private func nextRepair(_ bitmap: Bitmap, at now: TimeInterval, lastInput: TimeInterval?,
+                            deltaLimit: Int?) throws -> Batch? {
         guard var plan = repair else { return nil }
         guard let since = plan.quietSince else {
             repair?.quietSince = now
@@ -357,6 +362,8 @@ actor MacFrameEncoder {
         guard now - max(since, lastInput ?? since) >= (rateKbps <= 512 ? 1.0 : 0.5) else { return nil }
         // At most 100 ms at the agreed media rate, counting the complete wire header.
         let limit = min(24 * 1024, rateKbps * 125 / 10, plan.remainingBytes) - 24
+        // A nearly full window must not make repair permanently skip an otherwise affordable tile.
+        if let deltaLimit, limit + 24 > deltaLimit { return nil }
         var batch = Batch(cache: cache)
         let end = min(plan.next + 64, plan.pending.count)
         while plan.next < end {
@@ -389,7 +396,7 @@ actor MacFrameEncoder {
     private func preview(_ image: CGImage) throws -> Data {
         // Avoid charging more than eight seconds at the negotiated rate for one V.
         // This is a media budget, not a deadline for delivery or presentation.
-        let limit = min(1_048_576, rateKbps * 125 * 8) - 19
+        let limit = min(OfficeWire.mediaLimit, rateKbps * 125 * 8) - 19
         for quality in [0.7, 0.45, 0.25, 0.16] {
             try Task.checkCancellation()
             let jpeg = try Self.compress(image, as: .jpeg, quality: quality)
@@ -417,12 +424,14 @@ actor MacFrameEncoder {
     }
 
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                lastInput: TimeInterval? = nil) throws -> Encoded? {
+                lastInput: TimeInterval? = nil, deltaLimit: Int? = nil) throws -> Encoded? {
         try Task.checkCancellation()
         let w = picture.image.width, h = picture.image.height
         guard (1...4096).contains(w), (1...4096).contains(h), w * h <= 8_847_360
         else { throw PCDecoder.Failure.header }
+        if let deltaLimit, deltaLimit < 24 { throw NeedsDrain() }
         if previous?.width != w || previous?.height != h {
+            guard deltaLimit == nil else { throw NeedsDrain() }
             previous = nil
             scratch = nil
             cache = Cache()
@@ -458,22 +467,27 @@ actor MacFrameEncoder {
                            isScroll: scroll != nil)
         }
 
+        let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)
         if let previous, let regions = bitmap.changes(from: previous) {
             // Motion and pointer use defer repairs. An isolated blinking caret takes
             // the current packet but must not indefinitely starve the rest of the page.
-            if point != cursor || regions.count > 1 { repair?.quietSince = nil }
             if regions.isEmpty {
                 scratch = bitmap
-                if point != cursor { return packet(.tiles, body: Data()) }
-                guard let batch = try nextRepair(bitmap, at: now, lastInput: lastInput) else { return nil }
+                if point != cursor {
+                    repair?.quietSince = nil
+                    return packet(.tiles, body: Data())
+                }
+                guard let batch = try nextRepair(bitmap, at: now, lastInput: lastInput,
+                                                 deltaLimit: deltaLimit) else { return nil }
                 cache = batch.cache
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references, isRepair: true)
             }
             var batch = Batch(cache: cache)
             for p in regions {
-                if try batch.append(p, from: bitmap, limit: patchBudget) != .added { break }
+                if try batch.append(p, from: bitmap, limit: limit) != .added { break }
             }
             if batch.count == regions.count {
+                if point != cursor || regions.count > 1 { repair?.quietSince = nil }
                 cache = batch.cache
                 repair?.covered(regions)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
@@ -487,9 +501,9 @@ actor MacFrameEncoder {
                 batch.body.put(UInt16(n))
             }
             for region in regions {
-                if try batch.append(region, from: bitmap, limit: patchBudget) != .added { break }
+                if try batch.append(region, from: bitmap, limit: limit) != .added { break }
             }
-            if batch.count == regions.count {
+            if batch.count == regions.count, batch.body.count <= limit {
                 cache = batch.cache
                 repair?.moved(scroll)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references,
@@ -497,6 +511,7 @@ actor MacFrameEncoder {
             }
         }
 
+        guard deltaLimit == nil else { throw NeedsDrain() }
         guard let image = bitmap.context.makeImage() else { throw PCDecoder.Failure.image }
         let jpeg = try preview(image)
         cache = Cache()

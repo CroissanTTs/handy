@@ -471,6 +471,7 @@ private struct SenderMetrics: View {
             LabeledContent("累计媒体", value: ByteCountFormatter.string(fromByteCount: Int64(value.mediaBytes), countStyle: .file))
             LabeledContent("最近采集 / 编码", value: "\(number(value.captureMS)) / \(number(value.encodeMS)) ms")
             LabeledContent("首帧确认 / 最近确认", value: "\(number(value.firstAckMS)) / \(number(value.ackMS)) ms")
+            LabeledContent("待确认 / 峰值", value: "\(value.pendingFrames) / \(value.peakPendingFrames) 帧 · 当前 \(number(Double(value.pendingBytes) / 1024)) KiB")
             LabeledContent("整帧 / 增量 / 光标", value: "\(value.fullFrames) / \(value.tileFrames) / \(value.cursorFrames)")
             LabeledContent("其中滚动复用", value: "\(value.scrollFrames) 帧 · \(number(Double(value.scrollBytes) / 1024)) KiB")
             LabeledContent("其中静止修复", value: "\(value.repairFrames) 帧 · \(number(Double(value.repairBytes) / 1024)) KiB")

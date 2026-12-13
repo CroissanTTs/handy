@@ -6,7 +6,7 @@ public enum OfficeWire {
     public static let port: UInt16 = 47993
     public static let headerLength = 5
     private static let jsonLimit = 32_768
-    private static let mediaLimit = 1_048_576
+    static let mediaLimit = 1_048_576
 
     public enum Kind: UInt8 {
         case json = 74, tiles = 70, visual = 86, h264 = 72

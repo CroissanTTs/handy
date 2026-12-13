@@ -1,63 +1,114 @@
 #if os(macOS)
 import Foundation
 
-/// One full frame may be outstanding. Receive and write callbacks can arrive in either order.
-/// Pacing uses a monotonic deadline, so time already spent encoding or awaiting ACK is not slept twice.
+/// One ordered media write. Keep metadata, never captured pixels or queued packets, until presentation.
 struct MacFrameWindow {
     static let fpsLimit = 24
-    private enum Pending { case none, both, write, acknowledgement }
-    private var pending = Pending.none
-    private(set) var sequence: UInt32 = 0
+    static let maxFrames = 8
+    private static let maxDelta = 24 * 1024
+    private struct Flight {
+        let number: UInt32
+        let sent: TimeInterval
+        let bytes: Int
+    }
+
+    private let bytesPerSecond: Int
+    let byteLimit: Int
+    private(set) var sequence: UInt32
+    private var writing: UInt32?
+    private var pending: [Flight] = []
+    private(set) var pendingBytes = 0
+    private var retired: UInt32 = 0
+    private var draining = false
     private var earliest: TimeInterval = 0
+    private var lastStart: TimeInterval = 0
+    private var spacing: TimeInterval = 0
     private var lastActivity: TimeInterval?
     private var waitingForIdlePong = false
 
-    func remaining(at now: TimeInterval) -> TimeInterval { max(0, earliest - now) }
-
-    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, rateKbps: Int) throws {
-        guard pending == .none else { throw MacHostIdentity.Failure.protocolError }
-        sequence &+= 1
-        pending = .both
-        lastActivity = now
-        waitingForIdlePong = false
-        // Never queue a stale capture to wait for bandwidth. Charge this payload to the next start.
-        earliest = max(start + 1 / Double(Self.fpsLimit), now + Double(bytes) / (Double(rateKbps) * 125))
+    init(rateKbps: Int = 4096, sequence: UInt32 = 0) {
+        self.sequence = sequence
+        bytesPerSecond = rateKbps * 125
+        byteLimit = min(64 * 1024, bytesPerSecond / 2)
     }
 
-    /// A static capture consumes neither bandwidth credit nor a sequence number.
-    /// Return true when the viewer needs a keepalive instead of media.
+    var count: Int { pending.count }
+    var ackDeadline: TimeInterval? { pending.first.map { $0.sent + 15 } }
+    var canSample: Bool {
+        writing == nil && !draining && count < Self.maxFrames && byteLimit - pendingBytes >= 24
+    }
+    /// nil permits an exclusive JPEG, resize or large delta on an empty window.
+    var deltaLimit: Int? {
+        pending.isEmpty ? nil : min(Self.maxDelta, byteLimit - pendingBytes)
+    }
+
+    func remaining(at now: TimeInterval) -> TimeInterval {
+        let next = pending.isEmpty ? earliest : max(earliest, lastStart + spacing)
+        return max(0, next - now)
+    }
+
+    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, delta: Bool) throws {
+        guard canSample, bytes >= 24, bytes <= OfficeWire.mediaLimit + OfficeWire.headerLength else {
+            throw MacHostIdentity.Failure.protocolError
+        }
+        if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
+        draining = retired == 0 || !delta || bytes > min(Self.maxDelta, byteLimit)
+        sequence &+= 1
+        writing = sequence
+        pending.append(Flight(number: sequence, sent: now, bytes: bytes))
+        pendingBytes += bytes
+        lastActivity = now
+        waitingForIdlePong = false
+        lastStart = start
+        // Charge the entire framed packet. Encoding and ACK time already spent are not slept twice.
+        earliest = max(start + 1 / Double(Self.fpsLimit), now + Double(bytes) / Double(bytesPerSecond))
+    }
+
+    /// Discard a sample that needed a larger packet. Resample after the last ACK, even
+    /// if that ACK raced the encoder and has already emptied the window.
+    mutating func waitForDrain() {
+        draining = !pending.isEmpty
+    }
+
     mutating func skipped(start: TimeInterval, now: TimeInterval) throws -> Bool {
-        guard pending == .none, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
+        guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
         earliest = start + 0.125
-        guard now - lastActivity >= 3 else { return false }
+        guard pending.isEmpty, now - lastActivity >= 3 else { return false }
         self.lastActivity = now
         waitingForIdlePong = true
         return true
     }
 
     mutating func idlePong() -> Bool {
-        guard waitingForIdlePong, pending == .none else { return false }
+        guard waitingForIdlePong, pending.isEmpty, writing == nil else { return false }
         waitingForIdlePong = false
         return true
     }
 
-    mutating func acknowledge(_ number: UInt32?) throws -> Bool {
-        guard number == sequence else { throw MacHostIdentity.Failure.protocolError }
-        switch pending {
-        case .both: pending = .write
-        case .acknowledgement: pending = .none
-        default: throw MacHostIdentity.Failure.protocolError
+    /// Return the send time of the displayed sequence, not that of a later queued delta.
+    /// Ignore only previously sent and retired numbers within the unambiguous serial half-range.
+    mutating func acknowledge(_ number: UInt32?, at now: TimeInterval) throws -> TimeInterval? {
+        guard let number else { throw MacHostIdentity.Failure.protocolError }
+        guard let index = pending.firstIndex(where: { $0.number == number }) else {
+            let last = sequence &- UInt32(count)
+            guard last &- number < retired else { throw MacHostIdentity.Failure.protocolError }
+            return nil
         }
-        return pending == .none
+        let sent = pending[index].sent
+        for entry in pending.prefix(index + 1) { pendingBytes -= entry.bytes }
+        pending.removeFirst(index + 1)
+        retired = min(0x8000_0000, retired + UInt32(index + 1))
+        if pending.isEmpty { draining = false }
+        lastActivity = now
+        // Spread small packets across a long RTT. Reserve two slots for coalesced paints.
+        spacing = min(0.25, max(0, now - sent) / Double(Self.maxFrames - 2))
+        return sent
     }
 
-    mutating func written() -> Bool {
-        switch pending {
-        case .both: pending = .acknowledgement
-        case .write: pending = .none
-        default: return false
-        }
-        return pending == .none
+    mutating func written(_ number: UInt32) -> Bool {
+        guard writing == number else { return false }
+        writing = nil
+        return canSample
     }
 }
 #endif

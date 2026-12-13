@@ -177,6 +177,7 @@ public final class MacReceiver {
         active = nil
         link.cancel()
         work?.cancel()
+        work = nil
         watchdog?.cancel()
         pending = nil
         geometry = nil
@@ -188,10 +189,10 @@ public final class MacReceiver {
         event(.disconnected)
     }
 
-    private func timeout(_ seconds: UInt64) {
+    private func timeout(_ seconds: TimeInterval) {
         watchdog?.cancel()
         watchdog = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
             if !Task.isCancelled { self?.close() }
         }
     }
@@ -274,8 +275,10 @@ public final class MacReceiver {
         case .config:
             rateKbps = try r.displayRate()
             encoder = MacFrameEncoder(rateKbps: rateKbps)
+            frames = MacFrameWindow(rateKbps: rateKbps)
             stage = .stream
             metrics = MacHostMetrics(start: now)
+            timeout(15)
             event(.sharing)
             nextFrame()
         case .stream:
@@ -289,9 +292,13 @@ public final class MacReceiver {
             // Mac sender keeps its original size, bitrate and codec, without resetting the canvas.
             if r.type == "config" { _ = try r.displayRate(); return }
             if r.type == "ack" {
-                let ready = try frames.acknowledge(r.sequence)
-                if metrics.acknowledge(at: now) { event(.metrics(metrics)) }
-                if ready { nextFrame() }
+                guard let sent = try frames.acknowledge(r.sequence, at: now) else { return }
+                // Never extend another frame's life by accepting a partial or repeated ACK.
+                if let deadline = frames.ackDeadline { timeout(deadline - now) }
+                else { timeout(15 + frames.remaining(at: now)) }
+                metrics.observe(frames)
+                if metrics.acknowledge(sent: sent, at: now) { event(.metrics(metrics)) }
+                nextFrame()
                 return
             }
             guard let (w, h) = geometry else { throw invalid }
@@ -345,17 +352,16 @@ public final class MacReceiver {
         return result
     }
 
-    // Start a capture only after the previous write and the presentation ACK have both completed.
+    // A write completion or a cumulative ACK can free space. Both converge on a single sampler.
     private func nextFrame() {
-        guard let current = active, stage == .stream else { return }
-        let delay = frames.remaining(at: ProcessInfo.processInfo.systemUptime)
-        timeout(15 + UInt64(ceil(delay)))
+        guard let current = active, stage == .stream, work == nil, frames.canSample else { return }
         work = Task { [weak self] in
             guard let self else { return }
+            // An ACK may arrive while capture or the encoder is suspended. There must
+            // only ever be one sampler, including across a rapid disconnect/reconnect.
+            defer { if self.active === current { self.work = nil } }
             do {
-                // Static samples stay in this task. Only a reply to an idle ping may renew
-                // the watchdog while there is no media to acknowledge.
-                while self.active === current, self.stage == .stream {
+                while self.active === current, self.stage == .stream, self.frames.canSample {
                     try Task.checkCancellation()
                     let remaining = self.frames.remaining(at: ProcessInfo.processInfo.systemUptime)
                     if remaining > 0 {
@@ -365,7 +371,7 @@ public final class MacReceiver {
                         }
                         continue
                     }
-                    if try await self.sample(current) { return }
+                    try await self.sample(current)
                 }
             } catch {
                 if !Task.isCancelled && self.active === current { self.close() }
@@ -373,20 +379,28 @@ public final class MacReceiver {
         }
     }
 
-    private func sample(_ current: NWConnection) async throws -> Bool {
+    private func sample(_ current: NWConnection) async throws {
         let started = ProcessInfo.processInfo.systemUptime
         let picture = try await capture()
         let captured = ProcessInfo.processInfo.systemUptime
         try Task.checkCancellation()
         let number = frames.sequence &+ 1
-        let encoded = try await encoder.encode(picture, sequence: number, at: captured, lastInput: lastInput)
-        guard !Task.isCancelled, active === current, stage == .stream else { return true }
+        let encoded: MacFrameEncoder.Encoded?
+        do {
+            encoded = try await encoder.encode(picture, sequence: number, at: captured,
+                                               lastInput: lastInput, deltaLimit: frames.deltaLimit)
+        } catch is MacFrameEncoder.NeedsDrain {
+            guard !Task.isCancelled, active === current, stage == .stream else { return }
+            frames.waitForDrain()
+            return
+        }
+        guard !Task.isCancelled, active === current, stage == .stream else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let report = metrics.record(encoded, began: started, captured: captured, now: now)
+        var report = metrics.record(encoded, began: started, captured: captured, now: now)
         defer { if report { event(.metrics(metrics)) } }
         guard let encoded else {
             if try frames.skipped(start: started, now: now) { send(["type": "ping"]) }
-            return false
+            return
         }
 
         let w = picture.image.width, h = picture.image.height
@@ -400,17 +414,19 @@ public final class MacReceiver {
             send(["type": "state", "width": w, "height": h, "display": true,
                   "adapted": false, "reason": "disabled"])
         }
-        try frames.sent(start: started, now: now, bytes: encoded.wire.count - 5, rateKbps: rateKbps)
-        timeout(15)
+        try frames.sent(start: started, now: now, bytes: encoded.wire.count, delta: encoded.isDelta)
+        // A full window stops sampling, so publish a new peak even before the next one-second sample.
+        if frames.count > metrics.peakPendingFrames { report = true }
+        metrics.observe(frames)
+        if frames.count == 1 { timeout(15) }
         current.send(content: encoded.wire, completion: .contentProcessed { [weak self, weak current] error in
             MainActor.assumeIsolated {
                 guard let self, let current, self.active === current, self.stage == .stream else { return }
                 if error != nil { return self.close() }
-                if self.frames.written() { self.nextFrame() }
+                if self.frames.written(number) { self.nextFrame() }
             }
         })
         if number % 4 == 0 { send(["type": "ping"]) }
-        return true
     }
 }
 #endif

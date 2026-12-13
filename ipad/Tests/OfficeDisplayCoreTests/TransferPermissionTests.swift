@@ -156,6 +156,188 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
+    func testCumulativePresentationReleasesOnlyCoveredFramesAndResamples() async throws {
+        var captures = 0, x = 0, released = false
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            return try MacTestPicture.sample(captures, cursor: CGPoint(x: x + captures, y: 42))
+        }, input: { if $0 == nil, captures > 0 { released = true } })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(OfficeWire.displayConfiguration(rateKbps: 256))
+        for type in ["ready", "state"] {
+            let data = try await stream.json(timeout: 3)
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(fields["type"] as? String, type)
+        }
+        let decoder = PCDecoder()
+        func read(_ sequence: Int) async throws {
+            let header = try OfficeWire.header(await stream.read(5, timeout: 2))
+            let data = try await stream.read(header.payloadBytes, timeout: 2)
+            let frame = try XCTUnwrap(decoder.decode(header.kind, data))
+            XCTAssertEqual(frame.sequence, UInt32(sequence))
+            XCTAssertEqual(Int(frame.x), sequence + x)
+            if sequence > 1 { XCTAssertEqual(header.kind, .tiles) }
+            if sequence > 3 { XCTAssertEqual(header.payloadBytes + 5, 24) }
+            if sequence.isMultiple(of: 4) {
+                let ping = try await stream.json(timeout: 2)
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: ping) as? [String: String])
+                XCTAssertEqual(fields["type"], "ping")
+                try await stream.message(["type": "pong"])
+            }
+        }
+        func ack(_ n: Int) async throws { try await stream.message(["type": "ack", "sequence": n]) }
+        try await read(1)
+        try await Task.sleep(nanoseconds: 180_000_000)
+        XCTAssertEqual(captures, 1)
+        try await ack(1)
+        for n in 2...9 { try await read(n) }
+        try await ack(1)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(captures, 9)
+        x = 100
+        try await ack(4)
+        try await ack(3)
+        try await ack(4)
+        for n in 10...12 { try await read(n) }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(captures, 12)
+        XCTAssertFalse(released)
+        try await stream.message(["type": "stop"])
+        for _ in 0..<50 where !released { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(released)
+        XCTAssertEqual(captures, 12)
+    }
+
+    func testResizeResamplesAfterDrainAndRejectsFuturePresentation() async throws {
+        var captures = 0, width = 259
+        let resize = expectation(description: "Speculative resize")
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            if captures == 3 { width = 333; resize.fulfill() }
+            return try MacTestPicture.draw(width, 131, cursor: CGPoint(x: captures, y: 1))
+        })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        func message(_ type: String) async throws -> [String: Any] {
+            let data = try await stream.json(timeout: 3)
+            let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(result["type"] as? String, type)
+            return result
+        }
+        let decoder = PCDecoder()
+        func read(_ n: UInt32, kind: OfficeWire.Kind) async throws -> PCFrame {
+            let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+            XCTAssertEqual(header.kind, kind)
+            let data = try await stream.read(header.payloadBytes, timeout: 3)
+            let frame = try XCTUnwrap(decoder.decode(header.kind, data))
+            XCTAssertEqual(frame.sequence, n)
+            return frame
+        }
+        try await stream.send(OfficeWire.displayConfiguration(rateKbps: 4096))
+        _ = try await message("ready")
+        _ = try await message("state")
+        _ = try await read(1, kind: .visual)
+        try await stream.message(["type": "ack", "sequence": 1])
+        _ = try await read(2, kind: .tiles)
+        await fulfillment(of: [resize], timeout: 2)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(captures, 3)
+        width = 501
+        try await stream.message(["type": "ack", "sequence": 2])
+        let state = try await message("state")
+        XCTAssertEqual(state["width"] as? Int, 501)
+        let fresh = try await read(3, kind: .visual)
+        XCTAssertEqual(fresh.image.width, 501)
+        XCTAssertEqual(fresh.x, 4)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(captures, 4)
+        try await stream.message(["type": "ack", "sequence": 4])
+        let error = try await message("error")
+        XCTAssertEqual(error["code"] as? Int, -1)
+        XCTAssertEqual(captures, 4)
+    }
+
+    func testAckDuringSuspendedCaptureCannotSpawnAnotherSamplerAndStopCancelsIt() async throws {
+        let suspended = expectation(description: "Waiting for the next capture")
+        let cancelled = expectation(description: "Stop cancels the live capture")
+        var captures = 0
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            if captures == 3 {
+                suspended.fulfill()
+                do { try await Task.sleep(nanoseconds: 5_000_000_000) }
+                catch is CancellationError { cancelled.fulfill(); throw CancellationError() }
+            }
+            return try MacTestPicture.sample(captures)
+        })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(OfficeWire.displayConfiguration(rateKbps: 4096))
+        for _ in 0..<2 { _ = try await stream.json(timeout: 3) }
+        let decoder = PCDecoder()
+        for n in 1...2 {
+            let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+            let data = try await stream.read(header.payloadBytes, timeout: 3)
+            let frame = try XCTUnwrap(decoder.decode(header.kind, data))
+            XCTAssertEqual(frame.sequence, UInt32(n))
+            if n == 2 { await fulfillment(of: [suspended], timeout: 2) }
+            try await stream.message(["type": "ack", "sequence": n])
+        }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(captures, 3)
+        try await stream.message(["type": "stop"])
+        await fulfillment(of: [cancelled], timeout: 2)
+        XCTAssertEqual(captures, 3)
+    }
+
+    func testUnconfirmedMediaTimesOutDespitePongsAndRetiredAcks() async throws {
+        var captures = 0, oldest: TimeInterval?, released: TimeInterval?
+        let disconnected = expectation(description: "Release input on stalled presentation")
+        let picture = try MacTestPicture.sample(1)
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            if captures == 4 { oldest = ProcessInfo.processInfo.systemUptime }
+            return HostPicture(image: picture.image, cursor: CGPoint(x: captures, y: 1))
+        }, input: { input in
+            // Closing the synthetic pairing channel also releases keys, before the first capture.
+            if input == nil, captures > 0 {
+                released = ProcessInfo.processInfo.systemUptime
+                disconnected.fulfill()
+            }
+        })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(OfficeWire.displayConfiguration(rateKbps: 4096))
+        for _ in 0..<2 { _ = try await stream.json(timeout: 3) }
+        let decoder = PCDecoder()
+        for n in 1...9 {
+            let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+            let data = try await stream.read(header.payloadBytes, timeout: 3)
+            let frame = try XCTUnwrap(decoder.decode(header.kind, data))
+            XCTAssertEqual(frame.sequence, UInt32(n))
+            if n == 1 { try await stream.message(["type": "ack", "sequence": n]) }
+            if n.isMultiple(of: 4) { _ = try await stream.json(timeout: 3) }
+        }
+        // A late partial ACK frees two slots, but frame 4 still expires 15 s after it was sent.
+        for i in 1...12 {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            try await stream.message(["type": "pong"])
+            try await stream.message(["type": "ack", "sequence": i < 6 ? 1 : 3])
+        }
+        XCTAssertEqual(captures, 11)
+        XCTAssertNil(released)
+        await fulfillment(of: [disconnected], timeout: 5)
+        let lifetime = try XCTUnwrap(released) - XCTUnwrap(oldest)
+        XCTAssertGreaterThanOrEqual(lifetime, 14.9)
+        XCTAssertLessThan(lifetime, 17.5)
+        XCTAssertEqual(captures, 11)
+    }
+
     func testReadOnlyViewerSurvivesConfigurationAndRefusesInput() async throws {
         let pattern = SyntheticDesktop()
         var count = 0

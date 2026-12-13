@@ -215,6 +215,56 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertFalse(try decode(hidden, decoder, .tiles, 3).visible)
     }
 
+    func testDeferredSamplesCannotChangePixelsCacheCursorOrRepairBudget() async throws {
+        let encoder = MacFrameEncoder(), reference = MacFrameEncoder()
+        let base = try MacTestPicture.sample(1)
+        let edit = try MacTestPicture.sample(2, cursor: CGPoint(x: 23, y: 3))
+        let next = try MacTestPicture.sample(3, cursor: CGPoint(x: 81, y: 53))
+        let resized = try MacTestPicture.draw(512, 256)
+        let decoder = PCDecoder()
+        func compare(_ image: HostPicture, sequence: UInt32, at now: TimeInterval) async throws -> Packet {
+            let a = try await encoder.encode(image, sequence: sequence, at: now)
+            let b = try await reference.encode(image, sequence: sequence, at: now)
+            let value = try XCTUnwrap(a)
+            XCTAssertEqual(value.wire, b?.wire)
+            return value
+        }
+        func deferSample(_ image: HostPicture, limit: Int) async throws {
+            do {
+                _ = try await encoder.encode(image, sequence: 2, at: 0.25, deltaLimit: limit)
+                XCTFail("An unpublishable sample must not advance the encoder")
+            } catch is MacFrameEncoder.NeedsDrain {}
+        }
+        let first = try await compare(base, sequence: 1, at: 0)
+        try decode(first, decoder, .visual, 1)
+        let probe = MacFrameEncoder()
+        _ = try await encode(probe, 1, base)
+        let editBytes = try await encode(probe, 2, edit).wire.count
+        // The first PNG fits. Its cache ID cannot leak from the unfinished second tile.
+        try await deferSample(edit, limit: editBytes - 1)
+        try await deferSample(resized, limit: 24 * 1024)
+        try await deferSample(MacTestPicture.document(), limit: 24 * 1024)
+        let second = try await compare(next, sequence: 2, at: 0.5)
+        let frame = try decode(second, decoder, .tiles, 2)
+        XCTAssertEqual(try rgb(frame.image), try rgb(next.image))
+        XCTAssertEqual(frame.x, 81)
+        let cursor = HostPicture(image: next.image, cursor: .zero)
+        let actual = try await encoder.encode(cursor, sequence: 3, at: 0.6, deltaLimit: 24)
+        let expected = try await reference.encode(cursor, sequence: 3, at: 0.6)
+        XCTAssertEqual(actual?.wire, expected?.wire)
+        XCTAssertEqual(actual?.wire.count, 24)
+        try decode(XCTUnwrap(actual), decoder, .tiles, 3)
+        for source in [encoder, reference] {
+            let idle = try await source.encode(cursor, sequence: 4, at: 1)
+            XCTAssertNil(idle)
+        }
+        let limited = try await encoder.encode(cursor, sequence: 4, at: 2, deltaLimit: 24)
+        XCTAssertNil(limited)
+        let repair = try await compare(cursor, sequence: 4, at: 3)
+        XCTAssertTrue(repair.isRepair)
+        try decode(repair, decoder, .tiles, 4)
+    }
+
     func testLargeChangesAndResizeDiscardReferences() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
         let base = try MacTestPicture.sample(1), stripe = try MacTestPicture.sample(2)
@@ -350,16 +400,15 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertFalse(m.record(first, began: 10.01, captured: 10.02, now: 10.05))
         XCTAssertEqual(m.captureMS, 10, accuracy: 0.001)
         XCTAssertEqual(m.encodeMS, 30, accuracy: 0.001)
-        XCTAssertTrue(m.acknowledge(at: 10.25))
+        XCTAssertTrue(m.acknowledge(sent: 10.05, at: 10.25))
         XCTAssertEqual(try XCTUnwrap(m.firstAckMS), 250, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(m.ackMS), 200, accuracy: 0.001)
         XCTAssertFalse(m.record(delta, began: 10.3, captured: 10.32, now: 10.35))
-        XCTAssertFalse(m.acknowledge(at: 10.4))
         XCTAssertFalse(m.record(reuse, began: 10.5, captured: 10.52, now: 10.55))
-        XCTAssertFalse(m.acknowledge(at: 10.6))
+        XCTAssertFalse(m.acknowledge(sent: 10.35, at: 10.6))
+        XCTAssertEqual(try XCTUnwrap(m.ackMS), 250, accuracy: 0.001)
         XCTAssertTrue(m.record(cursor, began: 10.9, captured: 10.98, now: 11))
-        XCTAssertFalse(m.acknowledge(at: 11.02))
-        XCTAssertFalse(m.acknowledge(at: 11.15))
+        XCTAssertFalse(m.acknowledge(sent: 11, at: 11.02))
         XCTAssertEqual(try XCTUnwrap(m.ackMS), 20, accuracy: 0.001)
         let bytes = first.wire.count + delta.wire.count + 40 + 24
         XCTAssertEqual(m.framesPerSecond, 4)
@@ -534,7 +583,7 @@ final class MacFrameEncoderTests: XCTestCase {
         var last = try decode(first, decoder, .visual, 1)
         var metrics = MacHostMetrics(start: 0)
         _ = metrics.record(first, began: 0, captured: 0.01, now: 0.02)
-        _ = metrics.acknowledge(at: 0.04)
+        _ = metrics.acknowledge(sent: 0.02, at: 0.04)
         _ = try await encoder.encode(plain, sequence: 2, at: 0.1)
         var correctionBytes = 0, correctionFrames = 0
         for i in 0..<32 {
@@ -542,7 +591,7 @@ final class MacFrameEncoderTests: XCTestCase {
             guard let packet = try await encoder.encode(plain, sequence: last.sequence + 1, at: now) else { break }
             last = try decode(packet, decoder, .tiles, last.sequence + 1)
             _ = metrics.record(packet, began: now, captured: now, now: now)
-            _ = metrics.acknowledge(at: now + 0.01)
+            _ = metrics.acknowledge(sent: now, at: now + 0.01)
             correctionBytes += packet.wire.count
             correctionFrames += 1
         }

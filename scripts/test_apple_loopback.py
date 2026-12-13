@@ -534,7 +534,11 @@ def test_mac_receiver(tmp_path, monkeypatch):
                         assert struct.unpack_from("!HHHHII", body, 19) == (128, 64, 64, 64, 1, 0)
                         expected.paste(expected.crop((64, 0, 128, 64)), (128, 64))
                     assert image.size == expected.size and image.tobytes() == expected.tobytes()
-                    channel.send(dict(type="ack", sequence=seq))
+                    # Frame 3 depends on frame 2's tile cache, but only 3 is presented.
+                    if number != 2:
+                        channel.send(dict(type="ack", sequence=seq))
+                for stale in (2, 3):
+                    channel.send(dict(type="ack", sequence=stale))
 
                 # The 3 tiles sent as real changes above need no JPEG repair.
                 kind, body = channel.packet()
