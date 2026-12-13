@@ -40,9 +40,10 @@ extension OfficeWire {
     }
 }
 
-public enum PCInput {
+public enum PCInput: Equatable {
     case move(Int, Int), click(Int, Int, Int, Bool), button(Int, Bool)
     case scroll(Int, Int), key(Int, Bool), text(String), relative(Int, Int)
+    case scrollAt(x: Int, y: Int, vertical: Int, horizontal: Int)
 
     func packet(_ mode: PCMode) throws -> Data {
         guard mode != .view else { throw OfficeWire.Failure.invalidConfiguration }
@@ -61,7 +62,13 @@ public enum PCInput {
             fields = ["type": "pointer_button", "x": x, "y": y, "button": button, "down": down]
         case let .button(button, down): fields = ["type": "button", "button": button, "down": down]
         case let .key(code, down): fields = ["type": "key", "code": code, "down": down]
-        case let .scroll(v, h): fields = ["type": "wheel", "vertical": v, "horizontal": h]
+        case let .scroll(v, h):
+            guard Int16(exactly: v) != nil, Int16(exactly: h) != nil else { throw OfficeWire.Failure.invalidConfiguration }
+            fields = ["type": "wheel", "vertical": v, "horizontal": h]
+        case let .scrollAt(x, y, v, h):
+            guard mode == .desktop, (0...4095).contains(x), (0...4095).contains(y),
+                  Int16(exactly: v) != nil, Int16(exactly: h) != nil else { throw OfficeWire.Failure.invalidConfiguration }
+            fields = ["type": "pointer_wheel", "x": x, "y": y, "vertical": v, "horizontal": h]
         case .text: throw OfficeWire.Failure.invalidConfiguration
         }
         return try OfficeWire.message(fields)

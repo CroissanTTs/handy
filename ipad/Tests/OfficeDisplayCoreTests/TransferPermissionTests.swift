@@ -121,6 +121,41 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 3)
     }
 
+    func testMacReceivesAtomicAndRelativeWheelInOrder() async throws {
+        let pattern = SyntheticDesktop(compact: true)
+        var inputs = [PCInput]()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { try pattern.capture() }, input: { input in
+                if let input { inputs.append(input) }
+                pattern.apply(input)
+            })
+        defer { receiver.stop() }
+        let transport = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { transport.link.cancel() }
+        try await transport.send(OfficeWire.displayConfiguration(rateKbps: 4096))
+        for kind in ["ready", "state"] {
+            let data = try await transport.json(timeout: 3)
+            let message = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(message["type"] as? String, kind)
+        }
+        let decoder = PCDecoder()
+        for sequence in 1...2 {
+            let header = try OfficeWire.header(await transport.read(5, timeout: 3))
+            let body = try await transport.read(header.payloadBytes, timeout: 3)
+            let frame = try XCTUnwrap(decoder.decode(header.kind, body))
+            if sequence == 1 {
+                try await transport.message(["type": "pointer_wheel", "x": 83, "y": 42,
+                                             "vertical": -120, "horizontal": 0])
+                try await transport.message(["type": "wheel", "vertical": 0, "horizontal": 240])
+            } else {
+                XCTAssertEqual([frame.x, frame.y], [83, 42])
+                XCTAssertEqual(inputs, [.scrollAt(x: 83, y: 42, vertical: -120, horizontal: 0), .scroll(0, 240)])
+            }
+            try await transport.message(["type": "ack", "sequence": sequence])
+        }
+        try await transport.message(["type": "stop"])
+    }
+
     func testReadOnlyViewerSurvivesConfigurationAndRefusesInput() async throws {
         let pattern = SyntheticDesktop()
         var count = 0
@@ -156,6 +191,8 @@ final class TransferPermissionTests: XCTestCase {
             if sequence == 1 {
                 try await transport.message(["type": "key", "code": 65, "down": true])
                 try await transport.message(["type": "pointer_button", "x": 1, "y": 2, "button": 1, "down": true])
+                try await transport.message(["type": "pointer_wheel", "x": 1, "y": 2, "vertical": 120, "horizontal": 0])
+                try await transport.message(["type": "wheel", "vertical": 0, "horizontal": 120])
                 try await transport.message(["type": "text", "text": "仅查看"])
                 try await transport.message(["type": "config", "role": "display", "display": true,
                     "width": 1440, "height": 900, "strategy": "video", "adapt": true, "video": true,
@@ -178,7 +215,8 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
-    private func fixture(folder: URL?, display: Bool, capture: MacReceiver.Capture? = nil) async throws
+    private func fixture(folder: URL?, display: Bool, capture: MacReceiver.Capture? = nil,
+                         input: MacReceiver.Input? = nil) async throws
         -> (MacReceiver, PCFiles, Curve25519.Signing.PrivateKey, UInt16, String) {
         let identity = try MacHostIdentity()
         let key = Curve25519.Signing.PrivateKey()
@@ -192,8 +230,9 @@ final class TransferPermissionTests: XCTestCase {
             if let review, let check, review.1 == check { accepting?.decide(review.0, allow: true) }
         }
         let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder, allowDisplay: display,
+                                     allowInput: input != nil,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },
-                                     input: { if $0 != nil { XCTFail("Unexpected input") } }) { event in
+                                     input: input ?? { if $0 != nil { XCTFail("Unexpected input") } }) { event in
             switch event {
             case .listening(let value): port = value; ready.fulfill()
             case .review(let id, _, let code): review = (id, code); match()

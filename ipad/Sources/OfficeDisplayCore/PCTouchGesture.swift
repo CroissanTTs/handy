@@ -1,0 +1,123 @@
+import Foundation
+
+/// Convert movement of the content (right/down positive) into PC wheel notches.
+/// Use a fresh instance per continuous gesture, or per discrete wheel event.
+public struct PCScrollMotion {
+    private var x: CGFloat = 0, y: CGFloat = 0
+    private var vertical: Bool?
+
+    public init() {}
+
+    public mutating func advance(dx: CGFloat, dy: CGFloat, precise: Bool = true) -> (v: Int, h: Int)? {
+        guard dx.isFinite, dy.isFinite else { return nil }
+        let scale: CGFloat = precise ? 24 : 1
+        x += dx
+        y += dy
+        let yAxis = vertical ?? (abs(y) >= abs(x))
+        let offset = yAxis ? y : x
+        guard abs(offset) >= scale else { return nil }
+        vertical = yAxis
+        // Keep fractions on the dominant axis. Discard jumps beyond four notches.
+        let steps = Int(max(-4, min(4, offset / scale)))
+        let remainder = abs(offset) >= 5 * scale ? 0 : offset - CGFloat(steps) * scale
+        x = yAxis ? 0 : remainder
+        y = yAxis ? remainder : 0
+        return yAxis ? (steps * 120, 0) : (0, -steps * 120)
+    }
+}
+
+/// One continuous touch sequence, from the first contact until any finger lifts or UIKit cancels.
+/// Recreate only after all fingers leave. A frame refresh must not reset a live gesture.
+public struct PCTouchGesture {
+    public enum Surface: Equatable {
+        case desktop(width: Int, height: Int)
+        case trackpad
+    }
+
+    private enum State { case idle, single, dragging, scrolling, finished }
+    private let viewport: DesktopViewport?
+    private let area: CGRect
+    private var state: State = .idle
+    private var origin = CGPoint.zero
+    private var last = CGPoint.zero
+    private var motion = PCScrollMotion()
+
+    public init(surface: Surface, bounds: CGRect) {
+        switch surface {
+        case .desktop(let width, let height):
+            viewport = DesktopViewport(desktopWidth: width, desktopHeight: height, in: bounds)
+            area = viewport?.rect ?? .zero
+        case .trackpad:
+            viewport = nil
+            area = bounds
+        }
+    }
+
+    /// Pass all current contacts, including the lifting fingers for the final sample.
+    public mutating func sample(_ points: [CGPoint], ending: Bool = false) -> [PCInput] {
+        guard state != .finished else { return [] }
+        guard (1...2).contains(points.count), !area.isEmpty,
+              area.width <= CGFloat(Int16.max), area.height <= CGFloat(Int16.max),
+              points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && area.contains($0) })
+        else { return cancel() }
+
+        defer { if ending { state = .finished } }
+        if points.count == 2 {
+            let center = CGPoint(x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2)
+            if state == .scrolling { return scroll(to: center) }
+            let release = state == .dragging
+            state = .scrolling
+            origin = center
+            last = center
+            return release ? [.button(1, false)] : []
+        }
+        guard state != .scrolling else { return cancel() }
+        let point = points[0]
+        if state == .idle {
+            state = .single
+            origin = point
+            last = point
+        }
+        guard let viewport else {
+            // Keep fractional motion even when many small touch updates arrive.
+            let dx = Int(point.x - last.x), dy = Int(point.y - last.y)
+            guard dx != 0 || dy != 0 else { return [] }
+            last.x += CGFloat(dx)
+            last.y += CGFloat(dy)
+            return [.relative(dx, dy)]
+        }
+        guard let start = viewport.pixel(at: origin), let pixel = viewport.pixel(at: point) else { return cancel() }
+        var events = [PCInput]()
+        if state == .single {
+            // A second finger may still arrive. Do not send a premature mouse-down.
+            if hypot(point.x - origin.x, point.y - origin.y) < 6 {
+                return ending ? [.click(start.x, start.y, 1, true), .click(start.x, start.y, 1, false)] : []
+            }
+            events.append(.click(start.x, start.y, 1, true))
+            state = .dragging
+        }
+        if ending {
+            events.append(.click(pixel.x, pixel.y, 1, false))
+        } else if point != last {
+            last = point
+            events.append(.move(pixel.x, pixel.y))
+        }
+        return events
+    }
+
+    /// Idempotent on focus loss, viewport replacement and cancellation.
+    public mutating func cancel() -> [PCInput] {
+        defer { state = .finished }
+        return state == .dragging ? [.button(1, false)] : []
+    }
+
+    private mutating func scroll(to point: CGPoint) -> [PCInput] {
+        defer { last = point }
+        guard let (v, h) = motion.advance(dx: point.x - last.x, dy: point.y - last.y) else { return [] }
+        if let viewport {
+            guard let p = viewport.pixel(at: origin) else { return cancel() }
+            return [.scrollAt(x: p.x, y: p.y, vertical: v, horizontal: h)]
+        }
+        return [.scroll(v, h)]
+    }
+}

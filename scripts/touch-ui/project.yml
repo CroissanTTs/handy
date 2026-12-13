@@ -1,0 +1,42 @@
+name: TouchChecks
+options:
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  OfficeDisplayCore:
+    path: ../../ipad
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+    SUPPORTED_PLATFORMS: iphonesimulator
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  TouchFixture:
+    platform: iOS
+    type: application
+    sources:
+      - TouchFixture.swift
+      - ../../AppleApp/Handy/PointerSurface.swift
+    dependencies:
+      - package: OfficeDisplayCore
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.lanremote.handy.tests.touch
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  TouchUITests:
+    platform: iOS
+    type: bundle.ui-testing
+    sources: [TouchUITests.swift]
+    dependencies:
+      - target: TouchFixture
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.lanremote.handy.tests.touch.ui
+      TEST_TARGET_NAME: TouchFixture
+schemes:
+  TouchChecks:
+    build:
+      targets:
+        TouchFixture: all
+    test:
+      targets: [TouchUITests]

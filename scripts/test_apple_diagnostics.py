@@ -153,18 +153,24 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert [e["text"] for e in events if e["type"] == "text"] == ["SYNTHETIC"]
 
 
-def test_current_windows_pattern(app_probe, tmp_path):
+@pytest.mark.parametrize("case", ["pattern", "pattern_auto"])
+def test_current_windows_pattern(app_probe, tmp_path, case):
     """Optional on the Apple branch. Run with the reviewed Windows fixture in an isolated checkout."""
     module = pytest.importorskip("tests.pc_synthetic_host", reason="Windows synthetic fixture required")
     receiver = module.SyntheticReceiver(tmp_path, "127.0.0.1", "127.0.0.1", 0)
     receiver.start()
     try:
-        drive(app_probe, "pattern", tmp_path, receiver.port, receiver,
+        drive(app_probe, case, tmp_path, receiver.port, receiver,
               lambda: receiver.pattern.counts["text"] == 1 and receiver.tally["ack"] >= 2)
         assert receiver.pattern.cursor_position() == (73, 75)
         assert receiver.pattern.counts["button"] == 2
-        assert receiver.tally["connections"] == 2
+        assert receiver.pattern.counts["wheel"] == 2
+        assert receiver.pattern.counts["text"] == 1
+        assert receiver.tally["connections"] == receiver.tally["hello"] == receiver.tally["requests"] == 2
+        assert receiver.tally["paired"] == receiver.tally["ready"] == 1
         assert receiver.tally["ack"] >= 2
         assert receiver.tally["failed"] == 0
+        assert receiver.tally["fallback"] == 0
+        assert (receiver.tally["H"] > 0) == (case == "pattern_auto")
     finally:
         receiver.stop()

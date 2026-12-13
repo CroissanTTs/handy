@@ -4,6 +4,17 @@ import OfficeDisplayCore
 import ScreenCaptureKit
 import SwiftUI
 
+enum MacScroll {
+    static func event(vertical: Int, horizontal: Int, at location: CGPoint? = nil) -> CGEvent? {
+        guard let v = Int16(exactly: vertical), let h = Int16(exactly: horizontal) else { return nil }
+        // A positive PC horizontal delta moves the viewport right. Quartz uses the opposite sign.
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                            wheel1: Int32(v), wheel2: -Int32(h), wheel3: 0)
+        if let location { event?.location = location }
+        return event
+    }
+}
+
 @MainActor
 protocol MacListener: AnyObject {
     func start()
@@ -185,8 +196,10 @@ private final class Sharing: ObservableObject {
         case .click(let x, let y, let b, let down): mouse(b, down, point(x, y))
         case .button(let b, let down): mouse(b, down, CGEvent(source: nil)?.location ?? .zero)
         case .scroll(let v, let h):
-            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                    wheel1: Int32(clamping: v), wheel2: Int32(clamping: h), wheel3: 0)?.post(tap: .cghidEventTap)
+            MacScroll.event(vertical: v, horizontal: h)?.post(tap: .cghidEventTap)
+        case .scrollAt(let x, let y, let v, let h):
+            apply(.move(x, y))
+            MacScroll.event(vertical: v, horizontal: h, at: point(x, y))?.post(tap: .cghidEventTap)
         case .key(let code, let down):
             if let key = PCKeys.macKey(code) { keyboard(key, down) }
         case .text(let text):

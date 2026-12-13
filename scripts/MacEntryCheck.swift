@@ -34,9 +34,113 @@ struct MacEntryCheck {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        try checkScroll()
+        try checkPointer()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
+    }
+
+    private final class Document: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    private final class TestWindow: NSWindow {
+        var focused = true
+        override var isKeyWindow: Bool { focused }
+    }
+
+    private static func checkPointer() throws {
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let window = TestWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        var inputs = [PCInput]()
+        let canvas = MacPointerCanvas(width: 800, height: 400) { inputs.append($0) }
+        window.contentView = canvas
+        window.layoutIfNeeded()
+        guard !window.isVisible, canvas.bounds == frame else { throw Failure("Invalid hidden pointer fixture") }
+        func mouse(_ type: NSEvent.EventType, y: CGFloat = 200) throws -> NSEvent {
+            guard let e = NSEvent.mouseEvent(with: type, location: CGPoint(x: 100, y: y), modifierFlags: [],
+                timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                pressure: 1) else { throw Failure("Missing mouse event") }
+            return e
+        }
+        func local(_ event: CGEvent?) throws -> NSEvent {
+            guard let event else { throw Failure("Missing synthetic event") }
+            event.location = .zero
+            guard let zero = NSEvent(cgEvent: event) else { throw Failure("Missing event origin") }
+            event.location = CGPoint(x: 100, y: zero.locationInWindow.y - 200)
+            guard let result = NSEvent(cgEvent: event) else { throw Failure("Missing local event") }
+            return result
+        }
+        canvas.mouseDown(with: try mouse(.leftMouseDown, y: 20))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged))
+        canvas.mouseUp(with: try mouse(.leftMouseUp))
+        canvas.mouseMoved(with: try mouse(.mouseMoved))
+        canvas.mouseDown(with: try mouse(.leftMouseDown))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, y: 180))
+        canvas.mouseUp(with: try mouse(.leftMouseUp, y: 20))
+        canvas.rightMouseDown(with: try mouse(.rightMouseDown))
+        canvas.rightMouseUp(with: try mouse(.rightMouseUp))
+        canvas.otherMouseDown(with: try local(CGEvent(mouseEventSource: nil, mouseType: .otherMouseDown,
+                                                     mouseCursorPosition: .zero, mouseButton: .center)))
+        canvas.otherMouseUp(with: try local(CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp,
+                                                   mouseCursorPosition: .zero, mouseButton: .center)))
+        guard inputs == [.move(200, 100), .click(200, 100, 1, true), .move(200, 140), .button(1, false),
+                         .click(200, 100, 3, true), .click(200, 100, 3, false),
+                         .click(200, 100, 2, true), .click(200, 100, 2, false)] else {
+            throw Failure("Unexpected pointer events: \(inputs)")
+        }
+        inputs.removeAll()
+        for _ in 0..<2 {
+            canvas.scrollWheel(with: try local(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
+                                                       wheelCount: 2, wheel1: -12, wheel2: 0, wheel3: 0)))
+        }
+        let line = try local(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+                                     wheel1: 0, wheel2: -1, wheel3: 0))
+        canvas.scrollWheel(with: line)
+        canvas.mouseDown(with: try mouse(.leftMouseDown))
+        window.focused = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        canvas.mouseUp(with: try mouse(.leftMouseUp))
+        canvas.rightMouseDown(with: try mouse(.rightMouseDown))
+        canvas.scrollWheel(with: line)
+        canvas.cancel()
+        guard inputs == [.scrollAt(x: 200, y: 100, vertical: -120, horizontal: 0),
+                         .scrollAt(x: 200, y: 100, vertical: 0, horizontal: 120),
+                         .click(200, 100, 1, true), .button(1, false)] else {
+            throw Failure("Unexpected wheel or focus events: \(inputs)")
+        }
+        print("Local mouse buttons, hover, drag, focus and both wheel sources passed")
+    }
+
+    private static func checkScroll() throws {
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 280)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: frame)
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.documentView = Document(frame: NSRect(x: 0, y: 0, width: 2000, height: 2000))
+        window.contentView = scroll
+        window.layoutIfNeeded()
+        let anchor = CGPoint(x: 90, y: 80)
+        for (v, h) in [(0, 120), (0, -120), (120, 0), (-120, 0)] {
+            scroll.contentView.scroll(to: CGPoint(x: 500, y: 500))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            let before = scroll.documentVisibleRect.origin
+            guard !window.isVisible, let wheel = MacScroll.event(vertical: v, horizontal: h, at: anchor),
+                  wheel.location == anchor, let event = NSEvent(cgEvent: wheel) else {
+                throw Failure("Invalid wheel event")
+            }
+            // Direct invocation only. Never post the test event to the system.
+            scroll.scrollWheel(with: event)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+            let after = scroll.documentVisibleRect.origin
+            guard after.x - before.x == CGFloat(h), after.y - before.y == CGFloat(-v) else {
+                throw Failure("Unexpected viewport movement")
+            }
+        }
+        print("Hidden scroll view passed both axes and directions")
     }
 
     @available(macOS 14, *)

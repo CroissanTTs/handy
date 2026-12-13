@@ -46,6 +46,7 @@ struct MacConnectionCheck {
             throw Failure(reason: "Missing test parameters")
         }
         let test = arguments[1]
+        let pattern = test == "pattern" || test == "pattern_auto"
         let suite = "handy.fixture." + UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { throw Failure(reason: "Missing fixture") }
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -65,6 +66,7 @@ struct MacConnectionCheck {
         default: remote.address = "127.0.0.1"
         }
         if test == "invalid_mode" { remote.mode = .control }
+        if test == "pattern_auto" { remote.strategy = .auto }
         remote.connect(temporary: temporary)
         try await waitFor { !remote.busy || remote.code != nil }
         if let code = remote.code {
@@ -85,31 +87,42 @@ struct MacConnectionCheck {
         if ["default_port", "pin_port"].contains(test) {
             try require(remote.address == "127.0.0.1", "Host changed by default port")
         }
-        if ["success", "default_port", "pattern", "permanent", "drop"].contains(test) {
+        if pattern || ["success", "default_port", "permanent", "drop"].contains(test) {
             let expected: [PCStep] = [.address, temporary ? .temporaryIdentity : .identity, .tcp, .tls, .hello, .approval, .confirmation,
                                      .tcp, .tls, .hello, .authorization, .firstFrame, .ready]
             try require(steps == expected, "Unexpected progression")
             try require(remote.ready && remote.isTemporary == temporary, "No usable session")
-            try require(remote.frame?.image.width == (test == "pattern" ? 1920 : 80) &&
-                        remote.frame?.image.height == (test == "pattern" ? 1080 : 80), "Incorrect frame")
+            try require(remote.frame?.image.width == (pattern ? 1920 : 80) &&
+                        remote.frame?.image.height == (pattern ? 1080 : 80), "Incorrect frame")
             if temporary {
                 remote.openFiles()
                 try require(!remote.canOpenFiles && remote.fileTarget == nil, "Unexpected file access")
                 try require(remote.needsResume && !remote.canInput, "Input allowed before pattern check")
                 remote.input(.text("BEFORE CONFIRMATION"))
+                remote.input(.scroll(120, 0))
                 remote.resumeInput()
             }
             try require(remote.canInput, "Input unavailable after confirmation")
             remote.input(.click(73, 75, 1, true))
             remote.input(.click(73, 75, 1, false))
+            if pattern {
+                remote.input(.scrollAt(x: 73, y: 75, vertical: -120, horizontal: 0))
+                remote.input(.scroll(0, 120))
+            }
             remote.input(.text("SYNTHETIC"))
             if test == "drop" {
                 try await waitFor { !remote.busy }
                 try require(remote.recovery == nil && remote.diagnostics.map(\.step) == expected, "Temporary retry")
             } else {
                 try await waitFor { FileManager.default.fileExists(atPath: "input-seen") }
-                if test == "pattern" {
+                if pattern {
                     try await waitFor { remote.frame?.x == 73 && remote.frame?.y == 75 }
+                }
+                if test == "pattern_auto" {
+                    // The synthetic host moves its full-screen test pattern between seconds 6 and 10.
+                    try await waitFor { remote.metrics?.codec == "H.264" }
+                    try await waitFor { remote.metrics?.codec == "图块" }
+                    try require(remote.metrics?.videoFallback == false && remote.canInput, "Video fallback or stale input")
                 }
                 remote.disconnect()
             }

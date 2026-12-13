@@ -21,16 +21,17 @@ def run_swift_client(service, case, env):
     root = Path(__file__).resolve().parents[1]
     command = ["swift", "test", "--package-path", "ipad", "--filter", case]
     simulator = env.get("HANDY_TEST_SIMULATOR")
-    if simulator and case == "PCSessionTests.testPythonReconnect":
+    if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT"):
-            env["TEST_RUNNER_" + key] = env[key]
+            if key in env:
+                env["TEST_RUNNER_" + key] = env[key]
         root = root / "ipad"
         build = hashlib.sha256(simulator.encode()).hexdigest()[:12]
         command = ["xcodebuild", "test", "-scheme", "OfficeDisplayCore-Package",
                    "-destination", f"platform=iOS Simulator,name={simulator}",
                    "-derivedDataPath", f"../.tmp/RecoveryTests-{build}", "-parallel-testing-enabled", "NO",
-                   "-only-testing:OfficeDisplayCoreTests/PCSessionTests/testPythonReconnect"]
+                   "-only-testing:OfficeDisplayCoreTests/" + case.replace(".", "/")]
     with subprocess.Popen(command, env=env, cwd=root) as child:
         try:
             deadline = time.monotonic() + 90
@@ -60,14 +61,33 @@ def test_swift_files(service):
     assert (folder / "Transfers" / "empty (1).bin").read_bytes() == b""
 
 
-def test_swift_desktop(service):
+def test_swift_desktop(service, monkeypatch):
     receiver, _, _, captures, inputs, _, folder = service
     displays, _ = setup(receiver)
+    original_read, pointer = receiver._read, []
+
+    async def read(reader):
+        value = await original_read(reader)
+        if value["type"] in ("pointer_button", "pointer_wheel", "wheel", "move", "move_abs", "button"):
+            pointer.append(value)
+        return value
+
+    monkeypatch.setattr(receiver, "_read", read)
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder))
     run_swift_client(service, "PCSessionTests.testPythonLoopback", env)
+    assert pointer == [
+        dict(type="pointer_button", button=1, down=True, x=12, y=30),
+        dict(type="pointer_button", button=1, down=False, x=12, y=30),
+        dict(type="pointer_wheel", x=30, y=40, vertical=-240, horizontal=0),
+        dict(type="wheel", vertical=0, horizontal=120),
+    ]
     assert not displays[0].calls[-1][2]
     assert captures[0].closed
     events = inputs[0].events
+    anchored = events.index(dict(type="move_abs", x=30, y=40))
+    assert events[anchored+1:anchored+3] == [dict(type="wheel", vertical=-240, horizontal=0),
+                                           dict(type="wheel", vertical=0, horizontal=120)]
+    assert [e["down"] for e in events if e["type"] == "button"] == [True, False]
     assert dict(type="move_abs", x=12, y=30) in events
     assert dict(type="button", button=1, down=False) in events
     assert dict(type="text", text="输入😀") in events

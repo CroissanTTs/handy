@@ -1,41 +1,213 @@
 import SwiftUI
 import OfficeDisplayCore
 
-struct PointerSurface: View {
-    let remote: Remote
-    let width, height: Int
-    @State private var held = false
+#if os(iOS)
+/// Both the full desktop and the floating trackpad use the same contact sequence rules.
+struct MobileTouchSurface: UIViewRepresentable {
+    let surface: PCTouchGesture.Surface
+    let send: (PCInput) -> Void
 
-    var body: some View {
-        GeometryReader { proxy in
-            if let viewport = DesktopViewport(desktopWidth: width, desktopHeight: height,
-                                               in: CGRect(origin: .zero, size: proxy.size)) {
-                Color.clear.contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                        guard let p = viewport.pixel(at: value.location) else { return }
-                        if held { remote.input(.move(p.x, p.y)) }
-                        else if viewport.pixel(at: value.startLocation) != nil {
-                            remote.input(.click(p.x, p.y, 1, true))
-                            held = true
-                        }
-                    }.onEnded { value in
-                        guard held else { return }
-                        if let p = viewport.pixel(at: value.location) { remote.input(.click(p.x, p.y, 1, false)) }
-                        else { remote.input(.button(1, false)) }
-                        held = false
-                    })
-                    #if os(macOS)
-                    .onContinuousHover { phase in
-                        if case .active(let point) = phase, !held, let p = viewport.pixel(at: point) {
-                            remote.input(.move(p.x, p.y))
-                        }
-                    }
-                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-                        if held { remote.input(.button(1, false)); held = false }
-                    }
-                    #endif
-                    .onDisappear { if held { remote.input(.button(1, false)); held = false } }
-            }
+    func makeUIView(context: Context) -> TouchCanvas { TouchCanvas(surface: surface, send: send) }
+
+    func updateUIView(_ view: TouchCanvas, context: Context) {
+        view.configure(surface, send: send)
+    }
+
+    static func dismantleUIView(_ view: TouchCanvas, coordinator: ()) { view.cancel() }
+}
+
+final class TouchCanvas: UIView {
+    private var surface: PCTouchGesture.Surface
+    private var send: (PCInput) -> Void
+    private var gesture: PCTouchGesture?
+    private var initialBounds = CGRect.zero
+    private var contacts = Set<UITouch>()
+
+    init(surface: PCTouchGesture.Surface, send: @escaping (PCInput) -> Void) {
+        self.surface = surface
+        self.send = send
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+        backgroundColor = .clear
+        isOpaque = false
+        NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
+                                               name: UIScene.willDeactivateNotification, object: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ next: PCTouchGesture.Surface, send: @escaping (PCInput) -> Void) {
+        if next != surface { cancel() }
+        surface = next
+        self.send = send
+    }
+
+    @objc private func deactivate(_ note: Notification) {
+        if let scene = note.object as? UIScene, scene === window?.windowScene { cancel() }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        if newWindow !== window {
+            cancel()
+            contacts.removeAll()
+        }
+        super.willMove(toWindow: newWindow)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if initialBounds != bounds { cancel() }
+    }
+
+    func cancel() {
+        let events = gesture?.cancel() ?? []
+        gesture = nil
+        events.forEach(send)
+    }
+
+    private func sample(ending: Bool = false) {
+        guard gesture != nil else { return }
+        guard initialBounds == bounds else { return cancel() }
+        let points = contacts.map { $0.location(in: self) }
+        let events = gesture?.sample(points, ending: ending) ?? []
+        if ending { gesture = nil }
+        events.forEach(send)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if contacts.isEmpty {
+            initialBounds = bounds
+            gesture = PCTouchGesture(surface: surface, bounds: bounds)
+        }
+        contacts.formUnion(touches)
+        sample()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { sample() }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        // Keep the ending positions for this sample. Remaining fingers cannot begin a new drag.
+        sample(ending: true)
+        contacts.subtract(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancel()
+        contacts.subtract(touches)
+    }
+}
+#else
+struct PointerSurface: NSViewRepresentable {
+    let width, height: Int
+    let send: (PCInput) -> Void
+
+    func makeNSView(context: Context) -> MacPointerCanvas {
+        MacPointerCanvas(width: width, height: height, send: send)
+    }
+
+    func updateNSView(_ view: MacPointerCanvas, context: Context) {
+        view.configure(width: width, height: height, send: send)
+    }
+
+    static func dismantleNSView(_ view: MacPointerCanvas, coordinator: ()) { view.cancel() }
+}
+
+/// Receive events only inside the remote canvas. No global monitors or system permissions.
+final class MacPointerCanvas: NSView {
+    private var width, height: Int
+    private var send: (PCInput) -> Void
+    private var held = Set<Int>()
+    private var motion = PCScrollMotion()
+    private var lastWheel: TimeInterval?
+    override var isFlipped: Bool { true }
+
+    init(width: Int, height: Int, send: @escaping (PCInput) -> Void) {
+        self.width = width
+        self.height = height
+        self.send = send
+        super.init(frame: .zero)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(width: Int, height: Int, send: @escaping (PCInput) -> Void) {
+        if self.width != width || self.height != height { cancel() }
+        self.width = width
+        self.height = height
+        self.send = send
+    }
+
+    override func viewWillMove(toWindow next: NSWindow?) {
+        cancel()
+        let name = NSWindow.didResignKeyNotification
+        NotificationCenter.default.removeObserver(self, name: name, object: window)
+        if let next {
+            NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: name, object: next)
+        }
+        super.viewWillMove(toWindow: next)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { cancel() }
+        super.setFrameSize(newSize)
+    }
+
+    @objc func cancel() {
+        let buttons = held.sorted()
+        held.removeAll()
+        lastWheel = nil
+        for button in buttons { send(.button(button, false)) }
+    }
+
+    private func pixel(_ event: NSEvent) -> (x: Int, y: Int)? {
+        let local = convert(event.locationInWindow, from: nil)
+        return DesktopViewport(desktopWidth: width, desktopHeight: height, in: bounds)?.pixel(at: local)
+    }
+
+    private func down(_ event: NSEvent, _ button: Int) {
+        guard window?.isKeyWindow == true, let p = pixel(event), held.insert(button).inserted else { return }
+        send(.click(p.x, p.y, button, true))
+    }
+
+    private func up(_ event: NSEvent, _ button: Int) {
+        guard held.remove(button) != nil else { return }
+        if let p = pixel(event) { send(.click(p.x, p.y, button, false)) }
+        else { send(.button(button, false)) }
+    }
+
+    private func move(_ event: NSEvent, dragging button: Int? = nil) {
+        guard window?.isKeyWindow == true, button.map(held.contains) ?? held.isEmpty,
+              let p = pixel(event) else { return }
+        send(.move(p.x, p.y))
+    }
+
+    override func mouseMoved(with event: NSEvent) { move(event) }
+    override func mouseDown(with event: NSEvent) { down(event, 1) }
+    override func mouseDragged(with event: NSEvent) { move(event, dragging: 1) }
+    override func mouseUp(with event: NSEvent) { up(event, 1) }
+    override func rightMouseDown(with event: NSEvent) { down(event, 3) }
+    override func rightMouseDragged(with event: NSEvent) { move(event, dragging: 3) }
+    override func rightMouseUp(with event: NSEvent) { up(event, 3) }
+    override func otherMouseDown(with event: NSEvent) { if event.buttonNumber == 2 { down(event, 2) } }
+    override func otherMouseDragged(with event: NSEvent) { if event.buttonNumber == 2 { move(event, dragging: 2) } }
+    override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { up(event, 2) } }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard window?.isKeyWindow == true, let p = pixel(event), event.momentumPhase.isEmpty,
+              !event.phase.contains(.cancelled) else { lastWheel = nil; return }
+        let continuing = lastWheel.map { (0...0.25).contains(event.timestamp - $0) } ?? false
+        if !event.hasPreciseScrollingDeltas || event.phase.contains(.began) || !continuing {
+            motion = PCScrollMotion()
+        }
+        lastWheel = event.phase.contains(.ended) || !event.hasPreciseScrollingDeltas ? nil : event.timestamp
+        if let (v, h) = motion.advance(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+                                       precise: event.hasPreciseScrollingDeltas) {
+            send(.scrollAt(x: p.x, y: p.y, vertical: v, horizontal: h))
         }
     }
 }
+#endif

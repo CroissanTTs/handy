@@ -100,6 +100,7 @@ final class PCSessionTests: XCTestCase {
         session.stop()
         wait(for: [closed], timeout: 3)
     }
+    #endif
 
     func testPythonLoopback() throws {
         let (port, key, expected) = try pairForPython()
@@ -129,6 +130,14 @@ final class PCSessionTests: XCTestCase {
         session.presented(1)
         session.input(.click(12, 30, 1, true))
         session.input(.click(12, 30, 1, false))
+        let bounds = CGRect(x: 0, y: 0, width: 320, height: 320)
+        var desktop = PCTouchGesture(surface: .desktop(width: 80, height: 80), bounds: bounds)
+        desktop.sample([CGPoint(x: 100, y: 160)]).forEach(session.input)
+        desktop.sample([CGPoint(x: 100, y: 160), CGPoint(x: 140, y: 160)]).forEach(session.input)
+        desktop.sample([CGPoint(x: 100, y: 112), CGPoint(x: 140, y: 112)], ending: true).forEach(session.input)
+        var pad = PCTouchGesture(surface: .trackpad, bounds: bounds)
+        pad.sample([CGPoint(x: 100, y: 90), CGPoint(x: 180, y: 90)]).forEach(session.input)
+        pad.sample([CGPoint(x: 76, y: 90), CGPoint(x: 156, y: 90)], ending: true).forEach(session.input)
         session.input(.key(65, true))
         session.input(.text("输入😀"))
         Thread.sleep(forTimeInterval: 1.6)
@@ -136,7 +145,6 @@ final class PCSessionTests: XCTestCase {
         wait(for: [closed], timeout: 2)
         withExtendedLifetime((wrong, session)) {}
     }
-    #endif
 
     @MainActor
     func testPythonReconnect() async throws {

@@ -33,7 +33,7 @@ public final class SyntheticDesktop {
             return
         }
         switch event {
-        case let .move(px, py): position(px, py)
+        case let .move(px, py), let .scrollAt(px, py, _, _): position(px, py)
         case let .relative(dx, dy): position(x + dx, y + dy)
         case let .click(px, py, b, down): position(px, py); button(b, down)
         case let .button(b, down): button(b, down)

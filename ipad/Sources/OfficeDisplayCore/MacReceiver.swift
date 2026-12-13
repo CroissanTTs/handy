@@ -352,8 +352,7 @@ public final class MacReceiver {
                     if r.type == "pointer_wheel" {
                         guard let v = r.vertical, let h = r.horizontal, Int16(exactly: v) != nil,
                               Int16(exactly: h) != nil else { throw invalid }
-                        input(.move(x, y))
-                        input(.scroll(v, h))
+                        input(.scrollAt(x: x, y: y, vertical: v, horizontal: h))
                     } else { input(.move(x, y)) }
                 }
             case "move":

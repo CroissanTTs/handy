@@ -179,7 +179,13 @@ struct Desktop: View {
                     Image(decorative: frame.image, scale: 1).resizable()
                 }
                 if remote.canInput && remote.mode == .desktop {
-                    PointerSurface(remote: remote, width: frame.image.width, height: frame.image.height)
+                    #if os(iOS)
+                    MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height),
+                                       send: remote.input)
+                        .accessibilityLabel("桌面，轻点单击，单指拖动，双指滚动")
+                    #else
+                    PointerSurface(width: frame.image.width, height: frame.image.height, send: remote.input)
+                    #endif
                 }
             } else {
                 Color.black.ignoresSafeArea()
@@ -270,10 +276,18 @@ struct Desktop: View {
 
 struct Trackpad: View {
     @ObservedObject var remote: Remote
+    #if os(macOS)
     @State private var last = CGSize.zero
+    #endif
 
     var body: some View {
         VStack {
+            #if os(iOS)
+            Text("单指移动 · 双指滚动")
+                .font(.callout)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { MobileTouchSurface(surface: .trackpad, send: remote.input) }
+            #else
             Text("滑动移动光标").frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1).onChanged { value in
@@ -281,6 +295,7 @@ struct Trackpad: View {
                                            Int(value.translation.height - last.height)))
                     last = value.translation
                 }.onEnded { _ in last = .zero })
+            #endif
             HStack {
                 Button("左键") { click(1) }
                 Button("右键") { click(3) }
