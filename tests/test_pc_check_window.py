@@ -3,6 +3,8 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 from types import SimpleNamespace
 import tkinter as tk
 
@@ -105,26 +107,15 @@ def test_rule_cleanup_poll_does_not_stop_its_owner(monkeypatch):
     assert check.token in check.poll(False)[1]
 
 
-@pytest.fixture(scope='module')
-def tk_runtime():
-    # Match the app's single Tcl interpreter. Some Windows Tcl builds lose
-    # tcl_findLibrary when a second Tk root is constructed in the same process.
+def run_window_case(case, monkeypatch):
+    # Never create Tcl objects in the main test runner. A later TLS worker can
+    # trigger cyclic GC there, finalizing a Tcl interpreter on the wrong thread.
     try:
         root = tk.Tk()
     except tk.TclError as error:
-        if os.name == 'nt':
-            raise
-        pytest.skip('Requires local Tk: ' + str(error))
-    root.withdraw()
-    try:
-        yield root
-    finally:
-        root.destroy()
-
-
-@pytest.fixture
-def window(tk_runtime, monkeypatch):
-    root = tk.Toplevel(tk_runtime)
+        if sys.platform.startswith('linux') and 'display' in str(error).lower():
+            raise SystemExit(77) from None
+        raise
     root.withdraw()
     # Test ticks are explicit and deterministic, not driven by wall time.
     monkeypatch.setattr(root, 'after', lambda *args: None)
@@ -154,14 +145,14 @@ def window(tk_runtime, monkeypatch):
     monkeypatch.setattr(ui, 'TemporaryRule', lambda *a: pytest.fail('No implicit rule'))
     app = ui.CheckWindow(root, (LOCAL, PEER))
     try:
-        yield app
+        case(app, monkeypatch)
     finally:
         if app.server:
             app.stop()
         root.destroy()
 
 
-def test_window_idle_validation_approval_and_timed_cleanup(window):
+def idle_validation_approval_and_timed_cleanup(window, monkeypatch):
     assert window.server is None and not window.opt_in.get()
     assert window.rule is None and str(window.yes['state']) == 'disabled'
     window.addresses[1].set(PEER + ':47993')
@@ -198,7 +189,7 @@ def test_window_idle_validation_approval_and_timed_cleanup(window):
     assert '帧 0' in window.root.title() and '测试中' in window.root.title()
 
 
-def test_new_session_must_reselect_exception_and_wait_for_cleanup(window, monkeypatch):
+def new_session_must_reselect_exception_and_wait_for_cleanup(window, monkeypatch):
     done = []
     calls = []
 
@@ -222,7 +213,7 @@ def test_new_session_must_reselect_exception_and_wait_for_cleanup(window, monkey
     assert window.server and not window.rule and len(calls) == 1
 
 
-def test_address_busy_stops_without_touching_other_apps(window, monkeypatch):
+def address_busy_stops_without_touching_other_apps(window, monkeypatch):
     def busy(*args):
         raise OSError(10048, 'private details')
 
@@ -232,3 +223,22 @@ def test_address_busy_stops_without_touching_other_apps(window, monkeypatch):
     assert not window.server and not window.folder and not window.rule
     assert '47993' in window.hint['text'] and 'private' not in window.hint['text']
     assert '未能启动' in window.root.title() and 'private' not in window.root.title()
+
+
+CASES = {case.__name__: case for case in (idle_validation_approval_and_timed_cleanup,
+                                          new_session_must_reselect_exception_and_wait_for_cleanup,
+                                          address_busy_stops_without_touching_other_apps)}
+
+
+@pytest.mark.parametrize('case', CASES)
+def test_window_in_its_own_process(case):
+    result = subprocess.run([sys.executable, '-m', 'tests.test_pc_check_window', case],
+                            cwd=ROOT, capture_output=True, timeout=30)
+    if result.returncode == 77 and sys.platform.startswith('linux'):
+        pytest.skip('No display for Tk')
+    assert result.returncode == 0, result.stderr.decode('utf-8', 'replace')
+
+
+if __name__ == '__main__':
+    with pytest.MonkeyPatch.context() as patches:
+        run_window_case(CASES[sys.argv[1]], patches)
