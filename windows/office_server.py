@@ -393,6 +393,9 @@ class OfficeReceiver:
                  readonly_display_factory=None):
         self.data = Path(data)
         self.host, self.port = host, port
+        # Store the original request. start() replaces port zero with the
+        # assigned port and tests deliberately reopen that same endpoint.
+        self._ephemeral = port == 0
         self.pc_pairs = pc_pairing.PcPairs(data)
         self.pc_viewer = None
         self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
@@ -426,6 +429,14 @@ class OfficeReceiver:
         except OSError:
             pass
 
+    def _set_bind_options(self, listener):
+        if os.name == 'nt':
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        elif os.name == 'posix' and self._ephemeral and self.host in ('127.0.0.1', '::1'):
+            # POSIX synthetic loopback runs can leave an accepted connection
+            # in TIME_WAIT. Keep the production and Windows bind policy intact.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+
     def start(self):
         with self._lifecycle:
             if self._thread is not None:
@@ -442,8 +453,7 @@ class OfficeReceiver:
             try:
                 if family == socket.AF_INET6 and self.host is None:
                     listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-                if os.name == 'nt':
-                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                self._set_bind_options(listener)
                 listener.bind((self.host or ('::' if family == socket.AF_INET6 else '0.0.0.0'), self.port))
                 listener.listen(8)
                 listener.setblocking(False)

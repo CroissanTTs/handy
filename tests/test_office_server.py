@@ -334,11 +334,48 @@ def test_framing_limits_and_duplicate_json_fail_closed(service):
     assert not captures
 
 
+@pytest.mark.parametrize('host,port,eligible', [
+    ('127.0.0.1', 0, True), ('::1', 0, True), ('127.0.0.1', 47993, False),
+    (None, 0, False), ('0.0.0.0', 0, False), ('192.0.2.1', 0, False)])
+def test_posix_reuse_is_limited_to_ephemeral_local_tests(tmp_path, monkeypatch, host, port, eligible):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import windows.office_server as module
+
+    # Exercise the POSIX option decision without binding any of these addresses.
+    receiver = module.OfficeReceiver(tmp_path, host=host, port=port)
+    listener = Mock()
+    monkeypatch.setattr(module, 'os', SimpleNamespace(name='posix'))
+    receiver._set_bind_options(listener)
+    if eligible:
+        listener.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.reset_mock()
+        receiver.port = 54321  # The OS resolved port zero on the first start.
+        receiver._set_bind_options(listener)
+        listener.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    else:
+        listener.setsockopt.assert_not_called()
+
+
+def test_active_loopback_listener_rejects_a_second_owner(service):
+    receiver = service[0]
+    if sys.platform == 'win32':
+        assert receiver._listener.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE)
+        assert not receiver._listener.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)
+    else:
+        assert receiver._listener.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as other:
+        with pytest.raises(OSError):
+            other.bind(('127.0.0.1', receiver.port))
+
+
 def test_restart_and_disconnect_cancel_capture_read(service):
     receiver, connect, auth, captures, inputs, _, _ = service
+    initial_port = receiver.port
     receiver.stop()
     receiver.stop()
     receiver.start()
+    assert initial_port == receiver.port
     with connect() as sock:
         auth(sock)
         until(sock, 'ready')
@@ -347,6 +384,7 @@ def test_restart_and_disconnect_cancel_capture_read(service):
         assert captures[0].closed
         assert inputs[0].released.wait(1)
     receiver.start()
+    assert initial_port == receiver.port
     with connect() as sock:
         auth(sock)
         until(sock, 'ready')
