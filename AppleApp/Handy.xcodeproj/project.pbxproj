@@ -13,8 +13,10 @@
 		466854E4AAA203A68DB7316E /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
 		4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
 		5A217F423877F4381936FCF0 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
+		6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */; };
 		A4410B3DDDAEDFB5EC30D935 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = E7AB810A699E674330794FF3 /* OfficeDisplayCore */; };
 		AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
+		B049D560F2D0A627F87633D7 /* MacCheckSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */; };
 		B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93EB6D253710838EE893A8 /* Devices.swift */; };
 		C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
 		DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
@@ -25,6 +27,7 @@
 
 /* Begin PBXFileReference section */
 		0C8A4E332CCDBB25DB8EC7F4 /* HandyMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HandyMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCheckSummary.swift; sourceTree = "<group>"; };
 		51F8408D367C8BE0B01F3114 /* MacSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSharing.swift; sourceTree = "<group>"; };
 		54F11031FBC36722CAD2E370 /* HandyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandyApp.swift; sourceTree = "<group>"; };
 		7F89F96FCAECE0119E73E1FF /* HandyMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HandyMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -78,6 +81,7 @@
 				BF93EB6D253710838EE893A8 /* Devices.swift */,
 				9287C9756D5A5327E700388C /* FileBrowser.swift */,
 				54F11031FBC36722CAD2E370 /* HandyApp.swift */,
+				4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */,
 				51F8408D367C8BE0B01F3114 /* MacSharing.swift */,
 				852B2A7455F939A6867B43C6 /* PointerSurface.swift */,
 				D00F217B04D6CF147551C93F /* Remote.swift */,
@@ -177,6 +181,7 @@
 				2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */,
 				1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */,
 				AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */,
+				B049D560F2D0A627F87633D7 /* MacCheckSummary.swift in Sources */,
 				C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */,
 				2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */,
 				466854E4AAA203A68DB7316E /* Remote.swift in Sources */,
@@ -190,6 +195,7 @@
 				B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */,
 				ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */,
 				DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */,
+				6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */,
 				EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */,
 				4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */,
 				5A217F423877F4381936FCF0 /* Remote.swift in Sources */,
@@ -266,7 +272,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -334,7 +340,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

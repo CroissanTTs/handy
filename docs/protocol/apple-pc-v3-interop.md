@@ -75,7 +75,7 @@ HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q -s scripts/test_apple_l
 
 `python -m pytest -q scripts/test_apple_diagnostics.py` 编译并运行实际 Swift 应用连接模型。仅使用回环端口、合成身份和内存配对存储。覆盖地址、TCP 拒绝、等待证书、证书与主机身份不符、审批拒绝与超时、确认期间更改地址、已配对后换证或撤销、保活不断但缺少首帧、正常与临时配对，以及临时会话中断。审批和首帧超时测试使用 1 秒限时，应用默认分别为 100 秒和 35 秒。
 
-办公、自动和下文的单次诊断共三项可选测试使用 Windows 分支 ea900b7 的 `tests/pc_synthetic_host.py`。在隔离的 Windows 源码副本中加入 Apple 的 Swift 包、应用源码和测试脚本后复测。办公与自动模式均通过回环接收 1920 × 1080 测试图，核对两次连接、两次 hello、两次身份请求、一次批准、一次 ready、首帧确认、模拟点击、滚动与光标回显。自动模式还会等待动态画面转入 H.264，随后恢复图块。没有该样例时跳过这三项。真实跨机授权仍由双方本机用户操作。
+办公、自动、单次诊断和双次对照共四项可选测试使用 Windows 分支 334f0c2 的 `tests/pc_synthetic_host.py`。在隔离的 Windows 源码副本中加入 Apple 的 Swift 包、应用源码和测试脚本后复测。办公与自动模式均通过回环接收 1920 × 1080 测试图，核对两次连接、两次 hello、两次身份请求、一次批准、一次 ready、首帧确认、模拟点击、滚动与光标回显。自动模式还会等待动态画面转入 H.264，随后恢复图块。没有该样例时跳过这四项。真实跨机授权仍由双方本机用户操作。
 
 ### W-007 地址与网络等待
 
@@ -92,6 +92,16 @@ Apple 连接页支持省略端口、显式默认端口和带方括号的 IPv6。
 诊断用一条 Network.framework 连接，沿用临时连接的 TLS 参数和叶证书校验。仅诊断在 TCP 与 TLS 间加入透传标记，区分 TCP 尚未确认与已建立后等待证书。连接阶段限时 10 秒，TLS 就绪后用另一个 10 秒期限读取首个 J 包。校验长度、类型、主机与叶证书摘要一致、挑战为规范编码的 32 字节后立即断开。既不读写配对存储，也不发送 pc_auth 或其他应用消息。此检查不能代替双方人工核对身份。
 
 `scripts/test_apple_diagnostics.py` 覆盖拒绝、无应答、TCP 已通但无证书、取消、TLS 失败、异常主机或挑战、无效头、截断、超时和正常 hello。HandyCheck 回环计数增量为 TCP 1、TLS 1、批准 0、画面确认 0。服务端等待认证时断开。另用 `scripts/test_apple_loopback.py::test_swift_hello_only` 在 Mac、iPhone 和 iPad 模拟器核对连接只开关一次、无认证或输入。
+
+### W-009 同进程连接对照
+
+Mac 用户按[对照步骤](../apple-prototype.md#在同一个-mac-应用里对照-tcp-和-tls)发起一次操作。应用将确认时的主机和固定端口冻结为同一个 `NWEndpoint`，逐次核对 `NWConnection.endpoint` 后才启动。第一条为普通 TCP，建立后立即关闭，不写应用数据。第二条沿用临时配对的 `PCTransport.client`，不插入 W-008 的 TCP 标记。只验证 TLS 和首个 hello，不发 pc_auth。普通 TCP 建立和第二次 TLS 连接分别限时 10 秒，TLS 就绪后再给 hello 10 秒。用户取消或第一次明确受系统策略限制时不再启动第二条连接。
+
+每条连接单独读取 [NWPath.remoteEndpoint](https://developer.apple.com/documentation/network/nwpath/remoteendpoint)，仅对 IP 字面量逐字节比对地址和端口。遇到主机名或缺失信息时标记未知，不额外解析。界面保留接口类型和等待原因，不推断某一接口必为 VPN。每次就绪后最多等待 200 ms 获取 [NWConnection.EstablishmentReport](https://developer.apple.com/documentation/network/nwconnection/establishmentreport)。系统此前尝试次数与应用发起的两次操作分别显示。代理已配置、实际使用和未知是不同状态，拿不到报告时不猜测。不指定网卡，不改变系统代理、权限或 TLS 策略。
+
+本机摘要默认关闭。仅在用户勾选并正常完成对照或被系统策略阻止后，才在用户临时目录生成一份权限为 `0600` 的快照。内容限于版本标识和两个枚举值。例如 `tcpReady` 和 `helloOK` 表示第一次 TCP 成功、第二次 hello 通过。`opening` 或 `waiting` 表示未确认建立，`tls` 表示停在 TLS，`hello` 表示已建立 TLS 但未验证完整 hello。身份、目标、路由和原始错误均不写入。读取器只接受当前用户、运行中的应用进程、有效文件锁、30 分钟内和格式合规的结果。异常退出可能留下无效临时文件，失去锁后读取器会拒绝它。
+
+测试用 `python -m pytest -q scripts/test_apple_diagnostics.py -k 'compare or comparison or probe_against'`。回环验证第一条连接零字节，第二条只有 TLS 握手，没有应用消息。HandyCheck r2 对照增量为 TCP 2、TLS 1、身份请求 0、批准 0、帧 0。接收端分别在等待 TLS 和认证时断开，两个结束事件没有固定顺序。另覆盖拒绝、无应答、无证书、握手拒绝、主机不符、重复点击、更改地址以及两个阶段的取消。`bash scripts/check-mac-entry.sh` 用合成结果验证独立进程读取、冲突、过期与清除。以上验证均在本机完成。
 
 ## 桌面指针与滚动
 

@@ -1,26 +1,35 @@
 import Foundation
 import Network
 
-/// One user-initiated check of the temporary test endpoint. This client has no signing key,
-/// application writes, retry path, device store or access to any desktop or file channel.
+/// Explicit hello-only check, optionally preceded by a single no-payload TCP connection.
+/// No signing key, application writes, retry loop, device store or desktop/file access.
 @MainActor
 public final class PCHelloCheck {
     private let progress: (PCStep) -> Void
+    private let attemptEnded: (PCCheckAttempt) -> Void
     private let completed: (String) -> Void
     private var link: NWConnection?
     private var timeout: Task<Void, Never>?
+    private var reportTimeout: Task<Void, Never>?
+    private var attempt: PCCheckAttempt?
+    private var began: TimeInterval = 0
+    private var nextTLS: (() -> Void)?
     private var started = false
+    private var cancelled = false
     private var hasTCP = false
     private var fingerprint: String?
     private var step = PCStep.address
 
-    public init(progress: @escaping (PCStep) -> Void, completed: @escaping (String) -> Void) {
+    public init(progress: @escaping (PCStep) -> Void,
+                attemptEnded: @escaping (PCCheckAttempt) -> Void = { _ in },
+                completed: @escaping (String) -> Void) {
         self.progress = progress
+        self.attemptEnded = attemptEnded
         self.completed = completed
     }
 
-    public func start(host: String, port: UInt16 = OfficeWire.port) {
-        guard !started else { return }
+    public func start(host: String, port: UInt16 = OfficeWire.port, compare: Bool = false) {
+        guard !started, !cancelled else { return }
         started = true
         let destination: String
         switch PCDestination.parse(host) {
@@ -32,31 +41,65 @@ public final class PCHelloCheck {
               port == OfficeWire.port || destination == "127.0.0.1" else {
             return completed(PCDestination.Failure.port.rawValue)
         }
-        // Use the same first-contact certificate policy as the temporary Windows flow.
-        // The peer has not been authenticated by the user. Never save the fingerprint.
-        let connection = PCTransport.client(host: destination, port: endpoint, pin: nil, pair: true,
-                                             queue: .main, connected: { [weak self] in
+        let expected = NWEndpoint.hostPort(host: NWEndpoint.Host(destination), port: endpoint)
+        if compare {
+            nextTLS = { [weak self] in
+                self?.openTLS(host: destination, port: endpoint, expected: expected, compare: true)
+            }
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            let plain = NWConnection(to: expected, using: NWParameters(tls: nil, tcp: tcp))
+            open(plain, expected: expected, kind: .plain)
+        } else {
+            openTLS(host: destination, port: endpoint, expected: expected, compare: false)
+        }
+    }
+
+    private func openTLS(host: String, port: NWEndpoint.Port, expected: NWEndpoint, compare: Bool) {
+        // Only the single check has the extra TCP marker. In the comparison the TLS stack
+        // must exactly match temporary pairing, including normal system path selection.
+        let marker: () -> Void = { [weak self] in
             MainActor.assumeIsolated { self?.connected() }
-        }, verified: { [weak self] value in
+        }
+        let connection = PCTransport.client(host: host, port: port, pin: nil, pair: true,
+                                             queue: .main, connected: compare ? nil : marker,
+                                             verified: { [weak self] value in
             MainActor.assumeIsolated {
                 guard let self, self.link != nil else { return }
-                self.connected()
+                if !compare { self.connected() }
                 self.reached(.tls)
                 guard let value else { return self.finish("无法验证本次 TLS 证书，已断开") }
                 self.fingerprint = value
             }
         })
+        open(connection, expected: expected, kind: compare ? .secure : nil)
+    }
+
+    private func open(_ connection: NWConnection, expected: NWEndpoint, kind: PCCheckAttempt.Kind?) {
+        guard connection.endpoint == expected else {
+            nextTLS = nil
+            return completed("连接请求与确认目标不同，已停止")
+        }
         link = connection
-        connection.pathUpdateHandler = { [weak self] path in
+        attempt = kind.map(PCCheckAttempt.init)
+        began = ProcessInfo.processInfo.systemUptime
+        connection.pathUpdateHandler = { [weak self, weak connection] path in
             MainActor.assumeIsolated {
-                guard let self, self.link != nil, !self.hasTCP else { return }
+                guard let self, let connection, self.link === connection else { return }
+                self.attempt?.observe(path, requested: connection.endpoint)
+                guard !self.hasTCP, self.step != .hello, self.step != .checkedHello else { return }
                 self.reached(self.openingStep.pathUpdate(path.status, reason: path.unsatisfiedReason))
             }
         }
-        connection.stateUpdateHandler = { [weak self] state in
-            MainActor.assumeIsolated { self?.update(state) }
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            MainActor.assumeIsolated {
+                guard let self, let connection, self.link === connection else { return }
+                self.update(state)
+            }
         }
-        reached(.checkingTCP)
+        if let kind { reached(kind == .plain ? .comparePlain : .compareSecure) }
+        reached(.tcp)
+        guard link === connection else { return }
         armTimeout()
         connection.start(queue: .main)
     }
@@ -64,7 +107,7 @@ public final class PCHelloCheck {
     private var openingStep: PCStep { step == .checkingTCP ? .tcp : step }
 
     private func reached(_ next: PCStep) {
-        let phase: PCStep = next == .tcp ? .checkingTCP : next
+        let phase: PCStep = next == .tcp && attempt?.kind != .secure ? .checkingTCP : next
         guard link != nil, phase != step else { return }
         step = phase
         progress(phase)
@@ -81,29 +124,75 @@ public final class PCHelloCheck {
         switch state {
         case .waiting(let error): failed(error, waiting: true)
         case .failed(let error): failed(error, waiting: false)
-        case .cancelled: finish("诊断已取消")
+        case .cancelled:
+            nextTLS = nil
+            finish("诊断已取消")
         case .ready:
-            guard fingerprint != nil else { return finish("未核对 TLS 主机证书，已断开") }
-            reached(.hello)
-            armTimeout()
-            link.receive(minimumIncompleteLength: 5, maximumLength: 5) { [weak self] data, _, _, error in
-                MainActor.assumeIsolated { self?.readHeader(data, error: error) }
+            if let path = link.currentPath { attempt?.observe(path, requested: link.endpoint) }
+            if attempt?.kind == .plain {
+                hasTCP = true
+                timeout?.cancel()
+                reached(.plainConnected)
+            } else {
+                guard fingerprint != nil else { return finish("未核对 TLS 主机证书，已断开") }
+                reached(.hello)
+                armTimeout()
             }
+            if attempt != nil { requestReport(link) }
+            else { readHello(link) }
         default: break
+        }
+    }
+
+    // The report is optional and available only after readiness. Bound the wait so a
+    // missing callback cannot hold the plain socket open or extend the hello deadline.
+    private func requestReport(_ connection: NWConnection) {
+        reportTimeout = Task { [weak self, weak connection] in
+            do { try await Task.sleep(nanoseconds: 200_000_000) }
+            catch { return }
+            guard let self, let connection, self.link === connection else { return }
+            self.afterReport(connection, report: nil)
+        }
+        connection.requestEstablishmentReport(queue: .main) { [weak self, weak connection] report in
+            MainActor.assumeIsolated {
+                guard let self, let connection, self.link === connection else { return }
+                self.afterReport(connection, report: report)
+            }
+        }
+    }
+
+    private func afterReport(_ connection: NWConnection, report: NWConnection.EstablishmentReport?) {
+        guard reportTimeout != nil else { return }
+        reportTimeout?.cancel()
+        reportTimeout = nil
+        if let report {
+            attempt?.established(usedProxy: report.usedProxy, proxyConfigured: report.proxyConfigured,
+                                 previousAttempts: report.previousAttemptCount)
+        }
+        if attempt?.kind == .plain { finish("TCP 已建立，未发送应用数据") }
+        else { readHello(connection) }
+    }
+
+    private func readHello(_ connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 5, maximumLength: 5) { [weak self] data, _, _, error in
+            MainActor.assumeIsolated { self?.readHeader(data, error: error) }
         }
     }
 
     private func failed(_ error: NWError, waiting: Bool) {
         if step == .hello { return finish("TLS 已建立，未收到完整 hello，连接已断开") }
-        if hasTCP {
+        if hasTCP && attempt?.kind != .plain {
             reached(.tls)
             return finish("TCP 已建立，TLS 握手失败，请核对对端服务和证书")
         }
         var phase = openingStep
-        if let path = link?.currentPath, path.status != .satisfied {
-            phase = phase.pathUpdate(path.status, reason: path.unsatisfiedReason)
+        if let link, let path = link.currentPath {
+            attempt?.observe(path, requested: link.endpoint)
+            if path.status != .satisfied { phase = phase.pathUpdate(path.status, reason: path.unsatisfiedReason) }
         }
         let issue = phase.transportIssue(error, waiting: waiting)
+        if case .posix(.ECONNREFUSED) = error { attempt?.refused = true }
+        if waiting { attempt?.waiting(issue.step, error: error) }
         reached(issue.step)
         if let reason = issue.failure { finish(reason) }
     }
@@ -135,24 +224,51 @@ public final class PCHelloCheck {
             catch { return }
             guard let self, !Task.isCancelled else { return }
             // A generic .waiting from the TCP stack does not prove the connection was established.
-            let message = self.step == .waiting ? PCStep.checkingTCP.timeout : self.step.timeout
+            let opening: PCStep = self.attempt?.kind == .secure ? .tcp : .checkingTCP
+            let message = self.step == .waiting ? opening.timeout : self.step.timeout
             self.finish(message)
         }
     }
 
     private func finish(_ reason: String) {
         guard link != nil else { return }
-        cancel()
-        completed(reason)
+        let next = nextTLS
+        nextTLS = nil
+        let blocked = !hasTCP && step.restricted
+        close(reason)
+        guard !cancelled else { return }
+        if let next {
+            // Do not re-prompt the user after an explicit network policy restriction.
+            if blocked { return completed("第 1 次受限，已停止对照。" + reason) }
+            next()
+        } else {
+            completed(reason)
+        }
     }
 
     public func cancel() {
+        cancelled = true
+        nextTLS = nil
+        close("已取消")
+    }
+
+    private func close(_ result: String) {
         timeout?.cancel()
         timeout = nil
+        reportTimeout?.cancel()
+        reportTimeout = nil
         link?.cancel()
         link = nil
         fingerprint = nil
+        hasTCP = false
+        if var finished = attempt {
+            attempt = nil
+            finished.lastStep = step
+            finished.result = result
+            finished.elapsedMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            attemptEnded(finished)
+        }
     }
 
-    deinit { timeout?.cancel(); link?.cancel() }
+    deinit { timeout?.cancel(); reportTimeout?.cancel(); link?.cancel() }
 }

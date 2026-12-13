@@ -25,6 +25,10 @@ struct MacEntryCheck {
     }
 
     static func main() {
+        if CommandLine.arguments.dropFirst() == ["--read-parent-fixture"] {
+            let expected = MacCheckSummary(plain: .tcpReady, secure: .helloOK)
+            exit(MacCheckSummary.read(pid: getppid()) == expected ? 0 : 1)
+        }
         do { try run() }
         catch { print("Mac entry check failed: \(error)"); exit(1) }
     }
@@ -34,11 +38,33 @@ struct MacEntryCheck {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        try checkLocalSummary()
         try checkScroll()
         try checkPointer()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
+    }
+
+    private static func checkLocalSummary() throws {
+        let summary = MacCheckSummary(plain: .tcpReady, secure: .helloOK)
+        guard MacCheckSummary.read(pid: getpid()) == nil else { throw Failure("Unrequested report") }
+        var report = MacCheckSummary.Publication(summary)
+        guard report != nil, MacCheckSummary.Publication(summary) == nil else {
+            throw Failure("Publication unavailable or overwritten")
+        }
+        let reader = Process()
+        reader.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        reader.arguments = ["--read-parent-fixture"]
+        try reader.run()
+        reader.waitUntilExit()
+        guard reader.terminationStatus == 0,
+              MacCheckSummary.read(pid: getpid(), now: Date().addingTimeInterval(1801)) == nil else {
+            throw Failure("Reader or expiry")
+        }
+        report = nil
+        guard MacCheckSummary.read(pid: getpid()) == nil else { throw Failure("Summary not cleared") }
+        print("Local summary passed private cross-process read, collision, expiry and cleanup")
     }
 
     private final class Document: NSView {

@@ -15,7 +15,7 @@ extension Devices: ClientDeviceStore {}
 @MainActor
 final class Remote: ObservableObject {
     struct Trial: Identifiable {
-        enum Action { case hello, pair }
+        enum Action { case hello, pair, compare }
         let id = UUID()
         let action: Action
         let host: String
@@ -44,6 +44,12 @@ final class Remote: ObservableObject {
     var canOpenFiles: Bool { ready && !isTemporary && features?.files == true }
     @Published private(set) var isTemporary = false
     @Published private(set) var diagnostics: [Milestone] = []
+    @Published private(set) var comparison: [PCCheckAttempt] = []
+    #if os(macOS)
+    @Published private(set) var comparisonPublished = false
+    private var publication: MacCheckSummary.Publication?
+    private var publicationExpiry: Task<Void, Never>?
+    #endif
     @Published private(set) var endMS: Int?
     @Published var devices: [String]
     @Published var status = "在被控电脑上启动 LAN Remote"
@@ -80,12 +86,21 @@ final class Remote: ObservableObject {
         let elapsed = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
         if diagnostics.count == 32 { diagnostics.removeFirst() }
         diagnostics.append(Milestone(step: step, elapsedMS: elapsed))
-        status = (retryNumber ?? "") + step.rawValue
+        let prefix = diagnostics.last { $0.step == .comparePlain || $0.step == .compareSecure }?.step
+        if let prefix, prefix != step {
+            status = (prefix == .comparePlain ? "1/2 · " : "2/2 · ") + step.rawValue
+        } else {
+            status = (retryNumber ?? "") + step.rawValue
+        }
     }
 
     private func beginTimeline() {
+        #if os(macOS)
+        clearComparisonSummary()
+        #endif
         began = ProcessInfo.processInfo.systemUptime
         diagnostics.removeAll()
+        comparison.removeAll()
         endMS = nil
         record(.address)
     }
@@ -102,7 +117,7 @@ final class Remote: ObservableObject {
         }
     }
 
-    func startTrial(_ trial: Trial) {
+    func startTrial(_ trial: Trial, publishLocally: Bool = false) {
         guard !busy, fileTarget == nil else { return }
         guard PCDestination.validated(address) == trial.host else {
             beginTimeline()
@@ -116,10 +131,57 @@ final class Remote: ObservableObject {
         beginTimeline()
         busy = true
         let check = PCHelloCheck(progress: { [weak self] in self?.record($0) },
-                                 completed: { [weak self] in self?.disconnect($0) })
+                                 attemptEnded: { [weak self] in self?.comparison.append($0) },
+                                 completed: { [weak self] reason in
+            guard let self else { return }
+            self.disconnect(self.comparison.count == 2 ? "两次对照已结束，未发起配对" : reason)
+            #if os(macOS)
+            if publishLocally { self.publishComparisonSummary() }
+            #endif
+        })
         self.check = check
-        check.start(host: trial.host, port: port)
+        check.start(host: trial.host, port: port, compare: trial.action == .compare)
     }
+
+    #if os(macOS)
+    func clearComparisonSummary() {
+        publicationExpiry?.cancel()
+        publicationExpiry = nil
+        publication = nil
+        comparisonPublished = false
+    }
+
+    private func publishComparisonSummary() {
+        func stage(_ item: PCCheckAttempt) -> MacCheckSummary.Stage {
+            if item.refused { return .refused }
+            switch item.lastStep {
+            case .plainConnected: return .tcpReady
+            case .tls: return .tls
+            case .hello: return .hello
+            case .checkedHello: return .helloOK
+            case .dns: return .dns
+            case .waiting: return .waiting
+            case .unreachable: return .unreachable
+            case .permission, .localNetworkDenied, .wifiDenied, .cellularDenied, .vpnInactive: return .restricted
+            default: return .opening
+            }
+        }
+        guard let first = comparison.first, first.kind == .plain else { return }
+        let second = comparison.first { $0.kind == .secure }
+        let summary = MacCheckSummary(plain: stage(first), secure: second.map(stage) ?? .notStarted)
+        guard let result = MacCheckSummary.Publication(summary) else {
+            status += "。本机摘要不可用"
+            return
+        }
+        publication = result
+        comparisonPublished = true
+        publicationExpiry = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(MacCheckSummary.lifetime * 1_000_000_000)) }
+            catch { return }
+            self?.clearComparisonSummary()
+        }
+    }
+    #endif
 
     func connect(renew: Bool = false, files: Bool = false, temporary: Bool = false) {
         guard !busy, fileTarget == nil else { return }

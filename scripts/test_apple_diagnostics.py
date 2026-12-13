@@ -40,7 +40,7 @@ def drive(program, case, folder, port, receiver=None, seen=None):
         assert receiver.host == "127.0.0.1" and receiver.port == port
     with subprocess.Popen([program, case, str(port)], cwd=folder) as child:
         try:
-            deadline = time.monotonic() + 28
+            deadline = time.monotonic() + (38 if case.startswith("compare_") else 28)
             marker = folder / "synthetic-check"
             while child.poll() is None and time.monotonic() < deadline:
                 if receiver and marker.exists() and case != "approval":
@@ -60,13 +60,14 @@ def drive(program, case, folder, port, receiver=None, seen=None):
 
 
 @pytest.mark.parametrize("case", ["address", "invalid_mode", "wrong_port", "refused", "silent",
-                                  "probe_changed", "probe_refused", "probe_unanswered", "probe_silent", "probe_cancel"])
+                                  "probe_changed", "probe_refused", "probe_unanswered", "probe_silent", "probe_cancel",
+                                  "compare_changed", "compare_refused", "compare_unanswered", "compare_cancel"])
 def test_no_listener(app_probe, tmp_path, case):
     # On macOS a bound TCP socket can silently drop SYNs. Close it for the refused case.
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         port = unused.getsockname()[1]
-        if case in ("refused", "probe_refused"):
+        if case in ("refused", "probe_refused", "compare_refused"):
             unused.close()
         elif case in ("silent", "probe_silent", "probe_cancel"):
             unused.listen(1)  # Complete TCP but never supply a TLS certificate.
@@ -78,7 +79,39 @@ def test_no_listener(app_probe, tmp_path, case):
                     assert accepted.recv(1) == b"\x16"  # TLS ClientHello
 
 
-@pytest.mark.parametrize("case", ["tls", "probe_tls"])
+def accept_plain(listener):
+    client, (peer, _) = listener.accept()
+    with client:
+        assert peer == "127.0.0.1"
+        client.settimeout(2)
+        assert client.recv(1) == b""  # First connection closes without even a TLS ClientHello.
+
+
+@pytest.mark.parametrize("case", ["compare_silent", "compare_cancel_tls"])
+def test_comparison_no_certificate(app_probe, tmp_path, case):
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(3)
+        listener.settimeout(5)
+
+        def collect():
+            accept_plain(listener)
+            with listener.accept()[0] as client:
+                client.settimeout(14)
+                assert client.recv(1) == b"\x16"
+                (tmp_path / "handshake-seen").touch()
+                while client.recv(16384):
+                    pass
+
+        result = worker.submit(collect)
+        drive(app_probe, case, tmp_path, listener.getsockname()[1])
+        result.result(timeout=5)
+        listener.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            listener.accept()
+
+
+@pytest.mark.parametrize("case", ["tls", "probe_tls", "compare_tls"])
 def test_tls_failure(app_probe, tmp_path, case):
     # A TLS server with no certificate rejects the ClientHello before any PC handshake.
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -89,6 +122,8 @@ def test_tls_failure(app_probe, tmp_path, case):
         server.settimeout(12)
 
         def reject():
+            if case == "compare_tls":
+                accept_plain(server)
             client, (host, _) = server.accept()
             with client:
                 assert host == "127.0.0.1"
@@ -102,13 +137,13 @@ def test_tls_failure(app_probe, tmp_path, case):
 
 
 @pytest.mark.parametrize("case", ["probe_hello", "probe_host", "probe_nonce", "probe_header",
-                                  "probe_partial", "probe_wait"])
+                                  "probe_partial", "probe_wait", "compare_hello", "compare_host"])
 def test_read_only_hello(app_probe, service, case):
     _, _, _, captures, inputs, _, folder = service
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(folder / "credentials/cert.pem", folder / "credentials/key.pem")
     host = hashlib.sha256((folder / "host.der").read_bytes()).hexdigest()
-    hello = dict(type="hello", host="0"*64 if case == "probe_host" else host,
+    hello = dict(type="hello", host="0"*64 if case.endswith("_host") else host,
                  nonce="!"*43 if case == "probe_nonce" else "A"*43)
     data = b"J" + json.dumps(hello).encode()
     with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
@@ -117,6 +152,8 @@ def test_read_only_hello(app_probe, service, case):
         listener.settimeout(5)
 
         def respond():
+            if case.startswith("compare_"):
+                accept_plain(listener)
             client, (peer, _) = listener.accept()
             assert peer == "127.0.0.1"
             client.settimeout(14)
@@ -140,17 +177,28 @@ def test_read_only_hello(app_probe, service, case):
     assert not captures and not inputs and not (folder / "synthetic-check").exists()
 
 
-def test_probe_against_handycheck(app_probe, tmp_path):
+@pytest.mark.parametrize("case, expected", [("probe_hello", 1), ("compare_hello", 2)])
+def test_probe_against_handycheck(app_probe, tmp_path, case, expected):
     module = pytest.importorskip("tests.pc_synthetic_host", reason="Windows synthetic fixture required")
-    receiver = module.SyntheticReceiver(tmp_path, "127.0.0.1", "127.0.0.1", 0)
+    stages = []
+
+    class Receiver(module.SyntheticReceiver):
+        def _log(self, event):
+            super()._log(event)
+            if event.startswith(("session_failed", "session_rejected")):
+                stages.append(self.last_stage)
+
+    receiver = Receiver(tmp_path, "127.0.0.1", "127.0.0.1", 0)
     receiver.start()
     try:
-        drive(app_probe, "probe_hello", tmp_path, receiver.port)
+        drive(app_probe, case, tmp_path, receiver.port)
         deadline = time.monotonic() + 2
-        while receiver.last_stage != "auth" and time.monotonic() < deadline:
+        while len(stages) < expected and time.monotonic() < deadline:
             time.sleep(.01)
-        assert receiver.last_stage == "auth"
-        assert receiver.tally["connections"] == receiver.tally["hello"] == 1
+        # The two sessions can finish in either order on the server.
+        assert sorted(stages) == (["auth", "tls"] if expected == 2 else ["auth"])
+        assert receiver.tally["connections"] == expected
+        assert receiver.tally["hello"] == 1
         assert not any(receiver.tally[k] for k in ("requests", "paired", "ready", "ack", "media_bytes"))
         assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
     finally:

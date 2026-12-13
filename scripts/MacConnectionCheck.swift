@@ -24,8 +24,8 @@ struct MacConnectionCheck {
         if !condition { throw Failure(reason: reason) }
     }
 
-    static func waitFor(_ condition: () -> Bool) async throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 15
+    static func waitFor(seconds: TimeInterval = 15, _ condition: () -> Bool) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
         while !condition() {
             try require(ProcessInfo.processInfo.systemUptime < deadline, "Stage did not complete")
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -47,7 +47,8 @@ struct MacConnectionCheck {
         }
         let test = arguments[1]
         let pattern = test == "pattern" || test == "pattern_auto"
-        let checking = test.hasPrefix("probe_")
+        let comparing = test.hasPrefix("compare_")
+        let checking = test.hasPrefix("probe_") || comparing
         let suite = "handy.fixture." + UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { throw Failure(reason: "Missing fixture") }
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -72,13 +73,21 @@ struct MacConnectionCheck {
             remote.address = "[::1]:47993"
             try require(remote.prepareTrial(.hello)?.endpoint == "[::1]:47993", "Ambiguous IPv6 target")
             remote.address = " 127.0.0.1:47993 "
-            guard let trial = remote.prepareTrial(.hello) else { throw Failure(reason: "Missing confirmation") }
+            guard let trial = remote.prepareTrial(comparing ? .compare : .hello) else {
+                throw Failure(reason: "Missing confirmation")
+            }
             try require(trial.endpoint == "127.0.0.1:47993" && remote.diagnostics.isEmpty && !remote.busy,
                         "Confirmation changed connection state")
-            if test == "probe_changed" { remote.address = "other.invalid" }
-            remote.startTrial(trial)
-            if test == "probe_cancel" {
-                try await waitFor { remote.diagnostics.last?.step == .connectedTCP }
+            if test.hasSuffix("_changed") { remote.address = "other.invalid" }
+            let share = ["compare_hello", "compare_refused", "compare_cancel", "compare_cancel_tls", "probe_hello"].contains(test)
+            remote.startTrial(trial, publishLocally: share)
+            if comparing { remote.startTrial(trial) } // Duplicate UI action must not open a third connection.
+            if test == "compare_cancel" || test == "compare_cancel_tls" || test == "probe_cancel" {
+                let stage: PCStep = test == "probe_cancel" ? .connectedTCP : (test == "compare_cancel" ? .checkingTCP : .tcp)
+                try await waitFor { remote.diagnostics.last?.step == stage }
+                if test == "compare_cancel_tls" {
+                    try await waitFor { FileManager.default.fileExists(atPath: "handshake-seen") }
+                }
                 remote.disconnect("诊断已取消")
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
@@ -90,7 +99,7 @@ struct MacConnectionCheck {
         } else {
             remote.connect()
         }
-        try await waitFor { !remote.busy || remote.code != nil }
+        try await waitFor(seconds: comparing ? 34 : 15) { !remote.busy || remote.code != nil }
         if checking { try require(remote.code == nil, "Check attempted to pair") }
         if let code = remote.code {
             let marker = URL(fileURLWithPath: "synthetic-check")
@@ -105,12 +114,26 @@ struct MacConnectionCheck {
         }
         let steps = remote.diagnostics.map(\.step)
         let times = remote.diagnostics.map(\.elapsedMS)
+        if test == "compare_hello" || test == "compare_refused" {
+            let expected = test == "compare_hello" ? MacCheckSummary(plain: .tcpReady, secure: .helloOK)
+                : MacCheckSummary(plain: .refused, secure: .refused)
+            try require(remote.comparisonPublished && MacCheckSummary.read(pid: getpid()) == expected,
+                        "Expected a private stage summary")
+            try require(MacCheckSummary.read(pid: getpid(), now: Date().addingTimeInterval(MacCheckSummary.lifetime + 1)) == nil,
+                        "Read expired comparison")
+            remote.clearComparisonSummary()
+        }
+        try require(!remote.comparisonPublished && MacCheckSummary.read(pid: getpid()) == nil,
+                    "Unexpected comparison publication")
         try require(times == times.sorted() && steps.first == .address, "Invalid timeline")
         try require(!remote.status.contains(remote.address) && !remote.status.contains("NWError"), "Unsanitized status")
         if ["default_port", "pin_port"].contains(test) {
             try require(remote.address == "127.0.0.1", "Host changed by default port")
         }
-        if checking {
+        if comparing {
+            try checkComparison(test, remote, steps: steps)
+        } else if checking {
+            try require(remote.comparison.isEmpty, "Single check created a comparison")
             let expected: [String: (PCStep, String)] = [
                 "probe_changed": (.address, "地址已更改"),
                 "probe_unanswered": (.checkingTCP, "未确认 TCP 建立"),
@@ -219,5 +242,59 @@ struct MacConnectionCheck {
             }
         }
         print("Verified", test, "stages", steps.count)
+    }
+
+    private static func checkComparison(_ test: String, _ remote: Remote, steps: [PCStep]) throws {
+        let attempts = remote.comparison
+        if test == "compare_changed" {
+            try require(steps == [.address] && attempts.isEmpty && remote.status.contains("地址已更改"),
+                        "Changed destination reached the network")
+            return
+        }
+        let firstOnly = test == "compare_cancel"
+        try require(attempts.map(\.kind) == (firstOnly ? [.plain] : [.plain, .secure]), "Wrong attempt order")
+        if !test.hasPrefix("compare_cancel") {
+            try require(remote.status.contains("两次对照已结束"), "Missing final count")
+        }
+        try require(steps.filter { $0 == .comparePlain }.count == 1 &&
+                    steps.filter { $0 == .compareSecure }.count == (firstOnly ? 0 : 1), "Wrong attempt count")
+        try require(!steps.contains(.connectedTCP), "Production TLS stack used the single-check marker")
+        for item in attempts {
+            let summary = String(describing: item)
+            try require(!summary.contains("127.0.0.1") && !summary.contains("other.invalid") &&
+                        !summary.contains("NWEndpoint") && !summary.contains("lo0"), "Endpoint in summary")
+            try require(item.elapsedMS >= 0, "Invalid time")
+        }
+        guard let first = attempts.first, let last = attempts.last else { throw Failure(reason: "No result") }
+        if test == "compare_refused" || test == "compare_unanswered" {
+            for item in attempts {
+                try require(item.proxy == .unknown && item.previousAttempts == nil, "Invented establishment report")
+                if test == "compare_unanswered" {
+                    try require((9_500...13_000).contains(item.elapsedMS), "Timeout not scoped to one attempt")
+                } else {
+                    try require(item.result.contains("被拒绝"), "Refusal missing")
+                }
+            }
+        } else if firstOnly {
+            try require(first.result == "已取消" && first.proxy == .unknown, "Cancellation started TLS")
+        } else {
+            try require(first.result.contains("TCP 已建立"), "No TCP connection")
+            for item in test == "compare_hello" ? attempts : [first] {
+                try require(item.pathTarget == .same && item.pathType.contains("回环"), "Wrong loopback path")
+                try require(item.previousAttempts != nil && item.proxy != .unknown, "Missing loopback report")
+            }
+            if test == "compare_hello" {
+                try require(steps.suffix(4) == [.tcp, .tls, .hello, .checkedHello] &&
+                            last.result.contains("未发起配对"), "TLS hello was not checked")
+            } else if test == "compare_cancel_tls" {
+                try require(last.result == "已取消" && last.proxy == .unknown, "Unfinished TLS reported as ready")
+            } else if test == "compare_silent" {
+                try require(last.proxy == .unknown && last.result.contains("尚未收到主机证书"), "Silent TLS result")
+            } else if test == "compare_host" {
+                try require(last.result.contains("不符") && steps.last == .hello, "Mismatched host accepted")
+            } else if test == "compare_tls" {
+                try require(last.result.contains("TLS 握手失败") && last.proxy == .unknown, "TLS failure result")
+            } else { throw Failure(reason: "Unexpected comparison") }
+        }
     }
 }

@@ -44,9 +44,9 @@ struct Home: View {
         }
         .sheet(item: $remote.fileTarget) { FileBrowser(target: $0) }
         .sheet(item: $trial) { target in
-            TrialConfirmation(target: target, cancel: { trial = nil }) {
+            TrialConfirmation(target: target, cancel: { trial = nil }) { publishLocally in
                 trial = nil
-                remote.startTrial(target)
+                remote.startTrial(target, publishLocally: publishLocally)
             }
         }
         .onChange(of: phase) { value in
@@ -54,14 +54,24 @@ struct Home: View {
             if value == .background && (remote.busy || remote.fileTarget != nil) { remote.disconnect("已进入后台，连接结束") }
         }
         #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            remote.clearComparisonSummary()
+        }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+            remote.clearComparisonSummary()
             if remote.busy || remote.fileTarget != nil { remote.disconnect("电脑进入睡眠，连接结束") }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in
+            remote.clearComparisonSummary()
             if remote.busy || remote.fileTarget != nil { remote.disconnect("用户已切换，连接结束") }
         }
         #endif
-        .onDisappear { if remote.busy || remote.fileTarget != nil { remote.disconnect() } }
+        .onDisappear {
+            #if os(macOS)
+            remote.clearComparisonSummary()
+            #endif
+            if remote.busy || remote.fileTarget != nil { remote.disconnect() }
+        }
     }
 
     @ViewBuilder private var client: some View {
@@ -113,7 +123,18 @@ struct Home: View {
                                     .buttonStyle(.borderedProminent)
                             }
                             Button("取消", role: .cancel) { remote.disconnect() }
-                        } else {
+                        }
+                        ForEach(remote.comparison) { ConnectionComparison(attempt: $0) }
+                        #if os(macOS)
+                        if remote.comparisonPublished {
+                            HStack {
+                                Text("本机可读取两次对照的阶段，最长 30 分钟").font(.callout)
+                                Spacer()
+                                Button("清除摘要") { remote.clearComparisonSummary() }
+                            }
+                        }
+                        #endif
+                        if !remote.busy {
                             Button("连接") { remote.connect() }
                                 .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
                             Button { remote.connect(files: true) } label: {
@@ -146,7 +167,7 @@ struct Home: View {
                                         Text("+\(endMS) ms").monospacedDigit()
                                     }
                                 }
-                                Text("从点击连接开始计时，包含人工核对。仅保留本次阶段和耗时。")
+                                Text("从点击连接开始计时，包含人工核对。详细诊断仅在本机内存中保留。")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -174,20 +195,81 @@ struct Home: View {
         }
         .accessibilityIdentifier("connection.check")
         .disabled(remote.address.isEmpty)
+        #if os(macOS)
+        Button { trial = remote.prepareTrial(.compare) } label: {
+            Label("对照 TCP 和 TLS…", systemImage: "arrow.left.arrow.right")
+        }
+        .accessibilityIdentifier("connection.compare")
+        .disabled(remote.address.isEmpty)
+        #endif
+    }
+}
+
+struct ConnectionComparison: View {
+    let attempt: PCCheckAttempt
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(attempt.kind.rawValue).bold()
+                Spacer()
+                Text("\(attempt.elapsedMS) ms").monospacedDigit().foregroundStyle(.secondary)
+            }
+            Text(attempt.result)
+            Group {
+                Text("请求目标已核对 · 路径目标\(attempt.pathTarget.rawValue) · \(attempt.pathType)（\(attempt.pathStatus)）")
+                Text("代理\(attempt.proxy.rawValue) · 系统此前尝试次数 \(attempt.previousAttempts.map(String.init) ?? "未知")")
+                if let wait = attempt.waitReason { Text("曾等待 · \(wait)") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct TrialConfirmation: View {
     let target: Remote.Trial
     let cancel: () -> Void
-    let start: () -> Void
+    let start: (Bool) -> Void
+    @State private var publishLocally = false
     private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "开发版"
-    private var checking: Bool { target.action == .hello }
+    private var title: String {
+        switch target.action {
+        case .pair: return "临时测试 Windows"
+        case .hello: return "仅诊断连接"
+        case .compare: return "对照 TCP 和 TLS"
+        }
+    }
+
+    private var explanation: String {
+        switch target.action {
+        case .pair: return "使用一次性身份，不读取或更改正式配对，不传文件。请核对两端安全码和测试图，只发送测试内容。"
+        case .hello: return "只连接一次。检查 TCP、TLS 和主机 hello 后立即断开。不发送设备身份，不配对，不获取桌面或文件。检查通过不代表已确认对方身份。"
+        case .compare: return "本应用向同一目标连接两次。第 1 次仅建立 TCP，不发应用数据。第 2 次按临时连接的 TLS 设置核对 hello 后断开。预计新增 2 次 TCP 和 1 次 TLS。不配对，不获取桌面或文件。"
+        }
+    }
+
+    private var actionTitle: String {
+        switch target.action {
+        case .pair: return "已开启测试图，发起临时配对"
+        case .hello: return "开始单次诊断"
+        case .compare: return "开始两次对照"
+        }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        #if os(macOS)
+        contents.frame(width: 450)
+        #else
+        ScrollView { contents }.presentationDetents([.large])
+        #endif
+    }
+
+    private var contents: some View {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(checking ? "仅诊断连接" : "临时测试 Windows").font(.headline)
+                Text(title).font(.headline)
                 Spacer()
                 Text("构建 \(build)").foregroundStyle(.secondary).font(.caption)
             }
@@ -200,21 +282,33 @@ struct TrialConfirmation: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             Text("请确认 Windows 已开启 HandyCheck，且目标与 Windows 窗口中的本机地址一致。")
-            Text(checking
-                 ? "只连接一次。检查 TCP、TLS 和主机 hello 后立即断开。不发送设备身份，不配对，不获取桌面或文件。检查通过不代表已确认对方身份。"
-                 : "使用一次性身份，不读取或更改正式配对，不传文件。请核对两端安全码和测试图，只发送测试内容。")
-                .font(.callout).foregroundStyle(.secondary)
-            Button(checking ? "开始单次诊断" : "已开启测试图，发起临时配对", action: start)
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("trial.start")
-            Button("取消", role: .cancel, action: cancel).accessibilityIdentifier("trial.cancel")
+            Text(explanation).font(.callout).foregroundStyle(.secondary)
+            #if os(macOS)
+            if target.action == .compare {
+                Toggle("允许本机协作者读取匿名阶段摘要", isOn: $publishLocally)
+                    .accessibilityIdentifier("trial.localSummary")
+                Text("仅存两次连接的阶段，限当前用户读取，最长 30 分钟。无地址或身份信息，不自动上传。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            #endif
+            #if os(macOS)
+            HStack { cancelButton; Spacer(); startButton }
+            #else
+            startButton
+            cancelButton
+            #endif
         }
         .padding(22)
-        #if os(macOS)
-        .frame(width: 450)
-        #else
-        .presentationDetents([.large])
-        #endif
+    }
+
+    private var startButton: some View {
+        Button(actionTitle) { start(target.action == .compare && publishLocally) }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("trial.start")
+    }
+
+    private var cancelButton: some View {
+        Button("取消", role: .cancel, action: cancel).accessibilityIdentifier("trial.cancel")
     }
 }
 

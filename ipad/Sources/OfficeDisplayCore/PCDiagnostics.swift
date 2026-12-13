@@ -7,6 +7,9 @@ public enum PCStep: String, Equatable, Sendable {
     case identity = "检查本地身份"
     case temporaryIdentity = "生成一次性身份"
     case tcp = "等待 TCP 连接和主机证书"
+    case comparePlain = "1/2 · 普通 TCP"
+    case compareSecure = "2/2 · TLS 和 hello"
+    case plainConnected = "普通 TCP 已建立"
     case checkingTCP = "等待 TCP 连接"
     case connectedTCP = "TCP 已建立，等待 TLS 主机证书"
     case waiting = "系统正在等待可用网络，请检查路由和 VPN"
@@ -45,7 +48,7 @@ public enum PCStep: String, Equatable, Sendable {
         }
     }
 
-    private var restricted: Bool {
+    var restricted: Bool {
         switch self {
         case .permission, .localNetworkDenied, .wifiDenied, .cellularDenied, .vpnInactive: return true
         default: return false
