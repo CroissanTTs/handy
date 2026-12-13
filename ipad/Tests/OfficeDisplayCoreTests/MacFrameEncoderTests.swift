@@ -91,19 +91,61 @@ final class MacFrameEncoderTests: XCTestCase {
 
     func testCacheWrapOverwritesOldSlotAndPreservesCurrentReference() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
-        let first = try await encode(encoder, 1, MacTestPicture.sample(1))
-        try decode(first, decoder, .visual, 1)
-        for (i, color) in (Array(1...257) + [1, 257]).enumerated() {
-            let picture = try MacTestPicture.draw { canvas in
-                canvas.setFillColor(red: CGFloat(color & 255) / 255, green: color > 255 ? 1 : 0, blue: 0, alpha: 1)
-                canvas.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        var wire = Data()
+        // Black base, one green band, then 258 distinct colors in a single tile.
+        // Revisit the evicted first color and the still-resident last color.
+        for (i, color) in ([0, 0] + Array(1...258) + [1, 258]).enumerated() {
+            let picture = try MacTestPicture.draw(1024, 1024) { canvas in
+                if i > 0 {
+                    canvas.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+                    canvas.fill(CGRect(x: 0, y: 0, width: 1024, height: 256))
+                }
+                if color > 0 {
+                    canvas.setFillColor(red: CGFloat(color & 255) / 255, green: CGFloat(color >> 8) / 255,
+                                        blue: 1, alpha: 1)
+                    canvas.fill(CGRect(x: 960, y: 960, width: 64, height: 64))
+                }
             }
-            let sequence = UInt32(i + 2)
+            let sequence = UInt32(i + 1)
             let packet = try await encode(encoder, sequence, picture)
-            XCTAssertEqual(packet.patches, 1)
-            XCTAssertEqual(packet.references, i == 258 ? 1 : 0)
-            let frame = try decode(packet, decoder, .tiles, sequence)
-            if i >= 256 { XCTAssertEqual(try rgb(frame.image), try rgb(picture.image)) }
+            if i == 1 {
+                // Exactly 64 tiles and a quarter of the canvas. One PNG supplies all references.
+                XCTAssertEqual(packet.patches, 64)
+                XCTAssertEqual(packet.references, 63)
+            } else {
+                XCTAssertEqual(packet.patches, i == 0 ? 0 : 1)
+                XCTAssertEqual(packet.references, i == 261 ? 1 : 0)
+            }
+            let frame = try decode(packet, decoder, i == 0 ? .visual : .tiles, sequence)
+            if i < 2 || i >= 256 { XCTAssertEqual(try rgb(frame.image), try rgb(picture.image)) }
+            wire.append(packet.wire)
+        }
+        // Optional offline replay. Only generated pixels and framing, no live session data.
+        if let directory = ProcessInfo.processInfo.environment["HANDY_CACHE_TEST_DIR"] {
+            let url = URL(fileURLWithPath: directory).appendingPathComponent("synthetic-cache.bin")
+            try wire.write(to: url, options: .withoutOverwriting)
+        }
+    }
+
+    func testTileCountAndAreaCutoffsFallBackSeparately() async throws {
+        // 65 of 320 tiles exceeds just the count. 5 of 16 exceeds just the area.
+        for (columns, rows, changed) in [(16, 20, 65), (4, 4, 5)] {
+            let encoder = MacFrameEncoder(), decoder = PCDecoder()
+            let width = columns * 64, height = rows * 64
+            let start = try await encode(encoder, 1, MacTestPicture.draw(width, height))
+            try decode(start, decoder, .visual, 1)
+            let picture = try MacTestPicture.draw(width, height) { canvas in
+                canvas.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+                for i in 0..<changed {
+                    canvas.fill(CGRect(x: (i % columns) * 64, y: (i / columns) * 64, width: 64, height: 64))
+                }
+            }
+            let packet = try await encode(encoder, 2, picture)
+            XCTAssertEqual(packet.patches, 0)
+            XCTAssertEqual(packet.references, 0)
+            try decode(packet, decoder, .visual, 2)
+            let duplicate = try await encoder.encode(picture, sequence: 3)
+            XCTAssertNil(duplicate)
         }
     }
 

@@ -305,6 +305,68 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     ] if recovered else [])
 
 
+@pytest.fixture(scope="module")
+def mac_tile_packets(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("mac-tiles")
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(["swift", "test", "--package-path", "ipad", "--filter",
+                    "MacFrameEncoderTests.testCacheWrapOverwritesOldSlotAndPreservesCurrentReference"],
+                   env=dict(os.environ, HANDY_CACHE_TEST_DIR=str(tmp_path)), cwd=root, timeout=90, check=True)
+    wire = (tmp_path / "synthetic-cache.bin").read_bytes()
+    packets = []
+    offset = 0
+    while offset < len(wire):
+        length, kind = struct.unpack_from("!Ic", wire, offset)
+        end = offset + 4 + length
+        assert 1 < length and end <= len(wire)
+        packets.append((kind, wire[offset + 5:end]))
+        offset = end
+    assert len(packets) == 262
+    return packets
+
+
+def test_mac_tile_cache_replay(mac_tile_packets):
+    """Offline. Check the full RGB result of every Swift packet on both Windows decoders."""
+    from PIL import Image, ImageChops
+    from windows.pc_desktop import Decoder
+
+    decoder = Decoder()
+    expected = Image.new("RGB", (1024, 1024))
+    for number, (kind, body) in enumerate(mac_tile_packets, 1):
+        assert kind == (b"V" if number == 1 else b"F")
+        seq, image, cursor = decoder.decode(kind, body)
+        assert seq == number and cursor == (0, 0, False)
+        if number == 2:
+            expected.paste((0, 255, 0), (0, 0, 1024, 256))
+            assert len(decoder.tiles) == 1
+        elif number > 2:
+            color = {261: 1, 262: 258}.get(number, number - 2)
+            expected.paste((color & 255, color >> 8, 255), (960, 960, 1024, 1024))
+        assert len(decoder.tiles) <= 256
+        assert image.size == expected.size and ImageChops.difference(image, expected).getbbox() is None, number
+    assert len(decoder.tiles) == 256
+
+
+def test_mac_tile_viewer_snapshots(mac_tile_packets):
+    """The newer partial-paint viewer must preserve every published base, including JPEG."""
+    from windows import pc_desktop
+
+    if not hasattr(pc_desktop, "update_box"):
+        pytest.skip("Legacy viewer shares its JPEG canvas. Requires the Windows partial-paint viewer.")
+    decoder = pc_desktop.Decoder()
+    first, band, bottom = [decoder.decode(*packet)[1] for packet in mac_tile_packets[:3]]
+    assert first.getbbox() is None
+    assert band.getbbox() == (0, 0, 1024, 256)
+    assert pc_desktop.update_box(band, first, first.size) == (0, 0, 1024, 256)
+    assert pc_desktop.update_box(bottom, band, band.size) == (960, 960, 1024, 1024)
+    assert pc_desktop.update_box(bottom, first, first.size) is None
+    for packet in mac_tile_packets[3:]:
+        decoder.decode(*packet)
+    assert first.getbbox() is None
+    assert band.getbbox() == (0, 0, 1024, 256)
+    assert bottom.getpixel((1023, 1023)) == (1, 0, 255)
+
+
 def test_mac_receiver(tmp_path, monkeypatch):
     from PIL import Image
     from tests.test_apple_interop_fixture import verify_apple_sessions

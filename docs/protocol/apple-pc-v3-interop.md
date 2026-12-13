@@ -192,6 +192,8 @@ Mac 暂不声明 `reconfigure`、`display-mode`、`clipboard-v1` 或 `h264`。�
 每次增量最多 64 块，覆盖面积最多为画布的四分之一。图块头和 PNG 合计以最近一次 JPEG 的长度为预算，最少 16 KiB、最多 128 KiB。任一条件超出时改发独立 JPEG，放弃未发送的缓存变更。未改变区域保持上一次解码结果，JPEG 区域不会自动恢复为无损画质。
 
 - `swift test -c release --package-path ipad --filter MacFrameEncoderTests` 核对跨边缘像素、序号回绕、光标、缓存淘汰、尺寸变化和超预算回退。1920 × 1080 合成文档在计时区外生成，分别记录整帧、24 次静止采样和局部编辑的应用层媒体包大小。耗时仅覆盖本地编码。
+- `python -m pytest -q scripts/test_apple_loopback.py -k mac_tile_ -rs` 离线生成 262 帧 1024 × 1024 合成画面，交给 Windows 解码器逐帧比较 RGB。第 2 帧恰好占画布四分之一，用 1 块 PNG 和 63 次同包引用画出绿色条带。随后在右下角依次写入 258 种颜色，检查缓存淘汰、重新写入和命中。Swift 另测只超块数和只超面积两种回退。
+- Apple 分支自带的旧版 Windows 查看器复用 JPEG 画布，跳过局部重绘专用检查。使用 Windows bc95106 或 471998c 的隔离副本时，还要验证已提交的 JPEG 和图块画面不会被后续帧改写，且只对正确的上一帧返回刷新区域。回放只读写合成数据，不启动接收器。
 - `python -m pytest -q scripts/test_apple_loopback.py::test_mac_receiver` 在原四段会话后新建独立 TLS 回环。Windows 解码器逐像素核对 259 × 131 测试图、右下角 3 × 3 蓝块与相同图块的零长度引用。静止超过 15 秒仅交换 ping 和 pong，随后移动光标继续序号 4。停止回应后检查超时释放。本段不写入公开会话样例。
 
 ## 互通范围
