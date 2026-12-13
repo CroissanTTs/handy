@@ -46,7 +46,7 @@ public struct HostPicture {
 }
 
 public enum MacHostEvent {
-    case listening(UInt16), review(UUID, String, String), authorized, sharing, disconnected, failed
+    case listening(UInt16), review(UUID, String, String), authorized, sharing, fileSessions(Int), disconnected, failed
 }
 
 /// Single viewer. The authorization expires when the local user stops the listener.
@@ -63,9 +63,12 @@ public final class MacReceiver {
     private var allowed: String?
     private var active: NWConnection?
     private var pending: (UUID, String)?
-    private var nonce = ""
-    private enum Stage { case auth, review, config, stream, closing }
-    private var stage = Stage.auth
+    private let allowDisplay: Bool
+    private let shared: TransferDirectory?
+    private var fileSessions = 0
+    private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
+    private enum Stage { case review, config, stream, closing }
+    private var stage = Stage.closing
     private var watchdog: Task<Void, Never>?
     private var work: Task<Void, Never>?
     private var sequence: UInt32 = 0
@@ -76,8 +79,12 @@ public final class MacReceiver {
     private var messageCount = 0
 
     public init(identity: MacHostIdentity, loopback: Bool = false,
+                sharedFolder: URL? = nil, allowDisplay: Bool = true,
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
+        guard allowDisplay || sharedFolder != nil else { throw TransferError.permission }
+        shared = try sharedFolder.map(TransferDirectory.init)
+        self.allowDisplay = allowDisplay
         self.host = identity.fingerprint
         self.capture = capture
         self.input = input
@@ -104,36 +111,94 @@ public final class MacReceiver {
         }
         listener.newConnectionHandler = { [weak self] link in
             MainActor.assumeIsolated {
-                guard let self, !self.stopped, self.active == nil else { return link.cancel() }
-                self.active = link
-                self.stage = .auth
-                self.messageCount = 0
-                self.timeout(10)
-                link.stateUpdateHandler = { [weak self, weak link] state in
-                    MainActor.assumeIsolated {
-                        guard let self, let link, self.active === link else { return }
-                        switch state {
-                        case .ready:
-                            self.nonce = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString()
-                                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-                                .replacingOccurrences(of: "=", with: "")
-                            self.send(["type": "hello", "host": self.host, "nonce": self.nonce])
-                            self.read()
-                        case .failed, .cancelled: self.close()
-                        default: break
-                        }
-                    }
+                guard let self, !self.stopped, self.incoming.count < 6 else { return link.cancel() }
+                let id = UUID()
+                let operation = Task { [weak self] in
+                    guard let self else { return link.cancel() }
+                    defer { self.incoming[id] = nil }
+                    await self.accept(link)
                 }
-                link.start(queue: .main)
+                self.incoming[id] = (link, operation)
             }
         }
         listener.start(queue: .main)
+    }
+
+    /// Independent challenges keep an in-progress transfer from taking over a viewer or its input.
+    private func accept(_ link: NWConnection) async {
+        guard !stopped, !Task.isCancelled else { return link.cancel() }
+        let channel = PCStream(link)
+        link.stateUpdateHandler = { [weak self, weak link] state in
+            MainActor.assumeIsolated {
+                guard let self, let link, self.active === link else { return }
+                switch state {
+                case .failed, .cancelled: self.close()
+                default: break
+                }
+            }
+        }
+        link.start(queue: .main)
+        var handedOff = false
+        defer { if !handedOff { link.cancel() } }
+        do {
+            let nonce = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            try await channel.send(OfficeWire.message(["type": "hello", "host": host, "nonce": nonce]), timeout: 10)
+            let data = try await channel.json(timeout: 10)
+            let fields = try JSONDecoder().decode([String: String].self, from: data)
+            guard Set(fields.keys) == ["type", "key", "signature", "codec", "name"] else {
+                throw OfficeWire.Failure.invalidIdentity
+            }
+            let proof = try JSONDecoder().decode(PCProof.self, from: data)
+            _ = try proof.verify(host: host, nonce: nonce)
+            guard !stopped, !Task.isCancelled else { return }
+            if proof.codec == .pair {
+                guard active == nil, allowed == nil || allowed == proof.key else {
+                    return try await channel.message(["type": "denied"])
+                }
+                let id = UUID()
+                let check = try proof.checkCode()
+                active = link
+                pending = (id, proof.key)
+                stage = .review
+                timeout(90)
+                event(.review(id, proof.name, check))
+            } else {
+                guard proof.key == allowed else { throw TransferError.permission }
+                if proof.codec == .files, let shared {
+                    fileSessions += 1
+                    event(.fileSessions(fileSessions))
+                    defer {
+                        fileSessions -= 1
+                        if !stopped { event(.fileSessions(fileSessions)) }
+                    }
+                    do { try await channel.serveFiles(shared) }
+                    catch { try? await channel.message(["type": "error", "code": -7]) }
+                    return
+                }
+                guard proof.codec == .desktop, allowDisplay else { throw TransferError.permission }
+                guard active == nil else { return try await channel.message(["type": "error", "code": -3]) }
+                active = link
+                stage = .config
+                timeout(10)
+            }
+            handedOff = true
+            messageCount = 0
+            read()
+        } catch {
+            try? await channel.message(["type": "error", "code": -2])
+        }
     }
 
     public func stop() {
         stopped = true
         allowed = nil
         listener.cancel()
+        for value in incoming.values {
+            value.operation.cancel()
+            value.link.cancel()
+        }
         close()
     }
 
@@ -195,7 +260,7 @@ public final class MacReceiver {
                             try self.handle(body)
                             self.read()
                         } catch {
-                            self.send(["type": "error", "code": self.stage == .auth ? -2 : -1], final: true)
+                            self.send(["type": "error", "code": -1], final: true)
                         }
                     }
                 }
@@ -206,7 +271,7 @@ public final class MacReceiver {
     private struct Request: Decodable {
         let type: String
         let sequence: UInt32?
-        let x, y, button, vertical, horizontal, code: Int?
+        let x, y, dx, dy, button, vertical, horizontal, code: Int?
         let down, display, adapt, video: Bool?
         let text, role, strategy: String?
         let width, height, rate_kbps: Int?
@@ -220,25 +285,6 @@ public final class MacReceiver {
         guard messageCount <= 500 else { throw invalid }
         let r = try JSONDecoder().decode(Request.self, from: data)
         switch stage {
-        case .auth:
-            let fields = try JSONDecoder().decode([String: String].self, from: data)
-            guard Set(fields.keys) == ["type", "key", "signature", "codec", "name"] else { throw invalid }
-            let proof = try JSONDecoder().decode(PCProof.self, from: data)
-            _ = try proof.verify(host: host, nonce: nonce)
-            if proof.codec == .pair {
-                guard allowed == nil || allowed == proof.key else {
-                    return send(["type": "denied"], final: true)
-                }
-                let id = UUID()
-                pending = (id, proof.key)
-                stage = .review
-                timeout(90)
-                event(.review(id, proof.name, try proof.checkCode()))
-            } else {
-                guard proof.codec == .desktop, proof.key == allowed else { throw invalid }
-                stage = .config
-                timeout(10)
-            }
         case .config:
             guard r.type == "config", r.display == true, r.role == "display",
                   r.video != nil, r.adapt != nil, ["auto", "office", "video"].contains(r.strategy ?? ""),
@@ -272,6 +318,14 @@ public final class MacReceiver {
                         input(.scroll(v, h))
                     } else { input(.move(x, y)) }
                 }
+            case "move":
+                guard let dx = r.dx, let dy = r.dy, Int16(exactly: dx) != nil,
+                      Int16(exactly: dy) != nil else { throw invalid }
+                input(.relative(dx, dy))
+            case "wheel":
+                guard let v = r.vertical, let h = r.horizontal, Int16(exactly: v) != nil,
+                      Int16(exactly: h) != nil else { throw invalid }
+                input(.scroll(v, h))
             case "button":
                 guard let b = r.button, (1...3).contains(b), let down = r.down else { throw invalid }
                 input(.button(b, down))

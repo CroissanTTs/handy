@@ -13,11 +13,13 @@ final class Remote: ObservableObject {
     @Published var ready = false
     @Published var frame: PCFrame?
     @Published var metrics: PCMetrics?
+    @Published var fileTarget: FileTarget?
+    private var fileIntent = false
     private var session: PCSession?
     private var generation = UUID()
     private var displayTask: Task<Void, Never>?
 
-    func connect(renew: Bool = false) {
+    func connect(renew: Bool = false, files: Bool = false) {
         guard !busy else { return }
         address = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !address.isEmpty, address.utf8.count <= 253,
@@ -27,6 +29,12 @@ final class Remote: ObservableObject {
             let pin = try Devices.pin(address)
             let pair = pin == nil || renew
             let identity = try Devices.identity()
+            fileIntent = files
+            if files, let pin, !renew {
+                fileTarget = FileTarget(address: address, client: PCFiles(host: address, pin: pin, identity: identity))
+                status = "文件传输独立连接，无需开启桌面"
+                return
+            }
             busy = true
             let token = UUID()
             generation = token
@@ -71,8 +79,9 @@ final class Remote: ObservableObject {
             try Devices.remember(address, fingerprint: pending)
             devices = [address] + devices.filter { $0 != address }
             UserDefaults.standard.set(devices, forKey: "devices")
+            let files = fileIntent
             disconnect()
-            connect()
+            connect(files: files)
         } catch { disconnect("未保存配对，请核实设备和钥匙串权限") }
     }
 
@@ -96,9 +105,20 @@ final class Remote: ObservableObject {
         pending = nil
         busy = false
         ready = false
+        fileIntent = false
+        fileTarget = nil
         frame = nil
         metrics = nil
         status = reason
+    }
+
+    func openFiles() {
+        guard ready else { return }
+        do {
+            guard let pin = try Devices.pin(address) else { return disconnect("本地配对已移除") }
+            fileTarget = FileTarget(address: address,
+                                    client: PCFiles(host: address, pin: pin, identity: try Devices.identity()))
+        } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 
     func input(_ event: PCInput) {

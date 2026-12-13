@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 import Network
-import Security
 
 public enum PCMode: String, CaseIterable {
     case desktop = "显示与控制", view = "仅显示", control = "仅控制", text = "纯文字输入"
@@ -96,26 +95,14 @@ public final class PCSession {
             guard self.pair || pin != nil, let endpoint = NWEndpoint.Port(rawValue: port),
                   !host.isEmpty else { return self.finish("请先配对") }
             self.started = ProcessInfo.processInfo.systemUptime
-            let tls = NWProtocolTLS.Options()
-            sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
-            sec_protocol_options_set_tls_resumption_enabled(tls.securityProtocolOptions, false)
-            sec_protocol_options_set_tls_tickets_enabled(tls.securityProtocolOptions, false)
-            sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { [weak self] _, trust, done in
-                guard let self, let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue())
-                        as? [SecCertificate], let leaf = chain.first else { return done(false) }
-                let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).hex
-                guard actual == pin || (pin == nil && self.pair) else {
-                    done(false)
-                    self.finish("证书指纹已变更，已停止连接")
+            let link = PCTransport.client(host: host, port: endpoint, pin: pin, pair: self.pair,
+                                          queue: self.queue) { [weak self] fingerprint in
+                guard let fingerprint else {
+                    self?.finish("证书指纹已变更，已停止连接")
                     return
                 }
-                self.fingerprint = actual
-                done(true)
-            }, self.queue)
-            let tcp = NWProtocolTCP.Options()
-            tcp.noDelay = true
-            let link = NWConnection(host: NWEndpoint.Host(host), port: endpoint,
-                                    using: NWParameters(tls: tls, tcp: tcp))
+                self?.fingerprint = fingerprint
+            }
             self.connection = link
             link.stateUpdateHandler = { [weak self] state in
                 guard let self, self.stage != .ended else { return }

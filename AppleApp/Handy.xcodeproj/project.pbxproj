@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
 		2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93EB6D253710838EE893A8 /* Devices.swift */; };
 		2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
 		466854E4AAA203A68DB7316E /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
@@ -18,6 +19,7 @@
 		C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
 		DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
 		E6B3A6D30F70AC3C52D58D03 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1CFEB712F6462093B9C533A0 /* OfficeDisplayCore */; };
+		ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
 		EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
 /* End PBXBuildFile section */
 
@@ -27,6 +29,7 @@
 		54F11031FBC36722CAD2E370 /* HandyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandyApp.swift; sourceTree = "<group>"; };
 		7F89F96FCAECE0119E73E1FF /* HandyMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HandyMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		852B2A7455F939A6867B43C6 /* PointerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerSurface.swift; sourceTree = "<group>"; };
+		9287C9756D5A5327E700388C /* FileBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowser.swift; sourceTree = "<group>"; };
 		BF93EB6D253710838EE893A8 /* Devices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Devices.swift; sourceTree = "<group>"; };
 		D00F217B04D6CF147551C93F /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		F81FFBA634E45E90FB410393 /* ipad */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ipad; path = ../ipad; sourceTree = SOURCE_ROOT; };
@@ -73,6 +76,7 @@
 			isa = PBXGroup;
 			children = (
 				BF93EB6D253710838EE893A8 /* Devices.swift */,
+				9287C9756D5A5327E700388C /* FileBrowser.swift */,
 				54F11031FBC36722CAD2E370 /* HandyApp.swift */,
 				51F8408D367C8BE0B01F3114 /* MacSharing.swift */,
 				852B2A7455F939A6867B43C6 /* PointerSurface.swift */,
@@ -171,6 +175,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */,
+				1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */,
 				AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */,
 				C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */,
 				2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */,
@@ -183,6 +188,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */,
+				ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */,
 				DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */,
 				EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */,
 				4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */,

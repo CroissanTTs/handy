@@ -60,8 +60,12 @@ struct Home: View {
                             } else {
                                 Button("连接") { remote.connect() }
                                     .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
+                                Button { remote.connect(files: true) } label: {
+                                    Label("文件传输", systemImage: "folder")
+                                }.disabled(remote.address.isEmpty)
                                 if remote.devices.contains(remote.address) {
                                     Button("重新请求授权") { remote.connect(renew: true) }
+                                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
                                     Button("移除本地配对", role: .destructive) { forget = true }
                                 }
                             }
@@ -78,8 +82,9 @@ struct Home: View {
                 }
             }
         }
+        .sheet(item: $remote.fileTarget) { FileBrowser(target: $0) }
         .onChange(of: phase) { value in
-            if value == .background && remote.busy { remote.disconnect("已进入后台，连接结束") }
+            if value == .background && (remote.busy || remote.fileTarget != nil) { remote.disconnect("已进入后台，连接结束") }
         }
         .onDisappear { if remote.busy { remote.disconnect() } }
     }
@@ -117,6 +122,7 @@ struct Desktop: View {
                         if remote.mode == .desktop {
                             Button { pad.toggle() } label: { Label("触控板", systemImage: "hand.draw") }
                         }
+                        Button { remote.openFiles() } label: { Label("文件传输", systemImage: "folder") }
                         Button { stats.toggle() } label: { Label("统计", systemImage: "chart.bar") }
                         Button("断开", role: .destructive) { remote.disconnect() }
                     }

@@ -10,6 +10,11 @@ private final class Sharing: ObservableObject {
     @Published var receiver: MacReceiver?
     @Published var review: (UUID, String, String)?
     @Published var control = false
+    @Published var display = true
+    @Published var folder: URL?
+    @Published var transfers = 0
+    @Published var synthetic = false
+    private let pattern = SyntheticDesktop()
     @Published var note = "接收已关闭"
     private var approved = false
     private var dimensions = CGSize.zero
@@ -17,8 +22,31 @@ private final class Sharing: ObservableObject {
     private var keys = Set<CGKeyCode>()
     private var buttons = Set<Int>()
 
+    var permissions: String {
+        if synthetic { return "操作合成色块（不共享真实桌面、键鼠或文件）" }
+        var access = [String]()
+        if display { access.append(control ? "查看和控制主屏幕" : "查看主屏幕") }
+        if let folder { access.append("列出、下载和新增「\(folder.lastPathComponent)」中的文件") }
+        return access.joined(separator: "，")
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "选择传输文件夹"
+        panel.message = "已批准的电脑可以列出和下载此目录的普通文件，也可以上传。建议新建空文件夹。"
+        panel.begin { [weak self] result in
+            guard result == .OK, self?.receiver == nil else { return }
+            self?.folder = panel.url
+        }
+    }
+
     func start() {
-        guard receiver == nil, CGPreflightScreenCaptureAccess(), !control || AXIsProcessTrusted() else {
+        guard receiver == nil, synthetic || display || folder != nil,
+              synthetic || !display || CGPreflightScreenCaptureAccess(),
+              !control || (display && AXIsProcessTrusted()) else {
             note = "请先检查屏幕录制和辅助功能权限"
             return
         }
@@ -30,18 +58,24 @@ private final class Sharing: ObservableObject {
                 identity = try MacHostIdentity()
                 try Devices.add("host-tls", JSONEncoder().encode(identity))
             }
-            let server = try MacReceiver(identity: identity, capture: { [weak self] in
+            let server = try MacReceiver(identity: identity, sharedFolder: synthetic ? nil : folder,
+                                         allowDisplay: synthetic || display, capture: { [weak self] in
                 guard let self else { throw CancellationError() }
+                if self.synthetic { return try self.pattern.capture() }
                 return try await self.capture()
             }, input: { [weak self] value in
-                self?.apply(value)
+                guard let self else { return }
+                if self.synthetic { self.pattern.apply(value) }
+                else { self.apply(value) }
             }, event: { [weak self] event in
                 guard let self else { return }
                 switch event {
                 case .listening: self.note = "正在等待电脑连接"
                 case .review(let id, let name, let code): self.review = (id, name, code)
                 case .authorized: self.approved = true; self.review = nil
-                case .sharing: self.note = self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕"
+                case .sharing:
+                    self.note = self.synthetic ? "正在合成联调" : (self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
+                case .fileSessions(let active): self.transfers = active
                 case .disconnected:
                     self.review = nil
                     self.note = self.approved ? "等待已授权电脑重连" : "正在等待电脑连接"
@@ -50,7 +84,8 @@ private final class Sharing: ObservableObject {
             })
             receiver = server
             server.start()
-        } catch { note = "无法创建接收服务，请检查钥匙串和端口" }
+        } catch is TransferError { note = "无法打开传输文件夹，请重新选择" }
+        catch { note = "无法创建接收服务，请检查钥匙串和端口" }
     }
 
     func stop() {
@@ -59,6 +94,8 @@ private final class Sharing: ObservableObject {
         review = nil
         approved = false
         control = false
+        folder = nil
+        transfers = 0
         note = "接收已关闭"
     }
 
@@ -123,7 +160,10 @@ private final class Sharing: ObservableObject {
                     event?.post(tap: .cghidEventTap)
                 }
             }
-        case .relative: break
+        case .relative(let dx, let dy):
+            guard let current = CGEvent(source: nil)?.location.mapToPixels(in: bounds, size: dimensions) else { return }
+            apply(.move(max(0, min(Int(dimensions.width) - 1, Int(current.x) + dx)),
+                        max(0, min(Int(dimensions.height) - 1, Int(current.y) + dy))))
         }
     }
 
@@ -170,19 +210,37 @@ struct HostPermissions: View {
     var body: some View {
         Section("共享此 Mac · \(sharing.note)") {
             if sharing.receiver == nil {
-                Button(screen ? "屏幕录制已授权" : "请求屏幕录制权限") {
-                    screen = CGRequestScreenCaptureAccess()
-                }.disabled(screen)
-                if !input {
-                    Button("打开辅助功能设置") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                Toggle("合成联调", isOn: $sharing.synthetic)
+                    .onChange(of: sharing.synthetic) { _ in
+                        sharing.folder = nil
+                        sharing.control = false
+                    }
+                if sharing.synthetic {
+                    Text("仅发送合成色块，输入只改变测试图。不会共享真实桌面、键鼠或文件。").font(.caption)
+                } else {
+                    Toggle("共享主屏幕", isOn: $sharing.display)
+                        .onChange(of: sharing.display) { enabled in if !enabled { sharing.control = false } }
+                    if sharing.display {
+                        Button(screen ? "屏幕录制已授权" : "请求屏幕录制权限") {
+                            screen = CGRequestScreenCaptureAccess()
+                        }.disabled(screen)
+                        if !input {
+                            Button("打开辅助功能设置") {
+                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                            }
+                        }
+                        Toggle("允许已批准的电脑使用键鼠", isOn: $sharing.control).disabled(!input)
+                    }
+                    Button(sharing.folder == nil ? "选择传输文件夹…" : "更换传输文件夹…") { sharing.chooseFolder() }
+                    if sharing.folder != nil {
+                        Button("关闭文件共享") { sharing.folder = nil }
                     }
                 }
-                Toggle("允许已批准的电脑使用键鼠", isOn: $sharing.control).disabled(!input)
-                Button("开始接收") { sharing.start() }.disabled(!screen)
+                Button("开始接收") { sharing.start() }
+                    .disabled(!sharing.synthetic && (sharing.display ? !screen : sharing.folder == nil))
             } else {
                 if let (id, name, code) = sharing.review {
-                    Text("\(name) 请求\(sharing.control ? "查看和控制" : "查看")主屏幕，请核对 \(code)")
+                    Text("\(name) 请求\(sharing.permissions)，请核对 \(code)")
                         .font(.headline.monospacedDigit())
                     HStack {
                         Button("拒绝", role: .cancel) { sharing.receiver?.decide(id, allow: false) }
@@ -191,12 +249,21 @@ struct HostPermissions: View {
                 }
                 Button("停止接收并撤销授权", role: .destructive) { sharing.stop() }
             }
+            if let folder = sharing.folder {
+                Text("传输目录  \(folder.path)").lineLimit(2).truncationMode(.middle)
+                Text("对方可以列出、下载和新增普通文件。不会共享隐藏文件和子目录。").font(.caption)
+                if sharing.transfers > 0 {
+                    Label("正在进行 \(sharing.transfers) 个文件操作", systemImage: "arrow.up.arrow.down")
+                }
+            }
             Text("仅在可信网络开启。授权持续到停止接收，期间该电脑可重新连接。").font(.caption)
         }
         .onChange(of: phase) { _ in
             screen = CGPreflightScreenCaptureAccess()
             input = AXIsProcessTrusted()
-            if !screen || (!input && sharing.control) { sharing.stop() }
+            if sharing.receiver != nil && !sharing.synthetic && sharing.display && (!screen || (!input && sharing.control)) {
+                sharing.stop()
+            }
         }
         .onDisappear { sharing.stop() }
     }

@@ -1,0 +1,273 @@
+{
+  "schema": 1,
+  "description": "Synthetic MacReceiver loopback only. Temporary TLS server, temporary client, compact 128x64 pattern and simulated input. No real credentials, files, input or screen data.",
+  "format": "Each session is a fresh TLS connection. J.message is decoded JSON. V.wire_base64 includes the four-byte length, V and body. check is out of band.",
+  "sessions": [
+    {
+      "scenario": "pair_denied",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
+            "nonce": "1Hppv0IqxwStf5q69_AWQO271J8E2awQq-CAu1BZbkI",
+            "type": "hello"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "pc_auth",
+            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
+            "signature": "d8a8831e9e778a6c0173d8f01679f785026415b0cf213d2806ee390ef104cde3b05293d4d37946aef8f3488ca9e77a27aeee4fb3a9ff8b7bddd71e032925fc00",
+            "name": "Handy Loopback",
+            "codec": "pair"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "type": "denied"
+          }
+        }
+      ],
+      "codec": "pair",
+      "check": "CD87 5B41 3162"
+    },
+    {
+      "scenario": "pair_allowed",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
+            "nonce": "Jc6OK9JMAv54_OUDxYy5pV1b1v6RVWon5GqfwH5dpQY",
+            "type": "hello"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "pc_auth",
+            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
+            "signature": "1077ec255b4831099cf170c8ed9771ea05bdc0d7a38eca0bf115bdcfa53ab215048e5293bcd153f8dff5375dd33265284f4c6ca346da683cc67a4157ba00ab0c",
+            "name": "Handy Loopback",
+            "codec": "pair"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "type": "paired"
+          }
+        }
+      ],
+      "codec": "pair",
+      "check": "B892 F74C E6A4"
+    },
+    {
+      "scenario": "files_list",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
+            "nonce": "uFyIW1nEGbgdIRZyCow2GDxmYO-zhSxVVXNoGzjQlOA",
+            "type": "hello"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "pc_auth",
+            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
+            "signature": "7746695c318ea0015853432ceed3db0736fe71e4efbed9b76550360c0b8dcf962b3c83d4eda45758d740ce16d73ea54b774f1cf668d1693a48f2c84fc5712906",
+            "name": "Handy Loopback",
+            "codec": "files-v1"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "type": "files"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "list",
+            "offset": 0
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "more": false,
+            "type": "end"
+          }
+        }
+      ],
+      "codec": "files-v1"
+    },
+    {
+      "scenario": "display_stop",
+      "events": [
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "host": "de96f28a063dfb73cc5b451cbc9752208d7ff1ba0f484d79e0509f5113a6a07e",
+            "nonce": "WLQewPkcUAMIfp8Ap1YyUoP4GyvNg9YDPyeRtoEwEV4",
+            "type": "hello"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "pc_auth",
+            "key": "b6a0fc89e4a93c1c2cf7ed5c0037bfa06259346ce7393f61f6de0d2a5766190a",
+            "signature": "0fd8597232fed3c0bfa894dd5de2c09f46951a4005a0d6b2b48e39646b3390ef80d172dff0e47202abc72d09bc43c2d25e5a6ed327070d76509d5dfd5b009c0c",
+            "name": "Handy Loopback",
+            "codec": "adaptive-v3"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "config",
+            "width": 1920,
+            "height": 1080,
+            "display": true,
+            "adapt": false,
+            "video": false,
+            "strategy": "office",
+            "rate_kbps": 4096,
+            "role": "display"
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "height": 64,
+            "tile": 64,
+            "fps_limit": 4,
+            "type": "ready",
+            "codec": "adaptive-v3",
+            "width": 128
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "height": 64,
+            "display": true,
+            "reason": "disabled",
+            "type": "state",
+            "adapted": false,
+            "width": 128
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "V",
+          "wire_base64": "AAAE0VYBAwAAAAEAgABAABEABgEAAAS9/9j/4AAQSkZJRgABAQAASABIAAD/4QBARXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAAAgKADAAQAAAABAAAAQAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAQACAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICBAICBAYEBAQGCAYGBgYICggICAgICgwKCgoKCgoMDAwMDAwMDA4ODg4ODhAQEBAQEhISEhISEhISEv/bAEMBAwMDBQQFCAQECBMNCw0TExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE//dAAQACP/aAAwDAQACEQMRAD8At/8AD039oL/oD+Hv/Ae7/wDkuvkn9nz4Raf8YfGd3pmv37aZo+jadc6vqVxGnmSraWgBfyk/iclgB1xknBxg+FV6F8L/AIoeL/hB4vg8beCZ1hvIVaNlkUSRSxSDDxSoeGRh1H0IIIBH1qoKnGSoqzZ8g8RKpKLru6R7N8YPg/8AC6x+F2m/G/4IalqN1oF1qL6RcW+rpEl3BdpF5y/NDiN0eME8D5eASSSF+V691+Lv7QfjP4w6fYaBqdpp2jaPpjPJb6bpFsLS0WWT78uwMxLt6knGTgDJz4VWlFSUbTM6zi5XhsfopRRRVH4AFFFFAH3ZRRRX8Xn+lQUUUUAfm/RRRX7wfUBRRRQB/9D836KKK+1PhwooooA/RSiiipPwUKKKKAPuyiiiv4vP9KgooooA/N+iiiv3g+oCiiigD//R/N+iiivtT4cKKKKAP0UoooqT8FCiiigD7sooor+Lz/SoKKKKAPzfooor94PqAooooA//0vzfor9K/wDh1l+0F/0GPD3/AIEXf/yJX5qV9hSrwqX9m7nxlWhOlb2itcKKKK1Mj9FKKKKk/BQooooA+7KKKK/i8/0qCiiigD836KKK/eD6gKKKKAP/2Q=="
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "pointer_button",
+            "button": 1,
+            "down": true,
+            "x": 37,
+            "y": 12
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "ack",
+            "sequence": 1
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "V",
+          "wire_base64": "AAAFT1YBAwAAAAIAgABAACUADAEAAAU7/9j/4AAQSkZJRgABAQAASABIAAD/4QBARXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAAAgKADAAQAAAABAAAAQAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAQACAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICBAICBAYEBAQGCAYGBgYICggICAgICgwKCgoKCgoMDAwMDAwMDA4ODg4ODhAQEBAQEhISEhISEhISEv/bAEMBAwMDBQQFCAQECBMNCw0TExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE//dAAQACP/aAAwDAQACEQMRAD8A/N+v0r/4em/tBf8AQH8Pf+A93/8AJdfmpRX2FWhCpb2iufGUq86V/Zu1woorlfG91dWXhW9uLMkSBAAR1AZgCfwBNXOXJFyfQmnDnkoLqfcOr/Hr4Q6FqzaHqWuQLco21ggeRVYcEM6KyAjvk8d69Ssb+x1Szj1HTZkuLeZQ0ckbBkZT0II4Irj/AAX4L8HaD4OtdB0G1gksHgTJ2KwnDKDvfI+Yt1JOevpXmXwTgh0Pxd4z8F6Ic6Ppt7C1ooOVjeeMtPEvoEcAY7fjXPGc00p217H45VwmFqUqs8JzJ07N81veTajskuV3a0vLS+uh9EUUUV0Hin3ZRRRX8Xn+lQUUUUAfm/RRRX7wfUBRRRQB/9D836KKK+1PhwqKeGK5he3nUOjgqynoQeCKlooA+jIPgn4u0OE6L4L8Z3um6OchbRoY53jU/wAMU7EOgHbHT3r1fwN4G0L4faEug6CrlC7Syyytulmlb70kjd2P/wBYV2NFYQoxi7xR+K4rNcTiYezrS03dkld95NJOT83cKKKK1PPPuyiiiv4vP9KgooooA/N+iiiv3g+oCiiigD//0fzfooor7U+HCiiigD9FKKKKk/BQooooA+7KKKK/i8/0qCiiigD836KKK/eD6gKKKKAP/9L836K/Sv8A4dZftBf9Bjw9/wCBF3/8iUf8Osv2gv8AoMeHv/Ai7/8AkSvq/rtH+dHyX1Gv/Iz81KKKK6jkP0UoooqT8FCiiigD7sooor+Lz/SoKKKKAPzfooor94PqAooooA//2Q=="
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "ack",
+            "sequence": 2
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "V",
+          "wire_base64": "AAAFSVYBAwAAAAMAgABAACUADAEAAAU1/9j/4AAQSkZJRgABAQAASABIAAD/4QBARXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAAAgKADAAQAAAABAAAAQAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAQACAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICBAICBAYEBAQGCAYGBgYICggICAgICgwKCgoKCgoMDAwMDAwMDA4ODg4ODhAQEBAQEhISEhISEhISEv/bAEMBAwMDBQQFCAQECBMNCw0TExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE//dAAQACP/aAAwDAQACEQMRAD8A/N+iiivtT4c/Sv8A4em/tBf9Afw9/wCA93/8l1+alFcr43urqy8K3txZkiQIACOoDMAT+AJrBU4UIylBW/4B0OpUxEownK//AAT7h1f49fCHQtWbQ9S1yBblG2sEDyKrDghnRWQEd8njvXqVjf2OqWceo6bMlxbzKGjkjYMjKehBHBFcf4L8F+DtB8HWug6DawSWDwJk7FYThlB3vkfMW6knPX0rzL4JwQ6H4u8Z+C9EOdH029ha0UHKxvPGWniX0COAMdvxqIzmmlO2vY/F6uEwtSlVnhOZOnZvmt7ybUdklyu7Wl5aX10Poiiiiug8U+7KKKK/i8/0qCiiigD836KKK/eD6gKKKKAP/9D836KKK+1PhwqKeGK5he3nUOjgqynoQeCKlooA+jIPgn4u0OE6L4L8Z3um6OchbRoY53jU/wAMU7EOgHbHT3r1fwN4G0L4faEug6CrlC7Syyytulmlb70kjd2P/wBYV2NFYQoxi7xR+K4rNcTiYezrS03dkld95NJOT83cKKKK1PPPuyiiiv4vP9KgooooA/N+iiiv3g+oCiiigD//0fzfooor7U+HCiiigD9FKKKKk/BQooooA+7KKKK/i8/0qCiiigD836KKK/eD6gKKKKAP/9L836K/Sv8A4dZftBf9Bjw9/wCBF3/8iUf8Osv2gv8AoMeHv/Ai7/8AkSvq/rtH+dHyX1Gv/Iz81KKKK6jkP0UoooqT8FCiiigD7sooor+Lz/SoKKKKAPzfooor94PqAooooA//2Q=="
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "ack",
+            "sequence": 3
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "V",
+          "wire_base64": "AAAFSFYBAwAAAAQAgABAACUADAEAAAU0/9j/4AAQSkZJRgABAQAASABIAAD/4QBARXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAAAgKADAAQAAAABAAAAQAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgAQACAAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICBAICBAYEBAQGCAYGBgYICggICAgICgwKCgoKCgoMDAwMDAwMDA4ODg4ODhAQEBAQEhISEhISEhISEv/bAEMBAwMDBQQFCAQECBMNCw0TExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE//dAAQACP/aAAwDAQACEQMRAD8A/N+iiivtT4cK/Sv/AIem/tBf9Afw9/4D3f8A8l1+alcr43urqy8K3txZkiQIACOoDMAT+AJrDEU4SjzVFex0YepUjJQpytex9w6v8evhDoWrNoepa5AtyjbWCB5FVhwQzorICO+Tx3r1Kxv7HVLOPUdNmS4t5lDRyRsGRlPQgjgiuP8ABfgvwdoPg610HQbWCSweBMnYrCcMoO98j5i3Uk56+leZfBOCHQ/F3jPwXohzo+m3sLWig5WN54y08S+gRwBjt+NRGc00p217H4vVwmFqUqs8JzJ07N81veTajskuV3a0vLS+uh9EUUUV0Hin3ZRRRX8Xn+lQUUUUAfm/RRRX7wfUBRRRQB//0Pzfooor7U+HCop4YrmF7edQ6OCrKehB4IqWigD6Mg+Cfi7Q4Tovgvxne6bo5yFtGhjneNT/AAxTsQ6AdsdPevV/A3gbQvh9oS6DoKuULtLLLK26WaVvvSSN3Y//AFhXY0VhCjGLvFH4ris1xOJh7OtLTd2SV33k0k5PzdwooorU88+7KKKK/i8/0qCiiigD836KKK/eD6gKKKKAP//R/N+iiivtT4cKKKKAP0UoooqT8FCiiigD7sooor+Lz/SoKKKKAPzfooor94PqAooooA//0vzfor9K/wDh1l+0F/0GPD3/AIEXf/yJR/w6y/aC/wCgx4e/8CLv/wCRK+r+u0f50fJfUa/8jPzUooorqOQ/RSiiipPwUKKKKAPuyiiiv4vP9KgooooA/N+iiiv3g+oCiiigD//Z"
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "ack",
+            "sequence": 4
+          }
+        },
+        {
+          "direction": "host_to_client",
+          "kind": "J",
+          "message": {
+            "type": "ping"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "pong"
+          }
+        },
+        {
+          "direction": "client_to_host",
+          "kind": "J",
+          "message": {
+            "type": "stop"
+          }
+        }
+      ],
+      "codec": "adaptive-v3"
+    }
+  ]
+}

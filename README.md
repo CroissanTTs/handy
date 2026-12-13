@@ -121,7 +121,7 @@ swift test --package-path ipad
 swift run --package-path ipad HandyPreview
 ```
 
-点「预览校准」可在合成桌面上切换中心、左上角和右下角。预览不联网。要试用联网桌面，请打开 [Handy.xcodeproj](AppleApp/Handy.xcodeproj)，按 [Apple 双向桌面开发版](docs/apple-prototype.md) 操作。文件传输尚待接入。用 `open ipad/Package.swift` 在 Xcode 打开项目。模拟器检查、协议入口和联调步骤见 [Mac 开发交接](docs/ipad-handoff.md)。
+点「预览校准」可在合成桌面上切换中心、左上角和右下角。预览不联网。要试用联网桌面，请打开 [Handy.xcodeproj](AppleApp/Handy.xcodeproj)，按 [Apple 双向桌面开发版](docs/apple-prototype.md) 操作。可单独打开文件传输，或用[合成联调](docs/protocol/apple-pc-v3-interop.md)验证 Windows 查看器。用 `open ipad/Package.swift` 在 Xcode 打开项目。模拟器检查、协议入口和联调步骤见 [Mac 开发交接](docs/ipad-handoff.md)。
 
 ## 从源码构建
 

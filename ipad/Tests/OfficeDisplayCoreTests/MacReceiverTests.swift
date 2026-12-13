@@ -21,15 +21,14 @@ final class MacReceiverTests: XCTestCase {
         var reviews = 0, reads = 0
         var clicked = false, released = false
         let stopped = expectation(description: "user disconnect after input")
-        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, capture: {
+        let pattern = SyntheticDesktop(compact: true)
+        let shared = folder.appendingPathComponent("shared")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared, capture: {
             reads += 1
-            let bitmap = try XCTUnwrap(CGContext(data: nil, width: 128, height: 64, bitsPerComponent: 8,
-                bytesPerRow: 512, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-            bitmap.setFillColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1)
-            bitmap.fill(CGRect(x: 0, y: 0, width: 128, height: 64))
-            return HostPicture(image: try XCTUnwrap(bitmap.makeImage()), cursor: CGPoint(x: 17, y: 6))
+            return try pattern.capture()
         }, input: { input in
+            pattern.apply(input)
             switch input {
             case .click(37, 12, 1, true): clicked = true
             case nil where clicked && !released: released = true; stopped.fulfill()
@@ -64,7 +63,7 @@ final class MacReceiverTests: XCTestCase {
         defer { server.stop(); receiver = nil }
         await fulfillment(of: [stopped], timeout: 20)
         XCTAssertEqual(reviews, 2)
-        XCTAssertGreaterThanOrEqual(reads, 2)
+        XCTAssertGreaterThanOrEqual(reads, 4)
         XCTAssertTrue(released)
     }
 }
