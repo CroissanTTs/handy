@@ -55,6 +55,7 @@ private final class Sharing: ObservableObject {
     @Published var display = true
     @Published var folder: URL?
     @Published var transfers = 0
+    @Published private(set) var metrics: MacHostMetrics?
     @Published private(set) var synthetic = false
     private let pattern = SyntheticDesktop()
     @Published var note = "接收已关闭"
@@ -119,8 +120,10 @@ private final class Sharing: ObservableObject {
                 case .authorized: self.approved = true; self.review = nil
                 case .sharing:
                     self.note = synthetic ? "正在发送测试图" : (self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
+                case .metrics(let metrics): self.metrics = metrics
                 case .fileSessions(let active): self.transfers = active
                 case .disconnected:
+                    self.metrics = nil
                     self.review = nil
                     self.note = self.approved ? "等待已授权电脑重连" : "正在等待电脑连接"
                 case .failed:
@@ -145,6 +148,7 @@ private final class Sharing: ObservableObject {
         control = false
         folder = nil
         transfers = 0
+        metrics = nil
         note = "接收已关闭"
     }
 
@@ -442,7 +446,38 @@ private struct ActiveSharing: View {
                 Button("停止接收并撤销授权", role: .destructive) { sharing.stop() }
                 Text("同一台已批准的电脑可在停止接收前重新连接。切换接收模式需先手动停止。").font(.caption)
             }
+            if let metrics = sharing.metrics {
+                Section {
+                    DisclosureGroup("本次画面发送统计") {
+                        SenderMetrics(value: metrics)
+                    }
+                }
+            }
         }.formStyle(.grouped)
+    }
+}
+
+@available(macOS 14, *)
+private struct SenderMetrics: View {
+    let value: MacHostMetrics
+
+    private func number(_ n: Double?) -> String {
+        n.map { String(format: "%.1f", $0) } ?? "—"
+    }
+
+    var body: some View {
+        Group {
+            LabeledContent("近期发送", value: "\(number(value.framesPerSecond)) 帧/秒 · \(number(value.bytesPerSecond.map { $0 / 1024 })) KiB/s")
+            LabeledContent("累计媒体", value: ByteCountFormatter.string(fromByteCount: Int64(value.mediaBytes), countStyle: .file))
+            LabeledContent("最近采集 / 编码", value: "\(number(value.captureMS)) / \(number(value.encodeMS)) ms")
+            LabeledContent("首帧确认 / 最近确认", value: "\(number(value.firstAckMS)) / \(number(value.ackMS)) ms")
+            LabeledContent("整帧 / 增量 / 光标", value: "\(value.fullFrames) / \(value.tileFrames) / \(value.cursorFrames)")
+            LabeledContent("缓存命中 / 图块", value: "\(value.references) / \(value.patches)")
+            LabeledContent("静止跳过", value: "\(value.skipped) 次")
+            Text("首帧从收到配置开始计时，最近确认包含对端处理时间。流量仅计算画面和光标包。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .monospacedDigit()
     }
 }
 

@@ -1,0 +1,62 @@
+#if os(macOS)
+import Foundation
+
+/// Local sender measurements, scoped to one display connection. Media bytes include framing,
+/// but exclude TLS, JSON and independent file transfers. ACK delay includes the viewer's work.
+public struct MacHostMetrics {
+    public private(set) var captureMS = 0.0, encodeMS = 0.0
+    public private(set) var firstAckMS: Double?
+    public private(set) var ackMS: Double?
+    public private(set) var mediaBytes = 0
+    public private(set) var fullFrames = 0, tileFrames = 0, cursorFrames = 0, skipped = 0
+    public private(set) var patches = 0, references = 0
+    public private(set) var framesPerSecond: Double?
+    public private(set) var bytesPerSecond: Double?
+
+    private let start: TimeInterval
+    private var sent: TimeInterval?
+    private var sampleStart: TimeInterval
+    private var sampleFrames = 0, sampleBytes = 0
+
+    init(start: TimeInterval) {
+        self.start = start
+        sampleStart = start
+    }
+
+    mutating func record(_ packet: MacFrameEncoder.Encoded?, began: TimeInterval,
+                         captured: TimeInterval, now: TimeInterval) -> Bool {
+        captureMS = (captured - began) * 1000
+        encodeMS = (now - captured) * 1000
+        if let packet {
+            sent = now
+            mediaBytes += packet.wire.count
+            sampleFrames += 1
+            sampleBytes += packet.wire.count
+            patches += packet.patches
+            references += packet.references
+            if packet.cursorOnly { cursorFrames += 1 }
+            else if packet.patches > 0 { tileFrames += 1 }
+            else { fullFrames += 1 }
+        } else {
+            skipped += 1
+        }
+        let duration = now - sampleStart
+        guard duration >= 1 else { return false }
+        framesPerSecond = Double(sampleFrames) / duration
+        bytesPerSecond = Double(sampleBytes) / duration
+        sampleFrames = 0
+        sampleBytes = 0
+        sampleStart = now
+        return true
+    }
+
+    mutating func acknowledge(at now: TimeInterval) -> Bool {
+        guard let sent else { return false }
+        self.sent = nil
+        ackMS = (now - sent) * 1000
+        guard firstAckMS == nil else { return false }
+        firstAckMS = (now - start) * 1000
+        return true
+    }
+}
+#endif

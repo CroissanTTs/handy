@@ -1,62 +1,10 @@
 #if os(macOS)
 import CryptoKit
 import Foundation
-import ImageIO
 import Network
-import UniformTypeIdentifiers
-
-public struct HostPicture {
-    public let image: CGImage
-    public let cursor: CGPoint?
-    public init(image: CGImage, cursor: CGPoint?) {
-        self.image = image
-        self.cursor = cursor
-    }
-
-    struct Encoded {
-        let wire: Data
-        let jpeg: Data
-        let cursorOnly: Bool
-    }
-
-    func packet(sequence: UInt32, previous: Data?) throws -> Encoded {
-        let w = image.width, h = image.height
-        guard max(w, h) <= 4096, w * h <= 8_847_360 else { throw PCDecoder.Failure.header }
-        for quality in [0.7, 0.45, 0.25] {
-            let jpeg = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil)
-            else { throw PCDecoder.Failure.image }
-            CGImageDestinationAddImage(destination, image,
-                [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-            guard CGImageDestinationFinalize(destination) else { throw PCDecoder.Failure.image }
-            guard jpeg.length + 19 <= 1_048_576 else { continue }
-            let compressed = jpeg as Data
-            // V establishes the canvas. Identical JPEG pixels can reuse it with an empty F update.
-            let cursorOnly = previous == compressed
-            var data = Data()
-            func append<T: FixedWidthInteger>(_ value: T) {
-                withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) }
-            }
-            append(UInt32(cursorOnly ? 20 : jpeg.length + 20))
-            let kind: OfficeWire.Kind = cursorOnly ? .tiles : .visual
-            data.append(contentsOf: [kind.rawValue, 1, cursorOnly ? 2 : 3])
-            append(sequence)
-            append(UInt16(w))
-            append(UInt16(h))
-            let point = cursor.flatMap { CGRect(x: 0, y: 0, width: w, height: h).contains($0) ? $0 : nil }
-            append(UInt16(point?.x ?? 0))
-            append(UInt16(point?.y ?? 0))
-            data.append(point == nil ? 0 : 1)
-            // A zero copy count and zero patch count occupy the same four bytes as a V length.
-            append(UInt32(cursorOnly ? 0 : jpeg.length))
-            if !cursorOnly { data.append(compressed) }
-            return Encoded(wire: data, jpeg: compressed, cursorOnly: cursorOnly)
-        }
-        throw PCDecoder.Failure.image
-    }
-}
 
 public enum MacHostEvent {
+    case metrics(MacHostMetrics)
     case listening(UInt16), review(UUID, String, String), authorized, sharing, fileSessions(Int), disconnected, failed
 }
 
@@ -84,8 +32,8 @@ public final class MacReceiver {
     private var watchdog: Task<Void, Never>?
     private var work: Task<Void, Never>?
     private var frames = MacFrameWindow()
-    private var previousJPEG: Data?
-    private var previousCursor: CGPoint?
+    private var encoder = MacFrameEncoder()
+    private var metrics = MacHostMetrics(start: 0)
     private var rateKbps = 4096
     private var geometry: (Int, Int)?
     private var stopped = false
@@ -232,8 +180,8 @@ public final class MacReceiver {
         pending = nil
         geometry = nil
         frames = MacFrameWindow()
-        previousJPEG = nil
-        previousCursor = nil
+        encoder = MacFrameEncoder()
+        metrics = MacHostMetrics(start: 0)
         input(nil)
         event(.disconnected)
     }
@@ -324,16 +272,23 @@ public final class MacReceiver {
         case .config:
             rateKbps = try r.displayRate()
             stage = .stream
+            metrics = MacHostMetrics(start: now)
             event(.sharing)
             nextFrame()
         case .stream:
             if r.type == "stop" { return close() }
-            if r.type == "pong" || r.type == "video_error" { return }
+            if r.type == "pong" {
+                if frames.idlePong() { timeout(15) }
+                return
+            }
+            if r.type == "video_error" { return }
             // Older viewers re-send config on every quality or display-mode change. The current
             // Mac sender keeps its original size, bitrate and codec, without resetting the canvas.
             if r.type == "config" { _ = try r.displayRate(); return }
             if r.type == "ack" {
-                if try frames.acknowledge(r.sequence) { nextFrame() }
+                let ready = try frames.acknowledge(r.sequence)
+                if metrics.acknowledge(at: now) { event(.metrics(metrics)) }
+                if ready { nextFrame() }
                 return
             }
             guard let (w, h) = geometry else { throw invalid }
@@ -394,54 +349,64 @@ public final class MacReceiver {
         work = Task { [weak self] in
             guard let self else { return }
             do {
-                while true {
+                // Static samples stay in this task. Only a reply to an idle ping may renew
+                // the watchdog while there is no media to acknowledge.
+                while self.active === current, self.stage == .stream {
                     try Task.checkCancellation()
-                    guard self.active === current, self.stage == .stream else { return }
                     let remaining = self.frames.remaining(at: ProcessInfo.processInfo.systemUptime)
-                    if remaining <= 0 { break }
-                    try await Task.sleep(nanoseconds: UInt64(min(3, remaining) * 1_000_000_000))
-                    if remaining > 3 && self.active === current && self.stage == .stream {
-                        self.send(["type": "ping"])
+                    if remaining > 0 {
+                        try await Task.sleep(nanoseconds: UInt64(min(3, remaining) * 1_000_000_000))
+                        if remaining > 3 && self.active === current && self.stage == .stream {
+                            self.send(["type": "ping"])
+                        }
+                        continue
                     }
+                    if try await self.sample(current) { return }
                 }
-                let started = ProcessInfo.processInfo.systemUptime
-                let picture = try await self.capture()
-                try Task.checkCancellation()
-                let number = self.frames.sequence &+ 1
-                let previous = self.previousJPEG
-                let encoded = try await Task.detached(priority: .userInitiated) {
-                    try picture.packet(sequence: number, previous: previous)
-                }.value
-                guard !Task.isCancelled, self.active === current, self.stage == .stream else { return }
-                let w = picture.image.width, h = picture.image.height
-                if self.geometry == nil {
-                    self.send(["type": "ready", "width": w, "height": h, "codec": "adaptive-v3",
-                               "tile": 64, "fps_limit": MacFrameWindow.fpsLimit,
-                               "platform": "macos", "capabilities": self.capabilities])
-                }
-                if self.geometry?.0 != w || self.geometry?.1 != h {
-                    self.geometry = (w, h)
-                    self.send(["type": "state", "width": w, "height": h, "display": true,
-                               "adapted": false, "reason": "disabled"])
-                }
-                try self.frames.sent(start: started, now: ProcessInfo.processInfo.systemUptime,
-                                     bytes: encoded.wire.count - 5, rateKbps: self.rateKbps,
-                                     idle: encoded.cursorOnly && picture.cursor == self.previousCursor)
-                self.previousJPEG = encoded.jpeg
-                self.previousCursor = picture.cursor
-                self.timeout(15)
-                current.send(content: encoded.wire, completion: .contentProcessed { [weak self, weak current] error in
-                    MainActor.assumeIsolated {
-                        guard let self, let current, self.active === current, self.stage == .stream else { return }
-                        if error != nil { return self.close() }
-                        if self.frames.written() { self.nextFrame() }
-                    }
-                })
-                if number % 4 == 0 { self.send(["type": "ping"]) }
             } catch {
                 if !Task.isCancelled && self.active === current { self.close() }
             }
         }
+    }
+
+    private func sample(_ current: NWConnection) async throws -> Bool {
+        let started = ProcessInfo.processInfo.systemUptime
+        let picture = try await capture()
+        let captured = ProcessInfo.processInfo.systemUptime
+        try Task.checkCancellation()
+        let number = frames.sequence &+ 1
+        let encoded = try await encoder.encode(picture, sequence: number)
+        guard !Task.isCancelled, active === current, stage == .stream else { return true }
+        let now = ProcessInfo.processInfo.systemUptime
+        let report = metrics.record(encoded, began: started, captured: captured, now: now)
+        defer { if report { event(.metrics(metrics)) } }
+        guard let encoded else {
+            if try frames.skipped(start: started, now: now) { send(["type": "ping"]) }
+            return false
+        }
+
+        let w = picture.image.width, h = picture.image.height
+        if geometry == nil {
+            send(["type": "ready", "width": w, "height": h, "codec": "adaptive-v3",
+                  "tile": 64, "fps_limit": MacFrameWindow.fpsLimit,
+                  "platform": "macos", "capabilities": capabilities])
+        }
+        if geometry?.0 != w || geometry?.1 != h {
+            geometry = (w, h)
+            send(["type": "state", "width": w, "height": h, "display": true,
+                  "adapted": false, "reason": "disabled"])
+        }
+        try frames.sent(start: started, now: now, bytes: encoded.wire.count - 5, rateKbps: rateKbps)
+        timeout(15)
+        current.send(content: encoded.wire, completion: .contentProcessed { [weak self, weak current] error in
+            MainActor.assumeIsolated {
+                guard let self, let current, self.active === current, self.stage == .stream else { return }
+                if error != nil { return self.close() }
+                if self.frames.written() { self.nextFrame() }
+            }
+        })
+        if number % 4 == 0 { send(["type": "ping"]) }
+        return true
     }
 }
 #endif

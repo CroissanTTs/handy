@@ -153,12 +153,21 @@ Mac 暂不声明 `reconfigure`、`display-mode`、`clipboard-v1` 或 `h264`。�
 
 1. 在 Mac 执行 `swift test --package-path ipad --filter TransferPermissionTests.testReadOnlyViewerSurvivesConfigurationAndRefusesInput`。使用 960 × 540 合成图，首帧延迟确认 180 毫秒，检查采集次数保持为 1。输入和再次配置后继续解码至第 13 帧。计时范围为第 2 至第 13 帧解码完成之间的 11 个间隔，不包含实际屏幕呈现。
 2. 执行 `swift test --package-path ipad --filter MacFrameWindowTests`。验证先收到 ACK 和先完成写入两种顺序、重复与错误 ACK、防积压、码率等待以及光标包复用。
-3. 发送端只允许一帧等待写入和确认，动态采集上限为 24 帧/秒。按初始 rate_kbps 和上一帧的媒体字节计算下一次采集时间，允许单帧突发。静止时的采集上限为 8 帧/秒。JPEG 字节相同则复用画布，只发 24 字节 F 包（含传输头），没有复制和 PNG 图块。采集上限与实测屏幕帧率分别记录。
+3. 发送端只允许一帧等待写入和确认，动态采集上限为 24 帧/秒。按初始 rate_kbps 和上一帧的媒体字节计算下一次采集时间，允许单帧突发。静止时的采集上限为 8 次/秒。只改变光标位置或可见性时发送 24 字节 F 包（含传输头）。像素和光标都未变时不发媒体、不增加序号，约每 3 秒发一次 ping。对端持续不回应时关闭连接并释放输入。等待画面确认时，pong 不能代替 ACK。
+
+## Mac 发送端的增量图块
+
+构建 12 在后台将相邻采集归一为 sRGB，按左上角坐标比较像素。首屏或尺寸改变时发送重置 V。局部变化发送一包完整 F，复制数为 0，PNG 图块边长最多 64，边缘按实际宽高截取。缓存号 1 至 256 循环使用，只有宽、高和像素完全相同才引用缓存。重置 V、重新连接和停止接收时均清空缓存。
+
+每次增量最多 64 块，覆盖面积最多为画布的四分之一。图块头和 PNG 合计以最近一次 JPEG 的长度为预算，最少 16 KiB、最多 128 KiB。任一条件超出时改发独立 JPEG，放弃未发送的缓存变更。未改变区域保持上一次解码结果，JPEG 区域不会自动恢复为无损画质。
+
+- `swift test -c release --package-path ipad --filter MacFrameEncoderTests` 核对跨边缘像素、序号回绕、光标、缓存淘汰、尺寸变化和超预算回退。1920 × 1080 合成文档在计时区外生成，分别记录整帧、24 次静止采样和局部编辑的应用层媒体包大小。耗时仅覆盖本地编码。
+- `python -m pytest -q scripts/test_apple_loopback.py::test_mac_receiver` 在原四段会话后新建独立 TLS 回环。Windows 解码器逐像素核对 259 × 131 测试图、右下角 3 × 3 蓝块与相同图块的零长度引用。静止超过 15 秒仅交换 ping 和 pong，随后移动光标继续序号 4。停止回应后检查超时释放。本段不写入公开会话样例。
 
 ## 互通范围
 
 - TLS 1.2 或更高，叶证书 DER SHA-256 绑定，LRPC1、pc_auth、pair、adaptive-v3、files-v1。一次接收期间只允许一个已批准的客户端公钥和一个 display 画面连接。每条数据通道重新验证签名。
-- Mac 接收端使用原分辨率 V 帧和仅更新光标的 F 帧。接受 config 中的 office、auto 和 video 策略值，画面变化时均使用 JPEG。尚无 controller 角色、H.264、分辨率切换或独立 status 性能报告。
+- Mac 接收端使用原分辨率 V 帧和含 PNG 图块、缓存引用或光标的 F 帧。接受 config 中的 office、auto 和 video 策略值，均由同一编码器处理。尚无 controller 角色、H.264 编码、分辨率切换或独立 status 性能报告。发送统计仅在 Mac 本地可见。
 - 输入类型为 move_abs(x,y)、move(dx,dy)、button(button,down)、pointer_button(x,y,button,down)、wheel(vertical,horizontal)、pointer_wheel(x,y,vertical,horizontal)、key(code,down)、text(text)。真实模式须额外开启键鼠权限。Windows 虚拟键 91、92 对应左右 Command，0x19D 保持右 Control。支持常用物理键，尚未覆盖所有布局。
 - files-v1 每次连接执行一次 list、upload 或 download，每页最多 64 项，分块最多 65536 字节。SHA-256 和长度校验通过后才发布，重名自动编号。Mac 端只公开用户选定目录的非隐藏普通文件，不跟随链接。剪贴板仍关闭。
 

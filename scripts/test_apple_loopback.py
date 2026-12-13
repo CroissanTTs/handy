@@ -306,6 +306,7 @@ def test_swift_reconnect(service, monkeypatch, scenario):
 
 
 def test_mac_receiver(tmp_path, monkeypatch):
+    from PIL import Image
     from tests.test_apple_interop_fixture import verify_apple_sessions
     from windows import pc_client, pc_pairing
     from windows.pc_client import Peer, PeerError
@@ -424,6 +425,57 @@ def test_mac_receiver(tmp_path, monkeypatch):
                 assert len(peer.listing()[0]) == 4
                 channel.send(dict(type="ack", sequence=5))
                 channel.send(dict(type="stop"))
+
+            # A separate, unrecorded display connection starts with an empty cache.
+            released = tmp_path / "released"
+            deadline = time.monotonic() + 4
+            while not released.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(.02)
+            assert released.exists()
+            with peer.connect("adaptive-v3") as channel:
+                channel.send(configuration("office"))
+                assert channel.receive("ready")["tile"] == 64
+                assert channel.receive("state")["width"] == 259
+                decoder = Decoder()
+                expected = Image.new("RGB", (259, 131))
+                for number, tag in enumerate((b"V", b"F", b"F"), 1):
+                    kind, body = channel.packet()
+                    assert kind == tag
+                    seq, image, cursor = decoder.decode(kind, body)
+                    assert seq == number and cursor == (0, 0, False)
+                    if number == 2:
+                        expected.paste((255, 0, 0), (64, 0, 128, 32))
+                        expected.paste((0, 255, 0), (64, 32, 128, 64))
+                        expected.paste((0, 0, 255), (256, 128, 259, 131))
+                    if number == 3:
+                        assert len(body) == 19 + 16
+                        assert struct.unpack_from("!HHHHII", body, 19) == (128, 64, 64, 64, 1, 0)
+                        expected.paste(expected.crop((64, 0, 128, 64)), (128, 64))
+                    assert image.size == expected.size and image.tobytes() == expected.tobytes()
+                    channel.send(dict(type="ack", sequence=seq))
+
+                # Outlast the 15 s watchdog with only J keepalives. Motion resumes at
+                # the next sequence without sending any of the unchanged captures.
+                idle = time.monotonic()
+                channel.sock.settimeout(7)
+                while time.monotonic() - idle < 15:
+                    channel.receive("ping")
+                    channel.send(dict(type="pong"))
+                channel.send(dict(type="move_abs", x=258, y=130))
+                kind, body = channel.packet()
+                assert kind == b"F" and len(body) == 19
+                seq, image, cursor = decoder.decode(kind, body)
+                assert seq == 4 and cursor == (258, 130, True)
+                assert image.tobytes() == expected.tobytes()
+                channel.receive("ping")
+                channel.send(dict(type="pong"))
+                channel.send(dict(type="ack", sequence=4))
+                # A silent peer must still lose control despite continued static capture.
+                idle = time.monotonic()
+                with pytest.raises(PeerError, match="断开连接"):
+                    for _ in range(7):
+                        channel.receive("ping")
+                assert 13 < time.monotonic() - idle < 22
             assert child.wait(timeout=10) == 0
             verify_apple_sessions(sessions)
             if os.environ.get("HANDY_PRINT_APPLE_FIXTURE") == "1":

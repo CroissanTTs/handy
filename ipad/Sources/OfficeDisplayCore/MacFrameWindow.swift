@@ -9,17 +9,36 @@ struct MacFrameWindow {
     private var pending = Pending.none
     private(set) var sequence: UInt32 = 0
     private var earliest: TimeInterval = 0
+    private var lastActivity: TimeInterval?
+    private var waitingForIdlePong = false
 
     func remaining(at now: TimeInterval) -> TimeInterval { max(0, earliest - now) }
 
-    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, rateKbps: Int,
-                       idle: Bool) throws {
+    mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, rateKbps: Int) throws {
         guard pending == .none else { throw MacHostIdentity.Failure.protocolError }
         sequence &+= 1
         pending = .both
+        lastActivity = now
+        waitingForIdlePong = false
         // Never queue a stale capture to wait for bandwidth. Charge this payload to the next start.
-        let interval = idle ? 0.125 : 1 / Double(Self.fpsLimit)
-        earliest = max(start + interval, now + Double(bytes) / (Double(rateKbps) * 125))
+        earliest = max(start + 1 / Double(Self.fpsLimit), now + Double(bytes) / (Double(rateKbps) * 125))
+    }
+
+    /// A static capture consumes neither bandwidth credit nor a sequence number.
+    /// Return true when the viewer needs a keepalive instead of media.
+    mutating func skipped(start: TimeInterval, now: TimeInterval) throws -> Bool {
+        guard pending == .none, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
+        earliest = start + 0.125
+        guard now - lastActivity >= 3 else { return false }
+        self.lastActivity = now
+        waitingForIdlePong = true
+        return true
+    }
+
+    mutating func idlePong() -> Bool {
+        guard waitingForIdlePong, pending == .none else { return false }
+        waitingForIdlePong = false
+        return true
     }
 
     mutating func acknowledge(_ number: UInt32?) throws -> Bool {

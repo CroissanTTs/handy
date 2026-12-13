@@ -21,12 +21,18 @@ final class MacReceiverTests: XCTestCase {
         var reviews = 0, reads = 0
         var clicked = false, released = false
         var last: HostPicture?
-        let stopped = expectation(description: "user disconnect after input")
+        var samples = 0, cursor: CGPoint?
+        var metrics: MacHostMetrics?
+        let stopped = expectation(description: "unresponsive viewer released after idle")
         let pattern = SyntheticDesktop(compact: true)
         let shared = folder.appendingPathComponent("shared")
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
         let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
                                      allowInput: true, capture: {
+            if released {
+                samples += 1
+                return try MacTestPicture.sample(samples, cursor: cursor)
+            }
             reads += 1
             if reads == 5, let last {
                 return HostPicture(image: last.image, cursor: CGPoint(x: 82, y: 23))
@@ -38,7 +44,12 @@ final class MacReceiverTests: XCTestCase {
             pattern.apply(input)
             switch input {
             case .click(37, 12, 1, true): clicked = true
-            case nil where clicked && !released: released = true; stopped.fulfill()
+            case nil where clicked && !released:
+                released = true
+                do { try Data().write(to: folder.appendingPathComponent("released")) }
+                catch { XCTFail("Cannot signal display release") }
+            case .move(258, 130) where released: cursor = CGPoint(x: 258, y: 130)
+            case nil where cursor != nil: stopped.fulfill()
             default: break
             }
         }, event: { event in
@@ -62,16 +73,27 @@ final class MacReceiverTests: XCTestCase {
                     XCTFail("Mismatched check")
                 }
             case .failed: XCTFail("Listener failed")
+            case .metrics(let value) where released: metrics = value
             default: break
             }
         })
         receiver = server
         server.start()
         defer { server.stop(); receiver = nil }
-        await fulfillment(of: [stopped], timeout: 20)
+        await fulfillment(of: [stopped], timeout: 60)
         XCTAssertEqual(reviews, 2)
         XCTAssertGreaterThanOrEqual(reads, 5)
         XCTAssertTrue(released)
+        let stats = try XCTUnwrap(metrics)
+        XCTAssertEqual(stats.fullFrames, 1)
+        XCTAssertEqual(stats.tileFrames, 2)
+        XCTAssertEqual(stats.cursorFrames, 1)
+        XCTAssertEqual(stats.patches, 3)
+        XCTAssertEqual(stats.references, 1)
+        XCTAssertGreaterThan(stats.skipped, 10)
+        XCTAssertEqual(stats.bytesPerSecond, 0)
+        XCTAssertEqual(stats.framesPerSecond, 0)
+        XCTAssertNotNil(stats.firstAckMS)
     }
 }
 #endif
