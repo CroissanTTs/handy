@@ -1,0 +1,129 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+public struct PCFrame {
+    public let sequence: UInt32
+    public let image: CGImage
+    public let x, y: Int
+    public let visible: Bool
+}
+
+private struct Body {
+    var bytes: Data
+
+    mutating func take(_ count: Int) throws -> Data {
+        guard count <= bytes.count else { throw PCDecoder.Failure.truncated }
+        defer { bytes.removeFirst(count) }
+        return bytes.prefix(count)
+    }
+
+    mutating func number(_ count: Int = 2) throws -> Int {
+        try take(count).reduce(0) { ($0 << 8) | Int($1) }
+    }
+
+    mutating func image(_ format: UTType, length: Int, width: Int, height: Int) throws -> CGImage {
+        let data = try take(length)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetType(source) as String? == format.identifier,
+              CGImageSourceGetCount(source) == 1,
+              let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              metadata[kCGImagePropertyPixelWidth] as? Int == width,
+              metadata[kCGImagePropertyPixelHeight] as? Int == height,
+              let image = CGImageSourceCreateImageAtIndex(source, 0,
+                [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              image.width == width, image.height == height else { throw PCDecoder.Failure.image }
+        return image
+    }
+}
+
+/// One decoder per serial session. Discard it on any protocol failure.
+public final class PCDecoder {
+    public enum Failure: Error { case truncated, header, sequence, image, tile, unsupported }
+    private var canvas: CGContext?
+    private var snapshot: CGImage?
+    private var cache = [Int: CGImage]()
+    private var pending: UInt32?
+    private var last: UInt32?
+    private var changed = false
+
+    public init() {}
+
+    public func decode(_ kind: OfficeWire.Kind, _ payload: Data) throws -> PCFrame? {
+        guard kind == .tiles || kind == .visual else { throw Failure.unsupported }
+        var body = Body(bytes: payload)
+        guard payload.count <= 1_048_576, try body.number(1) == 1 else { throw Failure.header }
+        let flags = try body.number(1), sequence = try UInt32(body.number(4))
+        let width = try body.number(), height = try body.number()
+        let x = try body.number(), y = try body.number(), visible = try body.number(1)
+        guard flags <= 3, visible <= 1, x < width, y < height,
+              max(width, height) <= 4096, width * height <= 8_847_360 else { throw Failure.header }
+        let reset = flags & 1 != 0, complete = flags & 2 != 0
+        if let pending {
+            guard kind == .tiles, !reset, pending == sequence else { throw Failure.sequence }
+        } else if let last, sequence != last &+ 1 {
+            throw Failure.sequence
+        }
+        if reset || kind == .visual {
+            cache.removeAll(keepingCapacity: true)
+            canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                               bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            canvas?.setBlendMode(.copy)
+            canvas?.interpolationQuality = .none
+            changed = true
+        }
+        guard let canvas, canvas.width == width, canvas.height == height else { throw Failure.header }
+        if kind == .visual {
+            let size = try body.number(4)
+            guard complete, body.bytes.count == size else { throw Failure.truncated }
+            let jpeg = try body.image(.jpeg, length: size, width: width, height: height)
+            canvas.draw(jpeg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        } else {
+            let copies = try body.number(), patches = try body.number()
+            guard copies <= 1, patches <= 4096 else { throw Failure.tile }
+            // CGImage crops from the top left. Quartz draws from the bottom left.
+            func destination(_ x: Int, _ y: Int, _ w: Int, _ h: Int) throws -> CGRect {
+                guard w > 0, h > 0, x + w <= width, y + h <= height else { throw Failure.tile }
+                return CGRect(x: x, y: height - y - h, width: w, height: h)
+            }
+            if copies == 1 {
+                let sx = try body.number(), sy = try body.number()
+                let dx = try body.number(), dy = try body.number()
+                let w = try body.number(), h = try body.number()
+                let target = try destination(dx, dy, w, h)
+                guard sx + w <= width, sy + h <= height,
+                      let crop = canvas.makeImage()?.cropping(to: CGRect(x: sx, y: sy, width: w, height: h))
+                else { throw Failure.tile }
+                canvas.draw(crop, in: target)
+            }
+            for _ in 0..<patches {
+                let px = try body.number(), py = try body.number()
+                let w = try body.number(), h = try body.number()
+                let id = try body.number(4), size = try body.number(4)
+                let target = try destination(px, py, w, h)
+                guard (1...256).contains(id), max(w, h) <= 64 else { throw Failure.tile }
+                if size > 0 {
+                    cache[id] = try body.image(.png, length: size, width: w, height: h)
+                }
+                guard let tile = cache[id], tile.width == w, tile.height == h else { throw Failure.tile }
+                canvas.draw(tile, in: target)
+            }
+            guard body.bytes.isEmpty else { throw Failure.tile }
+            changed = changed || copies > 0 || patches > 0
+            if !complete {
+                pending = sequence
+                return nil
+            }
+        }
+        pending = nil
+        last = sequence
+        if changed {
+            snapshot = canvas.makeImage()
+            changed = false
+        }
+        guard let snapshot else { throw Failure.image }
+        return PCFrame(sequence: sequence, image: snapshot, x: x, y: y, visible: visible == 1)
+    }
+}

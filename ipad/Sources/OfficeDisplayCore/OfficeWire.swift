@@ -27,7 +27,7 @@ public enum OfficeWire {
         guard bytes.count == headerLength else { throw Failure.invalidHeader }
         let prefix = Array(bytes)
         let length = prefix.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
-        guard length >= 1 else { throw Failure.invalidLength }
+        guard length >= 2 else { throw Failure.invalidLength }
         guard let kind = Kind(rawValue: prefix[4]) else { throw Failure.unknownKind }
         let payloadBytes = length - 1
         guard payloadBytes <= (kind == .json ? jsonLimit : mediaLimit) else {
@@ -91,7 +91,7 @@ public enum OfficeWire {
         try jsonPacket(["type": "pong"])
     }
 
-    private static func jsonPacket<T: Encodable>(_ value: T) throws -> Data {
+    static func jsonPacket<T: Encodable>(_ value: T) throws -> Data {
         let body = try JSONEncoder().encode(value)
         guard body.count <= jsonLimit else { throw Failure.invalidLength }
         let length = body.count + 1
