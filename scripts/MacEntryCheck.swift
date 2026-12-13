@@ -512,9 +512,19 @@ struct MacEntryCheck {
         var stats = MacHostMetrics(start: 0)
         fake.setup?.event(.metrics(stats))
         settle(sample)
-        guard find(sample, "share.invite") == nil else { throw Failure("Invitation before first ACK") }
+        guard find(sample, "share.invite") == nil, find(sample, "share.rotate") == nil else {
+            throw Failure("Invitation or rotation before first ACK")
+        }
         _ = stats.acknowledge(sent: 0, at: 0.1)
         fake.setup?.event(.metrics(stats))
+        settle(sample)
+        try visible(sample, "share.rotate", "切换测试图横竖方向").performClick(nil)
+        fake.setup?.event(.resizing(true))
+        settle(sample)
+        guard find(sample, "share.invite") == nil, find(sample, "share.rotate")?.isEnabled == false else {
+            throw Failure("Invitation or rotation during resize")
+        }
+        fake.setup?.event(.resizing(false))
         settle(sample)
         try visible(sample, "share.invite", "邀请一台控制设备").performClick(nil)
         settle(sample)
@@ -529,12 +539,18 @@ struct MacEntryCheck {
         }
         fake.setup?.event(.companion(.connected))
         settle(sample)
+        fake.setup?.event(.resizing(true))
+        fake.setup?.event(.companion(.approved))
+        settle(sample)
         try visible(sample, "share.revoke", "撤销第二台设备").performClick(nil)
+        settle(sample)
+        guard find(sample, "share.invite") == nil else { throw Failure("Revocation reopened input early") }
+        fake.setup?.event(.resizing(false))
         settle(sample)
         guard fake.revocations == 1, fake.stops == 0, find(sample, "share.invite") != nil else {
             throw Failure("Companion revocation disturbed the display")
         }
-        print("Manual invite, independent review and revoke passed")
+        print("Manual invite, independent review, resize pause and revoke passed")
         fake.setup?.event(.failed)
         settle(sample)
         guard fake.stops == 1, fake.decisions == 0, fake.setup?.controllerSize() == nil,

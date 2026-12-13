@@ -668,6 +668,139 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(captures, 12)
     }
 
+    func testResizeFencesStaleInputEvenIfDimensionsRevertWhileDraining() async throws {
+        for revert in [false, true] {
+            var picture = try MacTestPicture.draw(259, 131, cursor: CGPoint(x: 1, y: 1))
+            var displayed = false, sampledResize = false
+            var inputs = [PCInput?]()
+            var state = MacCompanionState.closed
+            let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+                if picture.image.width == 128 { sampledResize = true }
+                return picture
+            }, input: { if displayed { inputs.append($0) } }, observe: { event in
+                if case .metrics(let value) = event { displayed = value.firstAckMS != nil }
+                if case .companion(let next) = event { state = next }
+            })
+            defer { receiver.stop() }
+            let display = try await startDisplay(key, port, pin)
+            defer { display.link.cancel() }
+            try await waitForHost { displayed }
+            try await display.send(PCInput.key(17, true).packet(.desktop))
+            try await display.send(PCInput.click(250, 110, 1, true).packet(.desktop))
+            try await waitForHost { inputs.count == 2 }
+            let second = try MacTestPicture.draw(259, 131, cursor: CGPoint(x: 2, y: 1))
+            picture = second
+            let delta = try OfficeWire.header(await display.read(5, timeout: 3))
+            XCTAssertEqual(delta.kind, .tiles)
+            _ = try await display.read(delta.payloadBytes, timeout: 3)
+            receiver.inviteController()
+            XCTAssertEqual(state, .waiting)
+            picture = try MacTestPicture.draw(128, 64)
+            try await waitForHost { sampledResize }
+            XCTAssertEqual(state, .closed)
+            let released: [PCInput?] = [.key(17, true), .click(250, 110, 1, true), .button(1, false), .key(17, false)]
+            XCTAssertEqual(inputs, released)
+            if revert { picture = second }
+            try await display.send(PCInput.text("旧画面").packet(.desktop))
+            try await display.message(["type": "ack", "sequence": 2])
+            if !revert {
+                let size = try await controllerReply(display, "state")
+                XCTAssertEqual(size["width"] as? Int, 128)
+            }
+            let fresh = try OfficeWire.header(await display.read(5, timeout: 3))
+            XCTAssertEqual(fresh.kind, .visual)
+            let data = try await display.read(fresh.payloadBytes, timeout: 3)
+            let frame = try XCTUnwrap(PCDecoder().decode(fresh.kind, data))
+            XCTAssertEqual(frame.sequence, 3)
+            XCTAssertEqual(frame.image.width, revert ? 259 : 128)
+            receiver.inviteController()
+            XCTAssertEqual(state, .closed)
+            try await display.message(["type": "ack", "sequence": 2])
+            try await display.message(["type": "pong"])
+            for stale in [PCInput.move(1, 1), .key(17, false), .click(250, 110, 1, false),
+                          .scrollAt(x: 252, y: 111, vertical: 120, horizontal: 0), .relative(5, 1)] {
+                try await display.send(stale.packet(.desktop))
+            }
+            try await display.message(["type": "ack", "sequence": 3])
+            try await display.send(PCInput.move(127, 63).packet(.desktop))
+            try await waitForHost { inputs.last == .some(.move(127, 63)) }
+            XCTAssertEqual(inputs, released + [.move(127, 63)])
+            receiver.inviteController()
+            XCTAssertEqual(state, .waiting)
+        }
+    }
+
+    func testCompanionResizeReleasesDragAndReconnectsOnlyOnConfirmedDesktop() async throws {
+        var picture = try MacTestPicture.draw(259, 131)
+        var state = MacCompanionState.closed, displayed = false
+        var inputs = [PCInput?]()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { picture }, input: { if displayed { inputs.append($0) } }, observe: { event in
+                if case .companion(let next) = event { state = next }
+                if case .metrics(let metrics) = event { displayed = metrics.firstAckMS != nil }
+            })
+        defer { receiver.stop() }
+        let display = try await startDisplay(key, port, pin)
+        defer { display.link.cancel() }
+        try await waitForHost { displayed }
+        receiver.inviteController()
+        let guest = Curve25519.Signing.PrivateKey()
+        var check: String?
+        let pair = try await channel(.pair, key: guest, port: port, pin: pin) { check = $0 }
+        defer { pair.link.cancel() }
+        try await waitForHost { state != .waiting }
+        guard case .review(let id, _, let code) = state, code == check else { return XCTFail("Missing review") }
+        receiver.decide(id, allow: true)
+        _ = try await controllerReply(pair, "paired")
+        func connect(width: Int, height: Int) async throws -> PCStream {
+            let link = try await channel(.desktop, key: guest, port: port, pin: pin)
+            try await link.send(PCMode.control.configuration())
+            let ready = try await controllerReply(link, "ready")
+            XCTAssertEqual(ready["width"] as? Int, width)
+            XCTAssertEqual(ready["height"] as? Int, height)
+            XCTAssertEqual(ready["capabilities"] as? [String], ["input"])
+            _ = try await controllerReply(link, "state")
+            return link
+        }
+        let first = try await connect(width: 259, height: 131)
+        defer { first.link.cancel() }
+        try await display.send(PCInput.key(17, true).packet(.desktop))
+        try await waitForHost { inputs.count == 1 }
+        try await first.send(PCInput.key(0x11d, true).packet(.control))
+        try await first.send(PCInput.button(1, true).packet(.control))
+        try await waitForHost { inputs.count == 2 }
+        picture = try MacTestPicture.draw(131, 259)
+        _ = try await controllerReply(display, "state")
+        let full = try OfficeWire.header(await display.read(5, timeout: 3))
+        XCTAssertEqual(full.kind, .visual)
+        _ = try await display.read(full.payloadBytes, timeout: 3)
+        XCTAssertEqual(inputs, [.key(17, true), .button(1, true), .button(1, false), .key(17, false)])
+        let ended = try await controllerReply(first, "error")
+        XCTAssertEqual(ended["code"] as? Int, -6)
+        try await waitForHost { state == .approved }
+        let early = try await channel(.desktop, key: guest, port: port, pin: pin)
+        defer { early.link.cancel() }
+        let paused = try await controllerReply(early, "error")
+        XCTAssertEqual(paused["code"] as? Int, -6)
+        try await display.message(["type": "ack", "sequence": 2])
+        try await display.send(PCInput.text("已更新").packet(.desktop))
+        try await waitForHost { inputs.last == .some(.text("已更新")) }
+        let next = try await connect(width: 131, height: 259)
+        defer { next.link.cancel() }
+        try await next.send(PCInput.move(130, 258).packet(.control))
+        try await waitForHost { inputs.last == .some(.move(130, 258)) }
+        try await display.message(["type": "stop"])
+        try await waitForHost { state == .closed && inputs.last == .some(nil) }
+        displayed = false
+        let replacement = try await startDisplay(key, port, pin)
+        defer { replacement.link.cancel() }
+        try await waitForHost { displayed }
+        let expired = try await channel(.desktop, key: guest, port: port, pin: pin)
+        defer { expired.link.cancel() }
+        let refusal = try await controllerReply(expired, "error")
+        XCTAssertEqual(refusal["code"] as? Int, -2)
+    }
+
     func testResizeResamplesAfterDrainAndRejectsFuturePresentation() async throws {
         var captures = 0, width = 259
         let resize = expectation(description: "Speculative resize")

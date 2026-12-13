@@ -195,18 +195,22 @@ final class PCSessionTests: XCTestCase {
         let released = URL(fileURLWithPath: directory).appendingPathComponent("released-2")
         let feedback = expectation(description: "Controller moved the cursor and reconnected for text")
         let closed = expectation(description: "Display stopped")
-        var done = false
+        var done = false, rotated = false
         weak var display: PCSession?
         let client = PCSession(identity: key, mode: .view, pair: false) { event in
             switch event {
             case .frame(let frame):
-                XCTAssertEqual([frame.image.width, frame.image.height], [128, 64])
+                XCTAssertEqual([frame.image.width, frame.image.height], rotated ? [64, 128] : [128, 64])
                 if frame.sequence == 1 { XCTAssertEqual([frame.x, frame.y], [17, 6]) }
                 display?.presented(frame.sequence)
-                if !done, frame.x == 29, frame.y == 0, FileManager.default.fileExists(atPath: released.path) {
+                if rotated { XCTAssertEqual([frame.x, frame.y], [63, 29]) }
+                if rotated, !done, FileManager.default.fileExists(atPath: released.path) {
                     done = true
                     feedback.fulfill()
                 }
+            case .displayPending:
+                XCTAssertFalse(rotated)
+                rotated = true
             case .closed(let reason):
                 XCTAssertTrue(done, reason)
                 closed.fulfill()

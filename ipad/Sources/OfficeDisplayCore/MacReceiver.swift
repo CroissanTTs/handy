@@ -9,6 +9,7 @@ public enum MacCompanionState: Equatable {
 
 public enum MacHostEvent {
     case companion(MacCompanionState)
+    case resizing(Bool)
     case metrics(MacHostMetrics)
     case controlling(width: Int, height: Int)
     case listening(UInt16), review(UUID, String, String), authorized, sharing, fileSessions(Int), disconnected, failed
@@ -39,7 +40,8 @@ public final class MacReceiver {
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared != nil,
         controllerSize: controllerSize, capture: capture,
-        input: { [weak self] in self?.route($0, from: .primary) }, event: event)
+        input: { [weak self] in self?.route($0, from: .primary) },
+        event: { [weak self] in self?.primaryEvent($0) })
     private var companion: MacPeer?
     private var controllerKey: String?
     private var invitation: Task<Void, Never>?
@@ -143,7 +145,8 @@ public final class MacReceiver {
                     return try await channel.message(["type": "denied"])
                 }
             } else if proof.key == controllerKey, let companion, invited === companion {
-                guard proof.codec == .desktop, companionSize() != nil else { throw TransferError.permission }
+                guard proof.codec == .desktop else { throw TransferError.permission }
+                guard companionSize() != nil else { return try await channel.message(["type": "error", "code": -6]) }
                 guard companion.active == nil else { return try await channel.message(["type": "error", "code": -3]) }
                 companion.begin(link)
             } else {
@@ -237,12 +240,23 @@ public final class MacReceiver {
         event(.companion(.closed))
     }
 
+    private func primaryEvent(_ update: MacHostEvent) {
+        if case .resizing(true) = update {
+            for up in ownership.release() { input(up) }
+            // The display ACK cannot order input still in flight on a separate TCP link.
+            // Keep its approved key but require a fresh channel with the new dimensions.
+            if controllerKey != nil { companion?.endForResize() }
+            else { revokeController() }
+        }
+        event(update)
+    }
+
     private func companionEvent(_ update: MacHostEvent) {
         guard companion != nil else { return }
         switch update {
         case .controlling: event(.companion(.connected))
         case .disconnected:
-            if controllerKey != nil, companionSize() != nil { event(.companion(.approved)) }
+            if controllerKey != nil, controllerSize?() != nil { event(.companion(.approved)) }
             else { revokeController() }
         default: break
         }
@@ -297,6 +311,8 @@ private final class MacPeer {
     private var rateKbps = 4096
     private var lastInput: TimeInterval?
     private var geometry: (Int, Int)?
+    private enum Resize: Equatable { case idle, resampling, awaiting(UInt32) }
+    private var resize = Resize.idle
     private var awaitingControllerPong = false
     private var windowStart: TimeInterval = 0
     private var messageCount = 0
@@ -314,7 +330,7 @@ private final class MacPeer {
     }
 
     var displayedSize: (Int, Int)? {
-        stage == .stream && metrics.firstAckMS != nil ? geometry : nil
+        stage == .stream && resize == .idle && metrics.firstAckMS != nil ? geometry : nil
     }
 
     var review: (UUID, String)? { stage == .review ? pending : nil }
@@ -336,6 +352,11 @@ private final class MacPeer {
 
     func noteInput() { lastInput = ProcessInfo.processInfo.systemUptime }
 
+    func endForResize() {
+        guard stage == .config || stage == .controller else { return }
+        send(["type": "error", "code": -6], final: true)
+    }
+
     func close() {
         guard let link = active else { return }
         active = nil
@@ -346,6 +367,7 @@ private final class MacPeer {
         watchdog?.cancel()
         pending = nil
         geometry = nil
+        resize = .idle
         awaitingControllerPong = false
         lastInput = nil
         frames = MacFrameWindow()
@@ -378,14 +400,14 @@ private final class MacPeer {
         guard let link = active, stage != .closing else { return }
         link.receive(minimumIncompleteLength: 5, maximumLength: 5) { [weak self, weak link] data, _, _, _ in
             MainActor.assumeIsolated {
-                guard let self, let link, self.active === link else { return }
+                guard let self, let link, self.active === link, self.stage != .closing else { return }
                 guard let data, let header = try? OfficeWire.header(data), header.kind == .json else {
                     return self.close()
                 }
                 link.receive(minimumIncompleteLength: header.payloadBytes, maximumLength: header.payloadBytes) {
                     [weak self, weak link] body, _, _, _ in
                     MainActor.assumeIsolated {
-                        guard let self, let link, self.active === link else { return }
+                        guard let self, let link, self.active === link, self.stage != .closing else { return }
                         guard let body, body.count == header.payloadBytes else { return self.close() }
                         do {
                             try self.handle(body)
@@ -465,6 +487,10 @@ private final class MacPeer {
             if r.type == "ack" {
                 guard stage == .stream else { throw invalid }
                 guard let sent = try frames.acknowledge(r.sequence, at: now) else { return }
+                if case .awaiting(let sequence) = resize, r.sequence == sequence {
+                    resize = .idle
+                    event(.resizing(false))
+                }
                 // Never extend another frame's life by accepting a partial or repeated ACK.
                 if let deadline = frames.ackDeadline { timeout(deadline - now) }
                 else { timeout(15 + frames.remaining(at: now)) }
@@ -474,7 +500,8 @@ private final class MacPeer {
                 return
             }
             guard let (w, h) = geometry else { throw invalid }
-            guard allowInput else {
+            // Drop late old-canvas events before checking their coordinates against the new size.
+            guard allowInput, resize == .idle else {
                 if ["move_abs", "pointer_button", "pointer_wheel", "move", "wheel", "button", "key", "text"]
                     .contains(r.type) { return }
                 throw invalid
@@ -592,6 +619,18 @@ private final class MacPeer {
         let picture = try await capture()
         let captured = ProcessInfo.processInfo.systemUptime
         try Task.checkCancellation()
+        guard active === current, stage == .stream else { return }
+        let w = picture.image.width, h = picture.image.height
+        if let geometry, geometry != (w, h), resize == .idle {
+            resize = .resampling
+            event(.resizing(true))
+        }
+        if resize == .resampling {
+            // Never send a stale speculative sample. Even if the size reverts while draining,
+            // send a full image so there is a definite ACK to reopen the input path.
+            guard frames.count == 0 else { return frames.waitForDrain() }
+            encoder = MacFrameEncoder(rateKbps: rateKbps)
+        }
         let number = frames.sequence &+ 1
         let encoded: MacFrameEncoder.Encoded?
         do {
@@ -611,7 +650,6 @@ private final class MacPeer {
             return
         }
 
-        let w = picture.image.width, h = picture.image.height
         if geometry == nil {
             ready(width: w, height: h)
         }
@@ -621,6 +659,7 @@ private final class MacPeer {
                   "adapted": false, "reason": "disabled"])
         }
         try frames.sent(start: started, now: now, bytes: encoded.wire.count, delta: encoded.isDelta)
+        if resize == .resampling { resize = .awaiting(number) }
         // A full window stops sampling, so publish a new peak even before the next one-second sample.
         if frames.count > metrics.peakPendingFrames { report = true }
         metrics.observe(frames)

@@ -4,7 +4,7 @@
 
 ## 在 Mac 上找到合成联调
 
-1. 在构建这份开发版的 Mac 上打开 `build/Apple-021/HandyMac.app`，确认左上角显示「构建 21」。构建 12 至 21 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 20 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
+1. 在构建这份开发版的 Mac 上打开 `build/Apple-022/HandyMac.app`，确认左上角显示「构建 22」。构建 12 至 22 的 TCP、TLS 和 hello 对照步骤相同。已打开构建 12 至 21 时可继续用它完成对照。本地产物未提交，也可在 Xcode 选择 HandyMac 运行。若要换版本，请等本次会话结束，由本机用户停止接收并退出，再打开新版。
 2. 首页右上角点击「合成联调」，确认出现四色图和「接收已关闭」。这一步只预览测试图。手动点击「开始接收」后，左上角应显示「合成联调」和「正在等待电脑连接」。
 3. Windows 端输入 Mac 地址并选择远程桌面。核实设备、两端安全码和「合成联调 · 仅测试图」后，再由 Mac 用户允许。无需授权真实桌面或键鼠。完成后点击「停止接收并撤销授权」。
 
@@ -144,7 +144,7 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 
 ## iPad 显示 Mac，iPhone 控制
 
-构建 21 支持一台主设备接收画面，另一台设备发送键鼠和文字。先用「合成联调」验证。该模式只显示色块和模拟光标，不会操作 Mac 上的真实应用。
+从构建 21 起，支持一台主设备接收画面，另一台设备发送键鼠和文字。先用「合成联调」验证。该模式只显示色块和模拟光标，不会操作 Mac 上的真实应用。
 
 1. 在 Mac 手动开始接收。iPad 选择「仅显示」并连接。两端核对安全码后，等待 iPad 出现画面。
 2. 在 Mac 当前接收页点「邀请一台控制设备」。iPhone 选择「仅控制」，填入同一台 Mac 的地址。初次配对点「连接」，此前配对过则点「重新请求授权」。
@@ -155,6 +155,14 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 需要操作真实应用时，请在 Mac 的「共享此 Mac」同时开启主屏幕和键鼠权限，按系统提示手动授权。只共享画面时没有邀请入口。iPad 的「仅显示」限制本机输入，主设备在 Mac 上仍有本次勾选的权限。请只批准可信设备。第二台设备不能获取画面、文件或剪贴板，但即使选择「纯文字输入」，也拥有键鼠权限。
 
 两台设备共用一个键盘和指针。任一设备按住修饰键都会影响另一台的操作。两台都按住同一个键时，最后一方松开才会生效。拖拽期间，另一台设备的移动、点击和滚动会被忽略，直到拖拽方松开全部按钮或断开。
+
+### 切换画面方向与恢复控制
+
+构建 22 的「合成联调」在首帧确认后提供「切换测试图横竖方向」。它只切换测试图的宽高，不改 Mac 的分辨率。可在 iPad 上显示测试图，用 iPhone 操作，再在 Mac 上点击这个按钮。
+
+- 主设备继续显示同一会话。画面尺寸变化时，Mac 会松开已按下的键和鼠标按钮，丢弃过渡期间的输入。在主设备确认新画面后，请用新的触控或按键继续。
+- 已批准的第二台设备会断开，可能显示「对方输入不可用」。主设备显示新画面后，在第二台设备点「连接」即可，无需重复配对。尚未批准的邀请会取消。若主桌面本身断开，仍须重新邀请。
+- 只旋转手中的 iPhone、iPad 或改变查看窗口大小时，远端桌面尺寸通常不变。触控区域按可见画面重新计算，黑边的点击无效。窗口模式下，iPad 界面可能保持原方向。
 
 ## Windows 控制 Mac
 
@@ -214,6 +222,8 @@ HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loop
 swift test --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'
 HANDY_TEST_DISPLAY_SIMULATOR='iPad Pro 11-inch (M5)' HANDY_TEST_SIMULATOR='iPhone 17 Pro' \
   python -m pytest -q 'scripts/test_apple_loopback.py::test_swift_mac_controller[companion]'
+# 复测切换尺寸、旧输入、主桌面断线及合成测试图
+swift test --package-path ipad --filter 'TransferPermissionTests.testResize|TransferPermissionTests.testCompanionResize|MacFrameWindowTests.testSyntheticOrientation'
 # 复测并行桌面、文件中断、重试与回执丢失
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_file_recovery
 swift test --package-path ipad --filter TransferPermissionTests.testInterruptedUpload
@@ -222,6 +232,14 @@ python -m pytest -q scripts/test_apple_diagnostics.py
 xcodegen generate --spec scripts/touch-ui/project.yml
 xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -parallel-testing-enabled NO
+# iPad 窗口内验证横竖布局、触点和拖拽中切换远端画布
+xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
+  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' -parallel-testing-enabled NO
+# 单独运行 iPad 全屏测试程序。以下选项只应用于测试工程
+TEST_RUNNER_HANDY_TEST_FULLSCREEN=1 xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj \
+  -scheme TouchChecks -only-testing:TouchUITests/TouchUITests/testRotatedViewportAndRemoteResizeDuringDrag \
+  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' -parallel-testing-enabled NO \
+  INFOPLIST_KEY_UIRequiresFullScreen=YES
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_desktop
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_hello_only
 # 在已安装的模拟器上运行 Swift 包测试，按本机设备名选择目的地

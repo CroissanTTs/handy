@@ -6,7 +6,8 @@ import Foundation
 /// Input only moves the synthetic marker and changes the activity bar. Text is never retained.
 @MainActor
 public final class SyntheticDesktop {
-    private let width, height: Int
+    private var width, height: Int
+    private var rotateNextCapture = false
     private var x = 17, y = 6
     private var buttons = Set<Int>()
     private var activity = 0
@@ -19,6 +20,10 @@ public final class SyntheticDesktop {
         height = compact ? 64 : 540
     }
 
+    /// Change only the test bitmap, at the start of the next sample. Keep the old
+    /// coordinate space intact until any outstanding media has made room.
+    public func requestRotation() { rotateNextCapture = true }
+
     public func apply(_ event: PCInput?) {
         func position(_ px: Int, _ py: Int) {
             x = max(0, min(width - 1, px))
@@ -28,6 +33,8 @@ public final class SyntheticDesktop {
             if down { buttons.insert(b) } else { buttons.remove(b) }
         }
         guard let event else {
+            rotateNextCapture = false
+            if width < height { swap(&width, &height) }
             x = 17; y = 6
             buttons.removeAll()
             activity = 0
@@ -45,6 +52,11 @@ public final class SyntheticDesktop {
     }
 
     public func capture() throws -> HostPicture {
+        if rotateNextCapture {
+            rotateNextCapture = false
+            (x, y) = width > height ? (height - 1 - y, x) : (y, width - 1 - x)
+            swap(&width, &height)
+        }
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
             bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw PCDecoder.Failure.image }

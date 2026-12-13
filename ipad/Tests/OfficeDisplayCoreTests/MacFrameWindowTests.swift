@@ -214,6 +214,29 @@ final class MacFrameWindowTests: XCTestCase {
     }
 
     @MainActor
+    func testSyntheticOrientationUsesTheNextCaptureAndResetsOnDisconnect() throws {
+        let pattern = SyntheticDesktop(compact: true)
+        pattern.apply(.move(120, 7))
+        pattern.requestRotation()
+        XCTAssertTrue(pattern.inputSize == (128, 64))
+        let portrait = try pattern.capture()
+        XCTAssertEqual([portrait.image.width, portrait.image.height], [64, 128])
+        XCTAssertEqual(portrait.cursor, CGPoint(x: 56, y: 120))
+        pattern.requestRotation()
+        let restored = try pattern.capture()
+        XCTAssertEqual([restored.image.width, restored.image.height], [128, 64])
+        XCTAssertEqual(restored.cursor, CGPoint(x: 120, y: 7))
+        pattern.requestRotation()
+        _ = try pattern.capture()
+        pattern.apply(nil)
+        XCTAssertTrue(pattern.inputSize == (128, 64))
+        XCTAssertEqual(try pattern.capture().cursor, CGPoint(x: 17, y: 6))
+        pattern.requestRotation()
+        pattern.apply(nil)
+        XCTAssertEqual(try pattern.capture().image.width, 128)
+    }
+
+    @MainActor
     func testIdenticalCanvasUsesCursorPacketThenResetsOnChange() async throws {
         let pattern = SyntheticDesktop(compact: true)
         let picture = try pattern.capture()

@@ -352,8 +352,24 @@ Apple 查看器只在本机计算，沿用现有消息和确认时机。累计�
 ### 复测方式
 
 - `swift test --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'` 检查键位别名、拖拽互斥、异常断线、拒绝跨角色、撤销、授权过期和主桌面断开。超时用例将邀请期限缩短到 1 秒，同时验证待确认的请求不会延长期限。
-- `python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller` 分别执行单控制器和双设备两组。双设备测试中，独立 Swift 查看器收到 128 × 64 合成图并确认首帧后，测试主机才邀请另一台设备。控制端移动光标、滚动、按键、按住鼠标按钮、发送文字并断开，之后以同一身份重连发送含换行和 emoji 的文字。查看器在第二次断开后仍须收到光标从 (17, 6) 移至 (29, 0) 的画面。
+- `python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller` 分别执行单控制器和双设备两组。双设备测试中，独立 Swift 查看器收到 128 × 64 合成图并确认首帧后，测试主机才邀请另一台设备。控制端移动光标、滚动、按键、按住鼠标按钮、发送文字并断开，之后以同一身份重连发送含换行和 emoji 的文字。初始光标为 (17, 6)，控制端将其移至 (29, 0)。从构建 22 起，两次连接之间还会切换到 64 × 128 测试图。查看器在第二次断开后仍须收到光标位于 (63, 29) 的纵向画面。
 - [双模拟器命令](../apple-prototype.md#验证和限制)使用 `HANDY_TEST_DISPLAY_SIMULATOR` 指定显示端、`HANDY_TEST_SIMULATOR` 指定控制端。省略两者时使用独立 Mac 测试进程。iPad 和 iPhone 模拟器互换角色均已通过。检查的是本机 TLS、解码和合成输入。未测移动真机、物理显示刷新或 Windows 跨机控制。
+
+## 构建 22 的画面尺寸变化
+
+使用已有 `state`、V 帧、累计 ACK 和错误码，不新增协议字段。改变查看器本地窗口尺寸不会主动要求 Mac 调整真实分辨率。
+
+1. Mac 采集到与已发送尺寸不同的画面时，先暂停输入并逆序释放两端持有的按键与按钮，共用键只释放一次。取消未完成的邀请。主连接继续处理心跳、ACK 和停止请求。旧画布的移动、点击、滚动、按键和文字直接丢弃，避免按新尺寸解释旧坐标。
+2. 等待旧画面的未确认队列清空，再采集最新画面。尺寸确实改变时先发 `state`，再发完整 JPEG。若在等待期间又恢复原尺寸，仍发完整 JPEG。继续使用原序号和码率预算。仅对这张完整画面的有效 ACK 恢复主连接输入，重复 ACK 和 pong 均无效。初次建连的输入时序不变。
+3. 主连接的 ACK 无法保证另一条 TCP 连接上的旧输入已送完。Mac 用 `-6` 结束第二台设备的旧控制连接，保留已批准公钥。新画面确认前再次连接也返回 `-6`。确认后须重新签名并读取新尺寸。主桌面断开后公钥失效，即使主设备已重连，旧控制设备仍收到 `-2`。
+4. 真实共享时，Mac 在主显示器标识变化时结束当前显示连接。收到输入时若当前逻辑边界与采集时不同，先释放按键和按钮，避免用新边界映射旧像素。合成模式的横竖切换只在下一次采样时改变测试图。
+
+### 复测方式
+
+- `TransferPermissionTests.testResizeFencesStaleInputEvenIfDimensionsRevertWhileDraining` 在第二帧待确认时缩小画布或短暂改变后恢复。注入迟到的点击、滚动、按键及文本，确认不误点、不中断，第三帧确认后新输入可用。
+- `TransferPermissionTests.testCompanionResizeReleasesDragAndReconnectsOnlyOnConfirmedDesktop` 在两端按住同一修饰键且第二台设备拖拽时改变宽高，核对松键顺序、旧控制连接关闭、新坐标边界及主设备重连后拒绝旧授权。
+- `test_mac_receiver` 通过 Windows Python 查看器在新 JPEG 后重发旧 ACK 和合成输入。双设备回环还覆盖 Swift 与 Windows Python 控制端在横竖切换后重新连接。均未使用真实设备授权或操作系统输入。
+- [移动模拟器复测](../apple-prototype.md#验证和限制)使用实际显示和触控组件。检查触点映射、黑边、拖拽中更换横竖画布后只松一次按钮及新手势。iPad 窗口模式下调整测试区宽高，另用全屏测试工程请求窗口转向。正式应用未强制全屏。
 
 ## 互通范围
 

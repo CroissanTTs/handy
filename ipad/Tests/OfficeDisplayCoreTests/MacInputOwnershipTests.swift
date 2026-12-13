@@ -2,6 +2,19 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class MacInputOwnershipTests: XCTestCase {
+    func testResizeReleasesSharedKeysAndMultipleButtonsExactlyOnce() {
+        var input = MacInputOwnership()
+        _ = input.accept(.key(17, true), from: .primary)
+        _ = input.accept(.button(3, true), from: .companion)
+        _ = input.accept(.key(0x11d, true), from: .companion)
+        _ = input.accept(.key(65, true), from: .primary)
+        _ = input.accept(.click(18, 8, 1, true), from: .companion)
+        XCTAssertEqual(input.release(), [.button(1, false), .key(65, false), .button(3, false), .key(17, false)])
+        XCTAssertTrue(input.release().isEmpty)
+        XCTAssertNil(input.accept(.click(18, 8, 1, false), from: .companion))
+        XCTAssertNotNil(input.accept(.move(1, 1), from: .primary))
+    }
+
     func testWireAliasesAndReverseReleasePreserveTheOtherOwnersModifier() {
         var input = MacInputOwnership()
         XCTAssertEqual(input.accept(.key(17, true), from: .primary), .key(17, true))

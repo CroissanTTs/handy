@@ -81,6 +81,7 @@ private final class Sharing: ObservableObject {
     @Published private(set) var receiver: (any MacListener)?
     @Published var review: (UUID, String, String)?
     @Published private(set) var companion: MacCompanionState = .closed
+    @Published private(set) var resizing = false
     @Published var control = false
     @Published var display = true
     @Published var folder: URL?
@@ -91,6 +92,7 @@ private final class Sharing: ObservableObject {
     @Published var note = "接收已关闭"
     private var approved = false
     private var dimensions = CGSize.zero
+    private var capturedBounds = CGRect.zero
     private var displayID: CGDirectDisplayID?
     private var controllerOnly = false
     private var keys = MacKeyState()
@@ -102,6 +104,7 @@ private final class Sharing: ObservableObject {
     var access: MacSharingAccess { MacSharingAccess(display: display, control: control, folder: folder) }
 
     var indicator: String {
+        if resizing { return "正在等待主设备确认新画面" }
         switch companion {
         case .review: return "请核对第二台设备的安全码"
         case .connected: return "第二台控制设备已连接"
@@ -112,6 +115,11 @@ private final class Sharing: ObservableObject {
 
     var permissions: String {
         synthetic ? "操作合成色块（不共享真实桌面、键鼠或文件）" : access.permissions
+    }
+
+    func rotatePattern() {
+        guard synthetic, metrics?.firstAckMS != nil, !resizing else { return }
+        pattern.requestRotation()
     }
 
     private func controllerSize() -> (Int, Int)? {
@@ -165,6 +173,7 @@ private final class Sharing: ObservableObject {
                 case .listening: self.note = "正在等待设备连接"
                 case .review(let id, let name, let code): self.review = (id, name, code)
                 case .companion(let state): self.companion = state
+                case .resizing(let pending): self.resizing = pending
                 case .authorized: self.approved = true; self.review = nil
                 case .sharing:
                     self.note = synthetic ? "正在发送测试图" : (self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
@@ -179,6 +188,7 @@ private final class Sharing: ObservableObject {
                 case .fileSessions(let active): self.transfers = active
                 case .disconnected:
                     self.companion = .closed
+                    self.resizing = false
                     self.metrics = nil
                     self.review = nil
                     self.note = self.approved ? "等待已授权设备重连" : "正在等待设备连接"
@@ -200,6 +210,7 @@ private final class Sharing: ObservableObject {
         receiver = nil
         review = nil
         companion = .closed
+        resizing = false
         approved = false
         synthetic = false
         control = false
@@ -212,8 +223,11 @@ private final class Sharing: ObservableObject {
     private func capture() async throws -> HostPicture {
         guard approved, display, !controllerOnly, CGPreflightScreenCaptureAccess() else { throw CancellationError() }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }),
+        let current = CGMainDisplayID()
+        guard displayID == nil || displayID == current,
+              let display = content.displays.first(where: { $0.displayID == current }),
               let mode = CGDisplayCopyDisplayMode(display.displayID) else { throw CancellationError() }
+        let bounds = CGDisplayBounds(current)
         let config = SCStreamConfiguration()
         config.width = mode.pixelWidth
         config.height = mode.pixelHeight
@@ -225,18 +239,24 @@ private final class Sharing: ObservableObject {
         try Task.checkCancellation()
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         try Task.checkCancellation()
+        guard current == CGMainDisplayID() else { throw CancellationError() }
         displayID = display.displayID
+        capturedBounds = bounds
         dimensions = CGSize(width: image.width, height: image.height)
-        let bounds = CGDisplayBounds(display.displayID)
         let cursor = CGEvent(source: nil)?.location.mapToPixels(in: bounds, size: dimensions)
         return HostPicture(image: image, cursor: cursor)
     }
 
+    private func releaseHeldInputs() {
+        for transition in keys.release() { keyboard(transition) }
+        for button in buttons.sorted() { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
+    }
+
     private func apply(_ input: PCInput?) {
         guard let input else {
-            for transition in keys.release() { keyboard(transition) }
-            for button in buttons.sorted() { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
+            releaseHeldInputs()
             dimensions = .zero
+            capturedBounds = .zero
             displayID = nil
             controllerOnly = false
             return
@@ -245,6 +265,8 @@ private final class Sharing: ObservableObject {
               controllerOnly || (display && CGPreflightScreenCaptureAccess()),
               displayID == CGMainDisplayID(), dimensions.width > 0 else { return }
         let bounds = CGDisplayBounds(CGMainDisplayID())
+        // The physical display may change before the next sample reaches MacReceiver.
+        if !controllerOnly, bounds != capturedBounds { return releaseHeldInputs() }
         func point(_ x: Int, _ y: Int) -> CGPoint {
             CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / dimensions.width,
                     y: bounds.minY + CGFloat(y) * bounds.height / dimensions.height)
@@ -483,12 +505,19 @@ private struct ActiveSharing: View {
                         .foregroundStyle(.orange)
                 }
                 Text(sharing.permissions).font(.headline)
-                Text(sharing.note + " · TCP 47993")
+                Text((sharing.resizing ? sharing.indicator : sharing.note) + " · TCP 47993")
                 if let folder = sharing.folder, !sharing.synthetic {
                     Text("传输目录  \(folder.path)").lineLimit(2).truncationMode(.middle)
                 }
                 if sharing.synthetic {
-                    Text("在 Windows 输入这台 Mac 的地址，选择远程桌面。已有旧授权时请选择重新授权。")
+                    if sharing.metrics?.firstAckMS != nil {
+                        MacAction(title: "切换测试图横竖方向", symbol: "rotate.right", id: "share.rotate") {
+                            sharing.rotatePattern()
+                        }
+                        .disabled(sharing.resizing)
+                    } else {
+                        Text("在查看端输入这台 Mac 的地址，选择远程桌面。已有旧授权时请选择重新授权。")
+                    }
                 } else if sharing.control {
                     Text("对方选择「纯文字输入」时也拥有键鼠权限，请只批准可信设备。").font(.caption)
                 }
@@ -506,7 +535,8 @@ private struct ActiveSharing: View {
                     }
                 }
             }
-            if (sharing.control || sharing.synthetic), sharing.metrics?.firstAckMS != nil {
+            if (sharing.control || sharing.synthetic), sharing.metrics?.firstAckMS != nil,
+               !sharing.resizing || sharing.companion != .closed {
                 CompanionControls(sharing: sharing)
             }
             Section {
@@ -547,7 +577,8 @@ private struct CompanionControls: View {
                     Button("安全码一致，允许第二台设备输入") { sharing.receiver?.decide(id, allow: true) }
                 }
             case .approved, .connected:
-                Text(sharing.companion == .connected ? "第二台设备已连接" : "已授权，等待第二台设备连接")
+                Text(sharing.resizing ? "输入已暂停，画面更新后请重新连接第二台设备" :
+                        (sharing.companion == .connected ? "第二台设备已连接" : "已授权，等待第二台设备连接"))
                 Text("主桌面断开前可重连，断开后授权失效。").font(.caption)
                 MacAction(title: "撤销第二台设备", id: "share.revoke") { sharing.receiver?.revokeController() }
             }

@@ -20,6 +20,7 @@ final class MacReceiverTests: XCTestCase {
         let dual = ProcessInfo.processInfo.environment["HANDY_COMPANION_DISPLAY"] == "1"
         let pattern = SyntheticDesktop(compact: true)
         var invited = false
+        var resizing = false
         let finished = expectation(description: "Both no-display clients disconnected")
         var seen = [PCInput](), sessions = 0, reviews = 0, active = false
         weak var host: MacReceiver?
@@ -37,6 +38,10 @@ final class MacReceiverTests: XCTestCase {
                 XCTAssertEqual(seen, [.text("纯文字🙂\n")])
             }
             seen.removeAll()
+            if dual, sessions == 1 {
+                pattern.requestRotation()
+                return
+            }
             mark("released-\(sessions)")
             if !dual, sessions == 2 { finished.fulfill() }
         }
@@ -82,6 +87,14 @@ final class MacReceiverTests: XCTestCase {
                         host?.inviteController()
                     }
                 case .companion(.waiting): mark("invited")
+                case .resizing(let pending):
+                    XCTAssertTrue(dual && !active && sessions == 1)
+                    XCTAssertNotEqual(resizing, pending)
+                    resizing = pending
+                    if !pending {
+                        XCTAssertTrue(pattern.inputSize == (64, 128))
+                        mark("released-1")
+                    }
                 case .companion(.connected):
                     XCTAssertTrue(dual && invited && !active)
                     sessions += 1
@@ -146,6 +159,7 @@ final class MacReceiverTests: XCTestCase {
                 catch { XCTFail("Cannot signal display release") }
             case .move(258, 130) where released: cursor = CGPoint(x: 258, y: 130)
             case .move(10, 10) where released: document = true
+            case .text("obsolete"): XCTFail("Old input reached the replacement canvas")
             case .key(65, true) where document: edited = true
             case .scrollAt(x: 120, y: 85, vertical: 120, horizontal: 0) where edited: shifted = true
             case .scroll(-120, 0) where shifted: shifted = false

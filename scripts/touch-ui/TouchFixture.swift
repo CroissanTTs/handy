@@ -9,9 +9,79 @@ struct TouchFixture: App {
             if CommandLine.arguments.contains("--rates") {
                 let mode: PCMode = CommandLine.arguments.contains("--controller") ? .control : .desktop
                 RateFixture(mode: CommandLine.arguments.contains("--text") ? .text : mode)
+            } else if CommandLine.arguments.contains("--rotation") {
+                RotationFixture()
             } else {
                 TouchCounters()
             }
+        }
+    }
+}
+
+/// A synthetic frame change while a finger is down exercises the actual UIView adapter.
+private struct RotationFixture: View {
+    @State private var swapped = false
+    @State private var downs = 0
+    @State private var ups = 0
+    @State private var cancelled = 0
+    @State private var staleMoves = 0
+    @State private var x = 0
+    @State private var y = 0
+    private let windowed = CommandLine.arguments.contains("--windowed")
+    @State private var landscape = false
+
+    var body: some View {
+        VStack {
+            if windowed {
+                Button("Resize test viewport") { landscape.toggle() }.accessibilityIdentifier("resizeViewport")
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                Button("Rotate test window") {
+                    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                        .first { $0.activationState == .foregroundActive }
+                    let bounds = scene?.coordinateSpace.bounds ?? .zero
+                    scene?.requestGeometryUpdate(.iOS(interfaceOrientations:
+                        bounds.width > bounds.height ? .portrait : .landscapeRight))
+                }.accessibilityIdentifier("rotateWindow")
+            }
+            Text("D\(downs) U\(ups) C\(cancelled) M\(staleMoves)")
+                .accessibilityIdentifier("contacts")
+            Text("\(x) \(y)").accessibilityIdentifier("pixel")
+            let width = swapped ? 400 : 800, height = swapped ? 800 : 400
+            GeometryReader { area in
+                let w = area.size.width, h = area.size.height
+                let aspect: CGFloat = landscape ? 1.6 : 0.7
+                ZStack {
+                    OfficeDisplaySurface(width: width, height: height) {
+                        Color.teal.accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Picture")
+                            .accessibilityIdentifier("rotationPicture")
+                    }
+                    MobileTouchSurface(surface: .desktop(width: width, height: height)) { event in
+                        // A release can occur inside updateUIView. Publish counters after the layout pass.
+                        DispatchQueue.main.async { record(event) }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Rotation surface")
+                    .accessibilityIdentifier("rotationSurface")
+                }
+                .frame(width: windowed ? min(w, h * aspect) : w, height: windowed ? min(h, w / aspect) : h)
+                .position(x: w / 2, y: h / 2)
+            }
+        }
+    }
+
+    private func record(_ event: PCInput) {
+        switch event {
+        case .click(let px, let py, _, true):
+            downs += 1
+            x = px
+            y = py
+        case .move:
+            if cancelled > 0 { staleMoves += 1 }
+            swapped = true
+        case .click(_, _, _, false): ups += 1
+        case .button(_, false): cancelled += 1
+        default: break
         }
     }
 }

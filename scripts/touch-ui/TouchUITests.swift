@@ -83,6 +83,68 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testRotatedViewportAndRemoteResizeDuringDrag() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        // Windowed iPad apps may keep the same bounds through a physical rotation.
+        let windowed = UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] != "1"
+        let initial = device.orientation
+        defer { if !windowed { device.orientation = initial == .unknown ? .portrait : initial } }
+        if !windowed { device.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = windowed ? ["--rotation", "--windowed"] : ["--rotation"]
+        app.launch()
+        let surface = app.otherElements["rotationSurface"]
+        let picture = app.otherElements["rotationPicture"]
+        let contacts = app.staticTexts["contacts"]
+        let pixel = app.staticTexts["pixel"]
+        XCTAssertTrue(surface.waitForExistence(timeout: 8))
+        XCTAssertTrue(picture.waitForExistence(timeout: 3))
+        func waitFor(_ check: @escaping () -> Bool) {
+            let result = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in check() }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [result], timeout: 7), .completed)
+        }
+        func point(_ x: CGFloat, _ y: CGFloat, portrait: Bool = false) -> XCUICoordinate {
+            let rect = picture.frame
+            XCTAssertEqual(rect.width / rect.height, portrait ? 0.5 : 2, accuracy: 0.02)
+            return app.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: rect.minX + x * rect.width, dy: rect.minY + y * rect.height))
+        }
+        func checkPixel(_ x: Int, _ y: Int) throws {
+            let values = pixel.label.split(separator: " ").compactMap { Int($0) }
+            XCTAssertEqual(values.count, 2)
+            XCTAssertEqual(try XCTUnwrap(values.first), x, accuracy: 4)
+            XCTAssertEqual(try XCTUnwrap(values.last), y, accuracy: 4)
+        }
+        let fullPad = !windowed && UIDevice.current.userInterfaceIdiom == .pad
+        if fullPad, app.frame.width > app.frame.height { app.buttons["rotateWindow"].tap() }
+        waitFor { surface.frame.height > surface.frame.width && surface.isHittable }
+        if !windowed { XCTAssertGreaterThan(app.frame.height, app.frame.width) }
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        XCTAssertEqual(contacts.label, "D0 U0 C0 M0")
+        point(0.25, 0.75).tap()
+        waitFor { contacts.label == "D1 U1 C0 M0" }
+        try checkPixel(200, 300)
+        if windowed { app.buttons["resizeViewport"].tap() }
+        else { device.orientation = .landscapeLeft }
+        if fullPad, app.frame.width < app.frame.height { app.buttons["rotateWindow"].tap() }
+        waitFor { surface.frame.width > surface.frame.height && surface.isHittable }
+        if !windowed { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
+        point(0.75, 0.25).tap()
+        waitFor { contacts.label == "D2 U2 C0 M0" }
+        try checkPixel(600, 100)
+        point(0.2, 0.5).press(forDuration: 0.12, thenDragTo: point(0.8, 0.5),
+                              withVelocity: .slow, thenHoldForDuration: 0.1)
+        waitFor { contacts.label == "D3 U2 C1 M0" }
+        surface.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        XCTAssertEqual(contacts.label, "D3 U2 C1 M0")
+        point(0.5, 0.5, portrait: true).tap()
+        waitFor { contacts.label == "D4 U3 C1 M0" }
+        try checkPixel(200, 400)
+    }
+
+    @MainActor
     func testContactsReachTheDesktopAndTrackpad() {
         continueAfterFailure = false
         let app = XCUIApplication()

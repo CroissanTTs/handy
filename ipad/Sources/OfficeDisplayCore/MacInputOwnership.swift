@@ -51,8 +51,9 @@ struct MacInputOwnership {
         return presses.contains { $0.control == control } ? nil : input
     }
 
-    mutating func release(_ owner: Owner) -> [PCInput] {
-        let ups = presses.reversed().filter { $0.owner == owner }.map(\.up)
-        return ups.compactMap { accept($0, from: owner) }
+    /// A change of coordinate space invalidates both sets of held controls.
+    mutating func release(_ owner: Owner? = nil) -> [PCInput] {
+        let pending = presses.reversed().filter { owner == nil || $0.owner == owner }
+        return pending.compactMap { accept($0.up, from: $0.owner) }
     }
 }

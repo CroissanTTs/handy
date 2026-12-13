@@ -725,7 +725,8 @@ def test_windows_mac_controller(mac_controller_host, tmp_path, monkeypatch):
             assert ready["platform"] == "macos" and ready["capabilities"] == ["input"]
             state = channel.receive("state")
             assert not state["display"] and not state["adapted"]
-            assert (state["width"], state["height"]) == (128, 64)
+            rotated = number == 2 and (tmp_path / "invited").exists()
+            assert (state["width"], state["height"]) == ((64, 128) if rotated else (128, 64))
             if number == 1:
                 channel.send(config)
                 channel.send(dict(type="move", dx=12, dy=-8))
@@ -924,6 +925,9 @@ def test_mac_receiver(tmp_path, monkeypatch):
                     expected.paste("blue", (2, y, 511, y + 1))
                 expected.paste("red", (510, 510, 513, 513))
                 assert seq == 5 and preview.tobytes() != expected.tobytes()
+                # A delayed ACK from the previous size must not enable old input on the new desktop.
+                channel.send(dict(type="ack", sequence=4))
+                channel.send(dict(type="text", text="obsolete"))
                 channel.send(dict(type="ack", sequence=seq))
                 channel.sock.settimeout(7)
                 for number, count in [(6, 64), (7, 1), (8, 17)]:
