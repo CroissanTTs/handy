@@ -20,6 +20,7 @@ struct Home: View {
     @StateObject private var remote = Remote()
     @Environment(\.scenePhase) private var phase
     @State private var forget = false
+    @State private var testWindows = false
 
     var body: some View {
         // Keep lifecycle handlers attached while switching between desktop and connection form.
@@ -89,16 +90,20 @@ struct Home: View {
                         Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
                     }.disabled(remote.busy)
                     Section("连接状态") {
+                        if remote.isTemporary {
+                            Label("临时联调 · 不保存配对，不自动重连", systemImage: "hourglass")
+                                .font(.callout)
+                        }
                         HStack {
                             if remote.busy && remote.pending == nil { ProgressView().controlSize(.small) }
                             Text(remote.status)
                         }
                         if let code = remote.code {
-                            Text(code).font(.title.monospacedDigit()).textSelection(.enabled)
+                            Text(code).font(.title.monospacedDigit()).textSelection(.enabled).privacySensitive()
                         }
                         if remote.busy {
                             if remote.pending != nil {
-                                Button("安全码一致，保存并连接") { remote.confirm() }
+                                Button(remote.isTemporary ? "安全码一致，仅连接本次" : "安全码一致，保存并连接") { remote.confirm() }
                                     .buttonStyle(.borderedProminent)
                             }
                             Button("取消", role: .cancel) { remote.disconnect() }
@@ -108,10 +113,43 @@ struct Home: View {
                             Button { remote.connect(files: true) } label: {
                                 Label("文件传输", systemImage: "folder")
                             }.disabled(remote.address.isEmpty)
+                            if remote.mode.displays {
+                                Button { testWindows = true } label: {
+                                    Label("临时测试 Windows…", systemImage: "rectangle.dashed")
+                                }
+                                .disabled(remote.address.isEmpty)
+                                .confirmationDialog("请先在 Windows 开启合成测试图", isPresented: $testWindows,
+                                                    titleVisibility: .visible) {
+                                    Button("已开启测试图，发起临时配对") { remote.connect(temporary: true) }
+                                    Button("取消", role: .cancel) {}
+                                } message: {
+                                    Text("仅用于双方确认的短时联调。使用一次性身份，不读取或更改正式主机绑定，不传文件。请核对安全码和测试图，只发送测试内容。")
+                                }
+                            }
                             if remote.devices.contains(remote.address) {
                                 Button("重新请求授权") { remote.connect(renew: true) }
                                 Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
                                 Button("移除本地配对", role: .destructive) { forget = true }
+                            }
+                        }
+                        if !remote.diagnostics.isEmpty {
+                            DisclosureGroup("本次连接诊断") {
+                                ForEach(remote.diagnostics) { item in
+                                    HStack {
+                                        Text(item.step.rawValue)
+                                        Spacer()
+                                        Text("+\(item.elapsedMS) ms").monospacedDigit()
+                                    }
+                                }
+                                if let endMS = remote.endMS {
+                                    HStack {
+                                        Text("连接结束")
+                                        Spacer()
+                                        Text("+\(endMS) ms").monospacedDigit()
+                                    }
+                                }
+                                Text("从点击连接开始计时，包含人工核对。仅保留本次阶段和耗时。")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -154,11 +192,14 @@ struct Desktop: View {
             }
             VStack(alignment: .trailing) {
                 HStack {
+                    if remote.isTemporary {
+                        Text("临时联调").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
                     if expanded {
                         if remote.canInput && remote.mode == .desktop {
                             Button { pad.toggle() } label: { Label("触控板", systemImage: "hand.draw") }
                         }
-                        if remote.features?.files == true {
+                        if remote.canOpenFiles {
                             Button { remote.openFiles() } label: { Label("文件传输", systemImage: "folder") }
                         }
                         Button { stats.toggle() } label: { Label("统计", systemImage: "chart.bar") }
@@ -169,13 +210,17 @@ struct Desktop: View {
                     }
                 }.labelStyle(.iconOnly)
                 if remote.needsResume {
-                    Button("已重连，继续控制") { remote.resumeInput() }
+                    Button(remote.isTemporary ? "确认是测试图，启用操作" : "已重连，继续控制") { remote.resumeInput() }
                         .buttonStyle(.borderedProminent)
                 } else if expanded && remote.mode.displays && !remote.canInput {
                     Label("仅查看", systemImage: "eye").font(.caption)
                 }
                 if expanded && stats, let last = remote.recovery {
                     Text("断线 \(last.interruptions) 次 · 上次尝试 \(last.attempts) 次 · 恢复 \(last.elapsedMS) ms")
+                        .font(.caption.monospacedDigit())
+                }
+                if expanded && stats, remote.recovery == nil, let last = remote.diagnostics.last, last.step == .ready {
+                    Text("从连接到就绪 \(last.elapsedMS) ms（含人工核对）")
                         .font(.caption.monospacedDigit())
                 }
                 if expanded && stats, let m = remote.metrics {
@@ -187,7 +232,12 @@ struct Desktop: View {
                     Text("首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n编码 \(m.encodeMS) ms · 解码 \(m.decodeMS) ms\n收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
                         .font(.caption.monospacedDigit())
                 }
-                if expanded && remote.canInput {
+                if expanded && remote.canInput && remote.isTemporary {
+                    HStack {
+                        Button("测试按键") { remote.chord([65]) }
+                        Button("测试文字") { remote.input(.text("Handy test")) }
+                    }
+                } else if expanded && remote.canInput {
                     if remote.mode != .text {
                         let mac = remote.features?.macOS == true
                         let modifier = mac ? 91 : 17

@@ -4,7 +4,7 @@
 
 ## 在 Mac 上找到合成联调
 
-1. 在构建这份开发版的 Mac 上打开 `build/W-005/HandyMac.app`。该本地产物未提交。也可在 Xcode 选择 HandyMac 运行。若旧版仍在接收，先等本次会话结束，由本机用户停止旧版接收并退出，再打开新版。
+1. 在构建这份开发版的 Mac 上打开 `build/W-006/HandyMac.app`。该本地产物未提交。也可在 Xcode 选择 HandyMac 运行。若旧版仍在接收，先等本次会话结束，由本机用户停止旧版接收并退出，再打开新版。
 2. 首页右上角点击「合成联调」，确认出现四色图和「接收已关闭」。这一步只预览测试图。手动点击「开始接收」后，左上角应显示「合成联调」和「正在等待电脑连接」。
 3. Windows 端输入 Mac 地址并选择远程桌面。核实设备、两端安全码和「合成联调 · 仅测试图」后，再由 Mac 用户允许。无需授权真实桌面或键鼠。完成后点击「停止接收并撤销授权」。
 
@@ -26,6 +26,15 @@
 显示模式在连接前可以选择画面策略。默认「办公」使用 JPEG 和 PNG。「自动」与「视频优先」允许 Windows 按动态内容切换到 H.264，仍保持原始桌面分辨率。统计区显示最近解码的类型，只有 VideoToolbox 返回实际解码状态时才标注硬件或软件。解码失败后本次连接请求恢复到 JPEG 或 PNG。
 
 当接收端在 ready 中声明能力时，客户端按声明收起不可用的键鼠或文件按钮。用户选择「仅显示」时始终不发输入。快捷键菜单根据对端平台选择 Windows 的 Ctrl 或 Mac 的 Command。剪贴板操作只触发对端本机快捷键，不同步两台设备的剪贴板。
+
+### Apple 临时连接 Windows 测试图
+
+1. 先由 Windows 本机用户开启专用短时测试图接收端，确认地址和允许的对端。Mac 在首页选「连接电脑」。右上角「合成联调」用于相反方向。iPhone 和 iPad 直接使用连接页。
+2. 输入 Windows 地址，选择「显示与控制」或「仅显示」。点「临时测试 Windows…」，由用户确认 Windows 正在显示测试窗口后发起临时配对。正式接收端使用普通「连接」。
+3. 双方核对安全码，Windows 用户批准后在 Apple 点「安全码一致，仅连接本次」。等待完整首帧。若画面或身份不符合预期，直接断开。需要控制时点击「确认是测试图，启用操作」，再试移动、点击、测试按键或测试文字。
+4. 临时模式每次生成独立的 Ed25519 密钥。配对和同一次桌面连接使用同一把密钥，桌面通道必须匹配本次证书。即使地址已经配对，临时模式也不会读取或写入正式密钥与指纹。断开后丢弃本次身份和绑定。文件、剪贴板和自动重连均不启用。
+
+在连接页展开「本次连接诊断」可看阶段和相对耗时。记录只存在内存，至多保留 32 条。时间从点击连接起算，包含人工核对，不等同于网络延迟。诊断不含地址、证书、核对码或系统原始错误。收到 ready 后最多等待 35 秒获得完整首帧或可用的控制状态。连续收到保活包也不会延长这个期限。
 
 ### 短暂断线后恢复
 
@@ -65,6 +74,7 @@ swift run --package-path ipad HandyPreview
 # 以下在仓库根目录的 Python 3.12 虚拟环境中执行
 python -m pip install pytest cryptography Pillow av==17.0.1
 python -m pytest -q scripts/test_apple_loopback.py tests/test_apple_interop_fixture.py
+python -m pytest -q scripts/test_apple_diagnostics.py
 # 在已安装的模拟器上运行 Swift 包测试，按本机设备名选择目的地
 cd ipad
 xcodebuild test -scheme OfficeDisplayCore-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:OfficeDisplayCoreTests

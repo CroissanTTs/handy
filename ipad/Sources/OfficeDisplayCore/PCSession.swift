@@ -92,6 +92,10 @@ public final class PCSession {
     private let pair: Bool
     private let event: (PCEvent) -> Void
     private let onEnd: (String, PCEndCause) -> Void
+    private let limits: PCStartLimits
+    private let progress: (PCStep) -> Void
+    private var step: PCStep = .address
+    private var firstFrameDeadline: DispatchTime?
     private let strategy: PCStrategy
     private let mediaStream: PCMediaStream
     private var stage = Stage.opening
@@ -114,6 +118,7 @@ public final class PCSession {
     }
 
     init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy,
+         limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
          onEnd: @escaping (String, PCEndCause) -> Void, event: @escaping (PCEvent) -> Void) {
         self.identity = identity
         self.mode = mode
@@ -122,16 +127,42 @@ public final class PCSession {
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
         self.event = event
         self.onEnd = onEnd
+        self.progress = progress
+        self.limits = limits
+    }
+
+    private func reached(_ value: PCStep) {
+        guard step != value, stage != .ended, stage != .closing else { return }
+        step = value
+        progress(value)
+    }
+
+    private func openingError(_ error: NWError, waiting: Bool) {
+        let denied = connection?.currentPath?.unsatisfiedReason == .localNetworkDenied
+        if let (step, reason) = PCStep.transportIssue(error, localNetworkDenied: denied) {
+            reached(step)
+            if step == .permission {
+                // The system may still be showing its first-use prompt.
+                if !waiting { finish(reason) }
+            } else if !waiting || error == .posix(.ECONNREFUSED) {
+                finish(reason, .transport(error))
+            }
+        } else if !waiting {
+            finish("连接失败，请检查网络和对方接收状态", .transport(error))
+        }
     }
 
     public func start(host: String, pin: String?, port: UInt16 = OfficeWire.port) {
         queue.async {
             guard self.connection == nil, self.stage == .opening else { return }
-            guard self.pair || pin != nil, let endpoint = NWEndpoint.Port(rawValue: port),
-                  !host.isEmpty else { return self.finish("请先配对") }
+            guard self.pair || pin != nil else { return self.finish("请先配对") }
+            guard port > 0, let endpoint = NWEndpoint.Port(rawValue: port),
+                  let host = PCDestination.validated(host) else { return self.finish("请输入有效的 IP 或主机名，无需端口") }
             self.started = ProcessInfo.processInfo.systemUptime
+            self.reached(.tcp)
             let link = PCTransport.client(host: host, port: endpoint, pin: pin, pair: self.pair,
                                           queue: self.queue) { [weak self] fingerprint in
+                self?.reached(.tls)
                 guard let fingerprint else {
                     self?.finish("证书指纹已变更，已停止连接")
                     return
@@ -139,13 +170,21 @@ public final class PCSession {
                 self?.fingerprint = fingerprint
             }
             self.connection = link
+            link.pathUpdateHandler = { [weak self] path in
+                guard let self, self.stage == .opening else { return }
+                if path.unsatisfiedReason == .localNetworkDenied { self.reached(.permission) }
+                else if self.step == .permission && path.status == .satisfied { self.reached(.tcp) }
+            }
             link.stateUpdateHandler = { [weak self] state in
                 guard let self, self.stage != .ended else { return }
                 switch state {
                 case .ready:
                     self.stage = .hello
+                    self.reached(.hello)
                     self.receive()
-                case .failed(let error): self.finish("网络或 TLS 连接失败", .transport(error))
+                case .waiting(let error) where self.stage == .opening: self.openingError(error, waiting: true)
+                case .failed(let error) where self.stage == .opening: self.openingError(error, waiting: false)
+                case .failed(let error): self.finish("远端连接中断", .transport(error))
                 case .cancelled: self.finish("连接已取消")
                 default: break
                 }
@@ -153,8 +192,12 @@ public final class PCSession {
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
-                if self.repairDeadline != nil { self.finish("等待无损恢复超时") }
-                else { self.finish("连接超时", .network) }
+                if let repair = self.repairDeadline, repair <= (self.firstFrameDeadline ?? .distantFuture) {
+                    self.finish("等待无损恢复超时")
+                } else {
+                    let terminal = self.step == .approval || self.step == .permission
+                    self.finish(self.step.timeout, terminal ? .terminal : .network)
+                }
             }
             self.deadline = timer
             timer.schedule(deadline: .now() + 10)
@@ -257,8 +300,9 @@ public final class PCSession {
 
     private func receive() {
         guard stage != .ended else { return }
-        let timeout = stage == .approval ? 100 : (stage == .hello ? 10 : 35)
-        deadline?.schedule(deadline: repairDeadline ?? (.now() + .seconds(timeout)))
+        let timeout = stage == .approval ? limits.approval : (stage == .hello ? 10 : 35)
+        let cutoff = min(firstFrameDeadline ?? .distantFuture, repairDeadline ?? .distantFuture)
+        deadline?.schedule(deadline: min(cutoff, .now() + .seconds(timeout)))
         read(5) { session, prefix in
             let header = try OfficeWire.header(prefix)
             session.read(header.payloadBytes) { session, data in
@@ -292,22 +336,26 @@ public final class PCSession {
         }
         switch (stage, value.type) {
         case (.hello, "hello"):
-            guard let fingerprint, value.host == fingerprint, let nonce = value.nonce else {
-                throw OfficeWire.Failure.invalidHello
+            guard let fingerprint, value.host == fingerprint else {
+                return finish("主机身份与 TLS 证书不一致，已停止连接")
             }
+            guard let nonce = value.nonce else { throw OfficeWire.Failure.invalidHello }
             let proof = try PCProof(identity: identity, host: fingerprint, nonce: nonce,
                                     channel: pair ? .pair : .desktop, name: "Handy Apple")
             write(try OfficeWire.jsonPacket(proof))
             if pair {
                 stage = .approval
+                reached(.approval)
                 event(.check(try proof.checkCode()))
             } else {
                 stage = .ready
+                reached(.authorization)
                 write(try mode.configuration(strategy))
             }
         case (.approval, "denied"): finish("授权被拒绝或已超时")
         case (.approval, "paired"):
             guard let fingerprint else { throw invalid }
+            reached(.confirmation)
             event(.paired(fingerprint))
             finish("对方已批准")
         case (.ready, "ready"):
@@ -318,12 +366,18 @@ public final class PCSession {
             inputAvailable = features.input
             event(.features(features))
             stage = .state
+            firstFrameDeadline = .now() + .seconds(limits.firstFrame)
+            reached(mode.displays ? .firstFrame : .controls)
         case (.state, "state"), (.streaming, "state"):
             guard value.display == mode.displays else { throw invalid }
             geometry = try size()
             stage = .streaming
             interactive = !mode.displays
-            if interactive { event(.controlsReady) }
+            if interactive {
+                firstFrameDeadline = nil
+                reached(.ready)
+                event(.controlsReady)
+            }
         case (.streaming, "ping"): write(try OfficeWire.pong())
         case (.streaming, "keepalive"): break
         case (.streaming, "status"):
@@ -363,6 +417,8 @@ public final class PCSession {
         if metrics.frames == 1 { metrics.firstFrameMS = Int((now - started) * 1000) }
         guard awaitingPresentation.count < 128 else { throw PCDecoder.Failure.sequence }
         awaitingPresentation.append(frame.sequence)
+        firstFrameDeadline = nil
+        reached(.ready)
         event(.frame(frame))
         if metrics.frames == 1 || metrics.codec != previousCodec { event(.metrics(metrics)) }
     }

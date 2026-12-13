@@ -1,8 +1,25 @@
+import CryptoKit
 import SwiftUI
 import OfficeDisplayCore
 
+protocol ClientDeviceStore {
+    static func read(_ account: String) throws -> Data?
+    static func identity() throws -> Curve25519.Signing.PrivateKey
+    static func pin(_ address: String) throws -> String?
+    static func remember(_ address: String, fingerprint: String) throws
+    static func forget(_ address: String) throws
+}
+
+extension Devices: ClientDeviceStore {}
+
 @MainActor
 final class Remote: ObservableObject {
+    struct Milestone: Identifiable {
+        let id = UUID()
+        let step: PCStep
+        let elapsedMS: Int
+    }
+
     @Published var address = ""
     @Published var mode = PCMode.desktop
     @Published var strategy = PCStrategy.office
@@ -13,7 +30,11 @@ final class Remote: ObservableObject {
     private var supportsInput: Bool { ready && mode != .view && features?.input == true }
     var canInput: Bool { supportsInput && !inputPaused }
     var needsResume: Bool { supportsInput && inputPaused }
-    @Published var devices = UserDefaults.standard.stringArray(forKey: "devices") ?? []
+    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true }
+    @Published private(set) var isTemporary = false
+    @Published private(set) var diagnostics: [Milestone] = []
+    @Published private(set) var endMS: Int?
+    @Published var devices: [String]
     @Published var status = "在被控电脑上启动 LAN Remote"
     @Published var code: String?
     @Published var pending: String?
@@ -24,60 +45,114 @@ final class Remote: ObservableObject {
     @Published var fileTarget: FileTarget?
     private var fileIntent = false
     private var session: PCConnection?
+    private var pairingKey: Curve25519.Signing.PrivateKey?
+    private var target: String?
+    private var began: TimeInterval = 0
+    private var retryNumber: String?
+    private let store: ClientDeviceStore.Type
+    private let preferences: UserDefaults
+    private let port: UInt16
+    private let limits: PCStartLimits
 
-    func connect(renew: Bool = false, files: Bool = false) {
-        guard !busy else { return }
-        address = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !address.isEmpty, address.utf8.count <= 253,
-              address.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) || [45,46,58].contains($0) })
-        else { status = "请输入 IP 或主机名，无需端口"; return }
+    init(store: ClientDeviceStore.Type = Devices.self, preferences: UserDefaults = .standard,
+         port: UInt16 = OfficeWire.port, limits: PCStartLimits = PCStartLimits()) {
+        self.store = store
+        self.preferences = preferences
+        self.port = port
+        self.limits = limits
+        devices = preferences.stringArray(forKey: "devices") ?? []
+    }
+
+    private func record(_ step: PCStep) {
+        guard diagnostics.last?.step != step else { return }
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+        if diagnostics.count == 32 { diagnostics.removeFirst() }
+        diagnostics.append(Milestone(step: step, elapsedMS: elapsed))
+        status = (retryNumber ?? "") + step.rawValue
+    }
+
+    func connect(renew: Bool = false, files: Bool = false, temporary: Bool = false) {
+        guard !busy, fileTarget == nil else { return }
+        began = ProcessInfo.processInfo.systemUptime
+        diagnostics.removeAll()
+        endMS = nil
+        record(.address)
+        guard let host = PCDestination.validated(address) else {
+            status = "请输入有效的 IP 或主机名，无需端口"
+            return
+        }
+        address = host
+        if temporary {
+            guard mode.displays, !files, !renew else {
+                status = "临时测试仅支持显示模式，不提供文件传输"
+                return
+            }
+            // Never read or modify the permanent key or binding, even for a known host.
+            isTemporary = true
+            inputPaused = true
+            record(.temporaryIdentity)
+            start(host: host, pin: nil, identity: Curve25519.Signing.PrivateKey(), pair: true)
+            return
+        }
+        record(.identity)
         do {
-            let pin = try Devices.pin(address)
-            let pair = pin == nil || renew
-            let identity = try Devices.identity()
-            fileIntent = files
+            let pin = try store.pin(host)
+            let identity = try store.identity()
             if files, let pin, !renew {
-                fileTarget = FileTarget(address: address, client: PCFiles(host: address, pin: pin, identity: identity))
+                fileTarget = FileTarget(address: host, client: PCFiles(host: host, pin: pin, identity: identity))
                 status = "文件传输独立连接，无需开启桌面"
                 return
             }
-            busy = true
-            status = pair ? "正在请求配对…" : "正在连接并校验证书…"
-            var validate: (() -> Bool)?
-            if autoReconnect, !pair, !files, let pin {
-                validate = { [address] in
-                    do {
-                        guard try Devices.pin(address) == pin,
-                              let stored = try Devices.read("ed25519") else { return false }
-                        return stored == identity.rawRepresentation
-                    } catch { return false }
-                }
-            }
-            let link = PCConnection(host: address, pin: pin, identity: identity, mode: mode, pair: pair,
-                                    strategy: strategy, validateBinding: validate) { [weak self] event in
-                self?.accept(event)
-            }
-            session = link
-            link.start()
+            fileIntent = files
+            start(host: host, pin: pin, identity: identity, pair: pin == nil || renew)
         } catch { status = "无法访问钥匙串，请检查设备权限" }
+    }
+
+    private func start(host: String, pin: String?, identity: Curve25519.Signing.PrivateKey, pair: Bool) {
+        target = host
+        busy = true
+        pairingKey = pair ? identity : nil
+        var validate: (() -> Bool)?
+        if autoReconnect, !isTemporary, !pair, !fileIntent, let pin {
+            validate = { [store] in
+                do {
+                    guard try store.pin(host) == pin,
+                          let stored = try store.read("ed25519") else { return false }
+                    return stored == identity.rawRepresentation
+                } catch { return false }
+            }
+        }
+        let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
+                                strategy: strategy, validateBinding: validate, limits: limits, progress: { [weak self] step in
+            if step != .ready { self?.record(step) }
+        }) { [weak self] event in
+            self?.accept(event)
+        }
+        session = link
+        link.start()
     }
 
     private func accept(_ event: PCEvent) {
         switch event {
         case .check(let check): code = check; status = "请在被控电脑核对安全码并点击允许"
         case .paired(let pin): pending = pin; status = "被控电脑已批准，请确认双方安全码一致"
-        case .controlsReady: ready = true
+        case .controlsReady: record(.ready); ready = true
         case .features(let value): features = value
         case .metrics(let value): metrics = value
-        case .frame(let picture): frame = picture; ready = true
+        case .frame(let picture):
+            if !ready { record(.ready) }
+            frame = picture
+            ready = true
         case .reconnecting(let attempt, let limit, let reason):
             ready = false
             frame = nil
             features = nil
             metrics = nil
+            retryNumber = "重连 \(attempt)/\(limit) · "
             status = "\(reason)，正在重连（\(attempt)/\(limit)）"
         case .restored(let report):
             inputPaused = true
+            retryNumber = nil
             recovery = report
             status = "连接已恢复"
         case .closed(let reason):
@@ -86,32 +161,51 @@ final class Remote: ObservableObject {
     }
 
     func confirm() {
-        guard let pending, code != nil else { return }
-        do {
-            try Devices.remember(address, fingerprint: pending)
-            devices = [address] + devices.filter { $0 != address }
-            UserDefaults.standard.set(devices, forKey: "devices")
-            let files = fileIntent
+        guard let pending, let pairingKey, let host = target, code != nil else { return }
+        guard address == host else { return disconnect("地址已更改，请重新连接") }
+        if !isTemporary {
+            do {
+                guard try store.read("ed25519") == pairingKey.rawRepresentation else {
+                    return disconnect("本地设备身份已更改，请重新配对")
+                }
+                try store.remember(host, fingerprint: pending)
+                devices = [host] + devices.filter { $0 != host }
+                preferences.set(devices, forKey: "devices")
+            } catch { return disconnect("未保存配对，请核实设备和钥匙串权限") }
+        }
+        session?.stop()
+        session = nil
+        self.pending = nil
+        self.pairingKey = nil
+        code = nil
+        if fileIntent {
             disconnect()
-            connect(files: files)
-        } catch { disconnect("未保存配对，请核实设备和钥匙串权限") }
+            connect(files: true)
+        } else {
+            start(host: host, pin: pending, identity: pairingKey, pair: false)
+        }
     }
 
     func forget() {
         guard !busy else { return }
         do {
-            try Devices.forget(address)
+            try store.forget(address)
             devices.removeAll { $0 == address }
-            UserDefaults.standard.set(devices, forKey: "devices")
+            preferences.set(devices, forKey: "devices")
             status = "已移除本地记录。请在对方电脑单独撤销授权。"
         } catch { status = "无法移除钥匙串记录" }
     }
 
     func disconnect(_ reason: String = "已断开") {
+        if busy { endMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
         session?.stop()
         session = nil
         code = nil
         pending = nil
+        pairingKey = nil
+        isTemporary = false
+        target = nil
+        retryNumber = nil
         busy = false
         ready = false
         fileIntent = false
@@ -125,11 +219,11 @@ final class Remote: ObservableObject {
     }
 
     func openFiles() {
-        guard ready, features?.files == true else { return }
+        guard canOpenFiles else { return }
         do {
-            guard let pin = try Devices.pin(address) else { return disconnect("本地配对已移除") }
+            guard let pin = try store.pin(address) else { return disconnect("本地配对已移除") }
             fileTarget = FileTarget(address: address,
-                                    client: PCFiles(host: address, pin: pin, identity: try Devices.identity()))
+                                    client: PCFiles(host: address, pin: pin, identity: try store.identity()))
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 

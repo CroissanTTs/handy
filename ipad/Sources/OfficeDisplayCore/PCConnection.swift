@@ -12,6 +12,8 @@ public final class PCConnection {
     private let mode: PCMode
     private let pair: Bool
     private let strategy: PCStrategy
+    private let limits: PCStartLimits
+    private let progress: (PCStep) -> Void
     private let validateBinding: (() -> Bool)?
     private let event: (PCEvent) -> Void
     private var plan = PCRecoveryPlan()
@@ -31,6 +33,7 @@ public final class PCConnection {
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
                 strategy: PCStrategy = .office, validateBinding: (() -> Bool)? = nil,
+                limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
                 event: @escaping (PCEvent) -> Void) {
         self.host = host
         self.port = port
@@ -39,6 +42,8 @@ public final class PCConnection {
         self.mode = mode
         self.pair = pair
         self.strategy = strategy
+        self.limits = limits
+        self.progress = progress
         self.validateBinding = pair || pin == nil ? nil : validateBinding
         self.event = event
     }
@@ -100,7 +105,12 @@ public final class PCConnection {
             }
         }
         let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy,
-                            onEnd: { [weak self] reason, cause in
+                             limits: limits, progress: { [weak self] step in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == token else { return }
+                self.progress(step)
+            }
+        }, onEnd: { [weak self] reason, cause in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.ended(reason, cause: cause)

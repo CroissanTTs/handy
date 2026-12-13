@@ -246,6 +246,7 @@ struct MacHome<Client: View>: View {
     @StateObject private var sharing: Sharing
     @Environment(\.scenePhase) private var phase
     @State private var page = Page.client
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
 
     private enum Page { case client, share, synthetic }
 
@@ -261,8 +262,11 @@ struct MacHome<Client: View>: View {
             if !connected || sharing.receiver != nil {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(sharing.receiver == nil ? "Handy · Mac" : (sharing.synthetic ? "合成联调" : "共享此 Mac"))
-                            .font(.headline)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(sharing.receiver == nil ? "Handy · Mac" : (sharing.synthetic ? "合成联调" : "共享此 Mac"))
+                                .font(.headline)
+                            if let build { Text("构建 \(build)").font(.caption).foregroundStyle(.secondary) }
+                        }
                         HStack(spacing: 6) {
                             Circle().fill(sharing.receiver == nil ? Color.secondary : .green).frame(width: 7, height: 7)
                             Text(sharing.review == nil ? sharing.note : "请核对安全码")
