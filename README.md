@@ -12,7 +12,7 @@ Handy 把远程桌面、触控板、体感鼠标、快捷键和文件传输放�
 >
 > 测试版沿用原名 **LAN Remote**，启动程序为 `LANRemote.exe`。本仓库提供项目源码、测试和构建脚本。安装包暂未公开发布。
 >
-> **Windows 与 Mac 联调**　Windows 端使用 `codex/windows` 的 [HandyCheck](docs/handy-check.md)，Mac 端使用 [Apple 分支的 HandyMac 构建 7](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md)。先验证测试图和模拟输入，无需共享真实桌面。
+> **Windows 与 Mac 联调**　Windows 端使用 [HandyCheck r3](docs/handy-check.md)，Mac 端使用 [Apple 分支的 HandyMac](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md)。先对照 TCP 和 TLS，再验证测试图和模拟输入。无需共享真实桌面。Windows 应用的重连修复见 [v0.10.10 说明](docs/release-0.10.10.md)。
 
 ## 选择你的用法
 

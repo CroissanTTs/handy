@@ -490,16 +490,52 @@ class OfficeReceiver:
             task.cancel()
         await asyncio.gather(self._accept_task, *tasks, return_exceptions=True)
 
+    async def _accept_socket(self, loop):
+        if os.name == 'nt':
+            # Drain sockets already queued before posting a new AcceptEx.
+            # On Windows, a reset in that queue can also leave a failed
+            # cancellation helper inside Python 3.10's IOCP event loop.
+            try:
+                raw, _ = self._listener.accept()
+            except BlockingIOError:
+                pass
+            else:
+                try:
+                    raw.setblocking(False)
+                except OSError:
+                    raw.close()
+                    raise
+                return raw
+        raw, _ = await loop.sock_accept(self._listener)
+        return raw
+
     async def _accept(self):
         loop = asyncio.get_running_loop()
+        delay = 0
         while True:
-            raw, _ = await loop.sock_accept(self._listener)
+            try:
+                raw = await self._accept_socket(loop)
+            except OSError as error:
+                # A client that resets while queued can fail AcceptEx itself
+                # (WinError 64). The listener is still bound. Keep accepting,
+                # but limit CPU and log volume if the failure persists.
+                if not delay:
+                    self._log('listener_accept_retry class=' + _error_class(error))
+                delay = min(.5, delay * 2) if delay else .01
+                await asyncio.sleep(delay)
+                continue
+            if delay:
+                self._log('listener_accept_resumed')
+                delay = 0
             if len(self._connections) >= 4:
                 raw.close()
-                continue
-            task = loop.create_task(self._connection(raw))
-            self._connections.add(task)
-            task.add_done_callback(self._connections.discard)
+            else:
+                task = loop.create_task(self._connection(raw))
+                self._connections.add(task)
+                task.add_done_callback(self._connections.discard)
+            # Queued accepts can finish synchronously. Let active streams,
+            # shutdown and pending TLS work run even during a reconnect burst.
+            await asyncio.sleep(0)
 
     async def _read(self, reader):
         prefix = await reader.readexactly(4)

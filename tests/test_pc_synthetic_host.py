@@ -37,6 +37,20 @@ def test_synthetic_receiver_never_uses_existing_data_or_other_peers(tmp_path):
     other = Incoming()
     asyncio.run(server._connection(other))
     assert other.closed and not server.pc_pairs.reviews()
+    assert server.tally == {'filtered': 1}
+
+    class Gone(Incoming):
+        def getpeername(self):
+            raise ConnectionResetError('sensitive address')
+
+    gone = Gone()
+    asyncio.run(server._connection(gone))
+    assert gone.closed and not server.pc_pairs.reviews()
+    assert server.tally == {'filtered': 1, 'accept_errors': 1}
+    server._log('listener_accept_retry class=OSError')
+    server._log('listener_accept_resumed')
+    assert server.tally == {'filtered': 1, 'accept_errors': 2}
+    assert 'sensitive address' not in str(server.summary())
 
 
 def test_synthetic_listener_rejects_other_services(tmp_path):

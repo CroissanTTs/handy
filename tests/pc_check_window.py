@@ -27,7 +27,8 @@ def diagnostic_title(counts, *, active, pending=False):
     state = '等待核对' if active and pending else ('测试中' if active else '已结束')
     parts = [WINDOW_NAME, state]
     for label, key in (('TCP', 'connections'), ('TLS', 'hello'), ('请求', 'requests'),
-                       ('配对', 'paired'), ('帧', 'ack')):
+                       ('配对', 'paired'), ('帧', 'ack'), ('接收异常', 'accept_errors'),
+                       ('来源不符', 'filtered')):
         value = counts.get(key, 0)
         parts.append(f'{label} {value if type(value) is int and value >= 0 else 0}')
     return '  ·  '.join(parts)
@@ -76,8 +77,12 @@ def diagnose(counts, stage='', pending=False):
     if counts['hello']:
         return '加密握手成功', '若只检查连接，到这一步即可。要看色块，请在 Mac 发起临时配对。'
     if counts['connections']:
-        return '收到 TCP，未完成 TLS', 'nc 只验证 TCP。请在 Mac App 点连接，观察第二项是否增加。'
-    return '尚未收到 TCP', '在 Mac App 里只填左侧的本机地址。若仍超时，请查看 Mac 网络诊断。'
+        return '收到 TCP，未完成 TLS', '普通 TCP 对照会停在这里。第二次对照完成后再查看 TLS 计数。'
+    if counts['filtered']:
+        return '已拒绝其他来源', '请核对右侧是否为 Mac 的 Tailscale 地址。仍然只接受指定的 Mac。'
+    if counts['accept_errors']:
+        return '接收时出现异常', '尚未确认连接来源。接收端会继续等待，无需重新启动。'
+    return '尚未收到 TCP', '请在 Mac 上填写左侧的本机地址。普通 TCP 在本机就绪后，还需核对这里的计数。'
 
 
 def failure_text(error):
@@ -89,10 +94,15 @@ def failure_text(error):
     return '无法启动测试，请检查本机地址、临时目录权限及程序文件。'
 
 
+def connection_metrics(counts):
+    return (f"身份请求 {counts.get('requests', 0)}   ·   接收异常 {counts.get('accept_errors', 0)}"
+            f"   ·   来源不符 {counts.get('filtered', 0)}")
+
+
 def metrics(summary):
     f, events = summary['frames'], summary['events']
     if not f.get('ack'):
-        return f"TCP {f.get('connections', 0)}   ·   TLS {f.get('hello', 0)}   ·   身份请求 {f.get('requests', 0)}   ·   画面确认 0"
+        return connection_metrics(f)
     return (f"{f['ack']} 帧   ·   {summary['ack_fps']} 帧/秒   ·   确认中位 {summary['median_ack_ms']} ms"
             f"   ·   最大间隔 {summary['max_gap_ms']} ms   ·   模拟输入 {sum(events.values())} 次")
 
@@ -145,7 +155,7 @@ class CheckWindow:
         bar.pack(fill='x')
         bar.pack_propagate(False)
         label(bar, 'Handy', 24, TEAL, True).pack(side='left')
-        label(bar, ' /  Mac 连接测试', 21, LIGHT, True).pack(side='left')
+        label(bar, ' /  Mac 连接测试  r3', 21, LIGHT, True).pack(side='left')
         self.timer = label(bar, '未启动', 15, MUTED, True)
         self.timer.pack(side='right')
         label(main, '只发送测试图，键鼠只作用于色块。不会共享桌面、文件或剪贴板。', 14, MUTED).pack(
@@ -210,7 +220,8 @@ class CheckWindow:
         # Update changes to pairing/connection immediately. Avoid repainting the
         # Windows taskbar for every frame while a display session is running.
         signature = (active, pending, counts['connections'], counts['hello'],
-                     counts['requests'], counts['paired'], bool(counts['ack']))
+                     counts['requests'], counts['paired'], bool(counts['ack']),
+                     counts['accept_errors'], counts['filtered'])
         now = clock()
         if self.last_caption == signature and now < self.next_caption:
             return
@@ -339,9 +350,12 @@ class CheckWindow:
                 if server.first is not None:
                     ms = max(0, round(1000*(server.first-server.active_at)))
                     self.stats.configure(text=f'配置到首帧确认 {ms} ms   ·   已确认 {counts["ack"]} 帧   ·   断开后保留结果')
-                elif server.last_arrival:
-                    age = max(0, int(now-server.last_arrival))
-                    self.stats.configure(text=f'最近 TCP 到达在 {age} 秒前   ·   已收到 {counts["requests"]} 次身份请求')
+                else:
+                    prefix = ''
+                    if server.last_arrival:
+                        age = max(0, int(now-server.last_arrival))
+                        prefix = f'最近 TCP 到达在 {age} 秒前   ·   '
+                    self.stats.configure(text=prefix + connection_metrics(counts))
         if self.rule:
             done, text = self.rule.poll(self.server is not None)
             self.rule_info.configure(text=text, fg=AMBER if done and (self.server or '核查' in text) else MUTED)
@@ -363,6 +377,9 @@ def self_test(window):
     if getattr(sys, 'frozen', False):
         with locked_script(Path(sys._MEIPASS)/SCRIPT):
             pass
+    window.render(Counter(accept_errors=1, filtered=2), '', False)
+    if '接收异常 1' not in root.title() or '来源不符 2' not in root.title():
+        raise RuntimeError('Missing pre-TLS counts')
     window.render(Counter(connections=1), 'tls', False)
     if '未完成 TLS' not in window.head['text']:
         raise RuntimeError('TCP-only indication missing')

@@ -41,6 +41,8 @@ def test_defaults_are_addresses_only(tmp_path):
 def test_milestones_never_treat_nc_or_approval_as_video():
     counts = Counter()
     assert '尚未收到 TCP' in ui.diagnose(counts)[0]
+    assert '接收时出现异常' in ui.diagnose(Counter(accept_errors=1))[0]
+    assert '已拒绝其他来源' in ui.diagnose(Counter(filtered=1))[0]
     counts['connections'] += 1
     assert '未完成 TLS' in ui.diagnose(counts, 'tls')[0]
     counts['hello'] += 1
@@ -62,7 +64,8 @@ def test_local_title_exposes_only_fixed_counters():
     counts = Counter(connections=3, hello=2, requests=1, paired=0, ack=0,
                      address='secret', message='secret', check='secret')
     title = ui.diagnostic_title(counts, active=True, pending=True)
-    assert title == 'Handy  /  Mac 连接测试  ·  等待核对  ·  TCP 3  ·  TLS 2  ·  请求 1  ·  配对 0  ·  帧 0'
+    assert title == ('Handy  /  Mac 连接测试  ·  等待核对  ·  TCP 3  ·  TLS 2  ·  请求 1  ·  配对 0  ·  帧 0'
+                     '  ·  接收异常 0  ·  来源不符 0')
     counts['hello'] = 'secret'
     assert 'secret' not in ui.diagnostic_title(counts, active=False)
 

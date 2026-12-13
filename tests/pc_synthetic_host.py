@@ -151,8 +151,20 @@ class SyntheticReceiver(OfficeReceiver):
                          readonly_display_factory=lambda _:Display())
 
     async def _connection(self, raw):
-        if self.done_at is not None or raw.getpeername()[0] != self.allowed_peer:
+        if self.done_at is not None:
             raw.close()
+            return
+        try:
+            peer = raw.getpeername()[0]
+        except OSError:
+            # No reliable source identity. Keep this separate from an
+            # accepted connection, and never deliver it to the TLS handler.
+            raw.close()
+            self.tally['accept_errors'] += 1
+            return
+        if peer != self.allowed_peer:
+            raw.close()
+            self.tally['filtered'] += 1
             return
         self.tally['connections'] += 1
         self.last_arrival = clock()
@@ -205,6 +217,8 @@ class SyntheticReceiver(OfficeReceiver):
 
     def _log(self,event):
         # Only fixed stages, counters and timing, never the peer or contents.
+        if event.startswith('listener_accept_retry '):
+            self.tally['accept_errors'] += 1
         if event == 'session_closed':
             self.done_at = clock()
         if event.startswith(('session_failed','session_rejected')):

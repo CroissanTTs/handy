@@ -10,7 +10,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'HandyCheck-Windows-v0.10.9-r2'
+NAME = 'HandyCheck-Windows-v0.10.10-r3'
 HELPER = 'handy-check-temporary.ps1'
 MODULES = ('pc_check_window', 'pc_check_firewall', 'pc_synthetic_host')
 EXCLUDE = ('numpy', 'matplotlib', 'scipy', 'torch', 'pandas', 'IPython', 'pytest',
@@ -20,7 +20,7 @@ EXCLUDE = ('numpy', 'matplotlib', 'scipy', 'torch', 'pandas', 'IPython', 'pytest
 
 def copy_sources(target):
     files = ['LICENSE', 'requirements-build.txt', 'scripts/package-handy-check.py',
-             'scripts/' + HELPER, 'docs/handy-check.md']
+             'scripts/' + HELPER, 'scripts/read-handy-check.ps1', 'docs/handy-check.md']
     files += ['tests/' + mod + '.py' for mod in MODULES]
     files += ['windows/' + path.name for path in (ROOT/'windows').glob('*.py')]
     for name in ('PyAV-FFmpeg-NOTICES.md', 'PyAV-LICENSE.txt'):

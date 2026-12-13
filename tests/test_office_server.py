@@ -10,6 +10,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -211,6 +212,97 @@ def test_stop_cancels_stalled_tls_and_limits_prehandshake_tasks(service):
     assert not captures
     for sock in sockets:
         sock.close()
+
+
+def test_transient_accept_failure_retries_with_backoff_and_resets_after_success(tmp_path, monkeypatch):
+    from windows import office_server
+
+    async def check():
+        receiver = office_server.OfficeReceiver(tmp_path)
+        delays, accepted, log = [], [], []
+        receiver._log = log.append
+        error = OSError('sensitive address')
+        error.winerror = 64
+        sequence = iter([error] * 10 + ['first', ConnectionResetError(), 'second'])
+
+        async def accept(_):
+            value = next(sequence, None)
+            if value is None:
+                raise asyncio.CancelledError
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        async def record(raw):
+            accepted.append(raw)
+
+        async def delay(seconds):
+            if seconds:
+                delays.append(seconds)
+
+        receiver._connection = record
+        receiver._accept_socket = accept
+        with monkeypatch.context() as m:
+            m.setattr(office_server.asyncio, 'sleep', delay)
+            with pytest.raises(asyncio.CancelledError):
+                await receiver._accept()
+        await asyncio.gather(*receiver._connections)
+        assert accepted == ['first', 'second']
+        assert len(delays) == 11 and 0 < delays[0] < delays[1] <= delays[9] <= 1
+        assert delays[9] == delays[8] and delays[-1] == delays[0]
+        assert len([line for line in log if line.startswith('listener_accept_retry')]) == 2
+        assert 'sensitive address' not in str(log)
+
+    asyncio.run(check())
+
+
+def test_cancel_during_accept_backoff_stops_without_extra_retries(tmp_path):
+    from windows.office_server import OfficeReceiver
+
+    async def check():
+        receiver = OfficeReceiver(tmp_path)
+        attempts = []
+        started = asyncio.Event()
+
+        async def fail(_):
+            attempts.append(1)
+            started.set()
+            raise ConnectionAbortedError()
+
+        receiver._accept_socket = fail
+        task = asyncio.create_task(receiver._accept())
+        await asyncio.wait_for(started.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert attempts == [1] and not receiver._connections
+
+    asyncio.run(check())
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows AcceptEx')
+def test_reset_in_windows_accept_queue_does_not_strand_next_tls_client(service):
+    receiver, connect, _, captures, inputs, _, _ = service
+    entered, release = threading.Event(), threading.Event()
+
+    def pause():
+        entered.set()
+        release.wait(3)
+
+    # Keep one accept pending while two more loopback sockets queue and close.
+    # Windows may surface a queued reset from sock_accept itself (WinError 64).
+    receiver._loop.call_soon_threadsafe(pause)
+    try:
+        assert entered.wait(2)
+        for _ in range(3):
+            with socket.create_connection(('127.0.0.1', receiver.port), timeout=1) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('HH', 1, 0))
+    finally:
+        release.set()
+    with connect() as sock:
+        assert until(sock, 'hello')['nonce']
+    assert not receiver._accept_task.done()
+    assert captures == inputs == []
 
 
 def test_capture_private_worker_is_lazy_serialized_and_close_nonblocking(monkeypatch):

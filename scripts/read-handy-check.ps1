@@ -1,7 +1,7 @@
-﻿# Snapshot of one local HandyCheck r2 window. No clipboard, IPC, network or files.
+﻿# Snapshot of one local HandyCheck r3 or r2 window. No clipboard, IPC, network or files.
 [CmdletBinding()]
 param(
-    [string]$PackageDirectory = (Join-Path $PSScriptRoot '..\dist\HandyCheck-Windows-v0.10.9-r2')
+    [string]$PackageDirectory = (Join-Path $PSScriptRoot '..\dist\HandyCheck-Windows-v0.10.10-r3')
 )
 $ErrorActionPreference = 'Stop'
 $result = [ordered]@{ state = 'unavailable' }
@@ -18,7 +18,8 @@ try {
         $phases = @{ '待机' = 'idle'; '正在准备' = 'starting'; '未能启动' = 'start_failed'
                      '测试中' = 'running'; '等待核对' = 'pending'; '已结束' = 'ended' }
         $counters = '(测试中|等待核对|已结束)  ·  TCP ([0-9]{1,9})  ·  TLS ([0-9]{1,9})' +
-                    '  ·  请求 ([0-9]{1,9})  ·  配对 ([0-9]{1,9})  ·  帧 ([0-9]{1,9})\z'
+                    '  ·  请求 ([0-9]{1,9})  ·  配对 ([0-9]{1,9})  ·  帧 ([0-9]{1,9})' +
+                    '(?:  ·  接收异常 ([0-9]{1,9})  ·  来源不符 ([0-9]{1,9}))?\z'
         if ($title -cmatch ($prefix + $counters)) {
             $result = [ordered]@{
                 state = $phases[$Matches[1]]
@@ -27,6 +28,11 @@ try {
                 requests = [int]$Matches[4]
                 paired = [int]$Matches[5]
                 frames = [int]$Matches[6]
+            }
+            # Absent in r2. Never invent zero counts for an older build.
+            if ($Matches.ContainsKey(7)) {
+                $result['acceptErrors'] = [int]$Matches[7]
+                $result['filtered'] = [int]$Matches[8]
             }
         } elseif ($title -cmatch ($prefix + '(待机|正在准备|未能启动)\z')) {
             $result.state = $phases[$Matches[1]]

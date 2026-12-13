@@ -15,6 +15,8 @@ def test_anonymous_title_reader_never_echoes_unknown_fields():
     baseline = dict(connections=0, hello=0, requests=0, paired=0, ack=0)
     counts = dict(baseline, connections=2, hello=1)
     label = diagnostic_title(counts, active=True)
+    legacy = label.split('  ·  接收异常')[0]
+    clean = dict(acceptErrors=0, filtered=0)
     cases = [
         ([], {'state': 'unavailable'}),
         (['other'], {'state': 'unavailable'}),
@@ -23,21 +25,26 @@ def test_anonymous_title_reader_never_echoes_unknown_fields():
         ([label + ' private'], {'state': 'unreadable'}),
         ([label + '\n'], {'state': 'unreadable'}),
         ([label.replace('TCP 2', 'TCP 99999999999')], {'state': 'unreadable'}),
+        ([label.replace('来源不符 0', '来源不符 -1')], {'state': 'unreadable'}),
+        ([label.split('  ·  来源不符')[0]], {'state': 'unreadable'}),
+        ([legacy], dict(state='running', tcp=2, tls=1, requests=0, paired=0, frames=0)),
+        ([diagnostic_title(dict(baseline, accept_errors=2, filtered=3), active=True)],
+         dict(state='running', tcp=0, tls=0, requests=0, paired=0, frames=0, acceptErrors=2, filtered=3)),
         ([WINDOW_NAME + '  ·  待机'], {'state': 'idle'}),
         ([WINDOW_NAME + '  ·  正在准备'], {'state': 'starting'}),
         ([WINDOW_NAME + '  ·  未能启动'], {'state': 'start_failed'}),
         ([diagnostic_title(baseline, active=True)],
-         dict(state='running', tcp=0, tls=0, requests=0, paired=0, frames=0)),
-        (['other', label], dict(state='running', tcp=2, tls=1, requests=0, paired=0, frames=0)),
+         dict(state='running', tcp=0, tls=0, requests=0, paired=0, frames=0, **clean)),
+        (['other', label], dict(state='running', tcp=2, tls=1, requests=0, paired=0, frames=0, **clean)),
         ([diagnostic_title(dict(counts, requests=1), active=True, pending=True)],
-         dict(state='pending', tcp=2, tls=1, requests=1, paired=0, frames=0)),
+         dict(state='pending', tcp=2, tls=1, requests=1, paired=0, frames=0, **clean)),
         ([diagnostic_title(dict(counts, requests=1, paired=1, ack=32), active=False)],
-         dict(state='ended', tcp=2, tls=1, requests=1, paired=1, frames=32)),
+         dict(state='ended', tcp=2, tls=1, requests=1, paired=1, frames=32, **clean)),
     ]
     # Override Get-Process inside this child, never enumerate live applications.
     harness = r"""
 $ErrorActionPreference = 'Stop'
-$fixtureExe = Join-Path $PWD 'dist\HandyCheck-Windows-v0.10.9-r2\HandyCheck.exe'
+$fixtureExe = Join-Path $PWD 'dist\HandyCheck-Windows-v0.10.10-r3\HandyCheck.exe'
 function Get-Process {
     param($Name, $ErrorAction)
     if ($Name -ne 'HandyCheck') { throw 'Unexpected process name' }
