@@ -24,6 +24,7 @@ def swift_client_command(case, env):
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
                               "PCSessionTests.testPythonLiveRates", "PCSessionTests.testAppleControllerClient",
                               "PCSessionTests.testAppleCompanionDisplay", "PCSessionTests.testAppleVideoDisplay",
+                              "PCSessionTests.testAppleLargePreview",
                               "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
@@ -660,10 +661,9 @@ def mac_test_bundle():
     return root, bundle
 
 
-@pytest.fixture
-def mac_video_host(tmp_path, mac_test_bundle):
+def run_mac_media_host(tmp_path, mac_test_bundle, preview):
     root, bundle = mac_test_bundle
-    env = dict(os.environ, HANDY_VIDEO_HOST_DIR=str(tmp_path))
+    env = dict(os.environ, HANDY_VIDEO_HOST_DIR=str(tmp_path), HANDY_TEST_LARGE_PREVIEW=str(int(preview)))
     command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/testVideoHost", str(bundle)]
     with subprocess.Popen(command, env=env, cwd=root) as child:
         try:
@@ -679,10 +679,78 @@ def mac_video_host(tmp_path, mac_test_bundle):
                 child.terminate()
 
 
+@pytest.fixture
+def mac_video_host(tmp_path, mac_test_bundle):
+    yield from run_mac_media_host(tmp_path, mac_test_bundle, preview=False)
+
+
+@pytest.fixture
+def mac_preview_host(tmp_path, mac_test_bundle):
+    yield from run_mac_media_host(tmp_path, mac_test_bundle, preview=True)
+
+
+def test_swift_mac_preview(mac_preview_host, tmp_path):
+    env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_preview_host))
+    command, root = swift_client_command("PCSessionTests.testAppleLargePreview", env)
+    subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
+
+
 def test_swift_mac_video(mac_video_host, tmp_path):
     env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_video_host))
     command, root = swift_client_command("PCSessionTests.testAppleVideoDisplay", env)
     subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
+
+
+def synthetic_viewer(port, tmp_path, monkeypatch):
+    from windows import pc_pairing
+    from windows.pc_client import Peer
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    peer = Peer(tmp_path / "synthetic", "127.0.0.1", port)
+
+    def check(note):
+        if note.startswith("请在对方电脑核对 "):
+            (tmp_path / "synthetic-check").write_text(note.split("核对 ")[1][:14])
+
+    peer.prepare(check)
+    return peer
+
+
+@pytest.mark.parametrize("rate", [256, 1024])
+def test_windows_mac_preview(mac_preview_host, tmp_path, monkeypatch, rate):
+    from windows.pc_desktop import Decoder, configuration
+
+    peer = synthetic_viewer(mac_preview_host, tmp_path, monkeypatch)
+    decoder = Decoder()
+    with peer.connect("adaptive-v3") as channel:
+        channel.send(configuration("office", rate=rate))
+        assert channel.receive("ready")["capabilities"] == []
+        assert channel.receive("state")["width"] == 4095
+        for expected in (1, 2, 3):
+            kind, body = channel.packet()
+            while kind == b"J":
+                assert body == {"type": "ping"}
+                channel.send(dict(type="pong"))
+                kind, body = channel.packet()
+            seq, image, cursor = decoder.decode(kind, body)
+            assert seq == expected and image.size == (4095, 2159)
+            if expected == 1:
+                assert kind == b"V" and len(body) + 5 <= max(120512, rate * 125)
+                assert cursor == (4094, 2158, True)
+                assert image.getpixel((110, 110))[2] > 180
+                assert image.getpixel((3985, 2049))[0] > 180
+                base = image
+                print("Synthetic preview", rate, "kbps", len(body) + 5, "bytes")
+            else:
+                assert kind == b"F" and cursor == (350, 350, True)
+                if expected == 2:
+                    assert len(body) == 19 and image is base
+                else:
+                    assert struct.unpack_from("!HH", body, 15) == (0, 1)
+                    assert image.getpixel((350, 350)) == (0, 255, 0)
+                    assert image.getpixel((110, 110)) == base.getpixel((110, 110))
+            channel.send(dict(type="ack", sequence=seq))
+        channel.send(dict(type="stop"))
 
 
 @pytest.mark.parametrize("strategy,enabled,rate,reject_at", [
@@ -690,18 +758,9 @@ def test_swift_mac_video(mac_video_host, tmp_path):
     ("auto", True, 4096, None), ("video", False, 4096, None), ("video", True, 512, None),
 ])
 def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enabled, rate, reject_at):
-    from windows import pc_pairing
-    from windows.pc_client import Peer
     from windows.pc_desktop import Decoder, VideoError, configuration
 
-    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
-    peer = Peer(tmp_path / "synthetic", "127.0.0.1", mac_video_host)
-
-    def check(note):
-        if note.startswith("请在对方电脑核对 "):
-            (tmp_path / "synthetic-check").write_text(note.split("核对 ")[1][:14])
-
-    peer.prepare(check)
+    peer = synthetic_viewer(mac_video_host, tmp_path, monkeypatch)
     decoder = Decoder()
     with peer.connect("adaptive-v3") as channel:
         channel.send(dict(configuration(strategy, rate=rate), video=enabled))

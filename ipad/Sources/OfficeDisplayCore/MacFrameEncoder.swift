@@ -32,6 +32,8 @@ actor MacFrameEncoder {
         let isScroll: Bool
         let hardwareVideo: Bool?
         let videoFailed: Bool
+        let jpegCharge: TimeInterval?
+        let softened: Bool
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
         var isDelta: Bool { cursorOnly || patches > 0 || isScroll }
@@ -87,6 +89,29 @@ actor MacFrameEncoder {
                 context.fill(rect)
             }
             context.draw(image, in: rect)
+        }
+
+        // Give thin light or dark strokes on a flat background more of the
+        // initial budget. Count local luminance differences only, without OCR.
+        func hasFineStrokes() -> Bool {
+            guard width > 4 else { return false }
+            let data = context.data!.assumingMemoryBound(to: UInt8.self)
+            var samples = 0, flat = 0, strokes = 0
+            for line in 0..<min(height, 67) {
+                let row = data + (line * height / min(height, 67)) * context.bytesPerRow
+                func light(_ x: Int) -> Int {
+                    let p = row + x * 4
+                    return (Int(p[0]) + 2 * Int(p[1]) + Int(p[2])) / 4
+                }
+                for x in stride(from: 2 + line % 4, to: width - 2, by: 4) {
+                    let center = light(x)
+                    let a = light(x - 2) - center, b = light(x + 2) - center
+                    samples += 1
+                    if abs(a) < 12, abs(b) < 12 { flat += 1 }
+                    if min(a, b) > 64 || max(a, b) < -64 { strokes += 1 }
+                }
+            }
+            return samples > 0 && flat * 10 >= samples * 6 && strokes * 100 >= samples
         }
 
         // Stop before PNG compression if too many blocks changed. A full V resets the cache.
@@ -351,7 +376,7 @@ actor MacFrameEncoder {
     private var repair: Repair?
     private let rateKbps: Int
     private var strategy: PCStrategy
-    private var lastLargeChange: TimeInterval?
+    private var motionWindow: ClosedRange<TimeInterval>?
     private var videoEncoder: MacVideoEncoder?
 
     static func strategy(_ requested: PCStrategy, rateKbps: Int) -> PCStrategy {
@@ -394,43 +419,94 @@ actor MacFrameEncoder {
         return batch.count > 0 ? batch : nil
     }
 
-    private static func compress(_ image: CGImage, as type: UTType, quality: Double? = nil) throws -> Data {
+    private static func compress(_ image: CGImage, as type: UTType, quality: Double? = nil,
+                                 progressive: Bool = false) throws -> Data {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)
         else { throw PCDecoder.Failure.image }
-        let options = quality.map { [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary }
-        CGImageDestinationAddImage(destination, image, options)
+        var options: [CFString: Any] = [:]
+        if let quality { options[kCGImageDestinationLossyCompressionQuality] = quality }
+        if progressive { options[kCGImagePropertyJFIFDictionary] = [kCGImagePropertyJFIFIsProgressive: true] }
+        CGImageDestinationAddImage(destination, image, options.isEmpty ? nil : options as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw PCDecoder.Failure.image }
         return data as Data
     }
 
-    private func preview(_ image: CGImage) throws -> Data {
-        // Avoid charging more than eight seconds at the negotiated rate for one V.
-        // This is a media budget, not a deadline for delivery or presentation.
-        let limit = min(OfficeWire.mediaLimit, rateKbps * 125 * 8) - 19
-        for quality in [0.7, 0.45, 0.25, 0.16] {
-            try Task.checkCancellation()
-            let jpeg = try Self.compress(image, as: .jpeg, quality: quality)
-            if jpeg.count <= limit { return jpeg }
-            if jpeg.count > limit * 3 { break }
-        }
-        // High-frequency detail can exceed the wire limit even at minimum JPEG
-        // quality. Smooth only the preview. Input coordinates, the delta reference
-        // and all subsequent PNGs still use the original full-resolution capture.
+    private func preview(_ bitmap: Bitmap) throws -> (jpeg: Data, softened: Bool) {
+        guard let image = bitmap.context.makeImage() else { throw PCDecoder.Failure.image }
+        // One second of media, including the wire header. Allow 64,000 bytes for
+        // the lowest rate and a size-dependent floor for large native canvases.
+        // Even a flat 4K progressive JPEG costs about 90 KB on this encoder.
         let w = image.width, h = image.height
-        let full = try Bitmap(width: w, height: h)
-        full.context.interpolationQuality = .high
-        for divisor in [4, 8, 16, 32] {
+        let blocks = ((w + 15) / 16) * ((h + 15) / 16)
+        let target = max(rateKbps * 125, 64_000, 8192 + blocks * 13 / 4) - 24
+        let ceiling = min(OfficeWire.mediaLimit - 19, rateKbps * 125 * 8 - 24)
+        try Task.checkCancellation()
+        let normal = try Self.compress(image, as: .jpeg, quality: 0.7)
+        if normal.count <= min(target, ceiling) { return (normal, false) }
+        // A dense page may exhaust the finite PNG allowance before the last
+        // line. Keep some contrast in the very first JPEG at the three low rates.
+        let fine = rateKbps <= 1024 && bitmap.hasFineStrokes()
+        let textTarget = (rateKbps == 1024 ? 192_000 : 144_000) - 24
+        let limit = min(fine ? max(target, textTarget) : target, ceiling)
+        if normal.count <= limit { return (normal, false) }
+
+        // Preserve text edges when the original just missed the budget. Avoid
+        // repeated full-size quality trials for high-entropy photos and noise.
+        var best = (jpeg: normal, softened: false)
+        let density = w * h / limit
+        var strokeScale: Double?
+        if fine || normal.count <= (density < 10 ? 4 : 2) * limit {
             try Task.checkCancellation()
-            let small = try Bitmap(width: max(1, w / divisor), height: max(1, h / divisor))
-            small.context.interpolationQuality = .high
-            small.draw(image)
-            guard let reduced = small.context.makeImage() else { throw PCDecoder.Failure.image }
-            full.draw(reduced)
-            guard let smooth = full.context.makeImage() else { throw PCDecoder.Failure.image }
-            let jpeg = try Self.compress(smooth, as: .jpeg, quality: 0.25)
-            if jpeg.count <= limit { return jpeg }
+            let quality = fine ? 0.04 : (normal.count <= limit * 11 / 10 ? 0.7 : 0.16)
+            let jpeg = try Self.compress(image, as: .jpeg, quality: quality, progressive: true)
+            if jpeg.count <= limit { return (jpeg, false) }
+            if jpeg.count < best.jpeg.count { best = (jpeg, false) }
+            if fine, jpeg.count < limit * 2 {
+                let ratio = Double(jpeg.count) / Double(limit)
+                strokeScale = ratio <= 1.15 ? 0.75 : (ratio <= 1.32 ? 0.5 : 0.375)
+            }
         }
+
+        // Only the temporary preview is filtered. Never feed it back into
+        // comparisons, COPY, tile IDs or lossless repair. Bound both the number
+        // of retries and the memory retained between independent encodes.
+        let full = try Bitmap(width: w, height: h)
+        var divisor = min(16, max(2, density / 4))
+        for attempt in 0..<4 {
+            try Task.checkCancellation()
+            let aligned = attempt >= 2
+            if aligned { divisor = attempt == 2 ? 32 : 64 }
+            let scale = attempt == 0 ? strokeScale : nil
+            let jpeg = try autoreleasepool {
+                let sw = scale.map { max(1, Int(Double(w) * $0)) } ?? ((w + divisor - 1) / divisor)
+                let sh = scale.map { max(1, Int(Double(h) * $0)) } ?? ((h + divisor - 1) / divisor)
+                let small = try Bitmap(width: sw, height: sh)
+                small.context.interpolationQuality = .high
+                small.draw(image)
+                guard let reduced = small.context.makeImage() else { throw PCDecoder.Failure.image }
+                if aligned {
+                    // Flat, JPEG-aligned cells for the tightest budgets. Clip
+                    // the last row and column instead of changing wire geometry.
+                    let height = small.height * divisor
+                    full.context.interpolationQuality = .none
+                    full.context.draw(reduced, in: CGRect(x: 0, y: h - height,
+                        width: small.width * divisor, height: height))
+                } else {
+                    full.context.interpolationQuality = scale == nil ? .low : .high
+                    full.draw(reduced)
+                }
+                guard let smooth = full.context.makeImage() else { throw PCDecoder.Failure.image }
+                return try Self.compress(smooth, as: .jpeg, quality: scale == nil ? 0.12 : 0.04,
+                                         progressive: scale != nil || aligned || density >= 40)
+            }
+            if jpeg.count <= limit { return (jpeg, true) }
+            if jpeg.count < best.jpeg.count { best = (jpeg, true) }
+            divisor = min(24, max(divisor + 2, divisor * jpeg.count / limit + 1))
+        }
+        // An OS encoder may ignore progressive output. Prefer a decodable
+        // native-size frame over disconnecting, still respecting the hard cap.
+        if best.jpeg.count <= ceiling { return best }
         throw PCDecoder.Failure.image
     }
 
@@ -448,7 +524,7 @@ actor MacFrameEncoder {
             cache = Cache()
             repair = nil
             videoEncoder = nil
-            lastLargeChange = nil
+            motionWindow = nil
         }
         let bitmap = try scratch ?? Bitmap(width: w, height: h)
         bitmap.draw(picture.image)
@@ -456,7 +532,7 @@ actor MacFrameEncoder {
 
         func packet(_ kind: OfficeWire.Kind, body: Data, patches: Int = 0, references: Int = 0,
                     isRepair: Bool = false, scroll: Scroll? = nil, idr: Bool = false,
-                    videoFailed: Bool = false) -> Encoded {
+                    videoFailed: Bool = false, softened: Bool = false) -> Encoded {
             var wire = Data(capacity: 24 + body.count)
             wire.put(UInt32(20 + body.count))
             wire.append(contentsOf: [kind.rawValue, 1, kind == .visual || idr ? 3 : 2])
@@ -468,7 +544,6 @@ actor MacFrameEncoder {
             wire.append(point.visible ? 1 : 0)
             // Both viewers must be able to discard the AVC predictor on any non-video frame.
             if kind != .h264 { videoEncoder = nil }
-            if kind == .tiles { lastLargeChange = nil }
             if kind != .tiles {
                 wire.put(UInt32(body.count))
             } else {
@@ -476,11 +551,16 @@ actor MacFrameEncoder {
                 wire.put(UInt16(patches))
             }
             wire.append(body)
+            let charge = Double(wire.count) / Double(rateKbps * 125)
+            // Time deliberately spent pacing the last full update is not idle
+            // desktop time. A first paint or any F still ends the motion run.
+            motionWindow = kind != .tiles && previous != nil ? now...(now + charge + 0.5) : nil
             scratch = previous
             previous = bitmap
             cursor = point
             return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
-                           isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed)
+                           isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
+                           jpegCharge: kind == .visual ? charge : nil, softened: softened)
         }
 
         let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)
@@ -532,9 +612,8 @@ actor MacFrameEncoder {
         // tiles and scroll detection are candidates for a one-in-flight AVC picture.
         var videoFailed = false
         // Windows starts in auto. Keep isolated page changes on JPEG and wait for a
-        // second full change within half a second before paying for an AVC session.
-        let repeated = lastLargeChange.map { now >= $0 && now - $0 <= 0.5 } ?? false
-        if previous != nil { lastLargeChange = now }
+        // second full change within half a second of the next sampling opportunity.
+        let repeated = motionWindow?.contains(now) == true
         if strategy == .video || (strategy == .auto && repeated), previous != nil, min(w, h) >= 64 {
             do {
                 let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps)
@@ -550,14 +629,13 @@ actor MacFrameEncoder {
                 videoFailed = true
             }
         }
-        guard let image = bitmap.context.makeImage() else { throw PCDecoder.Failure.image }
-        let jpeg = try preview(image)
+        let (jpeg, softened) = try preview(bitmap)
         cache = Cache()
         repair = Repair(width: w, height: h, rateKbps: rateKbps)
         // Allow a single high-entropy tile even on a plain desktop. Bound larger updates
         // by the last full frame and an absolute limit to avoid long bursts on slow links.
         patchBudget = min(128 * 1024, max(16 * 1024, jpeg.count))
-        return packet(.visual, body: jpeg, videoFailed: videoFailed)
+        return packet(.visual, body: jpeg, videoFailed: videoFailed, softened: softened)
     }
 }
 #endif

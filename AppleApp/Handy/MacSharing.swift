@@ -611,6 +611,12 @@ private struct SenderMetrics: View {
             LabeledContent("首帧确认 / 最近确认", value: "\(number(value.firstAckMS)) / \(number(value.ackMS)) ms")
             LabeledContent("待确认 / 峰值", value: "\(value.pendingFrames) / \(value.peakPendingFrames) 帧 · 当前 \(number(Double(value.pendingBytes) / 1024)) KiB")
             LabeledContent("整帧 / 增量 / 光标", value: "\(value.fullFrames) / \(value.tileFrames) / \(value.cursorFrames)")
+            if let charge = value.lastJPEGCharge {
+                LabeledContent("最近 JPEG 发送预算", value: "\(number(Double(value.lastJPEGBytes) / 1024)) KiB · \(number(charge * 1000)) ms")
+                if value.softenedPreviews > 0 {
+                    LabeledContent("已降低预览细节", value: "\(value.softenedPreviews) 帧")
+                }
+            }
             if value.videoFrames > 0 {
                 let encoder = value.hardwareVideo.map { $0 ? "硬件" : "软件" } ?? "未识别"
                 LabeledContent("其中 H.264", value: "\(value.videoFrames) 帧 · \(number(Double(value.videoBytes) / 1024)) KiB · \(encoder)编码")
@@ -622,7 +628,7 @@ private struct SenderMetrics: View {
             LabeledContent("其中静止修复", value: "\(value.repairFrames) 帧 · \(number(Double(value.repairBytes) / 1024)) KiB")
             LabeledContent("缓存命中 / 图块", value: "\(value.references) / \(value.patches)")
             LabeledContent("静止跳过", value: "\(value.skipped) 次")
-            Text("首帧从收到配置开始计时，最近确认包含对端处理时间。流量仅计算画面和光标包。")
+            Text("首帧从收到配置开始计时，最近确认包含对端处理时间。流量仅计算画面和光标包。JPEG 预算按包大小和所选码率换算，实际传输时间受网络影响。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .monospacedDigit()

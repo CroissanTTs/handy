@@ -189,6 +189,38 @@ final class PCSessionTests: XCTestCase {
         withExtendedLifetime((wrong, session)) {}
     }
 
+    func testAppleLargePreview() throws {
+        let (port, key, pin) = try pairForPython()
+        let edited = expectation(description: "Weak link preview, cursor and local edit")
+        let closed = expectation(description: "Preview stopped")
+        var seen = [UInt32]()
+        weak var display: PCSession?
+        let client = PCSession(identity: key, mode: .view, pair: false, rate: .kbps256) { event in
+            switch event {
+            case .frame(let frame):
+                seen.append(frame.sequence)
+                XCTAssertEqual([frame.image.width, frame.image.height], [4095, 2159])
+                XCTAssertEqual([frame.x, frame.y], frame.sequence == 1 ? [4094, 2158] : [350, 350])
+                XCTAssertTrue(frame.visible)
+                display?.presented(frame.sequence)
+                if frame.sequence == 3 { edited.fulfill() }
+            case .metrics(let value):
+                XCTAssertFalse(value.videoFallback)
+                XCTAssertNotEqual(value.codec, "H.264")
+            case .closed(let reason):
+                XCTAssertEqual(seen, [1, 2, 3], reason)
+                closed.fulfill()
+            case .displayPending, .controlsReady: XCTFail("Unexpected preview viewer event")
+            default: break
+            }
+        }
+        display = client
+        client.start(host: "127.0.0.1", pin: pin, port: port)
+        wait(for: [edited], timeout: 15)
+        client.stop()
+        wait(for: [closed], timeout: 3)
+    }
+
     func testAppleVideoDisplay() throws {
         let (port, key, pin) = try pairForPython()
         let repaired = expectation(description: "Mac motion and lossless repair")

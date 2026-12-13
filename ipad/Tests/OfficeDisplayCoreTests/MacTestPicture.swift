@@ -18,6 +18,28 @@ enum MacTestPicture {
         return HostPicture(image: try XCTUnwrap(canvas.makeImage()), cursor: cursor)
     }
 
+    // Synthetic full-screen noise with asymmetric landmarks and one optional, aligned edit.
+    static func texture(_ width: Int, _ height: Int, edited: Bool = false) throws -> HostPicture {
+        try draw(width, height, cursor: CGPoint(x: width - 1, y: height - 1)) { canvas in
+            let pixels = canvas.data!.assumingMemoryBound(to: UInt32.self)
+            var seed: UInt32 = 0x1234_5678
+            for i in 0..<(width * height) {
+                seed ^= seed << 13
+                seed ^= seed >> 17
+                seed ^= seed << 5
+                pixels[i] = seed | 0xff00_0000
+            }
+            canvas.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+            canvas.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+            canvas.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            canvas.fill(CGRect(x: width - 256, y: height - 256, width: 256, height: 256))
+            if edited {
+                canvas.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+                canvas.fill(CGRect(x: 320, y: 320, width: 64, height: 64))
+            }
+        }
+    }
+
     // Slow full-screen colour change, moving white bar and high-contrast odd edges.
     static func motion(_ step: Int, width: Int = 321, height: Int = 181) throws -> HostPicture {
         try draw(width, height, cursor: CGPoint(x: width - 1, y: height - 1)) { canvas in

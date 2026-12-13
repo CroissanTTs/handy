@@ -25,10 +25,17 @@ final class MacReceiverTests: XCTestCase {
         }
         let folder = URL(fileURLWithPath: path)
         let finished = expectation(description: "Video viewer disconnected")
+        let preview = ProcessInfo.processInfo.environment["HANDY_TEST_LARGE_PREVIEW"] == "1"
+        let base = preview ? try MacTestPicture.texture(4095, 2159) : nil
+        let edit = preview ? try MacTestPicture.texture(4095, 2159, edited: true) : nil
         var step = 0, sharing = false
         weak var host: MacReceiver?
         let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, capture: {
             defer { step += 1 }
+            if let base, let edit {
+                if step == 0 { return base }
+                return HostPicture(image: step == 1 ? base.image : edit.image, cursor: CGPoint(x: 350, y: 350))
+            }
             return try MacTestPicture.motion(min(5, step))
         }, input: { XCTAssertNil($0) }, event: { event in
             switch event {
@@ -49,7 +56,7 @@ final class MacReceiverTests: XCTestCase {
         server.start()
         defer { server.stop() }
         await fulfillment(of: [finished], timeout: 105)
-        XCTAssertGreaterThan(step, 6)
+        XCTAssertGreaterThan(step, preview ? 2 : 6)
     }
 
     func testCertificateRoundTrip() throws {

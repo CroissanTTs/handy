@@ -10,6 +10,9 @@ public struct MacHostMetrics {
     public private(set) var pendingFrames = 0, pendingBytes = 0, peakPendingFrames = 0
     public private(set) var mediaBytes = 0
     public private(set) var fullFrames = 0, tileFrames = 0, cursorFrames = 0, skipped = 0
+    /// Cost at the configured rate, in seconds. Independent of timing and ACK measurements.
+    public private(set) var lastJPEGCharge: TimeInterval?
+    public private(set) var lastJPEGBytes = 0, softenedPreviews = 0
     /// Video is included in fullFrames. Report the last encoder's actual acceleration, if available.
     public private(set) var videoFrames = 0, videoBytes = 0
     public private(set) var hardwareVideo: Bool?
@@ -40,6 +43,11 @@ public struct MacHostMetrics {
             sampleBytes += packet.wire.count
             patches += packet.patches
             references += packet.references
+            if let charge = packet.jpegCharge {
+                lastJPEGBytes = packet.wire.count
+                lastJPEGCharge = charge
+                if packet.softened { softenedPreviews += 1 }
+            }
             if packet.isVideo {
                 videoFrames += 1
                 videoBytes += packet.wire.count

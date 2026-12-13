@@ -614,6 +614,49 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
+    func testWeakPreviewKeepsInputLiveAndSamplesOnlyTheLatestCursor() async throws {
+        let image = try MacTestPicture.texture(1920, 1080).image
+        var cursor = CGPoint(x: 0, y: 0), captures = 0, events = [PCInput]()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            return HostPicture(image: image, cursor: cursor)
+        }, input: { event in
+            guard let event else { return }
+            events.append(event)
+            if case let .move(x, y) = event { cursor = CGPoint(x: x, y: y) }
+        })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(PCMode.desktop.configuration(.office, rate: .kbps256))
+        _ = try await controllerReply(stream, "ready")
+        _ = try await controllerReply(stream, "state")
+        let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(header.kind, .visual)
+        XCTAssertLessThanOrEqual(header.payloadBytes + 5, 64_000)
+        let data = try await stream.read(header.payloadBytes, timeout: 3)
+        let decoder = PCDecoder()
+        let initial = try XCTUnwrap(decoder.decode(.visual, data))
+        let start = ProcessInfo.processInfo.systemUptime
+        let batch: [PCInput] = [.move(5, 7), .key(65, true), .key(65, false), .text("联调"), .move(1919, 1079)]
+        for event in batch { try await stream.send(event.packet(.desktop)) }
+        try await waitForHost { events == batch }
+        XCTAssertEqual(captures, 1)
+        try await stream.message(["type": "ack", "sequence": 1])
+        let next = try OfficeWire.header(await stream.read(5, timeout: 4))
+        let body = try await stream.read(next.payloadBytes, timeout: 3)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        XCTAssertEqual(next.kind, .tiles)
+        XCTAssertEqual(next.payloadBytes + 5, 24)
+        let moved = try XCTUnwrap(decoder.decode(.tiles, body))
+        XCTAssertEqual(moved.sequence, 2)
+        XCTAssertEqual([moved.x, moved.y], [1919, 1079])
+        XCTAssertTrue(moved.image === initial.image)
+        try await stream.message(["type": "ack", "sequence": 2])
+        try await stream.message(["type": "stop"])
+        print("Synthetic preview TLS 256 kbps: first body to latest cursor \(elapsed) s")
+    }
+
     func testCumulativePresentationReleasesOnlyCoveredFramesAndResamples() async throws {
         var captures = 0, x = 0, released = false
         let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
