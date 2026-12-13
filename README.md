@@ -8,9 +8,11 @@ Handy 把远程桌面、触控板、体感鼠标、快捷键和文件传输放�
 
 [快速连接](#快速连接) · [一屏多控](#一屏多控) · [Mac 开发](#在-mac-上继续开发) · [从源码构建](#从源码构建) · [开发计划](#开发计划) · [许可证](#许可证)
 
-> **开发预览**　Windows v0.10.0 · Android v0.9.3
+> **公开基线**　Windows v0.10.0 · Android v0.9.3
 >
 > 测试版沿用原名 **LAN Remote**，启动程序为 `LANRemote.exe`。本仓库提供项目源码、测试和构建脚本。安装包暂未公开发布。
+>
+> **Windows 与 Mac 联调**　Windows 端使用 `codex/windows` 的 [HandyCheck](docs/handy-check.md)，Mac 端使用 [Apple 分支的 HandyMac 构建 7](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md)。先验证测试图和模拟输入，无需共享真实桌面。
 
 ## 选择你的用法
 
@@ -111,6 +113,8 @@ Windows 测试包附带 `firewall.ps1`。需要时可在可信专用网络中，
 </details>
 
 ## 在 Mac 上继续开发
+
+要连接 Windows，请查看 [Apple 开发版](https://github.com/CroissanTTs/handy/tree/codex/apple) 的 HandyMac 和 HandyMobile 工程。下方的 `HandyPreview` 仅用于本分支离线预览。
 
 在装有 Xcode 的 Mac 上克隆仓库。Swift 包需要 Swift 5.9 或更高版本，预览运行在 macOS 13 及以上。无需配置 Windows、Android SDK 或签名证书。
 
