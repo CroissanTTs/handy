@@ -118,7 +118,11 @@ def _pixels(mapped, size):
     # The decoder copies the mapped rows into an independent RGB image
     # before Unmap. Never retain a view into driver-owned memory.
     rows = (C.c_ubyte * (mapped.pitch * height)).from_address(mapped.data)
-    return Image.frombytes('RGB', size, memoryview(rows).cast('B'), 'raw', 'BGRX', mapped.pitch, 1)
+    image = Image.frombytes('RGB', size, memoryview(rows).cast('B'), 'raw', 'BGRX', mapped.pitch, 1)
+    # This independent image is never mutated. A cursor-only acquisition
+    # returns the same object, allowing a zero-comparison frame.
+    image._handy_frozen = True
+    return image
 
 
 class DesktopDuplication:

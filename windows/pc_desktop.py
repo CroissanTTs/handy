@@ -40,6 +40,7 @@ class Decoder:
     def __init__(self):
         self.canvas = self.snapshot = self.video = self.partial = None
         self._native_frame = None
+        self._rgb = self._scaled_rgb = None
         self.tiles = {}
         self.dirty = False
 
@@ -123,12 +124,16 @@ class Decoder:
         import av
         if reset:
             self.video = av.CodecContext.create('h264', 'r')
-            self.video.thread_count = 1
+            # Slice threading keeps one-picture-in/one-picture-out latency.
+            self.video.thread_count = 2
+            self.video.thread_type = 'SLICE'
+            self._rgb = av.video.reformatter.VideoReformatter()
+            self._scaled_rgb = av.video.reformatter.VideoReformatter()
         frame, = self.video.decode(av.Packet(raw))
         if frame.width != w + w % 2 or frame.height != h + h % 2:
             raise ValueError()
         self._native_frame = frame
-        plane = frame.reformat(format='rgb24').planes[0]
+        plane = self._rgb.reformat(frame, format='rgb24', threads=2).planes[0]
         return Image.frombytes('RGB', (w, h), plane, 'raw', 'RGB', plane.line_size, 1)
 
     def preview(self, size):
@@ -138,8 +143,8 @@ class Decoder:
         frame = self._native_frame
         if frame is not None and (frame.width, frame.height) == self.snapshot.size:
             try:
-                scaled = frame.reformat(width=size[0], height=size[1],
-                                        format='rgb24', interpolation='BILINEAR')
+                scaled = self._scaled_rgb.reformat(frame, width=size[0], height=size[1],
+                                                    format='rgb24', interpolation='BILINEAR', threads=2)
                 plane = scaled.planes[0]
                 return Image.frombytes('RGB', size, plane, 'raw', 'RGB', plane.line_size, 1)
             except (ValueError, OverflowError, RuntimeError):

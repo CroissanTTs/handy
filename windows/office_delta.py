@@ -1,9 +1,10 @@
 """Lossless LRO1 tile encoder; no screen, input, or network side effects."""
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from functools import cached_property
 import hashlib
 import io
 import struct
-from PIL import ImageChops
+from PIL import Image, ImageChops
 
 HEADER = struct.Struct('!BBIHHHHBHH')
 COPY = struct.Struct('!HHHHHH')
@@ -11,6 +12,26 @@ PATCH = struct.Struct('!HHHHII')
 MAX_FRAME = 1048576
 BATCH_TARGET = 65536
 TILE = 64
+
+
+def snapshot(image):
+    # Only the capture owner marks frames it never modifies after publication.
+    # Callers using ordinary mutable Pillow images still get an independent copy.
+    return image if getattr(image, '_handy_frozen', False) else image.copy()
+
+
+class FrameChange:
+    """Reuse a pixel comparison only for the same pair of source objects."""
+    def __init__(self, old, new):
+        self.old, self.new = old, new
+        self.delta = None if old is new else ImageChops.difference(old, new)
+        self.box = self.delta.getbbox() if self.delta is not None else None
+
+    @cached_property
+    def scroll(self):
+        if self.box is None or self.box[3] - self.box[1] < 64:
+            return None
+        return TileEncoder._scroll(self.old, self.new, self.box)
 
 
 class TileEncoder:
@@ -23,12 +44,13 @@ class TileEncoder:
 
     @staticmethod
     def _scroll(old, new, box):
-        """Find a row run inside the changed pane; verify bytes after hashes."""
-        left, top, _, _ = box
-        old, new = old.crop(box), new.crop(box)
-        w, h = new.size
-        stride = w * 3
-        a, b = old.tobytes(), new.tobytes()
+        """Find candidates on narrow rows, then verify every pixel before copying."""
+        left, top, right, bottom = box
+        w, h = right - left, bottom - top
+        width = min(w, 128)
+        stride = width * 3
+        a, b = (im.resize((width, h), Image.Resampling.NEAREST, box=box).tobytes()
+                for im in (old, new))
         ar = [a[i:i + stride] for i in range(0, len(a), stride)]
         br = [b[i:i + stride] for i in range(0, len(b), stride)]
         # Small animations and text updates do not justify searching static
@@ -38,18 +60,18 @@ class TileEncoder:
         positions = {}
         for y, row in enumerate(ar):
             positions.setdefault(hash(row), []).append(y)
-        offsets = set()
-        # A real scroll should cover at least 64 consecutive rows; sample every 32.
-        for y in range(0, h, 32):
-            for sy in positions.get(hash(br[y]), ()):
+        offsets = Counter()
+        # Blank rows are too ambiguous to vote for an offset. They are still
+        # included when checking the length of a matching run.
+        for y in range(0, h, 2):
+            matches = positions.get(hash(br[y]), ())
+            if len(matches) > 64:
+                continue
+            for sy in matches:
                 if 0 < abs(sy - y) <= 512:
-                    offsets.add(sy - y)
-                    if len(offsets) >= 64:
-                        break
-            if len(offsets) >= 64:
-                break
+                    offsets[sy - y] += 1
         best = (0, 0, 0)
-        for delta in offsets:
+        for delta, _ in offsets.most_common(6):
             start, run = max(0, -delta), 0
             for y in range(start, min(h, h - delta)):
                 if ar[y + delta] == br[y]:
@@ -60,6 +82,11 @@ class TileEncoder:
                     run = 0
         if best[2] >= 64:
             sy, dy, height = best
+            if width != w:
+                src = old.crop((left, top + sy, right, top + sy + height))
+                dst = new.crop((left, top + dy, right, top + dy + height))
+                if ImageChops.difference(src, dst).getbbox() is not None:
+                    return None
             return (left, top + sy, left, top + dy, w, height)
         return None
 
@@ -79,36 +106,42 @@ class TileEncoder:
             cx = cy = 0
         return cx, cy, visible
 
-    def encode(self, image, cursor=(0, 0, False)):
+    def encode(self, image, cursor=(0, 0, False), *, change=None):
         cursor = self.validate(image, cursor)
-        image = image.convert('RGB')
+        if image.mode != 'RGB':
+            image = image.convert('RGB')
         w, h = image.size
         cx, cy, visible = cursor
         reset = self.previous is None or self.previous.size != image.size
-        box = None if reset else ImageChops.difference(self.previous, image).getbbox()
+        if not reset and (change is None or change.old is not self.previous or change.new is not image):
+            change = FrameChange(self.previous, image)
+        box = None if reset else change.box
         if not reset and box is None and cursor == self.cursor:
             return []
         copies = []
+        copy = None
         base = self.previous
         if reset:
             self.cache.clear()
         elif box is not None:
-            copy = self._scroll(self.previous, image, box)
+            copy = change.scroll
             if copy:
                 copies.append(COPY.pack(*copy))
                 sx, sy, dx, dy, cw, ch = copy
                 base = self.previous.copy()
                 base.paste(self.previous.crop((sx, sy, sx + cw, sy + ch)), (dx, dy))
         patches = []
-        for y in range(0, h, TILE):
-            for x in range(0, w, TILE):
+        region = (0, 0, w, h) if reset else box or (0, 0, 0, 0)
+        for y in range(region[1] // TILE * TILE, region[3], TILE):
+            if copy and max(y, region[1]) >= dy and min(y + TILE, region[3]) <= dy + ch:
+                continue  # Every changed pixel in this row was verified above.
+            for x in range(region[0] // TILE * TILE, region[2], TILE):
                 tile_box = (x, y, min(x + TILE, w), min(y + TILE, h))
-                if not reset and (box is None or tile_box[2] <= box[0] or tile_box[0] >= box[2]
-                                  or tile_box[3] <= box[1] or tile_box[1] >= box[3]):
+                if not reset and not copy and change.delta.crop(tile_box).getbbox() is None:
                     continue
                 tile = image.crop(tile_box)
                 raw = tile.tobytes()
-                if base is not None and not reset and raw == base.crop(tile_box).tobytes():
+                if copy and raw == base.crop(tile_box).tobytes():
                     continue
                 tw, th = tile.size
                 key = (tw, th, hashlib.sha256(raw).digest())
@@ -151,7 +184,8 @@ class TileEncoder:
             batch_copies = copies if index == 0 else []
             chunks.append(HEADER.pack(1, flags, self.sequence, w, h, cx, cy, visible,
                                       len(batch_copies), len(batch)) + b''.join(batch_copies + batch))
-        self.previous = image.copy()
+        if reset or box is not None:
+            self.previous = snapshot(image)
         self.cursor = cursor
         self.stats['frames'] += 1
         self.stats['bytes'] += sum(map(len, chunks))

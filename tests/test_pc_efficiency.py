@@ -1,0 +1,88 @@
+"""Exercise expensive paths on generated images, without timing thresholds."""
+import random
+from unittest.mock import patch
+
+import pytest
+from PIL import Image, ImageChops
+
+from tests.test_office_delta import Decoder
+from windows.office_adaptive import AdaptiveEncoder
+from windows.office_delta import HEADER, TileEncoder
+from windows.office_video import H264Encoder
+
+
+def adaptive():
+    encoder = AdaptiveEncoder(enable_video=True)
+    encoder.configure_strategy('auto', 4096)
+    return encoder
+
+
+def test_small_auto_edits_compare_once_and_reuse_the_lossless_canvas():
+    image = Image.new('RGB', (1280, 720), 'white')
+    e, d = adaptive(), Decoder()
+    e.encode(image, now=0)
+    d.apply([raw for _, raw in e.encode(image, now=.45)])
+    image.paste('navy', (35, 55, 400, 65))
+    with patch.object(ImageChops, 'difference', wraps=ImageChops.difference) as compare:
+        result = e.encode(image, now=.50)
+        assert compare.call_count == 1
+    assert d.apply([raw for _, raw in result]).tobytes() == image.tobytes()
+    assert e.previous is e.tiles.previous is e._cost_tiles.previous
+    image.putpixel((1, 1), (1, 2, 3))
+    assert e.previous.getpixel((1, 1)) != (1, 2, 3)
+    e.close()
+
+
+def test_frozen_capture_does_no_pixel_work_on_pointer_only_update():
+    image = Image.new('RGB', (1920, 1080), 'navy')
+    image._handy_frozen = True
+    encoder = adaptive()
+    encoder.encode(image, now=0)
+    encoder.encode(image, now=.45)
+    with patch.object(ImageChops, 'difference', side_effect=AssertionError('unneeded diff')), \
+            patch.object(Image.Image, 'copy', side_effect=AssertionError('unneeded full copy')):
+        assert not encoder.encode(image, now=.50)
+        [(kind, data)] = encoder.encode(image, (7, 14, True), now=.52)
+    assert kind == b'F' and len(data) == HEADER.size
+    assert HEADER.unpack(data)[5:] == (7, 14, 1, 0, 0)
+    encoder.close()
+
+
+@pytest.mark.parametrize('dy', [-63, -7, 8, 65])
+def test_scroll_sample_never_hides_an_unsampled_pixel(dy):
+    e, d = TileEncoder(), Decoder()
+    size = 713, 421
+    old = Image.frombytes('RGB', size, random.Random(5).randbytes(size[0]*size[1]*3))
+    d.apply(e.encode(old))
+    image = ImageChops.offset(old, 0, dy)
+    image.putpixel((1, 94), (4, 5, 6))
+    assert d.apply(e.encode(image)).tobytes() == image.tobytes()
+    # Also exercise a clean scroll, followed by a small update at the edge.
+    moved = ImageChops.offset(image, 0, -dy)
+    chunks = e.encode(moved)
+    assert HEADER.unpack_from(chunks[0])[-2] == 1
+    assert d.apply(chunks).tobytes() == moved.tobytes()
+    moved.putpixel((712, 420), (77, 13, 26))
+    assert d.apply(e.encode(moved)).tobytes() == moved.tobytes()
+
+
+def test_correctness_across_fast_motion_single_pixel_and_quiet_repair(monkeypatch):
+    # Codec selection is tested independently from x264 speed.
+    monkeypatch.setattr(H264Encoder, 'encode', lambda *args: b'\0\0\0\1\x65\x01')
+    e = adaptive()
+    image = Image.new('RGB', (720, 480), 'white')
+    e.encode(image, now=0)
+    e.encode(image, now=.4)
+    noise = random.Random(9)
+    image = Image.frombytes('RGB', image.size, noise.randbytes(720*480*3))
+    assert e.encode(image, now=.5)[0][0] == b'H'
+    new = ImageChops.invert(image)
+    with patch.object(TileEncoder, 'encode', side_effect=AssertionError('unneeded tile pass')):
+        assert e.encode(new, now=.52)[0][0] == b'H'
+    new.putpixel((0, 0), (42, 17, 22))
+    assert e.encode(new, now=.54)[0][0] == b'H'
+    assert e.encode(new, now=.61) == []
+    repair = e.encode(new, now=2.7)
+    assert repair[0][0] == b'F' and repair[0][1][1] & 1
+    assert Decoder().apply([raw for _, raw in repair]).tobytes() == new.tobytes()
+    e.close()

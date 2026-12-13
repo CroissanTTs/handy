@@ -1,5 +1,6 @@
 """CPU libx264 only. This module never enumerates hardware or captures pixels."""
 from fractions import Fraction
+import os
 
 import av
 from PIL import Image
@@ -21,11 +22,15 @@ class H264Encoder:
         self.codec.time_base = Fraction(1, fps)
         self.codec.framerate = Fraction(fps, 1)
         self.codec.bit_rate = int(bitrate)
-        self.codec.thread_count = 2
+        # Reuse swscale across pictures instead of starting an automatic
+        # machine-wide worker pool for each RGB conversion.
+        self.converter = av.video.reformatter.VideoReformatter()
+        self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2
+        self.codec.thread_count = self.workers
         self.codec.gop_size = fps * 2
         self.codec.max_b_frames = 0
         self.codec.options = {'preset': 'veryfast', 'tune': 'zerolatency', 'profile': 'baseline',
-                              'x264-params': 'repeat-headers=1:annexb=1:scenecut=0:threads=2'}
+                              'x264-params': f'repeat-headers=1:annexb=1:scenecut=0:threads={self.workers}'}
         if low_bandwidth:
             # A nominal average bitrate alone permits very large initial IDRs.
             # Bound bursts on the congested path without resizing the desktop.
@@ -38,7 +43,8 @@ class H264Encoder:
             raise RuntimeError('Video encoder closed')
         if image.size != (self.width, self.height):
             raise ValueError('Video dimensions changed')
-        image = image.convert('RGB')
+        if image.mode != 'RGB':
+            image = image.convert('RGB')
         if image.size != (self.coded_width, self.coded_height):
             padded = Image.new('RGB', (self.coded_width, self.coded_height))
             padded.paste(image, (0, 0))
@@ -47,7 +53,8 @@ class H264Encoder:
             if self.height % 2:
                 padded.paste(padded.crop((0, self.height - 1, self.coded_width, self.height)), (0, self.height))
             image = padded
-        frame = av.VideoFrame.from_image(image).reformat(format='yuv420p')
+        frame = self.converter.reformat(av.VideoFrame.from_image(image), format='yuv420p',
+                                        threads=self.workers)
         frame.pts = self.index
         self.index += 1
         packets = self.codec.encode(frame)
@@ -63,3 +70,4 @@ class H264Encoder:
         # No pending pictures with zerolatency. Dropping the owning reference
         # releases the AVCodecContext on its single worker thread.
         self.codec = None
+        self.converter = None

@@ -12,7 +12,7 @@ import time
 
 from PIL import Image, ImageChops
 
-from windows.office_delta import TileEncoder, MAX_FRAME, TILE, PATCH, HEADER as PNG_HEADER
+from windows.office_delta import FrameChange, TileEncoder, MAX_FRAME, TILE, PATCH, HEADER as PNG_HEADER, snapshot
 from windows.office_budget import ALLOWED_RATES
 
 VIDEO_HEADER = struct.Struct('!BBIHHHHBI')
@@ -231,6 +231,7 @@ class AdaptiveEncoder:
         self._failure_reason = None
         self._cost_tiles = TileEncoder()
         self._cost_sample_time = None
+        self._motion_probe = None
         self._expensive_since = self._quiet_since = None
         self._switch_time = None
         self._force_png = False
@@ -297,6 +298,7 @@ class AdaptiveEncoder:
                 (self.image_cost_ewma >= 32768 or self.image_rate_ewma >= 131072))
 
     def _close_video(self):
+        self._motion_probe = None
         if self.video_encoder is not None:
             self.video_encoder.close()
         self.video_encoder = None
@@ -525,7 +527,7 @@ class AdaptiveEncoder:
         self.tiles.previous = None
         self.tiles.cache.clear()
         self.lossy = True
-        self.previous, self.cursor = image.copy(), cursor
+        self.previous, self.cursor = snapshot(image), cursor
         self._cost_tiles.cache.clear()
         self._cost_tiles.previous, self._cost_tiles.cursor = self.previous, cursor
         self._diagnose('jpeg', reason)
@@ -538,6 +540,20 @@ class AdaptiveEncoder:
         self.cursor = cursor
         return [(b'F', PNG_HEADER.pack(1, 2, self.sequence, image.width, image.height,
                                        *cursor, 0, 0))]
+
+    def _known_motion(self, image, now):
+        # A difference between directly sampled pixels proves movement. A
+        # negative sample never proves stillness: always compare the full
+        # image in that case, including single-pixel edits and text cursors.
+        if (self.video_encoder is None or self._force_png or self._quiet_since is not None
+                or self._motion_probe is None or now - self._motion_probe >= .18
+                or self.previous is image or min(image.size) < 360):
+            return False
+        size = (64, 36)
+        old = self.previous.resize(size, Image.Resampling.NEAREST)
+        new = image.resize(size, Image.Resampling.NEAREST)
+        box = ImageChops.difference(old, new).getbbox()
+        return bool(box and (box[2]-box[0]) * (box[3]-box[1]) >= size[0]*size[1]*.6)
 
     def _encode_strategy(self, image, cursor, now):
         """Office is exact; auto/video classify PNG cost before choosing output.
@@ -565,10 +581,13 @@ class AdaptiveEncoder:
             self._cost_tiles=self._copy_tiles(self.tiles)
             self._diagnose('png','office')
             return frames
-        image = image.convert('RGB')
+        if image.mode != 'RGB':
+            image = image.convert('RGB')
         now = time.monotonic() if now is None else now
         resized = self.previous is None or self.previous.size != image.size
-        changed = resized or ImageChops.difference(self.previous, image).getbbox() is not None
+        motion = not resized and self._known_motion(image, now)
+        change = None if resized or motion else FrameChange(self.previous, image)
+        changed = resized or motion or change.box is not None
         if changed:
             self.last_change = now
         if resized:
@@ -589,7 +608,7 @@ class AdaptiveEncoder:
         # independent JPEG. Stillness takes the normal lossless repair below.
         if (self._failure_reason == 'video_decode_failed' and self.strategy in ('auto', 'video')
                 and changed and not resized and not self._force_png and self.policy.slow_png()):
-            cost = self._large_png_cost(image)
+            cost = self._large_png_cost(image, change)
             if cost >= max(131072, self.limit_kbps * 125 * .75):
                 preview = self._preview(image, cursor, 'video_decode_failed', min(MAX_FRAME, cost / 2))
                 if preview:
@@ -600,6 +619,10 @@ class AdaptiveEncoder:
         constrained = can_video and self.policy.constrained()
         cost_frames = None
         expensive = severe = False
+        broad = motion
+        if changed and not resized and not motion:
+            x0, y0, x1, y1 = change.box
+            broad = (x1-x0) * (y1-y0) >= image.width * image.height * .6
         if constrained and self.lossy and changed and not resized and not self._force_png:
             # A JPEG or AVC image cannot be the base of PNG deltas. Under
             # pressure even a small animation would otherwise force a full
@@ -607,17 +630,19 @@ class AdaptiveEncoder:
             self._expensive_since = self.last_change
             self._quiet_since = None
             severe = True
-        elif can_video and changed and not resized:
+        elif can_video and changed and not resized and not motion:
             self._cost_tiles.sequence = self.sequence
             threshold = 32768 if constrained else max(131072, self.limit_kbps * 125)
             cooled = self._switch_time is None or now - self._switch_time >= 2
-            size = self._large_png_cost(image) if cooled else 0
-            if size >= threshold:
-                # A bounded set of real compressed tiles already establishes
-                # obvious expensive motion. Do not encode full-canvas PNG first.
-                self._cost_tiles.previous, self._cost_tiles.cursor = image.copy(), cursor
-            else:
-                cost_frames = self._cost_tiles.encode(image, cursor)
+            size = self._large_png_cost(image, change) if cooled or active_video else 0
+            if active_video and broad:
+                self._motion_probe = now
+            # A second independently expensive full-screen change should not
+            # occupy the link with tile bursts throughout the motion timer.
+            repeated = (broad and cooled and size >= 65536 and self._expensive_since is not None
+                        and now - self._expensive_since >= .08)
+            if not (size >= threshold or repeated or (active_video and size >= 32768)):
+                cost_frames = self._cost_tiles.encode(image, cursor, change=change)
                 size = sum(map(len, cost_frames))
             elapsed = None if self._cost_sample_time is None else max(.001, now - self._cost_sample_time)
             self._cost_sample_time = now
@@ -626,7 +651,7 @@ class AdaptiveEncoder:
             floor = 8192 if self.strategy == 'video' else 16384
             expensive = (size >= 32768 or (size >= floor and elapsed is not None and
                          size / elapsed >= self.limit_kbps * 125 * .7))
-            severe = size >= threshold
+            severe = size >= threshold or repeated
             if expensive:
                 if self._expensive_since is None:
                     self._expensive_since = now
@@ -665,7 +690,11 @@ class AdaptiveEncoder:
                 return []
             frames = self._h264(image, cursor, now)
             if frames:
-                self.previous, self.cursor = image.copy(), cursor
+                if broad and self._motion_probe is None:
+                    self._motion_probe = now
+                self.previous = self._cost_tiles.previous if cost_frames is not None else snapshot(image)
+                self.cursor = cursor
+                self._cost_tiles.previous, self._cost_tiles.cursor = self.previous, cursor
                 self._diagnose('h264', 'motion_cost')
                 return frames
             # Failed encode closes the prediction chain and repairs this exact
@@ -689,16 +718,16 @@ class AdaptiveEncoder:
             frames = [(b'F', body) for body in cost_frames]
         else:
             self.tiles.sequence = self.sequence
-            frames = [(b'F', body) for body in self.tiles.encode(image, cursor)]
+            frames = [(b'F', body) for body in self.tiles.encode(image, cursor, change=change)]
         self.sequence = self.tiles.sequence
         self.lossy = False
         self._force_png = False
-        self.previous, self.cursor = image.copy(), cursor
+        self.previous, self.cursor = self.tiles.previous, cursor
         self._cost_tiles = self._copy_tiles(self.tiles)
         self._diagnose('png', 'office' if self.strategy == 'office' else 'sparse_motion')
         return frames
 
-    def _large_png_cost(self, image):
+    def _large_png_cost(self, image, change):
         """Conservative bounded PNG probe; normal updates use exact tile cost.
 
         Twelve evenly spaced changed tiles are actually PNG-compressed. Use the
@@ -709,19 +738,18 @@ class AdaptiveEncoder:
         full incremental encoder and its real cache/scroll results.
         """
         old = self._cost_tiles.previous
-        if old is None or old.size != image.size:
+        if old is None or old is not change.old or image is not change.new:
             return 0
-        box = ImageChops.difference(old, image).getbbox()
+        box = change.box
         if box is None:
             return 0
-        copy = TileEncoder._scroll(old, image, box)
-        if copy:
-            sx, sy, dx, dy, w, h = copy
-            base = old.copy()
-            base.paste(old.crop((sx, sy, sx + w, sy + h)), (dx, dy))
-        else:
-            base = old
-        difference = ImageChops.difference(base, image)
+        nx = (box[2]-1)//TILE - box[0]//TILE + 1
+        ny = (box[3]-1)//TILE - box[1]//TILE + 1
+        if nx * ny < 12 or change.scroll:
+            # The exact tile path reuses a verified scroll and only encodes
+            # the uncovered strips. A second full-canvas probe is unnecessary.
+            return 0
+        difference = change.delta
         changed, pixels = [], 0
         for y in range(box[1] // TILE * TILE, box[3], TILE):
             for x in range(box[0] // TILE * TILE, box[2], TILE):
