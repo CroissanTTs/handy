@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from windows import file_transfer, pc_pairing
+from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer, PeerError, address_of, discover, transient
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
@@ -195,6 +196,20 @@ class Hub:
         self.entry.bind('<Return>', lambda e: self.start('desktop'))
         button(address, '远程桌面', lambda: self.start('desktop'), True)
         button(address, '文件传输', lambda: self.start('files'))
+        picture = row(body, (0, 12))
+        self.rate = tk.IntVar(self.window, 4096)
+        line(picture, '画面上限', 10, TEXT).pack(side='left', padx=(0, 8))
+        style = ttk.Style(self.window)
+        style.map('PeerRate.TCombobox', fieldbackground=[('readonly', '#0c1628')],
+                  foreground=[('disabled', MUTED), ('readonly', TEXT)],
+                  selectbackground=[('readonly', '#0c1628')], selectforeground=[('readonly', TEXT)])
+        self.rate_box = ttk.Combobox(picture, textvariable=self.rate, values=ALLOWED_RATES,
+                                     state='readonly', width=6, style='PeerRate.TCombobox')
+        self.rate_box.pack(side='left')
+        line(picture, 'kbps', 10).pack(side='left', padx=(6, 0))
+        self.adapt = tk.BooleanVar(self.window, False)
+        self.adapt_box = ttk.Checkbutton(picture, text='远端临时切到 1080p', variable=self.adapt)
+        self.adapt_box.pack(side='right', padx=(12, 6))
         self.note = tk.StringVar(self.window, '首次连接需要对方核对并允许。')
         line(body, '', 11, MINT, textvariable=self.note, wraplength=660).pack(side='bottom', fill='x', pady=(14, 0))
         actions = tk.Frame(body, bg=BG)
@@ -203,13 +218,15 @@ class Hub:
         button(actions, '移除记录', self.forget)
         self.cancel_button = button(actions, '取消连接', self.cancel, side='right')
         self.cancel_button.state(['disabled'])
-        self.adapt = tk.BooleanVar(self.window, False)
-        ttk.Checkbutton(actions, text='远端临时切到 1080p', variable=self.adapt).pack(side='left', padx=10)
         self.devices = table(body, ('ip','record','network'), ('电脑地址','本地记录','局域网发现'))
         self.devices.configure(selectmode='browse')
         self.devices.bind('<<TreeviewSelect>>', self.select)
         self.devices.bind('<Double-1>', lambda e: self.start('desktop') if self.devices.identify_row(e.y) else None)
         self.refresh()
+        # Keep room for the device list at large Windows text scales.
+        body.update_idletasks()
+        height = min(body.winfo_reqheight(), self.window.winfo_screenheight() - 90)
+        self.window.geometry(f'800x{max(550, height)}')
         self.entry.focus_set()
         if search:
             self.search()
@@ -293,6 +310,11 @@ class Hub:
             self.start('desktop', resume=plan)
         self.retry_timer = self.window.after(delay, retry)
 
+    def _display_controls(self, enabled):
+        state = ['!disabled'] if enabled else ['disabled']
+        self.rate_box.state(state)
+        self.adapt_box.state(state)
+
     def start(self, mode, *, resume=None):
         self.show_search_note = False
         if self.job:
@@ -314,7 +336,14 @@ class Hub:
             return
         peer = Peer(self.data, ip, resume_pin=resume.fingerprint if resume else None)
         self.mode = mode
-        config = dict(resume.config) if resume else configuration(adapt=self.adapt.get())
+        config = None
+        if mode == 'desktop':
+            config = (dict(resume.config) if resume else
+                      configuration(adapt=self.adapt.get(), rate=self.rate.get()))
+            if resume:
+                self.rate.set(config['rate_kbps'])
+                self.adapt.set(config['adapt'])
+            self._display_controls(False)
         desk = self.desktop = Desktop(peer, ack_on_paint=True) if mode == 'desktop' else None
         def operation(job):
             if not resume:
@@ -348,6 +377,7 @@ class Hub:
         if self.job:
             self.job.peer.cancel()
             self.job = self.desktop = None
+            self._display_controls(True)
             self.note.set('已取消连接')
             self.cancel_button.state(['disabled'])
 
@@ -364,6 +394,7 @@ class Hub:
             self.note.set(job.note)
             if job.done.is_set():
                 self.job = self.desktop = None
+                self._display_controls(True)
                 self.refresh()
                 self.cancel_button.state(['disabled'])
                 self.note.set(job.error or '已完成')
@@ -375,6 +406,7 @@ class Hub:
                 from windows.pc_viewer import Viewer
                 self.viewer = Viewer(self, self.desktop, job, self.config)
                 self.job = self.desktop = None
+                self._display_controls(True)
                 self.cancel_button.state(['disabled'])
                 self.note.set('已连接到 ' + job.peer.address)
                 self.refresh()

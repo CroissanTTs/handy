@@ -154,33 +154,7 @@ class TileEncoder:
                 tile_box = (x, y, min(x + TILE, w), min(y + TILE, h))
                 if not reset and change.delta.crop((x, top, tile_box[2], bottom)).getbbox() is None:
                     continue
-                tile = image.crop(tile_box)
-                raw = tile.tobytes()
-                tw, th = tile.size
-                key = (tw, th, hashlib.sha256(raw).digest())
-                entry = self.cache.get(key)
-                # Compare bytes as well: content hashes alone never establish equality.
-                if entry is not None and entry[1] == raw:
-                    cid = entry[0]
-                    png = b''
-                    self.cache.move_to_end(key)
-                    self.stats['references'] += 1
-                else:
-                    if entry is not None:
-                        # A hash collision replaces that key's own slot, never
-                        # another live slot still referenced by a different key.
-                        cid = entry[0]
-                        del self.cache[key]
-                    elif len(self.cache) == 256:
-                        _, (cid, _) = self.cache.popitem(last=False)
-                    else:
-                        cid = len(self.cache) + 1
-                    stream = io.BytesIO()
-                    tile.save(stream, format='PNG', compress_level=3)
-                    png = stream.getvalue()
-                    self.cache[key] = (cid, raw)
-                    self.stats['pngs'] += 1
-                patches.append(PATCH.pack(x, y, tw, th, cid, len(png)) + png)
+                patches.append(self._patch(image, tile_box))
         self.sequence = (self.sequence + 1) & 0xffffffff
         chunks = []
         batch, size = [], HEADER.size + sum(map(len, copies))
@@ -204,3 +178,84 @@ class TileEncoder:
         self.stats['bytes'] += sum(map(len, chunks))
         self.stats['copies'] += len(copies)
         return chunks
+
+    def _patch(self, image, tile_box):
+        x, y = tile_box[:2]
+        tile = image.crop(tile_box)
+        raw = tile.tobytes()
+        tw, th = tile.size
+        key = (tw, th, hashlib.sha256(raw).digest())
+        entry = self.cache.get(key)
+        # Compare bytes as well: content hashes alone never establish equality.
+        if entry is not None and entry[1] == raw:
+            cid = entry[0]
+            png = b''
+            self.cache.move_to_end(key)
+            self.stats['references'] += 1
+        else:
+            if entry is not None:
+                # A hash collision replaces that key's own slot, never
+                # another live slot still referenced by a different key.
+                cid = entry[0]
+                del self.cache[key]
+            elif len(self.cache) == 256:
+                _, (cid, _) = self.cache.popitem(last=False)
+            else:
+                cid = len(self.cache) + 1
+            stream = io.BytesIO()
+            tile.save(stream, format='PNG', compress_level=3)
+            png = stream.getvalue()
+            self.cache[key] = (cid, raw)
+            self.stats['pngs'] += 1
+        return PATCH.pack(x, y, tw, th, cid, len(png)) + png
+
+
+class TileRepair:
+    """Refine a PC visual in small passes. Keep coordinates, never stale pixels."""
+
+    MAX_TILES = 64
+
+    @classmethod
+    def large_scroll(cls, change):
+        # The cost of a copy plus its newly exposed strip assumes an exact
+        # canvas. During repair the receiver would instead need all the rows.
+        left, top, right, bottom = change.box
+        area = cls.MAX_TILES * TILE * TILE
+        if (right - left) * (bottom - top) <= area:
+            return False
+        copy = change.scroll
+        return copy is not None and copy[4] * copy[5] > area
+
+    def __init__(self, size):
+        w, h = size
+        self.background = OrderedDict.fromkeys(
+            (x, y) for y in range(0, h, TILE) for x in range(0, w, TILE))
+        self.edits = OrderedDict()
+
+    def next_batch(self, tiles, image, change, cursor, target):
+        w, h = image.size
+        # While the base is lossy a scroll copy could move old JPEG artifacts.
+        # Only paint complete, current tiles. Any edits overtake the background.
+        if change.box is not None:
+            left, top, right, bottom = change.box
+            for y in range(top // TILE * TILE, bottom, TILE):
+                for x in range(left // TILE * TILE, right, TILE):
+                    box = (x, y, min(x + TILE, w), min(y + TILE, h))
+                    if change.delta.crop(box).getbbox() is not None:
+                        self.background.pop((x, y), None)
+                        self.edits[x, y] = None
+        # Cache slots are committed only for transmitted patches. Finish a
+        # whole tile if it straddles the byte target. The per-session token
+        # bucket still charges the actual bytes, including that last tile.
+        patches = []
+        size = HEADER.size
+        while (self.edits or self.background) and size < target and len(patches) < self.MAX_TILES:
+            (x, y), _ = (self.edits or self.background).popitem(last=False)
+            patch = tiles._patch(image, (x, y, min(x + TILE, w), min(y + TILE, h)))
+            patches.append(patch)
+            size += len(patch)
+        tiles.sequence = (tiles.sequence + 1) & 0xffffffff
+        payload = HEADER.pack(1, 2, tiles.sequence, w, h, *cursor, 0, len(patches))
+        tiles.stats['frames'] += 1
+        tiles.stats['bytes'] += size
+        return payload + b''.join(patches), not (self.edits or self.background)

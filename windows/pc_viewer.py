@@ -6,6 +6,7 @@ import tkinter as tk
 from PIL import Image, ImageTk
 
 from windows import pc_clipboard
+from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fit, map_point
 from windows.pc_desktop import update_box
@@ -86,13 +87,13 @@ class Viewer:
                 if value != 'video' or features.supports('h264'):
                     picture.add_radiobutton(label=title, variable=self.mode, value=value, command=self.configure)
             picture.add_separator()
-            for rate in (512,1024,2048,4096):
+            for rate in ALLOWED_RATES:
                 picture.add_radiobutton(label=f'{rate} kbps', value=rate, variable=self.rate, command=self.configure)
             picture.add_separator()
             if features.supports('display-mode'):
                 picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
         else:
-            picture.add_command(label='画面参数由接收端设置', state='disabled')
+            picture.add_command(label=f'已请求 {self.rate.get()} kbps，修改需重新连接', state='disabled')
             picture.add_separator()
         picture.add_checkbutton(label='显示性能详情', variable=self.diagnostics)
         picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
@@ -128,8 +129,18 @@ class Viewer:
             file_button.state(['disabled'])
         footer = tk.Frame(self.window, bg=CARD, padx=12, pady=6)
         footer.pack(side='bottom', fill='x')
-        line(footer, '', 10, MINT, textvariable=self.info).pack(side='right')
-        line(footer, '', textvariable=self.note).pack(side='left', fill='x', expand=True)
+        details = line(footer, '', 10, MINT, textvariable=self.info)
+        details.pack(side='right')
+        notice = line(footer, '', textvariable=self.note)
+        notice.pack(side='left', fill='x', expand=True)
+
+        def fit_footer(event):
+            # Long performance details must not displace the control state.
+            width = max(300, event.width - 34)
+            details.configure(wraplength=2 * width // 3)
+            notice.configure(wraplength=width // 3)
+
+        footer.bind('<Configure>', fit_footer)
         self.canvas = tk.Canvas(self.window, bg='#030710', highlightthickness=0, takefocus=True)
         self.canvas.pack(fill='both', expand=True)
         self.background = self.canvas.create_image(0, 0, anchor='nw')
@@ -163,12 +174,13 @@ class Viewer:
 
     def configure(self):
         if not self.desktop.receiver.supports('reconfigure'):
-            self.note.set('画面参数由接收端设置')
+            self.note.set('对端不支持在连接中修改画面上限，请在下次连接前选择')
             return
         self.release()
         self.config.update(strategy=self.mode.get(), video=self.mode.get() != 'office' and
                            self.desktop.receiver.supports('h264'),
                            adapt=self.adapt.get(), rate_kbps=self.rate.get())
+        self.hub.rate.set(self.rate.get())
         self.desktop.send(dict(self.config))
         self.canvas.focus_set()
         self.route()
@@ -484,9 +496,9 @@ class Viewer:
                 detail += f'  ·  对端上限 {limit} fps'
             stats = self.desktop.metrics()
             if self.diagnostics.get():
-                self.info.set(f"发送 {status.get('fps', '—')}   显示 {stats['fps']} fps    "
-                              f"解码 {stats['decode_ms']} ms    收帧到绘制 {stats['local_ms']} ms    "
-                              f"画面 {stats['media_bytes']/1048576:.1f} MiB")
+                self.info.set(f"发送 {status.get('fps', '—')}  显示 {stats['fps']} fps   "
+                              f"解码 {stats['decode_ms']} ms   收帧到绘制 {stats['local_ms']} ms   "
+                              f"画面 {stats['media_bytes']/1048576:.1f} MiB   请求上限 {self.rate.get()} kbps")
             else:
                 self.info.set(f"{width} × {height}    {self.desktop.codec.upper()}    显示 {stats['fps']} fps{detail}")
             self.last_status = time.monotonic()

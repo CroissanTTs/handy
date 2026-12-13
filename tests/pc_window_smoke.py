@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PIL import Image, ImageTk
 
 from windows import host, pc_ui
+from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.office_delta import TileEncoder
 from windows.pc_desktop import Decoder, Desktop, ReceiverFeatures, configuration
@@ -44,6 +45,12 @@ def main():
             app.respond_to_request('pc-id', True)
             approve.assert_called_once_with('pc-id', True)
         hub = pc_ui.Hub(root, data, [], search=False)
+        assert hub.rate.get() == 4096 and not hub.adapt.get()
+        assert tuple(map(int, hub.rate_box['values'])) == ALLOWED_RATES
+        for index, rate in enumerate(ALLOWED_RATES):
+            hub.rate_box.current(index)
+            assert hub.rate.get() == rate
+        assert hub.rate_box.instate(['readonly'])
         app.pc_hub = hub
         hub.files('192.0.2.1', ([('测试文件.txt', 7)], False))
         transfer = hub.transfers['192.0.2.1']
@@ -54,6 +61,12 @@ def main():
         job = SimpleNamespace(peer=peer, done=threading.Event(), error=None)
         viewer = hub.viewer = Viewer(hub, desk, job, configuration())
         root.update()
+        menus = [control for bar in viewer.window.winfo_children()
+                 for control in bar.winfo_children() if isinstance(control, tk.Menubutton)]
+        picture = menus[0].nametowidget(menus[0]['menu'])
+        labels = [picture.entrycget(i, 'label') for i in range(picture.index('end') + 1)
+                  if picture.type(i) == 'radiobutton']
+        assert [s for s in labels if s.endswith(' kbps')] == [f'{r} kbps' for r in ALLOWED_RATES]
         viewer.paint()
         assert viewer.photo and viewer.native.handles
         photo = viewer.photo
@@ -123,8 +136,11 @@ def main():
         viewer.lost_focus()
         assert not desk.commands.get(timeout=1)['down']
         viewer.mode.set('office')
+        viewer.rate.set(256)
         viewer.configure()
-        assert desk.commands.get(timeout=1)['strategy'] == 'office'
+        changed = desk.commands.get(timeout=1)
+        assert changed['strategy'] == 'office' and changed['rate_kbps'] == 256
+        assert hub.rate.get() == 256
         viewer.text_box()
         root.update()
         hub.closed = True

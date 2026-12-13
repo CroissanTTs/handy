@@ -4,9 +4,9 @@
 
 ## 在 Mac 应用内对照 TCP 和 TLS
 
-当终端能连通、应用却超时时，建议使用 [Apple 分支](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md) 的 HandyMac 构建 12 或 13 和 Windows 的 HandyCheck r3。构建 10 和 11 可以对照普通 TCP 和 TLS，但无法区分接收证书前后的握手失败。本轮不需要配对，也不需要另跑终端命令。
+当终端能连通、应用却超时时，建议使用 [Apple 分支](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md) 的 HandyMac（构建 12 或更新版本）和 Windows 的 HandyCheck r3。构建 10 和 11 可以对照普通 TCP 和 TLS，但无法区分接收证书前后的握手失败。本轮不需要配对，也不需要另跑终端命令。
 
-1. 先在 Mac 本机打开 `build/Apple-013/HandyMac.app`，核对左上角的构建号。已使用构建 12 的用户可继续本轮对照，两版步骤相同。在「连接电脑」填 Windows 的地址，对应 HandyCheck 左侧「本机」地址。可省略端口。先不要连接。
+1. 先在 Mac 本机打开 HandyMac，核对左上角的构建号。构建 12 至 14 的对照步骤相同。以构建 14 为例，路径为 `build/Apple-014/HandyMac.app`。在「连接电脑」填 Windows 的地址，对应 HandyCheck 左侧「本机」地址。可省略端口。先不要连接。
 2. 默认沿用 Mac 系统路径。如同一目标已在默认路径下失败，且当前网络允许直接连接，可勾选「为此地址优先直连」。选项只对当前内网数字地址生效，诊断与后续连接使用相同偏好。换地址或退出应用会清除这一选择，系统仍可能使用代理。
 3. 在 Windows 核对右侧是指定 Mac 的地址，手动开始一次测试。如需临时放行，在开始前勾选「仅本次放行指定 Mac」并核对管理员提示。等窗口显示放行确认再操作 Mac。一次测试最长 7 分钟。
 4. 在 Mac 选择「对照 TCP 和 TLS…」，核对目标和默认端口，点「开始两次对照」。若希望本机协作者读取匿名结果，请在开始前勾选「允许本机协作者读取匿名阶段摘要」，完成后保留窗口。不要发送安全码或原始日志。
@@ -16,7 +16,7 @@ Windows 协作者可在项目根目录用 PowerShell 运行 `./scripts/read-hand
 
 ### 对照结束后如何判断
 
-| Mac 构建 12 或 13 的第二次结果 | 结合 Windows 读数判断 |
+| Mac 构建 12 起的第二次结果 | 结合 Windows 读数判断 |
 | --- | --- |
 | 尚未取得可核验的证书 | 若 TCP 仍为零，先看「接收异常」「来源不符」和 Mac 的路径提示。普通 TCP 本机就绪不能证明 Windows 已接收。 |
 | 证书核验失败 | 先核对目标和测试身份，保留原有绑定。不要跳过校验。 |

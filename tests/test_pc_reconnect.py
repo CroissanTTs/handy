@@ -9,10 +9,52 @@ import pytest
 
 from tests.test_office_server import service
 from tests.test_pc_remote import approved, setup_display, wait_for
-from windows import pc_pairing
+from windows import pc_pairing, pc_ui
+from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer, PeerError, StreamLost, transient
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_ui import Hub, Reconnect
+
+
+@pytest.mark.parametrize('rate', ALLOWED_RATES)
+def test_selected_rate_is_in_first_display_config_and_resume_preserves_it(monkeypatch, tmp_path, rate):
+    hub = Hub.__new__(Hub)
+    hub.data, hub.local = tmp_path, []
+    hub.job = hub.viewer = hub.retry_timer = None
+    hub.cancel_button, hub.rate_box, hub.adapt_box = Mock(), Mock(), Mock()
+    hub.address = SimpleNamespace(get=lambda: '192.0.2.4')
+    hub.adapt = Mock()
+    hub.adapt.get.return_value = False
+    hub.rate = Mock()
+    hub.rate.get.return_value = rate
+    peer, desktop = Mock(), Mock()
+    monkeypatch.setattr(pc_ui, 'Peer', Mock(return_value=peer))
+    monkeypatch.setattr(pc_ui, 'Desktop', Mock(return_value=desktop))
+
+    def immediate_job(peer, operation):
+        job = Mock(peer=peer)
+        operation(job)
+        return job
+
+    monkeypatch.setattr(pc_ui, 'Job', immediate_job)
+    hub.start('desktop')
+    expected = configuration(rate=rate)
+    desktop.run.assert_called_once_with(expected)
+    hub.rate_box.state.assert_called_with(['disabled'])
+    hub.adapt_box.state.assert_called_with(['disabled'])
+    assert not expected['adapt'] and expected['strategy'] == 'auto'
+    hub.note = Mock()
+    hub.cancel()
+    hub.rate_box.state.assert_called_with(['!disabled'])
+    hub.adapt_box.state.assert_called_with(['!disabled'])
+    hub.rate.get.return_value = 4096 if rate != 4096 else 256
+    plan = Reconnect('192.0.2.4', 'f' * 64, expected, True, False, 1)
+    hub.start('desktop', resume=plan)
+    assert desktop.run.call_count == 2
+    desktop.run.assert_called_with(expected)
+    assert peer.prepare.call_count == 1
+    assert hub.config is not plan.config
+    hub.rate.set.assert_called_once_with(rate)
 
 
 def test_recovery_after_transport_cut_releases_chord_and_does_not_replay(service):

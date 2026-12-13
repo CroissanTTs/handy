@@ -12,7 +12,8 @@ import time
 
 from PIL import Image, ImageChops
 
-from windows.office_delta import FrameChange, TileEncoder, MAX_FRAME, TILE, PATCH, HEADER as PNG_HEADER, snapshot
+from windows.office_delta import (FrameChange, TileEncoder, TileRepair, MAX_FRAME, TILE,
+                                  PATCH, HEADER as PNG_HEADER, snapshot)
 from windows.office_budget import ALLOWED_RATES
 
 VIDEO_HEADER = struct.Struct('!BBIHHHHBI')
@@ -294,6 +295,8 @@ class AdaptiveEncoder:
         self._expensive_since = self._quiet_since = None
         self._switch_time = None
         self._force_png = False
+        self.pc_tiles = False
+        self._repair = None
 
     def configure_strategy(self, strategy, limit_kbps=1024, compact_video=False):
         """Opt in to v3 strategy, called only by the owning encoder worker.
@@ -309,6 +312,9 @@ class AdaptiveEncoder:
         self.strategy, self.limit_kbps = strategy, limit_kbps
         self.compact_video = compact_video
         self.policy.configure_strategy(strategy)
+        if self._repair is not None and (strategy == 'office' or limit_kbps > 1024):
+            self._force_png = True
+            self._repair = None
         if changed:
             self._expensive_since = self._quiet_since = None
             if strategy == 'office':
@@ -370,6 +376,9 @@ class AdaptiveEncoder:
         v3's video_error operation explicitly supplies decode_failed=True. A
         display/video toggle is reversible and never fabricates a failure.
         """
+        if not enabled and self._repair is not None:
+            self._repair = None
+            self._force_png = True
         if self.strategy is not None and not enabled and self.video_encoder is not None:
             self._force_png = True
         if self.strategy is not None and decode_failed and not self.video_failed:
@@ -388,6 +397,7 @@ class AdaptiveEncoder:
     def request_reset(self):
         """Forget delivered pixels after a display/config transition, not sequence."""
         self._close_video()
+        self._repair = None
         self.previous = None
         self.cursor = None
         self.lossy = False
@@ -469,6 +479,7 @@ class AdaptiveEncoder:
         cx, cy, visible = cursor
         self.tiles.previous = None
         self.tiles.cache.clear()
+        self._repair = None
         self.lossy = True
         metadata = header.pack(2 if scaled else 1, 3 if reset else 2, self.sequence,
                                *desktop, cx, cy, visible, *(size if scaled else ()), len(unit))
@@ -596,12 +607,35 @@ class AdaptiveEncoder:
                                    cx, cy, visible, len(jpeg)) + jpeg
         self.tiles.previous = None
         self.tiles.cache.clear()
+        self._repair = None
         self.lossy = True
         self.previous, self.cursor = snapshot(image), cursor
         self._cost_tiles.cache.clear()
         self._cost_tiles.previous, self._cost_tiles.cursor = self.previous, cursor
         self._diagnose('jpeg', reason)
         return [(b'V', packet)]
+
+    def _refine_pc(self, image, change, cursor):
+        if self._repair is None:
+            self._repair = TileRepair(image.size)
+            self.tiles.cache.clear()
+        self.tiles.sequence = self.sequence
+        target = min(8192, self.limit_kbps * 125 // 10)
+        payload, done = self._repair.next_batch(self.tiles, image, change, cursor, target)
+        self.sequence = self.tiles.sequence
+        self.cursor = cursor
+        if change.box is not None:
+            self.previous = snapshot(image)
+        self._cost_tiles.previous, self._cost_tiles.cursor = self.previous, cursor
+        if done:
+            # All positions now match this capture. The PC has received every
+            # dictionary entry in order, so normal references and copies are safe.
+            self._repair = None
+            self.lossy = False
+            self.tiles.previous, self.tiles.cursor = self.previous, cursor
+            self._cost_tiles = self._copy_tiles(self.tiles)
+        self._diagnose('png', 'sparse_motion')
+        return [(b'F', payload)]
 
     def _cursor_only(self, image, cursor):
         if cursor == self.cursor:
@@ -662,6 +696,7 @@ class AdaptiveEncoder:
             self.last_change = now
         if resized:
             self._force_png = self._force_png or self.video_encoder is not None
+            self._repair = None
             self._close_video()
             self._cost_tiles = TileEncoder()
             self._cost_sample_time = None
@@ -687,22 +722,28 @@ class AdaptiveEncoder:
         active_video = self.video_encoder is not None
         can_video = (self.strategy in ('auto', 'video') and self.enable_video and not self.video_failed)
         constrained = can_video and self.policy.constrained()
+        refine_pc = self.pc_tiles and can_video and self.limit_kbps <= 1024
         cost_frames = None
         expensive = severe = False
         broad = motion
         if changed and not resized and not motion:
             x0, y0, x1, y1 = change.box
             broad = (x1-x0) * (y1-y0) >= image.width * image.height * .6
-        if constrained and self.lossy and changed and not resized and not self._force_png:
-            # A JPEG or AVC image cannot be the base of PNG deltas. Under
-            # pressure even a small animation would otherwise force a full
-            # lossless repaint immediately after the preview.
+        updating_visual = self.lossy and changed and not resized and not self._force_png
+        scrolling = (refine_pc and updating_visual and change is not None
+                     and TileRepair.large_scroll(change))
+        if scrolling or (constrained and updating_visual and not refine_pc):
+            # Avoid accumulating stale rows while scrolling on a partial PC
+            # canvas. Other receivers need a complete repaint after a visual.
             self._expensive_since = self.last_change
             self._quiet_since = None
             severe = True
         elif can_video and changed and not resized and not motion:
             self._cost_tiles.sequence = self.sequence
-            threshold = 32768 if constrained else max(131072, self.limit_kbps * 125)
+            # At low rates a 100 KiB full-screen change takes several seconds.
+            # Classify at about one second of media before queuing PNG bytes.
+            minimum = 32768 if refine_pc else 131072
+            threshold = 32768 if constrained else max(minimum, self.limit_kbps * 125)
             cooled = self._switch_time is None or now - self._switch_time >= 2
             size = self._large_png_cost(image, change) if cooled or active_video else 0
             if active_video and broad:
@@ -754,7 +795,7 @@ class AdaptiveEncoder:
         sustained = self._expensive_since is not None and now - self._expensive_since >= delay
         cooled = self._switch_time is None or now - self._switch_time >= 2
         use_video = can_video and not resized and not leaving_video and (
-                    active_video or (changed and cooled and (severe or sustained)))
+                    active_video or scrolling or (changed and cooled and (severe or sustained)))
         if use_video:
             if not changed and cursor == self.cursor:
                 return []
@@ -771,14 +812,19 @@ class AdaptiveEncoder:
             # input with a full PNG reset; no JPEG or stale cache references.
             leaving_video = True
 
-        stable_reset = (self.lossy and not active_video and now - self.last_change >= .350
-                        and (not constrained or settled))
+        stable_reset = (self._repair is not None or
+                        (self.lossy and not active_video and now - self.last_change >= .350
+                         and (not constrained or settled)))
         if not changed and cursor == self.cursor and not stable_reset and not leaving_video:
             return []
         if self.lossy and not changed and not stable_reset and not leaving_video:
             self._diagnose('png', 'office' if self.strategy == 'office' else 'sparse_motion')
             return self._cursor_only(image, cursor)
 
+        if (refine_pc and self.lossy and not resized and not self._force_png
+                and not self.video_failed and self.video_encoder is None and change is not None):
+            return self._refine_pc(image, change, cursor)
+        self._repair = None
         if self.lossy or resized or leaving_video:
             self.tiles.previous = None
             self.tiles.cache.clear()

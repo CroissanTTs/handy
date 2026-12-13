@@ -216,8 +216,9 @@ class _ViewSession:
 
 class _EncoderWorker:
     """Single-owner encoder and one pending request; never uses the TLS thread."""
-    def __init__(self, adaptive=False, max_fps=60):
+    def __init__(self, adaptive=False, max_fps=60, *, pc_tiles=False):
         self.adaptive = adaptive
+        self.pc_tiles = pc_tiles
         self.policy = AdaptivePolicy(max_fps) if adaptive else None
         self.queue = queue.Queue(maxsize=1)
         self._serial = asyncio.Lock()
@@ -236,6 +237,8 @@ class _EncoderWorker:
 
     def _run(self):
         encoder = AdaptiveEncoder(policy=self.policy) if self.adaptive else TileEncoder()
+        if self.adaptive:
+            encoder.pc_tiles = self.pc_tiles
         try:
             while not self.closed.is_set():
                 try:
@@ -822,7 +825,9 @@ class OfficeReceiver:
             if view is not None:
                 view.worker = worker
             if not controller:
-                encoder = _EncoderWorker(adaptive=adaptive, max_fps=self.fps)
+                # Android requires an atomic reset after any visual. Only
+                # authenticated PC v3 viewers can refine an existing canvas.
+                encoder = _EncoderWorker(adaptive=adaptive, max_fps=self.fps, pc_tiles=pc and version3)
             stage = 'session'
             media = (self._controller_frames(writer,lock,closing,ready,view) if controller else
                      self._frames_v2(writer, lock, encoder, closing, ready, view) if view else
