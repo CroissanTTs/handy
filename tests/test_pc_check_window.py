@@ -56,6 +56,15 @@ def test_milestones_never_treat_nc_or_approval_as_video():
     assert 'secret' not in str(ui.diagnose(counts, 'secret'))
 
 
+def test_local_title_exposes_only_fixed_counters():
+    counts = Counter(connections=3, hello=2, requests=1, paired=0, ack=0,
+                     address='secret', message='secret', check='secret')
+    title = ui.diagnostic_title(counts, active=True, pending=True)
+    assert title == 'Handy  /  Mac 连接测试  ·  等待核对  ·  TCP 3  ·  TLS 2  ·  请求 1  ·  配对 0  ·  帧 0'
+    counts['hello'] = 'secret'
+    assert 'secret' not in ui.diagnostic_title(counts, active=False)
+
+
 def test_rule_integrity_and_pid_listener_scope():
     raw = (ROOT/'scripts'/rules.SCRIPT).read_bytes()
     assert rules.verified(raw) and rules.verified(raw.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
@@ -96,13 +105,29 @@ def test_rule_cleanup_poll_does_not_stop_its_owner(monkeypatch):
     assert check.token in check.poll(False)[1]
 
 
-@pytest.fixture
-def window(monkeypatch):
+@pytest.fixture(scope='module')
+def tk_runtime():
+    # Match the app's single Tcl interpreter. Some Windows Tcl builds lose
+    # tcl_findLibrary when a second Tk root is constructed in the same process.
     try:
         root = tk.Tk()
-    except tk.TclError:
-        pytest.skip('Requires local Tk')
+    except tk.TclError as error:
+        if os.name == 'nt':
+            raise
+        pytest.skip('Requires local Tk: ' + str(error))
     root.withdraw()
+    try:
+        yield root
+    finally:
+        root.destroy()
+
+
+@pytest.fixture
+def window(tk_runtime, monkeypatch):
+    root = tk.Toplevel(tk_runtime)
+    root.withdraw()
+    # Test ticks are explicit and deterministic, not driven by wall time.
+    monkeypatch.setattr(root, 'after', lambda *args: None)
 
     class Fake:
         def __init__(self, folder, bind, peer):
@@ -146,8 +171,10 @@ def test_window_idle_validation_approval_and_timed_cleanup(window):
     window.start_btn.invoke()
     s = window.server
     assert s.folder.exists() and not window.rule
+    assert '测试中' in window.root.title() and 'TCP 0' in window.root.title()
     s.review = [{'check': 'SAMPLE', 'id': 'first'}]
     window.tick()
+    assert '等待核对' in window.root.title() and 'SAMPLE' not in window.root.title()
     window.decide(True)
     assert not s.decisions
     window.review_after = 0
@@ -166,6 +193,9 @@ def test_window_idle_validation_approval_and_timed_cleanup(window):
     assert window.server is None and s.stopped and not s.folder.exists()
     assert window.cards[-1]['text'] == '50' and 'SAMPLE' not in window.code['text']
     assert '确认中位' in window.stats['text'] and '时间到' in window.timer['text']
+    assert '已结束' in window.root.title() and '帧 50' in window.root.title()
+    window.start()
+    assert '帧 0' in window.root.title() and '测试中' in window.root.title()
 
 
 def test_new_session_must_reselect_exception_and_wait_for_cleanup(window, monkeypatch):
@@ -201,3 +231,4 @@ def test_address_busy_stops_without_touching_other_apps(window, monkeypatch):
     window.start()
     assert not window.server and not window.folder and not window.rule
     assert '47993' in window.hint['text'] and 'private' not in window.hint['text']
+    assert '未能启动' in window.root.title() and 'private' not in window.root.title()

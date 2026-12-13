@@ -19,6 +19,18 @@ RANGE = ipaddress.IPv4Network('100.64.0.0/10')
 BG, PANEL, INSET = '#0c1728', '#16263b', '#20364e'
 LIGHT, MUTED, TEAL, AMBER = '#edf4fe', '#abc0d8', '#71e3c5', '#ffc575'
 clock = time.perf_counter
+WINDOW_NAME = 'Handy  /  Mac 连接测试'
+
+
+def diagnostic_title(counts, *, active, pending=False):
+    """Allow local observation without a screenshot, credentials or a log file."""
+    state = '等待核对' if active and pending else ('测试中' if active else '已结束')
+    parts = [WINDOW_NAME, state]
+    for label, key in (('TCP', 'connections'), ('TLS', 'hello'), ('请求', 'requests'),
+                       ('配对', 'paired'), ('帧', 'ack')):
+        value = counts.get(key, 0)
+        parts.append(f'{label} {value if type(value) is int and value >= 0 else 0}')
+    return '  ·  '.join(parts)
 
 
 def endpoints(bind, peer):
@@ -62,7 +74,7 @@ def diagnose(counts, stage='', pending=False):
         return '已收到身份请求', ('未完成认证，请检查是否使用临时测试身份。请勿替换正式绑定。'
                               if stage else '等待认证和配对。请留意本窗口的安全码。')
     if counts['hello']:
-        return '加密握手成功', '还没收到 Handy 身份请求，请核对 Mac 的证书或临时配对提示。'
+        return '加密握手成功', '若只检查连接，到这一步即可。要看色块，请在 Mac 发起临时配对。'
     if counts['connections']:
         return '收到 TCP，未完成 TLS', 'nc 只验证 TCP。请在 Mac App 点连接，观察第二项是否增加。'
     return '尚未收到 TCP', '在 Mac App 里只填左侧的本机地址。若仍超时，请查看 Mac 网络诊断。'
@@ -89,10 +101,12 @@ class CheckWindow:
     def __init__(self, root, initial=('', '')):
         self.root, self.server, self.folder, self.rule = root, None, None, None
         self.deadline = self.close_at = None
+        self.last_caption = None
+        self.next_caption = 0
         self.pending = None
         self.opt_in = tk.BooleanVar(root, value=False)
         self.addresses = [tk.StringVar(root, value=value) for value in initial]
-        root.title('Handy  /  Mac 连接测试')
+        root.title(WINDOW_NAME + '  ·  待机')
         root.configure(bg=BG)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.resizable(False, False)
@@ -192,6 +206,20 @@ class CheckWindow:
         self.stats = label(main, '停止或断开后，结果保留在此窗口。', 13, MUTED)
         self.stats.pack(anchor='w', pady=(px(11), 0))
 
+    def update_caption(self, counts, active, pending):
+        # Update changes to pairing/connection immediately. Avoid repainting the
+        # Windows taskbar for every frame while a display session is running.
+        signature = (active, pending, counts['connections'], counts['hello'],
+                     counts['requests'], counts['paired'], bool(counts['ack']))
+        now = clock()
+        if self.last_caption == signature and now < self.next_caption:
+            return
+        title = diagnostic_title(counts, active=active, pending=pending)
+        if title != self.root.title():
+            self.root.title(title)
+        self.last_caption = signature
+        self.next_caption = now + 1
+
     def set_active(self, active):
         idle = not active and self.rule is None and self.close_at is None
         for widget in (self.start_btn, self.check, *self.edits):
@@ -235,17 +263,20 @@ class CheckWindow:
         self.timer.configure(text='正在准备', fg=MUTED)
         self.rule_info.configure(text='本次未请求临时放行。', fg=MUTED)
         self.stats.configure(text='等待连接')
-        self.render(Counter(), '', False)
+        self.render(Counter(), '', False, active=False)
+        self.root.title(WINDOW_NAME + '  ·  正在准备')
         try:
             self.folder = tempfile.TemporaryDirectory(prefix='handy-check-')
             self.server = SyntheticReceiver(self.folder.name, bind, peer)
             self.server.start()
         except Exception as error:
             self.stop('未能启动')
+            self.root.title(WINDOW_NAME + '  ·  未能启动')
             self.head.configure(text='未能启动', fg=AMBER)
             self.hint.configure(text=failure_text(error))
             return
         self.deadline = clock() + DURATION
+        self.render(self.server.tally.copy(), '', False)
         self.timer.configure(text='07:00', fg=TEAL)
         if self.opt_in.get():
             try:
@@ -254,7 +285,8 @@ class CheckWindow:
                 self.rule_info.configure(text='未能请求临时放行。请检查工具完整性或停止测试。', fg=AMBER)
         self.opt_in.set(False)
 
-    def render(self, counts, stage, pending):
+    def render(self, counts, stage, pending, *, active=True):
+        self.update_caption(counts, active, pending)
         for widget, kind in zip(self.cards, ('connections', 'hello', 'paired', 'ack')):
             value = counts[kind]
             widget.configure(text=str(value), fg=TEAL if value else MUTED)
@@ -267,7 +299,7 @@ class CheckWindow:
         if self.server:
             server, self.server = self.server, None
             server.stop()
-            self.render(server.tally, server.last_stage, False)
+            self.render(server.tally, server.last_stage, False, active=False)
             title, _ = diagnose(server.tally, server.last_stage)
             self.head.configure(text=reason + '  ·  ' + title)
             self.hint.configure(text='监听已结束。再次开始将创建新身份，请保留 Mac 上的正式绑定。')
@@ -335,7 +367,7 @@ def self_test(window):
     if '未完成 TLS' not in window.head['text']:
         raise RuntimeError('TCP-only indication missing')
     window.render(Counter(connections=2, hello=2, paired=1, ready=1, ack=12), '', False)
-    if window.cards[3]['text'] != '12':
+    if window.cards[3]['text'] != '12' or '帧 12' not in root.title():
         raise RuntimeError('Missing video count')
     image, _ = asyncio.run(Pattern().read())
     if image.size != (1920, 1080) or image.getpixel((300, 600)) != (31, 155, 141):

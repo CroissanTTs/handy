@@ -10,7 +10,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = 'HandyCheck-Windows-v0.10.9'
+NAME = 'HandyCheck-Windows-v0.10.9-r2'
 HELPER = 'handy-check-temporary.ps1'
 MODULES = ('pc_check_window', 'pc_check_firewall', 'pc_synthetic_host')
 EXCLUDE = ('numpy', 'matplotlib', 'scipy', 'torch', 'pandas', 'IPython', 'pytest',
