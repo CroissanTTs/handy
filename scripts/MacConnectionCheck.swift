@@ -217,6 +217,11 @@ struct MacConnectionCheck {
                     try require(remote.metrics?.videoFallback == false && remote.canInput, "Video fallback or stale input")
                 }
                 remote.disconnect()
+                if pattern {
+                    // stop() drains asynchronously. Keep this short-lived probe alive until the
+                    // synthetic receiver has finished processing the session, including stop.
+                    try await waitFor(seconds: 4) { FileManager.default.fileExists(atPath: "session-closed") }
+                }
             }
         } else {
             let failures: [String: (PCStep, String)] = [
