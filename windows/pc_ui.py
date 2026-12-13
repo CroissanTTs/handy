@@ -271,7 +271,7 @@ class Hub:
         peer = Peer(self.data, ip)
         self.mode = mode
         config = configuration(adapt=self.adapt.get())
-        desk = self.desktop = Desktop(peer) if mode == 'desktop' else None
+        desk = self.desktop = Desktop(peer, ack_on_paint=True) if mode == 'desktop' else None
         def operation(job):
             peer.prepare(job.report, mode == 'renew')
             if mode == 'desktop':
@@ -327,7 +327,7 @@ class Hub:
                 self.refresh()
                 self.window.withdraw()
         if not self.closed:
-            self.timer = self.window.after(40, self.poll)
+            self.timer = self.window.after(12 if self.desktop else 40, self.poll)
 
     def close(self):
         if self.closed:

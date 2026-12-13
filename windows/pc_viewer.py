@@ -50,6 +50,7 @@ class Viewer:
         self.closed = self.full = False
         self.keyboard = tk.BooleanVar(self.window, True)
         self.mac_keys = tk.BooleanVar(self.window, False)
+        self.diagnostics = tk.BooleanVar(self.window, False)
         self.adapt = tk.BooleanVar(self.window, config['adapt'])
         self.mode = tk.StringVar(self.window, config['strategy'])
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
@@ -62,6 +63,8 @@ class Viewer:
         self.events = queue.SimpleQueue()
         self.controls = Controls(desktop.send)
         self.last_status = 0
+        self.paint_ack = None
+        self.active_until = self.last_move = 0
         self.frame = self.photo = self.rendered = self.pending_move = None
         header = tk.Frame(self.window, bg=CARD, padx=10, pady=8)
         header.pack(fill='x')
@@ -75,6 +78,7 @@ class Viewer:
             picture.add_radiobutton(label=f'{rate} kbps', value=rate, variable=self.rate, command=self.configure)
         picture.add_separator()
         picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
+        picture.add_checkbutton(label='显示性能详情', variable=self.diagnostics)
         keys = menu(header, '键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
         keys.add_checkbutton(label='控制 Mac 时将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
@@ -279,6 +283,17 @@ class Viewer:
     def move(self, event):
         if self.window.focus_get() == self.canvas:
             self.pending_move = self.point(event)
+            now = time.perf_counter()
+            self.active_until = now + .08
+            if now - self.last_move >= .004:
+                self.flush_move()
+
+    def flush_move(self):
+        if self.pending_move is not None:
+            x, y = self.pending_move
+            self.pending_move = None
+            self.last_move = time.perf_counter()
+            self.desktop.send(dict(type='move_abs', x=x, y=y))
 
     def click(self, event, number, down):
         point = self.point(event)
@@ -323,20 +338,44 @@ class Viewer:
             pass
         if not self.frame:
             return
-        _, image, _ = self.frame
+        sequence, image, _ = self.frame
+        received = new
         bounds = self.bounds()
+        self.desktop.viewport = bounds
         if self.rendered is not image or bounds != self.render_bounds:
-            self.rendered, self.render_bounds = image, bounds
             left, top, width, height = fit(image.size, bounds)
-            scaled = image.resize((width, height), Image.Resampling.BILINEAR) if image.size != (width,height) else image
-            self.photo = ImageTk.PhotoImage(scaled, master=self.canvas)
-            self.canvas.itemconfigure(self.background, image=self.photo)
-            self.canvas.coords(self.background, left, top)
+            source, scaled = self.desktop.preview
+            if image.size == (width, height):
+                scaled = image
+            elif source is not image or scaled.size != (width, height):
+                # First paint or a resize that crossed an in-flight decode.
+                scaled = image.resize((width, height), Image.Resampling.BILINEAR)
+            if self.photo and (self.photo.width(), self.photo.height()) == scaled.size:
+                self.photo.paste(scaled)
+            else:
+                self.photo = ImageTk.PhotoImage(scaled, master=self.canvas)
+                self.canvas.itemconfigure(self.background, image=self.photo)
+            if self.rendered is None or self.render_bounds != bounds or self.rendered.size != image.size:
+                self.canvas.coords(self.background, left, top)
+            self.rendered, self.render_bounds = image, bounds
             new = True
         if new:
             self.cursor()
+        if received:
+            self.active_until = time.perf_counter() + .08
+            # Tk can combine several updates into one redraw. Only the newest
+            # confirmed sequence is then visible; its ACK covers older ones.
+            if self.paint_ack is not None:
+                self.window.after_cancel(self.paint_ack)
+            self.paint_ack = self.window.after_idle(self.confirm_paint, sequence)
+
+    def confirm_paint(self, sequence):
+        self.paint_ack = None
+        if not self.closed:
+            self.desktop.presented(sequence)
 
     def poll(self):
+        started = time.perf_counter()
         if self.job.done.is_set():
             self.close(self.job.error or '连接已结束')
             return
@@ -352,10 +391,7 @@ class Viewer:
                 self.note.set(item)
             else:
                 self.hub.files(self.address, paths=item)
-        if self.pending_move is not None:
-            x, y = self.pending_move
-            self.pending_move = None
-            self.desktop.send(dict(type='move_abs', x=x, y=y))
+        self.flush_move()
         self.paint()
         job = self.clip_job
         if job:
@@ -371,15 +407,26 @@ class Viewer:
             status = self.desktop.status
             width, height = self.frame[1].size
             detail = '  ·  未切到 1080p' if self.config['adapt'] and (width,height) != (1920,1080) else ''
-            self.info.set(f"{width} × {height}    {str(status.get('status_codec','')).upper()}    {status.get('fps',0)} fps{detail}")
+            stats = self.desktop.metrics()
+            if self.diagnostics.get():
+                self.info.set(f"发送 {status.get('fps', 0)}   显示 {stats['fps']} fps    "
+                              f"解码 {stats['decode_ms']} ms    收帧到绘制 {stats['local_ms']} ms    "
+                              f"画面 {stats['media_bytes']/1048576:.1f} MiB")
+            else:
+                self.info.set(f"{width} × {height}    {str(status.get('status_codec','')).upper()}    显示 {stats['fps']} fps{detail}")
             self.last_status = time.monotonic()
-        self.timer = self.window.after(12, self.poll)
+        # On Windows a short multi-ms wait commonly rounds up to 15.6 ms.
+        # Poll quickly only during activity; an idle desktop uses a longer wait.
+        delay = 1 if started < self.active_until or not self.desktop.frames.empty() else 15
+        self.timer = self.window.after(delay, self.poll)
 
     def close(self, reason='已断开远程桌面'):
         if self.closed:
             return
         self.closed = True
         self.window.after_cancel(self.timer)
+        if self.paint_ack is not None:
+            self.window.after_cancel(self.paint_ack)
         self.cancel_clip()
         self.release()
         self.native.close()

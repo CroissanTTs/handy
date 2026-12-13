@@ -36,6 +36,42 @@ class PeerError(Exception):
     pass
 
 
+class StreamWake:
+    """Wake the single TLS owner for input or available decode capacity."""
+    def __init__(self):
+        self.reader = self.writer = None
+        try:
+            self.reader, self.writer = socket.socketpair()
+            for sock in (self.reader, self.writer):
+                sock.setblocking(False)
+                if sock.family in (socket.AF_INET, socket.AF_INET6):
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            self.close()  # Retain the polling fallback if a socket pair is unavailable.
+
+    def notify(self):
+        writer = self.writer
+        if writer is not None:
+            try:
+                writer.send(b'\0')
+            except OSError:
+                # A full socket already contains a wakeup. Late UI callbacks
+                # can race with closing the local signal, never the TLS socket.
+                pass
+
+    def drain(self):
+        try:
+            self.reader.recv(4096)
+        except BlockingIOError:
+            pass
+
+    def close(self):
+        for sock in (self.reader, self.writer):
+            if sock is not None:
+                sock.close()
+        self.reader = self.writer = None
+
+
 def address_of(value):
     value = value.strip().lower().rstrip('.')
     if value.endswith(':47993') and value.count(':') == 1:
@@ -129,8 +165,8 @@ class Channel:
             raise PeerError(MESSAGES.get(value.get('code'), '远端操作失败'))
         return kind, value
 
-    def duplex(self, commands, cancelled):
-        """A single owner for the SSL object, including during partial media reads."""
+    def duplex(self, commands, cancelled, wake=None, can_read=None):
+        """One TLS owner. Pause reads under decoder pressure, never input writes."""
         received = bytearray()
         outgoing = b''
         last = time.monotonic()
@@ -142,8 +178,29 @@ class Channel:
                 for _ in range(min(32, commands.qsize())):
                     batch.append(self.encode(commands.get(block=False)))
                 outgoing = b''.join(batch)
-            pending = sock.pending()
-            readable, writable, _ = select.select([sock], [sock] if outgoing else [], [], 0 if pending else .006)
+            # Check outbound work between parsed packets, including packets
+            # already present in one recv(). Never discard H.264/PNG dependencies.
+            allowed = can_read is None or can_read()
+            complete = False
+            if allowed and len(received) >= 4:
+                length, = LENGTH.unpack_from(received)
+                if not 2 <= length <= MAX_FRAME + 1:
+                    raise PeerError('远端数据长度异常')
+                complete = len(received) >= length + 4
+            signal = wake.reader if wake is not None else None
+            watch = [sock] if allowed and not complete else []
+            if signal is not None:
+                watch.append(signal)
+            pending = allowed and not complete and sock.pending()
+            if not watch and not outgoing and not complete:
+                cancelled.wait(.006)
+                continue
+            readable = writable = ()
+            if not complete or outgoing:
+                timeout = 0 if pending or complete else (.2 if signal is not None else .006)
+                readable, writable, _ = select.select(watch, [sock] if outgoing else [], [], timeout)
+            if signal in readable:
+                wake.drain()
             if writable:
                 try:
                     sent = sock.send(outgoing)
@@ -155,7 +212,12 @@ class Channel:
                     outgoing = outgoing[sent:]
             if time.monotonic() - last > 35:
                 raise PeerError('远端长时间没有响应，连接已断开')
-            if not (readable or pending):
+            if complete:
+                packet = bytes(received[4:4+length])
+                del received[:4+length]
+                yield self.decode(packet)
+                continue
+            if not (sock in readable or pending):
                 continue
             try:
                 chunk = sock.recv(65536)
@@ -165,15 +227,6 @@ class Channel:
                 raise PeerError('对方已断开连接')
             last = time.monotonic()
             received.extend(chunk)
-            while len(received) >= 4:
-                length, = LENGTH.unpack_from(received)
-                if not 2 <= length <= MAX_FRAME + 1:
-                    raise PeerError('远端数据长度异常')
-                if len(received) < length + 4:
-                    break
-                packet = bytes(received[4:4+length])
-                del received[:4+length]
-                yield self.decode(packet)
 
     def receive(self, *expected):
         kind, value = self.packet()

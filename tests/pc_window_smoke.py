@@ -55,6 +55,27 @@ def main():
         root.update()
         viewer.paint()
         assert viewer.photo and viewer.native.handles
+        photo = viewer.photo
+        viewer.diagnostics.set(True)
+        with patch.object(desk, 'presented') as ack:
+            desk.frames.put((1, Image.new('RGB', (320, 180), '#445555'), (1, 9, True)))
+            viewer.paint()
+            desk.frames.put((2, Image.new('RGB', (320, 180), '#338855'), (8, 9, True)))
+            viewer.paint()
+            assert not ack.called
+            root.update_idletasks()
+            ack.assert_called_once_with(2)
+            assert viewer.photo is photo
+            viewer.render_bounds = None
+            viewer.paint()
+            root.update_idletasks()
+            ack.assert_called_once_with(2)
+        viewer.mac_keys.set(True)
+        viewer.change_keys()
+        assert viewer.controls.mac_shortcuts
+        viewer.mac_keys.set(False)
+        viewer.change_keys()
+        assert not viewer.controls.mac_shortcuts
         send = c.WinDLL('user32').SendMessageW
         send.argtypes = [c.c_void_p, c.c_uint, c.c_size_t, c.c_ssize_t]
         viewer.native.enabled = True
