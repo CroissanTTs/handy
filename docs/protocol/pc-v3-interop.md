@@ -1,0 +1,75 @@
+# Handy 电脑双向互通
+
+适用于 Mac 控制 Windows、Windows 控制 Mac 和 Apple 移动客户端。默认 TCP 47993。协议以当前分支的实现与回放测试为准。
+
+## 先确认配对和首帧
+
+1. 每条连接独立建立 TLS 1.2+，接收端先发送 J 消息 hello，包含 host 和 nonce。host 必须与本次 TLS 叶证书的 DER 字节 SHA-256 小写十六进制相同。已有绑定时必须同时匹配本地保存的指纹。nonce 是 32 字节随机数的无填充 URL 安全 Base64。
+2. 每次都用当前连接的新 nonce 签名。将 LRPC1、host、nonce、codec、name 依次用单个 LF 拼接，末尾不加 LF，使用 UTF-8 和 Ed25519。在设备上持久保存身份，私钥不能出设备。pc_auth 有且只有 type、key、signature、name、codec 五个字段。key 是 32 字节原始公钥，signature 是 64 字节原始签名，均编码为小写十六进制。name 使用 1 至 63 个字母、数字、下划线、空格、点或连字符。两端签名前保持同一字符串，不在验证时重新规范化。
+3. 首次连接使用 codec=pair。核对码取签名原始字节的 SHA-256 大写十六进制前 12 位，每 4 位一组。被控端由用户批准，返回 paired 或 denied。只有收到 paired 后才保存指纹。结束这条连接。反向控制须由另一台主机单独授权。
+4. 新建连接并签名 codec=adaptive-v3。发送 pc_auth 后立即发 config。若等待 ready 才发 config，双方都会超时。最小互通配置如下。
+
+~~~json
+{"type":"config","width":1920,"height":1080,"display":true,"adapt":false,"video":false,"strategy":"office","rate_kbps":4096,"role":"display"}
+~~~
+
+5. 接收 ready、state 和媒体包。adapt=false 保持主屏原分辨率，首个 ready 的尺寸为暂定值。按 state 和实际媒体头更新几何，不能把请求的 1920 × 1080 用作固定画布。完整画面显示后开启键鼠输入。显示确认使用 {"type":"ack","sequence":1}，序号取该帧头。首屏 V 同样需要确认。控制器单独使用 role=controller，display、adapt、video 均为 false，不等待画面。
+6. J 消息与媒体共用有序通道。收到 ping 及时回 pong，允许 keepalive、status 和后续 state。UI 被阻塞时仍要处理保活。断开前尽力释放键鼠并发 stop，接收端也须在中断时释放该设备按下的键和按钮。
+
+## 传输格式
+
+先读 4 字节无符号大端长度 L，再完整读取 L 字节，含 1 字节类型和正文。不能假设一次读取就是一包。J 正文为 UTF-8 JSON，最多 32768 字节。媒体正文最多 1048576 字节。整数均为大端。以下头部偏移从类型之后的正文开始。
+
+| 偏移 | 字段 |
+| --- | --- |
+| 0、1 | u8 版本 1、u8 标志。位 0 表示重置，位 1 表示本帧最后一包 |
+| 2 | u32 序号，同帧分片共享序号，按无符号 32 位回绕 |
+| 6、8 | u16 桌面宽、高 |
+| 10、12、14 | u16 光标 x、y 和 u8 可见性 |
+| 15 | V/H 的 u32 负载长度，或 F 的 u16 复制数和 u16 图块数 |
+
+- V 为独立 JPEG。H 为 H.264 Annex B 访问单元，重置包带参数集和关键帧。解码失败时客户端发送一次 video_error，请求重建无损基准。不要在依赖帧之间随意跳包。
+- F 先应用复制，再应用图块。复制使用 6 个 u16 表示源 x、y、目标 x、y、宽、高，重叠时先存源区域。每个图块为 4 个 u16 的 x、y、宽、高，再跟 u32 缓存号和 u32 PNG 字节数。长度为 0 表示使用已存在且尺寸一致的缓存图块。缓存编号 1 到 256，边长最多 64。重置时清空缓存。
+- 只在整批最后一包后展示并发送 ACK。只移动光标的 F 可能同时有零个复制和零个图块。可以合并已完成的待显示画面与累计 ACK，必须保持所有增量依赖，不能把半帧当作完整图像。
+
+## 键鼠
+
+绝对坐标以被控端实际画面左上角为原点，扣除等比显示的黑边并处理 Retina 缩放。末像素映射到宽减一和高减一。点击及滚轮使用含坐标的原子消息。按钮 1、2、3 分别为左、中、右。滚轮竖向正值向上，标准一格为 120。
+
+~~~json
+{"type":"move_abs","x":64,"y":32}
+{"type":"pointer_button","x":64,"y":32,"button":1,"down":true}
+{"type":"pointer_button","x":64,"y":32,"button":1,"down":false}
+{"type":"pointer_wheel","x":64,"y":32,"vertical":120,"horizontal":0}
+{"type":"key","code":17,"down":true}
+{"type":"key","code":17,"down":false}
+{"type":"text","text":"输入法已确认的文字"}
+~~~
+
+key.code 支持虚拟键和 PC Set 1 物理扫描码。物理编码为 0x100 | scan，E0 扩展键再置 0x80，例如主回车为 0x11C，小键盘回车为 0x19C。不能直接使用 macOS 的硬件 keyCode。语义快捷键和物理键分别处理。text 每条最多 16384 字节 UTF-8，允许换行、回车和制表符。输入法只发送确认后的文本。
+
+## 双向快捷键约定
+
+Windows 查看器可在「键盘」中选择「控制 Mac 时将左 Ctrl 映射为 ⌘」。默认保留物理键位。启用后，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码 0x19D。菜单中的 Mac 快捷键始终发送明确的虚拟键。例如 ⌘C 为 91 按下、67 按下、67 抬起、91 抬起。实体 C 则会发送物理码 0x12E。退出控制仍用本机 Ctrl + Alt + Home。
+
+建议 Mac 接收端将虚拟键 91、92 分别映射为左右 Command，17 为 Control，18 为 Option，16 为 Shift。请保留物理 Ctrl、Alt、Shift 的原始语义。Mac 控制 Windows 时，可由 Mac 查看器在快捷键模式把 Command 映射成 Windows Ctrl，显式提供 Win 键操作。两端只在发送端选择语义映射，避免重复交换修饰键。
+
+## 文件
+
+每个操作单独用 files-v1 签名连接，等待 files 消息。上传时发送 upload(name,size)，待 accept 再发文件。下载时发送 download(name)，先收 download(size)。数据块使用 4 字节大端长度和原始文件字节，每块最多 65536 字节，不加 J 类型字节。发送 0 长度结束后恢复 J 消息，发送 finish(size,sha256)，摘要用小写十六进制。上传成功回复 saved(name)。列表使用 list(offset) 和多条 file(name,size)，以 end(more) 结束。临时文件校验通过才发布，名称只接受单层普通文件。clipboard-v1 需要额外的剪贴板授权和同一身份的活动显示连接。
+
+## 自测
+
+[五段会话样例](pc-v3-sessions.json) 来自 Windows v0.10.0 协议基线 7dca67f 的本机 TLS 回环。使用同一临时接收端和同一合成控制端，每段建立新的 TLS 连接。方向以主控端为 client、被控端为 host。J 的 message 是解码后的 JSON，媒体的 wire_base64 是包含长度和类型的完整包。check 是本地展示的核对码，revoke_after_event_count 表示执行撤销前已记录的事件数。这两个值都不放入协议字段。
+
+| 场景 | 预期 |
+| --- | --- |
+| pair_denied | 拒绝首次配对，返回 denied，无数字错误码 |
+| pair_allowed | 新挑战下重新签名，同意后返回 paired |
+| display_stop | 新连接发送 pc_auth 和 config，接收真实 ready、state、status，完整画面确认、心跳、合成输入、stop |
+| display_revoked | 保持按键和鼠标按下时撤销。主机异步检测，可能仍有在途画面，随后 error -4，主机释放输入 |
+| revoked_reconnect | 用原密钥和新挑战重新连接，授权失败，error -2，不开始捕获 |
+
+状态和定时消息允许交错。不要固定比对随机挑战、延迟和帧率。用 python -m pytest -q tests/test_pc_sessions.py 验证现有样例并运行一次新会话测试。
+
+从仓库根目录运行 python -m pytest -q tests/test_pc_interop_fixture.py tests/test_pc_remote.py。Swift 离线解析使用同目录的 pc-v3-fixture.json。先比较签名和帧边界，再比较 PNG 像素，JPEG 仅比较几何和光标。样例不包含可用于真实配对的私钥。
