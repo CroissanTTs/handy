@@ -10,12 +10,14 @@ import struct
 import threading
 import time
 
-from PIL import ImageChops
+from PIL import Image, ImageChops
 
 from windows.office_delta import TileEncoder, MAX_FRAME, TILE, PATCH, HEADER as PNG_HEADER
 from windows.office_budget import ALLOWED_RATES
 
 VIDEO_HEADER = struct.Struct('!BBIHHHHBI')
+# v2 retains desktop coordinates and adds the actual AVC raster before the length.
+SCALED_VIDEO_HEADER = struct.Struct('!BBIHHHHBHHI')
 ACK_TIMEOUT = 120.0
 MAX_OUTSTANDING_BYTES = 524288
 
@@ -34,6 +36,39 @@ class AdaptivePolicy:
         self.byte_ewma = self.bandwidth_ewma = 0.0
         self.good = 0
         self.strategy = None
+        self._slow_png = False
+        self._preview_sequence = None
+        self._constrained = False
+        self._clean_acks = 0
+        self._last_ack_ms = 0
+
+    def _back_off(self):
+        # The first large ACK can arrive long before the socket actually
+        # blocks. Stop building a large queue behind that first measurement.
+        self._constrained = True
+        self._clean_acks = 0
+
+    def constrained(self):
+        with self.lock:
+            return self._constrained
+
+    def preview_pending(self):
+        with self.lock:
+            return self._preview_sequence is not None
+
+    def delivery(self):
+        with self.lock:
+            return self.outstanding_bytes, self._last_ack_ms, self._constrained
+
+    def png_delivered(self, elapsed):
+        # Includes deliberate budget waits, unlike the congestion estimator.
+        # A slow completed batch matters even on an otherwise fast network.
+        with self.lock:
+            self._slow_png = elapsed >= .75
+
+    def slow_png(self):
+        with self.lock:
+            return self._slow_png
 
     def configure_strategy(self, strategy):
         if strategy not in ('office','auto','video'):
@@ -51,11 +86,17 @@ class AdaptivePolicy:
 
     def settings(self):
         with self.lock:
+            if self._preview_sequence is not None:
+                return min(self.fps, 15), self.quality
+            if self._constrained and self.strategy in ('auto', 'video'):
+                return min(self.fps, 12), self.quality
             return self.fps, self.quality
 
     def reset_delivery(self):
         """Cancel render debt on a display pause while retaining known late ACKs."""
         with self.lock:
+            self._slow_png = False
+            self._preview_sequence = None
             for record in self.history.values():
                 record[2] = True
             self.outstanding_bytes = 0
@@ -78,7 +119,7 @@ class AdaptivePolicy:
         else:
             self.good = 0
 
-    def sent(self, sequence, size, now=None):
+    def sent(self, sequence, size, now=None, *, preview=False):
         now = time.monotonic() if now is None else now
         with self.lock:
             if len(self.history) >= 64:
@@ -88,9 +129,15 @@ class AdaptivePolicy:
                 self.history.popitem(last=False)
             self.history[sequence] = [now, size, False]
             self.outstanding_bytes += size
+            # v3's first visual is independently displayable. Wait for its
+            # real UI ACK before committing a potentially huge PNG reset.
+            if preview and self.strategy is not None:
+                self._preview_sequence = sequence
 
     def drained(self, size, elapsed):
         with self.lock:
+            if self.strategy is not None and elapsed >= .35:
+                self._back_off()
             self.drain_ewma = .5 * self.drain_ewma + .5 * max(0, elapsed)
             self.byte_ewma = .75 * self.byte_ewma + .25 * size
             bandwidth = size / max(.001, elapsed)
@@ -109,8 +156,23 @@ class AdaptivePolicy:
             if entry[2]:
                 return True  # Repeated known ACK is harmless, with no policy update.
             rtt = max(0, now - entry[0])
+            self._last_ack_ms = int(rtt * 1000)
             self.ack_ewma = .5 * self.ack_ewma + .5 * rtt
             self.min_rtt = rtt if self.min_rtt is None else min(self.min_rtt, rtt)
+            if self.strategy is not None:
+                preview = self.history.get(self._preview_sequence)
+                slow_preview = preview is not None and now - preview[0] >= 1.0
+                if slow_preview or rtt - self.min_rtt >= .45:
+                    self._back_off()
+                elif self._constrained:
+                    # Don't clear a slow-link finding on duplicate ACKs or a
+                    # single fast packet. A steady high RTT can still recover.
+                    if rtt - self.min_rtt < .12 and self.drain_ewma < .08:
+                        self._clean_acks += 1
+                        if self._clean_acks >= 6:
+                            self._constrained = False
+                    else:
+                        self._clean_acks = 0
             # Stable propagation delay is not congestion. Only delay above the
             # observed baseline, write blocking and outstanding bytes matter.
             self.queue_ewma = .5 * self.queue_ewma + .5 * (rtt - self.min_rtt)
@@ -120,6 +182,8 @@ class AdaptivePolicy:
                 if not record[2]:
                     self.outstanding_bytes -= record[1]
                     record[2] = True
+                    if self._preview_sequence == key:
+                        self._preview_sequence = None
                 if key == sequence:
                     break
             self._adjust(self.queue_ewma > .15 or self.outstanding_bytes >= MAX_OUTSTANDING_BYTES,
@@ -132,6 +196,10 @@ class AdaptivePolicy:
             pending = [record for record in self.history.values() if not record[2]]
             if pending and now - pending[0][0] >= ACK_TIMEOUT:
                 raise TimeoutError('Render acknowledgment timed out')
+            # While the preview is pending the encoder already holds back
+            # pixel updates. A large first image must not block cursor metadata.
+            if self._constrained and self._preview_sequence is None:
+                return self.outstanding_bytes < 32768 and len(pending) < 3
             return self.outstanding_bytes < MAX_OUTSTANDING_BYTES and len(pending) < 64
 
 
@@ -150,6 +218,7 @@ class AdaptiveEncoder:
         self.motion_since = None
         self.last_large = None
         self.video_parameters = None
+        self._bounded_video = False
         self.video_parameter_time = 0.0
         self.image_cost_ewma = self.image_rate_ewma = 0.0
         self.image_cost_time = None
@@ -157,6 +226,7 @@ class AdaptiveEncoder:
         # None retains the original v1/v2 behavior. Only v3 config opts in.
         self.strategy = None
         self.limit_kbps = 1024
+        self.compact_video = False
         self._diagnostic = {'codec': 'control', 'reason': 'office'}
         self._failure_reason = None
         self._cost_tiles = TileEncoder()
@@ -165,12 +235,11 @@ class AdaptiveEncoder:
         self._switch_time = None
         self._force_png = False
 
-    def configure_strategy(self, strategy, limit_kbps=1024):
+    def configure_strategy(self, strategy, limit_kbps=1024, compact_video=False):
         """Opt in to v3 strategy, called only by the owning encoder worker.
 
-        CPU libx264 has a 1 Mbps minimum. At 256/512 kbps it still encodes at
-        1 Mbps; the session's MediaBudget limits *actual* bytes and resulting
-        frame rate. At larger caps coarse encoder bands never exceed the cap.
+        Native video uses a 1 Mbps floor. Compact video halves the selected
+        target, with a 500 kbps floor. MediaBudget still gates actual bytes.
         """
         if strategy not in ('office', 'auto', 'video'):
             raise ValueError('Unsupported image strategy')
@@ -178,6 +247,7 @@ class AdaptiveEncoder:
             raise ValueError('Unsupported media rate')
         changed = strategy != self.strategy
         self.strategy, self.limit_kbps = strategy, limit_kbps
+        self.compact_video = compact_video
         self.policy.configure_strategy(strategy)
         if changed:
             self._expensive_since = self._quiet_since = None
@@ -276,26 +346,44 @@ class AdaptiveEncoder:
     def _h264(self, image, cursor, now):
         # Feedback maps to broad bands, sampled at most every two seconds.
         quality = self.policy.settings()[1]
+        constrained = self.strategy in ('auto', 'video') and self.policy.constrained()
         bitrate = 1000000 if quality <= 70 else (2000000 if quality <= 87 else 4000000)
         if self.strategy is not None:
             cap = max(1000000, self.limit_kbps * 1000)
             bitrate = max(band for band in (1000000, 2000000, 4000000)
                           if band <= min(cap, bitrate))
-        parameters = (image.width, image.height, bitrate)
+        desktop = image.size
+        # Never downsample text tiles, repair frames, the motion history or input.
+        # Round each dimension to the nearest even 2/3 size for 4:2:0 AVC.
+        scaled = self.compact_video and min(desktop) >= 720
+        header = SCALED_VIDEO_HEADER if scaled else VIDEO_HEADER
+        size = tuple(2 * ((side + 1) // 3) for side in desktop) if scaled else desktop
+        if scaled:
+            bitrate //= 2
+            cap //= 2
+        if constrained:
+            bitrate = 500000
+        parameters = (*size, bitrate)
         reset = self.video_encoder is None
         if not reset and (parameters[:2] != self.video_parameters[:2] or
+                          (constrained and not self._bounded_video) or
                           (self.strategy is not None and self.video_parameters[2] > cap) or
-                          (now - self.video_parameter_time >= 2 and parameters != self.video_parameters)):
+                          (now - self.video_parameter_time >= 2 and
+                           (parameters != self.video_parameters or constrained != self._bounded_video))):
             self._close_video()
             reset = True
         try:
             from windows.office_video import H264Encoder
+            if scaled:
+                image = image.resize(size, Image.Resampling.BILINEAR)
             if reset:
-                self.video_encoder = H264Encoder(image.width, image.height, bitrate=bitrate)
+                self.video_encoder = H264Encoder(image.width, image.height, bitrate=bitrate,
+                                                 low_bandwidth=constrained)
+                self._bounded_video = constrained
                 self.video_parameters = parameters
                 self.video_parameter_time = now
             unit = self.video_encoder.encode(image)
-            if not unit or len(unit) + VIDEO_HEADER.size > MAX_FRAME:
+            if not unit or len(unit) + header.size > MAX_FRAME:
                 raise ValueError('Oversized H.264 access unit')
         except Exception:
             # Never continue after dropping a reference frame. This session uses
@@ -310,8 +398,9 @@ class AdaptiveEncoder:
         self.tiles.previous = None
         self.tiles.cache.clear()
         self.lossy = True
-        return [(b'H', VIDEO_HEADER.pack(1, 3 if reset else 2, self.sequence,
-                                        image.width, image.height, cx, cy, visible, len(unit)) + unit)]
+        metadata = header.pack(2 if scaled else 1, 3 if reset else 2, self.sequence,
+                               *desktop, cx, cy, visible, *(size if scaled else ()), len(unit))
+        return [(b'H', metadata + unit)]
 
     def _jpeg(self, image):
         stream = io.BytesIO()
@@ -425,6 +514,31 @@ class AdaptiveEncoder:
         self._record_image_cost(frames, now, changed and not resized and not reset_pixels)
         return frames
 
+    def _preview(self, image, cursor, reason, max_bytes=MAX_FRAME):
+        jpeg = self._startup_jpeg(image)
+        if len(jpeg) + VIDEO_HEADER.size > max_bytes:
+            return None
+        self.sequence = (self.sequence + 1) & 0xffffffff
+        cx, cy, visible = cursor
+        packet = VIDEO_HEADER.pack(1, 3, self.sequence, image.width, image.height,
+                                   cx, cy, visible, len(jpeg)) + jpeg
+        self.tiles.previous = None
+        self.tiles.cache.clear()
+        self.lossy = True
+        self.previous, self.cursor = image.copy(), cursor
+        self._cost_tiles.cache.clear()
+        self._cost_tiles.previous, self._cost_tiles.cursor = self.previous, cursor
+        self._diagnose('jpeg', reason)
+        return [(b'V', packet)]
+
+    def _cursor_only(self, image, cursor):
+        if cursor == self.cursor:
+            return []
+        self.sequence = (self.sequence + 1) & 0xffffffff
+        self.cursor = cursor
+        return [(b'F', PNG_HEADER.pack(1, 2, self.sequence, image.width, image.height,
+                                       *cursor, 0, 0))]
+
     def _encode_strategy(self, image, cursor, now):
         """Office is exact; auto/video classify PNG cost before choosing output.
 
@@ -434,6 +548,12 @@ class AdaptiveEncoder:
         until a codec decision, so a costly update can go directly to H.
         """
         cursor = TileEncoder.validate(image, cursor)
+        if (self.lossy and self.video_encoder is None and self.previous is not None and
+                self.previous.size == image.size and self.policy.preview_pending()):
+            # Do not queue stale pixels behind the initial JPEG. Keep sampling
+            # geometry and send independent cursor metadata for shared control.
+            # The next real update compares against the last delivered image.
+            return self._cursor_only(image, cursor)
         if (self.strategy=='office' and self.previous is not None and self.previous.size==image.size
                 and not self.lossy and not self._force_png):
             # TileEncoder owns a complete immutable pixel snapshot already.
@@ -457,31 +577,39 @@ class AdaptiveEncoder:
             self._cost_tiles = TileEncoder()
             self._cost_sample_time = None
             self._expensive_since = self._quiet_since = None
-            # One preview per new/reset geometry. No continuous JPEG fallback.
+            # One preview per new/reset geometry. A decode failure must first
+            # deliver a fresh lossless base before evaluating actual send time.
             if self._failure_reason is None and not self._force_png:
-                jpeg = self._startup_jpeg(image)
-                if len(jpeg) + VIDEO_HEADER.size <= MAX_FRAME:
-                    self.sequence = (self.sequence + 1) & 0xffffffff
-                    cx, cy, visible = cursor
-                    frames = [(b'V', VIDEO_HEADER.pack(1, 3, self.sequence, image.width,
-                               image.height, cx, cy, visible, len(jpeg)) + jpeg)]
-                    self.tiles.previous = None
-                    self.tiles.cache.clear()
-                    self.lossy = True
-                    self.previous, self.cursor = image.copy(), cursor
-                    # Source pixels establish an analytical base without counting
-                    # first/reset compression as evidence of ongoing motion.
-                    self._cost_tiles.previous, self._cost_tiles.cursor = self.previous, cursor
-                    self._diagnose('jpeg', 'first_frame')
-                    return frames
+                preview = self._preview(image, cursor, 'first_frame')
+                if preview:
+                    return preview
+
+        # No H.264 references survive decoder failure. Only when a *real* PNG
+        # batch took >=750ms AND the next change is expensive, send an
+        # independent JPEG. Stillness takes the normal lossless repair below.
+        if (self._failure_reason == 'video_decode_failed' and self.strategy in ('auto', 'video')
+                and changed and not resized and not self._force_png and self.policy.slow_png()):
+            cost = self._large_png_cost(image)
+            if cost >= max(131072, self.limit_kbps * 125 * .75):
+                preview = self._preview(image, cursor, 'video_decode_failed', min(MAX_FRAME, cost / 2))
+                if preview:
+                    return preview
 
         active_video = self.video_encoder is not None
         can_video = (self.strategy in ('auto', 'video') and self.enable_video and not self.video_failed)
+        constrained = can_video and self.policy.constrained()
         cost_frames = None
         expensive = severe = False
-        if can_video and changed and not resized:
+        if constrained and self.lossy and changed and not resized and not self._force_png:
+            # A JPEG or AVC image cannot be the base of PNG deltas. Under
+            # pressure even a small animation would otherwise force a full
+            # lossless repaint immediately after the preview.
+            self._expensive_since = self.last_change
+            self._quiet_since = None
+            severe = True
+        elif can_video and changed and not resized:
             self._cost_tiles.sequence = self.sequence
-            threshold = max(131072, self.limit_kbps * 125)
+            threshold = 32768 if constrained else max(131072, self.limit_kbps * 125)
             cooled = self._switch_time is None or now - self._switch_time >= 2
             size = self._large_png_cost(image) if cooled else 0
             if size >= threshold:
@@ -514,8 +642,13 @@ class AdaptiveEncoder:
             if self._quiet_since is None:
                 self._quiet_since = now
 
-        leaving_video = self._force_png or (active_video and (not can_video or
-                         (self._quiet_since is not None and now - self._quiet_since >= 2)))
+        # Postpone a large lossless repaint during pointer interaction.
+        if constrained and cursor != self.cursor:
+            self._quiet_since = None
+        # Measure stillness from an observed unchanged capture, not from a
+        # pause in reads while waiting for the network or first display ACK.
+        settled = self._quiet_since is not None and now - self._quiet_since >= (4 if constrained else 2)
+        leaving_video = self._force_png or (active_video and (not can_video or settled))
         if leaving_video:
             self._close_video()
             active_video = False
@@ -539,16 +672,13 @@ class AdaptiveEncoder:
             # input with a full PNG reset; no JPEG or stale cache references.
             leaving_video = True
 
-        stable_reset = self.lossy and not active_video and now - self.last_change >= .350
+        stable_reset = (self.lossy and not active_video and now - self.last_change >= .350
+                        and (not constrained or settled))
         if not changed and cursor == self.cursor and not stable_reset and not leaving_video:
             return []
         if self.lossy and not changed and not stable_reset and not leaving_video:
-            self.sequence = (self.sequence + 1) & 0xffffffff
-            self.cursor = cursor
-            cx, cy, visible = cursor
             self._diagnose('png', 'office' if self.strategy == 'office' else 'sparse_motion')
-            return [(b'F', PNG_HEADER.pack(1, 2, self.sequence, image.width, image.height,
-                                          cx, cy, visible, 0, 0))]
+            return self._cursor_only(image, cursor)
 
         if self.lossy or resized or leaving_video:
             self.tiles.previous = None

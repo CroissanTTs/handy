@@ -66,12 +66,11 @@ def _same_mode(left,right):
     return left == right
 
 
-def _landscape_mode(current):
-    """Exact 1080p in normal orientation; phone layout never rotates the host."""
+def _requested_mode(current,width,height):
+    """Request dimensions without a driver rotation or permanent mode change."""
     raw=bytearray(base64.b64decode(current['raw'],validate=True))
     if len(raw)<220:
         return None  # Synthetic/foreign snapshots cannot authorize a native custom mode.
-    width,height=1920,1080
     fields=struct.unpack_from('<I',raw,72)[0]|0x180080  # Width, height and normal orientation.
     struct.pack_into('<I',raw,84,0)  # DMDO_DEFAULT, never relative +90 degree rotation.
     struct.pack_into('<I',raw,72,fields)
@@ -285,16 +284,17 @@ class OfficeDisplayLease:
             self._thread = threading.Thread(target=self._work,name='office-display',daemon=True)
             self._thread.start()
 
-    async def configure(self,width,height,enabled=True):
+    async def configure(self,width,height,enabled=True,*,match_viewport=False):
         _integer(width,1,4096); _integer(height,1,4096)
-        if width*height>MAX_PIXELS or type(enabled) is not bool:
+        if (width*height>MAX_PIXELS or type(enabled) is not bool or type(match_viewport) is not bool
+                or (match_viewport and (not enabled or min(width,height)<600))):
             raise ValueError('Invalid display request')
         async with self._serial:
             if self._stop.is_set():
                 return dict(self._last,adapted=False,reason='closed')
             self._start()
             future = concurrent.futures.Future()
-            self._queue.put_nowait((future,width,height,enabled))
+            self._queue.put_nowait((future,width,height,enabled,match_viewport))
             try:
                 return await asyncio.shield(asyncio.wrap_future(future))
             except asyncio.CancelledError:
@@ -312,10 +312,10 @@ class OfficeDisplayLease:
     def _work(self):
         try:
             while not self._stop.is_set():
-                try: future,width,height,enabled = self._queue.get(timeout=.1)
+                try: future,width,height,enabled,match_viewport = self._queue.get(timeout=.1)
                 except queue.Empty: continue
                 try:
-                    self._last = self._configure(width,height,enabled)
+                    self._last = self._configure(width,height,enabled,match_viewport)
                     stamp=(width,height,enabled,self._last['width'],self._last['height'],self._last['reason'])
                     if stamp!=self._last_request:
                         self._last_request=stamp
@@ -352,7 +352,7 @@ class OfficeDisplayLease:
                     height=current['height'] if current else self._last['height'],
                     adapted=adapted,reason=reason)
 
-    def _configure(self,width,height,enabled):
+    def _configure(self,width,height,enabled,match_viewport):
         if self.backend is None:
             self.backend = NativeDisplay()
         device = self.backend.primary()
@@ -369,8 +369,12 @@ class OfficeDisplayLease:
             return self._result('user_changed')
         if not enabled:
             return self._result('disabled' if self._restore() else 'display_failed')
+        # A phone's window size has never been a request to rotate the host.
+        # Only an explicitly opted-in display may use the viewport dimensions.
+        if not match_viewport:
+            width,height=1920,1080
         candidates = []
-        target=_landscape_mode(current)
+        target=_requested_mode(current,width,height)
         exact_attempted=target is not None
         reason='exact_mode'
         if target is not None and _same_mode(current,target):
@@ -378,19 +382,39 @@ class OfficeDisplayLease:
         if target is not None and not self.backend.test(device,target):
             target=None
         if target is None:
+            # Compare the usable fraction of the tablet with what the user
+            # would see if we restored their original mode. Never crop or stretch.
+            def unused(w,h):
+                a,b = w*height,h*width
+                return abs(a-b)/max(a,b)
+            original = self._original or current
+            original_loss = unused(original['width'],original['height'])
             for index,advertised in enumerate(self.backend.modes(device)):
                 if index>=MAX_MODES: break
                 try: value = _mode(advertised)
                 except (ValueError,TypeError): continue
                 w,h = value['width'],value['height']
-                if (w,h)!=(1920,1080): continue
+                loss = unused(w,h)
+                if (w,h)!=(width,height):
+                    if not match_viewport or min(w,h)<600 or max(w,h)>4096 or w*h>MAX_PIXELS:
+                        continue
+                    # 0.5% accommodates panel rounding. For other ratios only
+                    # switch if at least 90% is usable and the result improves.
+                    if loss>0.10 or (loss>0.005 and loss>=original_loss):
+                        continue
+                    if original_loss<=0.005 and (loss>0.005 or
+                            abs(w-width)+abs(h-height)>=abs(original['width']-width)+abs(original['height']-height)):
+                        continue
                 raw=base64.b64decode(value['raw'],validate=True)
                 if len(raw)>=220 and struct.unpack_from('<I',raw,84)[0]!=0: continue
-                candidates.append((abs(value['frequency']-60),value))
+                candidates.append((0 if loss<=0.005 else loss,abs(w-width)+abs(h-height),
+                                   abs(value['frequency']-60),value))
             candidates.sort(key=lambda row: row[:-1])
             target = next((row[-1] for row in candidates if self.backend.test(device,row[-1])),None)
             if target is not None:
                 reason='adapted'
+                if match_viewport:
+                    reason='exact_mode' if (target['width'],target['height'])==(width,height) else 'nearest_mode'
         if target is None:
             return self._result(('exact_rejected' if exact_attempted else 'no_matching_mode') if self._restore() else 'display_failed')
         if _same_mode(current,target):

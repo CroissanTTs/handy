@@ -29,6 +29,7 @@ def fake_capture(monkeypatch, fail=False):
     monkeypatch.setattr(ctypes,'windll',SimpleNamespace(user32=user))
     def grab(**kwargs):
         assert state['dpi']==ctypes.c_void_p(-4).value
+        assert kwargs == dict(all_screens=False, include_layered_windows=True)
         calls.append('capture')
         if fail: raise RuntimeError('fake capture failure')
         return Image.new('RGB',(640,480),'white')

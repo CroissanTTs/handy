@@ -55,6 +55,26 @@ def make(tmp_path, backend=None):
     return OfficeDisplayLease(tmp_path, backend=backend), backend
 
 
+def test_current_desktop_uses_real_ultrawide_dimensions_without_a_mode_change(tmp_path):
+    async def check():
+        lease, backend = make(tmp_path)
+        original = mode(2560, 1080, 144)
+        backend.value = original.copy()
+        try:
+            for _ in range(2):
+                assert await lease.configure(1920, 1080, enabled=False) == dict(
+                    width=2560, height=1080, adapted=False, reason='disabled')
+                assert not backend.events
+            assert (await lease.configure(1920, 1080, enabled=True))['adapted']
+            assert (await lease.configure(1920, 1080, enabled=False))['width'] == 2560
+            assert backend.value == original
+            before = list(backend.events)
+        finally:
+            await lease.close()
+        assert backend.events == before and backend.value == original
+    asyncio.run(check())
+
+
 def test_phone_rotation_keeps_landscape_1080_and_restores_exact_snapshot(tmp_path):
     async def check():
         lease, backend = make(tmp_path)

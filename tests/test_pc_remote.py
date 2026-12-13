@@ -356,5 +356,21 @@ def test_windows_clipboard_layout_in_private_memory(monkeypatch, tmp_path):
         for value in ('中文 😀\r\nCopy', [tmp_path/'测试文件.txt', tmp_path/'123.bin']):
             pc_clipboard.clipboard(value)
             assert pc_clipboard.clipboard() == value
+        from windows.mobile_paste import prepare
+        data = prepare('私有测试😀'.encode(), '<b>私有测试😀</b>'.encode())
+        user.RegisterClipboardFormatW.return_value = 0xc001
+        user.GetClipboardSequenceNumber.return_value = 1001
+        assert pc_clipboard.clipboard(data) == (True, 1001)
+        user.RegisterClipboardFormatW.assert_called_once_with('HTML Format')
+        assert list(values) == [0xc001, 13]
+        assert pc_clipboard.clipboard() == '私有测试😀'
+        h = values[0xc001]
+        kernel.GlobalLock.argtypes = kernel.GlobalUnlock.argtypes = [c.c_void_p]
+        kernel.GlobalLock.restype = c.c_void_p
+        ptr = kernel.GlobalLock(h)
+        try:
+            assert c.string_at(ptr, len(data.html)) == data.html
+        finally:
+            kernel.GlobalUnlock(h)
     finally:
         empty()

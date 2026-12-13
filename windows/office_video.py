@@ -6,11 +6,11 @@ from PIL import Image
 
 
 class H264Encoder:
-    def __init__(self, width, height, fps=30, bitrate=2000000):
+    def __init__(self, width, height, fps=30, bitrate=2000000, *, low_bandwidth=False):
         if (type(width) is not int or type(height) is not int or
                 not 0 < width <= 4096 or not 0 < height <= 4096 or width * height > 8847360):
             raise ValueError('Unsupported video dimensions')
-        if type(fps) is not int or not 1 <= fps <= 60 or not 1000000 <= bitrate <= 6000000:
+        if type(fps) is not int or not 1 <= fps <= 60 or not 500000 <= bitrate <= 6000000:
             raise ValueError('Unsupported video parameters')
         self.width, self.height = width, height
         self.coded_width, self.coded_height = width + width % 2, height + height % 2
@@ -26,6 +26,11 @@ class H264Encoder:
         self.codec.max_b_frames = 0
         self.codec.options = {'preset': 'veryfast', 'tune': 'zerolatency', 'profile': 'baseline',
                               'x264-params': 'repeat-headers=1:annexb=1:scenecut=0:threads=2'}
+        if low_bandwidth:
+            # A nominal average bitrate alone permits very large initial IDRs.
+            # Bound bursts on the congested path without resizing the desktop.
+            self.codec.options = {**self.codec.options, 'x264-params':
+                self.codec.options['x264-params'] + ':vbv-maxrate=500:vbv-bufsize=192:vbv-init=0.85'}
         self.codec.open()
 
     def encode(self, image):

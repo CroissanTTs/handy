@@ -18,7 +18,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from windows import diagnostics, file_transfer, pc_pairing
+from windows import diagnostics, file_transfer, mobile_paste, pc_pairing
 from windows.office_delta import TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
 from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
@@ -110,9 +110,9 @@ def _decode64(value, maximum):
     return raw
 
 
-def _default_capture():
+def _default_capture(log):
     from windows.office_capture import OfficeCapture
-    return OfficeCapture()
+    return OfficeCapture(log)
 
 
 def _default_input():
@@ -140,10 +140,17 @@ class _ReadOnlyDisplay:
         pass
 
 
-def _view_config(value, version3=False, role=None):
+SPATIAL_ALPN = 'handy-spatial-v1'
+
+
+def _view_config(value, version3=False, role=None, spatial=False):
     fields = {'type','width','height','display','adapt','video'}
     if version3:
         fields |= {'strategy','rate_kbps','role'}
+        if type(value) is dict and 'display_target' in value:
+            fields.add('display_target')
+        if spatial and type(value) is dict and 'video_scale' in value:
+            fields.add('video_scale')
     if (type(value) is not dict or set(value) != fields
             or value['type'] != 'config'
             or any(type(value[k]) is not int or not 1 <= value[k] <= 4096 for k in ('width','height'))
@@ -155,6 +162,15 @@ def _view_config(value, version3=False, role=None):
             or (role is not None and value['role'] != role)
             or (value['role'] == 'controller' and (value['display'] or value['adapt']))):
         raise ProtocolError('Invalid collaboration configuration')
+    if 'video_scale' in value and (value['video_scale'] != 'compact' or value['role'] != 'display'
+            or not value['display'] or not value['video'] or value['strategy'] == 'office'):
+        raise ProtocolError('Invalid video scale')
+    if 'display_target' in value and (
+            value['display_target'] != 'viewport' or value['role'] != 'display'
+            or not value['display'] or not value['adapt']
+            or min(value['width'],value['height']) < 600
+            or value['width']*value['height'] > 8847360):
+        raise ProtocolError('Invalid display target')
     return dict(value)
 
 
@@ -164,11 +180,14 @@ class _ViewSession:
         self.generation, self.applied = 0, -1
         self.capture = None
         self.version3 = 'role' in config
+        self.spatial = False
         self.claim = None
         self.worker = None
         self.mode = None
         self.budget = None
         self.media_bytes = self.encode_ms = self.send_ms = 0
+        self.capture_ms = self.drain_ms = self.budget_wait_ms = 0
+        self.feedback = None
         self.frames = 0
         self.frame_times = deque()
         self.started = time.monotonic()
@@ -263,8 +282,8 @@ class _EncoderWorker:
     async def configure_video(self, enabled, decode_failed=False):
         return await self._submit('video_error' if decode_failed else 'video',enabled)
 
-    async def configure_strategy(self, strategy, rate_kbps):
-        return await self._submit('strategy',(strategy,rate_kbps))
+    async def configure_strategy(self, strategy, rate_kbps, compact_video=False):
+        return await self._submit('strategy',(strategy,rate_kbps,compact_video))
 
     async def refresh(self):
         return await self._submit('reset',None)
@@ -305,7 +324,10 @@ class _InputWorker:
                 except queue.Empty:
                     continue
                 if not self.closed.is_set():
-                    target.apply(event)
+                    if event.get('type') == '_mobile_paste':
+                        self._paste(target, event)
+                    else:
+                        target.apply(event)
         except Exception:
             self.failed.set()
             self.ready.set()
@@ -319,6 +341,31 @@ class _InputWorker:
             self.finished.set()
             if self.on_closed is not None:
                 self.on_closed()
+
+    def _paste(self, target, event):
+        # Local queue item only. Never accept internal completion objects from JSON.
+        done = event['done']
+        if not done.set_running_or_notify_cancel():
+            return
+        try:
+            event['authorize']()
+            result = target.paste(event['content'], lambda: self.closed.is_set() or event['cancel'].is_set())
+        except PermissionError:
+            result = 'revoked'
+        except Exception:
+            # A busy clipboard or invalid target must not kill the input worker.
+            result = 'failed'
+        done.set_result(result)
+
+    async def paste(self, content, authorize):
+        done = concurrent.futures.Future()
+        cancel = threading.Event()
+        try:
+            self.apply(dict(type='_mobile_paste', content=content, done=done, cancel=cancel,
+                            authorize=authorize))
+            return await asyncio.wait_for(asyncio.wrap_future(done), 3)
+        finally:
+            cancel.set()
 
     def apply(self, event):
         if self.failed.is_set() or self.closed.is_set():
@@ -344,7 +391,7 @@ class OfficeReceiver:
         self.host, self.port = host, port
         self.pc_pairs = pc_pairing.PcPairs(data)
         self.pc_viewer = None
-        self.capture_factory = capture_factory or _default_capture
+        self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
         self.input_factory = input_factory or _default_input
         self.display_factory = display_factory or _default_display
         self.readonly_display_factory = readonly_display_factory or (lambda data: _ReadOnlyDisplay())
@@ -354,6 +401,7 @@ class OfficeReceiver:
         self._active = False
         self._viewer = None
         self._collaborators = {}
+        self._mobile_sessions = {}
         self._shared_input = None
         self._viewer_mode = None
         self._claim_lock = threading.Lock()
@@ -380,6 +428,8 @@ class OfficeReceiver:
                 return
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
+            if ssl.HAS_ALPN:
+                context.set_alpn_protocols([SPATIAL_ALPN])
             context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
             cert = x509.load_pem_x509_certificate((self.data / 'credentials/cert.pem').read_bytes())
             self._host_hash = cert.fingerprint(hashes.SHA256()).hex()
@@ -564,12 +614,36 @@ class OfficeReceiver:
         else:
             diagnostics.authorized_client_name(self.data, cert)
 
+    async def _mobile_paste(self, reader, writer, lock, cert, session):
+        # The original desktop/controller challenge binds this separate, pinned
+        # TLS transfer to one live input worker. No clipboard read operation.
+        active = self._mobile_sessions.get(session) if isinstance(session, str) else None
+        if not active or active[0] != cert or not active[1].is_set() or active[2].closed.is_set():
+            raise _SessionError(-4, 'Inactive input session')
+        worker = active[2]
+        await self._write(writer, lock, b'J', dict(type='paste'))
+        sizes = await _timed(reader.readexactly(8), IO_TIMEOUT)
+        text_size, html_size = struct.unpack('!II', sizes)
+        if not 0 < text_size <= mobile_paste.MAX_TEXT or html_size > mobile_paste.MAX_HTML:
+            raise ProtocolError('Invalid paste size')
+        payload = await _timed(reader.readexactly(text_size + html_size), 20)
+        try:
+            content = await asyncio.to_thread(mobile_paste.prepare, payload[:text_size], payload[text_size:])
+        except ValueError:
+            result = 'invalid'
+        else:
+            if self._mobile_sessions.get(session) is not active or reader.at_eof():
+                raise _SessionError(-4, 'Inactive input session')
+            result = await worker.paste(content, lambda: self._authorize(cert))
+        await self._write(writer, lock, b'J', dict(type='paste_result', result=result))
+
     async def _connection(self, raw):
         connection_started=time.monotonic()
         writer = capture = worker = encoder = None
         view = None
         tasks = []
         claimed = False
+        mobile_session = None
         version3 = False
         closing = asyncio.Event()
         ready = asyncio.Event()
@@ -605,10 +679,12 @@ class OfficeReceiver:
                     return
             has_codec = pc or fields == {'type', 'cert', 'signature', 'codec'}
             files = has_codec and auth['codec'] == 'files-v1'
+            paste = (not pc and fields == {'type','cert','signature','codec','session'}
+                     and auth['codec'] == 'paste-v1')
             adaptive = has_codec and type(auth['codec']) is str and auth['codec'] in {'adaptive-v1','adaptive-v2','adaptive-v3'}
             version3 = adaptive and auth['codec'] == 'adaptive-v3'
             version2 = adaptive and auth['codec'] in ('adaptive-v2','adaptive-v3')
-            if not pc and ((fields != {'type', 'cert', 'signature'} and not (adaptive or files)) or auth['type'] != 'auth'):
+            if not pc and ((fields != {'type', 'cert', 'signature'} and not (adaptive or files or paste)) or auth['type'] != 'auth'):
                 raise ProtocolError('Invalid authentication')
             try:
                 if not pc:
@@ -622,6 +698,12 @@ class OfficeReceiver:
                 self._authorize(cert)
             except Exception as exc:
                 raise _SessionError(-2, 'Authorization failed') from exc
+            if paste:
+                stage = 'paste'
+                await self._mobile_paste(reader, writer, lock, cert, auth['session'])
+                writer.close()
+                await _timed(writer.wait_closed(), 2)
+                return
             clipboard = pc and auth['codec'] == 'clipboard-v1'
             if files or clipboard:
                 stage = 'clipboard' if clipboard else 'files'
@@ -654,7 +736,8 @@ class OfficeReceiver:
                 writer.close()
                 await _timed(writer.wait_closed(), 2)
                 return
-            configuration = _view_config(await _timed(self._read(reader), IO_TIMEOUT),version3) if version2 else None
+            spatial = version3 and ssl.HAS_ALPN and writer.get_extra_info('ssl_object').selected_alpn_protocol() == SPATIAL_ALPN
+            configuration = _view_config(await _timed(self._read(reader), IO_TIMEOUT),version3,spatial=spatial) if version2 else None
             with self._claim_lock:
                 if self._active or (not version3 and self._collaborators):
                     raise _SessionError(-3, 'Office session already active')
@@ -678,6 +761,7 @@ class OfficeReceiver:
             controller = version3 and configuration['role'] == 'controller'
             if version2:
                 view = _ViewSession(configuration, None if controller else self.display_factory(self.data))
+                view.spatial = spatial
                 view.claim = claim
                 if version3:
                     from windows.office_budget import MediaBudget
@@ -686,6 +770,9 @@ class OfficeReceiver:
             else:
                 capture = self.capture_factory()
             worker = _InputWorker((lambda:self._input_owner(claim, smooth=controller)) if version3 else self.input_factory)
+            if version3 and not pc:
+                mobile_session = nonce
+                self._mobile_sessions[nonce] = (cert, ready, worker)
             if view is not None:
                 view.worker = worker
             if not controller:
@@ -737,6 +824,8 @@ class OfficeReceiver:
                     pass
         finally:
             closing.set()
+            if mobile_session is not None:
+                self._mobile_sessions.pop(mobile_session, None)
             if self.pc_viewer and self.pc_viewer[1] is claim:
                 self.pc_viewer = None
             if capture is not None:
@@ -798,7 +887,7 @@ class OfficeReceiver:
             elif config:
                 if view is None:
                     raise ProtocolError('View configuration requires v2')
-                value = _view_config(value,view.version3,view.config.get('role'))
+                value = _view_config(value,view.version3,view.config.get('role'),view.spatial)
             elif video_error:
                 if view is None or set(value) != {'type'}:
                     raise ProtocolError('Invalid video fallback')
@@ -814,7 +903,7 @@ class OfficeReceiver:
             times.append(now)
             if config:
                 old = view.config
-                if any(old[k] != value[k] for k in ('width','height','display','adapt')):
+                if any(old.get(k) != value.get(k) for k in ('width','height','display','adapt','display_target')):
                     worker.apply({'type':'stop'})
                 view.update(value)
                 if view.version3:
@@ -829,7 +918,9 @@ class OfficeReceiver:
                     # The media owner applies this command on its next pass.
                     view.video_error = True
                     view.generation += 1
-                view.update(dict(view.config,video=False))
+                fallback = dict(view.config,video=False)
+                fallback.pop('video_scale', None)
+                view.update(fallback)
                 if view.version3:
                     view.status_dirty = True
                 last_seen[0] = now
@@ -861,7 +952,8 @@ class OfficeReceiver:
         self._log('view_config role=' + config['role'] + ' strategy=' + config['strategy'] +
                   ' rate_kbps=' + str(config['rate_kbps']) + ' width=' + str(config['width']) +
                   ' height=' + str(config['height']) + ' display=' + str(int(config['display'])) +
-                  ' adapt=' + str(int(config['adapt'])) + ' video=' + str(int(config['video'])))
+                  ' adapt=' + str(int(config['adapt'])) + ' video=' + str(int(config['video'])) +
+                  ' video_scale=' + config.get('video_scale', 'native'))
 
     async def _heartbeat(self, writer, lock, ready, last_seen):
         await ready.wait()
@@ -929,6 +1021,8 @@ class OfficeReceiver:
 
     async def _frames_v2(self, writer, lock, encoder, closing, ready, view):
         announced = False
+        applied_stream = None
+        view.feedback = encoder.policy
         last_sent = time.monotonic()
         while not closing.is_set():
             started = time.monotonic()
@@ -936,6 +1030,16 @@ class OfficeReceiver:
             config = dict(view.config)
             generation = view.generation
             if view.applied != generation:
+                # A strategy/rate edit must not drop unacknowledged pictures,
+                # re-apply the monitor mode, or send another startup JPEG.
+                stream = {key: value for key,value in config.items() if key not in ('strategy','rate_kbps')}
+                stream['decode_failed'] = view.video_error
+                if view.version3 and stream == applied_stream:
+                    await encoder.configure_strategy(config['strategy'],config['rate_kbps'],
+                                                     config.get('video_scale') == 'compact')
+                    view.applied = generation
+                    view.status_dirty = True
+                    continue
                 display_started=time.monotonic()
                 if not announced:
                     initial = await _at('display',view.display.configure(config['width'],config['height'],enabled=False))
@@ -947,8 +1051,10 @@ class OfficeReceiver:
                     await self._write(writer, lock, b'J', {'type':'ready','width':initial_width,'height':initial_height,
                         'fps_limit':60,'tile':64,'codec':'adaptive-v3' if view.version3 else 'adaptive-v2'})
                     announced = True
-                mode = await _at('display', view.display.configure(config['width'], config['height'],
-                                    enabled=config['display'] and config['adapt']))
+                options = {'enabled': config['display'] and config['adapt']}
+                if config.get('display_target') == 'viewport':
+                    options['match_viewport'] = True
+                mode = await _at('display', view.display.configure(config['width'], config['height'], **options))
                 if not view.first_packet:
                     self._log('startup_display elapsed_ms='+str(max(0,int((time.monotonic()-display_started)*1000))))
                 width, height = mode['width'], mode['height']
@@ -956,7 +1062,7 @@ class OfficeReceiver:
                         or not 1 <= height <= 4096 or width*height > 8847360):
                     raise ProtocolError('Unsupported desktop size')
                 if view.version3:
-                    await encoder.configure_strategy(config['strategy'],config['rate_kbps'])
+                    await encoder.configure_strategy(config['strategy'],config['rate_kbps'],config.get('video_scale') == 'compact')
                     view.sampling_fps=encoder.policy.settings()[0]
                 if view.version3:
                     await encoder.configure_video(config['video'] and config['display'],decode_failed=view.video_error)
@@ -985,6 +1091,7 @@ class OfficeReceiver:
                     'reason':view.mode['reason']},
                     queued=ready.set if not config['display'] else None)
                 view.applied = generation
+                applied_stream = stream
                 last_sent = time.monotonic()
                 if view.generation != generation:
                     continue
@@ -1036,8 +1143,9 @@ class OfficeReceiver:
                 callback = None
                 if index == len(frames)-1:
                     sequence = struct.unpack_from('!I',body,2)[0]
+                    preview = view.version3 and kind == b'V' and encoder.last_snapshot.get('reason') == 'first_frame'
                     def callback():
-                        encoder.policy.sent(sequence,total)
+                        encoder.policy.sent(sequence,total,preview=preview)
                         view.first_packet=True
                         ready.set()
                 await _at('streaming' if ready.is_set() else 'first_frame',
@@ -1050,7 +1158,12 @@ class OfficeReceiver:
                 encoder.policy.drained(total,send_timing['drain'])
                 view.frames += 1
                 view.frame_times.append(time.monotonic())
+                view.capture_ms = capture_ms
+                view.drain_ms = max(0,int(send_timing['drain']*1000))
+                view.budget_wait_ms = max(0,int(send_timing['budget_wait']*1000))
                 view.send_ms = max(0,int((time.monotonic()-sending)*1000))
+                if view.version3 and frames[0][0] == b'F' and total >= 65536:
+                    encoder.policy.png_delivered(view.send_ms / 1000)
                 if not view.first_frame_logged:
                     view.first_frame_logged=True
                     self._log('startup_first_frame capture_ms='+str(capture_ms)+' encode_ms='+str(view.encode_ms)+
@@ -1078,9 +1191,10 @@ class OfficeReceiver:
         target = view.worker.target if view.worker is not None else None
         busy = target is not None and target.last_reason == 'pointer_busy'
         remote = config['role'] == 'display' and pointer_owner is not None and pointer_owner is not view.claim
+        pending, ack_ms, constrained = view.feedback.delivery() if view.feedback else (0,0,False)
         reason = 'pointer_busy' if busy else view.reason
         signature = (view.codec,reason,config['strategy'],config['rate_kbps'],mode['width'],mode['height'],
-                     mode['reason'],peers,remote)
+                     mode['reason'],peers,remote,constrained)
         now = time.monotonic()
         while view.frame_times and view.frame_times[0] <= now-5:
             view.frame_times.popleft()
@@ -1097,7 +1211,10 @@ class OfficeReceiver:
                   ' peers=' + str(peers) + ' media_bytes=' + str(view.media_bytes) +
                   ' fps=' + str(value['fps']) + ' encode_ms=' + str(view.encode_ms) +
                   ' sampling_fps=' + str(max(0,int(view.sampling_fps))) +
-                  ' send_ms=' + str(view.send_ms) + ' reason=' + reason)
+                  ' send_ms=' + str(view.send_ms) + ' reason=' + reason +
+                  ' capture_ms=' + str(view.capture_ms) + ' drain_ms=' + str(view.drain_ms) +
+                  ' budget_wait_ms=' + str(view.budget_wait_ms) + ' render_ack_ms=' + str(ack_ms) +
+                  ' pending_bytes=' + str(pending) + ' constrained=' + str(int(constrained)))
 
     async def _controller_frames(self, writer, lock, closing, ready, view):
         reader = None

@@ -217,7 +217,7 @@ def test_capture_private_worker_is_lazy_serialized_and_close_nonblocking(monkeyp
     assert importlib.util.find_spec('windows.office_capture') is not None, 'Office capture is missing'
     import windows.office_capture as module
     calls = []
-    def grab():
+    def grab(source):
         calls.append(threading.get_ident())
         return Image.new('RGB', (2, 2)), (0, 0, False)
     monkeypatch.setattr(module, '_grab', grab)
@@ -264,7 +264,7 @@ def test_restart_and_disconnect_cancel_capture_read(service):
 def test_capture_close_does_not_wait_for_blocked_os_call(monkeypatch):
     import windows.office_capture as module
     entered, leave = threading.Event(), threading.Event()
-    def grab():
+    def grab(source):
         entered.set()
         leave.wait(3)
         return Image.new('RGB', (2, 2)), (0, 0, False)

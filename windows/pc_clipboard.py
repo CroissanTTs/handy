@@ -6,6 +6,7 @@ import struct
 import time
 
 from windows import file_transfer as files
+from windows.mobile_paste import Paste
 
 MAX_FILES = 16
 
@@ -45,20 +46,53 @@ def names_value(names):
     return names
 
 
+def _publish(u, k, formats):
+    """Allocate all formats before replacing anything. Only free untransferred handles."""
+    handles = {}
+    try:
+        for fmt, raw in formats:
+            handle = k.GlobalAlloc(2, len(raw))
+            if not handle:
+                raise OSError('剪贴板内存不足')
+            handles[fmt] = handle
+            pointer = k.GlobalLock(handle)
+            if not pointer:
+                raise OSError('剪贴板内存不足')
+            try:
+                c.memmove(pointer, raw, len(raw))
+            finally:
+                k.GlobalUnlock(handle)
+        if not u.EmptyClipboard():
+            raise OSError('写入剪贴板失败')
+        # Publish the richest format first. Plain text remains the fallback.
+        for fmt, _ in formats:
+            if u.SetClipboardData(fmt, handles[fmt]):
+                del handles[fmt]
+            elif fmt in (13, 15):
+                raise OSError('写入剪贴板失败')
+        return len(formats) > 1 and not handles
+    finally:
+        for handle in handles.values():
+            k.GlobalFree(handle)
+
+
 def clipboard(value=None):
-    """CF_UNICODETEXT or CF_HDROP. The window on this worker owns only immediate data."""
+    """CF_UNICODETEXT, CF_HDROP or a write-only mobile paste with optional HTML."""
     u, k = c.WinDLL('user32', use_last_error=True), c.WinDLL('kernel32', use_last_error=True)
     for fn, args, result in (
         (u.CreateWindowExW, [c.c_uint, c.c_wchar_p, c.c_wchar_p, c.c_uint, c.c_int, c.c_int,
                              c.c_int, c.c_int, c.c_void_p, c.c_void_p, c.c_void_p, c.c_void_p], c.c_void_p),
         (u.DestroyWindow, [c.c_void_p], c.c_int), (u.OpenClipboard, [c.c_void_p], c.c_int),
+        (u.RegisterClipboardFormatW, [c.c_wchar_p], c.c_uint),
         (u.GetClipboardData, [c.c_uint], c.c_void_p), (u.SetClipboardData, [c.c_uint, c.c_void_p], c.c_void_p),
         (k.GlobalAlloc, [c.c_uint, c.c_size_t], c.c_void_p), (k.GlobalLock, [c.c_void_p], c.c_void_p),
         (k.GlobalSize, [c.c_void_p], c.c_size_t), (k.GlobalUnlock, [c.c_void_p], c.c_int),
         (k.GlobalFree, [c.c_void_p], c.c_void_p)):
         fn.argtypes, fn.restype = args, result
     if value is not None:
-        if isinstance(value, str):
+        if isinstance(value, Paste):
+            fmt, raw = 13, value.unicode
+        elif isinstance(value, str):
             fmt, raw = 13, (text_value(value) + '\0').encode('utf-16-le')
         else:
             names_value([path.name for path in value])
@@ -90,21 +124,14 @@ def clipboard(value=None):
                     return text_value(c.wstring_at(pointer, k.GlobalSize(handle) // 2).split('\0', 1)[0])
                 finally:
                     k.GlobalUnlock(handle)
-            handle = k.GlobalAlloc(2, len(raw))
-            try:
-                pointer = k.GlobalLock(handle) if handle else None
-                if not pointer:
-                    raise OSError('剪贴板内存不足')
-                try:
-                    c.memmove(pointer, raw, len(raw))
-                finally:
-                    k.GlobalUnlock(handle)
-                if not u.EmptyClipboard() or not u.SetClipboardData(fmt, handle):
-                    raise OSError('写入剪贴板失败')
-                handle = None
-            finally:
-                if handle:
-                    k.GlobalFree(handle)
+            formats = [(fmt, raw)]
+            if isinstance(value, Paste) and value.html:
+                html = u.RegisterClipboardFormatW('HTML Format')
+                if html:
+                    formats.insert(0, (html, value.html))
+            rich = _publish(u, k, formats)
+            if isinstance(value, Paste):
+                return rich, u.GetClipboardSequenceNumber()
         finally:
             u.CloseClipboard()
     finally:

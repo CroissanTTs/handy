@@ -81,6 +81,9 @@ def test_input_during_blocked_decode_and_backpressure(service, monkeypatch, poll
 def test_display_ack_follows_application_and_is_cumulative(service):
     receiver, _, _, _, inputs, _, data = service
     setup_display(receiver)
+    # A pending startup preview holds back a full PNG repair. Cursor-only
+    # packets can still arrive, and a later applied sequence confirms both.
+    receiver.capture_factory = Moving
     peer = approved(service)
     desk = Desktop(peer, ack_on_paint=True)
 

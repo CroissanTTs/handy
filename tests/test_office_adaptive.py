@@ -470,6 +470,37 @@ def test_v3_video_failure_returns_lossless_office_without_jpeg_loop(monkeypatch,
     e.close()
 
 
+@pytest.mark.parametrize('strategy', ['auto', 'video'])
+def test_slow_png_after_decoder_failure_uses_independent_motion_frames_then_exact_repair(strategy):
+    e = v3(strategy, 4096)
+    try:
+        size = (640, 480)
+        e.configure_video(False, decode_failed=True)
+        base = e.encode(noise(41, size), now=0)
+        assert base[0][0] == b'F' and base[0][1][1] & 1
+        e.policy.png_delivered(.749)
+        assert e.encode(noise(42, size), now=1)[0][0] == b'F'
+        e.policy.png_delivered(.8)
+        for i in (2, 3):
+            current = noise(41+i, size)
+            [(kind, body)] = e.encode(current, (7, 12, True), now=i)
+            assert kind == b'V' and len(body) < sum(len(b) for _, b in base) // 2
+            assert V_HEADER.unpack_from(body)[3:8] == (*size, 7, 12, 1)
+            assert Image.open(io.BytesIO(body[V_HEADER.size:])).size == size
+        assert not e.encode(current, (7, 12, True), now=3.1)
+        repair = e.encode(current, (7, 12, True), now=3.5)
+        assert repair[0][0] == b'F' and repair[0][1][1] & 1
+        assert Decoder().apply([body for _,body in repair]).tobytes() == current.tobytes()
+        current.putpixel((5,5), (0,0,0))
+        assert e.encode(current, now=4)[0][0] == b'F'
+        e.configure_strategy('office', 4096)
+        assert e.encode(noise(47, size), now=5)[0][0] == b'F'
+        e.policy.reset_delivery()
+        assert not e.policy.slow_png()
+    finally:
+        e.close()
+
+
 @pytest.mark.parametrize('strategy,rate', [('bad', 1024), ('auto', 100), ('office', True)])
 def test_strategy_rejects_invalid_configuration(strategy, rate):
     with pytest.raises(ValueError):

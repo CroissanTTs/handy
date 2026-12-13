@@ -122,6 +122,12 @@ class _InputOwner:
         # No lock: cancellation must interrupt a long text between chunks.
         self.cancelled.set()
 
+    def paste(self, value, cancelled):
+        with self.arbiter._lock:
+            if self.arbiter._keys or self.arbiter._buttons or self.cancelled.is_set() or cancelled():
+                return 'busy'
+            return self.arbiter.target.paste(value, lambda: self.cancelled.is_set() or cancelled())
+
     def _held(self, kind, code, down):
         shared = self.arbiter
         own, counts = (self.keys, shared._keys) if kind == 'key' else (self.buttons, shared._buttons)

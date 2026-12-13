@@ -126,6 +126,37 @@ class NativeInput:
         extended = code in (*range(0x21,0x29),0x2d,0x2e,0x5b,0x5c,0x6f,0xa3,0xa5)
         self._emit([self._key(code, flags=(0 if down else 0x0002) | (1 if extended else 0))])
 
+    def paste_shortcut(self):
+        # A single SendInput call keeps the chord together. Release any keys
+        # accepted by Windows if a partial injection occurs.
+        keys = (0x11, 0x56)
+        values = [self._key(k) for k in keys] + [self._key(k, flags=2) for k in reversed(keys)]
+        count = self._send(4, (INPUT * 4)(*values), ctypes.sizeof(INPUT))
+        if count != 4:
+            if count:
+                self._emit([self._key(k, flags=2) for k in reversed(keys[:min(count, 4-count)])])
+            raise OSError('无法发送粘贴快捷键')
+
+    def paste(self, value, cancelled):
+        from windows.pc_clipboard import clipboard, sequence
+        user = self._user32
+        user.GetForegroundWindow.restype = ctypes.c_void_p
+        window = user.GetForegroundWindow()
+        def available():
+            return (window and not cancelled() and window == user.GetForegroundWindow()
+                    and not any(user.GetAsyncKeyState(k) & 0x8000
+                                for k in (0x10, 0x11, 0x12, 0x5b, 0x5c, 0x56)))
+        if not available():
+            return 'busy'
+        rich, written = clipboard(value)
+        if not available() or sequence() != written:
+            return 'changed'
+        try:
+            self.paste_shortcut()
+        except OSError:
+            return 'shortcut'
+        return 'rich' if rich else 'plain'
+
     def wheel(self, vertical, horizontal):
         if vertical:
             self._emit([self._mouse(data=vertical, flags=0x0800)])
@@ -195,6 +226,9 @@ class OfficeInput:
     def cursor_position(self):
         read = getattr(self.native, 'cursor_position', None)
         return read() if read is not None else None
+
+    def paste(self, value, cancelled):
+        return self.native.paste(value, lambda: self._stop.is_set() or cancelled())
 
     def apply(self, command):
         command = validate_input(command)
