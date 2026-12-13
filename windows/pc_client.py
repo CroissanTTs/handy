@@ -32,6 +32,17 @@ MESSAGES = {
 }
 
 
+FILE_ERRORS = {
+    'invalid_name': '对方不接受这个文件名，请修改后再试',
+    'file_unavailable': '远端文件已变化或不可用，请刷新文件列表',
+    'folder_unavailable': '对方未开放传输文件夹，请检查共享设置',
+    'checksum': '文件校验失败，请确认源文件没有变化后重传',
+    'disk_full': '对方磁盘剩余空间不足',
+    'storage_error': '对方无法读写传输文件夹，请检查权限和可用空间',
+    'name_conflict': '同名文件过多，请更换名称后重试',
+}
+
+
 class PeerError(Exception):
     pass
 
@@ -170,7 +181,12 @@ class Channel:
         if not isinstance(value, dict) or not isinstance(value.get('type'), str):
             raise PeerError('无效的远端消息')
         if value['type'] == 'error':
-            raise PeerError(MESSAGES.get(value.get('code'), '远端操作失败'))
+            code, reason = value.get('code'), value.get('message')
+            if type(code) is not int:
+                raise PeerError('无效的远端错误码')
+            if code == -7 and isinstance(reason, str) and reason in FILE_ERRORS:
+                raise PeerError(FILE_ERRORS[reason])
+            raise PeerError(MESSAGES.get(code, '远端操作失败'))
         return kind, value
 
     def duplex(self, commands, cancelled, wake=None, can_read=None):
@@ -335,6 +351,8 @@ class Peer:
             progress('已获授权，正在建立加密连接…')
 
     def listing(self, offset=0):
+        if type(offset) is not int or not 0 <= offset <= 2**31 - 1:
+            raise PeerError('无效的文件列表位置')
         channel = self.connect('files-v1')
         with channel:
             channel.send(dict(type='list', offset=offset))
@@ -342,8 +360,11 @@ class Peer:
             while len(entries) <= files.PAGE_SIZE:
                 entry = channel.receive('file', 'end')
                 if entry['type'] == 'end':
-                    return entries, entry['more'] is True
-                entries.append((safe_name(entry['name']), size_of(entry['size'])))
+                    more = entry.get('more')
+                    if type(more) is not bool or (more and not entries):
+                        raise PeerError('远端文件列表不完整，请刷新重试')
+                    return entries, more
+                entries.append((safe_name(entry.get('name')), size_of(entry.get('size'))))
             raise PeerError('文件列表过长')
 
     def upload(self, path, progress):
@@ -356,19 +377,27 @@ class Peer:
                 channel.send(dict(type='upload', name=name, size=info.st_size))
                 channel.receive('accept')
                 digest, count = hashlib.sha256(), 0
-                while True:
-                    chunk = stream.read(files.CHUNK)
+                while count < info.st_size:
+                    if self.cancelled.is_set():
+                        raise PeerError('已取消上传')
+                    chunk = stream.read(min(files.CHUNK, info.st_size - count))
                     if not chunk:
-                        break
+                        raise PeerError('传输期间文件发生变化')
                     digest.update(chunk)
                     count += len(chunk)
                     channel.sock.sendall(LENGTH.pack(len(chunk)) + chunk)
                     progress(name, count, info.st_size)
-                if count != info.st_size or os.fstat(stream.fileno()).st_mtime_ns != info.st_mtime_ns:
+                current = os.fstat(stream.fileno())
+                if current.st_size != info.st_size or current.st_mtime_ns != info.st_mtime_ns:
                     raise PeerError('传输期间文件发生变化')
+                if self.cancelled.is_set():
+                    raise PeerError('已取消上传')
                 channel.sock.sendall(bytes(4))
                 channel.send(dict(type='finish', size=count, sha256=digest.hexdigest()))
-                return safe_name(channel.receive('saved')['name'])
+                saved = safe_name(channel.receive('saved').get('name'))
+                if not count:
+                    progress(name, 0, 0)
+                return saved
 
     def download(self, name, folder, progress):
         channel = self.connect('files-v1')
@@ -396,9 +425,12 @@ class Peer:
                     digest.update(chunk)
                     progress(name, count, size)
             finish = channel.receive('finish')
-            if (count != size or self.cancelled.is_set() or
+            if (count != size or self.cancelled.is_set() or type(finish.get('size')) is not int or
                     finish != dict(type='finish', size=size, sha256=digest.hexdigest())):
                 raise PeerError('文件校验未通过，已丢弃临时文件')
-            return target.parent / files._publish(stream.name, target)
+            saved = target.parent / files._publish(stream.name, target)
+            if not count:
+                progress(name, 0, 0)
+            return saved
         finally:
             Path(stream.name).unlink(missing_ok=True)

@@ -263,7 +263,9 @@ class Desktop:
                 decode += time.perf_counter() - start
                 if frame is None:
                     continue
-                self.codec = {b'H': 'h264', b'V': 'jpeg', b'F': 'png'}[kind]
+                # A cursor packet can overlay JPEG/AVC without changing pixels.
+                if kind != b'F' or len(value) > HEADER.size or value[1] & 1:
+                    self.codec = {b'H': 'h264', b'V': 'jpeg', b'F': 'png'}[kind]
                 if kind != b'H':
                     fallback = False
                 viewport = self.viewport

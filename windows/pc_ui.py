@@ -168,7 +168,7 @@ class Job:
         now = time.monotonic()
         if now - self.last > .08 or count == total:
             self.last = now
-            self.fraction = count / max(1, total)
+            self.fraction = count / total if total else 1
             self.note = f'{name[:36]}    {size_text(count)} / {size_text(total)}    {self.fraction:.0%}'
 
 
