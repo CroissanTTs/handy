@@ -16,6 +16,40 @@ from windows.pc_desktop import Decoder
 ROOT = Path(__file__).resolve().parents[1] / 'docs' / 'protocol'
 
 
+def test_progressive_pc_canvas_preserves_snapshots_and_matches_final_pixels():
+    sample = json.loads((ROOT / 'pc-v3-refine.json').read_text('utf8'))
+    assert sample['schema'] == 1 and sample['rate_kbps'] == 256
+    items = sample['packets']
+    assert ''.join(p['kind'] for p in items) == 'VFFFHFFFFFF'
+    d = Decoder()
+    saved = []
+    for index, item in enumerate(items, 1):
+        wire = base64.b64decode(item['wire_base64'], validate=True)
+        assert struct.unpack_from('!I', wire)[0] == len(wire) - 4
+        kind, body = Channel.decode(wire[4:])
+        assert kind.decode() == item['kind'] and body[0] == 1
+        assert body[1] == item['flags'] == (3 if index in (1, 5, 11) else 2)
+        if kind == b'F':
+            copies, patches = struct.unpack_from('!HH', body, 15)
+            assert copies == 0
+            assert patches == (0, 0, 64, 8, 0, 1, 1, 64, 6, 0, 72)[index - 1]
+        seq, image, cursor = d.decode(kind, body)
+        assert seq == item['sequence'] == index
+        assert list(image.size) == item['size'] and list(cursor) == item['cursor']
+        pixels = image.tobytes()
+        if index in (4, 9, 10, 11):
+            assert hashlib.sha256(pixels).hexdigest() == item['rgb8_sha256']
+        else:
+            assert 'rgb8_sha256' not in item
+        if index in (2, 10):
+            assert pixels == saved[-1][1]
+        if index == 7:
+            assert image.getpixel((575, 511)) == (255, 0, 127)
+        saved.append((image, pixels))
+    assert all(image.tobytes() == pixels for image, pixels in saved)
+    assert saved[3][1] == saved[-1][1]
+
+
 def test_avc_multiple_slices_prediction_odd_size_and_lossless_repair():
     document = json.loads((ROOT/'pc-v3-video.json').read_text('utf8'))
     assert document['schema'] == 1 and document['rgb_tolerance'] == 14
