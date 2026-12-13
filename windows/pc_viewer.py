@@ -8,6 +8,7 @@ from PIL import Image, ImageTk
 from windows import pc_clipboard
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fit, map_point
+from windows.pc_desktop import update_box
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, button, line, row
 
 SHORTCUTS = (
@@ -403,7 +404,15 @@ class Viewer:
                 # First paint or a resize that crossed an in-flight decode.
                 scaled = image.resize((width, height), Image.Resampling.BILINEAR)
             if self.photo and (self.photo.width(), self.photo.height()) == scaled.size:
-                self.photo.paste(scaled)
+                patch = update_box(image, self.rendered, scaled.size) if bounds == self.render_bounds else None
+                if patch is None:
+                    self.photo.paste(scaled)
+                else:
+                    # Replace only the pixels that actually changed. A full
+                    # PhotoImage.paste blocks both Tk input and frame ACKs.
+                    part = ImageTk.PhotoImage(scaled.crop(patch), master=self.canvas)
+                    self.canvas.tk.call(str(self.photo), 'copy', str(part),
+                                        '-to', patch[0], patch[1], '-compositingrule', 'set')
             else:
                 self.photo = ImageTk.PhotoImage(scaled, master=self.canvas)
                 self.canvas.itemconfigure(self.background, image=self.photo)

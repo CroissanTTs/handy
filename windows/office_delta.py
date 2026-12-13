@@ -120,29 +120,34 @@ class TileEncoder:
             return []
         copies = []
         copy = None
-        base = self.previous
         if reset:
             self.cache.clear()
         elif box is not None:
             copy = change.scroll
             if copy:
                 copies.append(COPY.pack(*copy))
-                sx, sy, dx, dy, cw, ch = copy
-                base = self.previous.copy()
-                base.paste(self.previous.crop((sx, sy, sx + cw, sy + ch)), (dx, dy))
+                dy, ch = copy[3], copy[5]
         patches = []
         region = (0, 0, w, h) if reset else box or (0, 0, 0, 0)
         for y in range(region[1] // TILE * TILE, region[3], TILE):
-            if copy and max(y, region[1]) >= dy and min(y + TILE, region[3]) <= dy + ch:
-                continue  # Every changed pixel in this row was verified above.
+            top, bottom = max(y, region[1]), min(y + TILE, region[3])
+            if copy:
+                # A verified vertical move spans the entire width of the
+                # difference box and at least one tile in height. At most one
+                # uncovered strip can remain per tile row. Test that strip in
+                # the existing diff, without composing a second full desktop.
+                if top < dy:
+                    bottom = min(bottom, dy)
+                else:
+                    top = max(top, dy + ch)
+                if top >= bottom:
+                    continue
             for x in range(region[0] // TILE * TILE, region[2], TILE):
                 tile_box = (x, y, min(x + TILE, w), min(y + TILE, h))
-                if not reset and not copy and change.delta.crop(tile_box).getbbox() is None:
+                if not reset and change.delta.crop((x, top, tile_box[2], bottom)).getbbox() is None:
                     continue
                 tile = image.crop(tile_box)
                 raw = tile.tobytes()
-                if copy and raw == base.crop(tile_box).tobytes():
-                    continue
                 tw, th = tile.size
                 key = (tw, th, hashlib.sha256(raw).digest())
                 entry = self.cache.get(key)

@@ -4,6 +4,7 @@ import io
 import queue
 import threading
 import time
+import weakref
 
 from PIL import Image
 
@@ -30,6 +31,27 @@ def pixels(raw, fmt, size):
         if image.size != size:
             raise PeerError('图像尺寸异常')
         return image.convert('RGB')
+
+
+def update_box(image, previous, size):
+    """Bound a delta in display pixels, only if its exact base is visible."""
+    delta = getattr(image, '_handy_delta', None)
+    if previous is None or delta is None or delta[0]() is not previous:
+        return None
+    x0, y0, x1, y1 = delta[1]
+    width, height = size
+    if size != image.size:
+        # The scaled image uses a bilinear filter. Include a full sample
+        # footprint on either side, also for reductions and rounded aspect fits.
+        def span(lo, hi, source, dest):
+            margin = 1 + (dest + source - 1) // source
+            return (max(0, lo * dest // source - margin),
+                    min(dest, (hi * dest + source - 1) // source + margin))
+        x0, x1 = span(x0, x1, image.width, width)
+        y0, y1 = span(y0, y1, image.height, height)
+    if (x1-x0) * (y1-y0) * 3 > width * height:
+        return None
+    return x0, y0, x1, y1
 
 
 class VideoError(Exception):
@@ -69,6 +91,14 @@ class Decoder:
         self._rgb = self._scaled_rgb = None
         self.tiles = {}
         self.dirty = False
+        self._box = None
+
+    def _changed(self, box):
+        if self._box is None:
+            self._box = box
+        else:
+            l, t, r, b = self._box
+            self._box = min(l, box[0]), min(t, box[1]), max(r, box[2]), max(b, box[3])
 
     def decode(self, kind, raw):
         header = HEADER if kind == b'F' else VIDEO_HEADER
@@ -86,12 +116,17 @@ class Decoder:
                 self.canvas = Image.new('RGB', size)
                 self.tiles.clear()
                 self.dirty = True
+                self._box = (0, 0, w, h)
                 self.video = None
             if self.canvas is None or self.canvas.size != size:
                 raise PeerError('缺少首帧')
             copies, patches = counts
             if copies > 1 or patches > 4096:
                 raise PeerError('画面块数量异常')
+            # A queued JPEG, AVC or tile snapshot can still be on the UI
+            # thread. Detach exactly once, only when a delta writes pixels.
+            if (copies or patches) and self.canvas is self.snapshot:
+                self.canvas = self.canvas.copy()
             offset = HEADER.size
             for _ in range(copies):
                 if offset + COPY.size > len(raw):
@@ -99,7 +134,9 @@ class Decoder:
                 sx, sy, dx, dy, cw, ch = COPY.unpack_from(raw, offset)
                 offset += COPY.size
                 part = self.canvas.crop(rectangle(sx, sy, cw, ch, w, h))
-                self.canvas.paste(part, rectangle(dx, dy, cw, ch, w, h))
+                target = rectangle(dx, dy, cw, ch, w, h)
+                self.canvas.paste(part, target)
+                self._changed(target)
             for _ in range(patches):
                 if offset + PATCH.size > len(raw):
                     raise PeerError('画面块头不完整')
@@ -115,6 +152,7 @@ class Decoder:
                 if tile is None or tile.size != (tw, th):
                     raise PeerError('图像缓存不匹配')
                 self.canvas.paste(tile, box)
+                self._changed(box)
             if offset != len(raw):
                 raise PeerError('画面数据不完整')
             self.dirty |= bool(copies or patches)
@@ -123,8 +161,14 @@ class Decoder:
                 return None
             self.partial = None
             if self.dirty:
+                # Never retain a chain of old canvases. A stale base, resize,
+                # full reset or a change from an AVC scaler requires a full paint.
+                if (self.snapshot is not None and self._native_frame is None
+                        and self._box != (0, 0, w, h)):
+                    self.canvas._handy_delta = (weakref.ref(self.snapshot), self._box)
                 self._native_frame = None
-                self.snapshot = self.canvas.copy()
+                self.snapshot = self.canvas
+                self._box = None
                 self.dirty = False
         else:
             payload = raw[header.size:]

@@ -7,11 +7,12 @@ import tkinter as tk
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageTk
 
 from windows import host, pc_ui
 from windows.pc_client import Peer
-from windows.pc_desktop import Desktop, ReceiverFeatures, configuration
+from windows.office_delta import TileEncoder
+from windows.pc_desktop import Decoder, Desktop, ReceiverFeatures, configuration
 from windows.pc_viewer import Viewer
 
 
@@ -70,6 +71,32 @@ def main():
             viewer.paint()
             root.update_idletasks()
             ack.assert_called_once_with(2)
+        # Exercise the real Tcl copy, including resampling, then skip a
+        # dependent snapshot. The next paint must replace the entire image.
+        encoder, decoder = TileEncoder(), Decoder()
+        source = Image.new('RGB', (640, 360), 'navy')
+        def next_delta():
+            for packet in encoder.encode(source):
+                frame = decoder.decode(b'F', packet)
+            return frame
+        def check_photo():
+            view = ImageTk.getimage(viewer.photo).convert('RGB')
+            assert view.tobytes() == source.resize(view.size, Image.Resampling.BILINEAR).tobytes()
+        with patch.object(viewer, 'bounds', return_value=(477, 303)):
+            desk.frames.put(next_delta())
+            viewer.paint()
+            check_photo()
+            source.paste('#2af5d1', (1, 1, 50, 48))
+            with patch.object(viewer.photo, 'paste', side_effect=AssertionError('unnecessary full paste')):
+                desk.frames.put(next_delta())
+                viewer.paint()
+                check_photo()
+            source.paste('#2345fe', (130, 114, 144, 124))
+            next_delta()
+            source.paste('#fcb821', (633, 354, 640, 360))
+            desk.frames.put(next_delta())
+            viewer.paint()
+            check_photo()
         viewer.mac_keys.set(True)
         viewer.change_keys()
         assert viewer.controls.mac_shortcuts

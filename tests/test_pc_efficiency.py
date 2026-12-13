@@ -48,6 +48,23 @@ def test_frozen_capture_does_no_pixel_work_on_pointer_only_update():
     encoder.close()
 
 
+@pytest.mark.parametrize('dy', [-75, -64, -63, -1, 1, 8, 63, 65])
+def test_vertical_scroll_only_repairs_uncovered_strips_without_full_copy(dy):
+    e, d = TileEncoder(), Decoder()
+    size = 575, 347
+    base = Image.new('RGB', size, 'black')
+    source = Image.frombytes('RGB', (465, 260), random.Random(41).randbytes(465*260*3))
+    base.paste(source, (17, 35))
+    d.apply(e.encode(base))
+    moved = base.copy()
+    moved.paste(ImageChops.offset(source, 0, dy), (17, 35))
+    moved._handy_frozen = True
+    with patch.object(Image.Image, 'copy', side_effect=AssertionError('full desktop copy')):
+        packets = e.encode(moved)
+    assert HEADER.unpack_from(packets[0])[-2] == 1
+    assert d.apply(packets).tobytes() == moved.tobytes()
+
+
 @pytest.mark.parametrize('dy', [-63, -7, 8, 65])
 def test_scroll_sample_never_hides_an_unsampled_pixel(dy):
     e, d = TileEncoder(), Decoder()
