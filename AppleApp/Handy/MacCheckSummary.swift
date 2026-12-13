@@ -7,7 +7,7 @@ import Foundation
 struct MacCheckSummary: Equatable {
     enum Stage: String {
         case notStarted, opening, waiting, dns, unreachable, restricted, refused
-        case tcpReady, tls, hello, helloOK
+        case tcpReady, tls, beforeCertificate, certificateRejected, certificateSeen, hello, helloOK
     }
 
     let plain: Stage

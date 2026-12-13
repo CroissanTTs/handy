@@ -172,7 +172,9 @@ final class Remote: ObservableObject {
             if item.refused { return .refused }
             switch item.lastStep {
             case .plainConnected: return .tcpReady
-            case .tls: return .tls
+            case .beforeCertificate: return .beforeCertificate
+            case .certificateRejected: return .certificateRejected
+            case .tls: return .certificateSeen
             case .hello: return .hello
             case .checkedHello: return .helloOK
             case .dns: return .dns

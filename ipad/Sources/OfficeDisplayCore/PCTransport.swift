@@ -57,9 +57,18 @@ private final class PCTransportMarker: NWProtocolFramerImplementation {
 
 /// A fresh certificate check is required on every PC channel, including file connections.
 enum PCTransport {
+    enum Verification {
+        case unavailable, mismatch, accepted(String)
+
+        var fingerprint: String? {
+            if case .accepted(let fingerprint) = self { return fingerprint }
+            return nil
+        }
+    }
+
     static func client(host: String, port: NWEndpoint.Port, pin: String?, pair: Bool = false,
                        preference: PCPathPreference = .system, queue: DispatchQueue, connected: (() -> Void)? = nil,
-                       verified: @escaping (String?) -> Void) -> NWConnection {
+                       verified: @escaping (Verification) -> Void) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
@@ -68,10 +77,10 @@ enum PCTransport {
         sec_protocol_options_set_verify_block(options, { _, trust, done in
             let reference = sec_trust_copy_ref(trust).takeRetainedValue()
             guard let chain = SecTrustCopyCertificateChain(reference) as? [SecCertificate],
-                  let leaf = chain.first else { verified(nil); return done(false) }
+                  let leaf = chain.first else { verified(.unavailable); return done(false) }
             let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).hex
             let valid = actual == pin || (pair && pin == nil)
-            verified(valid ? actual : nil)
+            verified(valid ? .accepted(actual) : .mismatch)
             done(valid)
         }, queue)
         let parameters = preference.parameters(host: host, tls: tls)

@@ -99,9 +99,37 @@ Mac 用户按[对照步骤](../apple-prototype.md#在同一个-mac-应用里对�
 
 每条连接单独读取 [NWPath.remoteEndpoint](https://developer.apple.com/documentation/network/nwpath/remoteendpoint)，仅对 IP 字面量逐字节比对地址和端口。遇到主机名或缺失信息时标记未知，不额外解析。界面保留接口类型和等待原因，不推断某一接口必为 VPN。每次就绪后最多等待 200 ms 获取 [NWConnection.EstablishmentReport](https://developer.apple.com/documentation/network/nwconnection/establishmentreport)。系统此前尝试次数与应用发起的两次操作分别显示。代理已配置、实际使用和未知是不同状态，拿不到报告时不猜测。不指定网卡，不改变系统代理、权限或 TLS 策略。
 
-本机摘要默认关闭。仅在用户勾选并正常完成对照或被系统策略阻止后，才在用户临时目录生成一份权限为 `0600` 的快照。内容限于版本标识和两个枚举值。例如 `tcpReady` 和 `helloOK` 表示第一次 TCP 成功、第二次 hello 通过。`opening` 或 `waiting` 表示未确认建立，`tls` 表示停在 TLS，`hello` 表示已建立 TLS 但未验证完整 hello。身份、目标、路由和原始错误均不写入。读取器只接受当前用户、运行中的应用进程、有效文件锁、30 分钟内和格式合规的结果。异常退出可能留下无效临时文件，失去锁后读取器会拒绝它。
+本机摘要默认关闭。仅在用户勾选并正常完成对照或被系统策略阻止后，才在用户临时目录生成一份权限为 `0600` 的快照。内容限于版本标识和两个枚举值。`tcpReady` 和 `helloOK` 表示第一次 TCP 在本机就绪、第二次 hello 通过。身份、目标、路由和原始错误均不写入。读取器只接受当前用户、运行中的应用进程、有效文件锁、30 分钟内和格式合规的结果。异常退出可能留下无效临时文件，失去锁后读取器会拒绝它。
 
 测试用 `python -m pytest -q scripts/test_apple_diagnostics.py -k 'compare or comparison or probe_against'`。回环验证第一条连接零字节，第二条只有 TLS 握手，没有应用消息。HandyCheck r2 对照增量为 TCP 2、TLS 1、身份请求 0、批准 0、帧 0。接收端分别在等待 TLS 和认证时断开，两个结束事件没有固定顺序。另覆盖拒绝、无应答、无证书、握手拒绝、主机不符、重复点击、更改地址以及两个阶段的取消。`bash scripts/check-mac-entry.sh` 用合成结果验证独立进程读取、冲突、过期与清除。以上验证均在本机完成。
+
+### W-011 和 W-012 本机就绪与 TLS 阶段
+
+HandyCheck r2 的 TCP 计数只覆盖接收端已接受且通过来源检查的连接。本机的普通 TCP 就绪不能证明远端计数已增加。构建 10、11 的 `tls` 只表示停在 TLS，无法倒推证书回调是否发生。构建 12 保留旧读数兼容性，并按下表区分阶段。
+
+| 匿名阶段 | 可确认的事实 |
+| --- | --- |
+| `opening`、`waiting` | 连接就绪尚未确认。第二次连接也可能在等待证书。 |
+| `beforeCertificate` | 系统报告 TLS 失败时，应用还未拿到可核验的证书。不能据此断言对方没有发送。 |
+| `certificateRejected` | 证书读取或核验失败。正式配对绑定的指纹不匹配时立即中止。诊断只用本次证书，不读取正式绑定。 |
+| `certificateSeen` | 证书回调已提供本次证书摘要，握手尚未就绪。 |
+| `hello` | TLS 已就绪，但未核验完整的首条 Handy 消息。 |
+| `helloOK` | hello 的格式、随机挑战和本次证书摘要相符。未发送设备身份，未发起配对。 |
+
+普通 TCP 和 TLS 独立记录建立报告。在两份报告均可用时比较代理使用状态。只有一份时不推断另一条路径。路径目标和接口类型差异保留在本机。默认使用系统路由。Mac 用户可为数字内网地址选择优先直连，由 [Network.framework 的连接偏好](https://developer.apple.com/documentation/network/nwparameters/prefernoproxies)表达，[直连失败时系统仍可能选择代理](https://developer.apple.com/forums/thread/828775)。设置不会保存到设备记录。确认后改变目标或偏好会中止操作，普通与 TLS 对照共用一项偏好。未更改 TLS 版本下限、叶证书绑定或身份签名。
+
+执行 `python -m pytest -q scripts/test_apple_diagnostics.py`。在隔离回环中分别让测试服务提前关闭、拒绝握手、在提供服务器证书后要求客户端证书、握手完成后不发 hello，以及正常发送 hello。检查阶段、应用数据、额外连接和匿名摘要。另用正式绑定的模拟存储覆盖错误指纹与证书轮换。Windows 7768e34 的合成接收器还覆盖来源不符时两个连接已被接受而五项计数均为零的情形。该回环仅验证计数边界，无法定位实际跨机故障。
+
+使用 Windows bc95106 的 HandyCheck r3 合成接收器时，运行 `python -m pytest -q scripts/test_apple_diagnostics.py -k 'probe_against_handycheck or peer_filter or retries_accept'`。下表列出各自从空状态开始的期望增量。后两列为 r3 新增，r2 不提供。测试用独立回环端口和临时证书，不打开系统授权或操作真实设备。
+
+| 合成情形 | TCP | TLS | 身份请求 | 配对 | 帧 | 接收异常 | 来源不符 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 单次诊断 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 默认路径或选择优先直连的双次对照 | 2 | 1 | 0 | 0 | 0 | 0 | 0 |
+| 双次对照均被来源检查拒绝 | 0 | 0 | 0 | 0 | 0 | 0 | 2 |
+| 仅在两条连接之间模拟一次接收异常，随后恢复 | 2 | 1 | 0 | 0 | 0 | 1 | 0 |
+
+最后一项在测试接收器的接受函数中注入一次异常，验证 Swift 不发起第三次连接也能收到 hello。Windows 的 AcceptEx 排队复位需要在 Windows 本机另测。
 
 ### W-010 双向键盘
 

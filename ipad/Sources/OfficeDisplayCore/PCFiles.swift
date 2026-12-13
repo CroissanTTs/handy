@@ -106,7 +106,7 @@ public struct PCFiles {
         let queue = DispatchQueue(label: "handy.files", qos: .utility)
         let trust = LeafCheck()
         let link = PCTransport.client(host: host, port: port, pin: pin, preference: preference, queue: queue) {
-            trust.verify($0)
+            trust.verify($0.fingerprint)
         }
         let channel = PCStream(link)
         link.start(queue: queue)

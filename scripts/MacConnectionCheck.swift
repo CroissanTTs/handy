@@ -87,7 +87,7 @@ struct MacConnectionCheck {
             if test == "compare_preference_changed" { remote.preferDirect = false }
             else if test.hasSuffix("_changed") { remote.address = "other.invalid" }
             let share = ["compare_hello", "compare_preferred", "compare_tls", "compare_refused", "compare_cancel",
-                         "compare_cancel_tls", "probe_hello"].contains(test)
+                         "compare_cancel_tls", "compare_after_cert", "compare_before_hello", "probe_hello"].contains(test)
             remote.startTrial(trial, publishLocally: share)
             if comparing { remote.startTrial(trial) } // Duplicate UI action must not open a third connection.
             if test == "compare_cancel" || test == "compare_cancel_tls" || test == "probe_cancel" {
@@ -123,9 +123,12 @@ struct MacConnectionCheck {
         }
         let steps = remote.diagnostics.map(\.step)
         let times = remote.diagnostics.map(\.elapsedMS)
-        if ["compare_hello", "compare_preferred", "compare_tls", "compare_refused"].contains(test) {
-            let expected = test == "compare_refused" ? MacCheckSummary(plain: .refused, secure: .refused)
-                : MacCheckSummary(plain: .tcpReady, secure: test == "compare_tls" ? .tls : .helloOK)
+        let stages: [String: MacCheckSummary.Stage] = [
+            "compare_hello": .helloOK, "compare_preferred": .helloOK, "compare_tls": .beforeCertificate,
+            "compare_after_cert": .certificateSeen, "compare_before_hello": .hello, "compare_refused": .refused
+        ]
+        if let stage = stages[test] {
+            let expected = MacCheckSummary(plain: test == "compare_refused" ? .refused : .tcpReady, secure: stage)
             try require(remote.comparisonPublished && MacCheckSummary.read(pid: getpid()) == expected,
                         "Expected a private stage summary")
             try require(MacCheckSummary.read(pid: getpid(), now: Date().addingTimeInterval(MacCheckSummary.lifetime + 1)) == nil,
@@ -149,7 +152,7 @@ struct MacConnectionCheck {
                 "probe_refused": (.checkingTCP, "连接被拒绝"),
                 "probe_silent": (.connectedTCP, "未收到 TLS 主机证书"),
                 "probe_cancel": (.connectedTCP, "诊断已取消"),
-                "probe_tls": (.tls, "TLS 握手失败"),
+                "probe_tls": (.beforeCertificate, "TLS 握手失败"),
                 "probe_host": (.hello, "不符"),
                 "probe_nonce": (.hello, "格式无效"),
                 "probe_header": (.hello, "首包"),
@@ -158,7 +161,8 @@ struct MacConnectionCheck {
                 "probe_hello": (.checkedHello, "未发起配对")
             ]
             guard let (phase, hint) = expected[test] else { throw Failure(reason: "Unknown diagnostic") }
-            let path: [PCStep] = [.address, .checkingTCP, .connectedTCP, .tls, .hello, .checkedHello]
+            let path: [PCStep] = test == "probe_tls" ? [.address, .checkingTCP, .connectedTCP, .beforeCertificate]
+                : [.address, .checkingTCP, .connectedTCP, .tls, .hello, .checkedHello]
             if test == "probe_unanswered" {
                 // The system may report a waiting event before the application's deadline.
                 try require(steps.starts(with: [.address, .checkingTCP]) &&
@@ -217,13 +221,14 @@ struct MacConnectionCheck {
         } else {
             let failures: [String: (PCStep, String)] = [
                 "address": (.address, "有效的 IP"), "invalid_mode": (.address, "仅支持显示"),
-                "wrong_port": (.address, "仅使用 TCP 47993"), "tls": (.tls, "TLS 握手失败"),
-                "pin_port": (.tls, "证书指纹已变更"),
-                "pin_preferred": (.tls, "证书指纹已变更"),
-                "refused": (.tcp, "连接被拒绝"), "silent": (.tcp, "尚未收到主机证书"), "pin": (.tls, "证书"),
+                "wrong_port": (.address, "仅使用 TCP 47993"), "tls": (.beforeCertificate, "TLS 握手失败"),
+                "pin_port": (.certificateRejected, "证书指纹已变更"),
+                "pin_preferred": (.certificateRejected, "证书指纹已变更"),
+                "refused": (.tcp, "连接被拒绝"), "silent": (.tcp, "尚未收到主机证书"),
+                "pin": (.certificateRejected, "证书指纹已变更"),
                 "hello": (.hello, "主机身份"), "approval": (.approval, "批准配对超时"),
                 "denied": (.approval, "拒绝"), "first_frame": (.firstFrame, "首帧超时"),
-                "address_change": (.confirmation, "地址已更改"), "rotated": (.tls, "证书"),
+                "address_change": (.confirmation, "地址已更改"), "rotated": (.certificateRejected, "证书"),
                 "unauthorized": (.authorization, "未授权")
             ]
             guard let (phase, message) = failures[test] else { throw Failure(reason: "Unknown case") }
@@ -295,7 +300,8 @@ struct MacConnectionCheck {
         } else if firstOnly {
             try require(first.result == "已取消" && first.proxy == .unknown, "Cancellation started TLS")
         } else {
-            try require(first.result.contains("TCP 已建立"), "No TCP connection")
+            try require(first.result.contains("本机普通 TCP 已建立") && first.result.contains("未验证"),
+                        "Plain TCP must not imply an authenticated receiver")
             let successful = test == "compare_hello" || test == "compare_preferred"
             for item in successful ? attempts : [first] {
                 try require(item.pathTarget == .same && item.pathType.contains("回环"), "Wrong loopback path")
@@ -313,11 +319,21 @@ struct MacConnectionCheck {
                 try require(last.result.contains("不符") && steps.last == .hello, "Mismatched host accepted")
             } else if test == "compare_tls" {
                 try require(last.result.contains("TLS 握手失败") && last.proxy == .unknown, "TLS failure result")
-                try require(!last.receivedCertificate && PCCheckAttempt.explanation(attempts) != nil,
+                try require(!last.receivedCertificate && last.lastStep == .beforeCertificate &&
+                            PCCheckAttempt.explanation(attempts)?.contains("未确认收到") == true,
                             "Incorrect certificate evidence")
-            } else if test == "compare_filtered" {
+            } else if test == "compare_after_cert" {
+                try require(last.lastStep == .tls && last.receivedCertificate && !steps.contains(.hello) &&
+                            last.result.contains("已收到主机证书") && last.proxy == .unknown,
+                            "TLS rejection after certificate verification misclassified")
+            } else if test == "compare_before_hello" {
+                try require(last.receivedCertificate && last.lastStep == .hello && !steps.contains(.checkedHello) &&
+                            last.result.contains("TLS 已建立") && last.result.contains("hello"),
+                            "Lost the TLS-ready milestone")
+            } else if test == "compare_filtered" || test == "compare_early_close" {
                 try require(first.lastStep == .plainConnected && !last.receivedCertificate &&
-                            !steps.contains(.hello) && !steps.contains(.checkedHello),
+                            !steps.contains(.hello) && !steps.contains(.checkedHello) &&
+                            PCCheckAttempt.explanation(attempts)?.contains("未确认收到") == true,
                             "Filtered peer incorrectly treated as Handy")
             } else { throw Failure(reason: "Unexpected comparison") }
         }

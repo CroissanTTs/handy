@@ -47,7 +47,7 @@ final class PCCheckAttemptTests: XCTestCase {
         var first = PCCheckAttempt(kind: .plain)
         var second = PCCheckAttempt(kind: .secure)
         first.lastStep = .plainConnected
-        second.lastStep = .tls
+        second.lastStep = .beforeCertificate
         XCTAssertNil(PCCheckAttempt.explanation([first]))
         for configured in [true, false] {
             first.established(usedProxy: false, proxyConfigured: configured, previousAttempts: 0)
@@ -56,9 +56,16 @@ final class PCCheckAttemptTests: XCTestCase {
         first.established(usedProxy: true, proxyConfigured: true, previousAttempts: 0)
         XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("无法据此判断") == true)
         XCTAssertEqual(second.proxy, .unknown)
-        second.receivedCertificate = true
+        second.lastStep = .tls
+        XCTAssertTrue(second.receivedCertificate)
         XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("已收到证书") == true)
+        second.lastStep = .certificateRejected
+        XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("证书核验时") == true)
         second.lastStep = .hello
+        XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("已完成 TLS") == true)
+        second.established(usedProxy: false, proxyConfigured: true, previousAttempts: 0)
+        XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("代理使用情况不同") == true)
+        second.cancelled = true
         XCTAssertNil(PCCheckAttempt.explanation([first, second]))
     }
 

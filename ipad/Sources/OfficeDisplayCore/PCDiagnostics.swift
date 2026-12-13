@@ -9,7 +9,7 @@ public enum PCStep: String, Equatable, Sendable {
     case tcp = "等待 TCP 连接和主机证书"
     case comparePlain = "1/2 · 普通 TCP"
     case compareSecure = "2/2 · TLS 和 hello"
-    case plainConnected = "普通 TCP 已建立"
+    case plainConnected = "本机普通 TCP 已建立，未验证对端服务"
     case checkingTCP = "等待 TCP 连接"
     case connectedTCP = "TCP 已建立，等待 TLS 主机证书"
     case waiting = "系统正在等待可用网络，请检查路由和 VPN"
@@ -20,7 +20,9 @@ public enum PCStep: String, Equatable, Sendable {
     case wifiDenied = "系统限制了 Wi-Fi 访问，请检查无线网络设置"
     case cellularDenied = "系统限制了蜂窝数据访问，请检查蜂窝网络设置"
     case vpnInactive = "所需 VPN 未连接，请检查 VPN 状态"
-    case tls = "TLS 握手与证书核验"
+    case beforeCertificate = "TLS 中断，尚未收到可核验的主机证书"
+    case certificateRejected = "主机证书核验未通过"
+    case tls = "已收到主机证书，等待 TLS 握手完成"
     case hello = "TLS 已建立，等待主机 hello"
     case checkedHello = "hello 与本次证书一致"
     case approval = "等待对方批准配对"
@@ -38,7 +40,7 @@ public enum PCStep: String, Equatable, Sendable {
         case .dns: return "无法解析主机名，请核对名称和 DNS"
         case .waiting, .permission, .localNetworkDenied, .wifiDenied, .cellularDenied, .vpnInactive, .unreachable:
             return rawValue
-        case .tls: return "TLS 验证超时，请核对对端服务和证书"
+        case .tls: return "已收到主机证书，TLS 握手未在期限内完成"
         case .hello: return "TLS 已建立，等待主机身份挑战超时"
         case .approval: return "等待对方批准配对超时，请在两端重新核对"
         case .authorization: return "等待主机验证授权超时"
@@ -55,12 +57,14 @@ public enum PCStep: String, Equatable, Sendable {
         }
     }
 
-    var blocksRetry: Bool { restricted || self == .approval || self == .tls }
+    var blocksRetry: Bool {
+        restricted || self == .approval || self == .tls || self == .beforeCertificate || self == .certificateRejected
+    }
 
     /// A generic waiting error may arrive before or after the more specific path update.
     /// A first-use permission prompt can also resolve during this same connection attempt.
     func pathUpdate(_ status: NWPath.Status, reason: NWPath.UnsatisfiedReason) -> PCStep {
-        guard self != .tls else { return self }
+        guard self != .tls, self != .beforeCertificate, self != .certificateRejected else { return self }
         if status == .satisfied { return .tcp }
         if reason == .localNetworkDenied { return .localNetworkDenied }
         if reason == .wifiDenied { return .wifiDenied }
@@ -70,10 +74,12 @@ public enum PCStep: String, Equatable, Sendable {
     }
 
     func transportIssue(_ error: NWError, waiting: Bool) -> (step: PCStep, failure: String?) {
-        // These two outcomes are conclusive even if the last path update was stale.
+        if self == .tls { return (.tls, "已收到主机证书，但 TLS 握手失败，未进入 hello") }
+        if self == .certificateRejected { return (self, rawValue) }
+        // A TLS error alone does not imply a certificate was available for verification.
         switch error {
         case .posix(.ECONNREFUSED): return (.tcp, "TCP 连接被拒绝，请确认对方已开始接收并核对端口")
-        case .tls: return (.tls, "TLS 握手失败，未完成 Handy 主机验证，请核对接收服务和连接路径")
+        case .tls: return (.beforeCertificate, "TLS 握手失败，尚未收到可核验的主机证书")
         default: break
         }
         let next: PCStep
@@ -85,8 +91,8 @@ public enum PCStep: String, Equatable, Sendable {
             case .posix(.ENETUNREACH), .posix(.EHOSTUNREACH), .posix(.ENETDOWN): next = .unreachable
             case .dns: next = .dns
             default:
-                if !waiting && (self == .tcp || self == .tls) {
-                    return (self, "连接中断，请检查网络和对方接收状态")
+                if !waiting && self == .tcp {
+                    return (self, "连接中断，尚未收到可核验的主机证书，请检查接收状态")
                 }
                 next = self == .tcp ? .waiting : self
             }

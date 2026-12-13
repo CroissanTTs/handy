@@ -68,10 +68,12 @@ public final class PCHelloCheck {
             MainActor.assumeIsolated {
                 guard let self, self.link != nil else { return }
                 if !compare { self.connected() }
+                guard let fingerprint = value.fingerprint else {
+                    self.reached(.certificateRejected)
+                    return self.finish("无法验证本次 TLS 证书，已断开")
+                }
+                self.fingerprint = fingerprint
                 self.reached(.tls)
-                guard let value else { return self.finish("无法验证本次 TLS 证书，已断开") }
-                self.attempt?.receivedCertificate = true
-                self.fingerprint = value
             }
         })
         open(connection, expected: expected, kind: compare ? .secure : nil)
@@ -136,7 +138,10 @@ public final class PCHelloCheck {
                 timeout?.cancel()
                 reached(.plainConnected)
             } else {
-                guard fingerprint != nil else { return finish("未核对 TLS 主机证书，已断开") }
+                guard fingerprint != nil else {
+                    reached(.certificateRejected)
+                    return finish("未核对 TLS 主机证书，已断开")
+                }
                 reached(.hello)
                 armTimeout()
             }
@@ -183,9 +188,11 @@ public final class PCHelloCheck {
 
     private func failed(_ error: NWError, waiting: Bool) {
         if step == .hello { return finish("TLS 已建立，未收到完整 hello，连接已断开") }
-        if hasTCP && attempt?.kind != .plain {
-            reached(.tls)
-            return finish("本机 TCP 已建立，TLS 握手失败，未完成 Handy 主机验证")
+        if step == .plainConnected { return finish("本机普通 TCP 已建立后中断，未验证对端服务") }
+        if step == .tls { return finish("已收到主机证书，但 TLS 握手失败，未进入 hello") }
+        if hasTCP {
+            reached(.beforeCertificate)
+            return finish("本机 TCP 已建立，TLS 握手失败，尚未收到可核验的主机证书")
         }
         var phase = openingStep
         if let link, let path = link.currentPath {
@@ -266,6 +273,7 @@ public final class PCHelloCheck {
         if var finished = attempt {
             attempt = nil
             finished.lastStep = step
+            finished.cancelled = cancelled
             finished.result = result
             finished.elapsedMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
             attemptEnded(finished)

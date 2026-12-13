@@ -170,13 +170,19 @@ public final class PCSession {
             self.started = ProcessInfo.processInfo.systemUptime
             self.reached(.tcp)
             let link = PCTransport.client(host: destination, port: endpoint, pin: pin, pair: self.pair,
-                                          preference: preference, queue: self.queue) { [weak self] fingerprint in
-                self?.reached(.tls)
-                guard let fingerprint else {
-                    self?.finish("证书指纹已变更，已停止连接")
-                    return
+                                          preference: preference, queue: self.queue) { [weak self] result in
+                guard let self, self.stage == .opening else { return }
+                switch result {
+                case .accepted(let fingerprint):
+                    self.fingerprint = fingerprint
+                    self.reached(.tls)
+                case .mismatch:
+                    self.reached(.certificateRejected)
+                    self.finish("证书指纹已变更，已停止连接")
+                case .unavailable:
+                    self.reached(.certificateRejected)
+                    self.finish("无法读取主机证书，已停止连接")
                 }
-                self?.fingerprint = fingerprint
             }
             self.connection = link
             link.pathUpdateHandler = { [weak self] path in
@@ -187,12 +193,16 @@ public final class PCSession {
                 guard let self, self.stage != .ended else { return }
                 switch state {
                 case .ready:
+                    guard self.fingerprint != nil else {
+                        self.reached(.certificateRejected)
+                        return self.finish("未核对 TLS 主机证书，已停止连接")
+                    }
                     self.stage = .hello
                     self.reached(.hello)
                     self.receive()
                 case .waiting(let error) where self.stage == .opening: self.openingError(error, waiting: true)
                 case .failed(let error) where self.stage == .opening: self.openingError(error, waiting: false)
-                case .failed(let error): self.finish("远端连接中断", .transport(error))
+                case .failed(let error): self.finish(self.interrupted, .transport(error))
                 case .cancelled: self.finish("连接已取消")
                 default: break
                 }
@@ -293,12 +303,16 @@ public final class PCSession {
         })
     }
 
+    private var interrupted: String {
+        stage == .hello ? "TLS 已建立，连接在收到完整 hello 前中断" : "远端连接中断"
+    }
+
     private func read(_ count: Int, then: @escaping (PCSession, Data) throws -> Void) {
         connection?.receive(minimumIncompleteLength: count, maximumLength: count) {
             [weak self] data, _, _, error in
             guard let self, self.stage != .ended, self.stage != .closing else { return }
             guard error == nil, let data, data.count == count else {
-                return self.finish("远端连接中断", .transport(error))
+                return self.finish(self.interrupted, .transport(error))
             }
             self.metrics.received += count
             do { try then(self, data) } catch { self.finish("远端数据无效，已断开") }

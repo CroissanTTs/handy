@@ -46,7 +46,7 @@ final class TransferPermissionTests: XCTestCase {
                          port: UInt16, pin: String) async throws -> PCStream {
         let queue = DispatchQueue(label: "test.macos.channel")
         let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
-                                      pin: pin, queue: queue) { XCTAssertEqual($0, pin) }
+                                      pin: pin, queue: queue) { XCTAssertEqual($0.fingerprint, pin) }
         let transport = PCStream(link)
         link.start(queue: queue)
         do {

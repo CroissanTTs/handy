@@ -135,6 +135,55 @@ def test_tls_failure(app_probe, tmp_path, case):
         refusal = worker.submit(reject)
         drive(app_probe, case, tmp_path, server.getsockname()[1])
         refusal.result(timeout=10)
+        server.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            server.accept()
+
+
+@pytest.mark.parametrize("case", ["compare_early_close", "compare_after_cert", "compare_before_hello"])
+def test_comparison_tls_milestones(app_probe, service, case):
+    _, _, _, captures, inputs, _, folder = service
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "credentials/cert.pem", folder / "credentials/key.pem")
+    if case == "compare_after_cert":
+        # TLS 1.2 requests a client certificate after the server's leaf was presented.
+        # Handy has no TLS client identity and must not retry with other credentials.
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        context.verify_mode = ssl.CERT_REQUIRED
+    with socket.socket() as server, ThreadPoolExecutor(max_workers=1) as worker:
+        server.bind(("127.0.0.1", 0))
+        server.listen(3)
+        server.settimeout(5)
+
+        def respond():
+            accept_plain(server)
+            client, (peer, _) = server.accept()
+            assert peer == "127.0.0.1"
+            with client:
+                client.settimeout(5)
+                if case == "compare_early_close":
+                    assert client.recv(1) == b"\x16"
+                    return
+                if case == "compare_after_cert":
+                    with pytest.raises(ssl.SSLError, match="PEER_DID_NOT_RETURN_A_CERTIFICATE"):
+                        context.wrap_socket(client, server_side=True)
+                    return
+                with context.wrap_socket(client, server_side=True) as channel:
+                    # Read through TLS. Socket shutdown would expose an encrypted
+                    # close alert to recv() as if it were application data.
+                    channel.settimeout(.25)
+                    with pytest.raises(socket.timeout):
+                        channel.recv(1)
+                    channel.settimeout(5)
+                    channel.unwrap().close()
+
+        result = worker.submit(respond)
+        drive(app_probe, case, folder, server.getsockname()[1])
+        result.result(timeout=7)
+        server.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            server.accept()
+    assert not captures and not inputs and not (folder / "synthetic-check").exists()
 
 
 @pytest.mark.parametrize("case", ["probe_hello", "probe_host", "probe_nonce", "probe_header",
@@ -200,6 +249,7 @@ def test_probe_against_handycheck(app_probe, tmp_path, case, expected):
         assert sorted(stages) == (["auth", "tls"] if expected == 2 else ["auth"])
         assert receiver.tally["connections"] == expected
         assert receiver.tally["hello"] == 1
+        assert not receiver.tally["filtered"] and not receiver.tally["accept_errors"]
         assert not any(receiver.tally[k] for k in ("requests", "paired", "ready", "ack", "media_bytes"))
         assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
     finally:
@@ -224,6 +274,36 @@ def test_tcp_ready_can_precede_handycheck_peer_filter(app_probe, tmp_path):
         drive(app_probe, "compare_filtered", tmp_path, receiver.port)
         assert len(arrivals) == 2
         assert not any(receiver.tally[k] for k in ("connections", "hello", "requests", "paired", "ack"))
+        if hasattr(module.OfficeReceiver, "_accept_socket"):  # HandyCheck r3
+            assert receiver.tally["filtered"] == 2 and receiver.tally["accept_errors"] == 0
+        assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
+    finally:
+        receiver.stop()
+
+
+def test_handycheck_retries_accept_between_plain_and_secure(app_probe, tmp_path):
+    module = pytest.importorskip("tests.pc_synthetic_host", reason="Windows synthetic fixture required")
+    if not hasattr(module.OfficeReceiver, "_accept_socket"):
+        pytest.skip("Requires the HandyCheck r3 listener")
+
+    class Receiver(module.SyntheticReceiver):
+        accepts = 0
+
+        async def _accept_socket(self, loop):
+            self.accepts += 1
+            if self.accepts == 2:
+                # Simulate one accept failure after plain TCP. No OS reset or extra client.
+                raise ConnectionResetError()
+            return await super()._accept_socket(loop)
+
+    receiver = Receiver(tmp_path, "127.0.0.1", "127.0.0.1", 0)
+    receiver.start()
+    try:
+        drive(app_probe, "compare_hello", tmp_path, receiver.port)
+        assert not receiver._accept_task.done()
+        assert receiver.tally["accept_errors"] == 1 and not receiver.tally["filtered"]
+        assert receiver.tally["connections"] == 2 and receiver.tally["hello"] == 1
+        assert not any(receiver.tally[k] for k in ("requests", "paired", "ready", "ack", "media_bytes"))
         assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
     finally:
         receiver.stop()

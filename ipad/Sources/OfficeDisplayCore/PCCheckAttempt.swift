@@ -23,7 +23,8 @@ public struct PCCheckAttempt: Sendable, Identifiable {
     public var id: Kind { kind }
     public let kind: Kind
     public let preference: PCPathPreference
-    public internal(set) var receivedCertificate = false
+    public internal(set) var cancelled = false
+    public var receivedCertificate: Bool { [.tls, .hello, .checkedHello].contains(lastStep) }
     public internal(set) var lastStep = PCStep.address
     public internal(set) var refused = false
     public internal(set) var result = ""
@@ -44,14 +45,32 @@ public struct PCCheckAttempt: Sendable, Identifiable {
     /// The plain connection's establishment report cannot establish the route of the TLS one.
     public static func explanation(_ attempts: [Self]) -> String? {
         guard attempts.count == 2, attempts[0].kind == .plain, attempts[1].kind == .secure,
-              attempts[0].lastStep == .plainConnected, attempts[1].lastStep == .tls else { return nil }
-        if attempts[1].receivedCertificate {
-            return "第二次已收到证书，但未完成 TLS。尚未验证 Handy 主机。"
+              !attempts.contains(where: \.cancelled), attempts[0].lastStep == .plainConnected else { return nil }
+        let first = attempts[0], last = attempts[1]
+        let conclusion: String
+        switch last.lastStep {
+        case .beforeCertificate, .tcp, .waiting:
+            if last.refused { return "本机普通 TCP 就绪，第二次连接被拒绝，未进入证书核验。" }
+            conclusion = "普通 TCP 仅在本机报告就绪。第二次未确认收到可核验的主机证书。"
+        case .certificateRejected: conclusion = "第二次在证书核验时停止，未进入 hello。"
+        case .tls: conclusion = "第二次已收到证书，但未完成 TLS。尚未验证 Handy 主机。"
+        case .hello: conclusion = "第二次已完成 TLS，未能核对完整的 Handy hello。"
+        case .checkedHello: conclusion = "第二次已核对 hello 与本次证书，未发起配对。"
+        default: return nil
         }
-        if attempts[0].proxy == .used {
-            return "普通 TCP 使用了代理。第二次未确认收到主机证书，无法据此判断它是否也经过代理。"
+        if first.proxy != .unknown, last.proxy != .unknown, (first.proxy == .used) != (last.proxy == .used) {
+            return conclusion + "两次连接的代理使用情况不同。"
         }
-        return "普通 TCP 仅在本机报告就绪。第二次未确认收到主机证书，请核对接收端计数和连接路径。"
+        if first.pathTarget == .different || last.pathTarget == .different {
+            return conclusion + "系统报告的路径目标与请求不同。"
+        }
+        if first.pathType != "未知", last.pathType != "未知", first.pathType != last.pathType {
+            return conclusion + "两次报告的网络接口类型不同。"
+        }
+        if first.proxy == .used, last.proxy == .unknown {
+            return conclusion + "普通 TCP 使用了代理，无法据此判断第二次是否使用。"
+        }
+        return last.lastStep == .checkedHello ? nil : conclusion
     }
 
     // A DNS name and a resolved IP are not directly comparable. Never do an extra lookup.

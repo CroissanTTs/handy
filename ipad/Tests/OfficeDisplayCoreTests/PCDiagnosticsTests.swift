@@ -71,12 +71,30 @@ final class PCDiagnosticsTests: XCTestCase {
         XCTAssertEqual(PCStep.tcp.transportIssue(.dns(0), waiting: true).step, .dns)
         for waiting in [true, false] {
             let tls = PCStep.tcp.transportIssue(.tls(errSSLBadCert), waiting: waiting)
-            XCTAssertEqual(tls.step, .tls)
+            XCTAssertEqual(tls.step, .beforeCertificate)
             XCTAssertTrue(tls.step.blocksRetry)
             XCTAssertTrue(tls.failure?.contains("TLS 握手失败") == true)
             let refusal = PCStep.tcp.transportIssue(.posix(.ECONNREFUSED), waiting: waiting)
             XCTAssertEqual(refusal.step, .tcp)
             XCTAssertTrue(refusal.failure?.contains("TCP 连接被拒绝") == true)
+        }
+    }
+
+    func testTLSMilestonesCannotBeInferredFromTheErrorOrRegressOnPathUpdates() {
+        for step in [PCStep.beforeCertificate, .certificateRejected, .tls] {
+            XCTAssertTrue(step.blocksRetry)
+            XCTAssertEqual(step.pathUpdate(.satisfied, reason: .notAvailable), step)
+            XCTAssertEqual(step.pathUpdate(.unsatisfied, reason: .localNetworkDenied), step)
+        }
+        for error in [NWError.tls(errSSLClosedAbort), .posix(.ECONNRESET)] {
+            let early = PCStep.tcp.transportIssue(error, waiting: false)
+            XCTAssertNotEqual(early.step, .tls)
+            XCTAssertTrue(early.failure?.contains("尚未收到可核验") == true)
+            let late = PCStep.tls.transportIssue(error, waiting: false)
+            XCTAssertEqual(late.step, .tls)
+            XCTAssertTrue(late.failure?.contains("已收到") == true)
+            let rejected = PCStep.certificateRejected.transportIssue(error, waiting: false)
+            XCTAssertEqual(rejected.step, .certificateRejected)
         }
     }
 
