@@ -1019,15 +1019,24 @@ class OfficeReceiver:
     async def _heartbeat(self, writer, lock, ready, last_seen):
         await ready.wait()
         last_seen[0] = time.monotonic()
-        while True:
-            await asyncio.sleep(HEARTBEAT_INTERVAL)
-            if time.monotonic()-last_seen[0] >= PEER_TIMEOUT:
-                raise _SessionError(-7, 'Office peer heartbeat timed out')
-            if lock.locked():
-                # Incoming legal input/ACK/pong updates the lease independently.
-                # Waiting for a media-held lock would suspend timeout checks.
-                continue
-            await self._write(writer, lock, b'J', {'type':'ping'})
+        pending = None
+        try:
+            while True:
+                await asyncio.sleep(HEARTBEAT_INTERVAL)
+                if pending is not None and pending.done():
+                    await pending
+                    pending = None
+                if time.monotonic()-last_seen[0] >= PEER_TIMEOUT:
+                    raise _SessionError(-7, 'Office peer heartbeat timed out')
+                if pending is None:
+                    # Queue one ping at the next packet boundary. Skipping every
+                    # busy lock starves pongs during multi-packet PNG refreshes.
+                    # Keep checking the lease even if the writer is stuck.
+                    pending = asyncio.create_task(self._write(writer, lock, b'J', {'type':'ping'}))
+        finally:
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
 
     async def _frames(self, writer, lock, capture, encoder, closing, ready):
         last_sent = time.monotonic()

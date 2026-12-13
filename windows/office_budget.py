@@ -9,10 +9,11 @@ import math
 import time
 
 ALLOWED_RATES = (256, 512, 1024, 2048, 4096)
+DEFAULT_BURST_BYTES = 65536
 
 
 class MediaBudget:
-    def __init__(self, rate_kbps=1024, burst_bytes=65536, clock=time.monotonic):
+    def __init__(self, rate_kbps=1024, burst_bytes=DEFAULT_BURST_BYTES, clock=time.monotonic):
         self._validate_rate(rate_kbps)
         if type(burst_bytes) is not int or not 1 <= burst_bytes <= 65536:
             raise ValueError('Unsupported media burst')

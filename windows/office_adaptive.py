@@ -14,7 +14,7 @@ from PIL import Image, ImageChops
 
 from windows.office_delta import (FrameChange, TileEncoder, TileRepair, MAX_FRAME, TILE,
                                   PATCH, HEADER as PNG_HEADER, snapshot)
-from windows.office_budget import ALLOWED_RATES
+from windows.office_budget import ALLOWED_RATES, DEFAULT_BURST_BYTES
 
 VIDEO_HEADER = struct.Struct('!BBIHHHHBI')
 # v2 retains desktop coordinates and adds the actual AVC raster before the length.
@@ -309,10 +309,11 @@ class AdaptiveEncoder:
         if type(limit_kbps) is not int or limit_kbps not in ALLOWED_RATES:
             raise ValueError('Unsupported media rate')
         changed = strategy != self.strategy
+        leaving_low_rate = self.limit_kbps <= 1024 < limit_kbps
         self.strategy, self.limit_kbps = strategy, limit_kbps
         self.compact_video = compact_video
         self.policy.configure_strategy(strategy)
-        if self._repair is not None and (strategy == 'office' or limit_kbps > 1024):
+        if self._repair is not None and (strategy == 'office' or leaving_low_rate):
             self._force_png = True
             self._repair = None
         if changed:
@@ -597,8 +598,55 @@ class AdaptiveEncoder:
         self._record_image_cost(frames, now, changed and not resized and not reset_pixels)
         return frames
 
+    @staticmethod
+    def _first_preview_jpeg(image, jpeg, limit):
+        # Never feed a softened image back into change detection or PNG tiles.
+        # Keep the original bytes whenever the normal native preview fits.
+        if len(jpeg) <= limit:
+            return jpeg
+
+        def optimized(source, quality):
+            stream = io.BytesIO()
+            source.save(stream, format='JPEG', quality=quality, subsampling=2, optimize=True)
+            return stream.getvalue()
+
+        ratio = len(jpeg) / limit
+        if ratio <= 4:
+            # Try to preserve sharp edges and fine text before spatial filtering.
+            native = optimized(image, max(8, int(25 / ratio)))
+            if len(native) <= limit:
+                return native
+        factor = max(2, min(12, round(ratio * .8)))
+        for _ in range(2):
+            result = optimized(image.reduce(factor).resize(image.size, Image.Resampling.BILINEAR), 15)
+            if len(result) <= limit:
+                return result
+            factor = min(16, max(factor + 2, round(factor * 1.15 * len(result) / limit)))
+
+        # A detailed 4K picture can exhaust even the wire packet limit.
+        # Align flat blocks with JPEG's color samples, including odd edges.
+        for block in (16, 32):
+            grid = image.reduce(block)
+            size = grid.width * block, grid.height * block
+            result = optimized(grid.resize(size, Image.Resampling.NEAREST).crop((0, 0, *image.size)), 16)
+            if len(result) <= limit:
+                break
+        return result
+
     def _preview(self, image, cursor, reason, max_bytes=MAX_FRAME):
         jpeg = self._startup_jpeg(image)
+        split_repair = False
+        if reason == 'first_frame':
+            # A fresh budget has one burst available. Bound the additional
+            # pacing to two seconds, independent of network and encode time.
+            max_bytes = min(max_bytes, DEFAULT_BURST_BYTES + 2 * self.limit_kbps * 125)
+            # Even at the top rate an oversized 4K preview can hide fresh
+            # edits behind tens of seconds of PNGs. Only the PC v3 viewer
+            # supports self-contained tiles over a decoded visual.
+            split_repair = (len(jpeg) + VIDEO_HEADER.size > max_bytes and self.pc_tiles
+                            and self.limit_kbps > 1024 and self.strategy in ('auto', 'video')
+                            and self.enable_video and not self.video_failed)
+            jpeg = self._first_preview_jpeg(image, jpeg, max_bytes - VIDEO_HEADER.size)
         if len(jpeg) + VIDEO_HEADER.size > max_bytes:
             return None
         self.sequence = (self.sequence + 1) & 0xffffffff
@@ -607,7 +655,7 @@ class AdaptiveEncoder:
                                    cx, cy, visible, len(jpeg)) + jpeg
         self.tiles.previous = None
         self.tiles.cache.clear()
-        self._repair = None
+        self._repair = TileRepair(image.size) if split_repair else None
         self.lossy = True
         self.previous, self.cursor = snapshot(image), cursor
         self._cost_tiles.cache.clear()
@@ -620,7 +668,9 @@ class AdaptiveEncoder:
             self._repair = TileRepair(image.size)
             self.tiles.cache.clear()
         self.tiles.sequence = self.sequence
-        target = min(8192, self.limit_kbps * 125 // 10)
+        target = self.limit_kbps * 125 // 10
+        if self.limit_kbps <= 1024:
+            target = min(8192, target)
         payload, done = self._repair.next_batch(self.tiles, image, change, cursor, target)
         self.sequence = self.tiles.sequence
         self.cursor = cursor
@@ -722,7 +772,7 @@ class AdaptiveEncoder:
         active_video = self.video_encoder is not None
         can_video = (self.strategy in ('auto', 'video') and self.enable_video and not self.video_failed)
         constrained = can_video and self.policy.constrained()
-        refine_pc = self.pc_tiles and can_video and self.limit_kbps <= 1024
+        refine_pc = self.pc_tiles and can_video and (self.limit_kbps <= 1024 or self._repair is not None)
         cost_frames = None
         expensive = severe = False
         broad = motion

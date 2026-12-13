@@ -108,6 +108,73 @@ def test_display_ack_follows_application_and_is_cumulative(service):
     assert not desk.presented(final[0])
 
 
+def test_mac_small_frame_window_coalesces_only_after_decode_across_wrap(service, monkeypatch):
+    """Exercise the Apple build 16 wire contract on our real PC TLS pipeline."""
+    import asyncio
+    from windows.office_delta import TileEncoder
+
+    receiver = service[0]
+    setup_display(receiver)
+    desk = Desktop(approved(service), ack_on_paint=True)
+    image = Image.new('RGB', (128, 64), 'navy')
+    tiles = TileEncoder()
+    tiles.sequence = 0xfffffffa
+    packets = [tiles.encode(image, (0, 0, True))[0]]
+    for index in range(8):
+        left = (index % 2) * 64
+        color = ['red', 'green', 'red', 'yellow'][index // 2]
+        image.paste(color, (left, 0, left + 64, 64))
+        packet, = tiles.encode(image, (index + 1, 3, True))
+        assert packet[1] == 2
+        packets.append(packet)
+    assert tiles.stats['references'] >= 4
+    assert sum(len(p) + 5 for p in packets[1:]) <= 16000
+    confirmed = threading.Event()
+    acks = []
+    read = receiver._read
+
+    async def record(*args, **kwargs):
+        msg = await read(*args, **kwargs)
+        if msg.get('type') == 'ack':
+            acks.append(msg['sequence'])
+        return msg
+
+    async def burst(writer, lock, encoder, closing, ready, view):
+        await receiver._write(writer, lock, b'J', dict(type='ready', codec='adaptive-v3',
+                              tile=64, width=128, height=64, fps_limit=24, platform='macos',
+                              capabilities=['input', 'files-v1']))
+        for batch in (packets[:1], packets[1:]):
+            for packet in batch:
+                sequence = HEADER.unpack_from(packet)[2]
+                encoder.policy.sent(sequence, len(packet) + 5)
+                await receiver._write(writer, lock, b'F', packet, queued=ready.set)
+            while encoder.policy.delivery()[0]:
+                await asyncio.sleep(.005)
+        confirmed.set()
+        await closing.wait()
+
+    monkeypatch.setattr(receiver, '_read', record)
+    monkeypatch.setattr(receiver, '_frames_v2', burst)
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(desk.run, configuration('auto', rate=256))
+        try:
+            first = desk.frames.get(timeout=4)
+            assert first[0] == 0xfffffffb and desk.presented(first[0])
+            # No UI paint while an eight-packet window arrives. The decode
+            # queue holds four packets, but later packets depend on earlier tiles.
+            wait_for(lambda: desk.metrics()['skipped'] == 7)
+            last = desk.frames.get(timeout=4)
+            assert desk.receiver.platform == 'macos'
+            assert last[0] == 3 and last[2] == (8, 3, True)
+            assert last[1].tobytes() == image.tobytes()
+            assert acks == [first[0]] and not desk.presented(2)
+            assert desk.presented(last[0]) and not desk.presented(last[0])
+            assert confirmed.wait(3) and acks == [first[0], 3]
+            assert not task.done()
+        finally:
+            desk.peer.cancel()
+
+
 @pytest.mark.parametrize('copies,patches', [(1, 0), (0, 1)])
 def test_truncated_fragments_fail_cleanly(copies, patches):
     raw = HEADER.pack(1, 3, 8, 64, 64, 0, 0, 0, copies, patches)
