@@ -35,6 +35,7 @@ public final class MacReceiver {
     private var encoder = MacFrameEncoder()
     private var metrics = MacHostMetrics(start: 0)
     private var rateKbps = 4096
+    private var lastInput: TimeInterval?
     private var geometry: (Int, Int)?
     private var stopped = false
     private var windowStart: TimeInterval = 0
@@ -179,6 +180,7 @@ public final class MacReceiver {
         watchdog?.cancel()
         pending = nil
         geometry = nil
+        lastInput = nil
         frames = MacFrameWindow()
         encoder = MacFrameEncoder()
         metrics = MacHostMetrics(start: 0)
@@ -271,6 +273,7 @@ public final class MacReceiver {
         switch stage {
         case .config:
             rateKbps = try r.displayRate()
+            encoder = MacFrameEncoder(rateKbps: rateKbps)
             stage = .stream
             metrics = MacHostMetrics(start: now)
             event(.sharing)
@@ -330,6 +333,7 @@ public final class MacReceiver {
                 input(.text(text))
             default: throw invalid
             }
+            lastInput = now
         case .review, .closing: throw invalid
         }
     }
@@ -375,7 +379,7 @@ public final class MacReceiver {
         let captured = ProcessInfo.processInfo.systemUptime
         try Task.checkCancellation()
         let number = frames.sequence &+ 1
-        let encoded = try await encoder.encode(picture, sequence: number)
+        let encoded = try await encoder.encode(picture, sequence: number, at: captured, lastInput: lastInput)
         guard !Task.isCancelled, active === current, stage == .stream else { return true }
         let now = ProcessInfo.processInfo.systemUptime
         let report = metrics.record(encoded, began: started, captured: captured, now: now)

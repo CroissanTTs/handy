@@ -495,7 +495,7 @@ def test_mac_receiver(tmp_path, monkeypatch):
                 time.sleep(.02)
             assert released.exists()
             with peer.connect("adaptive-v3") as channel:
-                channel.send(configuration("office"))
+                channel.send(configuration("office", rate=256))
                 assert channel.receive("ready")["tile"] == 64
                 assert channel.receive("state")["width"] == 259
                 decoder = Decoder()
@@ -516,6 +516,52 @@ def test_mac_receiver(tmp_path, monkeypatch):
                     assert image.size == expected.size and image.tobytes() == expected.tobytes()
                     channel.send(dict(type="ack", sequence=seq))
 
+                # The 3 tiles sent as real changes above need no JPEG repair.
+                kind, body = channel.packet()
+                assert kind == b"F" and struct.unpack_from("!HH", body, 15) == (0, 12)
+                seq, image, cursor = decoder.decode(kind, body)
+                assert seq == 4 and image.tobytes() == expected.tobytes()
+                channel.receive("ping")
+                channel.send(dict(type="pong"))
+                channel.send(dict(type="move_abs", x=10, y=10))
+                channel.send(dict(type="ack", sequence=seq))
+
+                # A resize produces a new JPEG. Interleave a real edit with its two
+                # independently acknowledged repairs, without sending any live pixels.
+                assert channel.receive("state")["width"] == 513
+                kind, body = channel.packet()
+                assert kind == b"V"
+                seq, preview, _ = decoder.decode(kind, body)
+                expected = Image.new("RGB", (513, 513), "white")
+                for y in range(3, 513, 16):
+                    expected.paste("blue", (2, y, 511, y + 1))
+                expected.paste("red", (510, 510, 513, 513))
+                assert seq == 5 and preview.tobytes() != expected.tobytes()
+                channel.send(dict(type="ack", sequence=seq))
+                channel.sock.settimeout(7)
+                for number, count in [(6, 64), (7, 1), (8, 17)]:
+                    kind, body = channel.packet()
+                    while kind == b"J" and body["type"] == "ping":
+                        channel.send(dict(type="pong"))
+                        kind, body = channel.packet()
+                    assert kind == b"F" and len(body) + 5 <= 3200
+                    assert struct.unpack_from("!HH", body, 15) == (0, count)
+                    seq, image, _ = decoder.decode(kind, body)
+                    assert seq == number
+                    if number == 6:
+                        pressed = time.monotonic()
+                        channel.send(dict(type="key", code=65, down=True))
+                        channel.send(dict(type="key", code=65, down=False))
+                    elif number == 7:
+                        expected.paste("red", (12, 5, 13, 18))
+                        assert image.getpixel((12, 5)) == (255, 0, 0)
+                    else:
+                        assert time.monotonic() - pressed >= .90
+                        assert image.size == expected.size and image.tobytes() == expected.tobytes()
+                        channel.receive("ping")
+                        channel.send(dict(type="pong"))
+                    channel.send(dict(type="ack", sequence=seq))
+
                 # Outlast the 15 s watchdog with only J keepalives. Motion resumes at
                 # the next sequence without sending any of the unchanged captures.
                 idle = time.monotonic()
@@ -527,11 +573,9 @@ def test_mac_receiver(tmp_path, monkeypatch):
                 kind, body = channel.packet()
                 assert kind == b"F" and len(body) == 19
                 seq, image, cursor = decoder.decode(kind, body)
-                assert seq == 4 and cursor == (258, 130, True)
+                assert seq == 9 and cursor == (258, 130, True)
                 assert image.tobytes() == expected.tobytes()
-                channel.receive("ping")
-                channel.send(dict(type="pong"))
-                channel.send(dict(type="ack", sequence=4))
+                channel.send(dict(type="ack", sequence=seq))
                 # A silent peer must still lose control despite continued static capture.
                 idle = time.monotonic()
                 with pytest.raises(PeerError, match="断开连接"):

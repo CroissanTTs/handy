@@ -10,6 +10,8 @@ public struct MacHostMetrics {
     public private(set) var mediaBytes = 0
     public private(set) var fullFrames = 0, tileFrames = 0, cursorFrames = 0, skipped = 0
     public private(set) var patches = 0, references = 0
+    /// Subset of tileFrames and mediaBytes, never an additional charge.
+    public private(set) var repairFrames = 0, repairBytes = 0
     public private(set) var framesPerSecond: Double?
     public private(set) var bytesPerSecond: Double?
 
@@ -34,6 +36,10 @@ public struct MacHostMetrics {
             sampleBytes += packet.wire.count
             patches += packet.patches
             references += packet.references
+            if packet.isRepair {
+                repairFrames += 1
+                repairBytes += packet.wire.count
+            }
             if packet.cursorOnly { cursorFrames += 1 }
             else if packet.patches > 0 { tileFrames += 1 }
             else { fullFrames += 1 }

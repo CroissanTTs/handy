@@ -32,6 +32,151 @@ final class MacFrameEncoderTests: XCTestCase {
         return Data(bytes: try XCTUnwrap(canvas.data), count: image.height * canvas.bytesPerRow)
     }
 
+    func testSettledDocumentRestoresSharpEdgesThenStopsSending() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let document = try MacTestPicture.document()
+        let original = try rgb(document.image)
+        let packet = try await encode(encoder, 1, document)
+        let preview = try decode(packet, decoder, .visual, 1)
+        XCTAssertNotEqual(try rgb(preview.image), original)
+        let settling = try await encoder.encode(document, sequence: 2, at: 15)
+        XCTAssertNil(settling)
+        let pending = try await encoder.encode(document, sequence: 2, at: 15.49)
+        XCTAssertNil(pending)
+        let ready = try await encoder.encode(document, sequence: 2, at: 15.5)
+        let repair = try XCTUnwrap(ready)
+        let restored = try decode(repair, decoder, .tiles, 2)
+        XCTAssertEqual(try rgb(restored.image), original)
+        let idle = try await encoder.encode(document, sequence: 3, at: 27)
+        XCTAssertNil(idle)
+    }
+
+    func testSlowLinkRepairsOnceWithinBudgetAndInterleavesCurrentPixels() async throws {
+        let encoder = MacFrameEncoder(rateKbps: 256), decoder = PCDecoder()
+        let base = try MacTestPicture.document(1025, 769)
+        let edited = try MacTestPicture.document(1025, 769, edited: true)
+        let first = try await encode(encoder, 1, base)
+        try decode(first, decoder, .visual, 1)
+        // A delayed ACK is not evidence of a still scene. Start timing at the first repeat.
+        for now in [40.0, 40.99] {
+            let result = try await encoder.encode(base, sequence: 2, at: now)
+            XCTAssertNil(result)
+        }
+        let second = try await encoder.encode(base, sequence: 2, at: 41)
+        let correction = try XCTUnwrap(second)
+        XCTAssertLessThanOrEqual(correction.wire.count, 3200)
+        try decode(correction, decoder, .tiles, 2)
+        let third = try await encoder.encode(edited, sequence: 3, at: 41.1)
+        let edit = try XCTUnwrap(third)
+        XCTAssertEqual(edit.patches, 1)
+        var frame = try decode(edit, decoder, .tiles, 3)
+        var repaired = correction.patches
+        for number in 4...15 {
+            let next = try await encoder.encode(edited, sequence: UInt32(number), at: Double(number) + 42)
+            guard let packet = next else { break }
+            XCTAssertLessThanOrEqual(packet.wire.count, 3200)
+            XCTAssertLessThanOrEqual(packet.patches, 64)
+            repaired += packet.patches
+            frame = try decode(packet, decoder, .tiles, UInt32(number))
+        }
+        XCTAssertEqual(repaired, 17 * 13)
+        XCTAssertEqual(try rgb(frame.image), try rgb(edited.image))
+        let idle = try await encoder.encode(edited, sequence: frame.sequence &+ 1, at: 100)
+        XCTAssertNil(idle)
+    }
+
+    func testMotionRestartsQuietPeriodAndNewJPEGDiscardsPreviousWork() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let black = try MacTestPicture.sample(1)
+        let stripe = try MacTestPicture.sample(2)
+        let moved = try MacTestPicture.sample(2, cursor: CGPoint(x: 48, y: 3))
+        try decode(try await encode(encoder, 1, black), decoder, .visual, 1)
+        _ = try await encoder.encode(black, sequence: 2, at: 0)
+        let change = try await encoder.encode(stripe, sequence: 2, at: 0.48)
+        let delta = try XCTUnwrap(change)
+        XCTAssertEqual(delta.patches, 2)
+        try decode(delta, decoder, .tiles, 2)
+        let afterMotion = try await encoder.encode(stripe, sequence: 3, at: 0.6)
+        XCTAssertNil(afterMotion)
+        let position = try await encoder.encode(moved, sequence: 3, at: 1.2)
+        let cursor = try XCTUnwrap(position)
+        XCTAssertTrue(cursor.cursorOnly)
+        try decode(cursor, decoder, .tiles, 3)
+        let afterCursor = try await encoder.encode(moved, sequence: 4, at: 1.3)
+        XCTAssertNil(afterCursor)
+        // At the same size, a second full-frame change must invalidate both coverage and IDs.
+        let page = try MacTestPicture.document()
+        let replacement = try await encoder.encode(page, sequence: 4, at: 1.95)
+        try decode(try XCTUnwrap(replacement), decoder, .visual, 4)
+        let delayed = try await encoder.encode(page, sequence: 5, at: 5)
+        XCTAssertNil(delayed)
+        let final = try await encoder.encode(page, sequence: 5, at: 5.5)
+        let correction = try XCTUnwrap(final)
+        XCTAssertEqual(correction.patches, 15)
+        let restored = try decode(correction, decoder, .tiles, 5)
+        XCTAssertEqual(try rgb(restored.image), try rgb(page.image))
+    }
+
+    private func textured(columns: Int, rows: Int, noisyLines: Int, firstOnly: Bool = false) throws -> HostPicture {
+        try MacTestPicture.draw(columns * 64, rows * 64) { canvas in
+            var state: UInt32 = 0x5343
+            func component() -> CGFloat {
+                state = state &* 1664525 &+ 1013904223
+                return CGFloat(state >> 24) / 255
+            }
+            for block in 0..<(firstOnly ? 1 : rows * columns) {
+                for y in 0..<noisyLines {
+                    for x in 0..<64 {
+                        canvas.setFillColor(red: component(), green: component(), blue: component(), alpha: 1)
+                        canvas.fill(CGRect(x: (block % columns) * 64 + x, y: (block / columns) * 64 + y,
+                                           width: 1, height: 1))
+                    }
+                }
+            }
+        }
+    }
+
+    func testExpensivePhotoTileCannotCrowdOutLaterDocumentTiles() async throws {
+        let picture = try textured(columns: 8, rows: 4, noisyLines: 64, firstOnly: true)
+        for rate in [256, 4096] {
+            let encoder = MacFrameEncoder(rateKbps: rate), decoder = PCDecoder()
+            try decode(try await encode(encoder, 1, picture), decoder, .visual, 1)
+            _ = try await encoder.encode(picture, sequence: 2, at: 0)
+            let result = try await encoder.encode(picture, sequence: 2, at: 1)
+            let repair = try XCTUnwrap(result)
+            XCTAssertEqual(repair.patches, 31)
+            XCTAssertEqual(repair.references, 30)
+            XCTAssertLessThan(repair.wire.count, 1500)
+            try decode(repair, decoder, .tiles, 2)
+            let idle = try await encoder.encode(picture, sequence: 3, at: 20)
+            XCTAssertNil(idle)
+        }
+    }
+
+    func testWeakLinkHasOneFiniteRepairAllowancePerJPEG() async throws {
+        let encoder = MacFrameEncoder(rateKbps: 256), decoder = PCDecoder()
+        let picture = try textured(columns: 12, rows: 12, noisyLines: 6)
+        try decode(try await encode(encoder, 1, picture), decoder, .visual, 1)
+        _ = try await encoder.encode(picture, sequence: 2, at: 0)
+        var total = 0, frames = 0, tiles = 0
+        for i in 0..<160 {
+            let sequence = UInt32(frames + 2)
+            guard let packet = try await encoder.encode(picture, sequence: sequence, at: 1 + Double(i) / 8)
+            else { continue }
+            XCTAssertLessThanOrEqual(packet.wire.count, 3200)
+            try decode(packet, decoder, .tiles, sequence)
+            total += packet.wire.count
+            frames += 1
+            tiles += packet.patches
+        }
+        XCTAssertGreaterThan(total, 100_000)
+        XCTAssertLessThanOrEqual(total, 128_000)
+        XCTAssertLessThan(tiles, 144)
+        let idle = try await encoder.encode(picture, sequence: UInt32(frames + 2), at: 300)
+        XCTAssertNil(idle)
+        print("Weak-link repair: 256 kbps, \(frames) packets, \(tiles) tiles, \(total) B")
+    }
+
     func testEdgeTileColorsOrientationReferencesAndSequenceWrap() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
         let first = try await encode(encoder, .max - 1, MacTestPicture.sample(1))
@@ -246,20 +391,43 @@ final class MacFrameEncoderTests: XCTestCase {
         let plain = try document(false), edited = try document(true)
         let encoder = MacFrameEncoder()
         let first = try await encode(encoder, 1, plain)
+        let decoder = PCDecoder()
+        var last = try decode(first, decoder, .visual, 1)
+        var metrics = MacHostMetrics(start: 0)
+        _ = metrics.record(first, began: 0, captured: 0.01, now: 0.02)
+        _ = metrics.acknowledge(at: 0.04)
+        _ = try await encoder.encode(plain, sequence: 2, at: 0.1)
+        var correctionBytes = 0, correctionFrames = 0
+        for i in 0..<32 {
+            let now = 0.75 + Double(i) / 8
+            guard let packet = try await encoder.encode(plain, sequence: last.sequence + 1, at: now) else { break }
+            last = try decode(packet, decoder, .tiles, last.sequence + 1)
+            _ = metrics.record(packet, began: now, captured: now, now: now)
+            _ = metrics.acknowledge(at: now + 0.01)
+            correctionBytes += packet.wire.count
+            correctionFrames += 1
+        }
+        XCTAssertEqual(try rgb(last.image), try rgb(plain.image))
+        XCTAssertGreaterThan(correctionFrames, 1)
+        XCTAssertLessThan(correctionBytes, first.wire.count)
+        XCTAssertEqual(metrics.repairBytes, correctionBytes)
+        XCTAssertEqual(metrics.repairFrames, correctionFrames)
+        XCTAssertEqual(metrics.mediaBytes, first.wire.count + correctionBytes)
+        XCTAssertEqual(metrics.patches, 30 * 17)
         let clock = ProcessInfo.processInfo
         let start = clock.systemUptime
-        for _ in 0..<24 {
-            let skipped = try await encoder.encode(plain, sequence: 2)
+        for i in 0..<24 {
+            let skipped = try await encoder.encode(plain, sequence: last.sequence + 1, at: 5 + Double(i) / 8)
             XCTAssertNil(skipped)
         }
         let idle = clock.systemUptime - start
-        let changed = try await encode(encoder, 2, edited)
+        let changed = try await encode(encoder, last.sequence + 1, edited)
         let change = clock.systemUptime - start - idle
         let reset = try await encode(MacFrameEncoder(), 1, edited)
         XCTAssertEqual(changed.patches, 1)
         XCTAssertEqual(changed.references, 0)
         XCTAssertLessThan(changed.wire.count * 4, reset.wire.count)
-        print("Synthetic 1920x1080, initial \(first.wire.count) B, 24 skipped 0 B, " +
+        print("Synthetic 1920x1080, initial \(first.wire.count) B, repair \(correctionFrames) packets \(correctionBytes) B, 24 skipped 0 B, " +
               "one edit \(changed.wire.count) B vs full \(reset.wire.count) B, " +
               "idle mean \(Int(idle * 1_000_000 / 24)) us, edit \(Int(change * 1_000_000)) us")
     }
