@@ -20,7 +20,7 @@ public enum PCStep: String, Equatable, Sendable {
     case wifiDenied = "系统限制了 Wi-Fi 访问，请检查无线网络设置"
     case cellularDenied = "系统限制了蜂窝数据访问，请检查蜂窝网络设置"
     case vpnInactive = "所需 VPN 未连接，请检查 VPN 状态"
-    case tls = "验证 TLS 证书"
+    case tls = "TLS 握手与证书核验"
     case hello = "TLS 已建立，等待主机 hello"
     case checkedHello = "hello 与本次证书一致"
     case approval = "等待对方批准配对"
@@ -73,7 +73,7 @@ public enum PCStep: String, Equatable, Sendable {
         // These two outcomes are conclusive even if the last path update was stale.
         switch error {
         case .posix(.ECONNREFUSED): return (.tcp, "TCP 连接被拒绝，请确认对方已开始接收并核对端口")
-        case .tls: return (.tls, "TLS 握手失败，请核对对端服务和证书")
+        case .tls: return (.tls, "TLS 握手失败，未完成 Handy 主机验证，请核对接收服务和连接路径")
         default: break
         }
         let next: PCStep

@@ -7,6 +7,61 @@ final class PCCheckAttemptTests: XCTestCase {
         .hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!)
     }
 
+    func testDirectPreferenceOnlyForNumericLANAndLoopbackTargets() {
+        for (a, b, eligible) in [(10, 1, true), (127, 0, true), (172, 15, false), (172, 16, true),
+                                 (172, 31, true), (172, 32, false), (192, 168, true), (192, 169, false),
+                                 (100, 63, false), (100, 64, true), (100, 127, true), (100, 128, false)] {
+            let address = "\(a).\(b).0.1"
+            XCTAssertEqual(PCPathPreference.supportsDirect(address), eligible)
+            XCTAssertEqual(PCPathPreference.supportsDirect(address + ":47993"), eligible)
+            XCTAssertEqual(PCPathPreference.preferDirect.parameters(host: address, tls: nil).preferNoProxies, eligible)
+        }
+        for host in ["[::1]:47993", "fc00::1", "fd00::1"] {
+            XCTAssertTrue(PCPathPreference.supportsDirect(host))
+        }
+        for host in ["::", "2001:db8::1", "fe80::1", "example.invalid", "pc.local", "127.0.0.1:1", ""] {
+            XCTAssertFalse(PCPathPreference.supportsDirect(host))
+            XCTAssertFalse(PCPathPreference.preferDirect.parameters(host: host, tls: nil).preferNoProxies)
+        }
+    }
+
+    func testPlainAndTLSConnectionsRespectTheSamePreferenceWithoutStarting() {
+        for preference in [PCPathPreference.system, .preferDirect] {
+            let direct = preference == .preferDirect
+            let host = "127.0.0.1"
+            let plain = preference.parameters(host: host, tls: nil)
+            XCTAssertEqual(plain.preferNoProxies, direct)
+            XCTAssertTrue(plain.defaultProtocolStack.applicationProtocols.isEmpty)
+            for pair in [true, false] {
+                let connection = PCTransport.client(host: host, port: .https, pin: nil, pair: pair,
+                                                    preference: preference, queue: .main) { _ in
+                    XCTFail("Unstarted connection must not receive certificates")
+                }
+                XCTAssertEqual(connection.parameters.preferNoProxies, direct)
+                XCTAssertTrue(connection.parameters.defaultProtocolStack.applicationProtocols.first is NWProtocolTLS.Options)
+            }
+        }
+    }
+
+    func testPlainProxyDoesNotEstablishTLSDestinationOrCertificateFailure() {
+        var first = PCCheckAttempt(kind: .plain)
+        var second = PCCheckAttempt(kind: .secure)
+        first.lastStep = .plainConnected
+        second.lastStep = .tls
+        XCTAssertNil(PCCheckAttempt.explanation([first]))
+        for configured in [true, false] {
+            first.established(usedProxy: false, proxyConfigured: configured, previousAttempts: 0)
+            XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("仅在本机") == true)
+        }
+        first.established(usedProxy: true, proxyConfigured: true, previousAttempts: 0)
+        XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("无法据此判断") == true)
+        XCTAssertEqual(second.proxy, .unknown)
+        second.receivedCertificate = true
+        XCTAssertTrue(PCCheckAttempt.explanation([first, second])?.contains("已收到证书") == true)
+        second.lastStep = .hello
+        XCTAssertNil(PCCheckAttempt.explanation([first, second]))
+    }
+
     func testRequestAndObservedRouteAreSeparate() {
         let requested = endpoint("127.0.0.1")
         XCTAssertEqual(PCCheckAttempt.compare(requested, nil), .unknown)

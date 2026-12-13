@@ -156,7 +156,8 @@ public final class PCSession {
         }
     }
 
-    public func start(host: String, pin: String?, port: UInt16 = OfficeWire.port) {
+    public func start(host: String, pin: String?, port: UInt16 = OfficeWire.port,
+                      preference: PCPathPreference = .system) {
         queue.async {
             guard self.connection == nil, self.stage == .opening else { return }
             guard self.pair || pin != nil else { return self.finish("请先配对") }
@@ -169,7 +170,7 @@ public final class PCSession {
             self.started = ProcessInfo.processInfo.systemUptime
             self.reached(.tcp)
             let link = PCTransport.client(host: destination, port: endpoint, pin: pin, pair: self.pair,
-                                          queue: self.queue) { [weak self] fingerprint in
+                                          preference: preference, queue: self.queue) { [weak self] fingerprint in
                 self?.reached(.tls)
                 guard let fingerprint else {
                     self?.finish("证书指纹已变更，已停止连接")

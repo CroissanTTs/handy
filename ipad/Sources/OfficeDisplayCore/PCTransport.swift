@@ -3,6 +3,36 @@ import Foundation
 import Network
 import Security
 
+/// A foreground choice for one numeric LAN, virtual LAN or loopback destination. This never
+/// changes the system configuration. Network.framework still decides the effective route.
+public enum PCPathPreference: Sendable {
+    case system, preferDirect
+
+    public static func supportsDirect(_ address: String) -> Bool {
+        guard let host = PCDestination.validated(address) else { return false }
+        switch NWEndpoint.Host(host) {
+        case .ipv4(let ip):
+            let bytes = ip.rawValue
+            return bytes[0] == 10 || bytes[0] == 127 ||
+                (bytes[0] == 172 && (16...31).contains(bytes[1])) ||
+                (bytes[0] == 192 && bytes[1] == 168) ||
+                (bytes[0] == 100 && (64...127).contains(bytes[1]))
+        case .ipv6(let ip):
+            let bytes = ip.rawValue
+            return bytes[0] & 0xfe == 0xfc || (bytes.last == 1 && bytes.dropLast().allSatisfy { $0 == 0 })
+        default: return false
+        }
+    }
+
+    func parameters(host: String, tls: NWProtocolTLS.Options?) -> NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let parameters = NWParameters(tls: tls, tcp: tcp)
+        if self == .preferDirect, Self.supportsDirect(host) { parameters.preferNoProxies = true }
+        return parameters
+    }
+}
+
 /// A transparent Network.framework layer directly above TCP. It never reads or changes TLS bytes.
 private final class PCTransportMarker: NWProtocolFramerImplementation {
     static let label = "Handy TCP milestone"
@@ -28,7 +58,7 @@ private final class PCTransportMarker: NWProtocolFramerImplementation {
 /// A fresh certificate check is required on every PC channel, including file connections.
 enum PCTransport {
     static func client(host: String, port: NWEndpoint.Port, pin: String?, pair: Bool = false,
-                       queue: DispatchQueue, connected: (() -> Void)? = nil,
+                       preference: PCPathPreference = .system, queue: DispatchQueue, connected: (() -> Void)? = nil,
                        verified: @escaping (String?) -> Void) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
@@ -44,9 +74,7 @@ enum PCTransport {
             verified(valid ? actual : nil)
             done(valid)
         }, queue)
-        let tcp = NWProtocolTCP.Options()
-        tcp.noDelay = true
-        let parameters = NWParameters(tls: tls, tcp: tcp)
+        let parameters = preference.parameters(host: host, tls: tls)
         if let connected {
             // Only the explicit hello check requests this milestone. TLS stays above the marker.
             let marker = NWProtocolFramer.Options(definition: PCTransportMarker.definition)

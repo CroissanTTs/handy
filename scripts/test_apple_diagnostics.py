@@ -61,7 +61,8 @@ def drive(program, case, folder, port, receiver=None, seen=None):
 
 @pytest.mark.parametrize("case", ["address", "invalid_mode", "wrong_port", "refused", "silent",
                                   "probe_changed", "probe_refused", "probe_unanswered", "probe_silent", "probe_cancel",
-                                  "compare_changed", "compare_refused", "compare_unanswered", "compare_cancel"])
+                                  "compare_changed", "compare_preference_changed", "compare_refused",
+                                  "compare_unanswered", "compare_cancel"])
 def test_no_listener(app_probe, tmp_path, case):
     # On macOS a bound TCP socket can silently drop SYNs. Close it for the refused case.
     with socket.socket() as unused:
@@ -177,7 +178,7 @@ def test_read_only_hello(app_probe, service, case):
     assert not captures and not inputs and not (folder / "synthetic-check").exists()
 
 
-@pytest.mark.parametrize("case, expected", [("probe_hello", 1), ("compare_hello", 2)])
+@pytest.mark.parametrize("case, expected", [("probe_hello", 1), ("compare_hello", 2), ("compare_preferred", 2)])
 def test_probe_against_handycheck(app_probe, tmp_path, case, expected):
     module = pytest.importorskip("tests.pc_synthetic_host", reason="Windows synthetic fixture required")
     stages = []
@@ -205,7 +206,30 @@ def test_probe_against_handycheck(app_probe, tmp_path, case, expected):
         receiver.stop()
 
 
-@pytest.mark.parametrize("case", ["pin", "pin_port", "hello", "approval", "denied", "address_change", "rotated",
+def test_tcp_ready_can_precede_handycheck_peer_filter(app_probe, tmp_path):
+    module = pytest.importorskip("tests.pc_synthetic_host", reason="Windows synthetic fixture required")
+    arrivals = []
+
+    class Receiver(module.SyntheticReceiver):
+        async def _connection(self, raw):
+            assert raw.getpeername()[0] == "127.0.0.1"
+            arrivals.append(True)
+            # Let the client observe the TCP handshake before the application rejects the peer.
+            await asyncio.sleep(.1)
+            await super()._connection(raw)
+
+    receiver = Receiver(tmp_path, "127.0.0.1", "127.0.0.2", 0)
+    receiver.start()
+    try:
+        drive(app_probe, "compare_filtered", tmp_path, receiver.port)
+        assert len(arrivals) == 2
+        assert not any(receiver.tally[k] for k in ("connections", "hello", "requests", "paired", "ack"))
+        assert not receiver.pc_pairs.reviews() and not receiver.pattern.counts
+    finally:
+        receiver.stop()
+
+
+@pytest.mark.parametrize("case", ["pin", "pin_port", "pin_preferred", "hello", "approval", "denied", "address_change", "rotated",
                                   "unauthorized", "first_frame", "success", "default_port", "permanent", "drop"])
 def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     receiver, _, _, captures, inputs, _, folder = service
@@ -250,7 +274,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         monkeypatch.setattr(receiver, "_frames_v2", keepalive_without_picture)
     drive(app_probe, case, folder, receiver.port, receiver,
           lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events))
-    expected = [] if case in ("pin", "pin_port", "hello") else ["pair"]
+    expected = [] if case in ("pin", "pin_port", "pin_preferred", "hello") else ["pair"]
     if case in ("first_frame", "success", "default_port", "permanent", "drop", "unauthorized"):
         expected.append("adaptive-v3")
     assert [p["codec"] for p in proofs] == expected
@@ -267,7 +291,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert [e["text"] for e in events if e["type"] == "text"] == ["SYNTHETIC"]
 
 
-@pytest.mark.parametrize("case", ["pattern", "pattern_auto"])
+@pytest.mark.parametrize("case", ["pattern", "pattern_auto", "pattern_preferred"])
 def test_current_windows_pattern(app_probe, tmp_path, case):
     """Optional on the Apple branch. Run with the reviewed Windows fixture in an isolated checkout."""
     module = pytest.importorskip("tests.pc_synthetic_host", reason="Windows synthetic fixture required")

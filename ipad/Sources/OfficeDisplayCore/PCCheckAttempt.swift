@@ -22,6 +22,8 @@ public struct PCCheckAttempt: Sendable, Identifiable {
 
     public var id: Kind { kind }
     public let kind: Kind
+    public let preference: PCPathPreference
+    public internal(set) var receivedCertificate = false
     public internal(set) var lastStep = PCStep.address
     public internal(set) var refused = false
     public internal(set) var result = ""
@@ -34,7 +36,23 @@ public struct PCCheckAttempt: Sendable, Identifiable {
     public private(set) var waitReason: String?
     private var restricted = false
 
-    init(kind: Kind) { self.kind = kind }
+    init(kind: Kind, preference: PCPathPreference = .system) {
+        self.kind = kind
+        self.preference = preference
+    }
+
+    /// The plain connection's establishment report cannot establish the route of the TLS one.
+    public static func explanation(_ attempts: [Self]) -> String? {
+        guard attempts.count == 2, attempts[0].kind == .plain, attempts[1].kind == .secure,
+              attempts[0].lastStep == .plainConnected, attempts[1].lastStep == .tls else { return nil }
+        if attempts[1].receivedCertificate {
+            return "第二次已收到证书，但未完成 TLS。尚未验证 Handy 主机。"
+        }
+        if attempts[0].proxy == .used {
+            return "普通 TCP 使用了代理。第二次未确认收到主机证书，无法据此判断它是否也经过代理。"
+        }
+        return "普通 TCP 仅在本机报告就绪。第二次未确认收到主机证书，请核对接收端计数和连接路径。"
+    }
 
     // A DNS name and a resolved IP are not directly comparable. Never do an extra lookup.
     static func compare(_ requested: NWEndpoint, _ actual: NWEndpoint?) -> Target {

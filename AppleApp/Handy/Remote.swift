@@ -19,6 +19,7 @@ final class Remote: ObservableObject {
         let id = UUID()
         let action: Action
         let host: String
+        let preference: PCPathPreference
         var endpoint: String {
             let display = host.contains(":") ? "[\(host)]" : host
             return "\(display):\(OfficeWire.port)"
@@ -31,7 +32,17 @@ final class Remote: ObservableObject {
         let elapsedMS: Int
     }
 
-    @Published var address = ""
+    @Published var address = "" {
+        didSet {
+            if preferDirect && PCDestination.validated(oldValue) != PCDestination.validated(address) {
+                preferDirect = false
+            }
+        }
+    }
+    @Published var preferDirect = false
+    var supportsDirect: Bool { PCPathPreference.supportsDirect(address) }
+    private var preference: PCPathPreference { preferDirect && supportsDirect ? .preferDirect : .system }
+    private var activePreference = PCPathPreference.system
     @Published var mode = PCMode.desktop
     @Published var strategy = PCStrategy.office
     @Published var autoReconnect = true
@@ -109,7 +120,7 @@ final class Remote: ObservableObject {
     func prepareTrial(_ action: Trial.Action) -> Trial? {
         guard !busy, fileTarget == nil else { return nil }
         switch PCDestination.parse(address) {
-        case .success(let name): return Trial(action: action, host: name)
+        case .success(let name): return Trial(action: action, host: name, preference: preference)
         case .failure(let error):
             beginTimeline()
             status = error.rawValue
@@ -122,6 +133,11 @@ final class Remote: ObservableObject {
         guard PCDestination.validated(address) == trial.host else {
             beginTimeline()
             status = "地址已更改，请重新核对目标"
+            return
+        }
+        guard preference == trial.preference else {
+            beginTimeline()
+            status = "连接方式已更改，请重新核对目标"
             return
         }
         if trial.action == .pair {
@@ -140,7 +156,7 @@ final class Remote: ObservableObject {
             #endif
         })
         self.check = check
-        check.start(host: trial.host, port: port, compare: trial.action == .compare)
+        check.start(host: trial.host, port: port, compare: trial.action == .compare, preference: trial.preference)
     }
 
     #if os(macOS)
@@ -194,6 +210,7 @@ final class Remote: ObservableObject {
             return
         }
         address = host
+        activePreference = preference
         if temporary {
             guard mode.displays, !files, !renew else {
                 status = "临时测试仅支持显示模式，不提供文件传输"
@@ -211,7 +228,8 @@ final class Remote: ObservableObject {
             let pin = try store.pin(host)
             let identity = try store.identity()
             if files, let pin, !renew {
-                fileTarget = FileTarget(address: host, client: PCFiles(host: host, pin: pin, identity: identity))
+                fileTarget = FileTarget(address: host, client: PCFiles(host: host, pin: pin, identity: identity,
+                                                                       port: port, preference: activePreference))
                 status = "文件传输独立连接，无需开启桌面"
                 return
             }
@@ -235,7 +253,8 @@ final class Remote: ObservableObject {
             }
         }
         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
-                                strategy: strategy, validateBinding: validate, limits: limits, progress: { [weak self] step in
+                                strategy: strategy, preference: activePreference, validateBinding: validate,
+                                limits: limits, progress: { [weak self] step in
             if step != .ready { self?.record(step) }
         }) { [weak self] event in
             self?.accept(event)
@@ -275,6 +294,7 @@ final class Remote: ObservableObject {
     func confirm() {
         guard let pending, let pairingKey, let host = target, code != nil else { return }
         guard address == host else { return disconnect("地址已更改，请重新连接") }
+        guard activePreference == preference else { return disconnect("连接方式已更改，请重新连接") }
         if !isTemporary {
             do {
                 guard try store.read("ed25519") == pairingKey.rawRepresentation else {
@@ -319,6 +339,7 @@ final class Remote: ObservableObject {
         pairingKey = nil
         isTemporary = false
         target = nil
+        activePreference = .system
         retryNumber = nil
         busy = false
         ready = false
@@ -333,11 +354,12 @@ final class Remote: ObservableObject {
     }
 
     func openFiles() {
-        guard canOpenFiles else { return }
+        guard canOpenFiles, address == target else { return }
         do {
             guard let pin = try store.pin(address) else { return disconnect("本地配对已移除") }
             fileTarget = FileTarget(address: address,
-                                    client: PCFiles(host: address, pin: pin, identity: try store.identity()))
+                                    client: PCFiles(host: address, pin: pin, identity: try store.identity(),
+                                                    port: port, preference: activePreference))
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 

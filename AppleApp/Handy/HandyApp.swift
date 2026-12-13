@@ -93,6 +93,16 @@ struct Home: View {
                                 }
                             }
                         }
+                        #if os(macOS)
+                        if remote.supportsDirect {
+                            Toggle("为此地址优先直连", isOn: $remote.preferDirect)
+                                .accessibilityIdentifier("connection.preferDirect")
+                            if remote.preferDirect {
+                                Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        #endif
                         Picker("工作模式", selection: $remote.mode) {
                             ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
                         }
@@ -125,6 +135,10 @@ struct Home: View {
                             Button("取消", role: .cancel) { remote.disconnect() }
                         }
                         ForEach(remote.comparison) { ConnectionComparison(attempt: $0) }
+                        if let hint = PCCheckAttempt.explanation(remote.comparison) {
+                            Label(hint, systemImage: "info.circle")
+                                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        }
                         #if os(macOS)
                         if remote.comparisonPublished {
                             HStack {
@@ -212,6 +226,7 @@ struct ConnectionComparison: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(attempt.kind.rawValue).bold()
+                Text(attempt.preference == .preferDirect ? "优先直连" : "系统默认").font(.caption)
                 Spacer()
                 Text("\(attempt.elapsedMS) ms").monospacedDigit().foregroundStyle(.secondary)
             }
@@ -282,6 +297,10 @@ struct TrialConfirmation: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             Text("请确认 Windows 已开启 HandyCheck，且目标与 Windows 窗口中的本机地址一致。")
+            if target.preference == .preferDirect {
+                Text("已选优先直连。系统仍可能使用代理，TLS 与主机验证要求保持不变。")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             Text(explanation).font(.callout).foregroundStyle(.secondary)
             #if os(macOS)
             if target.action == .compare {

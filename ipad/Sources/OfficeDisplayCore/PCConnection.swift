@@ -12,6 +12,7 @@ public final class PCConnection {
     private let mode: PCMode
     private let pair: Bool
     private let strategy: PCStrategy
+    private let preference: PCPathPreference
     private let limits: PCStartLimits
     private let progress: (PCStep) -> Void
     private let validateBinding: (() -> Bool)?
@@ -32,7 +33,8 @@ public final class PCConnection {
     /// The callback is never used to enroll a device or change its certificate.
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
-                strategy: PCStrategy = .office, validateBinding: (() -> Bool)? = nil,
+                strategy: PCStrategy = .office, preference: PCPathPreference = .system,
+                validateBinding: (() -> Bool)? = nil,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
                 event: @escaping (PCEvent) -> Void) {
         self.host = host
@@ -42,6 +44,7 @@ public final class PCConnection {
         self.mode = mode
         self.pair = pair
         self.strategy = strategy
+        self.preference = preference
         self.limits = limits
         self.progress = progress
         self.validateBinding = pair || pin == nil ? nil : validateBinding
@@ -123,7 +126,7 @@ public final class PCConnection {
             }
         })
         session = link
-        link.start(host: host, pin: pin, port: port)
+        link.start(host: host, pin: pin, port: port, preference: preference)
     }
 
     private func accept(_ value: PCEvent, token: UUID) {

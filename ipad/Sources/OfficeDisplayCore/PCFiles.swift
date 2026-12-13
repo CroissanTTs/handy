@@ -87,12 +87,15 @@ public struct PCFiles {
     private let identity: Curve25519.Signing.PrivateKey
     private let host, pin: String
     private let port: UInt16
+    private let preference: PCPathPreference
 
-    public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port) {
+    public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
+                preference: PCPathPreference = .system) {
         self.host = host
         self.pin = pin
         self.identity = identity
         self.port = port
+        self.preference = preference
     }
 
     private func withChannel<T>(_ operation: (PCStream) async throws -> T) async throws -> T {
@@ -102,7 +105,9 @@ public struct PCFiles {
         }
         let queue = DispatchQueue(label: "handy.files", qos: .utility)
         let trust = LeafCheck()
-        let link = PCTransport.client(host: host, port: port, pin: pin, queue: queue) { trust.verify($0) }
+        let link = PCTransport.client(host: host, port: port, pin: pin, preference: preference, queue: queue) {
+            trust.verify($0)
+        }
         let channel = PCStream(link)
         link.start(queue: queue)
         defer { link.cancel() }

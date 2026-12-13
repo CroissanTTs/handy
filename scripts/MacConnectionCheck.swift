@@ -46,7 +46,8 @@ struct MacConnectionCheck {
             throw Failure(reason: "Missing test parameters")
         }
         let test = arguments[1]
-        let pattern = test == "pattern" || test == "pattern_auto"
+        let pattern = ["pattern", "pattern_auto", "pattern_preferred"].contains(test)
+        let direct = test.hasSuffix("_preferred") || test == "compare_preference_changed"
         let comparing = test.hasPrefix("compare_")
         let checking = test.hasPrefix("probe_") || comparing
         let suite = "handy.fixture." + UUID().uuidString
@@ -58,7 +59,7 @@ struct MacConnectionCheck {
                             limits: .init(approvalSeconds: test == "approval" ? 1 : 10,
                                           firstFrameSeconds: test == "first_frame" ? 1 : 10))
         defer { remote.disconnect() }
-        let temporary = !["pin", "pin_port", "permanent", "wrong_port"].contains(test)
+        let temporary = !["pin", "pin_port", "pin_preferred", "permanent", "wrong_port"].contains(test)
         if test == "permanent" { MemoryStore.saved = nil }
         let oldBinding = MemoryStore.saved
         switch test {
@@ -69,17 +70,24 @@ struct MacConnectionCheck {
         }
         if test == "invalid_mode" { remote.mode = .control }
         if test == "pattern_auto" { remote.strategy = .auto }
+        try require(!remote.preferDirect, "Path preference persisted")
+        remote.preferDirect = direct
         if checking {
             remote.address = "[::1]:47993"
+            try require(!remote.preferDirect, "New address inherited a route preference")
             try require(remote.prepareTrial(.hello)?.endpoint == "[::1]:47993", "Ambiguous IPv6 target")
             remote.address = " 127.0.0.1:47993 "
+            remote.preferDirect = direct
             guard let trial = remote.prepareTrial(comparing ? .compare : .hello) else {
                 throw Failure(reason: "Missing confirmation")
             }
             try require(trial.endpoint == "127.0.0.1:47993" && remote.diagnostics.isEmpty && !remote.busy,
                         "Confirmation changed connection state")
-            if test.hasSuffix("_changed") { remote.address = "other.invalid" }
-            let share = ["compare_hello", "compare_refused", "compare_cancel", "compare_cancel_tls", "probe_hello"].contains(test)
+            try require(trial.preference == (direct ? .preferDirect : .system), "Wrong confirmation route")
+            if test == "compare_preference_changed" { remote.preferDirect = false }
+            else if test.hasSuffix("_changed") { remote.address = "other.invalid" }
+            let share = ["compare_hello", "compare_preferred", "compare_tls", "compare_refused", "compare_cancel",
+                         "compare_cancel_tls", "probe_hello"].contains(test)
             remote.startTrial(trial, publishLocally: share)
             if comparing { remote.startTrial(trial) } // Duplicate UI action must not open a third connection.
             if test == "compare_cancel" || test == "compare_cancel_tls" || test == "probe_cancel" {
@@ -94,6 +102,7 @@ struct MacConnectionCheck {
         } else if temporary {
             if let trial = remote.prepareTrial(.pair) {
                 try require(trial.endpoint == "127.0.0.1:47993" && !remote.busy, "Unexpected pairing target")
+                try require(trial.preference == (direct ? .preferDirect : .system), "Wrong pairing route")
                 remote.startTrial(trial)
             }
         } else {
@@ -114,9 +123,9 @@ struct MacConnectionCheck {
         }
         let steps = remote.diagnostics.map(\.step)
         let times = remote.diagnostics.map(\.elapsedMS)
-        if test == "compare_hello" || test == "compare_refused" {
-            let expected = test == "compare_hello" ? MacCheckSummary(plain: .tcpReady, secure: .helloOK)
-                : MacCheckSummary(plain: .refused, secure: .refused)
+        if ["compare_hello", "compare_preferred", "compare_tls", "compare_refused"].contains(test) {
+            let expected = test == "compare_refused" ? MacCheckSummary(plain: .refused, secure: .refused)
+                : MacCheckSummary(plain: .tcpReady, secure: test == "compare_tls" ? .tls : .helloOK)
             try require(remote.comparisonPublished && MacCheckSummary.read(pid: getpid()) == expected,
                         "Expected a private stage summary")
             try require(MacCheckSummary.read(pid: getpid(), now: Date().addingTimeInterval(MacCheckSummary.lifetime + 1)) == nil,
@@ -210,6 +219,7 @@ struct MacConnectionCheck {
                 "address": (.address, "有效的 IP"), "invalid_mode": (.address, "仅支持显示"),
                 "wrong_port": (.address, "仅使用 TCP 47993"), "tls": (.tls, "TLS 握手失败"),
                 "pin_port": (.tls, "证书指纹已变更"),
+                "pin_preferred": (.tls, "证书指纹已变更"),
                 "refused": (.tcp, "连接被拒绝"), "silent": (.tcp, "尚未收到主机证书"), "pin": (.tls, "证书"),
                 "hello": (.hello, "主机身份"), "approval": (.approval, "批准配对超时"),
                 "denied": (.approval, "拒绝"), "first_frame": (.firstFrame, "首帧超时"),
@@ -246,6 +256,11 @@ struct MacConnectionCheck {
 
     private static func checkComparison(_ test: String, _ remote: Remote, steps: [PCStep]) throws {
         let attempts = remote.comparison
+        if test == "compare_preference_changed" {
+            try require(steps == [.address] && attempts.isEmpty && remote.status.contains("连接方式已更改"),
+                        "Changed path preference reached the network")
+            return
+        }
         if test == "compare_changed" {
             try require(steps == [.address] && attempts.isEmpty && remote.status.contains("地址已更改"),
                         "Changed destination reached the network")
@@ -260,6 +275,8 @@ struct MacConnectionCheck {
                     steps.filter { $0 == .compareSecure }.count == (firstOnly ? 0 : 1), "Wrong attempt count")
         try require(!steps.contains(.connectedTCP), "Production TLS stack used the single-check marker")
         for item in attempts {
+            try require(item.preference == (test == "compare_preferred" ? .preferDirect : .system),
+                        "Plain and TLS route preferences diverged")
             let summary = String(describing: item)
             try require(!summary.contains("127.0.0.1") && !summary.contains("other.invalid") &&
                         !summary.contains("NWEndpoint") && !summary.contains("lo0"), "Endpoint in summary")
@@ -279,11 +296,13 @@ struct MacConnectionCheck {
             try require(first.result == "已取消" && first.proxy == .unknown, "Cancellation started TLS")
         } else {
             try require(first.result.contains("TCP 已建立"), "No TCP connection")
-            for item in test == "compare_hello" ? attempts : [first] {
+            let successful = test == "compare_hello" || test == "compare_preferred"
+            for item in successful ? attempts : [first] {
                 try require(item.pathTarget == .same && item.pathType.contains("回环"), "Wrong loopback path")
                 try require(item.previousAttempts != nil && item.proxy != .unknown, "Missing loopback report")
             }
-            if test == "compare_hello" {
+            if successful {
+                try require(!first.receivedCertificate && last.receivedCertificate, "Certificate milestone missing")
                 try require(steps.suffix(4) == [.tcp, .tls, .hello, .checkedHello] &&
                             last.result.contains("未发起配对"), "TLS hello was not checked")
             } else if test == "compare_cancel_tls" {
@@ -294,6 +313,12 @@ struct MacConnectionCheck {
                 try require(last.result.contains("不符") && steps.last == .hello, "Mismatched host accepted")
             } else if test == "compare_tls" {
                 try require(last.result.contains("TLS 握手失败") && last.proxy == .unknown, "TLS failure result")
+                try require(!last.receivedCertificate && PCCheckAttempt.explanation(attempts) != nil,
+                            "Incorrect certificate evidence")
+            } else if test == "compare_filtered" {
+                try require(first.lastStep == .plainConnected && !last.receivedCertificate &&
+                            !steps.contains(.hello) && !steps.contains(.checkedHello),
+                            "Filtered peer incorrectly treated as Handy")
             } else { throw Failure(reason: "Unexpected comparison") }
         }
     }

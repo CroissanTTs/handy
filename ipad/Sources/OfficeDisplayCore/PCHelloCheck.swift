@@ -12,6 +12,7 @@ public final class PCHelloCheck {
     private var timeout: Task<Void, Never>?
     private var reportTimeout: Task<Void, Never>?
     private var attempt: PCCheckAttempt?
+    private var preference = PCPathPreference.system
     private var began: TimeInterval = 0
     private var nextTLS: (() -> Void)?
     private var started = false
@@ -28,7 +29,8 @@ public final class PCHelloCheck {
         self.completed = completed
     }
 
-    public func start(host: String, port: UInt16 = OfficeWire.port, compare: Bool = false) {
+    public func start(host: String, port: UInt16 = OfficeWire.port, compare: Bool = false,
+                      preference: PCPathPreference = .system) {
         guard !started, !cancelled else { return }
         started = true
         let destination: String
@@ -42,13 +44,12 @@ public final class PCHelloCheck {
             return completed(PCDestination.Failure.port.rawValue)
         }
         let expected = NWEndpoint.hostPort(host: NWEndpoint.Host(destination), port: endpoint)
+        self.preference = PCPathPreference.supportsDirect(destination) ? preference : .system
         if compare {
             nextTLS = { [weak self] in
                 self?.openTLS(host: destination, port: endpoint, expected: expected, compare: true)
             }
-            let tcp = NWProtocolTCP.Options()
-            tcp.noDelay = true
-            let plain = NWConnection(to: expected, using: NWParameters(tls: nil, tcp: tcp))
+            let plain = NWConnection(to: expected, using: self.preference.parameters(host: destination, tls: nil))
             open(plain, expected: expected, kind: .plain)
         } else {
             openTLS(host: destination, port: endpoint, expected: expected, compare: false)
@@ -57,18 +58,19 @@ public final class PCHelloCheck {
 
     private func openTLS(host: String, port: NWEndpoint.Port, expected: NWEndpoint, compare: Bool) {
         // Only the single check has the extra TCP marker. In the comparison the TLS stack
-        // must exactly match temporary pairing, including normal system path selection.
+        // must match temporary pairing, including the user's path preference.
         let marker: () -> Void = { [weak self] in
             MainActor.assumeIsolated { self?.connected() }
         }
         let connection = PCTransport.client(host: host, port: port, pin: nil, pair: true,
-                                             queue: .main, connected: compare ? nil : marker,
+                                             preference: preference, queue: .main, connected: compare ? nil : marker,
                                              verified: { [weak self] value in
             MainActor.assumeIsolated {
                 guard let self, self.link != nil else { return }
                 if !compare { self.connected() }
                 self.reached(.tls)
                 guard let value else { return self.finish("无法验证本次 TLS 证书，已断开") }
+                self.attempt?.receivedCertificate = true
                 self.fingerprint = value
             }
         })
@@ -81,7 +83,7 @@ public final class PCHelloCheck {
             return completed("连接请求与确认目标不同，已停止")
         }
         link = connection
-        attempt = kind.map(PCCheckAttempt.init)
+        attempt = kind.map { PCCheckAttempt(kind: $0, preference: preference) }
         began = ProcessInfo.processInfo.systemUptime
         connection.pathUpdateHandler = { [weak self, weak connection] path in
             MainActor.assumeIsolated {
@@ -169,7 +171,7 @@ public final class PCHelloCheck {
             attempt?.established(usedProxy: report.usedProxy, proxyConfigured: report.proxyConfigured,
                                  previousAttempts: report.previousAttemptCount)
         }
-        if attempt?.kind == .plain { finish("TCP 已建立，未发送应用数据") }
+        if attempt?.kind == .plain { finish("本机普通 TCP 已建立，尚未验证对端服务") }
         else { readHello(connection) }
     }
 
@@ -183,7 +185,7 @@ public final class PCHelloCheck {
         if step == .hello { return finish("TLS 已建立，未收到完整 hello，连接已断开") }
         if hasTCP && attempt?.kind != .plain {
             reached(.tls)
-            return finish("TCP 已建立，TLS 握手失败，请核对对端服务和证书")
+            return finish("本机 TCP 已建立，TLS 握手失败，未完成 Handy 主机验证")
         }
         var phase = openingStep
         if let link, let path = link.currentPath {
