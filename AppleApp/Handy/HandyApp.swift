@@ -1,11 +1,13 @@
 import OfficeDisplayCore
 import SwiftUI
 
+#if !HANDY_ENTRY_CHECK
 @main
+#endif
 struct HandyApp: App {
     var body: some Scene {
         #if os(macOS)
-        Window("LAN Remote", id: "desktop") {
+        Window("Handy · Mac", id: "desktop") {
             Home().frame(minWidth: 600, minHeight: 490)
         }.defaultSize(width: 960, height: 640)
         #else
@@ -22,74 +24,22 @@ struct Home: View {
     var body: some View {
         // Keep lifecycle handlers attached while switching between desktop and connection form.
         ZStack {
-            if remote.ready { Desktop(remote: remote) }
-            else {
-                NavigationStack {
-                    Form {
-                        Section("被控电脑") {
-                            TextField("IP 地址或主机名", text: $remote.address)
-                                .autocorrectionDisabled()
-                                #if os(iOS)
-                                .textInputAutocapitalization(.never)
-                                .keyboardType(.asciiCapable)
-                                #endif
-                            if !remote.devices.isEmpty {
-                                Menu("已配对设备") {
-                                    ForEach(remote.devices, id: \.self) { host in
-                                        Button(host) { remote.address = host }
-                                    }
-                                }
-                            }
-                            Picker("工作模式", selection: $remote.mode) {
-                                ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
-                            }
-                            if remote.mode.displays {
-                                Picker("画面策略", selection: $remote.strategy) {
-                                    Text("办公 · JPEG / PNG").tag(PCStrategy.office)
-                                    Text("自动 · 支持 H.264").tag(PCStrategy.auto)
-                                    Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
-                                }
-                            }
-                            Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
-                        }.disabled(remote.busy)
-                        Section("连接状态") {
-                            HStack {
-                                if remote.busy && remote.pending == nil { ProgressView().controlSize(.small) }
-                                Text(remote.status)
-                            }
-                            if let code = remote.code {
-                                Text(code).font(.title.monospacedDigit()).textSelection(.enabled)
-                            }
-                            if remote.busy {
-                                if remote.pending != nil {
-                                    Button("安全码一致，保存并连接") { remote.confirm() }
-                                        .buttonStyle(.borderedProminent)
-                                }
-                                Button("取消", role: .cancel) { remote.disconnect() }
-                            } else {
-                                Button("连接") { remote.connect() }
-                                    .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
-                                Button { remote.connect(files: true) } label: {
-                                    Label("文件传输", systemImage: "folder")
-                                }.disabled(remote.address.isEmpty)
-                                if remote.devices.contains(remote.address) {
-                                    Button("重新请求授权") { remote.connect(renew: true) }
-                                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
-                                    Button("移除本地配对", role: .destructive) { forget = true }
-                                }
-                            }
-                        }
-                        #if os(macOS)
-                        if #available(macOS 14, *) { HostPermissions() }
-                        #endif
+            #if os(macOS)
+            if #available(macOS 14, *) {
+                MacHome(connected: remote.ready) { client }
+            } else {
+                VStack(spacing: 0) {
+                    if !remote.ready {
+                        Label("合成联调和共享此 Mac 需要 macOS 14 或更高版本", systemImage: "info.circle")
+                            .padding()
+                        Divider()
                     }
-                    .formStyle(.grouped)
-                    .navigationTitle("LAN Remote")
-                    .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
-                        Button("移除", role: .destructive) { remote.forget() }
-                    }
+                    client
                 }
             }
+            #else
+            client
+            #endif
         }
         .sheet(item: $remote.fileTarget) { FileBrowser(target: $0) }
         .onChange(of: phase) { value in
@@ -105,6 +55,74 @@ struct Home: View {
         }
         #endif
         .onDisappear { if remote.busy || remote.fileTarget != nil { remote.disconnect() } }
+    }
+
+    @ViewBuilder private var client: some View {
+        if remote.ready { Desktop(remote: remote) }
+        else {
+            NavigationStack {
+                Form {
+                    Section("被控电脑") {
+                        TextField("IP 地址或主机名", text: $remote.address)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.asciiCapable)
+                            #endif
+                        if !remote.devices.isEmpty {
+                            Menu("已配对设备") {
+                                ForEach(remote.devices, id: \.self) { host in
+                                    Button(host) { remote.address = host }
+                                }
+                            }
+                        }
+                        Picker("工作模式", selection: $remote.mode) {
+                            ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
+                        }
+                        if remote.mode.displays {
+                            Picker("画面策略", selection: $remote.strategy) {
+                                Text("办公 · JPEG / PNG").tag(PCStrategy.office)
+                                Text("自动 · 支持 H.264").tag(PCStrategy.auto)
+                                Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
+                            }
+                        }
+                        Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
+                    }.disabled(remote.busy)
+                    Section("连接状态") {
+                        HStack {
+                            if remote.busy && remote.pending == nil { ProgressView().controlSize(.small) }
+                            Text(remote.status)
+                        }
+                        if let code = remote.code {
+                            Text(code).font(.title.monospacedDigit()).textSelection(.enabled)
+                        }
+                        if remote.busy {
+                            if remote.pending != nil {
+                                Button("安全码一致，保存并连接") { remote.confirm() }
+                                    .buttonStyle(.borderedProminent)
+                            }
+                            Button("取消", role: .cancel) { remote.disconnect() }
+                        } else {
+                            Button("连接") { remote.connect() }
+                                .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
+                            Button { remote.connect(files: true) } label: {
+                                Label("文件传输", systemImage: "folder")
+                            }.disabled(remote.address.isEmpty)
+                            if remote.devices.contains(remote.address) {
+                                Button("重新请求授权") { remote.connect(renew: true) }
+                                Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
+                                Button("移除本地配对", role: .destructive) { forget = true }
+                            }
+                        }
+                    }
+                }
+                .formStyle(.grouped)
+                .navigationTitle("LAN Remote")
+                .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
+                    Button("移除", role: .destructive) { remote.forget() }
+                }
+            }
+        }
     }
 }
 

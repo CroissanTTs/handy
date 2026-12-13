@@ -15,6 +15,10 @@ private struct CalibrationPreview: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(macOS)
+            Text("离线预览 · 如需合成联调，请打开 HandyMac，点击首页右上角的「合成联调」。")
+                .font(.callout).padding()
+            #endif
             OfficeDisplaySurface(width: 1920, height: 1080, cursor: targets[step]) {
                 ZStack {
                     Color(red: 0.09, green: 0.22, blue: 0.27)
