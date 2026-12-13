@@ -192,6 +192,9 @@ public final class MacReceiver {
                         if !stopped { event(.fileSessions(fileSessions)) }
                     }
                     do { try await channel.serveFiles(shared) }
+                    catch TransferError.checksum {
+                        try? await channel.message(["type": "error", "code": -7, "message": "checksum"])
+                    }
                     catch { try? await channel.message(["type": "error", "code": -7]) }
                     return
                 }

@@ -1,4 +1,5 @@
 """Run with python -m pytest scripts/test_apple_loopback.py on macOS."""
+import asyncio
 import base64
 import hashlib
 import json
@@ -7,6 +8,8 @@ import struct
 from pathlib import Path
 import subprocess
 import time
+
+import pytest
 
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -62,8 +65,69 @@ def test_swift_desktop(service):
     assert "first_render_ack_ms=" in (folder / "office.log").read_text()
 
 
+@pytest.mark.parametrize("damage", [False, True])
+def test_swift_video(service, monkeypatch, damage):
+    """Replay Windows encoder output over a real PC TLS socket. Never start a capture."""
+    receiver, _, _, captures, inputs, _, folder = service
+    setup(receiver)
+    path = Path(__file__).resolve().parents[1] / "docs/protocol/pc-v3-video.json"
+    packets = json.loads(path.read_text(encoding="utf-8"))["packets"]
+    received = []
+    original_read = receiver._read
+
+    async def read(reader):
+        message = await original_read(reader)
+        if message["type"] in ("video_error", "ack", "stop"):
+            received.append(message)
+        return message
+
+    async def replay(writer, lock, encoder, closing, ready, view):
+        assert view.config["strategy"] == "auto" and view.config["video"] and not view.config["adapt"]
+        await receiver._write(writer, lock, b"J", dict(type="ready", width=1280, height=720,
+                              tile=64, fps_limit=60, codec="adaptive-v3", platform="windows",
+                              capabilities=["input", "files-v1", "h264"]))
+        size = None
+        for item in packets:
+            if size != item["size"]:
+                size = item["size"]
+                await receiver._write(writer, lock, b"J", dict(type="state", width=size[0], height=size[1],
+                                      display=True, adapted=False, reason="user_changed"))
+            sequence = item["sequence"]
+            wire = base64.b64decode(item["wire_base64"], validate=True)
+            body = wire[5:-1] if damage and sequence == 2 else wire[5:]
+
+            def register():
+                encoder.policy.sent(sequence, len(body) + 5)
+                ready.set()
+
+            await receiver._write(writer, lock, wire[4:5], body, queued=register)
+            if damage and sequence in (3, 4, 5):
+                continue  # Simulate frames already in flight at the time of video_error.
+            expected = dict(type="video_error") if damage and sequence == 2 else dict(type="ack", sequence=sequence)
+            deadline = time.monotonic() + 4
+            while expected not in received and time.monotonic() < deadline:
+                await asyncio.sleep(.005)
+            assert expected in received
+        await closing.wait()
+
+    monkeypatch.setattr(receiver, "_read", read)
+    monkeypatch.setattr(receiver, "_frames_v2", replay)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
+               HANDY_TEST_AVC_DAMAGE=str(int(damage)))
+    run_swift_client(service, "PCSessionTests.testPythonVideo", env)
+    expected = [dict(type="ack", sequence=i) for i in range(1, 7)]
+    if damage:
+        expected[1:5] = [dict(type="video_error")]
+    assert received == [*expected, dict(type="stop")]
+    assert not captures
+    # v3 releases only this input owner, not the shared OS target.
+    deadline = time.monotonic() + 2
+    while receiver._collaborators and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert not receiver._collaborators and all(not target.events for target in inputs)
+
+
 def test_mac_receiver(tmp_path, monkeypatch):
-    import pytest
     from tests.test_apple_interop_fixture import verify_apple_sessions
     from windows import pc_client, pc_pairing
     from windows.pc_client import Peer, PeerError

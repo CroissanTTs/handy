@@ -9,6 +9,10 @@
 3. 显示模式在收到完整画面后进入桌面。点击或拖动画面，打开触控板使用右键和滚动按钮。键盘区支持已确认的文字和常用快捷键，发送回车为独立动作。仅显示模式在本地禁用输入。仅控制和纯文字输入使用独立 controller 角色，在 state 就绪后开放操作。
 4. 点击「断开」结束，断线后可手动重连。移除本地配对不会撤销对方记录。要撤销授权，请在 Windows 端移除该设备。
 
+显示模式在连接前可以选择画面策略。默认「办公」使用 JPEG 和 PNG。「自动」与「视频优先」允许 Windows 按动态内容切换到 H.264，仍保持原始桌面分辨率。统计区显示最近解码的类型，只有 VideoToolbox 返回实际解码状态时才标注硬件或软件。解码失败后本次连接请求恢复到 JPEG 或 PNG。
+
+当接收端在 ready 中声明能力时，客户端按声明收起不可用的键鼠或文件按钮。用户选择「仅显示」时始终不发输入。快捷键菜单根据对端平台选择 Windows 的 Ctrl 或 Mac 的 Command。剪贴板操作只触发对端本机快捷键，不同步两台设备的剪贴板。
+
 ## Windows 控制 Mac
 
 需要 macOS 14 或更高版本。Mac 控制端和合成预览支持 macOS 13 起。
@@ -37,8 +41,11 @@ swift run --package-path ipad HandyPreview
 # 以下在仓库根目录的 Python 3.12 虚拟环境中执行
 python -m pip install pytest cryptography Pillow av==17.0.1
 python -m pytest -q scripts/test_apple_loopback.py tests/test_apple_interop_fixture.py
+# 在已安装的模拟器上运行 Swift 包测试，按本机设备名选择目的地
+cd ipad
+xcodebuild test -scheme OfficeDisplayCore-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:OfficeDisplayCoreTests
 ```
 
-Swift 普通测试使用 [合成画面](protocol/pc-v3-fixture.json) 和 [五段合成会话](protocol/pc-v3-sessions.json)。三项需要对端的 XCTest 由 Python 脚本单独启动，使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
+Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。四项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
 
-当前客户端使用 office、原分辨率、JPEG 和 PNG。逐包应用增量，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。设备发现、自动恢复、完整实体键盘转发、双指滚动、剪贴板和 H.264 仍在开发计划中。
+客户端逐包解码，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。设备发现、自动恢复、完整实体键盘转发、双指滚动、跨设备剪贴板和 Mac 端 H.264 编码仍在开发计划中。

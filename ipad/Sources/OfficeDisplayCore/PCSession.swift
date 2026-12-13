@@ -2,12 +2,29 @@ import CryptoKit
 import Foundation
 import Network
 
+public enum PCStrategy: String, CaseIterable {
+    case office, auto, video
+}
+
+/// Optional PC ready hints. The host still checks the signed identity on every channel.
+public struct PCFeatures {
+    public let macOS, input, files: Bool
+
+    init(platform: String?, capabilities: [String]?) throws {
+        guard (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
+        else { throw OfficeWire.Failure.invalidConfiguration }
+        macOS = platform == "macos"
+        input = capabilities?.contains("input") ?? true
+        files = capabilities?.contains("files-v1") ?? true
+    }
+}
+
 public enum PCMode: String, CaseIterable {
     case desktop = "显示与控制", view = "仅显示", control = "仅控制", text = "纯文字输入"
     public var displays: Bool { self == .desktop || self == .view }
 
-    func configuration() throws -> Data {
-        if displays { return try OfficeWire.displayConfiguration(rateKbps: 4096) }
+    func configuration(_ strategy: PCStrategy = .office) throws -> Data {
+        if displays { return try OfficeWire.displayConfiguration(rateKbps: 4096, strategy: strategy) }
         return try OfficeWire.message(["type": "config", "width": 1920, "height": 1080,
             "role": "controller", "strategy": "office", "rate_kbps": 4096,
             "display": false, "adapt": false, "video": false])
@@ -54,10 +71,14 @@ public enum PCInput {
 public struct PCMetrics {
     public internal(set) var received = 0, sent = 0, frames = 0, firstFrameMS = 0
     public internal(set) var decodeMS = 0, encodeMS = 0, pendingWrites = 0
+    public internal(set) var codec = ""
+    public internal(set) var hardwareVideo: Bool?
+    public internal(set) var videoFallback = false
 }
 
 public enum PCEvent {
     case check(String), paired(String), controlsReady, frame(PCFrame), metrics(PCMetrics)
+    case features(PCFeatures)
     case closed(String)
 }
 
@@ -69,23 +90,27 @@ public final class PCSession {
     private let mode: PCMode
     private let pair: Bool
     private let event: (PCEvent) -> Void
-    private let decoder = PCDecoder()
+    private let strategy: PCStrategy
+    private let mediaStream: PCMediaStream
     private var stage = Stage.opening
     private var connection: NWConnection?
     private var fingerprint: String?
     private var deadline: DispatchSourceTimer?
     private var geometry: (Int, Int)?
     private var interactive = false
+    private var inputAvailable = false
     private var awaitingPresentation = [UInt32]()
-    private var fallback = false
+    private var repairDeadline: DispatchTime?
     private var metrics = PCMetrics()
     private var started = ProcessInfo.processInfo.systemUptime
 
-    public init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
+    public init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy = .office,
                 event: @escaping (PCEvent) -> Void) {
         self.identity = identity
         self.mode = mode
         self.pair = pair
+        self.strategy = strategy
+        self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
         self.event = event
     }
 
@@ -125,7 +150,7 @@ public final class PCSession {
 
     public func input(_ value: PCInput) {
         queue.async {
-            guard self.interactive, self.stage == .streaming else { return }
+            guard self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
             do { self.write(try value.packet(self.mode)) }
             catch { self.finish("输入格式或长度无效") }
         }
@@ -192,7 +217,7 @@ public final class PCSession {
     private func receive() {
         guard stage != .ended else { return }
         let timeout = stage == .approval ? 100 : (stage == .hello ? 10 : 35)
-        deadline?.schedule(deadline: .now() + .seconds(timeout))
+        deadline?.schedule(deadline: repairDeadline ?? (.now() + .seconds(timeout)))
         read(5) { session, prefix in
             let header = try OfficeWire.header(prefix)
             session.read(header.payloadBytes) { session, data in
@@ -205,7 +230,8 @@ public final class PCSession {
 
     private struct Control: Decodable {
         let type: String
-        let host, nonce, codec, role: String?
+        let host, nonce, codec, role, platform: String?
+        let capabilities: [String]?
         let width, height, tile, code, encode_ms: Int?
         let display: Bool?
     }
@@ -235,7 +261,7 @@ public final class PCSession {
                 event(.check(try proof.checkCode()))
             } else {
                 stage = .ready
-                write(try mode.configuration())
+                write(try mode.configuration(strategy))
             }
         case (.approval, "denied"): finish("授权被拒绝或已超时")
         case (.approval, "paired"):
@@ -245,6 +271,10 @@ public final class PCSession {
         case (.ready, "ready"):
             guard value.codec == "adaptive-v3", value.tile == 64 else { throw invalid }
             _ = try size()
+            let features = try PCFeatures(platform: value.platform, capabilities: value.capabilities)
+            guard mode.displays || features.input else { return finish("对方只允许查看，请选择显示模式") }
+            inputAvailable = features.input
+            event(.features(features))
             stage = .state
         case (.state, "state"), (.streaming, "state"):
             guard value.display == mode.displays else { throw invalid }
@@ -268,14 +298,23 @@ public final class PCSession {
         guard stage == .streaming, mode.displays, let geometry else {
             throw OfficeWire.Failure.invalidConfiguration
         }
-        if kind == .h264 {
-            if !fallback { write(try OfficeWire.jsonPacket(["type": "video_error"])) }
-            fallback = true
-            return
-        }
         let began = ProcessInfo.processInfo.systemUptime
-        guard let frame = try decoder.decode(kind, data) else { return }
-        guard (frame.image.width, frame.image.height) == geometry else { throw PCDecoder.Failure.header }
+        let frame: PCFrame
+        switch try mediaStream.consume(kind, data, geometry: geometry) {
+        case .repair:
+            metrics.videoFallback = true
+            metrics.hardwareVideo = nil
+            repairDeadline = .now() + .seconds(15)
+            write(try OfficeWire.jsonPacket(["type": "video_error"]))
+            event(.metrics(metrics))
+            return
+        case .waiting: return
+        case .frame(let complete): frame = complete
+        }
+        repairDeadline = nil
+        let previousCodec = metrics.codec
+        metrics.hardwareVideo = mediaStream.hardwareVideo
+        metrics.codec = kind == .h264 ? "H.264" : (kind == .visual ? "JPEG" : "图块")
         let now = ProcessInfo.processInfo.systemUptime
         metrics.decodeMS = Int((now - began) * 1000)
         metrics.frames += 1
@@ -283,6 +322,6 @@ public final class PCSession {
         guard awaitingPresentation.count < 128 else { throw PCDecoder.Failure.sequence }
         awaitingPresentation.append(frame.sequence)
         event(.frame(frame))
-        if metrics.frames == 1 { event(.metrics(metrics)) }
+        if metrics.frames == 1 || metrics.codec != previousCodec { event(.metrics(metrics)) }
     }
 }

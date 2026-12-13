@@ -77,3 +77,12 @@ Mac 暂不声明 `reconfigure`、`display-mode`、`clipboard-v1` 或 `h264`。�
 - Mac 接收端使用原分辨率 V 帧和仅更新光标的 F 帧。接受 config 中的 office、auto 和 video 策略值，画面变化时均使用 JPEG。尚无 controller 角色、H.264、分辨率切换或独立 status 性能报告。
 - 输入类型为 move_abs(x,y)、move(dx,dy)、button(button,down)、pointer_button(x,y,button,down)、wheel(vertical,horizontal)、pointer_wheel(x,y,vertical,horizontal)、key(code,down)、text(text)。真实模式须额外开启键鼠权限。Windows 虚拟键 91、92 对应左右 Command，0x19D 保持右 Control。支持常用物理键，尚未覆盖所有布局。
 - files-v1 每次连接执行一次 list、upload 或 download，每页最多 64 项，分块最多 65536 字节。SHA-256 和长度校验通过后才发布，重名自动编号。Mac 端只公开用户选定目录的非隐藏普通文件，不跟随链接。剪贴板仍关闭。
+
+## W-004 Windows 视频与文件回放
+
+两份合成样例来自 Windows 分支的 9457c93。以下测试使用仓库内相同的原始字节。Mac 运行 Swift 包测试时可用 `swift test --package-path ipad --filter PCVideoTests` 单独复测视频。
+
+- [视频](pc-v3-video.json)含五个 H 和一个 F。每个 H 都按一个 Annex B 访问单元处理，识别三字节或四字节起始码，校验摘要、切片顺序、编码尺寸、序号与光标。1280 × 720 每帧四切片，尺寸切换后按新的 SPS 和 PPS 重建会话，322 × 182 每帧两切片，裁掉右边和底边各一个补齐像素后按 321 × 181 显示。使用 VideoToolbox 解码和 vImage 视频范围 BT.601 转换。第六帧的无损 PNG 重置按左上角开始的 RGB8 行序核对 SHA-256。
+- Mac 合成样例的五帧均由系统报告硬件解码。Mac、iPhone 17 Pro 和 iPad Pro 11 英寸模拟器的 20 个采样点最大单通道误差均为 3，样例容差为 14。两个模拟器都没有报告是否使用硬件。这些样例不测真实桌面帧率。
+- `python -m pytest -q scripts/test_apple_loopback.py::test_swift_video` 通过 PC 认证与 TLS 回环回放正常链和截断第 2 帧的故障链。正常链确认 1 至 6。故障链只确认第 1 和第 6 帧，其间仅发一次 video_error，并丢弃尚在传输中的预测画面，等待独立画布恢复。
+- `swift test --package-path ipad --filter TransferPermissionTests.testWindowsFileTranscriptsAgainstMacReceiver` 使用六个独立签名连接向 Mac 回放[文件轨迹](pc-v3-files.json)。覆盖空文件、65536 加 1 字节、Unicode 重名、错误摘要拒绝、下载和分页末尾。最终保留三个正确文件，没有残余临时文件。

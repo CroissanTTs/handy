@@ -42,6 +42,13 @@ struct Home: View {
                             Picker("工作模式", selection: $remote.mode) {
                                 ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
                             }
+                            if remote.mode.displays {
+                                Picker("画面策略", selection: $remote.strategy) {
+                                    Text("办公 · JPEG / PNG").tag(PCStrategy.office)
+                                    Text("自动 · 支持 H.264").tag(PCStrategy.auto)
+                                    Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
+                                }
+                            }
                         }.disabled(remote.busy)
                         Section("连接状态") {
                             HStack {
@@ -104,14 +111,14 @@ struct Desktop: View {
                                      cursor: frame.visible ? (frame.x, frame.y) : nil) {
                     Image(decorative: frame.image, scale: 1).resizable()
                 }
-                if remote.mode == .desktop {
+                if remote.canInput && remote.mode == .desktop {
                     PointerSurface(remote: remote, width: frame.image.width, height: frame.image.height)
                 }
             } else {
                 Color.black.ignoresSafeArea()
                 Text(remote.mode.rawValue).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if remote.mode == .control || pad {
+            if remote.canInput && (remote.mode == .control || pad) {
                 Trackpad(remote: remote)
                     .frame(maxWidth: 320, maxHeight: 210)
                     .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -119,10 +126,12 @@ struct Desktop: View {
             VStack(alignment: .trailing) {
                 HStack {
                     if expanded {
-                        if remote.mode == .desktop {
+                        if remote.canInput && remote.mode == .desktop {
                             Button { pad.toggle() } label: { Label("触控板", systemImage: "hand.draw") }
                         }
-                        Button { remote.openFiles() } label: { Label("文件传输", systemImage: "folder") }
+                        if remote.features?.files == true {
+                            Button { remote.openFiles() } label: { Label("文件传输", systemImage: "folder") }
+                        }
                         Button { stats.toggle() } label: { Label("统计", systemImage: "chart.bar") }
                         Button("断开", role: .destructive) { remote.disconnect() }
                     }
@@ -130,17 +139,28 @@ struct Desktop: View {
                         Label("工具栏", systemImage: expanded ? "chevron.right" : "ellipsis")
                     }
                 }.labelStyle(.iconOnly)
+                if expanded && remote.mode.displays && !remote.canInput {
+                    Label("仅查看", systemImage: "eye").font(.caption)
+                }
                 if expanded && stats, let m = remote.metrics {
+                    if !m.codec.isEmpty {
+                        Text(m.codec + (m.hardwareVideo.map { $0 ? " · 硬件解码" : " · 软件解码" } ?? ""))
+                            .font(.caption.bold())
+                    }
+                    if m.videoFallback { Text("视频解码已停用，回退至办公画面").font(.caption) }
                     Text("首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n编码 \(m.encodeMS) ms · 解码 \(m.decodeMS) ms\n收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
                         .font(.caption.monospacedDigit())
                 }
-                if expanded && remote.mode != .view {
+                if expanded && remote.canInput {
                     if remote.mode != .text {
+                        let mac = remote.features?.macOS == true
+                        let modifier = mac ? 91 : 17
+                        let key = mac ? "⌘" : "Ctrl+"
                         Menu("快捷键") {
-                            Button("复制  Ctrl+C") { remote.chord([17, 67]) }
-                            Button("粘贴  Ctrl+V") { remote.chord([17, 86]) }
-                            Button("保存  Ctrl+S") { remote.chord([17, 83]) }
-                            Button("切换窗口  Alt+Tab") { remote.chord([18, 9]) }
+                            Button("复制  \(key)C") { remote.chord([modifier, 67]) }
+                            Button("粘贴  \(key)V") { remote.chord([modifier, 86]) }
+                            Button("保存  \(key)S") { remote.chord([modifier, 83]) }
+                            Button(mac ? "切换应用  ⌘Tab" : "切换窗口  Alt+Tab") { remote.chord([mac ? 91 : 18, 9]) }
                             Button("回车") { remote.chord([13]) }
                             Button("退格") { remote.chord([8]) }
                             Button("Esc") { remote.chord([27]) }

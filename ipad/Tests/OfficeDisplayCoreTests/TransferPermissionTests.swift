@@ -42,6 +42,85 @@ final class TransferPermissionTests: XCTestCase {
         catch TransferError.permission {}
     }
 
+    private func channel(_ codec: PCChannel, key: Curve25519.Signing.PrivateKey,
+                         port: UInt16, pin: String) async throws -> PCStream {
+        let queue = DispatchQueue(label: "test.macos.channel")
+        let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
+                                      pin: pin, queue: queue) { XCTAssertEqual($0, pin) }
+        let transport = PCStream(link)
+        link.start(queue: queue)
+        do {
+            let data = try await transport.json(timeout: 3)
+            let hello = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
+            XCTAssertEqual(hello["type"], "hello")
+            XCTAssertEqual(hello["host"], pin)
+            let proof = try PCProof(identity: key, host: pin, nonce: XCTUnwrap(hello["nonce"]),
+                                    channel: codec, name: "Handy Loopback")
+            try await transport.send(OfficeWire.jsonPacket(proof))
+            return transport
+        } catch { link.cancel(); throw error }
+    }
+
+    func testWindowsFileTranscriptsAgainstMacReceiver() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("docs/protocol/pc-v3-files.json"))
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(document["schema"] as? Int, 1)
+        XCTAssertEqual(document["codec"] as? String, "files-v1")
+        let cases = try XCTUnwrap(document["sessions"] as? [[String: Any]])
+        XCTAssertEqual(cases.compactMap { $0["scenario"] as? String },
+                       ["upload_empty", "upload_boundary", "upload_collision", "reject_checksum",
+                        "download_boundary", "list_end"])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (receiver, client, key, port, pin) = try await fixture(folder: folder, display: false)
+        defer { receiver.stop() }
+        for scenario in cases {
+            let transport = try await channel(.files, key: key, port: port, pin: pin)
+            defer { transport.link.cancel() }
+            for event in try XCTUnwrap(scenario["events"] as? [[String: Any]]) {
+                let direction = try XCTUnwrap(event["direction"] as? String)
+                XCTAssertTrue(["client_to_host", "host_to_client"].contains(direction))
+                let send = direction == "client_to_host"
+                if let message = event["message"] as? [String: Any] {
+                    if send { try await transport.message(message) }
+                    else {
+                        let response = try await transport.json(timeout: 3)
+                        XCTAssertEqual(try JSONSerialization.jsonObject(with: response) as? NSDictionary,
+                                       message as NSDictionary)
+                    }
+                    continue
+                }
+                var offset = 0
+                for chunk in try XCTUnwrap(event["chunks"] as? [[String: Any]]) {
+                    let length = try XCTUnwrap(chunk["length"] as? Int)
+                    guard (0...65536).contains(length) else { return XCTFail("Invalid fixture chunk") }
+                    var value = UInt32(length).bigEndian
+                    let prefix = withUnsafeBytes(of: &value) { Data($0) }
+                    XCTAssertEqual(prefix.hex, chunk["prefix_hex"] as? String)
+                    let bytes = Data((offset..<(offset + length)).map { UInt8($0 % 251) })
+                    if length > 0 { XCTAssertEqual(SHA256.hash(data: bytes).hex, chunk["sha256"] as? String) }
+                    if send { try await transport.send(prefix + bytes) }
+                    else {
+                        let size = try await transport.read(4, timeout: 3)
+                        XCTAssertEqual(size, prefix)
+                        if length > 0 {
+                            let received = try await transport.read(length, timeout: 3)
+                            XCTAssertEqual(received, bytes)
+                        }
+                    }
+                    offset += length
+                }
+            }
+        }
+        let page = try await client.list()
+        XCTAssertFalse(page.more)
+        XCTAssertEqual(Set(page.entries.map(\.name)), ["空文件.txt", "协作 café 📄.bin", "协作 café 📄 (1).bin"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 3)
+    }
+
     func testReadOnlyViewerSurvivesConfigurationAndRefusesInput() async throws {
         let pattern = SyntheticDesktop()
         var count = 0
@@ -50,22 +129,14 @@ final class TransferPermissionTests: XCTestCase {
             return try pattern.capture()
         })
         defer { receiver.stop() }
-        let queue = DispatchQueue(label: "test.macos.readOnly")
-        let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
-                                      pin: pin, queue: queue) { XCTAssertEqual($0, pin) }
-        let transport = PCStream(link)
-        link.start(queue: queue)
-        defer { link.cancel() }
+        let transport = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { transport.link.cancel() }
         func message(_ type: String) async throws -> [String: Any] {
             let data = try await transport.json(timeout: 3)
             let value = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             XCTAssertEqual(value["type"] as? String, type)
             return value
         }
-        let hello = try await message("hello")
-        let proof = try PCProof(identity: key, host: pin, nonce: XCTUnwrap(hello["nonce"] as? String),
-                                channel: .desktop, name: "Handy Loopback")
-        try await transport.send(OfficeWire.jsonPacket(proof))
         try await transport.send(OfficeWire.displayConfiguration(rateKbps: 4096))
         let ready = try await message("ready")
         XCTAssertEqual(ready["platform"] as? String, "macos")

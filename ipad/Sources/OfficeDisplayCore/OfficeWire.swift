@@ -68,14 +68,14 @@ public enum OfficeWire {
     }
 
     public static func displayConfiguration(width: Int = 1920, height: Int = 1080,
-                                            rateKbps: Int = 2048) throws -> Data {
+                                            rateKbps: Int = 2048, strategy: PCStrategy = .office) throws -> Data {
         struct Config: Encodable {
             let type = "config"
             let role = "display"
-            let strategy = "office"
+            let strategy: String
             let display = true
             let adapt = false
-            let video = false
+            let video: Bool
             let width: Int
             let height: Int
             let rate_kbps: Int
@@ -84,7 +84,8 @@ public enum OfficeWire {
               [256, 512, 1024, 2048, 4096].contains(rateKbps) else {
             throw Failure.invalidConfiguration
         }
-        return try jsonPacket(Config(width: width, height: height, rate_kbps: rateKbps))
+        return try jsonPacket(Config(strategy: strategy.rawValue, video: strategy != .office,
+                                     width: width, height: height, rate_kbps: rateKbps))
     }
 
     public static func pong() throws -> Data {

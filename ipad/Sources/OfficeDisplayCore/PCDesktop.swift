@@ -40,9 +40,11 @@ private struct Body {
 
 /// One decoder per serial session. Discard it on any protocol failure.
 public final class PCDecoder {
-    public enum Failure: Error { case truncated, header, sequence, image, tile, unsupported }
+    public enum Failure: Error { case truncated, header, sequence, image, tile, video, unsupported }
     private var canvas: CGContext?
     private var snapshot: CGImage?
+    private var video: PCVideoDecoder?
+    public var hardwareVideo: Bool? { video?.hardware }
     private var cache = [Int: CGImage]()
     private var pending: UInt32?
     private var last: UInt32?
@@ -51,7 +53,7 @@ public final class PCDecoder {
     public init() {}
 
     public func decode(_ kind: OfficeWire.Kind, _ payload: Data) throws -> PCFrame? {
-        guard kind == .tiles || kind == .visual else { throw Failure.unsupported }
+        guard kind == .tiles || kind == .visual || kind == .h264 else { throw Failure.unsupported }
         var body = Body(bytes: payload)
         guard payload.count <= 1_048_576, try body.number(1) == 1 else { throw Failure.header }
         let flags = try body.number(1), sequence = try UInt32(body.number(4))
@@ -65,14 +67,39 @@ public final class PCDecoder {
         } else if let last, sequence != last &+ 1 {
             throw Failure.sequence
         }
-        if reset || kind == .visual {
+        if kind == .h264 {
+            let length = try body.number(4)
+            guard complete, length == body.bytes.count else { throw Failure.truncated }
+            let unit = try AVCAccessUnit(body.bytes)
+            if reset || unit.sps != nil {
+                guard reset || video != nil else { throw Failure.video }
+                video = nil
+                video = try PCVideoDecoder(unit: unit, width: width, height: height)
+            }
+            guard let video else { throw Failure.video }
+            let image = try video.decode(unit, width: width, height: height)
+            last = sequence
+            cache.removeAll(keepingCapacity: true)
+            canvas = nil
+            snapshot = image
+            changed = false
+            return PCFrame(sequence: sequence, image: image, x: x, y: y, visible: visible == 1)
+        }
+        // Video stays in its native image until an F update actually needs a writable canvas.
+        video = nil
+        if reset || kind == .visual || canvas == nil {
+            let reuse = !reset && kind == .tiles
+            if reuse && (snapshot?.width != width || snapshot?.height != height) { throw Failure.header }
             cache.removeAll(keepingCapacity: true)
             canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
             canvas?.setBlendMode(.copy)
             canvas?.interpolationQuality = .none
-            changed = true
+            if reuse, let snapshot {
+                canvas?.draw(snapshot, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            changed = !reuse
         }
         guard let canvas, canvas.width == width, canvas.height == height else { throw Failure.header }
         if kind == .visual {

@@ -5,6 +5,9 @@ import OfficeDisplayCore
 final class Remote: ObservableObject {
     @Published var address = ""
     @Published var mode = PCMode.desktop
+    @Published var strategy = PCStrategy.office
+    @Published var features: PCFeatures?
+    var canInput: Bool { ready && mode != .view && features?.input == true }
     @Published var devices = UserDefaults.standard.stringArray(forKey: "devices") ?? []
     @Published var status = "在被控电脑上启动 LAN Remote"
     @Published var code: String?
@@ -49,7 +52,7 @@ final class Remote: ObservableObject {
                     self.ready = true
                 }
             }
-            let link = PCSession(identity: identity, mode: mode, pair: pair) { [weak self] event in
+            let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy) { [weak self] event in
                 if case .frame(let picture) = event { frames.yield(picture); return }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.generation == token else { return }
@@ -66,6 +69,7 @@ final class Remote: ObservableObject {
         case .check(let check): code = check; status = "请在被控电脑核对安全码并点击允许"
         case .paired(let pin): pending = pin; status = "被控电脑已批准，请确认双方安全码一致"
         case .controlsReady: ready = true
+        case .features(let value): features = value
         case .metrics(let value): metrics = value
         case .frame: break
         case .closed(let reason):
@@ -109,11 +113,12 @@ final class Remote: ObservableObject {
         fileTarget = nil
         frame = nil
         metrics = nil
+        features = nil
         status = reason
     }
 
     func openFiles() {
-        guard ready else { return }
+        guard ready, features?.files == true else { return }
         do {
             guard let pin = try Devices.pin(address) else { return disconnect("本地配对已移除") }
             fileTarget = FileTarget(address: address,
@@ -122,7 +127,7 @@ final class Remote: ObservableObject {
     }
 
     func input(_ event: PCInput) {
-        guard ready, mode != .view else { return }
+        guard canInput else { return }
         session?.input(event)
     }
 
