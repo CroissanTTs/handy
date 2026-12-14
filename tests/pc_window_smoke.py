@@ -27,6 +27,79 @@ class Hidden(tk.Toplevel):
         pass
 
 
+def check_file_grants(app):
+    """Exercise the local controls with synthetic, same-name peers and a manual clock."""
+    from tkinter import ttk
+    from windows import file_grants as grants, file_grants_ui
+
+    clock = [10.]
+    devices = [grants.Device(bytes([i])*32, '同名设备') for i in (1, 2)]
+    leases = {device.cert: SimpleNamespace(public=device.cert, access=SimpleNamespace(files=True),
+                                           check=lambda **kwargs: None) for device in devices}
+    book = grants.FileGrants(lambda: clock[0])
+    receiver = SimpleNamespace(file_grants=book, pc_pairs=SimpleNamespace(lease=leases.__getitem__))
+    runtime = SimpleNamespace(office=receiver)
+    timers = []
+
+    def widgets(parent):
+        for child in parent.winfo_children():
+            yield child
+            yield from widgets(child)
+
+    with patch.object(file_grants_ui, 'paired_devices', return_value=devices), \
+            patch.object(Hidden, 'after', lambda self, ms, callback: timers.append(callback)):
+        with patch.object(app, 'runtime', runtime):
+            app.manage_files()
+        window = app.grants_window
+        assert window.state() == 'withdrawn'
+        controls = list(widgets(window))
+        buttons = {item['text']: item for item in controls if isinstance(item, ttk.Button)}
+        picker, = [item for item in controls if isinstance(item, ttk.Combobox) and not item.get()]
+        defaults = {item.get() for item in controls if isinstance(item, ttk.Combobox)}
+        assert defaults == {'', '本机磁盘 · 只读', '15 分钟'}
+        active, = [item for item in controls if isinstance(item, ttk.Treeview)]
+        remove = buttons['收回所选']
+        assert remove.instate(['disabled']) and buttons['全部收回'].instate(['disabled'])
+        for index in range(2):
+            picker.current(index)
+            buttons['临时开放'].invoke()
+        assert book.summary() == [(device.label, False, 900) for device in devices]
+        first, second = active.get_children()
+        active.selection_set(first)
+        window.update()
+        assert not remove.instate(['disabled'])
+        clock[0] += 1
+        timers.pop(0)()
+        assert active.selection() == (first,) and active.set(first, 'remaining') == '14:59'
+        assert picker.current() == 1
+        remove.invoke()
+        assert active.get_children() == (second,) and remove.instate(['disabled'])
+        assert book.summary() == [(devices[1].label, False, 899)]
+
+        # A replacement between selection and click must survive the stale action.
+        active.selection_set(second)
+        window.update()
+        assert not remove.instate(['disabled'])
+        grants.authorize_device(receiver, devices[1], writable=True)
+        remove.invoke()
+        assert book.summary() == [(devices[1].label, True, 900)]
+        assert not active.selection() and remove.instate(['disabled'])
+        buttons['刷新设备'].invoke()
+        assert not picker.get()
+        buttons['全部收回'].invoke()
+        assert not book.summary() and not active.get_children()
+
+        picker.current(0)
+        buttons['临时开放'].invoke()
+        active.selection_set(active.get_children()[0])
+        window.update()
+        runtime.office = None
+        timers.pop(0)()
+        assert not active.get_children() and remove.instate(['disabled'])
+        assert buttons['临时开放'].instate(['disabled'])
+        buttons['完成'].invoke()
+
+
 def main():
     root = tk.Tk()
     root.withdraw()
@@ -41,9 +114,7 @@ def main():
         with patch.object(host.Companion, 'start', lambda self: None):
             app = host.Companion(root, runtime)
         app.trusted_pcs()
-        app.manage_files()
-        assert app.grants_window.state()=='withdrawn'
-        app.grants_window.destroy()
+        check_file_grants(app)
         app.approval_prompt = True
         import time
         with patch.object(Hidden, 'grab_set'):

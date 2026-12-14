@@ -805,7 +805,13 @@ diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
 
  struct ConnectionComparison: View {
      let attempt: PCCheckAttempt
-@@ -415,6 +561,12 @@
+@@ -410,11 +556,18 @@
+ struct Desktop: View {
+     @ObservedObject var remote: Remote
+     @State private var draft = ""
++    @State private var draftHint = ""
+     @State private var expanded = true
+     @State private var stats = false
      @State private var pad = false
      #if os(macOS)
      @State private var commandAsControl = true
@@ -818,7 +824,7 @@ diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
      #endif
 
      var body: some View {
-@@ -424,13 +576,27 @@
+@@ -424,13 +577,27 @@
                                       cursor: frame.visible ? (frame.x, frame.y) : nil) {
                      Image(decorative: frame.image, scale: 1).resizable()
                  }
@@ -849,7 +855,7 @@ diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
                      #endif
                  }
              } else {
-@@ -438,17 +604,33 @@
+@@ -438,17 +605,33 @@
                  Text(remote.waitingForDisplay ? "正在等待新画面…" : remote.mode.rawValue)
                      .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
              }
@@ -884,7 +890,7 @@ diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
                          if remote.canInput && remote.mode == .desktop {
                              Button { pad.toggle() } label: { Label("触控板", systemImage: "hand.draw") }
                          }
-@@ -482,19 +664,50 @@
+@@ -482,19 +665,50 @@
                          Button("测试按键") { remote.chord([65]) }
                          Button("测试文字") { remote.input(.text("Handy test")) }
                      }
@@ -941,7 +947,7 @@ diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
                              Button("保存  \(key)S") { remote.chord([modifier, 83]) }
                              Button(mac ? "切换应用  ⌘Tab" : "切换窗口  Alt+Tab") { remote.chord([mac ? 91 : 18, 9]) }
                              if !mac {
-@@ -508,23 +721,61 @@
+@@ -508,23 +722,77 @@
                              Button("Esc") { remote.chord([27]) }
                          }.fixedSize()
                      }
@@ -991,13 +997,29 @@ diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
 +    }
 +
 +    private var textSender: some View {
-+        HStack {
-+            TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
-+                .textFieldStyle(.roundedBorder).lineLimit(1...3)
-+            Button("发送") {
-+                remote.input(.text(draft))
-+                draft = ""
-+            }.disabled(draft.isEmpty || draft.utf8.count > 16384)
++        let generation = remote.inputGeneration
++        return VStack(alignment: .leading, spacing: 4) {
++            HStack {
++                TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
++                    .textFieldStyle(.roundedBorder).lineLimit(1...3)
++                    .onChange(of: draft) { _ in draftHint = "" }
++                Button("发送") {
++                    do {
++                        if try remote.sendDraft(draft, generation: generation) {
++                            draft = ""
++                            draftHint = ""
++                        } else {
++                            draftHint = "输入目标已变化，请核对连接后重试"
++                        }
++                    } catch {
++                        draftHint = error.localizedDescription
++                    }
++                }.disabled(draft.isEmpty)
++            }
++            if !draftHint.isEmpty {
++                Text(draftHint).font(.caption).foregroundStyle(.orange)
++                    .fixedSize(horizontal: false, vertical: true)
++            }
 +        }.frame(maxWidth: 310)
      }
 
@@ -1011,7 +1033,7 @@ diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
              if let last = remote.recovery {
                  Text("断线 \(last.interruptions) 次 · 上次尝试 \(last.attempts) 次 · 恢复 \(last.elapsedMS) ms")
                      .font(.caption.monospacedDigit())
-@@ -590,7 +841,7 @@
+@@ -590,7 +858,7 @@
              Text("单指移动 · 双指滚动")
                  .font(.callout)
                  .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1746,7 +1768,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
 
  protocol ClientDeviceStore {
      static func read(_ account: String) throws -> Data?
-@@ -11,6 +14,44 @@
+@@ -11,6 +14,49 @@
  }
 
  extension Devices: ClientDeviceStore {}
@@ -1767,6 +1789,11 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
 +        generation = UUID()
 +        actionToken = token
 +        return token
++    }
++
++    func draftInput(_ text: String, generation: UUID, textOnly: Bool) throws -> PCInput? {
++        guard self.generation == generation, actionToken == nil else { return nil }
++        return try ActionRecipe.textInput(text, textOnly: textOnly)
 +    }
 +
 +    func permits(_ events: [PCInput], token: UUID, textOnly: Bool) -> Bool {
@@ -1791,7 +1818,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
 
  @MainActor
  final class Remote: ObservableObject {
-@@ -50,9 +91,29 @@
+@@ -50,9 +96,29 @@
      @Published var recovery: PCRecoveryReport?
      @Published var features: PCFeatures?
      @Published private var inputPaused = false
@@ -1821,7 +1848,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
      var needsResume: Bool { supportsInput && inputPaused }
      var canOpenFiles: Bool { ready && !isTemporary && features?.files == true }
      @Published private(set) var isTemporary = false
-@@ -87,6 +148,9 @@
+@@ -87,6 +153,9 @@
      private var check: PCHelloCheck?
      private var pairingKey: Curve25519.Signing.PrivateKey?
      private var target: String?
@@ -1831,7 +1858,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
      private var began: TimeInterval = 0
      private var retryNumber: String?
      private let store: ClientDeviceStore.Type
-@@ -101,23 +165,33 @@
+@@ -101,23 +170,33 @@
          self.port = port
          self.limits = limits
          // An address is only a form default. Never load credentials or dial on launch.
@@ -1868,7 +1895,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          guard devices.first != host else { return }
          devices = [host] + devices.filter { $0 != host }
          preferences.set(devices, forKey: "devices")
-@@ -184,10 +258,16 @@
+@@ -184,10 +263,16 @@
          }
          beginTimeline()
          busy = true
@@ -1889,7 +1916,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
              self.disconnect(self.comparison.count == 2 ? "两次对照已结束，未发起配对" : reason)
              #if os(macOS)
              if publishLocally { self.publishComparisonSummary() }
-@@ -263,6 +343,7 @@
+@@ -263,6 +348,7 @@
              start(host: host, pin: nil, identity: Curve25519.Signing.PrivateKey(), pair: true)
              return
          }
@@ -1897,7 +1924,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          record(.identity)
          do {
              let pin = try store.pin(host)
-@@ -292,7 +373,12 @@
+@@ -292,7 +378,12 @@
      }
 
      private func start(host: String, pin: String?, identity: Curve25519.Signing.PrivateKey, pair: Bool) {
@@ -1910,7 +1937,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          busy = true
          pairingKey = pair ? identity : nil
          var validate: (() -> Bool)?
-@@ -307,11 +393,13 @@
+@@ -307,11 +398,13 @@
          }
          let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
                                  strategy: strategy, rate: displayRate, preference: activePreference,
@@ -1927,7 +1954,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          }
          session = link
          link.start()
-@@ -322,14 +410,18 @@
+@@ -322,14 +415,18 @@
          case .check(let check): code = check; status = "请在被控电脑核对安全码并点击允许"
          case .paired(let pin): pending = pin; status = "被控电脑已批准，请确认双方安全码一致"
          case .controlsReady: becameReady()
@@ -1947,7 +1974,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
              ready = false
              frame = nil
              features = nil
-@@ -337,6 +429,7 @@
+@@ -337,6 +434,7 @@
              retryNumber = "重连 \(attempt)/\(limit) · "
              status = "\(reason)，正在重连（\(attempt)/\(limit)）"
          case .restored(let report):
@@ -1955,7 +1982,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
              inputPaused = true
              retryNumber = nil
              recovery = report
-@@ -374,6 +467,7 @@
+@@ -374,6 +472,7 @@
 
      func forget() {
          guard !busy, fileTarget == nil, let host = selectedHost else { return }
@@ -1963,7 +1990,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          do {
              try store.forget(host)
              devices.removeAll { $0 == host }
-@@ -389,6 +483,8 @@
+@@ -389,6 +488,8 @@
 
      func disconnect(_ reason: String = "已断开") {
          if busy { endMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
@@ -1972,7 +1999,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          check?.cancel()
          check = nil
          session?.stop()
-@@ -398,6 +494,8 @@
+@@ -398,6 +499,8 @@
          pairingKey = nil
          isTemporary = false
          target = nil
@@ -1981,7 +2008,7 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          activePreference = .system
          retryNumber = nil
          busy = false
-@@ -413,25 +511,65 @@
+@@ -413,25 +516,74 @@
      }
 
      func openFiles() {
@@ -2005,6 +2032,15 @@ diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
          } catch { status = "无法访问钥匙串，请检查设备权限" }
      }
 
++    /// Keep the draft in its owning window until this session can accept the encoded event.
++    func sendDraft(_ text: String, generation: UUID) throws -> Bool {
++        guard acceptsInput, !isTemporary, let session,
++              let event = try routing.draftInput(text, generation: generation, textOnly: mode == .text)
++        else { return false }
++        session.input(event)
++        return true
++    }
++
      func input(_ event: PCInput) {
 -        guard canInput else { return }
 +        guard acceptsInput, actionToken == nil else { return }
@@ -5587,7 +5623,7 @@ diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
                        model.status.contains("不会重新上传") else {
                      throw Failure("Lost the filename during manual refresh")
                  }
-@@ -219,6 +293,95 @@
+@@ -219,6 +293,115 @@
      private final class TestWindow: NSWindow {
          var focused = true
          override var isKeyWindow: Bool { focused }
@@ -5596,7 +5632,27 @@ diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
 +    private static func checkActionOwnership() throws {
 +        var first = RemoteInputContext()
 +        var second = RemoteInputContext()
++        let draftGeneration = first.generation
++        let sample = "中英 😀\n\t\""
++        for textOnly in [true, false] {
++            guard try first.draftInput(sample, generation: draftGeneration, textOnly: textOnly) == .text(sample),
++                  try second.draftInput(sample, generation: draftGeneration, textOnly: textOnly) == nil else {
++                throw Failure("Draft escaped its own window")
++            }
++            do {
++                _ = try first.draftInput(String(repeating: "\"", count: 16384),
++                                         generation: draftGeneration, textOnly: textOnly)
++                throw Failure("Escaped draft exceeds the JSON packet limit")
++            } catch ActionRecipe.Failure.largePacket(_) { }
++        }
++        first.reset()
++        guard try first.draftInput(sample, generation: draftGeneration, textOnly: true) == nil else {
++            throw Failure("A delayed button press sent a stale draft")
++        }
 +        let grant = first.beginActions()
++        guard try first.draftInput(sample, generation: first.generation, textOnly: true) == nil else {
++            throw Failure("Draft submitted while a different editor held the input grant")
++        }
 +        let other = second.beginActions()
 +        let chord = PCKeys.chord([17, 67])
 +        guard first.permits(chord, token: grant, textOnly: false),
@@ -5683,7 +5739,7 @@ diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
      }
 
      /// Synthetic NSEvents are passed directly to the hidden button. Never enqueue system input.
-@@ -332,6 +495,24 @@
+@@ -332,6 +515,24 @@
              throw Failure("Unexpected pointer events: \(inputs)")
          }
          inputs.removeAll()
@@ -5708,7 +5764,7 @@ diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
          for _ in 0..<2 {
              canvas.scrollWheel(with: try local(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
                                                         wheelCount: 2, wheel1: -12, wheel2: 0, wheel3: 0)))
-@@ -352,6 +533,143 @@
+@@ -352,6 +553,143 @@
              throw Failure("Unexpected wheel or focus events: \(inputs)")
          }
          print("Local mouse buttons, hover, drag, focus and both wheel sources passed")
@@ -5852,7 +5908,7 @@ diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
      }
 
      private static func checkScroll() throws {
-@@ -432,6 +750,12 @@
+@@ -432,6 +770,12 @@
          entry.performClick(nil)
          settle(home)
          _ = try visible(home, "synthetic.start", "开始接收")
@@ -5865,7 +5921,7 @@ diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
          // The toolbar uses an unconnected model. The input trigger must also disappear
          // when state or capabilities change without recreating the desktop.
          let model = Remote()
-@@ -458,18 +782,33 @@
+@@ -458,18 +802,33 @@
          let canvas = try SyntheticDesktop(compact: true).capture().image
          model.frame = PCFrame(sequence: 1, image: canvas, x: 7, y: 5, visible: true)
          settle(desktop)
@@ -5948,7 +6004,7 @@ diff --git a/scripts/test_desktop_windows.py b/scripts/test_desktop_windows.py
 new file mode 100644
 --- /dev/null
 +++ b/scripts/test_desktop_windows.py
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,82 @@
 +"""Portable source checks. AppKit's actual two-window cases run in MacEntryCheck."""
 +from pathlib import Path
 +import shutil
@@ -6014,6 +6070,14 @@ new file mode 100644
 +        self.assertTrue('remote.actionToken == nil' in UI)
 +        self.assertTrue('func sendActions(' in MODEL and 'RemoteInputContext' in MODEL)
 +        self.assertTrue('checkActionOwnership()' in ENTRY)
++
++    def test_draft_is_validated_before_it_can_be_cleared(self):
++        sender = UI.split('private var textSender: some View', 1)[1].split('private var statistics', 1)[0]
++        self.assertNotIn('remote.input(.text(draft))', sender)
++        self.assertIn('if try remote.sendDraft(draft, generation: generation)', sender)
++        self.assertLess(sender.index('remote.sendDraft('), sender.index('draft = ""'))
++        self.assertIn('error.localizedDescription', sender)
++        self.assertIn('routing.draftInput(', MODEL)
 +
 +    def test_file_identity_and_recent_hosts_are_not_replaced_by_another_window(self):
 +        self.assertTrue('refreshSavedHosts()' in MODEL)

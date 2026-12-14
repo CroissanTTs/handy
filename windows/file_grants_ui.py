@@ -3,100 +3,143 @@ from tkinter import ttk
 import tkinter as tk
 
 from windows.file_grants import authorize_device, paired_devices
-from windows.pc_ui import panel, row, button, line, TEXT, MINT, MUTED
+from windows.pc_ui import panel, row, button, line, table, TEXT, MINT
 
 
 def manage(root, runtime):
     window, body = panel(root, '文件访问')
     window.transient(root)
     line(body, '文件访问', 18, TEXT).pack(fill='x')
-    line(body, '默认仅共享传输目录。临时开放本机磁盘后，所选设备可以浏览和下载个人文件。').pack(fill='x', pady=4)
-    line(body, '本机账户的权限仍然有效。停止接收、到期或手动收回后，设备恢复原有权限。').pack(fill='x')
-    line(body, '设备    ·    请比对名称和身份前缀', 11, MINT).pack(fill='x', pady=(18,6))
-    picker = ttk.Combobox(body, state='readonly')
-    picker.pack(fill='x')
-    options = row(body, 10)
-    mode = ttk.Combobox(options, values=['本机磁盘 · 只读', '本机磁盘 · 可上传新文件'], state='readonly', width=28)
-    mode.pack(side='left')
-    mode.current(0)
-    duration = ttk.Combobox(options, values=['15 分钟','30 分钟','60 分钟'], state='readonly', width=14)
-    duration.pack(side='left', padx=10)
-    duration.current(0)
-    info = line(body, '', 10, MINT)
-    info.pack(fill='x', pady=(0,8))
-    line(body, '本次已开放', 11, TEXT).pack(fill='x')
-    active = tk.Listbox(body, height=4, bg='#111d30', fg=MUTED, selectbackground='#25495c',
-                        borderwidth=0, font=('Microsoft YaHei UI', 10))
-    active.pack(fill='both', expand=True, pady=(4,10))
+    for text in ('本次仅向所选设备开放符合条件的全部本地盘（含可移动盘）。',
+                 '可下载本机账户有权读取的个人文件。到期、收回或停止接收后恢复原有权限。'):
+        note = line(body, text)
+        note.pack(fill='x', pady=2)
+        note.bind('<Configure>', lambda e: e.widget.configure(wraplength=max(1, e.width-6)))
+
     devices, receiver = (), None
+    records = {}
 
     def refresh():
         nonlocal devices, receiver
         receiver, devices = runtime.office, ()
         picker.set('')
         mode.current(0)
+        duration.current(0)
         if receiver is not None:
             try:
                 devices = paired_devices(receiver)
             except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 info.config(text='读取配对记录失败。可以先收回所有临时权限。')
             else:
-                info.config(text='请主动选择已核对的设备' if devices else
+                info.config(text='默认仅共享传输目录。临时开放前请核对设备名称和身份前缀。' if devices else
                             '暂无可选设备。请先配对，为 Handy 设备勾选「文件传输」。')
         else:
             info.config(text='请先启动接收端')
         picker.configure(values=[device.label for device in devices])
+        allow_button.configure(state='normal' if devices else 'disabled')
+        render()
 
-    def edit(grant):
-        if receiver is None or receiver is not runtime.office:
-            refresh()
+    def connected():
+        if receiver is not None and receiver is runtime.office:
+            return True
+        refresh()
+        return False
+
+    def allow():
+        if not connected():
             return
         index = picker.current()
         if not 0 <= index < len(devices):
             info.config(text='请选择一台已核对身份的设备')
             return
         item = devices[index]
-        if grant:
-            try:
-                if item not in paired_devices(receiver):
-                    raise PermissionError()
-                seconds = (900,1800,3600)[max(0,duration.current())]
-                authorize_device(receiver, item, writable=mode.current() == 1, seconds=seconds)
-            except (ValueError, OSError, AttributeError, KeyError, TypeError):
-                info.config(text='设备身份或权限已变化，请刷新设备')
-                return
-            info.config(text='已开放，请在控制端刷新文件位置。不会覆盖现有文件。')
-        else:
-            receiver.file_grants.revoke(item.cert)
+        try:
+            if item not in paired_devices(receiver):
+                raise PermissionError()
+            seconds = (900,1800,3600)[max(0,duration.current())]
+            authorize_device(receiver, item, writable=mode.current() == 1, seconds=seconds)
+        except (ValueError, OSError, AttributeError, KeyError, TypeError):
+            info.config(text='设备身份或权限已变化，请刷新设备')
+            return
+        info.config(text='已开放，请在控制端刷新文件位置。不会覆盖现有文件。')
+        render()
+
+    def selected():
+        selection = active.selection()
+        return records.get(selection[0]) if len(selection) == 1 else None
+
+    def selection_changed(event=None):
+        revoke_button.configure(state='normal' if selected() else 'disabled')
+
+    def revoke():
+        if not connected():
+            return
+        record = selected()
+        if record and receiver.file_grants.revoke_if_current(*record):
             info.config(text='已收回所选设备的临时权限')
+        else:
+            info.config(text='原授权已失效或更改，请重新选择')
         render()
 
     def clear():
-        if runtime.office:
-            runtime.office.file_grants.revoke()
+        if not connected():
+            return
+        receiver.file_grants.revoke()
         info.config(text='已收回所有临时权限')
         render()
 
     def render():
-        active.delete(0, 'end')
-        pending = runtime.office.file_grants.summary() if runtime.office else []
-        for label, write, secs in pending:
-            active.insert('end', f'  {label}    ·    {"可上传" if write else "只读"}    ·    {secs//60:02}:{secs%60:02}')
-        if not pending:
-            active.insert('end','  当前没有开放本机磁盘')
+        nonlocal records
+        pending = {}
+        for key, grant, seconds in receiver.file_grants.entries() if receiver else ():
+            # Keep the object alive while its row exists. A replacement grant
+            # gets a fresh row even if the same device and deadline are shown.
+            ident = str(id(grant))
+            pending[ident] = key, grant
+            remaining = f'{seconds//60:02}:{seconds%60:02}'
+            if ident in records:
+                active.set(ident, 'remaining', remaining)
+            else:
+                active.insert('', 'end', iid=ident, values=(grant.label,
+                              '可上传新文件' if grant.writable else '只读', remaining))
+        for ident in records.keys() - pending.keys():
+            active.delete(ident)
+        records = pending
+        active.heading('device', text='当前授权设备' if records else '当前未开放本机磁盘')
+        clear_button.configure(state='normal' if records else 'disabled')
+        selection_changed()
 
     def poll():
         if receiver is not runtime.office:
             refresh()
-        render()
+        else:
+            render()
         window.after(1000, poll)
 
-    bar = row(body)
-    button(bar, '临时开放', lambda: edit(True), True)
-    button(bar, '收回所选设备', lambda: edit(False))
-    button(bar, '全部收回', clear)
-    button(bar, '刷新设备', refresh)
+    target = row(body, 6)
+    line(target, '设备', 11, TEXT).pack(side='left', padx=(0,10))
+    button(target, '刷新设备', refresh, side='right')
+    picker = ttk.Combobox(target, state='readonly', width=1)
+    picker.pack(side='left', fill='x', expand=True, padx=(0,10))
+    options = row(body, 2)
+    line(options, '权限', 11, TEXT).pack(side='left', padx=(0,10))
+    allow_button = button(options, '临时开放', allow, True, side='right')
+    duration = ttk.Combobox(options, values=['15 分钟','30 分钟','60 分钟'], state='readonly', width=12)
+    duration.pack(side='right', padx=10)
+    mode = ttk.Combobox(options, values=['本机磁盘 · 只读', '本机磁盘 · 可上传新文件'], state='readonly', width=1)
+    mode.pack(side='left', fill='x', expand=True)
+    info = line(body, '', 10, MINT)
+    info.pack(fill='x', pady=(6,10))
+    bar = tk.Frame(body, bg=body['bg'])
+    bar.pack(side='bottom', fill='x')
+    revoke_button = button(bar, '收回所选', revoke)
+    clear_button = button(bar, '全部收回', clear)
     button(bar, '完成', window.destroy, side='right')
+    active = table(body, ('device', 'mode', 'remaining'), ('当前授权设备', '权限', '剩余时间'))
+    active.configure(selectmode='browse', height=3)
+    active.column('mode', width=128)
+    active.column('remaining', width=98)
+    active.bind('<<TreeviewSelect>>', selection_changed)
     refresh()
-    poll()
+    window.after(1000, poll)
     return window

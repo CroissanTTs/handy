@@ -1,6 +1,7 @@
 """Ephemeral certificates, synthetic volumes, no desktop or real drive access."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -8,6 +9,65 @@ from tests.test_office_server import service, until
 from tests.test_pc_permissions import scoped, change
 from windows import file_grants as grants, file_transfer, pc_client, pc_pairing
 from windows.pc_client import PeerError
+
+
+def test_grant_list_selection_is_bound_to_one_issuance_even_with_identical_text():
+    clock = [100.]
+    book = grants.FileGrants(lambda: clock[0])
+    first, second = bytes(32), bytes([1])*32
+    leases = {key: SimpleNamespace(public=key, check=lambda **kwargs: None) for key in (first, second)}
+
+    def allow(cert, target=book):
+        target.allow(cert, writable=False, seconds=900, lease=leases[cert], label='同名设备')
+
+    allow(first)
+    allow(second)
+    (a, original, _), (b, other, _) = book.entries()
+    assert book.summary() == [('同名设备', False, 900)]*2
+    assert not book.revoke_if_current(b, original)
+    allow(first)
+    replacement = book.current(a)
+    assert replacement == original and replacement is not original
+    assert not book.revoke_if_current(a, original)
+    assert book.current(a) is replacement
+    second_ticket = book.bind(second, 'files-v2')
+    clock[0] += 42
+    assert book.entries()[1][1] is other and book.entries()[1][2] == 858
+    assert book.revoke_if_current(b, other)
+    with pytest.raises(PermissionError):
+        second_ticket.check()
+    assert book.current(a) is replacement
+    assert not book.revoke_if_current(b, other)
+    restarted = grants.FileGrants(lambda: clock[0])
+    allow(first, restarted)
+    assert not restarted.revoke_if_current(a, replacement)
+    assert restarted.bind(first, 'files-v2').scope == 'device'
+
+
+@pytest.mark.parametrize('reason', ['expired', 'lease', 'cleared'])
+def test_grant_list_stale_selection_never_targets_the_next_row(reason):
+    clock = [10.]
+    book = grants.FileGrants(lambda: clock[0])
+    first, second = bytes(32), bytes([1])*32
+    revoked = False
+
+    def check(**kwargs):
+        if revoked:
+            raise PermissionError()
+
+    book.allow(first, writable=True, seconds=5, lease=SimpleNamespace(public=first, check=check))
+    key, old, _ = book.entries()[0]
+    if reason == 'expired':
+        clock[0] += 5
+    elif reason == 'lease':
+        revoked = True
+    else:
+        book.revoke()
+    book.allow(second, writable=False, seconds=60, lease=SimpleNamespace(public=second, check=lambda **kw: None))
+    assert not book.revoke_if_current(key, old)
+    assert not book.revoke_if_current(key, None)
+    assert book.summary() == [('', False, 60)]
+    assert book.bind(second, 'files-v2').scope == 'device'
 
 
 @pytest.fixture

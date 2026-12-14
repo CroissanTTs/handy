@@ -28,7 +28,7 @@ class Device:
     def label(self):
         kind, key = identity(self.cert)
         name = ''.join(ch for ch in self.name if unicodedata.category(ch)[0] != 'C').strip()[:28]
-        return f'{"Handy 配对" if kind == "pc" else "安卓配对"}  ·  {name or "已配对设备"}  ·  {key.hex()[:12].upper()}'
+        return f'{"Handy 配对" if kind == "pc" else "安卓配对"}  ·  {key.hex()[:12].upper()}  ·  {name or "已配对设备"}'
 
 
 def paired_devices(receiver):
@@ -103,6 +103,14 @@ class FileGrants:
             else:
                 self._active.pop(identity(cert), None)
 
+    def revoke_if_current(self, key, expected):
+        """Revoke only the live grant selected in the local management window."""
+        with self._lock:
+            if expected is None or self.current(key) is not expected:
+                return False
+            del self._active[key]
+            return True
+
     def current(self, key):
         with self._lock:
             grant = self._active.get(key)
@@ -111,11 +119,14 @@ class FileGrants:
                 return None
             return grant
 
-    def summary(self):
+    def entries(self):
         with self._lock:
             now = self._clock()
-            return [(item.label, item.writable, max(1, int(item.deadline - now)))
+            return [(key, item, max(1, int(item.deadline - now)))
                     for key in list(self._active) if (item := self.current(key))]
+
+    def summary(self):
+        return [(grant.label, grant.writable, seconds) for _, grant, seconds in self.entries()]
 
     def bind(self, cert, codec):
         key = identity(cert)
