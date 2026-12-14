@@ -59,7 +59,7 @@ def defaults(folder):
     return '', ''
 
 
-def diagnose(counts, stage='', pending=False):
+def diagnose(counts, stage='', pending=False, *, active=False, rule_requested=False, rule=None):
     """No user-controlled error strings, input data, addresses or identifiers."""
     if pending:
         return '等待本机批准', '请核对两端安全码，逐组一致才允许。关闭窗口将停止测试。'
@@ -82,7 +82,15 @@ def diagnose(counts, stage='', pending=False):
         return '已拒绝其他来源', '请核对右侧是否为 Mac 的 Tailscale 地址。仍然只接受指定的 Mac。'
     if counts['accept_errors']:
         return '接收时出现异常', '尚未确认连接来源。接收端会继续等待，无需重新启动。'
-    return '尚未收到 TCP', '请在 Mac 上填写左侧的本机地址。普通 TCP 在本机就绪后，还需核对这里的计数。'
+    if not active:
+        return '尚未收到 TCP', '当前未监听。'
+    if rule_requested:
+        if rule is None:
+            return '正在监听 · 临时放行未确认', '请查看上方的放行提示。仅凭零次到达无法判断证书是否有问题。'
+        if not getattr(rule, 'enforced', False):
+            return '正在监听 · 核实临时放行中', '请在 Windows 核对管理员提示，等放行确认后再从 Mac 连接。'
+    title = '临时放行已确认' if rule_requested else '正在监听'
+    return title + ' · 尚未收到 TCP', '点「开始两次对照」。若未收到证书且使用代理，网络允许时可试「为此地址优先直连」。'
 
 
 def failure_text(error):
@@ -115,6 +123,7 @@ class CheckWindow:
         self.next_caption = 0
         self.pending = None
         self.opt_in = tk.BooleanVar(root, value=False)
+        self.rule_requested = False
         self.addresses = [tk.StringVar(root, value=value) for value in initial]
         root.title(WINDOW_NAME + '  ·  待机')
         root.configure(bg=BG)
@@ -172,7 +181,7 @@ class CheckWindow:
                              font=('Consolas', -px(19)), relief='flat', bd=px(6))
             entry.pack(fill='x')
             self.edits.append(entry)
-        label(main, '两边均填写 Tailscale IPv4，不加端口。Mac 选择「显示与控制」和「自动」。',
+        label(main, '两边均填 Tailscale IPv4，不加端口。监听就绪后，在 Mac 选择「对照 TCP 和 TLS」。',
               13, MUTED).pack(anchor='w', pady=(px(7), px(10)))
         actions = box(main)
         actions.pack(fill='x')
@@ -200,9 +209,9 @@ class CheckWindow:
             self.cards.append(value)
         detail = box(main, PANEL)
         detail.pack(fill='x', pady=(px(10), 0))
-        self.head = label(detail, '准备好后，再开始计时', 18, LIGHT, True)
+        self.head = label(detail, '尚未监听', 18, LIGHT, True)
         self.head.pack(anchor='w', padx=px(15), pady=(px(12), px(3)))
-        self.hint = label(detail, '测试使用临时身份。请在 Mac 使用独立测试入口，保留正式设备绑定。', 14, MUTED)
+        self.hint = label(detail, '核对两台设备的地址，点击「开始测试」。本次使用临时身份，保留正式绑定。', 14, MUTED)
         self.hint.pack(anchor='w', padx=px(15))
         review = box(detail, PANEL)
         review.pack(fill='x', padx=px(15), pady=px(12))
@@ -270,9 +279,11 @@ class CheckWindow:
             return
         for var, value in zip(self.addresses, (bind, peer)):
             var.set(value)
+        self.rule_requested = self.opt_in.get()
+        self.opt_in.set(False)
         self.set_active(True)
         self.timer.configure(text='正在准备', fg=MUTED)
-        self.rule_info.configure(text='本次未请求临时放行。', fg=MUTED)
+        self.rule_info.configure(text='正在准备监听…', fg=MUTED)
         self.stats.configure(text='等待连接')
         self.render(Counter(), '', False, active=False)
         self.root.title(WINDOW_NAME + '  ·  正在准备')
@@ -283,25 +294,29 @@ class CheckWindow:
         except Exception as error:
             self.stop('未能启动')
             self.root.title(WINDOW_NAME + '  ·  未能启动')
+            self.rule_info.configure(text='本次未请求临时放行。', fg=MUTED)
             self.head.configure(text='未能启动', fg=AMBER)
             self.hint.configure(text=failure_text(error))
             return
         self.deadline = clock() + DURATION
-        self.render(self.server.tally.copy(), '', False)
         self.timer.configure(text='07:00', fg=TEAL)
-        if self.opt_in.get():
+        if self.rule_requested:
+            self.rule_info.configure(text='等待管理员确认或核实临时规则…', fg=MUTED)
             try:
                 self.rule = TemporaryRule(bind, peer)
             except (OSError, ValueError, AttributeError):
                 self.rule_info.configure(text='未能请求临时放行。请检查工具完整性或停止测试。', fg=AMBER)
-        self.opt_in.set(False)
+        else:
+            self.rule_info.configure(text='本次未请求临时放行。', fg=MUTED)
+        self.render(self.server.tally.copy(), '', False)
 
     def render(self, counts, stage, pending, *, active=True):
         self.update_caption(counts, active, pending)
         for widget, kind in zip(self.cards, ('connections', 'hello', 'paired', 'ack')):
             value = counts[kind]
             widget.configure(text=str(value), fg=TEAL if value else MUTED)
-        title, hint = diagnose(counts, stage, pending)
+        title, hint = diagnose(counts, stage, pending, active=active,
+                               rule_requested=self.rule_requested, rule=self.rule)
         self.head.configure(text=title, fg=TEAL if counts['ack'] else AMBER)
         self.hint.configure(text=hint)
 
@@ -335,33 +350,33 @@ class CheckWindow:
     def tick(self):
         now = clock()
         if self.server:
-            server = self.server
             if now >= self.deadline:
                 self.stop('时间到')
-            elif server.done_at is not None:
+            elif self.server.done_at is not None:
                 self.stop('已断开')
-            else:
-                remaining = math.ceil(self.deadline - now)
-                self.timer.configure(text=f'{remaining//60:02d}:{remaining%60:02d}')
-                rows = server.pc_pairs.reviews()
-                self.show_review(rows[0] if rows else None)
-                counts = server.tally.copy()
-                self.render(counts, server.last_stage, bool(rows))
-                if server.first is not None:
-                    ms = max(0, round(1000*(server.first-server.active_at)))
-                    self.stats.configure(text=f'配置到首帧确认 {ms} ms   ·   已确认 {counts["ack"]} 帧   ·   断开后保留结果')
-                else:
-                    prefix = ''
-                    if server.last_arrival:
-                        age = max(0, int(now-server.last_arrival))
-                        prefix = f'最近 TCP 到达在 {age} 秒前   ·   '
-                    self.stats.configure(text=prefix + connection_metrics(counts))
         if self.rule:
             done, text = self.rule.poll(self.server is not None)
             self.rule_info.configure(text=text, fg=AMBER if done and (self.server or '核查' in text) else MUTED)
             if done:
                 self.rule = None
                 self.set_active(self.server is not None)
+        server = self.server
+        if server:
+            remaining = math.ceil(self.deadline - now)
+            self.timer.configure(text=f'{remaining//60:02d}:{remaining%60:02d}')
+            rows = server.pc_pairs.reviews()
+            self.show_review(rows[0] if rows else None)
+            counts = server.tally.copy()
+            self.render(counts, server.last_stage, bool(rows))
+            if server.first is not None:
+                ms = max(0, round(1000*(server.first-server.active_at)))
+                self.stats.configure(text=f'配置到首帧确认 {ms} ms   ·   已确认 {counts["ack"]} 帧   ·   断开后保留结果')
+            else:
+                prefix = ''
+                if server.last_arrival:
+                    age = max(0, int(now-server.last_arrival))
+                    prefix = f'最近 TCP 到达在 {age} 秒前   ·   '
+                self.stats.configure(text=prefix + connection_metrics(counts))
         if self.close_at is not None and (not self.rule or now >= self.close_at):
             self.root.destroy()
             return

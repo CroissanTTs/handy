@@ -95,6 +95,7 @@ class TemporaryRule:
             try:
                 self.probe = self._launch('Query')
             except OSError:
+                self.enforced = False
                 self.next_probe = now + 10
                 return False, '暂时无法核实规则状态，可随时停止测试。'
         if self.enforced:

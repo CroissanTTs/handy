@@ -110,6 +110,97 @@ def test_rule_cleanup_poll_does_not_stop_its_owner(monkeypatch):
     assert check.token in check.poll(False)[1]
 
 
+def test_failed_probe_withdraws_previously_confirmed_status(monkeypatch):
+    rule = rules.TemporaryRule.__new__(rules.TemporaryRule)
+    rule.process = SimpleNamespace(poll=lambda: None)
+    rule.probe = None
+    rule.next_probe = 0
+    rule.enforced = True
+
+    def unavailable(mode):
+        assert mode == 'Query'
+        raise OSError('private details')
+
+    monkeypatch.setattr(rule, '_launch', unavailable)
+    done, message = rule.poll(True)
+    assert not done and '无法核实' in message and 'private' not in message
+    assert not rule.enforced
+
+
+def listener_and_rule_guidance(window, monkeypatch):
+    assert '尚未监听' in window.head['text']
+    assert '开始测试' in window.hint['text']
+    assert '待机' in window.root.title()
+    window.root.update_idletasks()
+    idle_width = window.root.winfo_reqwidth()
+    window.start()
+    assert '正在监听' in window.head['text']
+    assert '开始两次对照' in window.hint['text']
+    assert '未请求' in window.rule_info['text']
+    window.stop()
+    assert '正在监听' not in window.head['text']
+
+    rule = SimpleNamespace(enforced=False, poll=lambda active: (False, '核实中'))
+    monkeypatch.setattr(ui, 'TemporaryRule', lambda *args: rule)
+    window.opt_in.set(True)
+    window.start()
+    assert '核实' in window.head['text'] and '未请求' not in window.rule_info['text']
+    assert '开始两次对照' not in window.hint['text']
+    assert '测试中' in window.root.title()
+    assert not window.opt_in.get()
+
+    def confirm(active):
+        assert active
+        rule.enforced = True
+        return False, '已确认'
+
+    rule.poll = confirm
+    window.tick()
+    assert '已确认' in window.head['text'] and '已确认' in window.rule_info['text']
+    assert '尚未收到 TCP' in window.head['text']
+    assert '未收到证书' in window.hint['text']
+    assert '使用代理' in window.hint['text'] and '网络允许' in window.hint['text']
+    assert '为此地址优先直连' in window.hint['text']
+    assert '代理' not in window.root.title()
+    window.root.update_idletasks()
+    assert window.root.winfo_reqwidth() == idle_width
+
+    counts = window.server.tally
+    for key, title in (('filtered', '拒绝'), ('accept_errors', '接收时出现异常'),
+                       ('connections', '未完成 TLS'), ('hello', '加密握手成功'),
+                       ('ack', '画面已确认')):
+        counts.clear()
+        counts[key] = 1
+        window.tick()
+        assert title in window.head['text']
+        assert '优先直连' not in window.hint['text']
+    counts.clear()
+    window.server.review = [dict(id='pending', check='SAMPLE')]
+    window.tick()
+    assert '等待本机批准' in window.head['text'] and not window.server.decisions
+    window.server.review = []
+    rule.poll = lambda active: (True, '放行已结束')
+    window.tick()
+    assert '未确认' in window.head['text'] and '开始两次对照' not in window.hint['text']
+    window.stop()
+    window.start()
+    assert '未请求' in window.rule_info['text'] and '正在监听' in window.head['text']
+
+
+def rule_request_failure_does_not_look_ready(window, monkeypatch):
+    def unavailable(*args):
+        raise OSError('private details')
+
+    monkeypatch.setattr(ui, 'TemporaryRule', unavailable)
+    window.opt_in.set(True)
+    window.start()
+    window.tick()
+    assert window.server and not window.rule
+    assert '未确认' in window.head['text'] and '未能请求' in window.rule_info['text']
+    assert '开始两次对照' not in window.hint['text']
+    assert 'private' not in window.hint['text'] and 'private' not in window.root.title()
+
+
 def run_window_case(case, monkeypatch):
     # Never create Tcl objects in the main test runner. A later TLS worker can
     # trigger cyclic GC there, finalizing a Tcl interpreter on the wrong thread.
@@ -224,11 +315,14 @@ def address_busy_stops_without_touching_other_apps(window, monkeypatch):
     window.opt_in.set(True)
     window.start()
     assert not window.server and not window.folder and not window.rule
+    assert not window.opt_in.get() and '未请求' in window.rule_info['text']
     assert '47993' in window.hint['text'] and 'private' not in window.hint['text']
     assert '未能启动' in window.root.title() and 'private' not in window.root.title()
 
 
-CASES = {case.__name__: case for case in (idle_validation_approval_and_timed_cleanup,
+CASES = {case.__name__: case for case in (listener_and_rule_guidance,
+                                          rule_request_failure_does_not_look_ready,
+                                          idle_validation_approval_and_timed_cleanup,
                                           new_session_must_reselect_exception_and_wait_for_cleanup,
                                           address_busy_stops_without_touching_other_apps)}
 
