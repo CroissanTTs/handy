@@ -4,15 +4,28 @@
 
 ## 在 Mac 应用内对照 TCP 和 TLS
 
-当终端能连通、应用却超时时，建议使用 [Apple 分支](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md) 的 HandyMac（构建 12 或更新版本）和 Windows 的 HandyCheck r3。构建 10 和 11 可以对照普通 TCP 和 TLS，但无法区分接收证书前后的握手失败。本轮不需要配对，也不需要另跑终端命令。
+当终端能连通、应用却超时时，建议使用 [Apple 分支](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md) 的 HandyMac（构建 12 或更新版本）和 Windows 的 HandyCheck r4。构建 10 和 11 可以对照普通 TCP 和 TLS，但无法区分接收证书前后的握手失败。本轮不需要配对，也不需要另跑终端命令。
 
-1. 先在 Mac 本机打开 HandyMac，核对左上角的构建号。构建 12 至 16 的对照步骤相同。以构建 16 为例，路径为 `build/Apple-016/HandyMac.app`。在「连接电脑」填 Windows 的地址，对应 HandyCheck 左侧「本机」地址。可省略端口。先不要连接。
+1. 先在 Mac 本机打开 HandyMac，核对左上角的构建号。构建 12 至 26 的对照步骤相同。在「连接电脑」填 Windows 的地址，对应 HandyCheck 左侧「本机」地址。可省略端口。先不要连接。
 2. 默认沿用 Mac 系统路径。如同一目标已在默认路径下失败，且当前网络允许直接连接，可勾选「为此地址优先直连」。选项只对当前内网数字地址生效，诊断与后续连接使用相同偏好。换地址或退出应用会清除这一选择，系统仍可能使用代理。
 3. 在 Windows 核对右侧是指定 Mac 的地址，手动开始一次测试。如需临时放行，在开始前勾选「仅本次放行指定 Mac」并核对管理员提示。等窗口显示放行确认再操作 Mac。一次测试最长 7 分钟。
 4. 在 Mac 选择「对照 TCP 和 TLS…」，核对目标和默认端口，点「开始两次对照」。若希望本机协作者读取匿名结果，请在开始前勾选「允许本机协作者读取匿名阶段摘要」，完成后保留窗口。不要发送安全码或原始日志。
-5. 在同一个 Windows 窗口核对计数增量。完整对照应增加 2 次 TCP 和 1 次 TLS，身份请求、配对和帧数均不增加。若只增加一次 TCP，需结合 Mac 的两个阶段判断哪次到达。换窗口或重新开始后不可沿用旧读数。
+5. 在同一个 Windows 窗口核对计数增量。完整对照应增加 2 次 TCP、1 次 ClientHello、1 次 TLS 成功和 1 次写出 hello。身份请求、配对和帧数均不增加。若只增加一次 TCP，需结合 Mac 的两个阶段判断哪次到达。换窗口或重新开始后不可沿用旧读数。
 
-Windows 协作者可在项目根目录用 PowerShell 运行 `./scripts/read-handy-check.ps1`。默认检查本项目 `dist` 下的 r3 解压目录，其他位置可传入 `-PackageDirectory`。脚本仅返回测试状态与累计数字，不会启动应用、发起连接、保存报告或推送 Git。若窗口不存在、同时存在多个候选窗口或标题无法识别，结果不带计数。这些情况都不能当作计数为零。读取 r2 时不返回新增的两项。
+经本机用户允许后，Windows 协作者可在项目根目录用 PowerShell 运行 `./scripts/read-handy-check.ps1`。默认检查本项目 `dist` 下 r4、r3 和 r2 的解压目录，其他位置可传入 `-PackageDirectory`。脚本仅返回测试状态与累计数字，不会启动应用、发起连接、保存报告或推送 Git。若窗口不存在、同时存在多个候选窗口或标题无法识别，结果不带计数。旧版缺少的字段会省略。这些情况都不能当作计数为零。
+
+### r4 的握手进度
+
+「收到 ClientHello」表示 Windows 的 TLS 库已处理到客户端的握手请求。普通 TCP 对照不会触发它。握手开始后客户端可能还没收到服务器证书。「已写出 hello」表示加密连接上的首条 Handy 消息已完成本机写入。只有 Mac 的「hello 核对通过」能确认对端收到并验证了它。
+
+如果经过 5 秒，握手请求已被识别但 TLS 尚未完成，「等待超过 5 秒」会加一。该连接最多等到握手开始后的第 10 秒。等待时间不会随数据到达反复延长。没有观察到 ClientHello 的连接仍按原来的 5 秒上限处理。TLS 完成后的身份认证仍限 5 秒。连接数上限、证书核对及人工批准不变。
+
+| 本轮 Windows 计数 | 下一步 |
+| --- | --- |
+| TCP 增加，ClientHello 没有增加 | 检查 Mac 第二次对照的路径、证书阶段和 Windows 的来源不符计数。单看普通 TCP 无法确定原因。 |
+| ClientHello 增加，TLS 成功没有增加 | Windows 已开始处理握手。结合 Mac 的证书阶段查看断点。延长计数只表示曾经等过，不代表最终超时。 |
+| TLS 成功增加，已写出 hello 没有增加 | 可能仍在写入或已中断。等 Mac 结束对照后核实最终状态。 |
+| 已写出 hello 增加 | 核对 Mac 是否收到且通过验证。此时仍未自动配对。 |
 
 ### Windows 显示零次到达时
 
@@ -66,4 +79,4 @@ r3 在底部和标题栏增加两项计数。**接收异常**记录系统接收�
 
 ## 本地构建
 
-在干净的 Windows x64 项目目录里用 Python 3.10 安装 `requirements-build.txt` 的锁定版本，执行 `python scripts/package-handy-check.py`。构建过程只运行无监听、无管理员提示的 `--self-test`，输出到 `dist`。源码树中可另行运行 `python -m pytest -q tests/test_pc_check_window.py tests/test_pc_synthetic_host.py`。完整协议回归另见仓库的测试说明。该本地包没有代码签名，仅供设备所有者联调。
+在干净的 Windows x64 项目目录里用 Python 3.10 安装 `requirements-build.txt` 的锁定版本，执行 `python scripts/package-handy-check.py`。构建过程只运行无监听、无管理员提示的 `--self-test`，输出到 `dist`。源码树中可另行运行 `python -m pytest -q tests/test_pc_check_window.py tests/test_pc_check_reader.py tests/test_pc_synthetic_host.py tests/test_pc_tls_progress.py`。完整协议回归另见仓库的测试说明。该本地包没有代码签名，仅供设备所有者联调。

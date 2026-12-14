@@ -64,7 +64,7 @@ class Companion:
         self.qr_image = None
         self.logs_window = None
         self.pc_hub = None
-        title = 'LAN Remote · Windows'
+        title = 'Handy  ·  Windows 0.11.0 RC 1'
         if runtime.connection_timeout_ms != 10000:
             title += f' · {runtime.connection_timeout_ms // 1000} 秒连接对照'
         root.title(title)
@@ -85,7 +85,8 @@ class Companion:
         outer.pack(fill='both', expand=True)
         heading = tk.Frame(outer, bg='#0b1220')
         heading.pack(fill='x')
-        self.label(heading, 'LAN Remote', 24).pack(side='left')
+        self.label(heading, 'Handy', 24).pack(side='left')
+        self.label(heading, '  Windows   /   0.11.0 RC 1', 10, '#96a9c4').pack(side='left', pady=(8,0))
         ttk.Button(heading, text='连接电脑', style='Accent.TButton', command=self.connect_pc).pack(side='right', padx=(10, 0))
         ttk.Button(heading, text='打开传输文件夹', command=self.open_transfers).pack(side='right')
         self.pc_banner = self.label(outer, '本机接收  /  电脑与移动设备', 11, '#b3c5d4')
@@ -123,7 +124,7 @@ class Companion:
         address_actions.pack(anchor='w', pady=(4, 12))
         ttk.Button(address_actions, text='更新二维码', command=self.update_qr).pack(side='left')
         ttk.Button(address_actions, text='复制地址', command=self.copy_address).pack(side='left', padx=(8, 0))
-        self.label(left, '手机扫码失败时，可以手动添加此地址。', 10, '#b3c5d4', '#111d30').pack(anchor='w')
+        self.label(left, 'Mac 与电脑直接填此地址。Android 可扫码或手动添加。', 10, '#b3c5d4', '#111d30').pack(anchor='w')
         self.label(left, '设备授权', 15, bg='#111d30').pack(anchor='w', pady=(24, 8))
         self.request_summary = tk.StringVar(value='暂无待处理请求')
         request_label = self.label(left, '', 11, '#b3c5d4', '#111d30')
@@ -369,12 +370,14 @@ class Companion:
         body = tk.Frame(window, padx=24, pady=20)
         body.pack(fill='both', expand=True)
         check = f"\n请核对两边的安全码  {item['check']}" if item.get('check') else ''
-        tk.Label(body, text=f"设备：{item['name']}\n来源：{item['address']}{check}\n\n允许后，该设备可查看和控制电脑、收发传输文件夹内的文件。\n请只允许您刚刚发起连接的设备。",
+        note = ('默认仅显示。请只选择需要的权限，稍后可在「已授权的电脑」中更改。' if check else
+                '允许后，该设备可查看和控制电脑、收发传输文件夹内的文件。')
+        tk.Label(body, text=f"设备：{item['name']}\n来源：{item['address']}{check}\n\n{note}\n请只允许您刚刚发起连接的设备。",
                  justify='left', wraplength=420, font=('Segoe UI', 11)).pack(anchor='w')
-        self.pc_clipboard = tk.BooleanVar(window, value=False)
+        self.pc_access = None
         if check:
-            tk.Checkbutton(body, text='同时允许此电脑在桌面连接期间读写剪贴板（含文件）',
-                           variable=self.pc_clipboard).pack(anchor='w', pady=(12, 0))
+            from windows.pc_ui import AccessForm
+            self.pc_access = AccessForm(body)
         buttons = tk.Frame(body)
         buttons.pack(anchor='e', pady=(20, 0))
         respond = lambda allow: self.respond_to_request(item['id'], allow)
@@ -404,12 +407,21 @@ class Companion:
     def respond_to_request(self, pairing_id, allow):
         if not self.approval_prompt:
             return
+        access = None
+        if allow and pairing_id.startswith('pc-'):
+            if not self.pc_access:
+                return
+            try:
+                access = self.pc_access.access()
+            except ValueError:
+                self.pc_access.changed()
+                return
         self.dismiss_approval_prompt()
         if self.closing or self.closed:
             return
         if allow:
             if pairing_id.startswith('pc-'):
-                self.allow_request(pairing_id, self.pc_clipboard.get())
+                self.allow_request(pairing_id, access=access)
             else:
                 self.allow_request(pairing_id)
         else:
@@ -426,11 +438,11 @@ class Companion:
             return
         self.allow_request(self.pending[index]['id'])
 
-    def allow_request(self, pairing_id, clipboard=False):
+    def allow_request(self, pairing_id, *, access=None):
         self.status.set('正在允许连接并验证设备身份…')
         def complete(ok):
             self.status.set('已允许连接' if ok else '授权未完成，请在对方设备重新连接')
-        self.background(lambda: self.runtime.approve_request(pairing_id, clipboard) if clipboard
+        self.background(lambda: self.runtime.approve_request(pairing_id, access=access) if access is not None
                         else self.runtime.approve_request(pairing_id), complete)
 
     def reject_request(self, pairing_id):

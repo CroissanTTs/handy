@@ -1,8 +1,9 @@
 """Bounded asyncio TLS office transport. No capture occurs before signed auth."""
 import asyncio
 import base64
-from collections import deque
+from collections import Counter, deque
 import concurrent.futures
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,8 @@ from windows.office_input_queue import LatestInputQueue
 MAX_JSON = 32768
 MAX_LOG = 262144
 IO_TIMEOUT = 5
+TLS_HANDSHAKE_TIMEOUT = 10
+_CLIENT_HELLO = ContextVar('handy_client_hello', default=None)
 FRAME_WRITE_TIMEOUT = 120.0
 MEDIA_STALL_TIMEOUT = 20.0
 MEDIA_POLL_INTERVAL = .25
@@ -44,6 +47,15 @@ STATUS_REASONS = {'office','first_frame','motion_cost','sparse_motion','video_en
 
 class ProtocolError(ValueError):
     pass
+
+
+def _note_client_hello(_ssl_object, _server_name, _context):
+    # OpenSSL calls this while processing ClientHello, including numeric
+    # targets without a name. Never store names, change certificates or
+    # treat progress as proof of identity.
+    notify = _CLIENT_HELLO.get()
+    if notify is not None:
+        notify()
 
 
 async def _timed(awaitable, timeout):
@@ -181,6 +193,7 @@ class _ViewSession:
         self.capture = None
         self.version3 = 'role' in config
         self.pc_ready = {}
+        self.pc_lease = None
         self.spatial = False
         self.claim = None
         self.worker = None
@@ -302,7 +315,8 @@ class _EncoderWorker:
 
 
 class _InputWorker:
-    def __init__(self, factory):
+    def __init__(self, factory, *, lease=None):
+        self.lease = lease
         self.queue = LatestInputQueue(maxsize=128)
         self.closed = threading.Event()
         self.failed = threading.Event()
@@ -322,12 +336,16 @@ class _InputWorker:
             self.ready.set()
             advance_pointer = getattr(target, 'advance_pointer', None)
             while not self.closed.is_set():
+                if self.lease is not None and self.lease.cancelled.is_set():
+                    break
                 try:
                     interval = advance_pointer() if advance_pointer is not None else .05
                     event = self.queue.get(timeout=interval)
                 except queue.Empty:
                     continue
                 if not self.closed.is_set():
+                    if self.lease is not None and self.lease.cancelled.is_set():
+                        break
                     if event.get('type') == '_mobile_paste':
                         self._paste(target, event)
                     else:
@@ -405,6 +423,7 @@ class OfficeReceiver:
         self.fps = max(1, min(60, int(fps)))
         self._thread = self._loop = self._listener = None
         self._connections = set()
+        self._tls_counts = Counter()
         self._active = False
         self._viewer = None
         self._collaborators = {}
@@ -443,6 +462,8 @@ class OfficeReceiver:
                 return
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.minimum_version = ssl.TLSVersion.TLSv1_2
+            if ssl.HAS_SNI:
+                context.sni_callback = _note_client_hello
             if ssl.HAS_ALPN:
                 context.set_alpn_protocols([SPATIAL_ALPN])
             context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
@@ -658,6 +679,11 @@ class OfficeReceiver:
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    def _session_access(self, lease):
+        return lease.access
+
+    allow_remote_resize = True
+
     def _authorize(self, cert):
         if isinstance(cert, bytes):
             self.pc_pairs.require(cert)
@@ -687,6 +713,48 @@ class OfficeReceiver:
             result = await worker.paste(content, lambda: self._authorize(cert))
         await self._write(writer, lock, b'J', dict(type='paste_result', result=result))
 
+    async def _accept_tls(self, raw, protocol):
+        # Match the Apple client's ten-second handshake window only
+        # after a ClientHello. A silent TCP probe or partial record
+        # still loses its slot at five seconds. Neither deadline slides.
+        loop = asyncio.get_running_loop()
+        started = expired = False
+        counts = self._tls_counts
+
+        def started_tls():
+            nonlocal started
+            if not started:
+                started = True
+                counts['client_hello'] += 1
+
+        # The SSL context is shared. Each transport's callbacks inherit
+        # its own task context, never the progress of another socket.
+        token = _CLIENT_HELLO.set(started_tls)
+        try:
+            pending = loop.create_task(loop.connect_accepted_socket(
+                lambda: protocol, raw, ssl=self._context,
+                ssl_handshake_timeout=TLS_HANDSHAKE_TIMEOUT))
+        finally:
+            _CLIENT_HELLO.reset(token)
+
+        def check_progress():
+            nonlocal expired
+            if not pending.done():
+                if started:
+                    counts['tls_extended'] += 1
+                else:
+                    expired = pending.cancel()
+
+        timer = loop.call_later(IO_TIMEOUT, check_progress)
+        try:
+            return await pending
+        except asyncio.CancelledError:
+            if expired:
+                raise asyncio.TimeoutError from None
+            raise
+        finally:
+            timer.cancel()
+
     async def _connection(self, raw):
         connection_started=time.monotonic()
         writer = capture = worker = encoder = None
@@ -705,8 +773,7 @@ class OfficeReceiver:
             loop = asyncio.get_running_loop()
             reader = asyncio.StreamReader(limit=MAX_JSON + 5)
             protocol = asyncio.StreamReaderProtocol(reader)
-            transport, _ = await loop.connect_accepted_socket(lambda: protocol, raw, ssl=self._context,
-                                                              ssl_handshake_timeout=IO_TIMEOUT)
+            transport, _ = await self._accept_tls(raw, protocol)
             writer = asyncio.StreamWriter(transport, protocol, reader, loop)
             stage = 'hello'
             nonce = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
@@ -745,7 +812,13 @@ class OfficeReceiver:
                         raise ValueError('Unsupported key')
                     key.verify(signature, ('LRO1\n' + self._host_hash + '\n' + nonce).encode('ascii'),
                                padding.PKCS1v15(), hashes.SHA256())
-                self._authorize(cert)
+                lease = self.pc_pairs.lease(cert) if pc else None
+                if not pc:
+                    self._authorize(cert)
+                if pc:
+                    access = self._session_access(lease)
+                if pc and files and not access.files:
+                    raise PermissionError()
             except Exception as exc:
                 raise _SessionError(-2, 'Authorization failed') from exc
             if paste:
@@ -758,12 +831,21 @@ class OfficeReceiver:
             if files or clipboard:
                 stage = 'clipboard' if clipboard else 'files'
                 viewer = self.pc_viewer
-                def authorize():
+                def check_active():
                     try:
-                        if clipboard:
-                            if not viewer or self.pc_viewer is not viewer or viewer[0] != cert:
-                                raise PermissionError()
-                            self.pc_pairs.require(cert, clipboard=True)
+                        if lease is not None:
+                            lease.check()
+                        if clipboard and (not access.clipboard or not viewer or
+                                          self.pc_viewer is not viewer or viewer[0] != cert):
+                            raise PermissionError()
+                    except PermissionError as exc:
+                        raise _SessionError(-8 if clipboard else -4, 'Authorization revoked') from exc
+
+                def authorize():
+                    check_active()
+                    try:
+                        if lease is not None:
+                            lease.check(refresh=True)
                         else:
                             self._authorize(cert)
                     except PermissionError as exc:
@@ -775,11 +857,12 @@ class OfficeReceiver:
                 if clipboard:
                     from windows import pc_clipboard
                     authorize()
-                    operation = pc_clipboard.serve(self.data, writer, receive, send, authorize)
+                    operation = pc_clipboard.serve(self.data, writer, receive, send, authorize, check_active=check_active)
                 else:
-                    operation = file_transfer.serve(self.data, reader, writer, receive, send, authorize)
+                    operation = file_transfer.serve(self.data, reader, writer, receive, send, authorize,
+                                                    check_active=check_active if pc else None)
                 tasks = [loop.create_task(operation),
-                         loop.create_task(self._revocation(cert, None, authorize if clipboard else None))]
+                         loop.create_task(self._revocation(cert, None, check_active if clipboard else None, lease=lease))]
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()
@@ -788,6 +871,16 @@ class OfficeReceiver:
                 return
             spatial = version3 and ssl.HAS_ALPN and writer.get_extra_info('ssl_object').selected_alpn_protocol() == SPATIAL_ALPN
             configuration = _view_config(await _timed(self._read(reader), IO_TIMEOUT),version3,spatial=spatial) if version2 else None
+            if pc:
+                try:
+                    lease.check(refresh=True)
+                except PermissionError as exc:
+                    raise _SessionError(-4, 'Authorization revoked') from exc
+                if not (access.control if configuration['role'] == 'controller' else access.view):
+                    raise _SessionError(-2, 'Permission not granted')
+                if not access.control or not self.allow_remote_resize:
+                    configuration['adapt'] = False
+                    configuration.pop('display_target', None)
             with self._claim_lock:
                 if self._active or (not version3 and self._collaborators):
                     raise _SessionError(-3, 'Office session already active')
@@ -814,10 +907,18 @@ class OfficeReceiver:
                 if pc:
                     # UI hints apply only to PC clients. Each sensitive operation
                     # still runs its own authorization and revocation checks.
-                    features = ['input', 'files-v1']
+                    view.pc_lease = lease
+                    features = []
+                    if access.control:
+                        features.append('input')
+                    if access.files:
+                        features.append('files-v1')
                     if not controller:
-                        features.extend(['reconfigure', 'display-mode', 'viewport', 'h264'])
-                        if self.pc_pairs.devices().get(cert.hex(), {}).get('clipboard') is True:
+                        features.append('reconfigure')
+                        if access.control and self.allow_remote_resize:
+                            features.extend(['display-mode', 'viewport'])
+                        features.append('h264')
+                        if access.clipboard:
                             features.append('clipboard-v1')
                     view.pc_ready = dict(platform='windows', capabilities=features)
                 view.spatial = spatial
@@ -828,7 +929,9 @@ class OfficeReceiver:
                     self._log_config(configuration)
             else:
                 capture = self.capture_factory()
-            worker = _InputWorker((lambda:self._input_owner(claim, smooth=controller)) if version3 else self.input_factory)
+            if not pc or access.control:
+                factory = (lambda:self._input_owner(claim, smooth=controller)) if version3 else self.input_factory
+                worker = _InputWorker(factory, lease=lease)
             if version3 and not pc:
                 mobile_session = nonce
                 self._mobile_sessions[nonce] = (cert, ready, worker)
@@ -844,7 +947,7 @@ class OfficeReceiver:
                      self._frames(writer, lock, capture, encoder, closing, ready))
             tasks = [loop.create_task(_at('input', self._inputs(reader, worker, ready, last_seen, encoder, view))),
                      loop.create_task(_at('frame', media)),
-                     loop.create_task(_at('authorization', self._revocation(cert, worker))),
+                     loop.create_task(_at('authorization', self._revocation(cert, worker, lease=lease))),
                      loop.create_task(_at('heartbeat', self._heartbeat(writer, lock, ready, last_seen)))]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
@@ -933,6 +1036,8 @@ class OfficeReceiver:
         times = deque()
         while True:
             value = await self._read(reader)
+            if view is not None and view.pc_lease is not None and view.pc_lease.cancelled.is_set():
+                raise _StageFailure('authorization', _SessionError(-4, 'Authorization revoked'))
             pong = value.get('type') == 'pong'
             ack = value.get('type') == 'ack'
             config = value.get('type') == 'config'
@@ -949,6 +1054,9 @@ class OfficeReceiver:
                 if view is None:
                     raise ProtocolError('View configuration requires v2')
                 value = _view_config(value,view.version3,view.config.get('role'),view.spatial)
+                if worker is None or (view.pc_lease is not None and not self.allow_remote_resize):
+                    value['adapt'] = False
+                    value.pop('display_target', None)
             elif video_error:
                 if view is None or set(value) != {'type'}:
                     raise ProtocolError('Invalid video fallback')
@@ -964,7 +1072,7 @@ class OfficeReceiver:
             times.append(now)
             if config:
                 old = view.config
-                if any(old.get(k) != value.get(k) for k in ('width','height','display','adapt','display_target')):
+                if worker is not None and any(old.get(k) != value.get(k) for k in ('width','height','display','adapt','display_target')):
                     worker.apply({'type':'stop'})
                 view.update(value)
                 if view.version3:
@@ -1001,6 +1109,8 @@ class OfficeReceiver:
                 return
             if not ready.is_set():
                 raise ProtocolError('Input before initial frame')
+            if worker is None:
+                raise _SessionError(-2, 'Input not granted')
             worker.apply(value)
 
     def _input_owner(self, claim, *, smooth=False):
@@ -1328,13 +1438,15 @@ class OfficeReceiver:
             if reader is not None:
                 await reader.close()
 
-    async def _revocation(self, cert, worker, check=None):
+    async def _revocation(self, cert, worker, check=None, *, lease=None):
         while True:
             await asyncio.sleep(1)
             try:
+                if lease is not None:
+                    lease.check(refresh=True)
                 if check is not None:
                     check()
-                else:
+                elif lease is None:
                     self._authorize(cert)
             except PermissionError as exc:
                 raise _SessionError(-4, 'Authorization revoked') from exc

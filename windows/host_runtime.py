@@ -261,9 +261,12 @@ class HostRuntime:
                                'address': item.get('address', ''), 'legacy': True})
         return result
 
-    def approve_request(self, pairing_id, clipboard=False):
+    def approve_request(self, pairing_id, clipboard=False, *, access=None):
         if pairing_id.startswith('pc-'):
-            return bool(self.office and self.office.pc_pairs.decide(pairing_id, True, clipboard))
+            if access is None and not clipboard:
+                from windows.pc_pairing import Access
+                access = Access()
+            return bool(self.office and self.office.pc_pairs.decide(pairing_id, True, clipboard, access=access))
         item = next((item for item in self.pending() if item.get('id') == pairing_id), None)
         if item is None:
             raise ValueError('该请求已结束，请让手机重新连接')

@@ -11,13 +11,25 @@ from PIL import Image
 from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input_queue import LatestInputQueue
-from windows.pc_client import PeerError, StreamWake
+from windows.pc_client import PeerError, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
 from windows.pc_controls import fit
+
+
+MEDIA_PONG_INTERVAL = 3.0
 
 
 def configuration(strategy='auto', adapt=False, rate=4096):
     return dict(type='config', width=1920, height=1080, display=True, adapt=adapt,
                 video=strategy != 'office', strategy=strategy, rate_kbps=rate, role='display')
+
+
+def _frame_fields(header, raw):
+    """Apply the same geometry limits to prefixes and complete frames."""
+    version, flags, seq, w, h, x, y, visible, *counts = header.unpack_from(raw)
+    if (version != 1 or flags > 3 or visible > 1 or x >= w or y >= h
+            or max(w, h) > 4096 or w * h > 8847360):
+        return None
+    return flags, seq, w, h, x, y, visible, counts
 
 
 def rectangle(x, y, w, h, width, height):
@@ -85,7 +97,8 @@ class ReceiverFeatures:
 
 
 class Decoder:
-    def __init__(self):
+    def __init__(self, *, source_platform=''):
+        self._restart_after_tiles = source_platform == 'macos'
         self.canvas = self.snapshot = self.video = self.partial = None
         self._native_frame = None
         self._rgb = self._scaled_rgb = None
@@ -104,20 +117,23 @@ class Decoder:
         header = HEADER if kind == b'F' else VIDEO_HEADER
         if not header.size <= len(raw) <= MAX_FRAME:
             raise PeerError('画面包长度异常')
-        version, flags, seq, w, h, x, y, visible, *counts = header.unpack_from(raw)
-        if (version != 1 or flags > 3 or visible > 1 or x >= w or y >= h
-                or max(w, h) > 4096 or w * h > 8847360):
+        fields = _frame_fields(header, raw)
+        if fields is None:
             raise PeerError('画面参数异常')
+        flags, seq, w, h, x, y, visible, counts = fields
         if self.partial is not None and (kind != b'F' or self.partial != seq or flags & 1):
             raise PeerError('画面分片不连续')
         size = (w, h)
         if kind == b'F':
+            # Mac stops its encoder even for a cursor-only tile packet. Retain
+            # the displayed pixels for patches, but retire the AVC predictor.
+            if flags & 1 or self._restart_after_tiles:
+                self.video = None
             if flags & 1:
                 self.canvas = Image.new('RGB', size)
                 self.tiles.clear()
                 self.dirty = True
                 self._box = (0, 0, w, h)
-                self.video = None
             if self.canvas is None or self.canvas.size != size:
                 raise PeerError('缺少首帧')
             copies, patches = counts
@@ -194,17 +210,25 @@ class Decoder:
         import av
         if reset:
             self.video = av.CodecContext.create('h264', 'r')
-            # Slice threading keeps one-picture-in/one-picture-out latency.
-            self.video.thread_count = 2
+            # With this FFmpeg build, parallel slice decoding can conceal
+            # missing slices without setting is_corrupt. Keep RGB conversion
+            # parallel, but decode one full access unit on one worker.
+            self.video.thread_count = 1
             self.video.thread_type = 'SLICE'
+            self.video.options = {'err_detect': 'explode'}
             self._rgb = av.video.reformatter.VideoReformatter()
             self._scaled_rgb = av.video.reformatter.VideoReformatter()
+        if self.video is None:
+            raise ValueError('Missing AVC reference')
         frame, = self.video.decode(av.Packet(raw))
+        if frame.is_corrupt or (reset and not frame.key_frame):
+            raise ValueError('Invalid AVC picture')
         if frame.width != w + w % 2 or frame.height != h + h % 2:
             raise ValueError()
-        self._native_frame = frame
         plane = self._rgb.reformat(frame, format='rgb24', threads=2).planes[0]
-        return Image.frombytes('RGB', (w, h), plane, 'raw', 'RGB', plane.line_size, 1)
+        image = Image.frombytes('RGB', (w, h), plane, 'raw', 'RGB', plane.line_size, 1)
+        self._native_frame = frame
+        return image
 
     def preview(self, size):
         """Prepare the exact viewport on the decoder thread. Preserve the full canvas."""
@@ -223,6 +247,61 @@ class Decoder:
         return self.snapshot.resize(size, Image.Resampling.BILINEAR)
 
 
+class SessionTraffic:
+    """One desktop connection. Retain counters only, never payloads or input."""
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._received = self._sent = self._media = self._pending = 0
+        self._unclassified = 0
+        self._decoded = self._presented = 0
+        self._base = self._since = self._rates = None
+
+    def begin(self, *, buffered=0):
+        # Start at the first state. Bytes coalesced behind it in the same
+        # read belong in the first rate sample. Handshake bytes stay in totals.
+        with self._lock:
+            if self._base is None:
+                self._base = (self._received - buffered, self._sent, 0, 0, 0)
+                self._since = self._clock()
+
+    def record(self, *, received=0, sent=0, media=0, decoded=0, presented=0,
+               pending=None, unclassified=None):
+        with self._lock:
+            if pending is not None:
+                self._pending = pending
+            classified = unclassified is not None and unclassified < self._unclassified
+            if unclassified is not None:
+                self._unclassified = unclassified
+            active = received or sent or media or decoded or presented or classified
+            if self._since is None and self._base is not None and active:
+                self._since = self._clock()
+            self._received += received
+            self._sent += sent
+            self._media += media
+            self._decoded += decoded
+            self._presented += presented
+
+    def snapshot(self):
+        with self._lock:
+            if self._since is not None:
+                now = self._clock()
+                elapsed = now - self._since
+                if elapsed >= 1:
+                    # Include partial headers in raw totals immediately. Assign
+                    # their downlink and media rates to the same sample.
+                    totals = (self._received - self._unclassified, self._sent, self._media,
+                              self._decoded, self._presented)
+                    delta = [new - old for new, old in zip(totals, self._base)]
+                    self._rates = {name: n / elapsed for name, n in
+                                   zip(('down', 'up', 'media', 'decoded', 'presented'), delta)}
+                    self._base = totals
+                    self._since = now if any(delta) else None
+            return dict(received_bytes=self._received, sent_bytes=self._sent, media_bytes=self._media,
+                        decoded_frames=self._decoded, presented_frames=self._presented,
+                        pending_bytes=self._pending, rates=self._rates.copy() if self._rates else None)
+
+
 class Desktop:
     def __init__(self, peer, *, ack_on_paint=False):
         self.peer = peer
@@ -236,18 +315,33 @@ class Desktop:
         self.ack_on_paint = ack_on_paint
         self.viewport = None
         self.preview = None, None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._geometry = None
+        self._generation = 0
+        self._held = {}
+        self._repair_progress = None
+        self._repair_sequence = None
+        self._video_fallback = False
+        self._last_media_pong = None
+        self.waiting_for_frame = False
         self._pending = OrderedDict()
         self._shown = deque(maxlen=240)
         self._started = time.perf_counter()
-        self._media = self._skipped = 0
+        self._skipped = 0
+        self.traffic = SessionTraffic()
+        self._packets = None
 
     def send(self, event):
         action = event.get('type')
         if action == 'config' and not self.receiver.supports('reconfigure'):
             return
-        if action not in ('ack', 'pong', 'video_error', 'stop', 'config') and not self.receiver.supports('input'):
-            return
+        with self._lock:
+            if action not in ('ack', 'pong', 'video_error', 'stop', 'config'):
+                if self.waiting_for_frame or not self.receiver.supports('input'):
+                    return
+            self._enqueue(event)
+
+    def _enqueue(self, event):
         if not self.peer.cancelled.is_set():
             try:
                 self.commands.put_nowait(event)
@@ -257,6 +351,109 @@ class Desktop:
             except queue.Full:
                 self.error = PeerError('网络拥堵，已断开以释放按键')
                 self.peer.cancel()
+
+    def _check_repair(self, now):
+        if self._repair_progress is not None and now - self._repair_progress > STREAM_TIMEOUT:
+            raise StreamLost('远端长时间未提供新画面，连接已中断')
+
+    def _receiving(self, kind, prefix, size, age):
+        """An incomplete frame can make progress without being safe to ACK."""
+        # A Windows sender cannot insert ping into a single large media
+        # packet. Its independent peer lease keeps running during that write.
+        windows = self.receiver.platform == 'windows' and age >= MEDIA_PONG_INTERVAL
+        if not windows and self._repair_progress is None:
+            return
+        header = HEADER if kind == b'F' else VIDEO_HEADER
+        if len(prefix) <= header.size:
+            return
+        fields = _frame_fields(header, prefix)
+        if fields is None:
+            return
+        flags, seq, w, h, _, _, _, counts = fields
+        if kind == b'F':
+            copies, patches = counts
+            if (copies > 1 or patches > 4096 or not (copies or patches)
+                    or size < HEADER.size + copies * COPY.size + patches * PATCH.size):
+                return
+        else:
+            if not flags & 2 or size != VIDEO_HEADER.size + counts[0]:
+                return
+            start = bytes(prefix[header.size:header.size + 4])
+            if kind == b'V' and not start.startswith(b'\xff\xd8'):
+                return
+            if kind == b'H' and not start.startswith((b'\x00\x00\x01', b'\x00\x00\x00\x01')):
+                return
+        with self._lock:
+            if self._geometry is not None and self._geometry != (w, h):
+                return
+            now = time.monotonic()
+            self._check_repair(now)
+            if self._repair_progress is not None:
+                if self._repair_sequence is not None:
+                    if kind != b'F' or seq != self._repair_sequence or flags & 1:
+                        return
+                elif kind != b'V' and not flags & 1:
+                    return
+                if self._video_fallback and kind == b'H':
+                    return
+                self._repair_progress = now
+            if windows and (self._last_media_pong is None
+                            or now - self._last_media_pong >= MEDIA_PONG_INTERVAL):
+                self._last_media_pong = now
+                self.send(dict(type='pong'))
+
+    def _take_commands(self):
+        """Only the TLS owner takes batches. Track dispatched downs, not UI intent."""
+        with self._lock:
+            if self._repair_progress is not None:
+                self._check_repair(time.monotonic())
+            batch = []
+            for _ in range(min(32, self.commands.qsize())):
+                event = self.commands.get(block=False)
+                batch.append(event)
+                kind = event['type']
+                if kind in ('key', 'button', 'pointer_button'):
+                    field = 'code' if kind == 'key' else 'button'
+                    identity = field, event[field]
+                    if event['down']:
+                        self._held[identity] = None
+                    else:
+                        self._held.pop(identity, None)
+            return batch
+
+    def _invalidate_locked(self):
+        # A partially written TLS packet must finish. Release its held controls
+        # without coordinates and discard stale actions still in our own queue.
+        self.waiting_for_frame = True
+        self._repair_sequence = None
+        # A repeated state change or ping is not progress. A large multipart
+        # image may take much longer than the stall limit on a slow link.
+        if self._repair_progress is None:
+            self._repair_progress = time.monotonic()
+        self._pending.clear()
+        self.preview = None, None
+        try:
+            self.frames.get_nowait()
+        except queue.Empty:
+            pass
+        queued = [self.commands.get(block=False) for _ in range(self.commands.qsize())]
+        for field, number in reversed(self._held):
+            kind = 'key' if field == 'code' else 'button'
+            self._enqueue({'type': kind, field: number, 'down': False})
+        for event in queued:
+            if event['type'] in ('pong', 'config', 'stop', 'video_error'):
+                self._enqueue(event)
+
+    def _display_state(self, state):
+        w, h = state.get('width'), state.get('height')
+        if (state.get('display') is not True or type(w) is not int or type(h) is not int
+                or min(w, h) < 1 or max(w, h) > 4096 or w * h > 8847360):
+            raise PeerError('桌面尺寸无效')
+        with self._lock:
+            if self._geometry is not None and self._geometry != (w, h):
+                self._generation += 1
+                self._invalidate_locked()
+            self._geometry = w, h
 
     def presented(self, sequence):
         """Confirm an applied frame cumulatively. Never ACK a resize or stale callback."""
@@ -269,8 +466,12 @@ class Desktop:
                 if key == sequence:
                     break
             self._shown.append((now, now - received, decode))
-        self.send(dict(type='ack', sequence=sequence))
-        return True
+            self.traffic.record(presented=1)
+            self.waiting_for_frame = False
+            if getattr(self.peer, 'phase', None) == 'frame':
+                self.peer.stage('stream')
+            self.send(dict(type='ack', sequence=sequence))
+            return True
 
     def metrics(self):
         now = time.perf_counter()
@@ -279,14 +480,20 @@ class Desktop:
                 self._shown.popleft()
             count = len(self._shown)
             interval = max(.25, min(2, now - self._started))
+            packets = self._packets
             return dict(fps=round(count / interval),
                         local_ms=round(1000 * sum(f[1] for f in self._shown) / max(1, count)),
                         decode_ms=round(1000 * sum(f[2] for f in self._shown) / max(1, count)),
-                        skipped=self._skipped, media_bytes=self._media)
+                        pending_commands=self.commands.qsize(), pending_paints=len(self._pending),
+                        pending_packets=packets.qsize() if packets is not None else 0,
+                        skipped=self._skipped, **self.traffic.snapshot())
+
+    def _new_decoder(self):
+        return Decoder(source_platform=self.receiver.platform)
 
     def _decode(self, packets, wake):
-        decoder = Decoder()
-        fallback = False
+        decoder = self._new_decoder()
+        generation = 0
         decode = 0
         try:
             while not self.peer.cancelled.is_set():
@@ -294,84 +501,127 @@ class Desktop:
                 if item is None:
                     return
                 wake.notify()
-                kind, value, received = item
+                kind, value, received, revision = item
+                if revision != self._generation:
+                    continue
+                if revision != generation:
+                    generation, decoder, decode = revision, self._new_decoder(), 0
+                # After a failed video packet, only JPEG or a complete PNG
+                # reset can restore a canvas. Ignore queued prediction data.
+                if self._video_fallback and decoder.partial is None and kind != b'V':
+                    if kind != b'F' or len(value) < HEADER.size or not value[1] & 1:
+                        continue
                 start = time.perf_counter()
                 try:
                     frame = decoder.decode(kind, value)
                 except VideoError:
-                    if not fallback:
+                    with self._lock:
+                        if revision != self._generation:
+                            continue
+                        self._invalidate_locked()
+                        self._video_fallback = True
+                        decoder = self._new_decoder()
                         self.send(dict(type='video_error'))
-                        fallback = True
                     decode = 0
                     continue
                 decode += time.perf_counter() - start
                 if frame is None:
+                    with self._lock:
+                        if revision != self._generation:
+                            continue
+                        if self._geometry is not None and decoder.canvas.size != self._geometry:
+                            raise PeerError('画面与桌面尺寸不匹配')
+                        if self._repair_progress is not None:
+                            self._repair_sequence = decoder.partial
+                            if len(value) > HEADER.size:
+                                self._repair_progress = time.monotonic()
                     continue
-                # A cursor packet can overlay JPEG/AVC without changing pixels.
-                if kind != b'F' or len(value) > HEADER.size or value[1] & 1:
-                    self.codec = {b'H': 'h264', b'V': 'jpeg', b'F': 'png'}[kind]
-                if kind != b'H':
-                    fallback = False
                 viewport = self.viewport
+                preview = None, None
                 if viewport and min(viewport) > 1:
                     size = fit(frame[1].size, viewport)[2:]
                     source, scaled = self.preview
-                    if size == frame[1].size:
-                        self.preview = None, None
-                    elif source is not frame[1] or scaled.size != size:
-                        self.preview = frame[1], decoder.preview(size)
+                    if size != frame[1].size:
+                        if source is not frame[1] or scaled.size != size:
+                            scaled = decoder.preview(size)
+                        preview = frame[1], scaled
                 # Only replace completed snapshots. All reference frames and
                 # tile fragments reach the decoder, in order, before this point.
-                try:
-                    stale = self.frames.get_nowait()
-                except queue.Empty:
-                    stale = None
                 with self._lock:
+                    if revision != self._generation:
+                        continue
+                    if self._geometry is not None and frame[1].size != self._geometry:
+                        raise PeerError('画面与桌面尺寸不匹配')
+                    self._geometry = frame[1].size
+                    self.preview = preview
+                    self._repair_progress = None
+                    self._repair_sequence = None
+                    self._video_fallback = False
+                    self.traffic.record(decoded=1)
+                    if kind != b'F' or len(value) > HEADER.size or value[1] & 1:
+                        self.codec = {b'H': 'h264', b'V': 'jpeg', b'F': 'png'}[kind]
+                    try:
+                        stale = self.frames.get_nowait()
+                    except queue.Empty:
+                        stale = None
                     if stale is not None:
                         self._pending.pop(stale[0], None)
                         self._skipped += 1
                     self._pending[frame[0]] = received, decode
                     if len(self._pending) > 64:
                         self._pending.popitem(last=False)
+                    self.frames.put_nowait(frame)
+                    if not self.ack_on_paint:
+                        self.presented(frame[0])
                 decode = 0
-                self.frames.put_nowait(frame)
-                if not self.ack_on_paint:
-                    self.presented(frame[0])
         except Exception as exc:
             self.error = exc if isinstance(exc, PeerError) else PeerError('画面解码失败')
             self.peer.cancel()
             wake.notify()
 
     def run(self, config):
-        channel = self.peer.connect('adaptive-v3')
-        packets = queue.Queue(maxsize=4)
+        channel = self.peer.connect('adaptive-v3', traffic=self.traffic)
+        packets = self._packets = queue.Queue(maxsize=4)
         wake = self.wake = StreamWake()
         worker = None
         try:
             with channel.sock:
                 channel.send(config)
-                ready = channel.receive('ready')
+                try:
+                    ready = channel.receive('ready')
+                except SessionBusy as exc:
+                    # The previous input owner can still be releasing keys.
+                    # Spend only the remaining pinned display retries. Never
+                    # evict the owner or retry a fresh/manual connection.
+                    pin = self.peer.resume_pin
+                    if (pin and self.peer.fingerprint == pin and not self.peer.cancelled.is_set()
+                            and config.get('role') == 'display' and config.get('display') is True):
+                        raise StreamLost(str(exc)) from exc
+                    raise
                 if ready.get('codec') != 'adaptive-v3' or ready.get('tile') != 64:
                     raise PeerError('接收端没有启用兼容的桌面协议')
                 self.receiver = ReceiverFeatures(ready)
+                self.peer.stage('frame')
                 self._started = time.perf_counter()
                 worker = threading.Thread(target=self._decode, args=(packets, wake),
                                           name='Handy desktop decoder', daemon=True)
                 worker.start()
-                for kind, value in channel.duplex(self.commands, self.peer.cancelled,
-                                                  wake, lambda: not packets.full()):
+                for kind, value in channel.duplex(self._take_commands, self.peer.cancelled,
+                                                  wake, lambda: not packets.full(), desktop_stream=True,
+                                                  on_partial=self._receiving):
                     if kind == b'J':
                         if value['type'] == 'ping':
                             self.send(dict(type='pong'))
                         elif value['type'] == 'status':
                             self.status = value
+                        elif value['type'] == 'state':
+                            self._display_state(value)
                         continue
-                    with self._lock:
-                        self._media += len(value) + 5
-                    packets.put_nowait((kind, value, time.perf_counter()))
+                    packets.put_nowait((kind, value, time.perf_counter(), self._generation))
         finally:
             self.peer.cancel()
             self.wake = None
+            self._packets = None
             if worker is not None and worker.is_alive():
                 try:
                     packets.put_nowait(None)

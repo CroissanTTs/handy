@@ -39,11 +39,25 @@ def main():
         with patch.object(Hidden, 'grab_set'):
             app.show_approval_prompt(dict(id='pc-id', name='TEST', address='192.0.2.1',
                                           expires=time.time()+90, check='1234 5678 1234'))
-        assert not app.pc_clipboard.get()
+        access = pc_ui.pc_pairing.Access
+        form = app.pc_access
+        assert form.access() == access()
+        assert form.clipboard['state'] == 'disabled'
         with patch.object(app, 'allow_request') as approve:
-            app.pc_clipboard.set(True)
+            form.flags['view'].set(False)
             app.respond_to_request('pc-id', True)
-            approve.assert_called_once_with('pc-id', True)
+            approve.assert_not_called()
+            assert app.approval_prompt and app.approval_window.winfo_exists()
+            for key in ('view', 'control', 'files'):
+                form.flags[key].set(True)
+            form.changed()
+            assert form.clipboard['state'] == 'normal'
+            form.flags['clipboard'].set(True)
+            form.flags['files'].set(False)
+            form.changed()
+            assert not form.flags['clipboard'].get()
+            app.respond_to_request('pc-id', True)
+            approve.assert_called_once_with('pc-id', access=access(control=True))
         hub = pc_ui.Hub(root, data, [], search=False)
         assert hub.rate.get() == 4096 and not hub.adapt.get()
         assert tuple(map(int, hub.rate_box['values'])) == ALLOWED_RATES

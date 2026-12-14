@@ -28,7 +28,8 @@ def diagnostic_title(counts, *, active, pending=False):
     parts = [WINDOW_NAME, state]
     for label, key in (('TCP', 'connections'), ('TLS', 'hello'), ('请求', 'requests'),
                        ('配对', 'paired'), ('帧', 'ack'), ('接收异常', 'accept_errors'),
-                       ('来源不符', 'filtered')):
+                       ('来源不符', 'filtered'), ('ClientHello', 'client_hello'),
+                       ('延长', 'tls_extended'), ('hello 已写', 'hello_written')):
         value = counts.get(key, 0)
         parts.append(f'{label} {value if type(value) is int and value >= 0 else 0}')
     return '  ·  '.join(parts)
@@ -74,8 +75,12 @@ def diagnose(counts, stage='', pending=False, *, active=False, rule_requested=Fa
     if counts['requests']:
         return '已收到身份请求', ('未完成认证，请检查是否使用临时测试身份。请勿替换正式绑定。'
                               if stage else '等待认证和配对。请留意本窗口的安全码。')
+    if counts['hello_written']:
+        return '加密握手成功，已写出 hello', '请在 Mac 确认「hello 核对通过」后，再发起临时配对。'
     if counts['hello']:
-        return '加密握手成功', '若只检查连接，到这一步即可。要看色块，请在 Mac 发起临时配对。'
+        return '加密握手成功，尚未确认写出 hello', '请核对 Mac 上的 hello 阶段。此时还没有发起配对。'
+    if counts['client_hello']:
+        return '已收到 ClientHello，未完成 TLS', '本次握手最多等 10 秒。若仍未完成，请核对 Mac 上的证书阶段。'
     if counts['connections']:
         return '收到 TCP，未完成 TLS', '普通 TCP 对照会停在这里。第二次对照完成后再查看 TLS 计数。'
     if counts['filtered']:
@@ -164,7 +169,7 @@ class CheckWindow:
         bar.pack(fill='x')
         bar.pack_propagate(False)
         label(bar, 'Handy', 24, TEAL, True).pack(side='left')
-        label(bar, ' /  Mac 连接测试  r3', 21, LIGHT, True).pack(side='left')
+        label(bar, ' /  Mac 连接测试  r4', 21, LIGHT, True).pack(side='left')
         self.timer = label(bar, '未启动', 15, MUTED, True)
         self.timer.pack(side='right')
         label(main, '只发送测试图，键鼠只作用于色块。不会共享桌面、文件或剪贴板。', 14, MUTED).pack(
@@ -213,6 +218,8 @@ class CheckWindow:
         self.head.pack(anchor='w', padx=px(15), pady=(px(12), px(3)))
         self.hint = label(detail, '核对两台设备的地址，点击「开始测试」。本次使用临时身份，保留正式绑定。', 14, MUTED)
         self.hint.pack(anchor='w', padx=px(15))
+        self.handshake = label(detail, '握手进度会显示在这里', 13, MUTED)
+        self.handshake.pack(anchor='w', padx=px(15), pady=(px(7), 0))
         review = box(detail, PANEL)
         review.pack(fill='x', padx=px(15), pady=px(12))
         self.code = label(review, '安全码待核对', 18, MUTED, True)
@@ -230,7 +237,8 @@ class CheckWindow:
         # Windows taskbar for every frame while a display session is running.
         signature = (active, pending, counts['connections'], counts['hello'],
                      counts['requests'], counts['paired'], bool(counts['ack']),
-                     counts['accept_errors'], counts['filtered'])
+                     counts['accept_errors'], counts['filtered'], counts['client_hello'],
+                     counts['tls_extended'], counts['hello_written'])
         now = clock()
         if self.last_caption == signature and now < self.next_caption:
             return
@@ -319,6 +327,9 @@ class CheckWindow:
                                rule_requested=self.rule_requested, rule=self.rule)
         self.head.configure(text=title, fg=TEAL if counts['ack'] else AMBER)
         self.hint.configure(text=hint)
+        self.handshake.configure(
+            text=f"收到 ClientHello {counts['client_hello']}   ·   等待超过 5 秒 {counts['tls_extended']}"
+                 f"   ·   已写出 hello {counts['hello_written']}")
 
     def stop(self, reason='已停止'):
         self.show_review(None)
@@ -398,6 +409,12 @@ def self_test(window):
     window.render(Counter(connections=1), 'tls', False)
     if '未完成 TLS' not in window.head['text']:
         raise RuntimeError('TCP-only indication missing')
+    window.render(Counter(connections=2, client_hello=1, tls_extended=1), 'tls', False)
+    if 'ClientHello 1' not in root.title() or '超过 5 秒 1' not in window.handshake['text']:
+        raise RuntimeError('Missing handshake progress')
+    window.render(Counter(connections=2, client_hello=1, hello=1, hello_written=1), 'auth', False)
+    if 'hello 已写 1' not in root.title() or '已写出 hello 1' not in window.handshake['text']:
+        raise RuntimeError('Missing hello write')
     window.render(Counter(connections=2, hello=2, paired=1, ready=1, ack=12), '', False)
     if window.cards[3]['text'] != '12' or '帧 12' not in root.title():
         raise RuntimeError('Missing video count')

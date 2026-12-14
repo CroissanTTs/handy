@@ -17,6 +17,7 @@ from windows import file_transfer as files, lan_discovery, pc_pairing
 from windows.office_delta import MAX_FRAME
 
 PORT = 47993
+STREAM_TIMEOUT = 35
 LENGTH = struct.Struct('!I')
 MESSAGES = {
     -1: '连接协议不兼容，请确认两台电脑均为 v0.10.0 或更新版本',
@@ -45,6 +46,32 @@ FILE_ERRORS = {
 
 class PeerError(Exception):
     pass
+
+
+class RemoteRejection(PeerError):
+    """A negative error code from the peer, distinct from a malformed response."""
+
+
+class AuthorizationRequired(RemoteRejection):
+    """Only a verified peer's explicit -2 can offer a manual reauthorization."""
+
+
+class CertificateChanged(PeerError):
+    """Fingerprints are for local comparison only. Never put them in the error text."""
+    def __init__(self, previous, current):
+        super().__init__('远端证书已变更，已停止连接。请在两台设备上核对指纹，原记录已保留。')
+        self.previous, self.current = previous, current
+
+
+class UploadUnconfirmed(PeerError):
+    """The receiver may have published this file. Never replay it automatically."""
+    def __init__(self, name):
+        self.name = name
+        super().__init__('未收到有效保存回执，文件可能已保存。请先刷新远端列表，核对文件名、大小和带编号的副本。')
+
+
+class SessionBusy(RemoteRejection):
+    """A claimed display or controller slot. Not retryable by default."""
 
 
 class StreamLost(PeerError):
@@ -129,8 +156,9 @@ def discover(local, timeout=2):
 
 
 class Channel:
-    def __init__(self, sock):
+    def __init__(self, sock, *, traffic=None):
         self.sock = sock
+        self.traffic = traffic
 
     def __enter__(self):
         return self
@@ -152,6 +180,8 @@ class Channel:
             if not block:
                 raise StreamLost('对方已断开连接')
             data.extend(block)
+            if self.traffic is not None:
+                self.traffic.record(received=len(block))
         return bytes(data)
 
     @staticmethod
@@ -162,7 +192,10 @@ class Channel:
         return LENGTH.pack(len(raw) + 1) + b'J' + raw
 
     def send(self, value):
-        self.sock.sendall(self.encode(value))
+        packet = self.encode(value)
+        self.sock.sendall(packet)
+        if self.traffic is not None:
+            self.traffic.record(sent=len(packet))
 
     def packet(self):
         length, = LENGTH.unpack(self.exact(4))
@@ -171,7 +204,7 @@ class Channel:
         return self.decode(self.exact(length))
 
     @staticmethod
-    def decode(raw):
+    def decode(raw, *, desktop_stream=False):
         kind = raw[:1]
         if kind in (b'F', b'V', b'H'):
             return kind, raw[1:]
@@ -182,35 +215,87 @@ class Channel:
             raise PeerError('无效的远端消息')
         if value['type'] == 'error':
             code, reason = value.get('code'), value.get('message')
-            if type(code) is not int:
+            if type(code) is not int or code >= 0:
                 raise PeerError('无效的远端错误码')
-            if code == -7 and isinstance(reason, str) and reason in FILE_ERRORS:
-                raise PeerError(FILE_ERRORS[reason])
-            raise PeerError(MESSAGES.get(code, '远端操作失败'))
+            if code == -2:
+                raise AuthorizationRequired(MESSAGES[code])
+            if code == -3:
+                raise SessionBusy(MESSAGES[code])
+            if code == -7:
+                # File operations share -7. Only an established desktop can
+                # report the heartbeat failure or its code-only equivalent.
+                if desktop_stream and reason == 'Office peer heartbeat timed out':
+                    raise StreamLost('远端桌面心跳超时，连接已中断')
+                if desktop_stream and set(value) == {'type', 'code'}:
+                    raise StreamLost('远端桌面连接已中断')
+                if isinstance(reason, str) and reason in FILE_ERRORS:
+                    raise RemoteRejection(FILE_ERRORS[reason])
+            raise RemoteRejection(MESSAGES.get(code, '远端操作失败'))
+        if desktop_stream:
+            if value['type'] in ('stop', 'disconnect'):
+                raise PeerError('对方已结束远程桌面')
+            if value['type'] not in ('ping', 'status', 'state', 'keepalive'):
+                raise PeerError('收到不支持的桌面控制消息')
         return kind, value
 
-    def duplex(self, commands, cancelled, wake=None, can_read=None):
+    def duplex(self, take_commands, cancelled, wake=None, can_read=None, *,
+               desktop_stream=False, on_partial=None):
         """One TLS owner. Pause reads under decoder pressure, never input writes."""
         received = bytearray()
         outgoing = b''
+        traffic = self.traffic
+        counted = 0
+        media_started = None
         last = time.monotonic()
         sock = self.sock
         sock.setblocking(False)
         while not cancelled.is_set():
-            if not outgoing:
-                batch = []
-                for _ in range(min(32, commands.qsize())):
-                    batch.append(self.encode(commands.get(block=False)))
-                outgoing = b''.join(batch)
             # Check outbound work between parsed packets, including packets
             # already present in one recv(). Never discard H.264/PNG dependencies.
             allowed = can_read is None or can_read()
-            complete = False
-            if allowed and len(received) >= 4:
+            # Process a complete, buffered control message before another
+            # write. Otherwise a reset on that write can hide a stop or
+            # revocation and wrongly trigger an automatic reconnect.
+            packet = None
+            if len(received) >= 4 and (allowed or (desktop_stream and received[4:5] == b'J')):
                 length, = LENGTH.unpack_from(received)
                 if not 2 <= length <= MAX_FRAME + 1:
                     raise PeerError('远端数据长度异常')
-                complete = len(received) >= length + 4
+                if (traffic is not None or on_partial is not None) and len(received) >= 5:
+                    # Reuse the framing cursor, never buffer a second image.
+                    # Count the header once its type is known, then each prefix
+                    # just once across short reads, wakeups and partial writes.
+                    progress = min(len(received), length + 4)
+                    if progress > counted:
+                        is_media = received[4] in b'FVH'
+                        if on_partial is not None and is_media and progress < length + 4:
+                            if not counted:
+                                media_started = last
+                            # Only the current incomplete packet. Release the
+                            # view before the next read can resize the buffer.
+                            with memoryview(received)[5:] as prefix:
+                                on_partial(bytes(received[4:5]), prefix, length - 1, last - media_started)
+                        if traffic is not None:
+                            if is_media and not counted:
+                                traffic.begin(buffered=len(received))  # Older hosts may omit state.
+                            traffic.record(media=progress - counted if is_media else 0,
+                                           unclassified=len(received) - progress)
+                        counted = progress
+                if len(received) >= length + 4:
+                    packet = self.decode(bytes(received[4:4+length]), desktop_stream=desktop_stream)
+                    del received[:4+length]
+                    counted = 0
+            complete = packet is not None
+            if complete and desktop_stream and packet[0] == b'J' and packet[1]['type'] == 'state':
+                # Retire the previous coordinate space before taking more input.
+                if traffic is not None:
+                    traffic.begin(buffered=len(received))
+                yield packet
+                continue
+            if not outgoing:
+                outgoing = b''.join(self.encode(event) for event in take_commands())
+                if traffic is not None and outgoing:
+                    traffic.record(pending=len(outgoing))
             signal = wake.reader if wake is not None else None
             watch = [sock] if allowed and not complete else []
             if signal is not None:
@@ -234,12 +319,12 @@ class Channel:
                     if not sent:
                         raise StreamLost('无法发送控制消息')
                     outgoing = outgoing[sent:]
-            if time.monotonic() - last > 35:
+                    if traffic is not None:
+                        traffic.record(sent=sent, pending=len(outgoing))
+            if time.monotonic() - last > STREAM_TIMEOUT:
                 raise StreamLost('远端长时间没有响应，连接已断开')
             if complete:
-                packet = bytes(received[4:4+length])
-                del received[:4+length]
-                yield self.decode(packet)
+                yield packet
                 continue
             if not (sock in readable or pending):
                 continue
@@ -251,6 +336,8 @@ class Channel:
                 raise StreamLost('对方已断开连接')
             last = time.monotonic()
             received.extend(chunk)
+            if traffic is not None:
+                traffic.record(received=len(chunk), unclassified=len(received) - counted)
 
     def receive(self, *expected):
         kind, value = self.packet()
@@ -277,6 +364,9 @@ class Peer:
         self.data, self.address, self.port = Path(data), address, port
         self.resume_pin = resume_pin
         self.fingerprint = None
+        self.public_id = self.renewal = None
+        self.phase = ''
+        self.on_stage = None
         self.book = self.data / 'pc-peers.json'
         self.sock = None
         self.cancelled = threading.Event()
@@ -291,37 +381,62 @@ class Peer:
             except OSError:
                 pass
 
-    def connect(self, codec, progress=lambda note: None):
+    def stage(self, name):
+        self.phase = name
+        if self.on_stage is not None:
+            self.on_stage(name)
+
+    def connect(self, codec, progress=lambda note: None, *, traffic=None):
         if self.cancelled.is_set():
             raise PeerError('已取消')
+        self.stage('identity')
         pin = pc_pairing.read_map(self.book).get(self.address)
+        if pin is not None and (not isinstance(pin, str) or not re.fullmatch('[0-9a-f]{64}', pin)):
+            raise PeerError('设备证书记录异常，已停止连接，请核实设备')
         if self.resume_pin is not None and (codec != 'adaptive-v3' or pin != self.resume_pin
                                             or not (self.data/'credentials'/'pc-client.key').is_file()):
             raise PeerError('设备或授权记录已变化，请手动连接')
-        key = pc_pairing.identity(self.data)
+        if self.renewal is not None and (codec not in ('pair','adaptive-v3') or
+                                         (self.address, pin) != self.renewal[:2]):
+            raise PeerError('目标或证书记录已变化，请重新连接')
         if codec != 'pair' and not pin:
             raise PeerError('请先完成电脑授权')
+        try:
+            key = pc_pairing.identity(self.data, create=codec == 'pair' and self.renewal is None)
+        except FileNotFoundError as error:
+            raise PeerError('本机设备身份缺失，请核实设备后手动重新授权') from error
+        self.public_id = pc_pairing.public_id(key)
+        if self.renewal is not None and self.public_id != self.renewal[2]:
+            raise PeerError('本机设备身份已变化，请重新连接')
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.check_hostname = False
         # Self-signed receiver. Verify the exact DER pin before signing any session.
         context.verify_mode = ssl.CERT_NONE
+        self.stage('tcp')
         with socket.create_connection((self.address, self.port), timeout=8) as raw:
             raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            sock = self.sock = context.wrap_socket(raw)
+            sock = self.sock = context.wrap_socket(raw, do_handshake_on_connect=False)
         try:
+            if self.cancelled.is_set():
+                raise PeerError('已取消')
+            self.stage('tls')
+            sock.do_handshake()
             fingerprint = hashlib.sha256(sock.getpeercert(True)).hexdigest()
+            self.stage('certificate')
             if pin is not None and fingerprint != pin:
-                raise PeerError('远端证书已变更，已停止连接。请核实设备后移除旧记录再添加')
+                raise CertificateChanged(pin, fingerprint)
             self.fingerprint = fingerprint
             local = self.data / 'credentials' / 'cert.pem'
             if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
                 raise PeerError('无法连接本机，请选择另一台电脑')
-            channel = Channel(sock)
+            channel = Channel(sock, traffic=traffic if codec == 'adaptive-v3' else None)
+            self.stage('hello')
             hello = channel.receive('hello')
             if self.cancelled.is_set() or hello.get('host') != fingerprint:
                 raise PeerError('接收端身份验证失败或连接已取消')
             auth = pc_pairing.proof(key, fingerprint, hello['nonce'], codec)
+            self.stage('pair' if codec == 'pair' else 'auth')
             if codec == 'pair':
                 progress('请在对方电脑核对 ' + pc_pairing.check_code(auth) + ' 并点击允许')
             sock.settimeout(100 if codec == 'pair' else 35)
@@ -331,10 +446,12 @@ class Peer:
                     raise PeerError('授权被拒绝、已超时或有重复请求')
                 with pc_pairing.LOCK:
                     peers = pc_pairing.read_map(self.book)
-                    if peers.get(self.address, fingerprint) != fingerprint or self.cancelled.is_set():
+                    if (peers.get(self.address) != pin or self.cancelled.is_set() or
+                            pc_pairing.public_id(pc_pairing.identity(self.data, create=False)) != self.public_id):
                         raise PeerError('设备状态已变化，请重试')
-                    peers[self.address] = fingerprint
-                    pc_pairing.write_map(self.book, peers)
+                    if pin is None:
+                        peers[self.address] = fingerprint
+                        pc_pairing.write_map(self.book, peers)
             elif codec == 'files-v1':
                 channel.receive('files')
             elif codec == 'clipboard-v1':
@@ -367,7 +484,8 @@ class Peer:
                 entries.append((safe_name(entry.get('name')), size_of(entry.get('size'))))
             raise PeerError('文件列表过长')
 
-    def upload(self, path, progress):
+    def upload(self, path, progress, *, waiting=None):
+        """Progress counts payload bytes. Only saved(name) confirms publication."""
         path = Path(path)
         name = safe_name(path.name)
         stream, info = files._open_download(path.parent, name)
@@ -393,8 +511,19 @@ class Peer:
                 if self.cancelled.is_set():
                     raise PeerError('已取消上传')
                 channel.sock.sendall(bytes(4))
-                channel.send(dict(type='finish', size=count, sha256=digest.hexdigest()))
-                saved = safe_name(channel.receive('saved').get('name'))
+                if waiting is not None:
+                    waiting()
+                if self.cancelled.is_set():
+                    raise PeerError('已取消上传')
+                # The terminator alone cannot publish the file. Once the finish
+                # write starts, even a failed sendall can have reached the peer.
+                try:
+                    channel.send(dict(type='finish', size=count, sha256=digest.hexdigest()))
+                    saved = safe_name(channel.receive('saved').get('name'))
+                except RemoteRejection:
+                    raise
+                except (PeerError, OSError, ValueError, RecursionError):
+                    raise UploadUnconfirmed(name) from None
                 if not count:
                     progress(name, 0, 0)
                 return saved

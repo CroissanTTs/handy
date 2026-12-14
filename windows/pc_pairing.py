@@ -1,5 +1,6 @@
 """Windows peer identities. Pairing and each data channel sign distinct TLS challenges."""
 import asyncio
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -10,12 +11,49 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 LOCK = threading.RLock()
 CHANNELS = ('pair', 'adaptive-v3', 'files-v1', 'clipboard-v1')
+_SCOPED = 'restricted-v1:'
+_LEASES = weakref.WeakSet()
+
+
+@dataclass(frozen=True)
+class Access:
+    """Permissions granted on the host, independent of the client's selected UI."""
+    view: bool = True
+    control: bool = False
+    files: bool = False
+    clipboard: bool = False
+
+    def __post_init__(self):
+        if not all(type(flag) is bool for flag in vars(self).values()):
+            raise ValueError('无效的设备权限')
+        if not (self.view or self.control or self.files):
+            raise ValueError('请至少选择一项权限')
+        if self.clipboard and not (self.view and self.control and self.files):
+            raise ValueError('剪贴板可传送文件，需要同时允许桌面、键鼠和文件传输')
+
+    def summary(self):
+        return '、'.join(name for name, flag in (
+            ('画面', self.view), ('键鼠', self.control), ('文件', self.files),
+            ('剪贴板', self.clipboard)) if flag)
+
+
+class _Lease:
+    """Invalidate a running channel on edits, including a fast revoke and re-pair."""
+    def __init__(self, pairs, public):
+        self.pairs, self.public = pairs, public
+        self.access = pairs.require(public)
+        self.cancelled = threading.Event()
+
+    def check(self, *, refresh=False):
+        if self.cancelled.is_set() or (refresh and self.pairs.require(self.public) != self.access):
+            raise PermissionError('电脑权限已更改')
 
 
 def read_map(path):
@@ -41,11 +79,11 @@ def write_map(path, value):
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def identity(data):
+def identity(data, *, create=True):
     path = Path(data) / 'credentials' / 'pc-client.key'
     with LOCK:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists():
+        if create and not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
             key = Ed25519PrivateKey.generate()
             with path.open('xb') as stream:
                 stream.write(key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
@@ -60,11 +98,14 @@ def challenge(host, nonce, codec, name):
     return '\n'.join(('LRPC1', host, nonce, codec, name)).encode()
 
 
+def public_id(key):
+    return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+
+
 def proof(key, host, nonce, codec):
-    public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     name = re.sub(r'[^\w. -]', '_', socket.gethostname())[:63].strip() or 'Windows'
     signature = key.sign(challenge(host, nonce, codec, name))
-    return dict(type='pc_auth', key=public.hex(), signature=signature.hex(), name=name, codec=codec)
+    return dict(type='pc_auth', key=public_id(key), signature=signature.hex(), name=name, codec=codec)
 
 
 def verify(auth, host, nonce):
@@ -109,36 +150,104 @@ class PcPairs:
             return [dict(item) for item, _, decision in self.pending.values()
                     if decision is None and item['expires'] > time.time()]
 
-    def decide(self, token, allow, clipboard=False):
+    def _invalidate(self, key=None):
+        # Called under LOCK. A local management window can use another PcPairs
+        # instance that points at the same authorization file.
+        for lease in list(_LEASES):
+            if lease.pairs.path == self.path and (key is None or lease.public.hex() == key):
+                lease.cancelled.set()
+
+    def _store(self, records, key, name, access):
+        if not isinstance(access, Access):
+            raise ValueError('无效的设备权限')
+        # Old releases grant input and files to every bare key. Never put a
+        # restricted record under that key, even during an in-place downgrade.
+        records.pop(key, None)
+        records.pop(_SCOPED + key, None)
+        if access.view and access.control and access.files:
+            records[key] = dict(name=name, clipboard=access.clipboard)
+        else:
+            records[_SCOPED + key] = dict(name=name, **vars(access))
+        write_map(self.path, records)
+        self._invalidate(key)
+
+    @staticmethod
+    def _read(records, key):
+        if type(key) is not str or not re.fullmatch('[0-9a-f]{64}', key):
+            raise PermissionError('无效的设备标识')
+        restricted = _SCOPED + key in records
+        entry = records.get(_SCOPED + key if restricted else key)
+        if not isinstance(entry, dict) or type(entry.get('name')) is not str or not entry['name']:
+            raise PermissionError('电脑尚未授权')
+        try:
+            if restricted:
+                if set(entry) != {'name', 'view', 'control', 'files', 'clipboard'}:
+                    raise ValueError()
+                access = Access(entry['view'], entry['control'], entry['files'], entry['clipboard'])
+            else:
+                if set(entry) - {'name', 'clipboard'}:
+                    raise ValueError()
+                access = Access(control=True, files=True, clipboard=entry.get('clipboard', False))
+        except ValueError as error:
+            raise PermissionError('无效的设备授权记录') from error
+        return entry['name'], access
+
+    def decide(self, token, allow, clipboard=False, *, access=None):
         with LOCK:
             entry = self.pending.get(token)
             if not entry or entry[2] is not None or time.time() >= entry[0]['expires']:
                 return False
             if allow:
-                records = read_map(self.path)
-                records[entry[1]] = dict(name=entry[0]['name'], clipboard=bool(clipboard))
-                write_map(self.path, records)
+                if access is None:
+                    # Explicit legacy approval API used by the test-pattern host.
+                    access = Access(control=True, files=True, clipboard=clipboard)
+                self._store(read_map(self.path), entry[1], entry[0]['name'], access)
             entry[2] = bool(allow)
             return True
 
     def require(self, public, clipboard=False):
         with LOCK:
-            record = read_map(self.path).get(public.hex())
-        if not isinstance(record, dict) or (clipboard and record.get('clipboard') is not True):
+            _, access = self._read(read_map(self.path), public.hex())
+        if clipboard and not access.clipboard:
             raise PermissionError('电脑尚未授权')
+        return access
+
+    def lease(self, public):
+        with LOCK:
+            lease = _Lease(self, public)
+            _LEASES.add(lease)
+            return lease
+
+    def update_access(self, key, access, *, expected=None):
+        with LOCK:
+            records = read_map(self.path)
+            name, previous = self._read(records, key)
+            if expected is not None and previous != expected:
+                raise ValueError('设备权限已经改变，请刷新后重试')
+            if previous != access:
+                self._store(records, key, name, access)
 
     def revoke(self):
         with LOCK:
             for entry in self.pending.values():
                 entry[2] = False
             write_map(self.path, {})
+            self._invalidate()
 
     def devices(self):
         with LOCK:
-            return read_map(self.path)
+            records = read_map(self.path)
+            result = {}
+            for index in records:
+                key = index.removeprefix(_SCOPED)
+                name, access = self._read(records, key)
+                result[key] = dict(name=name, **vars(access))
+            return result
 
     def remove(self, public):
         with LOCK:
             records = read_map(self.path)
             records.pop(public, None)
+            records.pop(_SCOPED + public, None)
             write_map(self.path, records)
+            self._invalidate(public)

@@ -97,7 +97,7 @@ def _check_space(folder, needed):
         raise TransferError('disk_full')
 
 
-async def _upload(folder, request, reader, receive, send, authorize):
+async def _upload(folder, request, reader, receive, send, authorize, check_active=None):
     size = request['size']
     if type(size) is not int or not -1 <= size < 2**63:
         raise TransferError('invalid_size')
@@ -119,6 +119,8 @@ async def _upload(folder, request, reader, receive, send, authorize):
                     await asyncio.to_thread(_check_space, folder, length)
                     next_check = count + 8 * 1024 * 1024
                 data = await asyncio.wait_for(reader.readexactly(length), 30)
+                if check_active:
+                    check_active()
                 await asyncio.to_thread(stream.write, data)
                 digest.update(data)
                 count += length
@@ -134,7 +136,7 @@ async def _upload(folder, request, reader, receive, send, authorize):
         Path(stream.name).unlink(missing_ok=True)
 
 
-async def _download(folder, name, writer, send):
+async def _download(folder, name, writer, send, check_active=None):
     stream, info = _open_download(folder, name)
     with stream:
         await send(dict(type='download', size=info.st_size))
@@ -144,6 +146,8 @@ async def _download(folder, name, writer, send):
             data = await asyncio.to_thread(stream.read, min(CHUNK, remaining))
             if not data:
                 raise TransferError('file_changed')
+            if check_active:
+                check_active()
             writer.write(struct.pack('!I', len(data)) + data)
             await asyncio.wait_for(writer.drain(), 30)
             digest.update(data)
@@ -155,11 +159,12 @@ async def _download(folder, name, writer, send):
         await send(dict(type='finish', size=info.st_size, sha256=digest.hexdigest()))
 
 
-async def serve(data, reader, writer, receive, send, authorize):
+async def serve(data, reader, writer, receive, send, authorize, *, check_active=None):
     try:
         folder = transfer_folder(data)
         await send({'type':'files'})
         request = await receive()
+        authorize()
         operation = request.get('type')
         if operation == 'list' and set(request) == {'type', 'offset'}:
             offset = request['offset']
@@ -167,14 +172,16 @@ async def serve(data, reader, writer, receive, send, authorize):
                 raise TransferError('invalid_request')
             files, more = await asyncio.to_thread(_page, folder, offset)
             for name, size, _ in files:
+                if check_active:
+                    check_active()
                 await send(dict(type='file', name=name, size=size))
             await send(dict(type='end', more=more))
         elif not _valid_name(request.get('name')):
             raise TransferError('invalid_name')
         elif operation == 'upload' and set(request) == {'type','name','size'}:
-            await _upload(folder, request, reader, receive, send, authorize)
+            await _upload(folder, request, reader, receive, send, authorize, check_active)
         elif operation == 'download' and set(request) == {'type','name'}:
-            await _download(folder, request['name'], writer, send)
+            await _download(folder, request['name'], writer, send, check_active)
         else:
             raise TransferError('invalid_request')
     except TransferError as error:

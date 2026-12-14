@@ -142,7 +142,7 @@ def sequence():
     return c.WinDLL('user32').GetClipboardSequenceNumber()
 
 
-async def serve(data, writer, receive, send, authorize):
+async def serve(data, writer, receive, send, authorize, *, check_active=None):
     await send(dict(type='clipboard'))
     request = await receive()
     authorize()
@@ -173,7 +173,7 @@ async def serve(data, writer, receive, send, authorize):
                 await send(dict(type='names', names=names))
                 for path in value:
                     authorize()
-                    await files._download(path.parent, path.name, writer, send)
+                    await files._download(path.parent, path.name, writer, send, check_active or authorize)
             return
         if set(request) == {'type', 'text'} and request['type'] == 'text':
             value = text_value(request['text'])

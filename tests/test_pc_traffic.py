@@ -1,0 +1,286 @@
+"""App bytes and paint confirmations on isolated synthetic desktop connections."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import io
+import random
+import ssl
+import struct
+import threading
+from unittest.mock import Mock
+
+from PIL import Image
+
+from tests.test_office_server import service
+from tests.test_pc_remote import approved, setup_display, wait_for
+from windows import pc_client, pc_viewer
+from windows.office_adaptive import VIDEO_HEADER
+from windows.office_delta import TileEncoder
+from windows.pc_client import Channel, Peer
+from windows.pc_desktop import Desktop, SessionTraffic, configuration
+
+
+def jpeg(seq, size=(256, 160)):
+    img = Image.frombytes('RGB', size, random.Random(seq).randbytes(size[0] * size[1] * 3))
+    stream = io.BytesIO()
+    img.save(stream, format='JPEG', quality=92)
+    data = stream.getvalue()
+    body = VIDEO_HEADER.pack(1, 3, seq, *size, 0, 0, 0, len(data)) + data
+    return struct.pack('!I', len(body) + 1) + b'V' + body
+
+
+def test_meter_samples_real_intervals_goes_idle_and_restarts_without_losing_totals():
+    now = [0.]
+    meter = SessionTraffic(clock=lambda: now[0])
+    meter.record(received=154, sent=76)
+    assert meter.snapshot()['received_bytes'] == 154 and meter.snapshot()['rates'] is None
+    meter.begin(buffered=54)
+    meter.record(received=1146, sent=99, media=960, decoded=4, presented=3)
+    now[0] = .52
+    assert meter.snapshot()['rates'] is None
+    meter.begin()
+    now[0] = 1.5
+    first = meter.snapshot()
+    assert first['rates'] == dict(down=800, up=66, media=640, decoded=4/1.5, presented=2)
+    assert first['received_bytes'] == 1300 and first['sent_bytes'] == 175
+    assert first['decoded_frames'] == 4 and first['presented_frames'] == 3
+    now[0] = 2.55
+    assert not any(meter.snapshot()['rates'].values())
+    now[0] = 600
+    meter.record(sent=30, presented=1)
+    now[0] += 1.25
+    rates = meter.snapshot()['rates']
+    assert rates == dict(down=0, up=24, media=0, decoded=0, presented=.8)
+    assert meter.snapshot()['media_bytes'] == 960
+    assert meter.snapshot()['sent_bytes'] == 205
+
+
+def test_duplex_counts_partial_writes_only_once_and_separates_coalesced_packets(monkeypatch):
+    now = [0.]
+    meter = SessionTraffic(clock=lambda: now[0])
+    state = Channel.encode(dict(type='state', display=True, width=10, height=10))
+    control = Channel.encode(dict(type='ping'))
+    media = jpeg(7)
+    messages = [dict(type='pong'), dict(type='text', text='测试')]
+    expected = b''.join(Channel.encode(m) for m in messages)
+    stop = threading.Event()
+    chunks = iter([state + media[:3], media[3:4], media[4:19], media[19:] + control])
+    wire = bytearray()
+
+    class Socket:
+        def setblocking(self, value):
+            assert not value
+
+        def pending(self):
+            return True
+
+        def recv(self, count):
+            return next(chunks)
+
+        def send(self, raw):
+            if not self.started:
+                self.started = True
+                raise ssl.SSLWantWriteError()
+            amount = min(3, len(raw))
+            wire.extend(raw[:amount])
+            return amount
+
+        started = False
+
+    def select(readable, writable, exceptional, timeout):
+        return readable, writable, []
+
+    monkeypatch.setattr(pc_client.select, 'select', select)
+    sock = Socket()
+    commands = iter([messages])
+    channel = Channel(sock, traffic=meter)
+    stream = channel.duplex(lambda: next(commands, []), stop, desktop_stream=True)
+    assert next(stream)[1]['type'] == 'state'
+    first = meter.snapshot()
+    assert first['received_bytes'] == len(state) + 3 and first['sent_bytes'] == 0
+    assert next(stream)[0] == b'V'
+    assert next(stream)[1]['type'] == 'ping'
+    now[0] = 1.
+    total = meter.snapshot()
+    assert 0 < len(wire) < len(expected) and expected.startswith(wire)
+    assert total['sent_bytes'] == len(wire)
+    assert total['pending_bytes'] == len(expected) - len(wire)
+    assert total['received_bytes'] == len(state) + len(media) + len(control)
+    assert total['rates']['down'] == len(media) + len(control)
+    assert total['media_bytes'] == total['rates']['media'] == len(media)
+    stop.set()
+    stream.close()
+
+
+def test_header_split_between_samples_keeps_media_with_its_downlink_bytes(monkeypatch):
+    now = [0.]
+    meter = SessionTraffic(clock=lambda: now[0])
+    state = Channel.encode(dict(type='state', display=True, width=256, height=160))
+    media = jpeg(9)
+    sock = Mock()
+    sock.pending.return_value = True
+    sock.recv.side_effect = [state + media[:3], media[3:]]
+    monkeypatch.setattr(pc_client.select, 'select', lambda r, w, x, t: (r, w, []))
+    stream = Channel(sock, traffic=meter).duplex(list, threading.Event(), desktop_stream=True)
+    assert next(stream)[1]['type'] == 'state'
+    now[0] = 1.
+    partial = meter.snapshot()
+    assert partial['received_bytes'] == len(state) + 3
+    assert partial['rates']['down'] == partial['rates']['media'] == 0
+    assert next(stream)[0] == b'V'
+    now[0] = 2.
+    complete = meter.snapshot()
+    assert complete['rates']['down'] == complete['rates']['media'] == len(media)
+    assert complete['received_bytes'] == len(state) + len(media)
+    stream.close()
+
+
+def test_multipart_frame_counts_only_after_completion_and_valid_paint(tmp_path):
+    desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
+    image = Image.frombytes('RGB', (256, 256), random.Random(38).randbytes(256*256*3))
+    encoder = TileEncoder()
+    chunks = encoder.encode(image)
+    assert len(chunks) > 1
+    next_packet, = encoder.encode(image, (1, 2, True))
+
+    def reads():
+        for body in chunks:
+            assert desk.metrics()['decoded_frames'] == 0
+            yield b'F', body, desk._started, 0
+        assert desk.metrics()['decoded_frames'] == 1
+        yield b'F', next_packet, desk._started, 0
+        yield None
+
+    buf = Mock()
+    buf.get.side_effect = reads()
+    desk._decode(buf, Mock())
+    assert desk.error is None
+    assert desk.metrics()['decoded_frames'] == 2
+    assert not desk.presented(1) and desk.metrics()['presented_frames'] == 0
+    assert desk.presented(2) and not desk.presented(2)
+    assert desk.metrics()['presented_frames'] == 1 and desk.metrics()['skipped'] == 1
+
+
+def test_partial_jpeg_progress_excludes_parallel_upload_and_never_confirms_early(service, monkeypatch):
+    receiver = service[0]
+    setup_display(receiver)
+    peer = approved(service)
+    other = Peer(peer.data, peer.address, peer.port)
+    desk = Desktop(peer, ack_on_paint=True)
+    now = [0.]
+    desk.traffic = SessionTraffic(clock=lambda: now[0])
+    first, second = jpeg(1), jpeg(2)
+    split = 32773
+    assert len(second) > split
+    partial, resume, confirmed = (threading.Event() for _ in range(3))
+    sent_json = []
+    incoming = []
+    write, read = receiver._write, receiver._read
+
+    async def count_write(writer, lock, kind, data, *args, **kwargs):
+        if kind == b'J' and not partial.is_set():
+            sent_json.append(len(Channel.encode(data)))
+        await write(writer, lock, kind, data, *args, **kwargs)
+
+    async def count_read(*args, **kwargs):
+        value = await read(*args, **kwargs)
+        if ((value['type'] == 'pc_auth' and value['codec'] == 'adaptive-v3')
+                or value['type'] in ('config', 'pong', 'ack')):
+            incoming.append((value['type'], len(Channel.encode(value))))
+            if value.get('sequence') == 2:
+                confirmed.set()
+        return value
+
+    async def scripted(writer, lock, encoder, closing, ready, view):
+        await receiver._write(writer, lock, b'J', dict(type='ready', codec='adaptive-v3',
+                              tile=64, width=256, height=160, platform='macos', capabilities=['input']))
+        await receiver._write(writer, lock, b'J', dict(type='state', display=True, width=256, height=160))
+        encoder.policy.sent(1, len(first))
+        writer.write(first)
+        ready.set()
+        await writer.drain()
+        while encoder.policy.delivery()[0]:
+            await asyncio.sleep(.005)
+        await receiver._write(writer, lock, b'J', dict(type='ping'))
+        writer.write(second[:split])
+        await writer.drain()
+        partial.set()
+        while not resume.is_set():
+            await asyncio.sleep(.005)
+        encoder.policy.sent(2, len(second))
+        writer.write(second[split:])
+        await writer.drain()
+        await closing.wait()
+
+    monkeypatch.setattr(receiver, '_frames_v2', scripted)
+    monkeypatch.setattr(receiver, '_write', count_write)
+    monkeypatch.setattr(receiver, '_read', count_read)
+    monkeypatch.setattr('windows.office_server.HEARTBEAT_INTERVAL', 30)
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(desk.run, configuration('office'))
+        try:
+            frame = desk.frames.get(timeout=4)
+            assert desk.presented(frame[0]) and partial.wait(4)
+            wait_for(lambda: any(kind == 'pong' for kind, total in incoming))
+            wait_for(lambda: desk.metrics()['media_bytes'] == len(first) + split)
+            before = desk.metrics()
+            assert before['received_bytes'] == sum(sent_json) + len(first) + split
+            assert before['sent_bytes'] == sum(n for _, n in incoming)
+            assert before['decoded_frames'] == before['presented_frames'] == 1
+            assert desk.frames.empty() and not desk.presented(2)
+            now[0] = 1.25
+            rates = desk.metrics()['rates']
+            assert rates['media'] == (len(first) + split) / 1.25
+            assert rates['decoded'] == rates['presented'] == .8
+            assert rates['up'] == sum(n for kind, n in incoming if kind in ('ack', 'pong')) / 1.25
+            path = peer.data / 'independent.bin'
+            path.write_bytes(b'x' * 262144)
+            assert other.upload(path, lambda *_: None) == path.name
+            saved = other.download(path.name, peer.data, lambda *_: None)
+            assert saved.read_bytes() == path.read_bytes()
+            for field in ('received_bytes', 'sent_bytes', 'media_bytes', 'decoded_frames', 'presented_frames'):
+                assert desk.metrics()[field] == before[field]
+            now[0] = 2.5
+            assert not any(desk.metrics()['rates'].values())
+            now[0] = 42
+            resume.set()
+            last = desk.frames.get(timeout=4)
+            assert desk.metrics()['decoded_frames'] == 2 and desk.metrics()['presented_frames'] == 1
+            assert desk.presented(last[0]) and confirmed.wait(3)
+            wait_for(lambda: desk.metrics()['sent_bytes'] == sum(n for _, n in incoming))
+            end = desk.metrics()
+            assert end['received_bytes'] == sum(sent_json) + len(first) + len(second)
+            assert end['media_bytes'] == len(first) + len(second)
+            assert end['presented_frames'] == 2 and not task.done()
+            now[0] += 1
+            rates = desk.metrics()['rates']
+            assert rates['down'] == rates['media'] == len(second) - split
+            assert rates['presented'] == rates['decoded'] == 1
+            fresh = Desktop(Peer(peer.data, peer.address, peer.port)).metrics()
+            assert fresh['rates'] is None and fresh['received_bytes'] == fresh['sent_bytes'] == 0
+        finally:
+            resume.set()
+            peer.cancel()
+            other.cancel()
+
+
+def test_viewer_details_distinguish_local_paint_from_network_bytes(tmp_path):
+    desk = Desktop(Peer(tmp_path, 'test.invalid'), ack_on_paint=True)
+    now = [0.]
+    desk.traffic = SessionTraffic(clock=lambda: now[0])
+    desk.traffic.begin()
+    desk.traffic.record(received=1_250_000, media=1_200_000, sent=2_500, pending=9,
+                        decoded=60, presented=45)
+    desk.send(dict(type='pong'))
+    initial = pc_viewer.performance_text({}, desk.metrics(), 4096)
+    assert '采样中' in initial and '1.25 MB' in initial
+    now[0] = 2.
+    text = pc_viewer.performance_text(dict(fps=60), desk.metrics(), 4096)
+    for label in ('下行 625 KB/s', '画面 600 KB/s', '上行 1.25 KB/s', '收 1.25 MB',
+                  '发 2.5 KB', '发送 60', '解码 30', '绘制 22.5', '4096 kbps',
+                  '待发 1', '9 B', '收齐到绘制'):
+        assert label in text
+    assert 'RTT' not in text
+    now[0] += 1
+    idle = pc_viewer.performance_text(dict(fps='invalid'), desk.metrics(), 4096)
+    assert '下行 0 B/s' in idle and 'invalid' not in idle
+    assert '收 1.25 MB' in idle and '采样中' not in idle

@@ -149,6 +149,7 @@ class SyntheticReceiver(OfficeReceiver):
         super().__init__(data, host=private_ip(bind), port=port, capture_factory=lambda:self.pattern,
                          input_factory=lambda:self.pattern, display_factory=lambda _:Display(),
                          readonly_display_factory=lambda _:Display())
+        self._tls_counts = self.tally
 
     async def _connection(self, raw):
         if self.done_at is not None:
@@ -213,7 +214,10 @@ class SyntheticReceiver(OfficeReceiver):
                 if len(self.sent_at)>128:
                     self.sent_at.pop(next(iter(self.sent_at)))
             self.tally['media_bytes'] += len(value)+5
-        return await super()._write(writer, lock, typ, value, *args, **kwargs)
+        result = await super()._write(writer, lock, typ, value, *args, **kwargs)
+        if typ == b'J' and value.get('type') == 'hello':
+            self.tally['hello_written'] += 1
+        return result
 
     def _log(self,event):
         # Only fixed stages, counters and timing, never the peer or contents.

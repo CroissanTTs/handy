@@ -6,6 +6,17 @@ import time
 from windows.office_input import validate_input, key_identity
 
 
+# The shortcut panel, Android VKs and physical keyboards can all hold the
+# same modifier. Match its fixed Set 1 identity for ownership only. Ordinary
+# letter keys depend on the active layout, so keep their original encoding.
+_MODIFIER_SCAN = {
+    16: 0x12A, 0xA0: 0x12A, 0xA1: 0x136,  # Shift
+    17: 0x11D, 0xA2: 0x11D, 0xA3: 0x19D,  # Control
+    18: 0x138, 0xA4: 0x138, 0xA5: 0x1B8,  # Alt
+    0x5B: 0x1DB, 0x5C: 0x1DC,             # Windows
+}
+
+
 def validate_collaboration_input(command):
     if type(command) is not dict:
         raise ValueError('Invalid input')
@@ -27,11 +38,13 @@ class SharedInputArbiter:
         self._lock = threading.RLock()
         self._keys, self._buttons = {}, {}
         self._drag_owner = self._pointer_owner = None
+        self._drag_id = None
 
     @property
     def pointer_owner(self):
-        with self._lock:
-            return self._pointer_owner
+        # Status is a hint. The TLS event loop must never wait behind a slow
+        # native input call. All input decisions still hold the shared lock.
+        return self._pointer_owner
 
     def owner(self, token, *, smooth=False, clock=time.perf_counter):
         return _InputOwner(self, token, smooth, clock)
@@ -43,9 +56,9 @@ class _InputOwner:
 
     def __init__(self, arbiter, token, smooth, clock):
         self.arbiter, self.token = arbiter, token
-        self.keys, self.buttons = set(), set()
+        self._pressed = {}  # (kind, source code) -> shared identity, in press order
         self.cancelled = threading.Event()
-        self.last_reason = None
+        self._blocked_by = None
         self._read_cursor = getattr(arbiter.target, 'cursor_position', None) if smooth else None
         self._clock = clock
         self._goal = None
@@ -53,6 +66,13 @@ class _InputOwner:
         self._steps = 0
         self._next_tick = 0.0
         self._last_motion = float('-inf')
+
+    @property
+    def last_reason(self):
+        blocked = self._blocked_by
+        if blocked is not None and blocked is self.arbiter._drag_id:
+            return 'pointer_busy'
+        return None
 
     def _track(self, goal):
         current = self._read_cursor()
@@ -128,26 +148,40 @@ class _InputOwner:
                 return 'busy'
             return self.arbiter.target.paste(value, lambda: self.cancelled.is_set() or cancelled())
 
-    def _held(self, kind, code, down):
+    def _forget(self, press):
+        """Remove only this connection's claim, including during failed cleanup."""
         shared = self.arbiter
-        own, counts = (self.keys, shared._keys) if kind == 'key' else (self.buttons, shared._buttons)
-        if down and code not in own:
-            if not counts.get(code):
-                shared.target.apply({'type':kind, 'code' if kind == 'key' else 'button':code,'down':True})
-            counts[code] = counts.get(code, 0) + 1
-            own.add(code)
-        elif not down and code in own:
-            if counts[code] == 1:
-                shared.target.apply({'type':kind, 'code' if kind == 'key' else 'button':code,'down':False})
-                del counts[code]
-            else:
-                counts[code] -= 1
-            own.remove(code)
-        if kind == 'button':
-            if self.buttons:
+        controls = shared._keys if press[0] == 'key' else shared._buttons
+        identity = self._pressed.pop(press)
+        first, count = controls[identity]
+        if count > 1:
+            controls[identity] = first, count - 1
+        else:
+            del controls[identity]
+        if press[0] == 'button' and not shared._buttons:
+            shared._drag_owner = shared._drag_id = None
+
+    def _held(self, kind, code, down):
+        press = kind, code
+        if down == (press in self._pressed):
+            return
+        shared = self.arbiter
+        controls = shared._keys if kind == 'key' else shared._buttons
+        identity = _MODIFIER_SCAN.get(code, code) if kind == 'key' else code
+        first, count = controls.get(identity, (code, 0))
+        if (down and not count) or (not down and count == 1):
+            # Pair the final up with the exact native code used by the first
+            # down, even when that connection has already gone away.
+            field = 'code' if kind == 'key' else 'button'
+            shared.target.apply({'type': kind, field: first, 'down': down})
+        if down:
+            if kind == 'button' and not shared._buttons:
                 shared._drag_owner = self
-            elif shared._drag_owner is self:
-                shared._drag_owner = None
+                shared._drag_id = object()
+            controls[identity] = first, count + 1
+            self._pressed[press] = identity
+        else:
+            self._forget(press)
 
     def apply(self, command):
         command = validate_collaboration_input(command)
@@ -165,12 +199,17 @@ class _InputOwner:
             if self.cancelled.is_set():
                 return
             shared = self.arbiter
+            if (kind in ('button', 'pointer_button')
+                    and command['down'] == (('button', command['button']) in self._pressed)):
+                # A rejected down may be followed by an up after the other
+                # drag ends. Ignore it before moving or taking the pointer.
+                return
             pointer = kind in ('move','move_abs','button','wheel','pointer_button','pointer_wheel')
             if pointer and shared._drag_owner is not None and shared._drag_owner is not self:
-                self.last_reason = 'pointer_busy'
-                return self.last_reason
-            self.last_reason = None
+                self._blocked_by = shared._drag_id
+                return 'pointer_busy'
             if pointer:
+                self._blocked_by = None
                 shared._pointer_owner = self.token
                 if kind == 'move_abs' and self._read_cursor is not None:
                     if self._track((command['x'], command['y'])):
@@ -179,6 +218,10 @@ class _InputOwner:
                     self._goal = None
             if kind in ('pointer_button','pointer_wheel'):
                 shared.target.apply({'type':'move_abs','x':command['x'],'y':command['y']})
+                # request_stop() can arrive while the native move is blocked.
+                # Cleanup releases any previously held buttons without moving.
+                if self.cancelled.is_set():
+                    return
                 kind = 'button' if kind == 'pointer_button' else 'wheel'
                 command = dict({k:v for k,v in command.items() if k not in ('x','y')},type=kind)
             if kind in ('key','button'):
@@ -190,19 +233,13 @@ class _InputOwner:
         error = None
         with self.arbiter._lock:
             self._goal = None
-            for kind, owned in (('key',self.keys),('button',self.buttons)):
-                for code in sorted(owned):
-                    try:
-                        self._held(kind,code,False)
-                    except Exception as exc:
-                        error = exc
-                        counts = self.arbiter._keys if kind == 'key' else self.arbiter._buttons
-                        counts[code] -= 1
-                        if not counts[code]:
-                            del counts[code]
-                        owned.remove(code)
-            if self.arbiter._drag_owner is self:
-                self.arbiter._drag_owner = None
+            self._blocked_by = None
+            for kind, code in reversed(tuple(self._pressed)):
+                try:
+                    self._held(kind, code, False)
+                except Exception as exc:
+                    error = exc
+                    self._forget((kind, code))
             if self.arbiter._pointer_owner is self.token:
                 self.arbiter._pointer_owner = None
         if error is not None:

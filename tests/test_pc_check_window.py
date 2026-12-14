@@ -65,9 +65,24 @@ def test_local_title_exposes_only_fixed_counters():
                      address='secret', message='secret', check='secret')
     title = ui.diagnostic_title(counts, active=True, pending=True)
     assert title == ('Handy  /  Mac 连接测试  ·  等待核对  ·  TCP 3  ·  TLS 2  ·  请求 1  ·  配对 0  ·  帧 0'
-                     '  ·  接收异常 0  ·  来源不符 0')
+                     '  ·  接收异常 0  ·  来源不符 0  ·  ClientHello 0  ·  延长 0  ·  hello 已写 0')
     counts['hello'] = 'secret'
     assert 'secret' not in ui.diagnostic_title(counts, active=False)
+
+
+def test_diagnostic_keeps_tcp_client_hello_tls_and_application_hello_separate():
+    counts = Counter(connections=2, client_hello=1, tls_extended=1)
+    assert '未完成 TLS' in ui.diagnose(counts, 'tls')[0]
+    assert 'ClientHello' in ui.diagnose(counts)[0]
+    counts['hello'] = 1
+    assert '尚未确认' in ui.diagnose(counts)[0]
+    counts['hello_written'] = 1
+    assert '已写出 hello' in ui.diagnose(counts, 'auth')[0]
+    assert '核对通过' in ui.diagnose(counts)[1]
+    counts.update({'requests': 1, 'paired': 1})
+    assert '已允许' in ui.diagnose(counts)[0]
+    counts['client_hello'] = counts['hello_written'] = 'sensitive'
+    assert 'sensitive' not in ui.diagnostic_title(counts, active=True)
 
 
 def test_rule_integrity_and_pid_listener_scope():

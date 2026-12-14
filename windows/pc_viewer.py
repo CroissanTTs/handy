@@ -30,6 +30,39 @@ MAC_SHORTCUTS = (
 )
 
 
+def traffic_size(value):
+    """Decimal application bytes, consistent with the Apple clients."""
+    for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if value < 1000 or unit == 'TB':
+            number = f'{value:.2f}'.rstrip('0').rstrip('.')
+            return f'{number} {unit}'
+        value /= 1000
+
+
+def performance_text(status, stats, rate):
+    received, sent = stats['received_bytes'], stats['sent_bytes']
+    totals = (f'本次合计 {traffic_size(received + sent)}    收 {traffic_size(received)}    '
+              f'发 {traffic_size(sent)}    画面 {traffic_size(stats["media_bytes"])}')
+    fps = status.get('fps')
+    if type(fps) is not int or not 0 <= fps <= 240:
+        fps = '—'
+    rates = stats['rates']
+    if rates is None:
+        speed = '速率采样中…'
+        frames = f'发送 {fps}    绘制 {stats["fps"]} 帧/秒'
+    else:
+        speed = (f'下行 {traffic_size(rates["down"])}/s（画面 {traffic_size(rates["media"])}/s）'
+                 f'    上行 {traffic_size(rates["up"])}/s')
+        frames = (f'发送 {fps}    解码 {round(rates["decoded"], 1):g}    '
+                  f'绘制 {round(rates["presented"], 1):g} 帧/秒')
+    pending = f'待发 {stats["pending_commands"]} 条'
+    if stats['pending_bytes']:
+        pending += f'，待写 {traffic_size(stats["pending_bytes"])}'
+    timing = (f'解码 {stats["decode_ms"]} ms    收齐到绘制 {stats["local_ms"]} ms    '
+              f'{pending}    待解码 {stats["pending_packets"]} 包    待确认 {stats["pending_paints"]} 帧')
+    return '\n'.join((speed, totals, f'{frames}    请求上限 {rate} kbps', timing))
+
+
 def menu(parent, title):
     widget = tk.Menubutton(parent, text=title + ' ▾', bg='#203653', fg=TEXT, activebackground='#304c70',
                            activeforeground=MINT, relief='flat', padx=10, pady=8, font=('Segoe UI', 10))
@@ -56,6 +89,7 @@ class Viewer:
         self.connected_at = time.monotonic()
         self.interactive = features.supports('input')
         self.resume_wait = bool(resume and self.interactive)
+        self.frame_wait = False
         self.keyboard = tk.BooleanVar(self.window, self.interactive and (not resume or resume.keyboard))
         self.mac_keys = tk.BooleanVar(self.window, resume.mac_keys if resume else features.platform == 'macos')
         self.diagnostics = tk.BooleanVar(self.window, False)
@@ -95,7 +129,7 @@ class Viewer:
         else:
             picture.add_command(label=f'已请求 {self.rate.get()} kbps，修改需重新连接', state='disabled')
             picture.add_separator()
-        picture.add_checkbutton(label='显示性能详情', variable=self.diagnostics)
+        picture.add_checkbutton(label='显示流量与性能详情', variable=self.diagnostics)
         picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
         keys = menu(header, '键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
@@ -191,6 +225,10 @@ class Viewer:
 
     def focused(self):
         # A click can deliver ButtonPress before FocusIn. Keep that drag held.
+        if self.desktop.waiting_for_frame:
+            self.native.enabled = False
+            self.note.set('正在更新画面，显示新画面后恢复控制')
+            return
         if self.resume_wait:
             self.native.enabled = False
             self.note.set('画面已恢复  ·  点击画面继续控制')
@@ -213,13 +251,24 @@ class Viewer:
         self.controls.release()
         self.win_next = False
 
+    def wait_for_display(self):
+        if self.frame_wait or not self.desktop.waiting_for_frame:
+            return
+        self.frame_wait = True
+        if self.paint_ack is not None:
+            self.window.after_cancel(self.paint_ack)
+            self.paint_ack = None
+        self.lost_focus()
+        self.canvas.itemconfigure(self.marker, state='hidden')
+        self.focused()
+
     def lost_focus(self):
         self.release()
         if self.clip_job and (self.paste or self.copy):
             self.cancel_clip()
 
     def arm_win(self):
-        if self.resume_wait:
+        if self.resume_wait or self.desktop.waiting_for_frame:
             return
         self.keyboard.set(True)
         self.canvas.focus_set()
@@ -272,14 +321,14 @@ class Viewer:
             return 'break'
 
     def chord(self, codes):
-        if self.resume_wait:
+        if self.resume_wait or self.desktop.waiting_for_frame:
             return
         self.controls.chord(*codes)
         self.canvas.focus_set()
         self.route()
 
     def text_box(self):
-        if self.resume_wait:
+        if self.resume_wait or self.desktop.waiting_for_frame:
             return
         self.release()
         popup = tk.Toplevel(self.window)
@@ -292,6 +341,9 @@ class Viewer:
         entry.pack(pady=12)
         def submit():
             from windows.office_input import validate_input
+            if self.desktop.waiting_for_frame:
+                error.config(text='画面正在更新，请稍后再发送')
+                return
             try:
                 value = validate_input(dict(type='text', text=entry.get('1.0', 'end-1c')))
             except ValueError as exc:
@@ -309,7 +361,7 @@ class Viewer:
         entry.focus_set()
 
     def exchange(self, push, paste=False, copy=False):
-        if self.resume_wait:
+        if self.resume_wait or self.desktop.waiting_for_frame:
             return
         if self.clip_job:
             self.note.set('正在传输剪贴板内容…')
@@ -334,7 +386,7 @@ class Viewer:
         return self.canvas.winfo_width(), self.canvas.winfo_height()
 
     def point(self, event):
-        if self.interactive and self.frame:
+        if self.interactive and self.frame and not self.desktop.waiting_for_frame:
             return map_point(self.bounds(), self.frame[1].size, event.x, event.y, bool(self.controls.buttons))
 
     def move(self, event):
@@ -379,7 +431,7 @@ class Viewer:
                                    vertical=0 if shift else event.delta, horizontal=event.delta if shift else 0))
 
     def cursor(self):
-        if not self.frame:
+        if not self.frame or self.desktop.waiting_for_frame:
             return
         _, image, (x, y, visible) = self.frame
         # A native menu outside our canvas may not have a Python widget name.
@@ -401,6 +453,7 @@ class Viewer:
             new = True
         except queue.Empty:
             pass
+        self.wait_for_display()
         if not self.frame:
             return
         sequence, image, _ = self.frame
@@ -444,8 +497,10 @@ class Viewer:
 
     def confirm_paint(self, sequence):
         self.paint_ack = None
-        if not self.closed:
-            self.desktop.presented(sequence)
+        if not self.closed and self.desktop.presented(sequence) and self.frame_wait:
+            self.frame_wait = False
+            self.focused()
+            self.cursor()
 
     def poll(self):
         started = time.perf_counter()
@@ -461,6 +516,7 @@ class Viewer:
             if plan:
                 self.hub.reconnect(plan)
             return
+        self.wait_for_display()
         while not self.events.empty():
             item = self.events.get()
             if item is None:
@@ -496,9 +552,7 @@ class Viewer:
                 detail += f'  ·  对端上限 {limit} fps'
             stats = self.desktop.metrics()
             if self.diagnostics.get():
-                self.info.set(f"发送 {status.get('fps', '—')}  显示 {stats['fps']} fps   "
-                              f"解码 {stats['decode_ms']} ms   收帧到绘制 {stats['local_ms']} ms   "
-                              f"画面 {stats['media_bytes']/1048576:.1f} MiB   请求上限 {self.rate.get()} kbps")
+                self.info.set(performance_text(status, stats, self.rate.get()))
             else:
                 self.info.set(f"{width} × {height}    {self.desktop.codec.upper()}    显示 {stats['fps']} fps{detail}")
             self.last_status = time.monotonic()
