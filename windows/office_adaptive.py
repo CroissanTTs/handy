@@ -4,7 +4,6 @@ Image/cache state belongs to the encoder worker. Only the small feedback policy
 crosses threads; its lock never covers image encoding or network operations.
 """
 from collections import OrderedDict
-import hashlib
 import io
 import struct
 import threading
@@ -729,7 +728,7 @@ class AdaptiveEncoder:
             # TileEncoder owns a complete immutable pixel snapshot already.
             # Avoid another whole-screen difference and two extra RGB copies.
             self.tiles.sequence=self.sequence
-            frames=[(b'F',body) for body in self.tiles.encode(image,cursor)]
+            frames=[(b'F',body) for body in self.tiles.encode(image,cursor,trim_tiles=self.pc_tiles)]
             self.sequence=self.tiles.sequence
             self.previous,self.cursor=self.tiles.previous,cursor
             self._cost_tiles=self._copy_tiles(self.tiles)
@@ -803,7 +802,8 @@ class AdaptiveEncoder:
             repeated = (broad and cooled and size >= 65536 and self._expensive_since is not None
                         and now - self._expensive_since >= .08)
             if not (size >= threshold or repeated or (active_video and size >= 32768)):
-                cost_frames = self._cost_tiles.encode(image, cursor, change=change)
+                cost_frames = self._cost_tiles.encode(image, cursor, change=change,
+                                                      trim_tiles=self.pc_tiles and not self.lossy)
                 size = sum(map(len, cost_frames))
             elapsed = None if self._cost_sample_time is None else max(.001, now - self._cost_sample_time)
             self._cost_sample_time = now
@@ -884,7 +884,8 @@ class AdaptiveEncoder:
             frames = [(b'F', body) for body in cost_frames]
         else:
             self.tiles.sequence = self.sequence
-            frames = [(b'F', body) for body in self.tiles.encode(image, cursor, change=change)]
+            payloads = self.tiles.encode(image, cursor, change=change, trim_tiles=self.pc_tiles)
+            frames = [(b'F', body) for body in payloads]
         self.sequence = self.tiles.sequence
         self.lossy = False
         self._force_png = False
@@ -915,23 +916,35 @@ class AdaptiveEncoder:
             # The exact tile path reuses a verified scroll and only encodes
             # the uncovered strips. A second full-canvas probe is unnecessary.
             return 0
-        difference = change.delta
         changed, pixels = [], 0
+        trim = self.pc_tiles and not self.lossy
         for y in range(box[1] // TILE * TILE, box[3], TILE):
             for x in range(box[0] // TILE * TILE, box[2], TILE):
                 tile_box = (x, y, min(x + TILE, image.width), min(y + TILE, image.height))
-                if difference.crop(tile_box).getbbox() is not None:
-                    changed.append(tile_box)
-                    pixels += (tile_box[2] - x) * (tile_box[3] - y)
+                if trim:
+                    dirty = change.changed_box(tile_box)
+                    if dirty is None:
+                        continue
+                elif change.has_changes(tile_box):
+                    dirty = tile_box
+                else:
+                    continue
+                changed.append((tile_box, dirty))
+                pixels += (dirty[2] - dirty[0]) * (dirty[3] - dirty[1])
         if len(changed) < 12:
             return 0
         cheapest = float('inf')
         for index in range(12):
-            tile = image.crop(changed[index * (len(changed) - 1) // 11])
-            raw = tile.tobytes()
-            entry = self._cost_tiles.cache.get((*tile.size, hashlib.sha256(raw).digest()))
+            whole, dirty = changed[index * (len(changed) - 1) // 11]
+            # Probe both possible cache hits without mutating the live slots.
+            # Only the rectangle that would need a PNG contributes pixels.
+            if whole != dirty:
+                _, full, _, cached = self._cost_tiles._lookup(image, whole)
+                if cached is not None and cached[1] == full:
+                    return 0
+            tile, raw, key, entry = self._cost_tiles._lookup(image, dirty)
             if entry is not None and entry[1] == raw:
-                return 0  # Even one cheap repeated tile warrants exact costing.
+                return 0
             stream = io.BytesIO()
             tile.save(stream, format='PNG', compress_level=3)
             cheapest = min(cheapest, len(stream.getvalue()) / (tile.width * tile.height))

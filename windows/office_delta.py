@@ -20,16 +20,139 @@ def snapshot(image):
     return image if getattr(image, '_handy_frozen', False) else image.copy()
 
 
+def _changed_bands(old, new):
+    """Find a few narrow bands by exact comparison, or use the full diff."""
+    w, h = old.size
+    full = [(0, h)]
+    if (old.mode != 'RGB' or new.mode != 'RGB' or new.size != old.size
+            or w * h < 512 * 512 or max(w, h) > 4096):
+        return full
+    # RGBX is a fast lossless copy from Pillow's RGB storage. A different
+    # padding byte can only enlarge the band; the pixel diff ignores it.
+    stride = 4 * w
+    rows = (128 * 1024) // stride
+    bands, dirty = [], 0
+    try:
+        before, after = old.load(), new.load()
+        # A few changed samples can send motion straight to the full diff.
+        # Matching samples never authorize skipping any rows.
+        changed = 0
+        for y in range(h // 32, h, h // 16):
+            if any(before[x, y] != after[x, y] for x in range(w // 16, w, w // 8)):
+                changed += 1
+                if changed >= 3:
+                    return full
+        a = Image.core.raw_encoder('RGB', 'RGBX', 0, 1)
+        b = Image.core.raw_encoder('RGB', 'RGBX', 0, 1)
+        a.setimage(old.im, (0, 0, w, h))
+        b.setimage(new.im, (0, 0, w, h))
+        for top in range(0, h, rows):
+            end = min(h, top + rows)
+            n, status, left = a.encode(rows * stride)
+            m, other, right = b.encode(rows * stride)
+            # Never infer equality from a short block, early end or error.
+            expected = (end - top) * stride
+            if (not isinstance(left, bytes) or not isinstance(right, bytes)
+                    or n != expected or m != expected or len(left) != expected or len(right) != expected
+                    or status != other or status != int(end == h)):
+                return full
+            if left != right:
+                dirty += end - top
+                if bands and bands[-1][1] == top:
+                    bands[-1] = bands[-1][0], end
+                else:
+                    bands.append((top, end))
+                # Bound both the size and number of cropped differences.
+                # Full diffs are cheaper for widespread motion.
+                if dirty * 8 > h or len(bands) > 4:
+                    return full
+    except (AttributeError, BufferError, TypeError, ValueError, RuntimeError, OverflowError, OSError):
+        # The optional raw encoder varies across Pillow builds.
+        return full
+    return bands
+
+
 class FrameChange:
     """Reuse a pixel comparison only for the same pair of source objects."""
     def __init__(self, old, new):
         self.old, self.new = old, new
-        self.delta = None if old is new else ImageChops.difference(old, new)
-        self.box = self.delta.getbbox() if self.delta is not None else None
+        self._bands, self.box = [], None
+        self._dirty_height = 0
+        if old is new:
+            return
+        for top, end in _changed_bands(old, new):
+            if top == 0 and end == old.height:
+                delta = ImageChops.difference(old, new)
+            else:
+                band = (0, top, old.width, end)
+                delta = ImageChops.difference(old.crop(band), new.crop(band))
+            bounds = delta.getbbox()
+            if bounds:
+                self._bands.append((top, delta))
+                x, y, r, b = bounds
+                self._dirty_height += b - y
+                if self.box:
+                    # Bands are disjoint and ordered from top to bottom.
+                    self.box = min(x, self.box[0]), self.box[1], max(r, self.box[2]), top + b
+                else:
+                    self.box = x, top + y, r, top + b
+
+    def crop_delta(self, box):
+        # Keep desktop coordinates even for a tile crossing several bands.
+        # Gaps are unchanged, so their exact differences are zero.
+        x, y, r, b = box
+        if len(self._bands) == 1:
+            top, delta = self._bands[0]
+            return delta.crop((x, y - top, r, b - top))
+        out = Image.new(self.old.mode, (r - x, b - y))
+        for top, delta in self._bands:
+            if top < b and top + delta.height > y:
+                out.paste(delta, (-x, top - y))
+        return out
+
+    def has_changes(self, box):
+        # Avoid allocating empty tiles between two widely separated edits.
+        x, y, r, b = box
+        for top, delta in self._bands:
+            if top < b and top + delta.height > y:
+                if delta.crop((x, y - top, r, b - top)).getbbox() is not None:
+                    return True
+        return False
+
+    def changed_box(self, box):
+        """Return the exact bounds of edits inside a desktop rectangle."""
+        x, y, r, b = box
+        result = None
+        for top, delta in self._bands:
+            if top >= b:
+                break
+            if top + delta.height <= y:
+                continue
+            dirty = delta.crop((x, y - top, r, b - top)).getbbox()
+            if dirty is not None:
+                # Bands are disjoint and ordered. Keep the untouched gaps
+                # out of the search, including gaps between distant edits.
+                left, first, right, last = dirty
+                if result:
+                    left, first, right = min(left, result[0]), result[1], max(right, result[2])
+                result = left, first, right, last
+        if result:
+            return x + result[0], y + result[1], x + result[2], y + result[3]
+        return None
+
+    @cached_property
+    def delta(self):
+        """Materialize the full difference only for callers requesting it."""
+        if self.old is self.new:
+            return None
+        if len(self._bands) == 1 and self._bands[0][1].size == self.old.size:
+            return self._bands[0][1]
+        return self.crop_delta((0, 0, *self.old.size))
 
     @cached_property
     def scroll(self):
-        if self.box is None or self.box[3] - self.box[1] < 64:
+        # _scroll requires at least 64 differing rows. Exclude proven gaps.
+        if self._dirty_height < 64:
             return None
         return TileEncoder._scroll(self.old, self.new, self.box)
 
@@ -114,7 +237,7 @@ class TileEncoder:
             cx = cy = 0
         return cx, cy, visible
 
-    def encode(self, image, cursor=(0, 0, False), *, change=None):
+    def encode(self, image, cursor=(0, 0, False), *, change=None, trim_tiles=False):
         cursor = self.validate(image, cursor)
         if image.mode != 'RGB':
             image = image.convert('RGB')
@@ -152,9 +275,16 @@ class TileEncoder:
                     continue
             for x in range(region[0] // TILE * TILE, region[2], TILE):
                 tile_box = (x, y, min(x + TILE, w), min(y + TILE, h))
-                if not reset and change.delta.crop((x, top, tile_box[2], bottom)).getbbox() is None:
+                area = x, top, tile_box[2], bottom
+                if trim_tiles and not reset:
+                    patch = self._changed_patch(image, change, tile_box, area)
+                    if patch is None:
+                        continue
+                elif not reset and not change.has_changes(area):
                     continue
-                patches.append(self._patch(image, tile_box))
+                else:
+                    patch = self._patch(image, tile_box)
+                patches.append(patch)
         self.sequence = (self.sequence + 1) & 0xffffffff
         chunks = []
         batch, size = [], HEADER.size + sum(map(len, copies))
@@ -179,13 +309,29 @@ class TileEncoder:
         self.stats['copies'] += len(copies)
         return chunks
 
-    def _patch(self, image, tile_box):
-        x, y = tile_box[:2]
+    def _changed_patch(self, image, change, tile_box, area=None):
+        """Only for an exact base. A scroll may have painted part of this tile."""
+        dirty = change.changed_box(area or tile_box)
+        if dirty is None:
+            return None
+        if dirty != tile_box:
+            # Undo and scroll-back often recover an entire cached tile.
+            reference = self._patch(image, tile_box, references_only=True)
+            if reference is not None:
+                return reference
+        return self._patch(image, dirty)
+
+    def _lookup(self, image, tile_box):
+        """Read a candidate slot without changing cache order or accounting."""
         tile = image.crop(tile_box)
         raw = tile.tobytes()
+        key = (*tile.size, hashlib.sha256(raw).digest())
+        return tile, raw, key, self.cache.get(key)
+
+    def _patch(self, image, tile_box, *, references_only=False):
+        x, y = tile_box[:2]
+        tile, raw, key, entry = self._lookup(image, tile_box)
         tw, th = tile.size
-        key = (tw, th, hashlib.sha256(raw).digest())
-        entry = self.cache.get(key)
         # Compare bytes as well: content hashes alone never establish equality.
         if entry is not None and entry[1] == raw:
             cid = entry[0]
@@ -193,6 +339,8 @@ class TileEncoder:
             self.cache.move_to_end(key)
             self.stats['references'] += 1
         else:
+            if references_only:
+                return None
             if entry is not None:
                 # A hash collision replaces that key's own slot, never
                 # another live slot still referenced by a different key.
@@ -241,7 +389,7 @@ class TileRepair:
             for y in range(top // TILE * TILE, bottom, TILE):
                 for x in range(left // TILE * TILE, right, TILE):
                     box = (x, y, min(x + TILE, w), min(y + TILE, h))
-                    if change.delta.crop(box).getbbox() is not None:
+                    if change.has_changes(box):
                         self.background.pop((x, y), None)
                         self.edits[x, y] = None
         # Cache slots are committed only for transmitted patches. Finish a

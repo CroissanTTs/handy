@@ -23,6 +23,7 @@ from tests.test_office_session_v2 import FakeDisplay
 from tests.test_pc_remote import approved, wait_for
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_viewer import Viewer
+from windows.office_budget import ALLOWED_RATES
 
 
 SIZE = (1920, 1080)
@@ -71,7 +72,7 @@ class Scene(FakeCapture):
         return image, self.cursor
 
 
-def run(strategy, seconds, viewport):
+def run(strategy, seconds, viewport, rate=4096):
     scene = Scene()
     issued, applied, echoed = {}, {}, {}
     records, errors = [], []
@@ -96,7 +97,7 @@ def run(strategy, seconds, viewport):
         try:
             peer = approved((receiver, Path(folder)))
             desk = Desktop(peer, ack_on_paint=True)
-            config = configuration(strategy)
+            config = configuration(strategy, rate=rate)
             job = SimpleNamespace(peer=peer, done=threading.Event(), error=None)
             hub = SimpleNamespace(window=root, closed=True)
             with ThreadPoolExecutor(1) as pool:
@@ -113,12 +114,14 @@ def run(strategy, seconds, viewport):
                     viewer.canvas.winfo_pointerxy = lambda: (-1, -1)
                     presented = desk.presented
                     def observe(sequence):
-                        if presented(sequence):
+                        accepted = presented(sequence)
+                        if accepted:
                             now = clock()
                             records.append((now, sequence))
                             x, _, visible = viewer.frame[2]
                             if visible and x in applied:
                                 echoed.setdefault(x, now)
+                        return accepted
                     desk.presented = observe
                     def move():
                         if scene.current == 'cursor':
@@ -139,8 +142,18 @@ def run(strategy, seconds, viewport):
                     def finish(index, start, offset, before):
                         elapsed = clock() - start
                         stats = desk.metrics()
+                        points = [start] + [value[0] for value in records[offset:]] + [start+elapsed]
+                        gaps = sorted(round((b-a)*1000, 1) for a,b in zip(points,points[1:]))
+                        moving = SCENES[index] != 'static'
                         print(json.dumps(dict(scene=SCENES[index], codec=desk.status.get('status_codec'),
+                                              rate=rate, strategy=strategy, span_s=round(elapsed,3),
+                                              frames=len(records)-offset,
+                                              max_gap_ms=gaps[-1] if moving else None,
+                                              p95_gap_ms=gaps[int(.95*(len(gaps)-1))] if moving else None,
                                               presented_fps=round((len(records)-offset)/elapsed, 1),
+                                              sample_bytes=stats['media_bytes']-before['media_bytes'],
+                                              rx_bytes=stats['received_bytes']-before['received_bytes'],
+                                              tx_bytes=stats['sent_bytes']-before['sent_bytes'],
                                               media_kib_s=round((stats['media_bytes']-before['media_bytes'])/1024/elapsed, 2),
                                               decode_ms=stats['decode_ms'], local_ms=stats['local_ms'],
                                               coalesced=stats['skipped']-before['skipped'])), flush=True)
@@ -174,7 +187,8 @@ if __name__ == '__main__':
     parser.add_argument('--strategy', choices=['office', 'auto', 'video'], default='auto')
     parser.add_argument('--seconds', type=float, default=3)
     parser.add_argument('--native', action='store_true')
+    parser.add_argument('--rate', type=int, choices=ALLOWED_RATES, default=4096)
     args = parser.parse_args()
     if not 1 <= args.seconds <= 20:
         parser.error('Choose a duration from 1 to 20 seconds per scene')
-    run(args.strategy, args.seconds, SIZE if args.native else (1280, 720))
+    run(args.strategy, args.seconds, SIZE if args.native else (1280, 720), args.rate)
