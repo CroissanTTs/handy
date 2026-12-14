@@ -565,6 +565,26 @@ final class PCSessionTests: XCTestCase {
     }
 
     @MainActor
+    private func checkResumedTouches(_ drag: inout PCTouchGesture, on connection: PCConnection) {
+        // Late samples from the portrait canvas and an already queued mouse-up must be inert.
+        let late = [CGPoint(x: 144, y: 216)]
+        XCTAssertTrue(drag.sample(late).isEmpty)
+        XCTAssertTrue(drag.sample(late, ending: true).isEmpty)
+        connection.input(.click(28, 40, 1, false))
+
+        // Keep the remote dimensions unchanged. Only the local viewport rotated.
+        let landscape = CGRect(x: 0, y: 0, width: 480, height: 320)
+        let surface = PCTouchGesture.Surface.desktop(width: 80, height: 80)
+        var tap = PCTouchGesture(surface: surface, bounds: landscape)
+        let point = [CGPoint(x: 280, y: 96)]
+        tap.sample(point).forEach(connection.input)
+        tap.sample(point, ending: true).forEach(connection.input)
+        var scroll = PCTouchGesture(surface: surface, bounds: landscape)
+        scroll.sample([CGPoint(x: 180, y: 160), CGPoint(x: 220, y: 160)]).forEach(connection.input)
+        scroll.sample([CGPoint(x: 180, y: 112), CGPoint(x: 220, y: 112)], ending: true).forEach(connection.input)
+    }
+
+    @MainActor
     func testPythonReconnect() async throws {
         guard let scenario = ProcessInfo.processInfo.environment["HANDY_TEST_RECONNECT"] else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
@@ -573,6 +593,9 @@ final class PCSessionTests: XCTestCase {
         let first = expectation(description: "Initial connection is usable")
         let outcome = expectation(description: "Restored, cancelled or stopped")
         let mode: PCMode = scenario == "controller" ? .control : .desktop
+        let touch = scenario == "touch"
+        var drag = PCTouchGesture(surface: .desktop(width: 80, height: 80),
+                                  bounds: CGRect(x: 0, y: 0, width: 320, height: 480))
         let checkRates = scenario == "desktop" || scenario == "controller"
         var sample = checkRates ? expectation(description: "Measured traffic before interruption") : nil
         var fresh = checkRates ? expectation(description: "Fresh metrics after reconnect") : nil
@@ -607,13 +630,26 @@ final class PCSessionTests: XCTestCase {
                 if sawReady { return }
                 sawReady = true
                 readyCount += 1
-                if case .frame(let frame) = event { firstFrames.append(frame.sequence) }
+                if case .frame(let frame) = event {
+                    firstFrames.append(frame.sequence)
+                    if touch {
+                        XCTAssertEqual(frame.image.width, 80)
+                        XCTAssertEqual(frame.image.height, 80)
+                        if readyCount == 2 { current?.input(.move(4, 9)) }
+                    }
+                }
                 if readyCount == 1 { first.fulfill() }
             case .reconnecting(let attempt, let limit, _):
                 if firstLoss == nil { firstLoss = ProcessInfo.processInfo.systemUptime }
                 retries += 1
                 XCTAssertEqual(attempt, retries)
                 XCTAssertEqual(limit, 3)
+                if touch {
+                    let release = drag.cancel()
+                    XCTAssertEqual(release, [.button(1, false)])
+                    release.forEach { current?.input($0) }
+                    XCTAssertTrue(drag.cancel().isEmpty)
+                }
                 current?.input(.text("stale"))
                 current?.resumeInput()
                 if scenario == "cancel" { current?.stop(); outcome.fulfill() }
@@ -649,7 +685,12 @@ final class PCSessionTests: XCTestCase {
         defer { connection.stop() }
         await fulfillment(of: [first], timeout: 6)
         connection.input(.key(65, true))
-        connection.input(.button(1, true))
+        if touch {
+            drag.sample([CGPoint(x: 48, y: 200)]).forEach(connection.input)
+            drag.sample([CGPoint(x: 112, y: 240)]).forEach(connection.input)
+        } else {
+            connection.input(.button(1, true))
+        }
         if let beforeLoss { await fulfillment(of: [beforeLoss], timeout: 4) }
         connection.input(.text("before"))
         await fulfillment(of: [outcome], timeout: scenario == "stall" ? 27 : 14)
@@ -669,7 +710,7 @@ final class PCSessionTests: XCTestCase {
             print("Synthetic \(scenario) stopped after \(Int(elapsed * 1000)) ms, attempts \(retries)")
             return
         }
-        let shouldRecover = ["desktop", "controller", "busy", "heartbeat"].contains(scenario)
+        let shouldRecover = ["desktop", "controller", "busy", "heartbeat", "touch"].contains(scenario)
         if shouldRecover {
             let report = try XCTUnwrap(summary, failure ?? "No recovery")
             let attempts = scenario == "busy" ? 2 : 1
@@ -682,8 +723,14 @@ final class PCSessionTests: XCTestCase {
             XCTAssertEqual(retries, attempts)
             print("Synthetic \(scenario) recovery after \(report.elapsedMS) ms, attempts \(attempts)")
             connection.input(.text("still paused"))
+            if touch {
+                connection.input(.click(1, 1, 1, true))
+                connection.input(.click(1, 1, 1, false))
+                connection.input(.scrollAt(x: 9, y: 9, vertical: 120, horizontal: 0))
+            }
             connection.resumeInput()
             connection.input(.key(65, false))
+            if touch { checkResumedTouches(&drag, on: connection) }
             connection.input(.button(1, false))
             connection.input(.key(66, true))
             connection.input(.button(2, true))

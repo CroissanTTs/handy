@@ -507,7 +507,7 @@ def rotated_loopback_context(folder):
 
 
 @pytest.mark.parametrize("scenario", ["desktop", "controller", "busy", "flap", "stall", "cancel", "disabled",
-                                      "binding", "rotate", "revoked", "reauth", "stop", "invalid", "heartbeat"])
+                                      "binding", "rotate", "revoked", "reauth", "stop", "invalid", "heartbeat", "touch"])
 def test_swift_reconnect(service, monkeypatch, scenario):
     """Drop a live test socket while fake inputs are held. Observe both sides of the next handshake."""
     from windows.office_server import _SessionError
@@ -515,7 +515,9 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
     original_read, original_write = receiver._read, receiver._write
-    viewers, proofs, configs, commands, faults = [], [], [], [], []
+    viewers, proofs, configs, faults = [], [], [], []
+    commands = {}
+    before_recovery = []
     replacement = rotated_loopback_context(folder) if scenario == "rotate" else None
 
     async def write(writer, lock, kind, value, *args, **kwargs):
@@ -553,15 +555,23 @@ def test_swift_reconnect(service, monkeypatch, scenario):
             proofs.append(message)
         elif action == "config":
             configs.append(message)
+            commands[reader] = []
+            if scenario == "touch" and len(configs) == 2:
+                # The receiver shares one input target across connections.
+                before_recovery.extend(e for target in inputs for e in target.events)
             if scenario == "busy" and len(configs) == 2:
                 raise _SessionError(-3, "Simulated previous viewer still closing")
         elif scenario == "flap" and action == "ack" and message["sequence"] == 1 and len(viewers) > 1:
             viewers[-1][0].transport.abort()
-        elif action in ("key", "button", "text", "stop"):
-            commands.append(message)
+        elif action in ("key", "button", "text", "stop", "pointer_button", "pointer_wheel",
+                        "move_abs", "move", "wheel"):
+            commands[reader].append(message)
             if message.get("text") == "before":
                 faults.append(asyncio.create_task(interrupt()))
             if action == "stop":
+                if scenario == "touch":
+                    # Drain through the marker before stop can discard queued input.
+                    await wait_until(lambda: any(e.get("text") == "after" for target in inputs for e in target.events))
                 (folder / "stop-seen").touch()
         return message
 
@@ -572,7 +582,7 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     run_swift_client(service, "PCSessionTests.testPythonReconnect", env)
     assert len(faults) == 1 and faults[0].done()
     faults[0].result()
-    recovered = scenario in ("desktop", "controller", "busy", "heartbeat")
+    recovered = scenario in ("desktop", "controller", "busy", "heartbeat", "touch")
     attempts = {"busy": 3, "flap": 4, "stall": 2, "reauth": 2}.get(scenario, 2 if recovered else 1)
     assert [p["codec"] for p in proofs] == ["pair"] + ["adaptive-v3"] * attempts
     assert len({p["key"] for p in proofs}) == 1
@@ -592,16 +602,33 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     assert all(c.closed for c in captures)
     assert not receiver.pc_pairs.reviews()
     events = [e for target in inputs for e in target.events]
+    original = before_recovery if scenario == "touch" else events
     for kind, field, code in (("key", "code", 65), ("button", "button", 1)):
-        assert [e["down"] for e in events if e["type"] == kind and e[field] == code] == [True, False]
-    assert commands[:3] == [dict(type="key", code=65, down=True), dict(type="button", button=1, down=True),
-                           dict(type="text", text="before")]
-    assert commands[3:] == ([
-        dict(type="key", code=66, down=True), dict(type="button", button=2, down=True),
-        dict(type="button", button=2, down=False), dict(type="key", code=66, down=False),
-        dict(type="text", text="after"), dict(type="key", code=67, down=True),
-        dict(type="key", code=67, down=False), dict(type="stop")
-    ] if recovered else [])
+        assert [e["down"] for e in original if e["type"] == kind and e[field] == code] == [True, False]
+    press = [dict(type="button", button=1, down=True)]
+    resumed = []
+    if scenario == "touch":
+        press = [dict(type="pointer_button", x=12, y=30, button=1, down=True), dict(type="move_abs", x=28, y=40)]
+        resumed = [dict(type="pointer_button", x=50, y=24, button=1, down=down) for down in (True, False)]
+        resumed.append(dict(type="pointer_wheel", x=30, y=40, vertical=-240, horizontal=0))
+        fresh = events[len(before_recovery):]
+        assert not any(e["type"] == "key" and e["code"] == 65 for e in fresh)
+        assert fresh[:6] == [
+            dict(type="move_abs", x=50, y=24), dict(type="button", button=1, down=True),
+            dict(type="move_abs", x=50, y=24), dict(type="button", button=1, down=False),
+            dict(type="move_abs", x=30, y=40), dict(type="wheel", vertical=-240, horizontal=0)
+        ]
+        assert not any(e.get("button") == 1 or e["type"] == "wheel" for e in fresh[6:])
+    expected = [[] for _ in configs]
+    expected[0] = [dict(type="key", code=65, down=True), *press, dict(type="text", text="before")]
+    if recovered:
+        expected[-1] = resumed + [
+            dict(type="key", code=66, down=True), dict(type="button", button=2, down=True),
+            dict(type="button", button=2, down=False), dict(type="key", code=66, down=False),
+            dict(type="text", text="after"), dict(type="key", code=67, down=True),
+            dict(type="key", code=67, down=False), dict(type="stop")
+        ]
+    assert list(commands.values()) == expected
 
 
 @pytest.fixture(scope="module")

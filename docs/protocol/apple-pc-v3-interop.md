@@ -37,22 +37,25 @@ JSON 事件的 message 不含传输头，V 和 F 的 wire_base64 含四字节大
 
 ## Apple 控制端断线测试
 
-在 Mac 的项目根目录执行。第二条命令可指定本机已安装的 iPhone 或 iPad 模拟器，测试仍通过本机回环连接到 Python 接收端。仅测试进程接收本次端口和临时目录。
+在 Mac 的项目根目录执行。第一条命令在 Mac 上运行断线测试，第二条只在指定模拟器上测试触控中断。可将设备名换成本机已安装的 iPad 模拟器。逐条执行，每次只测一台设备。仅测试进程接收本次回环端口和临时目录。
 
 ```bash
-python -m pytest -q -s scripts/test_apple_loopback.py::test_swift_reconnect
-HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q -s scripts/test_apple_loopback.py::test_swift_reconnect
+nice -n 15 python -m pytest -q -s scripts/test_apple_loopback.py::test_swift_reconnect
+HANDY_TEST_SIMULATOR='iPhone 17 Pro' nice -n 15 python -m pytest -q -s 'scripts/test_apple_loopback.py::test_swift_reconnect[touch]'
 ```
 
 | 场景 | 预期 |
 | --- | --- |
 | desktop、controller、heartbeat | 断流或桌面保活超时（-7）后新建 TLS 连接，控制角色不启动画面采集 |
+| touch | 竖屏拖拽时断线，原通道释放按键和左键。横屏恢复后，旧手势失效，手动继续控制才能点击和双指滚动 |
 | busy、flap、stall | 原显示通道暂时占用（-3）后继续重试。频繁掉线最多重试 3 次。重新签名后迟迟没有 ready 时，恢复限时 20 秒 |
 | cancel、disabled、binding | 取消、禁用重连、无法确认原绑定时不再发起连接 |
 | rotate、revoked、reauth | 换证后不签名。收到撤销（-4）或重试时未获授权（-2）后停止，不请求重新配对 |
 | stop、invalid | 对方主动停止或消息无效时不重连 |
 
 每轮只模拟一次 pair。重新建立 adaptive-v3 时核对同一公钥、新挑战签名和原始配置。显示角色的首帧序号重新从 1 开始。测试检查原连接按下的键鼠全部释放，重连期间和点击继续控制之前没有输入发出，正常退出先释放按键再发 stop。计时从发现中断到接收首帧或控制就绪状态，包含重试等待。
+
+`touch` 直接向 `PCTouchGesture` 传入合成触点，通过 `PCConnection` 连接 Python 接收端。两次首帧均为 80 × 80，客户端视口从 320 × 480 变为 480 × 320。测试在断线回调中取消旧拖拽，逐条核对每条 TLS 连接收到的输入，并检查模拟输入设备最终执行的动作。旧画布的移动与抬指均无效。恢复控制后，新点击落在 (50, 24)，双指滚动以 (30, 40) 为锚点，纵向滚动量为 -240。这个场景未覆盖 UIKit 触摸分发、真机旋转或跨机网络。
 
 ## 可选的跨设备合成联调
 
