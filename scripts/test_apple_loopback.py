@@ -507,21 +507,34 @@ def rotated_loopback_context(folder):
 
 
 @pytest.mark.parametrize("scenario", ["desktop", "controller", "busy", "flap", "stall", "cancel", "disabled",
-                                      "binding", "rotate", "revoked", "reauth", "stop", "invalid", "heartbeat", "touch"])
+                                      "binding", "rotate", "revoked", "reauth", "stop", "invalid", "heartbeat", "touch",
+                                      "controller-stop", "controller-reauth", "controller-readonly"])
 def test_swift_reconnect(service, monkeypatch, scenario):
     """Drop a live test socket while fake inputs are held. Observe both sides of the next handshake."""
     from windows.office_server import _SessionError
 
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
+               HANDY_TEST_RECONNECT=scenario)
+    controller_failure = scenario.startswith("controller-")
+    scenario = scenario.removeprefix("controller-")
+    controller = controller_failure or scenario == "controller"
     original_read, original_write = receiver._read, receiver._write
     viewers, proofs, configs, faults = [], [], [], []
     commands = {}
     before_recovery = []
+    hellos = 0
     replacement = rotated_loopback_context(folder) if scenario == "rotate" else None
 
     async def write(writer, lock, kind, value, *args, **kwargs):
+        nonlocal hellos
+        if kind == b"J" and value["type"] == "hello":
+            hellos += 1
         if kind == b"J" and value["type"] == "ready":
+            if scenario == "readonly" and viewers:
+                # Same signed host on retry, but it no longer offers input.
+                value = dict(value, capabilities=["files-v1"])
             if scenario == "stall" and viewers:
                 # The new TLS connection succeeds, but no ready/frame arrives before expiry.
                 await asyncio.sleep(28)
@@ -577,22 +590,23 @@ def test_swift_reconnect(service, monkeypatch, scenario):
 
     monkeypatch.setattr(receiver, "_read", read)
     monkeypatch.setattr(receiver, "_write", write)
-    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
-               HANDY_TEST_RECONNECT=scenario)
     run_swift_client(service, "PCSessionTests.testPythonReconnect", env)
     assert len(faults) == 1 and faults[0].done()
     faults[0].result()
     recovered = scenario in ("desktop", "controller", "busy", "heartbeat", "touch")
-    attempts = {"busy": 3, "flap": 4, "stall": 2, "reauth": 2}.get(scenario, 2 if recovered else 1)
+    attempts = {"busy": 3, "flap": 4, "stall": 2, "reauth": 2, "readonly": 2}.get(scenario, 2 if recovered else 1)
     assert [p["codec"] for p in proofs] == ["pair"] + ["adaptive-v3"] * attempts
     assert len({p["key"] for p in proofs}) == 1
     assert len({p["signature"] for p in proofs}) == len(proofs)
-    assert len(viewers) == (4 if scenario == "flap" else 2 if recovered else 1)
+    assert len(viewers) == (4 if scenario == "flap" else 2 if recovered or scenario == "readonly" else 1)
     assert len(configs) == (attempts if scenario != "reauth" else 1)
     assert all(c == configs[0] and not c["adapt"] for c in configs)
     requested = {"desktop": 256, "busy": 512, "flap": 1024, "heartbeat": 2048}.get(scenario, 4096)
     assert [c["rate_kbps"] for c in configs] == [requested] * len(configs)
-    assert (not captures) == (scenario == "controller")
+    assert (not captures) == controller
+    if controller:
+        assert hellos == 1 + attempts  # Initial synthetic pairing, then one hello per login.
+        assert all(c["role"] == "controller" and not c["display"] and not c["video"] for c in configs)
     # The server unregisters the claim only after the input worker releases held keys.
     # Even a closed capture can precede that asynchronous cleanup.
     deadline = time.monotonic() + 2
@@ -607,6 +621,11 @@ def test_swift_reconnect(service, monkeypatch, scenario):
         assert [e["down"] for e in original if e["type"] == kind and e[field] == code] == [True, False]
     press = [dict(type="button", button=1, down=True)]
     resumed = []
+    if controller_failure:
+        pad = [dict(type="move", dx=17, dy=-9), dict(type="wheel", vertical=0, horizontal=-120)]
+        press.extend(pad)
+        assert [e for e in events if e["type"] in ("move", "wheel")] == pad
+        assert [e["text"] for e in events if e["type"] == "text"] == ["before"]
     if scenario == "touch":
         press = [dict(type="pointer_button", x=12, y=30, button=1, down=True), dict(type="move_abs", x=28, y=40)]
         resumed = [dict(type="pointer_button", x=50, y=24, button=1, down=down) for down in (True, False)]

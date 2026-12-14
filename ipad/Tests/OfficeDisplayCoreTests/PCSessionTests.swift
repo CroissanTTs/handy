@@ -586,13 +586,16 @@ final class PCSessionTests: XCTestCase {
 
     @MainActor
     func testPythonReconnect() async throws {
-        guard let scenario = ProcessInfo.processInfo.environment["HANDY_TEST_RECONNECT"] else {
+        guard let testCase = ProcessInfo.processInfo.environment["HANDY_TEST_RECONNECT"] else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
         }
+        let controllerFailure = testCase.hasPrefix("controller-")
+        let scenario = controllerFailure ? String(testCase.dropFirst("controller-".count)) : testCase
         let (port, key, pin) = try pairForPython()
         let first = expectation(description: "Initial connection is usable")
         let outcome = expectation(description: "Restored, cancelled or stopped")
-        let mode: PCMode = scenario == "controller" ? .control : .desktop
+        let mode: PCMode = controllerFailure || scenario == "controller" ? .control : .desktop
+        var afterClose: XCTestExpectation?
         let touch = scenario == "touch"
         var drag = PCTouchGesture(surface: .desktop(width: 80, height: 80),
                                   bounds: CGRect(x: 0, y: 0, width: 320, height: 480))
@@ -623,7 +626,9 @@ final class PCSessionTests: XCTestCase {
         default: rate = .kbps4096
         }
         let connection = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
-                                      mode: mode, pair: false, rate: rate, validateBinding: validate) { event in
+                                      mode: mode, pair: false, rate: rate, validateBinding: validate,
+                                      progress: { _ in afterClose?.fulfill() }) { event in
+            if let afterClose { afterClose.fulfill(); return }
             switch event {
             case .features, .displayPending: sawReady = false
             case .frame, .controlsReady:
@@ -662,6 +667,10 @@ final class PCSessionTests: XCTestCase {
                 } else { outcome.fulfill() }
             case .closed(let reason):
                 failure = reason
+                if controllerFailure {
+                    afterClose = self.expectation(description: "No callbacks after controller termination")
+                    afterClose?.isInverted = true
+                }
                 outcome.fulfill()
             case .check, .paired: XCTFail("No automatic pairing during reconnect")
             case .metrics(let metrics):
@@ -690,6 +699,13 @@ final class PCSessionTests: XCTestCase {
             drag.sample([CGPoint(x: 112, y: 240)]).forEach(connection.input)
         } else {
             connection.input(.button(1, true))
+            if controllerFailure {
+                var pad = PCTouchGesture(surface: .trackpad, bounds: CGRect(x: 0, y: 0, width: 320, height: 180))
+                pad.sample([CGPoint(x: 80, y: 90)]).forEach(connection.input)
+                pad.sample([CGPoint(x: 97, y: 81)]).forEach(connection.input)
+                pad.sample([CGPoint(x: 97, y: 81), CGPoint(x: 137, y: 81)]).forEach(connection.input)
+                pad.sample([CGPoint(x: 121, y: 81), CGPoint(x: 161, y: 81)], ending: true).forEach(connection.input)
+            }
         }
         if let beforeLoss { await fulfillment(of: [beforeLoss], timeout: 4) }
         connection.input(.text("before"))
@@ -753,11 +769,24 @@ final class PCSessionTests: XCTestCase {
         } else {
             let reason = try XCTUnwrap(failure)
             let expected = ["revoked": "撤销", "reauth": "未授权", "rotate": "证书", "binding": "原配对",
-                            "stop": "对方已断开", "invalid": "数据无效"]
+                            "stop": "对方已断开", "invalid": "数据无效", "readonly": "只允许查看"]
             if let text = expected[scenario] { XCTAssertTrue(reason.contains(text), reason) }
         }
-        XCTAssertEqual(retries, ["cancel", "binding", "rotate", "reauth"].contains(scenario) ? 1 : 0)
-        XCTAssertEqual(bindingChecks, ["binding", "rotate", "reauth"].contains(scenario) ? 1 : 0)
+        if controllerFailure {
+            // Late UI actions must not revive a terminal connection or replay input.
+            connection.start()
+            connection.resumeInput()
+            connection.input(.button(1, false))
+            connection.input(.key(65, false))
+            connection.input(.relative(8, 4))
+            connection.input(.text("late"))
+            connection.releaseInputs()
+            let quiet = try XCTUnwrap(afterClose)
+            await fulfillment(of: [quiet], timeout: 1.2)
+            XCTAssertTrue(firstFrames.isEmpty)
+        }
+        XCTAssertEqual(retries, ["cancel", "binding", "rotate", "reauth", "readonly"].contains(scenario) ? 1 : 0)
+        XCTAssertEqual(bindingChecks, ["binding", "rotate", "reauth", "readonly"].contains(scenario) ? 1 : 0)
         XCTAssertEqual(readyCount, 1)
         XCTAssertNil(summary)
     }
