@@ -19,7 +19,7 @@ from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
-BUILD = 'RC 3'
+BUILD = 'RC 4'
 BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
 
 
@@ -188,6 +188,8 @@ class Share:
         self.server = self.rule = self.review = None
         self.selected, self.scope = None, Access()
         self.hub = None
+        self.diagnostic = None
+        self.pad_keys = 0
         self.closing = False
         self.deadline = 0
         self.addresses = [tk.StringVar(root, value=v) for v in defaults(folder)]
@@ -196,36 +198,37 @@ class Share:
         root.configure(bg=BG)
         root.resizable(False, False)
         root.protocol('WM_DELETE_WINDOW', self.close)
-        area = tk.Frame(root, bg=BG, padx=22, pady=14)
+        area = tk.Frame(root, bg=BG, padx=22, pady=9)
         area.pack(fill='both', expand=True)
 
         def line(parent, value, size=14, color=TEXT, bold=False):
             label = tk.Label(parent, bg=parent['bg'], fg=color, text=value,
                              font=('Microsoft YaHei UI', -size, 'bold' if bold else 'normal'), anchor='w')
-            label.pack(fill='x', pady=3)
+            label.pack(fill='x', pady=1)
             return label
 
         def button(parent, value, command, accent=False):
             btn = tk.Button(parent, text=value, command=command, font=('Microsoft YaHei UI', -15, 'bold'),
                             bg=ACCENT if accent else '#29405d', fg=BG if accent else TEXT, relief='flat',
-                            disabledforeground='#71859d', padx=14, pady=8, cursor='hand2')
+                            disabledforeground='#71859d', padx=14, pady=5, cursor='hand2')
             btn.pack(side='left', padx=(0,10))
             return btn
 
         def row(parent):
             panel = tk.Frame(parent, bg=parent['bg'])
-            panel.pack(fill='x', pady=7)
+            panel.pack(fill='x', pady=4)
             return panel
 
         line(area, 'HANDY    /    电脑互控                                         0.11.0    ' + BUILD, 14, ACCENT, True)
         header = row(area)
         self.outbound = button(header, '连接其他电脑', self.connect)
+        self.check_btn = button(header, '本机鼠标自检', self.mouse_check)
         line(header, '  共享 Windows 主屏幕', 21, TEXT, True)
         line(area, '对方将看到真实桌面。默认仅显示，始终禁用剪贴板和分辨率切换。', 14, WARN)
         addresses = row(area)
         self.inputs = []
         for title, var in zip(('Windows 地址    ·    在 Mac 上填这个','只接收此 Mac 的连接'), self.addresses):
-            field = tk.Frame(addresses, bg=PANEL, padx=14, pady=9)
+            field = tk.Frame(addresses, bg=PANEL, padx=14, pady=6)
             field.pack(side='left', padx=(0,8), fill='x', expand=True)
             line(field, title, 13, MUTED)
             inp = tk.Entry(field, width=21, textvariable=var, font=('Consolas', -19), relief='flat',
@@ -245,7 +248,7 @@ class Share:
         self.stop_btn = button(controls, '停止共享', self.stop)
         self.compare_btn = button(controls, '核对指纹', self.compare)
         self.timer = line(controls, '', 16, ACCENT)
-        panel = tk.Frame(area, bg=PANEL, padx=15, pady=10)
+        panel = tk.Frame(area, bg=PANEL, padx=15, pady=7)
         panel.pack(fill='x')
         self.head = line(panel, '尚未监听', 18, TEXT, True)
         self.hint = line(panel, '关闭敏感窗口后再开始。Mac 请选择「仅显示」，点普通「连接」。', 14, MUTED)
@@ -253,24 +256,65 @@ class Share:
         self.review_area = review = row(panel)
         self.yes = button(review, '安全码一致，允许仅显示', lambda: self.decide(True), True)
         self.no = button(review, '拒绝', lambda: self.decide(False))
-        self.test_pad = tk.Label(panel, bg='#143d48', fg=ACCENT, justify='center',
+        self.test_pad = tk.Label(panel, bg=ACCENT, fg=BG, justify='center',
                                  font=('Microsoft YaHei UI', -15, 'bold'), cursor='hand2',
-                                 relief='flat', borderwidth=0, height=3)
+                                 relief='flat', borderwidth=0, height=3, takefocus=False)
         for number in (1,3):
             for action,down in (('ButtonPress',True),('ButtonRelease',False)):
                 self.test_pad.bind(f'<{action}-{number}>',
                                    lambda _, b=number, d=down: self.pad_event(b,d))
+        self.test_pad.bind('<KeyPress>',lambda _: self.pad_key())
         self.summary = line(area, '请在两端核对安全码。授权保存在「已授权的电脑」，可随时撤销。', 13, MUTED)
         self.totals = line(area, '已关闭键鼠和文件通道', 13, ACCENT)
         self.action_hint = line(area, '选择「本次权限」可允许已配对设备控制电脑。', 13, MUTED)
         self.controls()
         root.after(200, self.tick)
 
+    def mouse_check(self):
+        """Separate local action, available only before sharing or connecting."""
+        if self.server or self.rule or self.closing or self.diagnostic is not None:
+            return
+        if self.hub is not None and not self.hub.closed:
+            self.head.config(text='请先关闭「连接电脑」窗口')
+            return
+        from windows.pc_mouse_check import MouseCheck
+        box = tk.Toplevel(self.root)
+        box.withdraw()
+        try:
+            self.diagnostic = MouseCheck(box)
+        except (OSError,AttributeError,tk.TclError):
+            box.destroy()
+            self.head.config(text='此环境暂不支持本机鼠标自检')
+            return
+        box.protocol('WM_DELETE_WINDOW',self.close_check)
+        box.update_idletasks()
+        x = max(0,(box.winfo_screenwidth()-box.winfo_reqwidth())//2)
+        y = max(0,(box.winfo_screenheight()-box.winfo_reqheight())//2)
+        box.geometry(f'+{x}+{y}')
+        self.controls()
+        box.deiconify()
+
+    def close_check(self):
+        if self.diagnostic is not None:
+            self.diagnostic.close()
+            self.diagnostic = None
+            self.controls()
+
+    def pad_key(self):
+        # Only the focused test label gets these events. Do not inspect the key.
+        if (self.server and self.server.pc_input_totals is not None and self.server.counts['shown']
+                and self.root.focus_get() is self.test_pad):
+            self.pad_keys += 1
+            self.render_counts(self.server)
+        return 'break'
+
     def pad_event(self, button, down):
         if self.server and self.server.pc_input_totals is not None and self.server.counts['shown']:
             meter = self.server.pc_input_totals
             meter.received(button, down)
-            self.test_pad.config(bg='#277061' if down else '#143d48')
+            if down:
+                self.test_pad.focus_set()
+            self.test_pad.config(bg='#f7d57d' if down else ACCENT)
             self.render_counts(self.server)
         return 'break'
 
@@ -279,15 +323,15 @@ class Share:
             if not self.test_pad.winfo_manager():
                 self.code.pack_forget()
                 self.review_area.pack_forget()
-                self.test_pad.pack(fill='x', pady=5, ipady=9)
+                self.test_pad.pack(fill='x', pady=4, ipady=6)
         elif self.test_pad.winfo_manager():
             self.test_pad.pack_forget()
-            self.code.pack(fill='x', pady=3)
-            self.review_area.pack(fill='x', pady=7)
+            self.code.pack(fill='x', pady=1)
+            self.review_area.pack(fill='x', pady=4)
 
     def controls(self):
-        idle = not self.server and not self.rule and not self.closing
-        for widget in [self.start_btn, self.check, self.scope_btn, self.outbound, *self.inputs]:
+        idle = not self.server and not self.rule and not self.closing and self.diagnostic is None
+        for widget in [self.start_btn, self.check, self.scope_btn, self.check_btn, self.outbound, *self.inputs]:
             widget.configure(state='normal' if idle else 'disabled')
         self.stop_btn.configure(state='normal' if self.server else 'disabled')
         self.compare_btn.configure(state='normal' if self.server else 'disabled')
@@ -299,7 +343,7 @@ class Share:
             pc_fingerprint.show(self.root, self.server._host_hash)
 
     def connect(self):
-        if self.server or self.rule or self.closing:
+        if self.server or self.rule or self.closing or self.diagnostic is not None:
             return
         if self.hub is not None and not self.hub.closed:
             self.hub.show()
@@ -309,8 +353,8 @@ class Share:
         self.hub.address.set(self.addresses[1].get())
 
     def set_scope(self, key=None, scope=None):
-        self.pad_visible(False)
         self.selected, self.scope = key, scope or Access()
+        self.wait_for_pad()
         if not key:
             self.scope_info.config(text='仅显示    ·    新设备先核对安全码')
         else:
@@ -324,8 +368,13 @@ class Share:
         self.action_hint.config(text='启动后请在 Mac 选择「显示与控制」。' if self.scope.control else
                                 '仅在本机明确允许键鼠后才能远程控制。')
 
+    def wait_for_pad(self):
+        self.pad_visible(bool(self.selected and self.scope.control))
+        if self.selected and self.scope.control:
+            self.test_pad.config(bg=ACCENT, text='远程点击测试区    ·    等待连接\n连上后，在 Mac 画面里点这里，分别检查左右键。')
+
     def options(self):
-        if self.server or self.rule or self.closing:
+        if self.server or self.rule or self.closing or self.diagnostic is not None:
             return
         try:
             devices = PcPairs(self.data).devices()
@@ -383,7 +432,7 @@ class Share:
         box.grab_set()
 
     def start(self):
-        if self.server or self.rule or self.closing:
+        if self.server or self.rule or self.closing or self.diagnostic is not None:
             return
         if self.hub is not None and not self.hub.closed:
             self.head.config(text='请先关闭「连接电脑」窗口')
@@ -408,8 +457,8 @@ class Share:
             self.head.config(text='未启动，端口已占用' if busy else '未启动，请检查地址、证书或端口')
             self.hint.config(text='需要已有 Handy Windows 设备身份。请勿与其他接收端同时使用。')
             return
-        self.pad_visible(False)
-        self.test_pad.config(bg='#143d48')
+        self.pad_keys = 0
+        self.wait_for_pad()
         self.server = server
         self.summary.config(text='正在准备接收…')
         if self.scope.control:
@@ -470,10 +519,12 @@ class Share:
                 self.pad_visible(True)
                 bounds = None if ended else pad_bounds(self.test_pad)
                 meter.pad(bounds)
-                caption = ('本次测试已结束' if ended else '在这里试点左右键   ·   按下 / 松开   ·   窗口含本机点击')
+                caption = ('本次测试已结束' if ended else '请在 Mac 画面里点这里    ·    左键和右键各一次')
                 if not ended and bounds is None:
-                    caption = '等待测试区显示，窗口计数包含本机操作'
-                self.test_pad.config(text=caption + '\n' + meter.pad_label())
+                    caption = '等待此区域显示在主屏幕上'
+                self.test_pad.config(text=caption + '\n' + meter.pad_result() + f'       按键响应  {self.pad_keys}')
+                if ended:
+                    self.test_pad.config(bg='#b4d4db')
                 title += '  ·  ' + meter.pad_label()
             self.totals.config(text=counters)
             self.action_hint.config(text=meter.hint())
@@ -481,6 +532,7 @@ class Share:
 
     def close(self):
         self.closing = True
+        self.close_check()
         if self.hub is not None and not self.hub.closed:
             self.hub.close()
         self.stop()

@@ -274,7 +274,7 @@ class OfficeInput:
         command = validate_input(command)
         kind = command['type']
         if self._stop.is_set() and kind != 'stop':
-            return
+            return False
         if kind == 'move_abs':
             self.native.move_abs(command['x'],command['y'])
         elif kind == 'move':
@@ -295,6 +295,8 @@ class OfficeInput:
                 send(code,True); owned.add(code)
             elif not down and code in owned:
                 send(code,False); owned.remove(code)
+            else:
+                return False
         elif kind == 'wheel':
             vertical,horizontal = (_integer(command[name],-32768,32767) for name in ('vertical','horizontal'))
             if vertical or horizontal: self.native.wheel(vertical,horizontal)

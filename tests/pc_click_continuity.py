@@ -86,6 +86,7 @@ def test_mouse_under_refresh(service, rate):
                 assert [(f,p) for f,p,_ in received] == [(f,p) for f,p,_ in sent]
                 assert keys == [8,10]*30
                 assert receiver.pc_input_totals.snapshot()[1] == (240,240,0)
+                assert receiver.pc_input_totals.button_forms() == (120,120)
                 assert frames > 1
                 gaps = sorted(1000*(r[2]-s[2]) for r,s in zip(received,sent))
                 print(json.dumps(dict(rate=rate, frames=frames, buttons=len(sent), key_events=len(keys),

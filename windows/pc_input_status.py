@@ -15,6 +15,7 @@ class InputTotals:
         self._queued, self._sent, self._failed = Counter(), Counter(), Counter()
         self._pad = None
         self._targets, self._hits = Counter(), Counter()
+        self._positioned = self._in_place = 0
 
     def pad(self, bounds):
         """Only the geometry of Handy's own visible test area. Never store a pointer sample."""
@@ -42,6 +43,33 @@ class InputTotals:
     def pad_label(self):
         return '       '.join(f'{label}  目标 {td}/{tu}   窗口 {hd}/{hu}'
                               for label,(td,tu,hd,hu) in zip(('左键','右键'),self.pad_snapshot()))
+
+    def pad_result(self):
+        """Report only what this widget can establish. No application monitoring."""
+        def status(td, tu, hd, hu):
+            if td > hd or tu > hu:
+                return '目标已到，等待响应'
+            if hd > hu:
+                return '按下'
+            if hd and hu:
+                return '已收到' if min(td,tu) else '窗口有响应'
+            if hu:
+                return '只收到松开'
+            return '待点击'
+        return '       '.join(f'{label}  {status(*row)}'
+                              for label,row in zip(('左键','右键'),self.pad_snapshot()))
+
+    def submitted_button(self, *, positioned):
+        with self._lock:
+            self._sent['button'] += 1
+            if positioned:
+                self._positioned += 1
+            else:
+                self._in_place += 1
+
+    def button_forms(self):
+        with self._lock:
+            return self._positioned, self._in_place
 
     def _record(self, dest, kind):
         group = KINDS.get(kind)
@@ -80,7 +108,12 @@ class InputTotals:
             return '尚未收到键鼠操作。Mac 请用「显示与控制」。'
         if not any(item[0] for item in rows[1:]):
             return '已收到移动。请从远端在上方测试区各点一次左键和右键。'
-        return '按下与松开分别计数。移动可合并，点击会定位，长文字可分段。'
+        located,plain = self.button_forms()
+        if located and not any(td or tu for td,tu,_,_ in pad):
+            return '已收到带坐标点击，位置在测试区外或测试区当时不可见。'
+        if plain and not located:
+            return '收到的是原位按键，没有附带坐标。可直接在远程画面里点绿色区域。'
+        return '点击按按下和松开分别计数。提交成功不能证明目标应用已响应。'
 
 
 class ObservedInput:
@@ -101,7 +134,7 @@ class ObservedInput:
                 self.totals.failed('button')
                 raise
             if result:
-                self.totals.sent('button')
+                self.totals.submitted_button(positioned=True)
             return result
         return positioned
 
@@ -112,5 +145,9 @@ class ObservedInput:
         except Exception:
             self.totals.failed(kind)
             raise
-        self.totals.sent(kind)
+        if result is not False:
+            if kind == 'button':
+                self.totals.submitted_button(positioned=False)
+            else:
+                self.totals.sent(kind)
         return result

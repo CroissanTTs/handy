@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = '0.11.0-rc.3'
+BUILD = '0.11.0-rc.4'
 NAME = 'HandyPC-' + BUILD
 HELPER = 'handy-share-temporary.ps1'
 EXCLUDE = ('numpy', 'matplotlib', 'scipy', 'torch', 'pandas', 'IPython', 'pytest')
@@ -21,7 +21,8 @@ def sha(path):
 
 def sources(target):
     fixed = ['LICENSE','requirements-build.txt','scripts/package-handy-pc.py',
-             'scripts/'+HELPER,'docs/handy-pc.md','docs/desktop-input-check.html','third_party/PyAV-FFmpeg-NOTICES.md',
+             'scripts/'+HELPER,'docs/handy-pc.md','docs/pc-mouse-check.md',
+             'docs/desktop-input-check.html','third_party/PyAV-FFmpeg-NOTICES.md',
              'third_party/PyAV-LICENSE.txt']
     files = [ROOT / name for name in fixed]
     for subdir in ('windows', 'tests'):
@@ -33,6 +34,7 @@ def sources(target):
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(file, destination)
     shutil.copy2(ROOT/'docs/handy-pc.md', target/'README.md')
+    shutil.copy2(ROOT/'docs/pc-mouse-check.md', target/'pc-mouse-check.md')
     shutil.copy2(ROOT/'docs/desktop-input-check.html', target/'Handy-桌面交互验收.html')
     shutil.copy2(ROOT/'LICENSE', target/'LICENSE')
     for package in ('pillow', 'PyInstaller', 'cryptography', 'cffi', 'pycparser',

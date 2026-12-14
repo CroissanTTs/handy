@@ -11,7 +11,7 @@ from tests.test_pc_permissions import scoped
 from windows.office_input import INPUT, NativeInput, OfficeInput
 from windows.pc_client import Peer, PeerError
 from windows.pc_desktop import Desktop, configuration
-from windows.pc_input_status import InputTotals
+from windows.pc_input_status import InputTotals, ObservedInput
 from windows.pc_pairing import Access
 from windows.pc_share import OneSessionReceiver
 
@@ -78,6 +78,7 @@ def test_apple_display_mouse_key_text_without_access_to_system_input(service, re
                                 ('keyboard',8),('keyboard',10)] + [
                     ('keyboard',4),('keyboard',6)] * 3 + [('mouse',0x800)]
                 assert meter.snapshot() == ((1,2,0),(4,4,0),(2,2,0),(1,1,0),(1,1,0))
+                assert meter.button_forms() == (4,0)
                 assert meter.pad_snapshot() == ((1,1,0,0),(1,1,0,0))
                 assert '尚未收到完整点击' in meter.hint()
                 for button in (1,3):
@@ -99,3 +100,44 @@ def test_counts_only_known_categories_and_never_publish_values():
         fn('unknown user data')
     assert totals.snapshot() == ((0,0,0),)*5
     assert 'user' not in totals.summary()
+
+
+def test_outside_click_and_in_place_click_do_not_report_a_test_widget_failure():
+    totals = InputTotals()
+    totals.pad((20,20,80,80))
+    native = NativeInput(send_input=lambda n,*_: n, screen_size=lambda:(800,600))
+    target = ObservedInput(OfficeInput(native), totals)
+    for down in (True,False):
+        totals.queued('button')
+        event = dict(type='button',button=1,down=down)
+        target.apply(event)
+        target.apply(event)
+    assert totals.button_forms() == (0,2)
+    assert totals.snapshot()[1] == (2,2,0)
+    assert '原位' in totals.hint()
+    assert totals.pad_result().count('待点击') == 2
+    for down in (True,False):
+        totals.queued('pointer_button')
+        target.button_at(384,415,3,down,lambda:False)
+    assert totals.button_forms() == (2,2)
+    assert totals.snapshot()[1] == (4,4,0)
+    assert '测试区外' in totals.hint()
+    assert '384' not in totals.hint() and '415' not in totals.pad_label()
+    target.target.request_stop()
+    target.apply(dict(type='button',button=1,down=True))
+    assert totals.snapshot()[1] == (4,4,0)
+
+
+def test_pad_caption_distinguishes_window_delivery_and_target_only():
+    meter = InputTotals()
+    meter.pad((10,20,50,70))
+    for down in (True,False):
+        meter.targeted(17,35,1,down)
+        meter.received(3,down)
+    assert '左键  目标已到' in meter.pad_result()
+    assert '右键  窗口有响应' in meter.pad_result()
+    assert '已收到' not in meter.pad_result()
+    for down in (True,False):
+        meter.received(1,down)
+    assert '左键  已收到' in meter.pad_result()
+    assert '右键  已收到' not in meter.pad_result()

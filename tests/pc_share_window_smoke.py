@@ -21,12 +21,34 @@ def main():
     root = tk.Tk()
     root.withdraw()
     root.report_callback_exception = lambda _, e, __: errors.append(e)
-    with tempfile.TemporaryDirectory() as folder, patch.object(tk, 'Toplevel', Hidden), patch.object(Hidden, 'grab_set'):
+    with tempfile.TemporaryDirectory() as folder, patch.object(tk, 'Toplevel', Hidden), \
+            patch.object(Hidden, 'grab_set'), patch.object(pc_share.OfficeReceiver, 'start') as real_start:
         data = Path(folder)
         app = pc_share.Share(root, data, data)
+        def layout():
+            root.update_idletasks()
+            assert not root.winfo_viewable()
+            assert root.winfo_reqheight() <= 650 and root.winfo_reqwidth() <= 900
+        layout()
         assert not app.selected and app.scope == pc_pairing.Access()
         assert not app.opt.get() and app.server is app.rule is None
         assert app.compare_btn['state'] == 'disabled'
+        with patch.object(Hidden, 'deiconify'), \
+                patch('windows.pc_mouse_check.NativeInput', side_effect=AssertionError('unexpected system input')):
+            app.mouse_check()
+            check = app.diagnostic
+            assert check is not None and not check.active and not check.root.winfo_viewable()
+            assert check.surface.root and check.surface.local_check() == (4,4)
+            assert app.check_btn['state'] == app.start_btn['state'] == 'disabled'
+            with patch.object(pc_share.ViewReceiver, 'start') as start:
+                app.mouse_check()
+                app.start()
+                app.connect()
+                app.options()
+                assert app.diagnostic is check and app.hub is None and not app.server
+                start.assert_not_called()
+            app.close_check()
+            assert app.diagnostic is None and app.start_btn['state'] == 'normal'
         app.options()
         assert '仅显示' in app.head['text']
         key = 'a'*64
@@ -44,14 +66,27 @@ def main():
         control.invoke()
         confirm.invoke()
         assert app.selected == key and app.scope == pc_pairing.Access(control=True)
+        assert app.test_pad.winfo_manager() and '等待连接' in app.test_pad['text']
+        layout()
+        assert not app.review_area.winfo_manager()
+        app.pad_event(1,True)
+        assert app.pad_keys == 0 and '等待连接' in app.test_pad['text']
         with patch.object(pc_share.OneSessionReceiver, 'start'), \
                 patch.object(pc_share.OneSessionReceiver, 'stop'), \
+                patch.object(pc_share.ViewReceiver, 'start') as read_only_start, \
+                patch.object(pc_share.ViewReceiver, 'stop'), \
                 patch.object(pc_share, 'pad_bounds', return_value=(2,2,52,52)):
             app.addresses[0].set('100.64.0.1')
             app.addresses[1].set('100.64.0.2')
             app.start()
+            assert app.check_btn['state'] == 'disabled'
+            app.mouse_check()
+            assert app.diagnostic is None
+            app.pad_event(3,True)
+            assert app.server.pc_input_totals.pad_snapshot() == ((0,0,0,0),)*2
             app.server.counts['shown'] = 1
             app.render_counts(app.server)
+            layout()
             meter = app.server.pc_input_totals
             assert app.test_pad.winfo_manager() and not app.review_area.winfo_manager()
             for number in (1,3):
@@ -60,12 +95,24 @@ def main():
                     app.pad_event(number,down)
             assert meter.pad_snapshot() == ((1,1,1,1),(1,1,1,1))
             assert '左键  目标 1/1   窗口 1/1' in root.title()
+            assert '左键  已收到' in app.test_pad['text'] and '右键  已收到' in app.test_pad['text']
+            with patch.object(root,'focus_get',return_value=app.test_pad):
+                app.pad_key()
+            with patch.object(root,'focus_get',return_value=app.head):
+                app.pad_key()
+            assert app.pad_keys == 1 and '按键响应  1' in app.test_pad['text']
             app.stop()
             assert '本次测试已结束' in app.test_pad['text']
+            layout()
             app.pad_event(1,True)
+            app.pad_key()
+            assert app.pad_keys == 1
             assert meter.pad_snapshot() == ((1,1,1,1),(1,1,1,1))
             app.start()
+            read_only_start.assert_called_once_with()
+            assert type(app.server) is pc_share.ViewReceiver
             assert not app.test_pad.winfo_manager() and app.review_area.winfo_manager()
+            assert not app.pad_keys and app.server.pc_input_totals is None
             app.stop()
         app.stop()
         assert not app.selected and app.scope == pc_pairing.Access()
@@ -73,6 +120,8 @@ def main():
         app.addresses[1].set('100.64.0.2')
         app.connect()
         assert app.hub.address.get() == '100.64.0.2' and not app.hub.job and not app.hub.searching
+        app.mouse_check()
+        assert not app.diagnostic
         # No actual listener creation even if the receiver button is pressed.
         with patch.object(pc_share.ViewReceiver, 'start') as start:
             app.start()
@@ -87,6 +136,7 @@ def main():
         root.update_idletasks()
         assert not app.selected and not app.opt.get() and not errors, errors
         assert not app.server and not app.rule
+        real_start.assert_not_called()
         root.destroy()
     print('Hidden PC receiver, session scope reset, local certificate and offline picker OK')
 
