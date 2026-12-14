@@ -12,10 +12,12 @@ from tkinter import ttk
 from windows import pc_fingerprint
 from windows.office_server import OfficeReceiver, ProtocolError
 from windows.pc_pairing import Access, PcPairs
+from windows.pc_input_status import InputTotals, ObservedInput
 from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
+BUILD = 'RC 2'
 BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
 
 
@@ -131,6 +133,10 @@ class OneSessionReceiver(ViewReceiver):
         super().__init__(data, bind, peer, **options)
         self.pc_pairs = SelectedPairs(data, selected)
         self.scope = scope
+        if scope.control:
+            self.pc_input_totals = InputTotals()
+            driver = self.input_factory
+            self.input_factory = lambda: ObservedInput(driver(), self.pc_input_totals)
 
     def allows(self, value):
         kind = value.get('type')
@@ -158,11 +164,11 @@ class Share:
         self.deadline = 0
         self.addresses = [tk.StringVar(root, value=v) for v in defaults(folder)]
         self.opt = tk.BooleanVar(root, False)
-        root.title('Handy PC  /  仅显示  ·  未启动')
+        root.title(f'Handy PC {BUILD}  /  仅显示  ·  未启动')
         root.configure(bg=BG)
         root.resizable(False, False)
         root.protocol('WM_DELETE_WINDOW', self.close)
-        area = tk.Frame(root, bg=BG, padx=24, pady=20)
+        area = tk.Frame(root, bg=BG, padx=22, pady=14)
         area.pack(fill='both', expand=True)
 
         def line(parent, value, size=14, color=TEXT, bold=False):
@@ -180,10 +186,10 @@ class Share:
 
         def row(parent):
             panel = tk.Frame(parent, bg=parent['bg'])
-            panel.pack(fill='x', pady=10)
+            panel.pack(fill='x', pady=7)
             return panel
 
-        line(area, 'HANDY    /    WINDOWS                                          0.11.0    RC 1', 14, ACCENT, True)
+        line(area, 'HANDY    /    电脑互控                                         0.11.0    ' + BUILD, 14, ACCENT, True)
         header = row(area)
         self.outbound = button(header, '连接其他电脑', self.connect)
         line(header, '  共享 Windows 主屏幕', 21, TEXT, True)
@@ -220,6 +226,8 @@ class Share:
         self.yes = button(review, '安全码一致，允许仅显示', lambda: self.decide(True), True)
         self.no = button(review, '拒绝', lambda: self.decide(False))
         self.summary = line(area, '请在两端核对安全码。授权保存在「已授权的电脑」，可随时撤销。', 13, MUTED)
+        self.totals = line(area, '已关闭键鼠和文件通道', 13, ACCENT)
+        self.action_hint = line(area, '选择「本次权限」可允许已配对设备控制电脑。', 13, MUTED)
         self.controls()
         root.after(200, self.tick)
 
@@ -252,6 +260,14 @@ class Share:
             self.scope_info.config(text='仅显示    ·    新设备先核对安全码')
         else:
             self.scope_info.config(text=f'仅本轮    ·    {key[:12].upper()}    ·    {self.scope.summary()}')
+        self.start_btn.config(text='接收 7 分钟' if not self.selected else
+                             ('允许键鼠和文件' if self.scope.files and self.scope.control else
+                              '允许键鼠  ·  7 分钟' if self.scope.control else
+                              '允许文件  ·  7 分钟' if self.scope.files else '仅显示  ·  7 分钟'))
+        self.totals.config(text=('键鼠已选' if self.scope.control else '键鼠关闭') +
+                           ('    ·    文件已选' if self.scope.files else '    ·    文件关闭') + '    ·    剪贴板关闭')
+        self.action_hint.config(text='启动后请在 Mac 选择「显示与控制」。' if self.scope.control else
+                                '仅在本机明确允许键鼠后才能远程控制。')
 
     def options(self):
         if self.server or self.rule or self.closing:
@@ -282,13 +298,15 @@ class Share:
         picker = ttk.Combobox(box, state='readonly', width=45,
                               values=[f'{name[:22]}    ·    {key[:12].upper()}' for key, name in choices])
         picker.pack(fill='x', pady=8)
-        control, files = tk.BooleanVar(box), tk.BooleanVar(box)
-        for flag, name in ((control,'允许本次键鼠和文字输入'), (files,'允许本次上传和下载传输文件夹中的文件')):
-            tk.Checkbutton(box, text=name, variable=flag, font=('Microsoft YaHei UI', -14), fg=TEXT,
-                           bg=PANEL, selectcolor=BG, activebackground=PANEL, activeforeground=ACCENT
-                           ).pack(anchor='w', pady=5)
+        permission = tk.StringVar(box, 'view')
+        for choice, name in (('view','仅显示'), ('control','显示与控制    ·    文件关闭'),
+                             ('files','显示与文件传输    ·    键鼠关闭'), ('both','显示、控制与文件传输')):
+            tk.Radiobutton(box, text=name, variable=permission, value=choice,
+                           font=('Microsoft YaHei UI', -15), fg=TEXT, bg=PANEL, selectcolor=BG,
+                           activebackground=PANEL, activeforeground=ACCENT).pack(anchor='w', pady=4)
         text('键鼠可操作真实桌面，包括打开其他程序。只允许你信任的设备。', WARN)
-        text('未勾选文件时关闭 Handy 文件通道。剪贴板始终关闭。', MUTED, 13)
+        text('文件传输会开放 Transfers 目录。剪贴板始终关闭。', MUTED, 13)
+        text('控制时仅统计操作次数，无键值、文字和坐标。不写入日志。', MUTED, 13)
         note = tk.Label(box, text='请选择设备名称和公钥前缀。', fg=ACCENT, bg=PANEL)
         note.pack(anchor='w', pady=6)
         def apply():
@@ -296,7 +314,8 @@ class Share:
             if not 0 <= index < len(choices):
                 note.config(text='请先选择已配对的电脑。')
                 return
-            self.set_scope(choices[index][0], Access(control=control.get(), files=files.get()))
+            mode = permission.get()
+            self.set_scope(choices[index][0], Access(control=mode in ('control','both'), files=mode in ('files','both')))
             box.destroy()
         def clear():
             self.set_scope()
@@ -335,6 +354,10 @@ class Share:
             self.hint.config(text='需要已有 Handy Windows 设备身份。请勿与其他接收端同时使用。')
             return
         self.server = server
+        self.summary.config(text='正在准备接收…')
+        if self.scope.control:
+            self.totals.config(text='输入统计    收到次数 / 提交次数')
+            self.code.config(text='等待连接')
         self.deadline = time.monotonic() + DURATION
         self.rule_info.config(text='本次未更改防火墙。')
         if grant:
@@ -359,6 +382,7 @@ class Share:
         self.controls()
 
     def stop(self, reason='已停止共享'):
+        last = self.server
         if self.server:
             self.server.stop()
             self.server = None
@@ -368,8 +392,26 @@ class Share:
         self.hint.config(text='接收已停止，关闭窗口即可退出。')
         self.code.config(text='—')
         self.timer.config(text='')
-        self.root.title('Handy PC  /  仅显示  ·  已停止')
+        self.root.title(f'Handy PC {BUILD}  /  仅显示  ·  已停止')
+        if last and last.pc_input_totals:
+            self.render_counts(last, ended=True)
         self.controls()
+
+    def render_counts(self, server, ended=False):
+        counts = server.counts
+        summary = '    ·    '.join(f'{k} {counts[n]}' for k,n in (
+            ('TCP','tcp'),('TLS','hello'),('配对','paired'),('就绪','ready'),('画面确认','shown')))
+        self.summary.config(text=summary)
+        mode = server.scope.summary() if isinstance(server, OneSessionReceiver) else '仅显示'
+        status = '已停止  ·  ' if ended else ''
+        title = f'Handy PC {BUILD}  /  ' + mode + '  ·  ' + status + summary
+        meter = server.pc_input_totals
+        if meter:
+            counters = meter.summary()
+            title += '  ·  ' + counters
+            self.totals.config(text=counters)
+            self.action_hint.config(text=meter.hint())
+        self.root.title(title)
 
     def close(self):
         self.closing = True
@@ -403,13 +445,11 @@ class Share:
             can = key and now >= self.delay
             self.yes.config(state='normal' if can else 'disabled', bg=ACCENT if can else '#29405d')
             self.no.config(state='normal' if key else 'disabled')
-            self.code.config(text=row['check'] if row else '—')
+            self.code.config(text=row['check'] if row else
+                             ('输入统计   收到 / 已提交' if self.scope.control else '—'))
             counts = self.server.counts
-            summary = '    ·    '.join(f'{k} {counts[n]}' for k,n in (
-                ('TCP','tcp'),('TLS','hello'),('配对','paired'),('就绪','ready'),('画面确认','shown')))
-            self.summary.config(text=summary)
+            self.render_counts(self.server)
             mode = self.scope.summary() if self.selected else '仅显示'
-            self.root.title('Handy PC  /  ' + mode + '  ·  ' + summary)
             if key:
                 title, hint = '请核对两端安全码', '确认是本人发起的请求且安全码一致，再允许此设备查看桌面。'
             elif counts['shown']:

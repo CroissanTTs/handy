@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Handy · 桌面交互验收</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.55 "Microsoft YaHei UI","PingFang SC",sans-serif;color:#182c37;background:#f4f7f4;--green:#12664f;--weak:#506775}
+body{margin:0}main{width:min(860px,100% - 120px);margin:50px auto 80px}
+header,.total,.test,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+h1{font-size:clamp(1.55rem,3vw,2.35rem);margin:4px 0;letter-spacing:-.04em}
+h2{font-size:1.16rem;margin:0}p{margin:6px 0 12px;color:var(--weak);font-size:.92rem}
+.total{flex-direction:column;align-items:end;gap:4px}strong{color:var(--green);font-size:1.35rem}
+small{color:var(--green);font-size:.85rem;font-weight:650;letter-spacing:.07em}
+button,input,textarea{font:inherit;color:inherit}button,.pad,.rail{border-radius:10px;background:#f4f7f8;border:1px solid #c7d3d5}
+button,.pad{padding:8px 16px;cursor:pointer}
+button:hover,.pad:hover{border-color:var(--green);background:#e1eee9}
+button:focus-visible,.pad:focus-visible,textarea:focus{outline:3px solid #078964;outline-offset:3px}
+section{background:white;margin:15px 0;padding:21px;border-radius:16px;border:1px solid #dce6e3}
+.dot{width:44px;height:44px;border-radius:50%;position:fixed;display:grid;place-items:center;padding:0;background:white;box-shadow:0 1px 4px #36594020;z-index:2}
+.l{left:10px}.t{top:10px}.r{right:10px}.b{bottom:10px}
+.pass,.pass:hover{background:#d4f5e6;color:#105f47;border-color:#63b896}
+.row{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:12px}
+.pad{user-select:none;text-align:center;touch-action:none;min-height:66px;display:grid;place-items:center;font-weight:550}
+.rail{height:56px;position:relative;touch-action:none;user-select:none;display:flex;align-items:center;justify-content:center;color:var(--weak)}
+#handle{width:42px;height:42px;position:absolute;left:6px;text-align:center;padding:0;line-height:42px;top:6px;color:#fff;border-radius:8px;background:#19694f;cursor:grab}
+#end{height:44px;width:62px;position:absolute;right:5px;top:5px;border:2px dashed #649486;border-radius:9px}
+textarea{display:block;width:100%;height:85px;resize:vertical;background:#fafcfd;border:1px solid #c7d3d5;border-radius:9px;padding:9px 13px;margin:10px 0}
+em{color:var(--weak);font-style:normal;font-size:.9rem}output{font-weight:600;color:var(--green)}
+#keys{min-height:1.6em}code{background:#eaf1ef;padding:3px 7px;border-radius:5px;color:#164936}footer{color:var(--weak);font-size:.85rem}
+@media(max-width:660px){main{width:calc(100% - 32px);margin-top:67px}.row{grid-template-columns:1fr}.pad{min-height:42px}.dot{width:38px;height:38px}.total{flex-shrink:0}section{padding:14px}}
+</style>
+</head>
+<body>
+<button class="dot l t" aria-label="左上角">1</button><button class="dot r t" aria-label="右上角">2</button>
+<button class="dot l b" aria-label="左下角">3</button><button class="dot r b" aria-label="右下角">4</button>
+<main>
+<header><div><small>HANDY &nbsp; / &nbsp; 本地验证</small><h1>桌面交互验收</h1><p>在被控端打开本页，通过控制端完成动作。</p></div>
+<div class="total"><strong id="score" aria-live="polite">0 / 9</strong><button id="reset">重新测试</button></div></header>
+<section>
+<div class="test"><h2>指针与滚动</h2><output id="corners">四角 0 / 4</output></div>
+<p>依次点击窗口四角，再完成下方动作。切换显示比例后可重新测试。</p>
+<div class="row">
+<div class="pad" id="double">在此双击</div>
+<div class="pad" id="right">在此点右键</div>
+<div class="pad" id="wheel">在此上下滚动</div>
+</div>
+<div class="rail" id="slide"><div id="end"></div><span id="hint">按住滑块拖到右侧框内</span><div id="handle">→</div></div>
+</section>
+<section>
+<div class="test"><h2>中英文与表情</h2><output id="status">等待输入</output></div>
+<p>点输入框，用 Handy 发送 <code>Handy 中文 123 👋</code>。再试拖选文字、撤销、重做。输入内容仅留在页面内。</p>
+<textarea id="sample" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="只输入测试文字" aria-label="混合文字测试"></textarea>
+<div class="test"><em id="keys">修饰键均已松开</em><em id="edit">可观察选区和编辑操作</em></div>
+</section>
+<footer>本页离线运行，无需连接服务器。计数仅表示本页收到操作。可在输入框按住 Shift 后从控制端断开，观察被控端能否收到松开事件。页面失焦后需重新验证。关闭页面即结束。</footer>
+</main>
+<script>
+'use strict';
+const get=id=>document.getElementById(id), done=new Set(), directions=new Set();
+const corners=[...document.querySelectorAll('.dot')];
+function mark(el,text){
+ done.add(el);
+ el.classList.add('pass');
+ if(text)el.textContent=text;
+ get('score').textContent=done.size+' / 9';
+ get('corners').textContent='四角 '+corners.filter(c=>done.has(c)).length+' / 4';
+}
+corners.forEach(el=>el.addEventListener('click',()=>mark(el,'✓')));
+get('double').addEventListener('dblclick',e=>{if(e.button===0)mark(e.currentTarget,'双击已收到')});
+get('right').addEventListener('contextmenu',e=>{e.preventDefault();if(e.button===2)mark(e.currentTarget,'右键已收到')});
+get('wheel').addEventListener('wheel',e=>{
+ if(!e.deltaY||e.ctrlKey)return;
+ e.preventDefault();
+ directions.add(Math.sign(e.deltaY));
+ if(directions.size===2)mark(e.currentTarget,'双向滚动已收到');
+ else e.currentTarget.textContent=e.deltaY>0?'再向上滚动':'再向下滚动';
+},{passive:false});
+let drag=null;
+const handle=get('handle'),slide=get('slide');
+handle.addEventListener('pointerdown',e=>{
+ if(e.button!==0||drag!==null)return;
+ drag=e.pointerId;
+ handle.setPointerCapture(drag);
+});
+handle.addEventListener('pointermove',e=>{
+ if(drag!==e.pointerId)return;
+ handle.style.left=Math.max(6,Math.min(slide.clientWidth-handle.offsetWidth-6,e.clientX-slide.getBoundingClientRect().left-handle.offsetWidth/2))+'px';
+});
+handle.addEventListener('pointerup',e=>{
+ if(drag!==e.pointerId)return;
+ if(handle.offsetLeft>=get('end').offsetLeft-2){
+  mark(slide);
+  get('hint').textContent='已拖动并松开';
+ }
+});
+handle.addEventListener('lostpointercapture',()=>{drag=null;handle.style.left='6px'});
+const field=get('sample');
+field.value='';
+field.addEventListener('input',e=>{
+ if(field.value==='Handy 中文 123 👋'){
+  get('status').textContent='文字完全一致';
+  mark(field);
+ } else get('status').textContent=field.value?'请检查空格、汉字和表情':'等待输入';
+ if(e.inputType==='historyUndo')get('edit').textContent='已撤销';
+ if(e.inputType==='historyRedo')get('edit').textContent='已重做';
+});
+field.addEventListener('select',()=>{if(field.selectionEnd>field.selectionStart)get('edit').textContent='已选中文字'});
+const modifiers=new Set();
+function update(e){
+ if(!/^(Control|Shift|Alt|Meta)(Left|Right)$/.test(e.code))return;
+ if(e.type==='keydown')modifiers.add(e.code);else modifiers.delete(e.code);
+ get('keys').textContent=modifiers.size?[...modifiers].join(' + ')+' 按下中':'修饰键均已松开';
+}
+field.addEventListener('keydown',update);
+field.addEventListener('keyup',update);
+field.addEventListener('blur',()=>{modifiers.clear();get('keys').textContent='输入框已失焦，点入后重测'});
+field.addEventListener('focus',()=>{get('keys').textContent='等待修饰键动作'});
+get('reset').addEventListener('click',()=>location.reload());
+</script>
+</body>
+</html>

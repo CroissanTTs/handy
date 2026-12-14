@@ -34,12 +34,13 @@ def main():
         app.options()
         popup, = list(widgets(root, Hidden))
         choice, = list(widgets(popup, ttk.Combobox))
-        control, files = list(widgets(popup, tk.Checkbutton))
+        _, control, files, both = list(widgets(popup, tk.Radiobutton))
         confirm, _, _ = list(widgets(popup, ttk.Button))
         assert choice.current() == -1
         confirm.invoke()
         assert not app.selected
         choice.current(0)
+        both.invoke()
         control.invoke()
         confirm.invoke()
         assert app.selected == key and app.scope == pc_pairing.Access(control=True)

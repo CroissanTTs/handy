@@ -418,6 +418,7 @@ class OfficeReceiver:
         self.pc_viewer = None
         self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
         self.input_factory = input_factory or _default_input
+        self.pc_input_totals = None
         self.display_factory = display_factory or _default_display
         self.readonly_display_factory = readonly_display_factory or (lambda data: _ReadOnlyDisplay())
         self.fps = max(1, min(60, int(fps)))
@@ -1112,6 +1113,8 @@ class OfficeReceiver:
             if worker is None:
                 raise _SessionError(-2, 'Input not granted')
             worker.apply(value)
+            if self.pc_input_totals is not None and view is not None and view.pc_lease is not None:
+                self.pc_input_totals.queued(value['type'])
 
     def _input_owner(self, claim, *, smooth=False):
         with self._claim_lock:
