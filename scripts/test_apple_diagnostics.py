@@ -24,10 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 @pytest.fixture(scope="session")
 def app_probe(tmp_path_factory):
     program = tmp_path_factory.mktemp("app-model") / "connection-check"
-    build = ["swift", "build", "--package-path", "ipad"]
+    build = ["swift", "build", "-j", "1", "--package-path", "ipad"]
     subprocess.run(build + ["--target", "OfficeDisplayCore"], cwd=ROOT, check=True)
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
-    subprocess.run(["xcrun", "swiftc", "-target", platform.machine() + "-apple-macosx13.0",
+    subprocess.run(["xcrun", "swiftc", "-j", "1", "-target", platform.machine() + "-apple-macosx13.0",
                     "-parse-as-library", "-whole-module-optimization", "-D", "HANDY_ENTRY_CHECK",
                     "-I", products / "Modules", *sorted((products / "OfficeDisplayCore.build").glob("*.swift.o")),
                     *sorted((ROOT / "AppleApp" / "Handy").glob("*.swift")),

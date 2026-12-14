@@ -2,6 +2,7 @@
 import asyncio
 import base64
 from contextlib import ExitStack
+from functools import cache
 import hashlib
 import json
 import os
@@ -15,10 +16,26 @@ import pytest
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@cache
+def mac_test_bundle():
+    """Build once per test run. Each synthetic peer still gets its own process and identity."""
+    build = ["swift", "build", "-j", "1", "--package-path", "ipad"]
+    subprocess.run(build + ["--build-tests"], cwd=ROOT, check=True, timeout=180)
+    products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
+    bundle = products / "OfficeDisplayCorePackageTests.xctest"
+    assert bundle.is_dir()
+    return bundle
+
+
+def mac_test_command(case):
+    selector = "OfficeDisplayCoreTests." + case.replace(".", "/")
+    return ["xcrun", "xctest", "-XCTest", selector, str(mac_test_bundle())]
+
 
 def swift_client_command(case, env):
-    root = Path(__file__).resolve().parents[1]
-    command = ["swift", "test", "--package-path", "ipad", "--filter", case]
     simulator = env.get("HANDY_TEST_SIMULATOR")
     if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
@@ -32,13 +49,13 @@ def swift_client_command(case, env):
                     "HANDY_FILE_PIN", "HANDY_FILE_TEST_DIR"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
-        root = root / "ipad"
         build = hashlib.sha256(simulator.encode()).hexdigest()[:12]
-        command = ["xcodebuild", "test", "-scheme", "OfficeDisplayCore-Package",
+        command = ["xcodebuild", "test", "-jobs", "1", "-scheme", "OfficeDisplayCore-Package",
                    "-destination", f"platform=iOS Simulator,name={simulator}",
                    "-derivedDataPath", f"../.tmp/RecoveryTests-{build}", "-parallel-testing-enabled", "NO",
                    "-only-testing:OfficeDisplayCoreTests/" + case.replace(".", "/")]
-    return command, root
+        return command, ROOT / "ipad"
+    return mac_test_command(case), ROOT
 
 
 def run_swift_client(service, case, env):
@@ -590,10 +607,8 @@ def test_swift_reconnect(service, monkeypatch, scenario):
 @pytest.fixture(scope="module")
 def mac_tile_packets(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("mac-tiles")
-    root = Path(__file__).resolve().parents[1]
-    subprocess.run(["swift", "test", "--package-path", "ipad", "--filter",
-                    "MacFrameEncoderTests.testCacheWrapOverwritesOldSlotAndPreservesCurrentReference"],
-                   env=dict(os.environ, HANDY_CACHE_TEST_DIR=str(tmp_path)), cwd=root, timeout=90, check=True)
+    command = mac_test_command("MacFrameEncoderTests.testCacheWrapOverwritesOldSlotAndPreservesCurrentReference")
+    subprocess.run(command, env=dict(os.environ, HANDY_CACHE_TEST_DIR=str(tmp_path)), cwd=ROOT, timeout=90, check=True)
     wire = (tmp_path / "synthetic-cache.bin").read_bytes()
     packets = []
     offset = 0
@@ -649,25 +664,12 @@ def test_mac_tile_viewer_snapshots(mac_tile_packets):
     assert bottom.getpixel((1023, 1023)) == (1, 0, 255)
 
 
-@pytest.fixture
-def mac_test_bundle():
-    """An isolated Swift host. Run the bundle directly so a second SwiftPM client can build."""
-    root = Path(__file__).resolve().parents[1]
-    build = ["swift", "build", "--package-path", "ipad"]
-    subprocess.run(build + ["--build-tests"], cwd=root, check=True, timeout=180)
-    products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=root, text=True).strip())
-    bundle = products / "OfficeDisplayCorePackageTests.xctest"
-    assert bundle.is_dir()
-    return root, bundle
-
-
-def run_mac_media_host(tmp_path, mac_test_bundle, preview=False, edit=False):
-    root, bundle = mac_test_bundle
+def run_mac_media_host(tmp_path, preview=False, edit=False):
     env = dict(os.environ, HANDY_TEST_LARGE_PREVIEW=str(int(preview)))
     env["HANDY_EDIT_HOST_DIR" if edit else "HANDY_VIDEO_HOST_DIR"] = str(tmp_path)
     case = "testEditHost" if edit else "testVideoHost"
-    command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/" + case, str(bundle)]
-    with subprocess.Popen(command, env=env, cwd=root) as child:
+    command = mac_test_command("MacReceiverTests." + case)
+    with subprocess.Popen(command, env=env, cwd=ROOT) as child:
         try:
             deadline = time.monotonic() + 10
             port = tmp_path / "port"
@@ -682,18 +684,18 @@ def run_mac_media_host(tmp_path, mac_test_bundle, preview=False, edit=False):
 
 
 @pytest.fixture
-def mac_video_host(tmp_path, mac_test_bundle):
-    yield from run_mac_media_host(tmp_path, mac_test_bundle, preview=False)
+def mac_video_host(tmp_path):
+    yield from run_mac_media_host(tmp_path)
 
 
 @pytest.fixture
-def mac_preview_host(tmp_path, mac_test_bundle):
-    yield from run_mac_media_host(tmp_path, mac_test_bundle, preview=True)
+def mac_preview_host(tmp_path):
+    yield from run_mac_media_host(tmp_path, preview=True)
 
 
 @pytest.fixture
-def mac_edit_host(tmp_path, mac_test_bundle):
-    yield from run_mac_media_host(tmp_path, mac_test_bundle, edit=True)
+def mac_edit_host(tmp_path):
+    yield from run_mac_media_host(tmp_path, edit=True)
 
 
 def test_swift_mac_edit(mac_edit_host, tmp_path):
@@ -860,14 +862,12 @@ def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enab
 
 
 @pytest.fixture(params=["standalone", "companion"])
-def mac_controller_host(tmp_path, request, mac_test_bundle):
-    root, bundle = mac_test_bundle
+def mac_controller_host(tmp_path, request):
     dual = request.param == "companion"
     env = dict(os.environ, HANDY_CONTROLLER_HOST_DIR=str(tmp_path), HANDY_COMPANION_DISPLAY=str(int(dual)))
-    command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/testControllerHost",
-               str(bundle)]
+    command = mac_test_command("MacReceiverTests.testControllerHost")
     with ExitStack() as stack:
-        child = stack.enter_context(subprocess.Popen(command, env=env, cwd=root))
+        child = stack.enter_context(subprocess.Popen(command, env=env, cwd=ROOT))
         display = None
         try:
             deadline = time.monotonic() + 10
@@ -884,9 +884,8 @@ def mac_controller_host(tmp_path, request, mac_test_bundle):
                     viewer["HANDY_TEST_SIMULATOR"] = simulator
                     cmd, cwd = swift_client_command("PCSessionTests.testAppleCompanionDisplay", viewer)
                 else:
-                    cmd = ["xcrun", "xctest", "-XCTest",
-                           "OfficeDisplayCoreTests.PCSessionTests/testAppleCompanionDisplay", str(bundle)]
-                    cwd = root
+                    cmd = mac_test_command("PCSessionTests.testAppleCompanionDisplay")
+                    cwd = ROOT
                 display = stack.enter_context(subprocess.Popen(cmd, env=viewer, cwd=cwd))
                 deadline = time.monotonic() + 90
                 while not (tmp_path / "invited").exists():
@@ -1000,9 +999,8 @@ def test_mac_receiver(tmp_path, monkeypatch):
     monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
     monkeypatch.setattr(pc_client, "Channel", SyntheticChannel)
     env = dict(os.environ, HANDY_REVERSE_TEST_DIR=str(tmp_path))
-    root = Path(__file__).resolve().parents[1]
-    with subprocess.Popen(["swift", "test", "--package-path", "ipad", "--filter",
-                           "MacReceiverTests.testWindowsClient"], env=env, cwd=root) as child:
+    command = mac_test_command("MacReceiverTests.testWindowsClient")
+    with subprocess.Popen(command, env=env, cwd=ROOT) as child:
         try:
             deadline = time.monotonic() + 90
             port = tmp_path / "port"

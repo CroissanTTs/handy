@@ -242,42 +242,56 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 
 ## 验证和限制
 
+日常改动可先在装好依赖的 Python 环境中运行一小组回环。下例依次测试双向桌面、点击反馈、文件传输中断和桌面重连。使用本机合成数据，无需启动模拟器。
+
 ```bash
-bash scripts/check-apple.sh
+nice -n 15 python -m pytest -q \
+  scripts/test_apple_loopback.py::test_swift_desktop \
+  'scripts/test_apple_loopback.py::test_windows_mac_edit[256]' \
+  scripts/test_apple_loopback.py::test_swift_mac_edit \
+  scripts/test_apple_loopback.py::test_swift_file_recovery \
+  'scripts/test_apple_loopback.py::test_swift_reconnect[desktop]'
+```
+
+同一次 pytest 运行中，Mac 回环只构建一次 XCTest 测试包。每个测试端仍在独立进程中运行，使用临时身份。Swift 编译和模拟器构建均限制为一个作业。需要更多覆盖时，可从下面的命令中按需选择，逐条执行。涉及模拟器时一次指定一台。
+
+```bash
+nice -n 15 bash scripts/check-apple.sh
 # 仅 macOS 14 或更高版本，用离屏窗口和模拟接收端检查入口
-bash scripts/check-mac-entry.sh
-swift run --package-path ipad HandyPreview
+nice -n 15 bash scripts/check-mac-entry.sh
+swift run -j 1 --package-path ipad HandyPreview
 # 以下在仓库根目录的 Python 3.12 虚拟环境中执行
 python -m pip install pytest cryptography Pillow av==17.0.1
 python -m pytest -q scripts/test_apple_loopback.py tests/test_apple_interop_fixture.py
 # 单独复测主线程繁忙、桌面改尺寸和视频回退
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_busy_display
 # 复测速率、静止归零、媒体分段和独立文件通道
-swift test --package-path ipad --filter PCSessionRateTests
+swift test -j 1 --package-path ipad --filter PCSessionRateTests
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_live_rates
 # Mac 只接收输入。用合成事件验证权限、断线时释放、心跳以及跨进程连接
-swift test --package-path ipad --filter TransferPermissionTests.testController
+swift test -j 1 --package-path ipad --filter TransferPermissionTests.testController
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller
-# iPad 显示、iPhone 控制，两台模拟器同时连接同一台回环 Mac 测试主机
-swift test --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'
+# 单台 Mac 上验证双设备的输入归属和断线释放
+swift test -j 1 --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'
+# 可选的双模拟器联调。需要同时启动两台模拟器，单机低负载验证请跳过此项
 HANDY_TEST_DISPLAY_SIMULATOR='iPad Pro 11-inch (M5)' HANDY_TEST_SIMULATOR='iPhone 17 Pro' \
   python -m pytest -q 'scripts/test_apple_loopback.py::test_swift_mac_controller[companion]'
 # 复测切换尺寸、旧输入、主桌面断线及合成测试图
-swift test --package-path ipad --filter 'TransferPermissionTests.testResize|TransferPermissionTests.testCompanionResize|MacFrameWindowTests.testSyntheticOrientation'
+swift test -j 1 --package-path ipad --filter 'TransferPermissionTests.testResize|TransferPermissionTests.testCompanionResize|MacFrameWindowTests.testSyntheticOrientation'
 # 复测并行桌面、文件中断、重试与回执丢失
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_file_recovery
-swift test --package-path ipad --filter TransferPermissionTests.testInterruptedUpload
+swift test -j 1 --package-path ipad --filter TransferPermissionTests.testInterruptedUpload
 python -m pytest -q scripts/test_apple_diagnostics.py
 # 使用本机安装的 XcodeGen 和模拟器复测触控、桌面统计、仅控制和纯文字输入
 xcodegen generate --spec scripts/touch-ui/project.yml
-xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
+xcodebuild test -jobs 1 -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -parallel-testing-enabled NO
 # iPad 窗口内验证横竖布局、触点和拖拽中切换远端画布
-xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
+xcodebuild test -jobs 1 -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' -parallel-testing-enabled NO
 # 单独运行 iPad 全屏测试程序。以下选项只应用于测试工程
-TEST_RUNNER_HANDY_TEST_FULLSCREEN=1 xcodebuild test -project scripts/touch-ui/TouchChecks.xcodeproj \
+TEST_RUNNER_HANDY_TEST_FULLSCREEN=1 xcodebuild test -jobs 1 -project scripts/touch-ui/TouchChecks.xcodeproj \
   -scheme TouchChecks -only-testing:TouchUITests/TouchUITests/testRotatedViewportAndRemoteResizeDuringDrag \
   -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' -parallel-testing-enabled NO \
   INFOPLIST_KEY_UIRequiresFullScreen=YES
@@ -285,9 +299,9 @@ HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loop
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_hello_only
 # 在已安装的模拟器上运行 Swift 包测试，按本机设备名选择目的地
 cd ipad
-xcodebuild test -scheme OfficeDisplayCore-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:OfficeDisplayCoreTests
+xcodebuild test -jobs 1 -parallel-testing-enabled NO -scheme OfficeDisplayCore-Package -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -only-testing:OfficeDisplayCoreTests
 ```
 
-Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[键盘样例](protocol/pc-v3-keys.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。macOS 有 11 项需要对端的 XCTest 由 Python 脚本单独启动，其中视频用例分别验证正常与故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
+Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[键盘样例](protocol/pc-v3-keys.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。构建 26 的 macOS 测试中有 17 项 XCTest 需要测试对端。Python 脚本会单独启动这些用例，视频用例覆盖正常播放和故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
 
 客户端逐包解码，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。设备发现、更多键盘布局和移动端实体键盘转发、跨设备剪贴板和 Mac 端高延迟网络下的视频优化仍在开发计划中。
