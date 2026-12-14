@@ -415,6 +415,12 @@ struct Desktop: View {
     @State private var pad = false
     #if os(macOS)
     @State private var commandAsControl = true
+    @State private var physicalKeys = false
+    @State private var quickRight = false
+    @State private var oneKeyRequest: UInt = 0
+    @State private var inputHint = ""
+    @State private var rightTiming = ""
+    @State private var typing = false
     #endif
 
     var body: some View {
@@ -424,13 +430,22 @@ struct Desktop: View {
                                      cursor: frame.visible ? (frame.x, frame.y) : nil) {
                     Image(decorative: frame.image, scale: 1).resizable()
                 }
+                #if os(macOS)
+                .allowsHitTesting(false)
+                #endif
                 if remote.canInput && remote.mode == .desktop {
                     #if os(iOS)
                     MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height),
                                        send: remote.input)
                         .accessibilityLabel("桌面，轻点单击，单指拖动，双指滚动")
                     #else
-                    PointerSurface(width: frame.image.width, height: frame.image.height, send: remote.input)
+                    PointerSurface(width: frame.image.width, height: frame.image.height,
+                                   command: remote.features?.macOS == true || !commandAsControl ? .system : .control,
+                                   physical: physicalKeys, keyboardEnabled: !remote.isTemporary && remote.fileTarget == nil,
+                                   quickRight: quickRight && !remote.isTemporary, oneKeyRequest: oneKeyRequest,
+                                   inputHint: { inputHint = $0 }, rightTiming: { rightTiming = $0 },
+                                   focus: { typing = $0 }, send: remote.input)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     #endif
                 }
             } else {
@@ -488,13 +503,43 @@ struct Desktop: View {
                         let modifier = mac ? 91 : 17
                         let key = mac ? "⌘" : "Ctrl+"
                         #if os(macOS)
-                        MacKeyboard(command: mac || !commandAsControl ? .system : .control,
-                                    macHost: mac, send: remote.input)
-                            .frame(width: 184, height: 28)
+                        if remote.mode == .desktop {
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Label(typing ? (physicalKeys ? "按键直通 · ⌘. 退出" : "本地输入 · ⌘. 退出")
+                                             : "点击画面直接打字", systemImage: "keyboard")
+                                if typing && !physicalKeys {
+                                    Text(mac ? "⌘V 发送本机文字" : "⌘V 粘贴 Mac 文字 · ⌃V 粘贴 Windows 内容")
+                                }
+                                if typing && !inputHint.isEmpty {
+                                    Text(inputHint).foregroundStyle(.tint).bold()
+                                }
+                                if quickRight {
+                                    Text(physicalKeys ? "快速右键已开" : "快速右键已开 · 也可 ⌃单击")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .font(.caption)
+                            .allowsHitTesting(false)
+                        } else {
+                            MacKeyboard(command: mac || !commandAsControl ? .system : .control,
+                                        macHost: mac, send: remote.input)
+                                .frame(width: 184, height: 28)
+                        }
                         #endif
                         Menu("快捷键") {
-                            Button("复制  \(key)C") { remote.chord([modifier, 67]) }
-                            Button("粘贴  \(key)V") { remote.chord([modifier, 86]) }
+                            #if os(macOS)
+                            if remote.mode == .desktop {
+                                Section("键盘与鼠标") {
+                                    Toggle("持续按键直通", isOn: $physicalKeys)
+                                    Button("切换下一键直通  ⌘⌥K") { oneKeyRequest &+= 1 }
+                                        .disabled(!typing || physicalKeys)
+                                    Toggle("快速右键 · 按下即发，不支持右拖", isOn: $quickRight)
+                                }
+                                Divider()
+                            }
+                            #endif
+                            Button("远端复制  \(key)C") { remote.chord([modifier, 67]) }
+                            Button("远端粘贴  \(key)V") { remote.chord([modifier, 86]) }
                             Button("保存  \(key)S") { remote.chord([modifier, 83]) }
                             Button(mac ? "切换应用  ⌘Tab" : "切换窗口  Alt+Tab") { remote.chord([mac ? 91 : 18, 9]) }
                             if !mac {
@@ -508,14 +553,11 @@ struct Desktop: View {
                             Button("Esc") { remote.chord([27]) }
                         }.fixedSize()
                     }
-                    HStack {
-                        TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
-                            .textFieldStyle(.roundedBorder).lineLimit(1...3)
-                        Button("发送") {
-                            remote.input(.text(draft))
-                            draft = ""
-                        }.disabled(draft.isEmpty || draft.utf8.count > 16384)
-                    }.frame(maxWidth: 310)
+                    #if os(macOS)
+                    if remote.mode != .desktop { textSender }
+                    #else
+                    textSender
+                    #endif
                 }
             }
             .buttonStyle(.bordered)
@@ -523,8 +565,24 @@ struct Desktop: View {
         }
     }
 
+    private var textSender: some View {
+        HStack {
+            TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(1...3)
+            Button("发送") {
+                remote.input(.text(draft))
+                draft = ""
+            }.disabled(draft.isEmpty || draft.utf8.count > 16384)
+        }.frame(maxWidth: 310)
+    }
+
     private var statistics: some View {
         VStack(alignment: .trailing, spacing: 5) {
+            #if os(macOS)
+            if !rightTiming.isEmpty && remote.mode == .desktop && remote.canInput {
+                Text(rightTiming).font(.caption.monospacedDigit())
+            }
+            #endif
             if let last = remote.recovery {
                 Text("断线 \(last.interruptions) 次 · 上次尝试 \(last.attempts) 次 · 恢复 \(last.elapsedMS) ms")
                     .font(.caption.monospacedDigit())

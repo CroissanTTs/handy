@@ -18,12 +18,14 @@ if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
     exit 1
 fi
 
+# A Release Swift package can force whole-module optimization. Xcode expects
+# one object per source. Request that output with a single compiler thread.
 derived=.tmp/HandyMacLocal
 nice -n 15 xcodebuild -project AppleApp/Handy.xcodeproj -scheme HandyMac \
     -configuration Release -sdk macosx -destination "platform=macOS,arch=$(uname -m)" \
     -derivedDataPath "$derived" -jobs 1 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
     SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO SWIFT_USE_PARALLEL_WMO_TARGETS=NO \
-    SWIFT_COMPILATION_MODE=singlefile 'OTHER_SWIFT_FLAGS=$(inherited) -j1 -driver-batch-count 1' build
+    SWIFT_COMPILATION_MODE=wholemodule 'OTHER_SWIFT_FLAGS=$(inherited) -j1 -num-threads 1' build
 app="$derived/Build/Products/Release/HandyMac.app"
 [[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.lanremote.handy.mac ]]

@@ -46,6 +46,7 @@ struct MacEntryCheck {
         try checkKeyboard()
         try checkScroll()
         try checkPointer()
+        try checkCanvasKeyboard()
         try checkFileResults()
         try checkRateLabels()
         try checkControllerAccess()
@@ -332,6 +333,24 @@ struct MacEntryCheck {
             throw Failure("Unexpected pointer events: \(inputs)")
         }
         inputs.removeAll()
+        canvas.quickRight = true
+        canvas.rightMouseDown(with: try mouse(.rightMouseDown))
+        guard inputs == [.click(200, 100, 3, true), .click(200, 100, 3, false)] else {
+            throw Failure("Quick right needs both transitions on down")
+        }
+        inputs.removeAll()
+        canvas.quickRight = false
+        canvas.rightMouseDragged(with: try mouse(.rightMouseDragged, y: 180))
+        canvas.rightMouseUp(with: try mouse(.rightMouseUp))
+        guard inputs.isEmpty else { throw Failure("Quick mode emitted a late up or drag") }
+        canvas.rightMouseDown(with: try mouse(.rightMouseDown))
+        canvas.quickRight = true
+        canvas.rightMouseDragged(with: try mouse(.rightMouseDragged, y: 180))
+        canvas.rightMouseUp(with: try mouse(.rightMouseUp, y: 180))
+        guard inputs == [.click(200, 100, 3, true), .move(200, 140), .click(200, 140, 3, false)] else {
+            throw Failure("Normal right drag changed mid-contact")
+        }
+        inputs.removeAll()
         for _ in 0..<2 {
             canvas.scrollWheel(with: try local(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
                                                        wheelCount: 2, wheel1: -12, wheel2: 0, wheel3: 0)))
@@ -352,6 +371,143 @@ struct MacEntryCheck {
             throw Failure("Unexpected wheel or focus events: \(inputs)")
         }
         print("Local mouse buttons, hover, drag, focus and both wheel sources passed")
+    }
+
+    /// A hidden synthetic remote desktop. Events stay in this process and end at an array.
+    private static func checkCanvasKeyboard() throws {
+        let bounds = NSRect(x: 0, y: 0, width: 420, height: 320)
+        let window = TestWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        let root = NSView(frame: bounds)
+        window.contentView = root
+        defer { window.contentView = nil }
+        var inputs = [PCInput]()
+        let canvas = MacPointerCanvas(width: 800, height: 400) { inputs.append($0) }
+        canvas.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        root.addSubview(canvas)
+        let field = NSTextField(frame: NSRect(x: 0, y: 301, width: 220, height: 18))
+        root.addSubview(field)
+        window.layoutIfNeeded()
+        let none = NSRange(location: NSNotFound, length: 0)
+        func keyboard(_ physical: Bool = false, enabled: Bool = true) {
+            canvas.configureKeyboard(command: .control, physical: physical, enabled: enabled, focus: { _ in })
+        }
+        func click(_ count: Int = 1, y: CGFloat = 200) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 100, y: y),
+                    modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: count, clickCount: count, pressure: 1) else { throw Failure("Missing click") }
+                if type == .leftMouseDown { canvas.mouseDown(with: event) }
+                else { canvas.mouseUp(with: event) }
+            }
+        }
+        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [],
+                 _ type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { throw Failure("Key") }
+            return e
+        }
+        func expect(_ values: [PCInput], _ label: String) throws {
+            guard inputs == values else { throw Failure("Canvas " + label) }
+            inputs.removeAll()
+        }
+        var pasteReads = 0
+        let localText = "  Mac 复制的文本🙂\r\n\tCafe\u{301}"
+        canvas.pasteSource = { pasteReads += 1; return localText }
+        keyboard()
+        guard !canvas.performKeyEquivalent(with: try key(9, .command)), pasteReads == 0 else {
+            throw Failure("Paste before focus")
+        }
+        canvas.insertText("ignored", replacementRange: none)
+        try click(y: 20)
+        guard !canvas.acceptsFirstResponder, !window.isVisible else { throw Failure("Automatic focus") }
+        try expect([], "inactive")
+        try click()
+        try click(2)
+        let pair: [PCInput] = [.click(200, 100, 1, true), .click(200, 100, 1, false)]
+        try expect(pair + pair, "first and double clicks")
+        guard window.firstResponder === canvas else { throw Failure("No keyboard focus") }
+        canvas.insertText("a", replacementRange: none)
+        canvas.setMarkedText("zhong", selectedRange: NSRange(location: 5, length: 0), replacementRange: none)
+        guard canvas.hasMarkedText(), canvas.markedRange().length == 5, canvas.selectedRange().location == 5,
+              !canvas.firstRect(forCharacterRange: none, actualRange: nil).isEmpty else {
+            throw Failure("IME candidate anchor")
+        }
+        try expect([.text("a")], "no provisional text")
+        canvas.insertText(NSAttributedString(string: "中🙂"), replacementRange: none)
+        canvas.unmarkText()
+        guard !canvas.hasMarkedText() else { throw Failure("Composition was retained") }
+        try expect([.text("中🙂")], "single IME commit")
+        canvas.quickRight = true
+        guard let secondary = NSEvent.mouseEvent(with: .leftMouseDown, location: CGPoint(x: 100, y: 200),
+            modifierFlags: [.control], timestamp: 1, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: 1),
+            let release = NSEvent.mouseEvent(with: .leftMouseUp, location: CGPoint(x: 100, y: 200),
+            modifierFlags: [], timestamp: 1.2, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 2, clickCount: 1, pressure: 1) else { throw Failure("Missing control click") }
+        canvas.flagsChanged(with: try key(59, .control, .flagsChanged))
+        canvas.mouseDown(with: secondary)
+        canvas.flagsChanged(with: try key(59, [], .flagsChanged))
+        canvas.mouseUp(with: release)
+        try expect([.click(200, 100, 3, true), .click(200, 100, 3, false)], "quick control click")
+        canvas.quickRight = false
+        for (local, remote) in [(36, 0x11c), (51, 0x10e), (123, 0x1cb), (53, 0x101)] {
+            canvas.keyDown(with: try key(UInt16(local)))
+            canvas.keyUp(with: try key(UInt16(local), [], .keyUp))
+            try expect([.key(remote, true), .key(remote, false)], "editing key")
+        }
+        canvas.flagsChanged(with: try key(55, .command, .flagsChanged))
+        guard canvas.performKeyEquivalent(with: try key(8, .command)),
+              !canvas.performKeyEquivalent(with: try key(12, .command)) else { throw Failure("Shortcut routing") }
+        canvas.flagsChanged(with: try key(55, [], .flagsChanged))
+        try expect(PCKeys.chord([17, 67]), "balanced copy")
+        canvas.flagsChanged(with: try key(55, .command, .flagsChanged))
+        guard canvas.performKeyEquivalent(with: try key(9, .command)) else { throw Failure("Paste routing") }
+        canvas.flagsChanged(with: try key(55, [], .flagsChanged))
+        try expect([.text(localText)], "local paste")
+        canvas.keyDown(with: try key(9, .control))
+        canvas.keyUp(with: try key(9, .control, .keyUp))
+        canvas.flagsChanged(with: try key(59, [], .flagsChanged))
+        try expect(PCKeys.chord([0x11d, 0x12f]), "host paste")
+        guard pasteReads == 1 else { throw Failure("Unexpected clipboard access") }
+        canvas.pasteSource = { pasteReads += 1; return nil }
+        canvas.keyDown(with: try key(9, .command))
+        try expect([], "empty clipboard must not use remote data")
+        canvas.pasteSource = { pasteReads += 1; return String(repeating: "a", count: 65537) }
+        canvas.keyDown(with: try key(9, .command))
+        try expect([], "oversize clipboard")
+        canvas.keyDown(with: try key(40, [.command, .option]))
+        canvas.keyDown(with: try key(0))
+        canvas.keyUp(with: try key(0, [], .keyUp))
+        canvas.insertText("a", replacementRange: none)
+        try expect([.key(0x11e, true), .key(0x11e, false), .text("a")], "one physical key")
+        canvas.keyDown(with: try key(40, [.command, .option]))
+        canvas.keyDown(with: try key(40, [.command, .option]))
+        canvas.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+        guard window.makeFirstResponder(field) else { throw Failure("Cannot focus another view") }
+        canvas.insertText("ignored", replacementRange: none)
+        guard !canvas.hasMarkedText() else { throw Failure("Preedit retained on blur") }
+        guard !canvas.performKeyEquivalent(with: try key(9, .command)), pasteReads == 3 else {
+            throw Failure("Paste after blur")
+        }
+        try expect([], "no commit after blur")
+        keyboard(true)
+        try click()
+        canvas.keyDown(with: try key(9, .command))
+        canvas.flagsChanged(with: try key(55, [], .flagsChanged))
+        guard pasteReads == 3 else { throw Failure("Raw mode accessed clipboard") }
+        try expect(pair + PCKeys.chord([17, 86]), "raw paste")
+        try click()
+        canvas.keyDown(with: try key(0))
+        keyboard(true, enabled: false)
+        try expect(pair + [.key(0x11e, true), .key(0x11e, false)], "release on input revocation")
+        canvas.insertText("ignored", replacementRange: none)
+        keyboard()
+        try click()
+        guard canvas.performKeyEquivalent(with: try key(47, .command)) else { throw Failure("Local exit") }
+        canvas.insertText("ignored", replacementRange: none)
+        try expect(pair, "local exit")
+        print("Canvas first click, direct typing, composition, editing, shortcuts and release passed")
     }
 
     private static func checkScroll() throws {
@@ -458,18 +614,33 @@ struct MacEntryCheck {
         let canvas = try SyntheticDesktop(compact: true).capture().image
         model.frame = PCFrame(sequence: 1, image: canvas, x: 7, y: 5, visible: true)
         settle(desktop)
-        guard model.canInput, !model.waitingForDisplay, find(desktop, "desktop.keyboard") != nil else {
+        func canvasView(_ view: NSView) -> MacPointerCanvas? {
+            if let canvas = view as? MacPointerCanvas { return canvas }
+            for child in view.subviews {
+                if let result = canvasView(child) { return result }
+            }
+            return nil
+        }
+        guard model.canInput, !model.waitingForDisplay, find(desktop, "desktop.keyboard") == nil,
+              let surface = canvasView(desktop), !surface.acceptsFirstResponder,
+              surface.bounds.width > 100, surface.bounds.height > 100 else {
             throw Failure("Fresh canvas did not enable the approved controls")
         }
+        let center = NSPoint(x: surface.bounds.midX, y: surface.bounds.midY)
+        let point = surface.convert(center, to: desktop.superview)
+        guard desktop.hitTest(point) === surface else { throw Failure("Overlay intercepts the canvas") }
         model.frame = nil
         settle(desktop)
-        guard model.waitingForDisplay, !model.canInput, find(desktop, "desktop.keyboard") == nil else {
+        guard model.waitingForDisplay, !model.canInput, canvasView(desktop) == nil,
+              find(desktop, "desktop.keyboard") == nil else {
             throw Failure("Input survived canvas invalidation")
         }
         model.frame = PCFrame(sequence: 2, image: canvas, x: 8, y: 6, visible: true)
         model.features = try PCFeatures(platform: "macos", capabilities: [])
         settle(desktop)
-        guard find(desktop, "desktop.keyboard") == nil else { throw Failure("Missing input capability") }
+        guard find(desktop, "desktop.keyboard") == nil, canvasView(desktop) == nil else {
+            throw Failure("Missing input capability")
+        }
         // The second pass uses the same MacHome and an in-memory listener instead
         // of a network service. Only this instance ever receives a Start click.
         let fake = TestListener()

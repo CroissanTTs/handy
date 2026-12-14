@@ -100,24 +100,41 @@ final class TouchCanvas: UIView {
 #else
 struct PointerSurface: NSViewRepresentable {
     let width, height: Int
+    let command: PCKeyboard.Command
+    let physical, keyboardEnabled, quickRight: Bool
+    let oneKeyRequest: UInt
+    let inputHint, rightTiming: (String) -> Void
+    let focus: (Bool) -> Void
     let send: (PCInput) -> Void
 
     func makeNSView(context: Context) -> MacPointerCanvas {
-        MacPointerCanvas(width: width, height: height, send: send)
+        let view = MacPointerCanvas(width: width, height: height, send: send)
+        updateNSView(view, context: context)
+        return view
     }
 
     func updateNSView(_ view: MacPointerCanvas, context: Context) {
         view.configure(width: width, height: height, send: send)
+        view.inputHint = inputHint
+        view.quickRight = quickRight
+        view.rightTiming = rightTiming
+        view.configureKeyboard(command: command, physical: physical, enabled: keyboardEnabled, focus: focus)
+        view.configureOneKey(oneKeyRequest)
     }
 
-    static func dismantleNSView(_ view: MacPointerCanvas, coordinator: ()) { view.cancel() }
+    static func dismantleNSView(_ view: MacPointerCanvas, coordinator: ()) {
+        view.cancel()
+        view.configureKeyboard(command: .control, physical: false, enabled: false, focus: { _ in })
+    }
 }
 
 /// Receive events only inside the remote canvas. No global monitors or system permissions.
-final class MacPointerCanvas: NSView {
+final class MacPointerCanvas: MacCanvasInput {
     private var width, height: Int
-    private var send: (PCInput) -> Void
-    private var held = Set<Int>()
+    private var buttons = PCCanvasButtons()
+    private var rightStart: (Int, TimeInterval, TimeInterval, Bool)?
+    var rightTiming: (String) -> Void = { _ in }
+    var quickRight = false
     private var motion = PCScrollMotion()
     private var lastWheel: TimeInterval?
     override var isFlipped: Bool { true }
@@ -125,8 +142,9 @@ final class MacPointerCanvas: NSView {
     init(width: Int, height: Int, send: @escaping (PCInput) -> Void) {
         self.width = width
         self.height = height
-        self.send = send
         super.init(frame: .zero)
+        self.send = send
+        setAccessibilityIdentifier("desktop.canvas")
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
                                        owner: self, userInfo: nil))
     }
@@ -157,10 +175,10 @@ final class MacPointerCanvas: NSView {
     }
 
     @objc func cancel() {
-        let buttons = held.sorted()
-        held.removeAll()
+        rightStart = nil
         lastWheel = nil
-        for button in buttons { send(.button(button, false)) }
+        buttons.cancel().forEach(send)
+        endTyping()
     }
 
     private func pixel(_ event: NSEvent) -> (x: Int, y: Int)? {
@@ -169,18 +187,32 @@ final class MacPointerCanvas: NSView {
     }
 
     private func down(_ event: NSEvent, _ button: Int) {
-        guard window?.isKeyWindow == true, let p = pixel(event), held.insert(button).inserted else { return }
-        send(.click(p.x, p.y, button, true))
+        guard let window, window.isKeyWindow, window.attachedSheet == nil,
+              !isHiddenOrHasHiddenAncestor, let p = pixel(event) else { return }
+        let controlClick = quickRight && usesLocalText && (button == 1 || button == 3)
+            && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control
+        let actions = buttons.begin(button, x: p.x, y: p.y, quickRight: quickRight, controlClick: controlClick)
+        guard !actions.isEmpty else { return }
+        if button == 3 || controlClick {
+            rightStart = (button, event.timestamp, max(0, ProcessInfo.processInfo.systemUptime - event.timestamp), quickRight)
+        }
+        beginTyping(at: convert(event.locationInWindow, from: nil), flags: controlClick ? [] : event.modifierFlags)
+        actions.forEach(send)
     }
 
     private func up(_ event: NSEvent, _ button: Int) {
-        guard held.remove(button) != nil else { return }
-        if let p = pixel(event) { send(.click(p.x, p.y, button, false)) }
-        else { send(.button(button, false)) }
+        buttons.end(button, at: pixel(event)).forEach(send)
+        if let (contact, stamp, dispatch, quick) = rightStart, button == contact {
+            rightStart = nil
+            func ms(_ value: Double) -> Int { Int((min(3600, max(0, value)) * 1000).rounded()) }
+            let hold = ms(event.timestamp - stamp)
+            let label = quick ? "快速右键" : "右键"
+            rightTiming("\(label) · Mac 分发 \(ms(dispatch)) ms · 按住 \(hold) ms")
+        }
     }
 
     private func move(_ event: NSEvent, dragging button: Int? = nil) {
-        guard window?.isKeyWindow == true, button.map(held.contains) ?? held.isEmpty,
+        guard window?.isKeyWindow == true, button.map(buttons.drags) ?? buttons.isEmpty,
               let p = pixel(event) else { return }
         send(.move(p.x, p.y))
     }

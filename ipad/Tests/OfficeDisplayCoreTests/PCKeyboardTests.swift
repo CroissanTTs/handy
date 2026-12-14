@@ -82,4 +82,98 @@ final class PCKeyboardTests: XCTestCase {
         XCTAssertThrowsError(try PCInput.text(String(repeating: "🖱", count: 4097)).packet(.text))
         XCTAssertThrowsError(try PCInput.text("bad\u{7F}").packet(.text))
     }
+
+    func testCanvasTextIsCompleteAndFitsEveryJSONPacket() throws {
+        for input in ["我在 Mac 输入🙂\r\n\tCafe\u{301} ", String(repeating: "/\"\n\\", count: 16384),
+                      String(repeating: "x", count: 8191) + "👩🏽‍💻中文\r\n", String(repeating: "🙂", count: 16384)] {
+            let pieces = try PCCanvasKeyboard.committed(input)
+            XCTAssertTrue((1...16).contains(pieces.count))
+            var output = ""
+            for piece in pieces {
+                guard case .text(let value) = piece else { return XCTFail("Expected text only") }
+                let data = try piece.packet(.desktop)
+                XCTAssertLessThanOrEqual(data.count, 32773)
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data.dropFirst(5)) as? [String:String])
+                XCTAssertEqual(payload["text"], value)
+                output += value
+            }
+            XCTAssertEqual(Array(output.utf8), Array(input.utf8))
+        }
+        let chunk = String(repeating: "x", count: 8191)
+        XCTAssertEqual(try PCCanvasKeyboard.committed(chunk + "👩🏽‍💻"), [.text(chunk), .text("👩🏽‍💻")])
+        XCTAssertEqual(try PCCanvasKeyboard.committed(""), [])
+        XCTAssertThrowsError(try PCCanvasKeyboard.committed(chunk + "\u{0000}"))
+        XCTAssertThrowsError(try PCCanvasKeyboard.committed("hi\u{7f}"))
+        XCTAssertThrowsError(try PCCanvasKeyboard.committed(String(repeating: "a", count: 65537)))
+    }
+
+    func testCanvasModesKeepShortcutsSeparateFromLocalComposition() {
+        var k = PCCanvasKeyboard()
+        for key: UInt16 in [0, 1, 8, 9, 49] {
+            XCTAssertEqual(k.route(key), .compose)
+            XCTAssertEqual(k.route(key, flags: [.shift]), .compose)
+            XCTAssertEqual(k.route(key, flags: [.option]), .compose)
+            XCTAssertEqual(k.route(key, physical: true), .raw)
+        }
+        for key: UInt16 in [36, 48, 51, 53, 76, 123, 124, 125, 126] {
+            XCTAssertEqual(k.route(key), .raw)
+            XCTAssertEqual(k.route(key, marked: true), .compose)
+        }
+        XCTAssertEqual(k.route(9, flags: [.command]), .paste)
+        XCTAssertEqual(k.route(9, flags: [.command], repeating: true), .ignore)
+        XCTAssertEqual(k.route(9, flags: [.control]), .raw)
+        XCTAssertEqual(k.route(9, flags: [.command], physical: true), .shortcut)
+        XCTAssertEqual(k.route(8, flags: [.command]), .shortcut)
+        XCTAssertEqual(k.route(12, flags: [.command]), .local)
+        XCTAssertEqual(k.route(47, flags: [.command], physical: true), .exit)
+        XCTAssertEqual(k.route(40, flags: [.command, .option], marked: true), .ignore)
+        XCTAssertFalse(k.nextKey)
+        XCTAssertEqual(k.route(40, flags: [.command, .option]), .toggle)
+        XCTAssertTrue(k.nextKey)
+        XCTAssertEqual(k.route(0, repeating: true), .ignore)
+        XCTAssertEqual(k.route(0), .raw)
+        XCTAssertFalse(k.nextKey)
+        XCTAssertEqual(k.route(0, repeating: true, held: true), .raw)
+        XCTAssertEqual(k.route(0), .compose)
+        k.toggle()
+        XCTAssertEqual(k.route(9, flags: [.command]), .shortcut)
+        XCTAssertFalse(k.nextKey)
+        k.toggle()
+        k.reset()
+        XCTAssertEqual(k.route(0), .compose)
+    }
+
+    func testQuickControlClickUsesPhysicalLeftRelease() {
+        var buttons = PCCanvasButtons()
+        XCTAssertEqual(buttons.begin(1, x: 2, y: 8, quickRight: false, controlClick: true), [.click(2, 8, 1, true)])
+        XCTAssertEqual(buttons.end(1, at: nil), [.button(1, false)])
+        let pair = [PCInput.click(2, 8, 3, true), .click(2, 8, 3, false)]
+        XCTAssertEqual(buttons.begin(1, x: 2, y: 8, quickRight: true, controlClick: true), pair)
+        XCTAssertFalse(buttons.drags(1))
+        XCTAssertEqual(buttons.begin(1, x: 2, y: 8, quickRight: true), [])
+        XCTAssertEqual(buttons.end(1, at: nil), [])
+        XCTAssertTrue(buttons.isEmpty)
+        XCTAssertEqual(buttons.begin(1, x: 2, y: 8, quickRight: true), [.click(2, 8, 1, true)])
+        XCTAssertEqual(buttons.cancel(), [.button(1, false)])
+    }
+
+    func testRightClickModeIsFixedOnDownAndNeverReplaysAnUp() {
+        var buttons = PCCanvasButtons()
+        let down = PCInput.click(54, 7, 3, true)
+        let up = PCInput.click(54, 7, 3, false)
+        XCTAssertEqual(buttons.begin(3, x: 54, y: 7, quickRight: true), [down, up])
+        XCTAssertFalse(buttons.drags(3))
+        XCTAssertEqual(buttons.begin(3, x: 54, y: 7, quickRight: false), [])
+        XCTAssertEqual(buttons.end(3, at: (90, 65)), [])
+        XCTAssertEqual(buttons.end(3, at: nil), [])
+        XCTAssertEqual(buttons.begin(3, x: 54, y: 7, quickRight: false), [down])
+        XCTAssertTrue(buttons.drags(3))
+        XCTAssertEqual(buttons.end(3, at: (90, 65)), [.click(90, 65, 3, false)])
+        XCTAssertEqual(buttons.begin(1, x: 54, y: 7, quickRight: true), [.click(54, 7, 1, true)])
+        XCTAssertTrue(buttons.drags(1))
+        XCTAssertEqual(buttons.begin(3, x: 54, y: 7, quickRight: true), [down, up])
+        XCTAssertEqual(buttons.cancel(), [.button(1, false)])
+        XCTAssertEqual(buttons.end(1, at: nil), [])
+        XCTAssertTrue(buttons.isEmpty)
+    }
 }
