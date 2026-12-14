@@ -23,14 +23,7 @@ final class MacFrameEncoderTests: XCTestCase {
         return frame
     }
 
-    private func rgb(_ image: CGImage) throws -> Data {
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let canvas = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
-            bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
-        canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return Data(bytes: try XCTUnwrap(canvas.data), count: image.height * canvas.bytesPerRow)
-    }
+    private let rgb = MacTestPicture.rgba
 
     func testEarlyEditRequiresEveryTileToFitBeforeCommittingCacheAndCursor() async throws {
         let encoder = MacFrameEncoder(), control = MacFrameEncoder(), decoder = PCDecoder()

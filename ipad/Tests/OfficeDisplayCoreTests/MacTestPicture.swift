@@ -4,6 +4,16 @@ import XCTest
 
 /// Opaque sRGB, top-left coordinates. Shared by the Swift tests and the Windows peer loopback.
 enum MacTestPicture {
+    /// Normalize both the synthetic source and the decoder's snapshots, including the alpha byte.
+    static func rgba(_ image: CGImage) throws -> Data {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
+            bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Data(bytes: try XCTUnwrap(canvas.data), count: image.height * canvas.bytesPerRow)
+    }
+
     static func draw(_ width: Int = 259, _ height: Int = 131, cursor: CGPoint? = nil,
                      paint: (CGContext) -> Void = { _ in }) throws -> HostPicture {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))

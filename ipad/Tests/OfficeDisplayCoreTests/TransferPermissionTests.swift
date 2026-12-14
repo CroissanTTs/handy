@@ -738,6 +738,134 @@ final class TransferPermissionTests: XCTestCase {
         print("Early edit TLS: \(next.payloadBytes + 5) B, edit \(elapsed) s, next capture \(resumed) s")
     }
 
+    func testEarlyEditBurstThenTwoWayScrollRestoresLatestDocument() async throws {
+        let width = 769, height = 641
+        let events: [PCInput] = [.text("编辑"), .key(65, true), .key(65, false),
+                                .scrollAt(x: 120, y: 85, vertical: 120, horizontal: 0),
+                                .text("改"), .scroll(-120, 0), .text("完")]
+        var received = [PCInput](), edited = false, shifted = false
+        var samples = [(event: Int, start: TimeInterval, elapsed: TimeInterval)]()
+        var metrics: MacHostMetrics?
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            let start = ProcessInfo.processInfo.systemUptime
+            let picture = try MacTestPicture.document(width, height, edited: edited, shifted: shifted)
+            samples.append((received.count, start, ProcessInfo.processInfo.systemUptime - start))
+            return picture
+        }, input: { input in
+            guard let input else { return }
+            received.append(input)
+            switch input {
+            case .text, .key: edited.toggle()
+            case .scrollAt: shifted = true
+            case .scroll: shifted = false
+            default: XCTFail("Unexpected synthetic input")
+            }
+        }, observe: { if case .metrics(let value) = $0 { metrics = value } })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(PCMode.desktop.configuration(.office, rate: .kbps256))
+        _ = try await controllerReply(stream, "ready")
+        _ = try await controllerReply(stream, "state")
+        let decoder = PCDecoder()
+        func read(_ sequence: Int) async throws -> (CGImage, Data) {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < deadline {
+                let header = try OfficeWire.header(await stream.read(5, timeout: 5))
+                var data = Data()
+                while data.count < header.payloadBytes {
+                    data += try await stream.read(min(65536, header.payloadBytes - data.count), timeout: 3)
+                }
+                if header.kind == .json {
+                    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
+                    XCTAssertEqual(fields, ["type": "ping"])
+                    try await stream.message(["type": "pong"])
+                    continue
+                }
+                XCTAssertEqual(header.kind, sequence == 1 ? .visual : .tiles)
+                let frame = try XCTUnwrap(decoder.decode(header.kind, data))
+                XCTAssertEqual(frame.sequence, UInt32(sequence))
+                return (frame.image, data)
+            }
+            throw TransferError.timeout
+        }
+        func region(_ image: CGImage, x: Int, y: Int) throws -> Data {
+            let rect = CGRect(x: x, y: y, width: 64, height: 64)
+            return try MacTestPicture.rgba(XCTUnwrap(image.cropping(to: rect)))
+        }
+        func ack(_ number: Int) async throws { try await stream.message(["type": "ack", "sequence": number]) }
+        let (preview, first) = try await read(1)
+        let start = ProcessInfo.processInfo.systemUptime
+        let previewBytes = first.count + 5
+        var earlyBytes = 0
+        let final = try MacTestPicture.document(width, height, edited: true)
+        let target = try MacTestPicture.rgba(final.image)
+        let original = try MacTestPicture.rgba(preview)
+        var previous = preview
+        for (index, event) in events.enumerated() {
+            // Queue each input before acknowledging the last picture. A duplicate ACK
+            // must not start another capture while the first changed tile is outstanding.
+            try await stream.send(event.packet(.desktop))
+            if index == 1 {
+                try await ack(1)
+                try await waitForHost { received.count == 2 }
+                try await Task.sleep(for: .milliseconds(170))
+                XCTAssertEqual(samples.count, 2)
+            }
+            try await ack(index + 1)
+            let (image, body) = try await read(index + 2)
+            if index < 3 { earlyBytes += body.count + 5 }
+            switch event {
+            case .scrollAt, .scroll:
+                // COPY must move the viewer's existing JPEG pixels, including their
+                // approximation, until the static document is repaired losslessly.
+                XCTAssertEqual(Array(body[15...16]), [0, 1])
+                let before = try region(previous, x: 256, y: 128)
+                XCTAssertNotEqual(try region(image, x: 256, y: 128), before)
+                XCTAssertEqual(try region(image, x: 256, y: shifted ? 133 : 123), before)
+            default:
+                XCTAssertEqual(Array(body[15...18]), [0, 0, 0, 1])
+                let expected = try MacTestPicture.document(width, height, edited: edited, shifted: shifted)
+                XCTAssertEqual(try region(image, x: 0, y: 0), try region(expected.image, x: 0, y: 0))
+            }
+            if index == 2 || index == events.count - 1 {
+                XCTAssertEqual(body.count + 5, 40, "Reuse the first caret tile even after scrolling")
+                XCTAssertEqual(Array(body.suffix(8)), [0, 0, 0, 1, 0, 0, 0, 0])
+            }
+            previous = image
+        }
+        XCTAssertEqual(received, events)
+        XCTAssertEqual(samples.prefix(5).map(\.event), [0, 1, 2, 3, 4])
+        let resumed = try XCTUnwrap(samples.first { $0.event == 4 }).start - start
+        XCTAssertGreaterThan(resumed, Double(previewBytes + earlyBytes) / 32_000 - 0.1)
+        XCTAssertLessThanOrEqual(earlyBytes, min(3200, previewBytes / 8))
+        let probes = samples.filter { (1...3).contains($0.event) }
+        XCTAssertEqual(probes.count, 3)
+        let drawingMS = probes.reduce(0.0) { $0 + $1.elapsed } * 1000
+        XCTAssertNotEqual(try MacTestPicture.rgba(previous), target)
+        let settled = ProcessInfo.processInfo.systemUptime
+        try await ack(events.count + 1)
+        var repairBytes = 0, complete = false
+        for n in (events.count + 2)...(events.count + 17) {
+            let (image, body) = try await read(n)
+            if repairBytes == 0 { XCTAssertGreaterThan(ProcessInfo.processInfo.systemUptime - settled, 0.9) }
+            XCTAssertEqual(Array(body[15...16]), [0, 0])
+            XCTAssertLessThanOrEqual(body.count + 5, 3200)
+            repairBytes += body.count + 5
+            try await ack(n)
+            if try MacTestPicture.rgba(image) == target { complete = true; break }
+        }
+        XCTAssertTrue(complete)
+        XCTAssertLessThanOrEqual(repairBytes, 128_000)
+        XCTAssertEqual(try MacTestPicture.rgba(preview), original)
+        let sent = try XCTUnwrap(metrics)
+        XCTAssertEqual([sent.fullFrames, sent.earlyEditFrames, sent.earlyEditBytes, sent.scrollFrames],
+                       [1, 3, earlyBytes, 2])
+        try await stream.message(["type": "stop"])
+        print("Mixed TLS preview \(previewBytes) B, edits \(earlyBytes) B, repairs \(repairBytes) B, " +
+              "first scroll \(resumed) s, \(probes.count) extra synthetic draws \(drawingMS) ms")
+    }
+
     func testEarlyEditResizePausesInputAndResamplesOnlyAfterTheOriginalCharge() async throws {
         let first = try MacTestPicture.texture(1920, 1080)
         let intermediate = try MacTestPicture.draw(640, 480)
