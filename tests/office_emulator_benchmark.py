@@ -200,8 +200,62 @@ class Desktop:
         pass
 
 
+class EchoInput(FakeInput):
+    """Change the lab marker only after a release reaches the in-memory driver."""
+    def __init__(self):
+        super().__init__()
+        self.color = (0,0,255)
+        self.position, self.pressed = None, None
+
+    def apply(self, value):
+        super().apply(value)
+        if value['type'] == 'move_abs':
+            self.position = value['x'],value['y']
+        elif value['type'] == 'button':
+            hit = self.position == (32,32)
+            if value['down']:
+                self.pressed = value['button'] if hit else None
+            else:
+                if hit and self.pressed == value['button']:
+                    self.color = (255,0,0) if value['button'] == 1 else (0,255,0)
+                self.pressed = None
+
+
+def verify_echo(info, events):
+    raw = info.get('echoUs','')
+    if info.get('echoPending')!='false' or info.get('echoFailed')!='false':
+        raise RuntimeError('A synthetic click was not drawn before the probe timeout.')
+    if info.get('v4') != 'true':
+        raise RuntimeError('Echo requires the independent v4 control channel.')
+    if info.get('side') != 'true' or not re.fullmatch(r'[1-9][0-9]{0,8}(?:,[1-9][0-9]{0,8}){3,399}', raw):
+        raise RuntimeError('Missing or malformed synthetic draw timings.')
+    samples = [int(part)/1000 for part in raw.split(',')]
+    # Each press is positioned atomically by the server. Some releases also position it.
+    if any(e.get('type') not in ('move_abs','button') for e in events):
+        raise RuntimeError('Unexpected synthetic action.')
+    buttons, positioned = [], False
+    for event in events:
+        if event['type'] == 'move_abs':
+            if (event.get('x'),event.get('y')) != (32,32):
+                raise RuntimeError('Click missed the colored marker.')
+            positioned = True
+        elif not positioned:
+            raise RuntimeError('No marker position before click.')
+        else:
+            buttons.append((event.get('button'),event.get('down')))
+            if not event.get('down'):
+                positioned = False
+    pairs = [(1 if i%2==0 else 3,down) for i in range(len(samples)) for down in (True,False)]
+    if buttons != pairs:
+        raise RuntimeError('Missing, reordered or unmatched click and draw.')
+    return dict(samples=len(samples), p50_ms=quantile(samples,.50), p95_ms=quantile(samples,.95),
+                left_p50_ms=quantile(samples[::2],.50), right_p50_ms=quantile(samples[1::2],.50),
+                left_p95_ms=quantile(samples[::2],.95), right_p95_ms=quantile(samples[1::2],.95))
+
+
 class Capture:
-    def __init__(self, scene, *, avatar_fps=12, fixed_pointer=False):
+    def __init__(self, scene, *, avatar_fps=12, fixed_pointer=False, echo=None):
+        self.echo = echo
         if type(avatar_fps) is not int or not 1 <= avatar_fps <= 30:
             raise ValueError("Avatar updates must be between 1 and 30 Hz.")
         self.fixed_pointer = fixed_pointer
@@ -212,6 +266,12 @@ class Capture:
     def frame_at(self, index):
         start, scene = max(pair for pair in self.segments if pair[0]*30 <= index)
         picture, pointer = self.scenes[scene].frame(index-30*start)
+        if self.echo is not None:
+            # A still source reuses its bitmap. Never write into an already submitted frame.
+            if picture is self.scenes[scene].base:
+                picture = picture.copy()
+            picture.paste(self.echo.color, (0,0,64,64))
+            picture._handy_frozen = True
         return picture, (0,0,False) if self.fixed_pointer else pointer
 
     async def read(self):
@@ -223,16 +283,17 @@ class Capture:
 
 
 class Loopback(OfficeReceiver):
-    def __init__(self, path, scene, link=None, *, avatar_fps=12, fixed_pointer=False):
+    def __init__(self, path, scene, link=None, *, avatar_fps=12, fixed_pointer=False, echo=False):
         self.link = link
         self.packets, self.feedback, self.events = [], [], []
         self.caps, self.modes = [], []
         self.issued = {}
         self.commands = Counter()
-        self.keys = FakeInput()
+        self.keys = EchoInput() if echo else FakeInput()
         self.first = None
         super().__init__(path, host='127.0.0.1', port=0,
-                         capture_factory=lambda: Capture(scene, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer),
+                         capture_factory=lambda: Capture(scene, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer,
+                                                         echo=self.keys if echo else None),
                          input_factory=lambda: self.keys, display_factory=lambda _: Desktop(),
                          readonly_display_factory=lambda _: Desktop())
 
@@ -325,6 +386,9 @@ def run(lab, args):
     with tempfile.TemporaryDirectory(prefix='handy-avd-') as tmp:
         root = Path(tmp)
         switching = getattr(args, "switch_purpose", False)
+        echo = getattr(args, "echo_clicks", False)
+        if echo and (args.scene not in ('coding','static','scroll') or switching or args.view_only or args.ms < 10000):
+            raise ValueError('Echo needs a desktop controller and at least 10 s of coding, static or scroll.')
         if switching and (args.view_only or args.ms < 8000):
             raise ValueError('Purpose switching requires at least 8 s and a control grant.')
         key, cert = identity()
@@ -340,7 +404,7 @@ def run(lab, args):
         link = SyntheticLink(rtt, capacity) if rtt or capacity else None
         avatar_fps = getattr(args, "avatar_fps", 12)
         fixed_pointer = getattr(args, "fixed_pointer", False)
-        host = Loopback(root, args.scene, link, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer)
+        host = Loopback(root, args.scene, link, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer, echo=echo)
         try:
             if args.pc:
                 public = lab.instrument('pcIdentity', **options)['testPcPublic']
@@ -361,7 +425,7 @@ def run(lab, args):
             lab.execute('reverse','--no-rebind',OFFICE,'tcp:'+str(host.port))
             try:
                 info = lab.instrument('media', mode=args.mode, readonly=str(args.view_only).lower(),
-                                      switching=str(switching).lower(),
+                                      switching=str(switching).lower(), echo=str(echo).lower(),
                                       windowMs=args.ms, rate=args.rate, **options)
             finally:
                 lab.execute('reverse','--remove',OFFICE)
@@ -372,10 +436,17 @@ def run(lab, args):
                 if 'testPcPublic' in options:
                     lab.instrument('pcForget', testPcPublic=options['testPcPublic'])
     if not host.packets or info.get('shown') != 'true' or info.get('endedEarly') != 'false':
-        raise RuntimeError('No continuous presentation. '+repr(host.events[:8]))
+        summary = {name: info.get(name) for name in ('shown','endedEarly','side','v4','firstMs')}
+        if echo:
+            summary.update(draws=len(info.get('echoUs','').split(',')) if info.get('echoUs') else 0,
+                           buttons=sum(e.get('type') == 'button' for e in host.keys.events))
+        raise RuntimeError('No continuous presentation. '+repr(summary)+' '+repr(host.events[:8]))
     if 'testPublic' in info or 'testPcPublic' in info:
         raise RuntimeError('Wrong fixture response.')
-    if args.view_only:
+    draw_times = None
+    if echo:
+        draw_times = verify_echo(info, host.keys.events)
+    elif args.view_only:
         if host.keys.events or info.get('side') != 'false':
             raise RuntimeError('Unexpected input on a view-only stream.')
     elif switching and info.get('side') == 'true':
@@ -397,7 +468,7 @@ def run(lab, args):
             steady.append(stats)
     times = [int(item) for item in re.findall(r'([0-9]+) ms',info.get('meter',''))]
     return dict(scene=args.scene, rate=args.rate, mode=args.mode, pc=args.pc, view=args.view_only,
-                avatar_fps=avatar_fps, fixed_pointer=fixed_pointer,
+                avatar_fps=avatar_fps, fixed_pointer=fixed_pointer, click_to_draw=draw_times,
                 instrument=info, events=host.events[:16], counts=host.commands, seconds=args.ms/1000,
                 rtt_ms=rtt, down_kbps=capacity, tls_down_bytes=link.down.total if link else None,
                 tls_up_bytes=link.up.total if link else None,
@@ -413,6 +484,7 @@ def main():
     parser.add_argument('--scene',choices=(*SCENES,'mixed'), default='mixed')
     parser.add_argument('--avatar-fps',type=int, choices=range(1,31), default=12, metavar='1..30')
     parser.add_argument('--fixed-pointer',action='store_true',help='hide and park the cursor to exclude cursor-only updates')
+    parser.add_argument('--echo-clicks', action='store_true', help='measure synthetic button enqueue to Android draw')
     parser.add_argument('--pc',action='store_true',help='dedicated Ed25519 PC test identity')
     parser.add_argument('--view-only',action='store_true')
     parser.add_argument('--switch-purpose',action='store_true',help='exercise pause, releases and resume with a mock driver')
@@ -432,6 +504,8 @@ def main():
     with args.output.open('x', encoding='utf8') as dest:
         json.dump(result,dest,ensure_ascii=False)
     print(json.dumps(result['steady'], ensure_ascii=False, indent=2))
+    if result['click_to_draw']:
+        print(json.dumps(result['click_to_draw']))
     if result['counts'].get('video_error'):
         raise SystemExit('Video fallback detected. See fixture results.')
 

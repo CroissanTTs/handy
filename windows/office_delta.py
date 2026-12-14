@@ -162,8 +162,35 @@ class FrameChange:
             # _scroll requires 64 changed rows. If those could all lie outside
             # the copy, confirm that it would replace at least one pixel.
             _, _, x, y, w, h = copy
-            if self.box[3] - self.box[1] - h >= 64 and not self.has_changes((x, y, x+w, y+h)):
-                return None
+            if self.box[3] - self.box[1] - h >= TILE:
+                moved = self.changed_box((x, y, x+w, y+h))
+                if moved is None:
+                    return None
+                # A changing toolbar icon can widen the diff into a fixed
+                # sidebar. One narrower search may recover the entire pane
+                # instead of retransmitting rows next to stationary labels.
+                left, right = max(x, moved[0]-4), min(x+w, moved[2]+4)
+                if w - (right-left) >= TILE and right-left >= TILE:
+                    pane = TileEncoder._scroll(self.old, self.new, (left, self.box[1], right, self.box[3]))
+                    if pane and pane[3] <= y and pane[3]+pane[5] >= y+h and pane[5] > h:
+                        top, end = pane[3], pane[3]+pane[5]
+                        # Encoding skips whole destination rows. Verify every
+                        # excluded side pixel before extending that skip.
+                        for a, b in ((x, left), (right, x+w)):
+                            if a == b:
+                                continue
+                            # The central run's changed bounds were already
+                            # measured. Trim only the newly recovered ends.
+                            if top < y:
+                                edit = self.changed_box((a, top, b, y))
+                                if edit:
+                                    top = edit[3]
+                            if end > y+h:
+                                edit = self.changed_box((a, y+h, b, end))
+                                if edit:
+                                    end = edit[1]
+                        if end-top > h:
+                            return (left, pane[1]+top-pane[3], left, top, right-left, end-top)
         return copy
 
 
@@ -176,6 +203,8 @@ class TileEncoder:
         self.dictionary = False
         self.sources = {}
         self.destinations = {}
+        self.patterns = {}
+        self.search_bytes = 0
         self.stats = {'frames': 0, 'bytes': 0, 'pngs': 0, 'references': 0, 'copies': 0}
 
     @staticmethod
@@ -251,6 +280,7 @@ class TileEncoder:
         return cx, cy, visible
 
     def encode(self, image, cursor=(0, 0, False), *, change=None, trim_tiles=False):
+        self.search_bytes = 0
         cursor = self.validate(image, cursor)
         if image.mode != 'RGB':
             image = image.convert('RGB')
@@ -276,8 +306,8 @@ class TileEncoder:
         for y in range(region[1] // TILE * TILE, region[3], TILE):
             top, bottom = max(y, region[1]), min(y + TILE, region[3])
             if copy:
-                # A verified vertical move spans the entire width of the
-                # difference box and at least one tile in height. At most one
+                # A verified vertical move covers every changed pixel in
+                # its rows and at least one tile in height. At most one
                 # uncovered strip can remain per tile row. Test that strip in
                 # the existing diff, without composing a second full desktop.
                 if top < dy:
@@ -338,6 +368,8 @@ class TileEncoder:
         self.cache.clear()
         self.sources.clear()
         self.destinations.clear()
+        self.patterns.clear()
+        self.search_bytes = 0
 
     def _compact(self, x, y, raw, cid, key):
         """Re-use exact bytes already sent on this canvas, never decoded video pixels."""
@@ -346,6 +378,7 @@ class TileEncoder:
         entry = self.cache.get(previous) if previous else None
         basis = entry if entry and previous == self.destinations.get(entry[0], (None,None))[1] else None
         old = self.destinations.pop(cid, None)
+        self.patterns.pop(cid, None)
         if old and self.sources.get(old[0]) == old[1]:
             self.sources.pop(old[0])
         if key is None:
@@ -353,9 +386,41 @@ class TileEncoder:
         self.sources[grid] = key
         self.destinations[cid] = grid, key
         if basis is None or len(raw) < 64:
-            return 257, zlib.compress(raw, 5)
-        stream = zlib.compressobj(5, zdict=basis[1])
-        return basis[0], stream.compress(raw) + stream.flush()
+            source, packed = 257, zlib.compress(raw, 5)
+        else:
+            source, packed = basis[0], self._deflate(raw, basis[1])
+
+        # Moving icons and cursors often resemble an older image more than
+        # the preceding one. A small color-pair sketch picks at most one
+        # alternate dictionary from this grid. Cap the CPU work per picture
+        # and skip cheap text and incompressible data. The sketch never grants
+        # a cache hit or changes the pixels, even if two sketches collide.
+        if (len(packed) >= 384 and len(packed)*4 < len(raw)*3
+                and self.search_bytes + len(raw) <= 12288):
+            self.search_bytes += len(raw)
+            labels = {zlib.crc32(raw[i:i+6]) & 1023 for i in range(0,len(raw)-3,3)}
+            sketch = sum(1 << label for label in labels)
+            best = None
+            distance = 1025
+            for slot, old_sketch in self.patterns.items():
+                if self.destinations[slot][0] != grid:
+                    continue
+                diff = (old_sketch ^ sketch).bit_count()
+                if diff < distance:
+                    best, distance = slot, diff
+            self.patterns[cid] = sketch
+            if best is not None and best != source:
+                other = self.cache.get(self.destinations[best][1])
+                if other is not None and other[0] == best:
+                    candidate = self._deflate(raw, other[1])
+                    if len(candidate) < len(packed):
+                        source, packed = best, candidate
+        return source, packed
+
+    @staticmethod
+    def _deflate(raw, dictionary):
+        stream = zlib.compressobj(5, zdict=dictionary)
+        return stream.compress(raw) + stream.flush()
 
     def _lookup(self, image, tile_box):
         """Read a candidate slot without changing cache order or accounting."""

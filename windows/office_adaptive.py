@@ -562,6 +562,7 @@ class AdaptiveEncoder:
         clone.dictionary = source.dictionary
         clone.sources = source.sources.copy()
         clone.destinations = source.destinations.copy()
+        clone.patterns = source.patterns.copy()
         clone.stats = source.stats.copy()
         return clone
 

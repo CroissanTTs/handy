@@ -174,7 +174,67 @@ public final class HandyAppProbe extends Instrumentation {
             text(link);output.putBoolean("switched",true);step++;
         }
     }
+    // Use one monotonic clock on the same device. The only sampled pixel belongs to
+    // this fixture's colored square on the synthetic server, after desktop.onDraw.
+    private final StringBuilder echoUs = new StringBuilder();
+    private long echoStart, nextClick, clickAtNs;
+    private int completed;
+    private boolean echoFailed;
+
+    private static boolean matches(Object desktopView,int channel) throws Exception {
+        android.graphics.Bitmap image = (android.graphics.Bitmap)get(desktopView,"desktop");
+        if (image == null || image.isRecycled() || image.getWidth()!=1920 || image.getHeight()!=1080) return false;
+        int color=image.getPixel(32,32);
+        for(int c=0;c<3;c++) {
+            int component=(color>>((2-c)*8))&255;
+            if(c==channel ? component<180 : component>75)return false;
+        }
+        return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void echo(long now, int duration) throws Exception {
+        if(echoFailed)throw new IllegalStateException("Cannot sample the synthetic draw");
+        if(echoStart==0 || clickAtNs!=0 || now<nextClick || now-echoStart>duration-2500)return;
+        final Object desktopView=get(view,"desktop");
+        final int expected=completed%2;
+        if(!matches(desktopView,completed==0 ? 2 : 1-expected))return;
+        // See the next natural draw without forcing invalidate or changing rendering cadence.
+        final java.util.List<Runnable> after=(java.util.List<Runnable>)get(desktopView,"drawComplete");
+        after.add(new Runnable(){
+            @Override public void run(){
+                long end=SystemClock.elapsedRealtimeNanos();
+                try {
+                    if(!matches(desktopView,expected)){
+                        after.add(this);
+                        return;
+                    }
+                    if(echoUs.length()!=0)echoUs.append(',');
+                    echoUs.append((end-clickAtNs)/1000);
+                    clickAtNs=0;
+                    completed++;
+                } catch(Exception failed){
+                    echoFailed=true;
+                }
+            }
+        });
+        int index=expected==0?1:3;
+        // Drive the same local cursor as the touch pad. Its button method sends
+        // the current position with each edge, including when hover is off.
+        Object pointer=get(view,"pointer");
+        int x=(int)call(pointer,"getX"), y=(int)call(pointer,"getY");
+        call(pointer,"move",new Class<?>[]{int.class,int.class},32-x,32-y);
+        if((int)call(pointer,"getX")!=32 || (int)call(pointer,"getY")!=32)
+            throw new IllegalStateException("Cannot position the synthetic pointer");
+        // Vary the phase relative to capture. Enqueue down and up as a single quick click.
+        nextClick=now+334+(completed*37)%177;
+        clickAtNs=SystemClock.elapsedRealtimeNanos();
+        call(pointer,"button",new Class<?>[]{int.class,boolean.class},index,true);
+        call(pointer,"button",new Class<?>[]{int.class,boolean.class},index,false);
+    }
+
     private void exerciseView(Context ctx) throws Exception {
+        boolean feedback = "true".equals(options.getString("echo", "false"));
         boolean switching = "true".equals(options.getString("switching", "false"));
         int mode=Integer.parseInt(options.getString("mode","0"));
         boolean only=options.getString("readonly","false").equals("true");
@@ -214,7 +274,14 @@ public final class HandyAppProbe extends Instrumentation {
                     if(!shown)return;
                     if(!state[0]) {
                         state[0]=true;
-                        output.putLong("firstMs",SystemClock.elapsedRealtime()-before);
+                        long shownAt=SystemClock.elapsedRealtime();
+                        output.putLong("firstMs",shownAt-before);
+                        if(feedback) {
+                            // The split input link may finish binding seconds after the picture.
+                            // Stop initiating clicks relative to the same epoch as the test clock.
+                            echoStart=shownAt;
+                            nextClick=shownAt+2300;
+                        }
                     }
                     Object link=get(session,"connection");
                     boolean input=(boolean)call(link,"isInputChannelReady");
@@ -237,7 +304,8 @@ public final class HandyAppProbe extends Instrumentation {
                         if(detail.contains(" · GPU 空间超分")&&!detail.contains("普通缩放")) output.putBoolean("sawSpatial",true);
                     }
                     if(input&&!only&&(boolean)get(session,"controlsEnabled")) {
-                        if(switching) testSwitch(session,link,now);
+                        if(feedback)echo(now,window);
+                        else if(switching) testSwitch(session,link,now);
                         else if(!output.containsKey("submitted") || (window>9000 && now-inputAt[0]>=1800)) {
                             inputAt[0]=now;
                             text(link);
@@ -250,9 +318,22 @@ public final class HandyAppProbe extends Instrumentation {
             });
             if(state[2])break;
             if(state[0]&&start<0)start=SystemClock.elapsedRealtime();
-            if(start>0 && SystemClock.elapsedRealtime()-start>window)break;
-            SystemClock.sleep(130);
+            if(start>0 && SystemClock.elapsedRealtime()-start>window){
+                if(!feedback)break;
+                // Let a final in-flight echo drain without injecting another click.
+                // Never count an unfinished echo as an application disconnect.
+                final boolean[] waiting={false};
+                runOnMainSync(()->waiting[0]=clickAtNs!=0);
+                if(!waiting[0]||SystemClock.elapsedRealtime()-start>window+6000)break;
+            }
+            SystemClock.sleep(feedback?45:130);
         }
+        if(feedback)runOnMainSync(()->{
+            output.putString("echoUs",echoUs.toString());
+            output.putBoolean("echoPending",clickAtNs!=0);
+            output.putBoolean("echoFailed",echoFailed);
+            output.putLong("echoDrainMs",Math.max(0,SystemClock.elapsedRealtime()-echoStart-window));
+        });
         output.putString("meter",displays.toString());
         output.putBoolean("shown",state[0]);
         output.putBoolean("sawVideo",state[1]);

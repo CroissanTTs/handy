@@ -121,3 +121,59 @@ def test_fixture_rejects_impossible_avatar_frequency(fps):
     from tests.office_emulator_benchmark import Capture
     with pytest.raises(ValueError):
         Capture('coding', avatar_fps=fps)
+
+
+def test_synthetic_echo_waits_for_a_complete_click_and_preserves_cached_pixels():
+    from tests.office_emulator_benchmark import Capture, EchoInput
+    sink = EchoInput()
+    source = Capture('static', echo=sink)
+    initial, _ = source.frame_at(0)
+    before = source.scenes['static'].base.getpixel((32,32))
+    assert initial.getpixel((32,32)) == (0,0,255)
+    sink.apply(dict(type='move_abs',x=2048,y=2048))
+    sink.apply(dict(type='button',button=1,down=True))
+    sink.apply(dict(type='button',button=1,down=False))
+    assert source.frame_at(0)[0].getpixel((32,32)) == (0,0,255)
+    sink.apply(dict(type='move_abs',x=32,y=32))
+    sink.apply(dict(type='button',button=1,down=True))
+    assert source.frame_at(1)[0].getpixel((32,32)) == (0,0,255)
+    sink.apply(dict(type='button',button=1,down=False))
+    red, _ = source.frame_at(2)
+    assert red.getpixel((32,32)) == (255,0,0)
+    sink.apply(dict(type='button',button=3,down=True))
+    sink.apply(dict(type='button',button=3,down=False))
+    green, _ = source.frame_at(3)
+    assert green.getpixel((32,32)) == (0,255,0)
+    assert red.getpixel((32,32)) == (255,0,0)
+    assert initial.getpixel((32,32)) == (0,0,255)
+    assert source.scenes['static'].base.getpixel((32,32)) == before
+
+
+def test_echo_matches_render_timings_to_real_pairs_and_rejects_missing_samples():
+    from tests.office_emulator_benchmark import verify_echo
+    def pair(b):
+        return [dict(type='move_abs',x=32,y=32), dict(type='button',button=b,down=True),
+                dict(type='button',button=b,down=False)]
+    seq = pair(1)+pair(3)+pair(1)+pair(3)
+    info = dict(echoUs='22564,30000,40000,50000',side='true',v4='true',echoPending='false',echoFailed='false')
+    got = verify_echo(info, seq)
+    assert got['samples']==4 and got['p50_ms']==30 and got['p95_ms']==50
+    assert got['left_p50_ms']==22.56 and got['right_p50_ms']==30
+    for bad in [seq[:-1],seq[3:],seq+pair(1),pair(3)*4,seq+[dict(type='text',text='invalid')]]:
+        with pytest.raises(RuntimeError):
+            verify_echo(info,bad)
+    for value in ['', '0,1,1,1', '200,300,400', '1,2,3,NaN']:
+        with pytest.raises(RuntimeError):
+            verify_echo(dict(info,echoUs=value),seq)
+    with pytest.raises(RuntimeError):
+        verify_echo(dict(info,side='false'),seq)
+    with pytest.raises(RuntimeError):
+        verify_echo(dict(info,v4='false'),seq)
+    with pytest.raises(RuntimeError):
+        verify_echo(dict(info,echoPending='true'),seq)
+    with pytest.raises(RuntimeError):
+        verify_echo(dict(info,echoFailed='true'),seq)
+    with pytest.raises(RuntimeError):
+        verify_echo(info,[dict(seq[0],y=2048),*seq[1:]])
+    with pytest.raises(RuntimeError):
+        verify_echo(info,seq[1:])

@@ -35,6 +35,8 @@ def test_wire_to_android_cache_eviction_odd_edges_and_exact_repair(tmp_path):
     stream = tmp_path/'synthetic.bin'
     rng = random.Random(103)
     image = Image.new('RGB', (133, 79), '#203447')
+    from tests.office_workload_benchmark import Settings, Workload
+    icon = Workload(Settings(avatar_fps=30), 'coding')
     e = mobile()
     packets = 0
     with stream.open('wb') as f:
@@ -51,6 +53,10 @@ def test_wire_to_android_cache_eviction_odd_edges_and_exact_repair(tmp_path):
             draw.line((125, 72, 132, 78), fill=tone)
             if i % 19 == 0:
                 draw.rectangle((63, 1, 124, 65), fill='#483921')
+            # Exercise non-adjacent compression dictionaries on the Java
+            # decoder across eviction, recovery and odd tile boundaries.
+            if 10 <= i < 289:
+                image.paste(icon._avatar(i), (70,8))
             frames = e.encode(image, (i%133,0,True), i/30)
             assert frames and frames[0][0] in (b'F', b'V')
             for kind, packet in frames:

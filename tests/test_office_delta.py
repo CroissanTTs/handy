@@ -185,3 +185,34 @@ def test_matching_static_code_between_edits_is_not_a_scroll():
     messages = e.encode(after)
     assert HEADER.unpack_from(messages[0])[-2] == 0
     assert d.apply(messages).tobytes() == after.tobytes()
+
+
+def test_scroll_continues_when_a_corner_indicator_changes_above_a_static_rail():
+    # A new edit widens the diff into a neighboring sidebar. Its fixed labels
+    # must not force re-sending the moving text rows beside them.
+    for direction in (-5, 5):
+        for right in (False, True):
+            rng = random.Random(88)
+            w,h = 416,520
+            x = 0 if right else 160
+            sidebar = 300 if right else 0
+            first = Image.new('RGB',(w,h))
+            first.paste(Image.frombytes('RGB',(256,h-70),rng.randbytes(256*(h-70)*3)), (x,70))
+            first.paste(Image.frombytes('RGB',(80,166),rng.randbytes(80*166*3)), (sidebar,70))
+            second = first.copy()
+            second.paste(first.crop((x,70+direction,x+256,h+direction)), (x,70))
+            second.paste('red',(sidebar,0,sidebar+64,64))
+            e,d = encoder(),Decoder()
+            d.apply(e.encode(first,trim_tiles=True))
+            packets = e.encode(second,trim_tiles=True)
+            assert d.apply(packets).tobytes() == second.tobytes()
+            assert HEADER.unpack_from(packets[0])[-2] == 1
+            copy = COPY.unpack_from(packets[0], HEADER.size)
+            assert copy[4] >= 256 and copy[5] >= h-80
+            assert sum(map(len,packets)) < 10000
+            # A tiny edit anywhere in the newly covered side rail must survive.
+            for y in (72,103,181,233):
+                edited = second.copy()
+                edited.putpixel((sidebar+7,y),(230,228,24))
+                d.apply(e.encode(first,trim_tiles=True))
+                assert d.apply(e.encode(edited,trim_tiles=True)).tobytes() == edited.tobytes()

@@ -238,3 +238,61 @@ def test_requested_dictionary_never_applicable_to_other_roles(tmp_path, monkeypa
     for codec in ('pair', 'files-v1', 'files-v2', 'clipboard-v1', 'input-v1', 'adaptive-v4', 'adaptive-v3'):
         with pytest.raises(PeerError, match='图块'):
             peer.connect(codec, dict_tiles=True)
+
+
+def test_frequent_animation_can_reuse_an_older_lossless_dictionary_without_pixel_changes():
+    from tests.office_workload_benchmark import Settings, Workload
+    from windows.office_adaptive import AdaptiveEncoder
+
+    # A moving anti-aliased 48px activity icon has several independent
+    # cycles. Reusing only the last update costs about 1.8 kB per picture.
+    feed = Workload(Settings(avatar_fps=30),'coding')
+    encoder = TileEncoder()
+    encoder.dictionary = True
+    decoder = Decoder(dict_tiles=True)
+    issued = {}
+    reused, amount = 0, 0
+    for tick in range(333):
+        image = feed._avatar(tick)
+        chunks = encoder.encode(image,trim_tiles=True)
+        assert len(chunks) == 1
+        payload = chunks[0]
+        if tick:
+            code = PATCH.unpack_from(payload, HEADER.size)[4]
+            base, slot = code >> 16, code & 0xffff
+            if 0 < base <= 256 and base in issued and issued[base] < tick-1:
+                reused += 1
+            issued[slot] = tick
+        if tick >= 100:
+            amount += len(payload)+5
+        _, decoded, _ = decoder.decode(b'F',payload)
+        assert decoded.tobytes() == image.tobytes()
+        if tick == 98:
+            encoder = AdaptiveEncoder._copy_tiles(encoder)
+    assert reused > 175
+    assert amount < 1150 * (333-100)
+    assert len(encoder.patterns) <= len(encoder.cache) == 256
+    assert encoder.patterns.keys() <= encoder.destinations.keys()
+    encoder.clear()
+    assert not encoder.patterns
+
+
+def test_animation_search_cost_is_bounded_and_unnegotiated_encoders_skip_it():
+    from tests.office_workload_benchmark import Workload, Settings
+
+    feed = Workload(Settings(),'coding')
+    for dictionary in (False,True):
+        encoder = TileEncoder()
+        encoder.dictionary = dictionary
+        large = Image.new('RGB', (640,640))
+        encoder.encode(large,trim_tiles=True)
+        for tick in (17,19,23):
+            for n in range(100):
+                large.paste(feed._avatar((tick+n)%181), ((n%10)*64,(n//10)*64))
+            encoder.encode(large, trim_tiles=True)
+            assert 0 <= encoder.search_bytes <= 12288
+            if not dictionary:
+                assert encoder.search_bytes == 0
+                assert not encoder.patterns
+        if dictionary:
+            assert encoder.search_bytes > 0
