@@ -294,3 +294,214 @@ def test_fragment_size_tracks_only_fresh_independently_timed_large_previews():
     assert p.repair_target(51200) == 51200
     p.reset_delivery()
     assert p.repair_target(51200) == 51200
+
+
+def test_long_path_preview_separates_transit_from_backlog_and_spaces_early_repairs():
+    p = AdaptivePolicy()
+    p.configure_strategy("auto")
+    assert p.can_capture(0, measuring=True, route_ms=1500)
+    p.sent(1,78000,0,preview=True)
+    assert p.ack(1,1.92)
+    assert not p.constrained()
+    p.can_capture(1.93, measuring=True, route_ms=1500)
+    target = p.repair_target(51200)
+    assert 8192 <= target < 24576
+    assert .04 <= p.startup_spacing(target, now=1.94) <= .14
+    assert p.startup_spacing(1024,now=1.94) == 0
+    assert p.startup_spacing(target,now=6) == 0
+    assert not p.constrained() and p.video_limit()==4000000
+
+
+def test_startup_window_is_bounded_by_transit_confirmed_by_an_actual_picture():
+    p = AdaptivePolicy()
+    p.configure_strategy("auto")
+    p.can_capture(0, measuring=True, route_ms=1490)
+    p.sent(1,141000,0,preview=True)
+    assert p.ack(1,2.25)
+    for i in range(12):
+        t = 2.26+i/12
+        assert p.can_capture(t,video=True,route_ms=1490,measuring=True)
+        p.sent(i+2,5300,t,video=True)
+        assert .06 <= p.startup_spacing(5300,video=True,now=t) <= .14
+    assert p.video_limit()==4000000
+    # A reported path cannot grant unbounded cold video. An unacknowledged
+    # first image and the byte ceiling always take priority.
+    for i in range(12,25):
+        if not p.can_capture(3.3,video=True,route_ms=1490,measuring=True):
+            break
+        p.sent(i+2,5300,3.3,video=True)
+    assert i < 24
+    assert not p.can_capture(3.4,video=True,route_ms=20,measuring=True)
+    p.reset_delivery()
+    assert p.startup_spacing(24000,video=True,now=3.45)==0
+
+
+def test_extra_transit_never_waives_a_genuine_preview_or_drain_stall():
+    for route,delay in [(None,1.1),(15,1.1),(800,2.1),(1700,3.4)]:
+        p = AdaptivePolicy()
+        p.configure_strategy("auto")
+        p.can_capture(0, measuring=True, route_ms=route)
+        p.sent(1,78000,0,preview=True)
+        assert p.ack(1,delay) and p.constrained()
+    p = AdaptivePolicy()
+    p.configure_strategy("auto")
+    p.can_capture(0,measuring=True,route_ms=1500)
+    p.drained(78000,.4)
+    assert p.constrained()
+    p.sent(1,35000,0)
+    assert not p.can_capture(.25,video=True,measuring=True,route_ms=1500)
+
+
+def test_signing_time_does_not_allow_a_large_startup_burst_or_set_a_movie_rate():
+    # A first handshake can include ~160 ms of signature and device setup.
+    # Without any other hint the first repairs filled the path before input.
+    for route,delay in [(1660,1.894), (560,.712), (1570,1.99)]:
+        p = AdaptivePolicy()
+        p.configure_strategy("auto")
+        p.can_capture(0, measuring=True, route_ms=route)
+        p.sent(1,78043,0,preview=True)
+        assert p.ack(1,delay)
+        p.can_capture(delay+.02,measuring=True,route_ms=route)
+        target=p.repair_target(51200)
+        assert 8192 <= target <= 17040
+        assert .05 <= p.startup_spacing(target,now=delay+.03) <= .12
+        assert p.startup_spacing(2500,now=delay+.1) == 0
+        p.begin_motion(delay+.11)
+        assert p.video_limit() == 4000000
+        p.can_capture(delay+4.5,measuring=True,route_ms=route)
+        assert p.repair_target(51200)==51200
+    # A genuinely uncongested preview on a long path is still fast.
+    p = AdaptivePolicy()
+    p.configure_strategy("auto")
+    p.sent(1,78043,0,preview=True)
+    assert p.ack(1,1.565)
+    p.can_capture(1.58,measuring=True,route_ms=1500)
+    assert p.repair_target(51200)==51200
+    assert not p.startup_spacing(35000,now=1.59)
+
+
+def test_long_trip_only_primes_a_confirmed_moving_movie_after_the_preview_is_sent():
+    pytest.importorskip("av")
+    from tests.office_workload_benchmark import Workload, Settings
+    scene = Workload(Settings(), "video-full")
+    e = AdaptiveEncoder(enable_video=True)
+    e.configure_strategy("auto",4096)
+    e.mobile_tiles = True
+    try:
+        preview = e.encode(*scene.frame(0),now=0)
+        assert preview[0][0]==b"V"
+        p=e.policy
+        p.sent(e.sequence,len(preview[0][1])+5,0,preview=True)
+        p.can_capture(0,measuring=True,route_ms=1580)
+        assert e.encode(*scene.frame(1),now=.04)==[]
+        # A single change, even to a dense photo, must not start a movie.
+        assert e.encode(*scene.frame(13),now=.45)==[]
+        assert e.encode(*scene.frame(13),now=.55)==[]
+        frames=e.encode(*scene.frame(21),now=.7)
+        assert len(frames)==1 and frames[0][0]==b"H" and frames[0][1][1] & 1
+        assert p.preview_pending()
+        p.sent(e.sequence,len(frames[0][1])+5,.7,video=True)
+        assert .11<=p.startup_spacing(6600,video=True,now=.7)<=.15
+        for i in range(3,9):
+            assert p.can_capture(.7+i/10,video=True,measuring=True,route_ms=1580)
+            p.sent(i,7100,.7+i/10,video=True)
+        assert not p.can_capture(3.9,video=True,measuring=True,route_ms=1580)
+        assert p.ack(1,2.15)
+        assert p.can_capture(2.16,video=True,measuring=True,route_ms=1580)
+        assert not p.preview_pending()
+    finally:
+        e.close()
+
+
+def test_pending_preview_still_blocks_repaints_and_early_video_is_bounded():
+    p=AdaptivePolicy()
+    p.configure_strategy("auto")
+    p.sent(1,140959,0,preview=True)
+    for route in [None,15,199,387,4000]:
+        p.can_capture(.5,measuring=True,route_ms=route)
+        assert not p.may_prime_video(.5)
+    p.can_capture(.5,measuring=True,route_ms=1500)
+    assert p.may_prime_video(.5)
+    assert not p.may_prime_video(.05)
+    for n in range(2,5):
+        p.sent(n,34500,n/8,video=True)
+    assert not p.can_capture(.75,video=True,measuring=True,route_ms=1500)
+    assert not p.may_prime_video(.75)
+    assert not p.may_prime_video(2.8)
+    assert p.ack(1,2.25)
+    assert not p.may_prime_video(2.3)
+
+
+@pytest.mark.parametrize("mode,scene,route", [("auto","coding",1500), ("video","scroll",1500),
+                         ("auto","video-full",45), ("office","video-full",1400)])
+def test_pending_preview_does_not_prime_text_or_short_and_legacy_paths(mode, scene, route):
+    from tests.office_workload_benchmark import Workload, Settings
+    w = Workload(Settings(),scene)
+    e=AdaptiveEncoder(enable_video=True)
+    e.configure_strategy(mode,4096)
+    e.mobile_tiles = True
+    try:
+        preview=e.encode(*w.frame(0),now=0)
+        p=e.policy
+        p.sent(e.sequence,len(preview[0][1])+5,0,preview=True)
+        p.can_capture(.15,measuring=True,route_ms=route)
+        for i in [12,18,24,30]:
+            packets=e.encode(*w.frame(i),now=i/30)
+            assert all(kind==b'F' and len(body)<40 for kind,body in packets)
+        assert p.preview_pending() and not e.video_encoder
+    finally:
+        e.close()
+
+
+def test_a_real_delivery_bounds_the_setup_estimate_before_choosing_a_first_movie_rate():
+    for route, preview, actual in [(1870,2.225,1.57),(815,1.157,.57)]:
+        p=AdaptivePolicy()
+        p.configure_strategy('auto')
+        p.can_capture(0,measuring=True,route_ms=route)
+        p.sent(1,140959,0,preview=True)
+        p.ack(1,preview)
+        for i in range(6):
+            sample(p,i+2,preview+.1+i*.12,actual,6700)
+        p.can_capture(preview+1+actual,video=True,measuring=True,route_ms=route)
+        assert 1000000 <= p.video_limit() <= 1500000
+
+
+def test_only_recent_acknowledgements_for_the_current_video_bound_the_startup_estimate():
+    p=AdaptivePolicy()
+    p.configure_strategy("auto")
+    # A fast ACK from a previous route must not be used for the new session.
+    p.sent(1,100,0)
+    p.ack(1,.03)
+    p.can_capture(5,measuring=True,route_ms=1510)
+    p.sent(2,131000,5,preview=True)
+    p.ack(2,6.56)
+    for i in range(6):
+        sample(p,i+3,6.6+i*.12,1.57,6700)
+    p.can_capture(9,video=True,measuring=True,route_ms=1510)
+    assert p.video_limit()==4000000
+
+
+@pytest.mark.parametrize("route,upper,bytes_queued,enabled", [
+    (1507,2375000,447000,True), (1540,4000000,179000,True),
+    (511,4000000,447000,True), (1507,4000000,447000,False)
+])
+def test_high_capacity_long_route_cannot_fill_the_entire_ack_window_each_second(
+        route, upper, bytes_queued, enabled):
+    p=AdaptivePolicy()
+    p.configure_strategy('auto')
+    for i in range(8):
+        sample(p, i, i*.04, route/1000+.04, 5500)
+    p.can_capture(1.9, video=True, route_ms=route, measuring=enabled)
+    assert p.video_limit()==4000000
+    # Healthy receipts and a large amount of genuine AVC already in flight.
+    # A single large preview on a long path did not justify reducing quality.
+    for i in range(30):
+        p.sent(i+8, bytes_queued//30,2+i*.033,video=True)
+    p.can_capture(3.0,video=True,route_ms=route,measuring=enabled)
+    if upper < 4000000:
+        assert 2000000 <= p.video_limit() <= upper
+    else:
+        assert p.video_limit()==upper
+    assert not p.constrained()
+    p.sent(40,520000,3.1,video=True)
+    assert not p.can_capture(3.15,video=True,route_ms=route,measuring=enabled)

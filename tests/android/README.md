@@ -50,6 +50,7 @@ python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --scene codi
 
 ```powershell
 python -m tests.office_emulator_benchmark @lab --scene coding --ms 17000 --rtt-ms 4 --down-kbps 10000 --output .cache\coding-link.json
+python -m tests.office_emulator_benchmark @lab --scene coding --ms 18500 --rtt-ms 4 --down-kbps 10000 --rate 4096 --fixed-pointer --avatar-fps 30 --output .cache\motion30.json
 python -m tests.office_emulator_benchmark @lab --scene video-full --ms 22500 --rtt-ms 180 --down-kbps 1600 --output .cache\movie-link.json
 python -m tests.office_emulator_benchmark @lab --scene mixed --rtt-ms 180 --down-kbps 1600 --output .cache\mix-link.json
 python -m tests.office_emulator_benchmark @lab --scene coding --ms 12200 --switch-purpose --rtt-ms 120 --down-kbps 2100 --output .cache\switch.json
@@ -58,3 +59,15 @@ python -m tests.office_emulator_benchmark @lab --scene coding --ms 10500 --pc --
 
 - 启用 `--rtt-ms` 或 `--down-kbps` 后，独立的回环代理分段转发加密流量。两个方向均增加给定往返值的一半，下行由同一轮的画面及操作连接共同使用。`tls_down_bytes`、`tls_up_bytes` 为转发的字节数，不含 IP、TCP、虚拟局域网和无线重传。和系统计费口径有差异。`video_caps` 记录当前编码上限的变化，实际发送速率按时间窗内字节数计算。
 - `--switch-purpose` 先模拟按住 Ctrl 和鼠标键，然后快速切到鼠标模式并请求切回。主机确认后再次返回画面。只检查内存中的按下、释放、用途序列和文本投递，不访问实体键盘、鼠标或剪贴板。不能与 `--view-only` 同用。
+
+## 从按钮到画布的闭环
+
+先用当前源码重建测试专用 `test.apk`。以下示例继续使用上面的 `$lab`，并给回环链路额外加入 4 ms 往返延时和 10 Mbps 共享下行上限。
+
+```powershell
+python -m tests.office_emulator_benchmark @lab --scene coding --ms 63000 --rtt-ms 4 --down-kbps 10000 --rate 4096 --fixed-pointer --avatar-fps 30 --echo-clicks --output .cache\clicks.json
+```
+
+- `--fixed-pointer` 隐藏并固定合成桌面的系统箭头，避免把纯位置更新算成像素变化。用 `--avatar-fps 12` 与 `30` 区分低频动效和持续变化。`--echo-clicks` 会额外改变画面左上角的颜色，测纯流量时要去掉它。
+- 使用 `coding`、`static` 或 `scroll`，时长 10–120 秒，授予测试身份显示和操作权限。不能同时启用 `--view-only` 或 `--switch-purpose`。默认验证安卓「桌面」，`--pc` 切到「电脑」入口。两者均通过回环连接，使用临时密钥和模拟输入接收器。
+- 探针经 `LocalPointer.button` 交替发送左右键。模拟主机核对落点和完整的按下、松开，改变 64 × 64 色块。探针在 `OfficeDesktopView` 绘制时核对颜色。`click_to_draw` 使用安卓同一单调时钟，涵盖键鼠队列、往返、主机重绘、编解码和客户端画布绘制。未计入手势识别、真实应用处理和屏幕扫描输出，也不代表网络 RTT。不会向真实系统注入操作。

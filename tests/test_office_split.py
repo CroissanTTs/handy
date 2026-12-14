@@ -506,3 +506,56 @@ def test_measure_the_path_before_an_initial_lossless_repair(monkeypatch):
     assert timed[1] == [1, 2]
     assert 0 < sum(timed[0][:2]) <= .32
     assert timed[0][2] == office_server.HEARTBEAT_INTERVAL
+
+
+def test_two_slow_setup_exchanges_bound_startup_but_do_not_publish_a_ping(monkeypatch):
+    import types
+    from windows import office_server
+    clock = [1.]
+    monkeypatch.setattr(office_server, "time", types.SimpleNamespace(perf_counter=lambda:clock[0]))
+    for tls,proof in [(.01,.58),(.55,.01),(.55,.21),(1.7,.56),(.21,.20),(9.,7.)]:
+        assert office_server._RoundTrip(tls,proof).pacing_ms() is None
+    timing = office_server._RoundTrip(2.28,1.51)
+    assert timing.route_ms() is None and 1400 <= timing.pacing_ms() <= 1510
+    assert timing.next()[0]["rtt_ms"]==-1
+    for i in range(2):
+        message, sent=timing.next()
+        sent()
+        clock[0]+=.007
+        timing.received(message["probe"])
+        assert timing.pacing_ms()==(None if i==0 else 7)
+    assert timing.route_ms()==7
+    another = office_server._RoundTrip(.75,.52)
+    clock[0]+=11
+    assert timing.pacing_ms() is None and another.pacing_ms() is None
+
+
+def test_first_confirming_pong_does_not_leave_a_gap_before_the_second(monkeypatch):
+    import types
+    from windows import office_server
+    now=[0.]
+    monkeypatch.setattr(office_server, "time", types.SimpleNamespace(perf_counter=lambda: now[0]))
+    for observed in (1.41,1.57,1.72):
+        timer=office_server._RoundTrip(2.29,1.61)
+        estimate=timer.pacing_ms()
+        one,send=timer.next()
+        send()
+        now[0]+=observed
+        timer.received(one["probe"])
+        assert timer.route_ms() is None
+        assert timer.pacing_ms()==min(estimate,round(observed*1000))
+        assert timer.next()[0]['rtt_ms']==round(observed*1000)
+        two,send=timer.next()
+        send()
+        now[0]+=1.49
+        timer.received(two["probe"])
+        assert timer.route_ms()==timer.pacing_ms()==min(1490,round(observed*1000))
+        now[0]+=5.1
+        assert timer.pacing_ms() is None
+    timer=office_server._RoundTrip(2.29,1.61)
+    one,send=timer.next()
+    send()
+    now[0]+=1.5
+    timer.received(one["probe"])
+    now[0]+=5.2
+    assert timer.pacing_ms() is None

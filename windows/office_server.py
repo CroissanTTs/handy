@@ -191,7 +191,15 @@ def _view_config(value, version3=False, role=None, spatial=False):
 
 class _RoundTrip:
     """Application heartbeat latency for one explicitly negotiated TLS stream."""
-    def __init__(self):
+    def __init__(self, tls_elapsed=0, proof_elapsed=0):
+        # The side connection is created after the first picture. On a long
+        # path its first two pongs can arrive several seconds later. Use two
+        # independent setup intervals only to *pace* that initial flight.
+        # None of the provisional numbers is shown as a measured heartbeat.
+        self._startup = None
+        if .4 <= proof_elapsed <= 3.5 and .80 * proof_elapsed <= tls_elapsed <= 2.25 * proof_elapsed:
+            estimate = round(1000 * min(tls_elapsed, proof_elapsed)) - 18
+            self._startup = time.perf_counter() + min(9., 2 + 4 * proof_elapsed), estimate
         self.probe = 0
         self.pending = {}
         self.last = None
@@ -203,6 +211,23 @@ class _RoundTrip:
         now = time.perf_counter()
         measured = [ms for stamp, ms in self.recent if now-stamp <= 5]
         return min(measured) if len(measured) >= 2 else None
+
+    def pacing_ms(self):
+        measured = self.route_ms()
+        if measured is not None or self._startup is None:
+            return measured
+        now = time.perf_counter()
+        until, estimate = self._startup
+        if now < until:
+            if self.last is None:
+                return estimate
+            # Keep a consistent first pong until the second independent
+            # sample arrives. Never bridge a different route or a stale pong.
+            stamp, elapsed = self.last
+            if (len(self.recent) == 1 and now - stamp <= 5
+                    and abs(elapsed - estimate) <= estimate * .30):
+                return min(elapsed, estimate)
+        return None
 
     def next(self):
         self.probe = self.probe % 0x7fffffff + 1
@@ -1047,13 +1072,17 @@ class OfficeReceiver:
             loop = asyncio.get_running_loop()
             reader = asyncio.StreamReader(limit=MAX_JSON + 5)
             protocol = asyncio.StreamReaderProtocol(reader)
+            setup_started = time.perf_counter()
             transport, _ = await self._accept_tls(raw, protocol)
+            tls_elapsed = time.perf_counter() - setup_started
             writer = asyncio.StreamWriter(transport, protocol, reader, loop)
             stage = 'hello'
+            proof_started = time.perf_counter()
             nonce = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
             await self._write(writer, lock, b'J', {'type': 'hello', 'host': self._host_hash, 'nonce': nonce})
             stage = 'auth'
             auth = await _timed(self._read(reader), IO_TIMEOUT)
+            proof_elapsed = time.perf_counter() - proof_started
             fields = set(auth)
             pc = auth.get('type') == 'pc_auth'
             alpn = writer.get_extra_info('ssl_object').selected_alpn_protocol() if ssl.HAS_ALPN else None
@@ -1243,7 +1272,7 @@ class OfficeReceiver:
                 view.spatial = spatial
                 view.split_control = split_control
                 if timing:
-                    view.round_trip = _RoundTrip()
+                    view.round_trip = _RoundTrip(tls_elapsed, proof_elapsed)
                 view.claim = claim
                 if version3:
                     from windows.office_budget import MediaBudget
@@ -1682,7 +1711,7 @@ class OfficeReceiver:
                 view.delivery_changed.clear()
                 video = view.split_control is not None and view.codec == 'h264' and config.get('video')
                 if view.split_control is not None and view.round_trip is not None:
-                    allowed = encoder.policy.can_capture(video=video, route_ms=view.round_trip.route_ms(),
+                    allowed = encoder.policy.can_capture(video=video, route_ms=view.round_trip.pacing_ms(),
                                                          measuring=True)
                 else:
                     allowed = encoder.policy.can_capture(video=True) if video else encoder.policy.can_capture()
@@ -1771,6 +1800,10 @@ class OfficeReceiver:
                 view.reason = reason if reason in STATUS_REASONS else 'office'
                 await self._status(writer,lock,view)
             fps = encoder.policy.settings()[0]
+            if frames and view.round_trip is not None and kind in (b'F', b'H'):
+                spacing = encoder.policy.startup_spacing(total, video=kind == b'H')
+                if spacing:
+                    fps = min(fps, 1 / spacing)
             if view.interaction is not None:
                 await view.interaction.wait(started, fps, self.fps, delivery=encoder.policy.delivery)
             else:

@@ -51,6 +51,11 @@ class _VideoDelivery:
         # On faster links, too many small batches repaint the same edits.
         narrow = rate is not None and self.repair_window(now, route_ms) <= 32768
         self.repair_batch = max(8192, int(rate * .09)) if narrow else None
+        pacing = self.repair_rate(now)
+        if pacing is not None:
+            # Even a path which can hold many repairs in flight must leave
+            # space between them for fresh text, cursor and button feedback.
+            self.repair_batch = max(8192, int(pacing * .065))
         if rate is None or self.seed is not None or len(self.repairs) < 3:
             return
         # Corroborate the initial JPEG with three independent large tile
@@ -90,6 +95,26 @@ class _VideoDelivery:
             return None
         return size / serial
 
+    def long_preview(self, now):
+        if self.preview is None or self.route_ms is None or not 400 <= self.route_ms <= 3500:
+            return False
+        stamp, size, elapsed = self.preview
+        transit = self.route_ms / 1000
+        return (0 <= now-stamp <= 4 and size >= 65536
+                and transit * .85 <= elapsed <= transit + 1)
+
+    def repair_rate(self, now):
+        """Pace repairs softly even if signing time biased the first estimate."""
+        if not self.long_preview(now):
+            return None
+        _, size, delay = self.preview
+        extra = delay - self.route_ms / 1000
+        if extra < .10:
+            return None
+        # Small positive residuals are ambiguous. Limit bursts for a few
+        # seconds without using the estimate to set the actual codec rate.
+        return min(256 * 1024, size / extra)
+
     def repair_window(self, now, route_ms, measuring=False):
         if measuring and route_ms is None and self.preview is not None:
             # On startup even two early pings may be behind the JPEG. Admit
@@ -108,6 +133,12 @@ class _VideoDelivery:
         # Never infer a new AVC ceiling from the JPEG alone.
         if self.preview is None or route_ms is None or len(self.samples) < 3:
             return
+        if 400 <= route_ms <= 3500 and 0 <= now - self.samples[-1][0] <= .8:
+            # An initial key exchange can include substantial signing time.
+            # Shorter actual round trips from this very video establish an
+            # upper bound; using an old session-wide minimum can do the opposite.
+            shortest = min(sample[3] for sample in self.samples)
+            route_ms = min(route_ms, round(shortest * 1000))
         rate = self._preview_rate(now, route_ms)
         self.preview = None
         if rate is None or self.limit < self.MAX:
@@ -118,11 +149,25 @@ class _VideoDelivery:
             self.healthy_since = None
             self.hold_until = now + 2
 
+    def bound_flight(self, baseline):
+        # Even uncongested AVC will stutter if one round trip of pictures
+        # exceeds the fixed acknowledgement budget. Do not enlarge the
+        # queue. Keep a little space for an IDR and the next input response.
+        if self.route_ms is None or baseline is None:
+            return
+        transit = min(self.route_ms / 1000, baseline)
+        if transit < .9:
+            return
+        target = max(750000, round(.80 * MAX_OUTSTANDING_BYTES * 8 / transit / self.STEP) * self.STEP)
+        if target < self.limit:
+            self.limit = target
+            self.healthy_since = None
+
     def reset_samples(self):
         self.samples.clear()
         self.healthy_since = None
 
-    def observe(self, now, total, delay):
+    def observe(self, now, total, delay, rtt):
         if total is None:
             self.reset_samples()
             return
@@ -130,7 +175,7 @@ class _VideoDelivery:
         if recent and (now - recent[-1][0] > .75 or total <= recent[-1][1]):
             recent.clear()
             self.healthy_since = None
-        recent.append((now, total, delay))
+        recent.append((now, total, delay, rtt))
         while len(recent)>2 and now - recent[1][0] >= .55:
             recent.popleft()
         span = now - recent[0][0]
@@ -145,7 +190,7 @@ class _VideoDelivery:
         # under pressure as well as a count, and disregard a falling tail.
         stressed_since = now
         if lower >= .10:
-            for when, _, queued in reversed(recent):
+            for when, _, queued, _ in reversed(recent):
                 if queued < .10:
                     break
                 stressed_since = when
@@ -212,6 +257,23 @@ class AdaptivePolicy:
         with self.lock:
             return min(maximum, self._video_delivery.repair_batch or maximum)
 
+    def startup_spacing(self, size, *, video=False, now=None):
+        """Bound the initial burst on a long path without retuning the codec."""
+        now = time.perf_counter() if now is None else now
+        with self.lock:
+            delivery = self._video_delivery
+            if video and self._preview_sequence is not None and self._prime_allowed(now):
+                return .125
+            if self._constrained or not delivery.long_preview(now):
+                return 0
+            if video and self._warm_samples >= 3:
+                return 0
+            delay = 1/12 if video else 0
+            rate = delivery._preview_rate(now, delivery.route_ms) if video else delivery.repair_rate(now)
+            if size >= 4096 and rate is not None:
+                delay = max(delay, size / (.86 * rate))
+            return min(.14, delay)
+
     def video_limit(self):
         with self.lock:
             return self._video_delivery.limit
@@ -225,6 +287,25 @@ class AdaptivePolicy:
     def constrained(self):
         with self.lock:
             return self._constrained
+
+    def _prime_allowed(self, now):
+        # Only the adaptive mobile lane has an independent route estimate.
+        # A long trip otherwise leaves a still image for the ENTIRE RTT.
+        route = self._video_delivery.route_ms
+        entry = self.history.get(self._preview_sequence)
+        if (entry is None or route is None or not 400 <= route <= 3500 or
+                self.strategy not in ('auto', 'video') or self._constrained or
+                self.drain_ewma >= .025 or entry[2] or not 65536 <= entry[1] <= 196608):
+            return False
+        # Let the JPEG get ahead. At most one small, paced flight after it,
+        # with a byte threshold checked before admitting each complete picture.
+        age = now - entry[0]
+        return (entry[1] / 327680 <= age <= route / 1000 + 1
+                and self.outstanding_bytes - entry[1] < 98304)
+
+    def may_prime_video(self, now):
+        with self.lock:
+            return self._prime_allowed(now)
 
     def preview_pending(self):
         with self.lock:
@@ -398,7 +479,7 @@ class AdaptivePolicy:
             elif adaptive and entry[4] is None and not self._consecutive_video:
                 self._video_delivery.note_repair(now, entry[1], rtt)
             if adaptive:
-                self._video_delivery.observe(now, None if cold else entry[4], rtt - self.min_rtt)
+                self._video_delivery.observe(now, None if cold else entry[4], rtt - self.min_rtt, rtt)
             if adaptive and not cold:
                 self._observe_route(entry, rtt, now)
             excess = self._queue_delay(rtt) if adaptive else rtt - self.min_rtt
@@ -406,7 +487,11 @@ class AdaptivePolicy:
                 excess = 0
             if self.strategy is not None and not cold:
                 preview = self.history.get(self._preview_sequence)
-                slow_preview = preview is not None and now - preview[0] >= 1.0
+                # A delayed but consistent propagation interval is not a
+                # blocked decoder. Preserve the full stall test above it.
+                route = self._video_delivery.route_ms or 0
+                transit = route / 1000 if 400 <= route <= 3500 else 0
+                slow_preview = preview is not None and now - preview[0] >= 1.0 + transit
                 if slow_preview or excess >= .45:
                     self._back_off()
                 elif self._constrained:
@@ -462,18 +547,34 @@ class AdaptivePolicy:
                 self._video_delivery.check_route(now, route_ms)
             window = 64
             if video:
+                if measuring and self._preview_sequence is not None and self._consecutive_video:
+                    # Before the real first draw, never enlarge the allowance
+                    # using codec ACKs left over from a previous geometry.
+                    return (self._prime_allowed(now)
+                            and len(pending) < min(16, 3 + round(route_ms * .008)))
                 self._video_delivery.start_video(now, route_ms)
                 # Tiny inter frames can queue for seconds long before they hit
                 # the byte limit. Bound display debt in frames, not just bytes.
                 # Do not size the pipeline from a single cold preview. Once
                 # warm, keep a path's worth of frames plus two decode slots.
                 baseline = self.min_rtt if self._warm_samples >= 3 else 0
+                if (measuring and self._consecutive_video and self.strategy in ('auto','video')
+                        and self.outstanding_bytes >= MAX_OUTSTANDING_BYTES * .75):
+                    self._video_delivery.bound_flight(baseline)
                 window = min(64, max(3, 2 + round((baseline or 0) * self.fps)))
                 if route_ms is not None:
                     # A decoder running behind presents late even over loopback.
                     # Do not turn that delay into more queued frames. Leave
                     # three local slots and account for propagation separately.
                     window = min(window, 3 + round(route_ms * self.fps / 1000))
+                    if measuring and self._warm_samples < 3 and self._video_delivery.long_preview(now):
+                        # After a real preview ACK, allow only one gently paced
+                        # flight, at most 24 frames or 192 KiB. This prevents
+                        # three instantaneous AVC frames and then a whole RTT
+                        # of silence. Normal budgeting still applies.
+                        if self.outstanding_bytes >= 196608:
+                            return False
+                        window = min(24, 3 + round(route_ms * min(12, self.fps) / 1000))
             elif self.outstanding_bytes >= self._video_delivery.repair_window(now, route_ms, measuring):
                 return False
             return self.outstanding_bytes < MAX_OUTSTANDING_BYTES and len(pending) < window
@@ -514,6 +615,7 @@ class AdaptiveEncoder:
         self._switch_time = None
         self._force_png = False
         self.pc_tiles = False
+        self._prime_sample = None
         self.mobile_tiles = False  # v4 accepts exact progressive repairs over a JPEG base.
         self.dict_tiles = False  # optional, explicitly negotiated by v4 viewers
         self._video_region = False
@@ -876,6 +978,7 @@ class AdaptiveEncoder:
         return result
 
     def _preview(self, image, cursor, reason, max_bytes=MAX_FRAME):
+        self._prime_sample = None
         jpeg = self._startup_jpeg(image)
         split_repair = False
         if self.mobile_tiles and reason == 'video_decode_failed':
@@ -943,6 +1046,35 @@ class AdaptiveEncoder:
         return [(b'F', PNG_HEADER.pack(1, 2, self.sequence, image.width, image.height,
                                        *cursor, 0, 0))]
 
+    def _prime_motion(self, image, cursor, now):
+        """Two dense changes while waiting for a distant first presentation."""
+        if (not self.mobile_tiles or self.strategy not in ('auto', 'video')
+                or self._force_png or self.video_failed or not self.enable_video
+                or min(image.size) < 360 or not self.policy.may_prime_video(now)):
+            return None
+        size = (64, 36)
+        previous = self._prime_sample
+        if previous is not None and now - previous[0] < .06:
+            return None
+        sample = image.resize(size, Image.Resampling.NEAREST).convert('RGB')
+        base = self.previous.resize(size, Image.Resampling.NEAREST).convert('RGB')
+        if sample.getcolors(64) is not None or ImageChops.difference(sample, base).convert('L').histogram()[0] > 960:
+            self._prime_sample = None
+            return None
+        self._prime_sample = now, sample
+        if previous is None or ImageChops.difference(sample, previous[1]).convert('L').histogram()[0] > 960:
+            return None
+        image = image if image.mode == 'RGB' else image.convert('RGB')
+        frames = self._h264(image, cursor, now)
+        if frames:
+            self._prime_sample = None
+            self.last_change = self._motion_probe = self._expensive_since = now
+            self._quiet_since = None
+            self.previous, self.cursor = snapshot(image), cursor
+            self._cost_tiles.previous, self._cost_tiles.cursor = self.previous, cursor
+            self._diagnose('h264', 'motion_cost')
+        return frames
+
     def _known_motion(self, image, now):
         # A difference between directly sampled pixels proves movement. A
         # negative sample never proves stillness: always compare the full
@@ -985,10 +1117,11 @@ class AdaptiveEncoder:
         self.tiles.dictionary = self._cost_tiles.dictionary = self.dict_tiles
         if (self.lossy and self.video_encoder is None and self.previous is not None and
                 self.previous.size == image.size and self.policy.preview_pending()):
-            # Do not queue stale pixels behind the initial JPEG. Keep sampling
-            # geometry and send independent cursor metadata for shared control.
-            # The next real update compares against the last delivered image.
-            return self._cursor_only(image, cursor)
+            # Never enqueue a lossless repaint behind an unacknowledged base.
+            # A demonstrably moving movie can instead start with an independent
+            # IDR on a long path. This never unblocks the resize input fence.
+            when = time.perf_counter() if now is None else now
+            return self._prime_motion(image, cursor, when) or self._cursor_only(image, cursor)
         if (self.strategy=='office' and self.previous is not None and self.previous.size==image.size
                 and not self.lossy and not self._force_png):
             # TileEncoder owns a complete immutable pixel snapshot already.
