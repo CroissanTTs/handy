@@ -270,7 +270,7 @@ public final class MacReceiver {
     private func route(_ value: PCInput?, from owner: MacInputOwnership.Owner) {
         if let value {
             if let accepted = ownership.accept(value, from: owner) {
-                primary.noteInput()
+                primary.noteInput(accepted)
                 input(accepted)
             }
         } else if owner == .primary {
@@ -359,7 +359,11 @@ private final class MacPeer {
         send(["type": allow ? "paired" : "denied"], final: true)
     }
 
-    func noteInput() { lastInput = ProcessInfo.processInfo.systemUptime }
+    func noteInput(_ input: PCInput) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lastInput = now
+        if stage == .stream, resize == .idle { frames.noteInput(input, at: now) }
+    }
 
     func endForResize() {
         guard stage == .config || stage == .controller else { return }
@@ -632,10 +636,10 @@ private final class MacPeer {
                             nextPing = now + 3
                         }
                         var wait = min(nextPing - now, remaining)
-                        if let readCursor = self.readCursor, self.displayedSize != nil,
+                        if (self.readCursor != nil || self.allowInput), self.displayedSize != nil,
                            let delay = self.frames.cursorDelay(at: now) {
                             if delay == 0 {
-                                try await self.sampleCursor(current, read: readCursor, started: now)
+                                try await self.sampleFeedback(current, started: now)
                                 continue
                             }
                             wait = min(wait, delay)
@@ -652,24 +656,29 @@ private final class MacPeer {
         }
     }
 
-    private func sampleCursor(_ current: NWConnection, read: MacReceiver.ReadCursor,
-                              started: TimeInterval) async throws {
-        let number = frames.sequence &+ 1
-        guard let size = displayedSize, let pointer = read(), size == (pointer.width, pointer.height) else {
-            frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
-            return
+    private func sampleFeedback(_ current: NWConnection, started: TimeInterval) async throws {
+        if let readCursor {
+            guard let size = displayedSize, let pointer = readCursor(), size == (pointer.width, pointer.height) else {
+                return frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
+            }
+            let number = frames.sequence &+ 1
+            let packet = try await encoder.encodeCursor(pointer, sequence: number)
+            guard !Task.isCancelled, active === current, stage == .stream else { return }
+            if let packet {
+                let now = ProcessInfo.processInfo.systemUptime
+                let report = metrics.record(packet, began: started, captured: started, now: now)
+                return try write(packet, to: current, number: number, started: started, now: now,
+                                 report: report || metrics.earlyCursorFrames == 1)
+            }
         }
-        let packet = try await encoder.encodeCursor(pointer, sequence: number)
-        guard !Task.isCancelled, active === current, stage == .stream else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let packet else { return frames.cursorUnchanged(at: now) }
-        let report = metrics.record(packet, began: started, captured: started, now: now)
-        try write(packet, to: current, number: number, started: started, now: now,
-                  report: report || metrics.earlyCursorFrames == 1)
+        // A moving pointer wins the slot without paying for a new screen capture.
+        if allowInput, let limit = frames.beginEdit(at: started) {
+            try await sample(current, started: started, editLimit: limit)
+        } else { frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime) }
     }
 
-    private func sample(_ current: NWConnection) async throws {
-        let started = ProcessInfo.processInfo.systemUptime
+    private func sample(_ current: NWConnection, started: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                        editLimit: Int? = nil) async throws {
         let picture = try await capture()
         let captured = ProcessInfo.processInfo.systemUptime
         try Task.checkCancellation()
@@ -680,6 +689,8 @@ private final class MacPeer {
             event(.resizing(true))
         }
         if resize == .resampling {
+            // Pause input immediately, but pay for the previous picture before sampling the new size.
+            guard editLimit == nil else { return }
             // Never send a stale speculative sample. Even if the size reverts while draining,
             // send a full image so there is a definite ACK to reopen the input path.
             guard frames.count == 0 else { return frames.waitForDrain() }
@@ -689,14 +700,20 @@ private final class MacPeer {
         let encoded: MacFrameEncoder.Encoded?
         do {
             encoded = try await encoder.encode(picture, sequence: number, at: captured,
-                                               lastInput: lastInput, deltaLimit: frames.deltaLimit)
+                                               lastInput: lastInput, deltaLimit: editLimit ?? frames.deltaLimit,
+                                               earlyEdit: editLimit != nil)
         } catch is MacFrameEncoder.NeedsDrain {
             guard !Task.isCancelled, active === current, stage == .stream else { return }
+            if editLimit != nil {
+                frames.deferLargeEdit()
+                return frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
+            }
             frames.waitForDrain()
             return
         }
         guard !Task.isCancelled, active === current, stage == .stream else { return }
         let now = ProcessInfo.processInfo.systemUptime
+        if editLimit != nil, encoded == nil { return frames.cursorUnchanged(at: now) }
         let report = metrics.record(encoded, began: started, captured: captured, now: now)
         guard let encoded else {
             if try frames.skipped(start: started, now: now) { send(["type": "ping"]) }
@@ -712,14 +729,15 @@ private final class MacPeer {
             send(["type": "state", "width": w, "height": h, "display": true,
                   "adapted": false, "reason": "disabled"])
         }
-        try write(encoded, to: current, number: number, started: started, now: now, report: report)
+        try write(encoded, to: current, number: number, started: started, now: now,
+                  report: report || (encoded.early == .edit && metrics.earlyEditFrames == 1))
     }
 
     private func write(_ encoded: MacFrameEncoder.Encoded, to current: NWConnection, number: UInt32,
                        started: TimeInterval, now: TimeInterval, report: Bool) throws {
         if encoded.videoFailed { strategy = .office }
         try frames.sent(start: started, now: now, bytes: encoded.wire.count, delta: encoded.isDelta,
-                        video: encoded.isVideo, earlyCursor: encoded.earlyCursor)
+                        video: encoded.isVideo, early: encoded.early)
         if resize == .resampling { resize = .awaiting(number) }
         // A full window stops sampling, so publish a new peak even before the next one-second sample.
         let newPeak = frames.count > metrics.peakPendingFrames

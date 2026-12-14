@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import XCTest
 @testable import OfficeDisplayCore
@@ -217,6 +218,52 @@ final class PCSessionTests: XCTestCase {
         display = client
         client.start(host: "127.0.0.1", pin: pin, port: port)
         wait(for: [edited], timeout: 15)
+        client.stop()
+        wait(for: [closed], timeout: 3)
+    }
+
+    func testAppleEarlyEdit() throws {
+        let (port, key, pin) = try pairForPython()
+        let edited = expectation(description: "Received an early PNG after input")
+        let closed = expectation(description: "Edit session closed")
+        var base: CGImage?, seen = [UInt32]()
+        weak var display: PCSession?
+        let client = PCSession(identity: key, mode: .desktop, pair: false, rate: .kbps256) { event in
+            switch event {
+            case .frame(let frame):
+                seen.append(frame.sequence)
+                XCTAssertEqual([frame.image.width, frame.image.height], [1920, 1080])
+                XCTAssertTrue(frame.visible)
+                display?.presented(frame.sequence)
+                if frame.sequence == 1 {
+                    base = frame.image
+                    display?.input(.click(350, 350, 1, true))
+                    display?.input(.click(350, 350, 1, false))
+                    display?.input(.text("更新🙂"))
+                } else {
+                    XCTAssertEqual([frame.x, frame.y], [350, 350])
+                    if frame.sequence == 2 { XCTAssertTrue(frame.image === base) }
+                    if frame.sequence == 3 {
+                        XCTAssertFalse(frame.image === base)
+                        guard let pixel = frame.image.cropping(to: CGRect(x: 350, y: 350, width: 1, height: 1)),
+                              let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+                        else { return XCTFail("Cannot read the edited pixel") }
+                        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                        XCTAssertEqual(Data(bytes: context.data!, count: 3), Data([0, 255, 0]))
+                        edited.fulfill()
+                    }
+                }
+            case .closed(let reason):
+                XCTAssertEqual(seen, [1, 2, 3], reason)
+                closed.fulfill()
+            case .displayPending, .controlsReady: XCTFail("Unexpected edit viewer event")
+            default: break
+            }
+        }
+        display = client
+        client.start(host: "127.0.0.1", pin: pin, port: port)
+        wait(for: [edited], timeout: 12)
         client.stop()
         wait(for: [closed], timeout: 3)
     }

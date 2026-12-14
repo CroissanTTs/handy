@@ -689,6 +689,103 @@ final class TransferPermissionTests: XCTestCase {
         print("Synthetic preview TLS 256 kbps: first body to latest cursor \(elapsed) s, after ACK \(afterAck) s")
     }
 
+    func testEarlyEditAfterTypingWaitsForPresentationAndKeepsTheNextCapturePaced() async throws {
+        let base = try MacTestPicture.texture(1920, 1080)
+        let edit = try MacTestPicture.texture(1920, 1080, edited: true)
+        var captures = 0, typed = false
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, readCursor: {
+            HostCursor(width: 1920, height: 1080, position: base.cursor)
+        }, capture: {
+            captures += 1
+            return typed ? edit : base
+        }, input: { value in
+            if case .text("预览") = value { typed = true }
+        })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(PCMode.desktop.configuration(.office, rate: .kbps256))
+        _ = try await controllerReply(stream, "ready")
+        _ = try await controllerReply(stream, "state")
+        let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(header.kind, .visual)
+        let decoder = PCDecoder()
+        let data = try await stream.read(header.payloadBytes, timeout: 3)
+        let original = try XCTUnwrap(decoder.decode(.visual, data))
+        let start = ProcessInfo.processInfo.systemUptime
+        try await stream.send(PCInput.text("预览").packet(.desktop))
+        try await waitForHost { typed }
+        try await Task.sleep(nanoseconds: 90_000_000)
+        XCTAssertEqual(captures, 1, "The preview has not been acknowledged yet")
+        try await stream.message(["type": "ack", "sequence": 1])
+        let next = try OfficeWire.header(await stream.read(5, timeout: 3))
+        let body = try await stream.read(next.payloadBytes, timeout: 3)
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        XCTAssertEqual(next.kind, .tiles)
+        XCTAssertTrue((40...3200).contains(next.payloadBytes + 5))
+        let frame = try XCTUnwrap(decoder.decode(.tiles, body))
+        XCTAssertEqual(frame.sequence, 2)
+        XCTAssertFalse(original.image === frame.image)
+        XCTAssertEqual(captures, 2)
+        XCTAssertLessThan(elapsed, 0.75, "A small edit should not wait for the full JPEG charge")
+        try await stream.message(["type": "ack", "sequence": 2])
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(captures, 2, "The remaining JPEG wait was lost")
+        try await waitForHost { captures >= 3 }
+        let resumed = ProcessInfo.processInfo.systemUptime - start
+        XCTAssertGreaterThan(resumed, Double(header.payloadBytes + next.payloadBytes + 10) / 32_000 - 0.10)
+        try await stream.message(["type": "stop"])
+        print("Early edit TLS: \(next.payloadBytes + 5) B, edit \(elapsed) s, next capture \(resumed) s")
+    }
+
+    func testEarlyEditResizePausesInputAndResamplesOnlyAfterTheOriginalCharge() async throws {
+        let first = try MacTestPicture.texture(1920, 1080)
+        let intermediate = try MacTestPicture.draw(640, 480)
+        let current = try MacTestPicture.draw(320, 180)
+        var captures = 0, resizing = false, inputs = [PCInput]()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            return captures == 1 ? first : (captures == 2 ? intermediate : current)
+        }, input: { if let value = $0 { inputs.append(value) } }, observe: { event in
+            if case .resizing(let flag) = event { resizing = flag }
+        })
+        defer { receiver.stop() }
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        try await stream.send(PCMode.desktop.configuration(.office, rate: .kbps256))
+        _ = try await controllerReply(stream, "ready")
+        _ = try await controllerReply(stream, "state")
+        let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(header.kind, .visual)
+        _ = try await stream.read(header.payloadBytes, timeout: 3)
+        let start = ProcessInfo.processInfo.systemUptime
+        try await stream.message(["type": "ack", "sequence": 1])
+        try await stream.send(PCInput.click(1100, 900, 1, true).packet(.desktop))
+        try await waitForHost { resizing }
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 0.75)
+        XCTAssertEqual(captures, 2)
+        XCTAssertEqual(inputs, [.click(1100, 900, 1, true), .button(1, false)])
+        try await stream.send(PCInput.text("旧画面").packet(.desktop))
+        let state = try await controllerReply(stream, "state")
+        XCTAssertEqual(state["width"] as? Int, 320, "The speculative picture is already stale")
+        XCTAssertGreaterThan(ProcessInfo.processInfo.systemUptime - start, Double(header.payloadBytes + 5) / 32_000 - 0.1)
+        let next = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(next.kind, .visual)
+        let data = try await stream.read(next.payloadBytes, timeout: 3)
+        let frame = try XCTUnwrap(PCDecoder().decode(.visual, data))
+        XCTAssertEqual(frame.sequence, 2)
+        XCTAssertEqual(frame.image.width, 320)
+        XCTAssertTrue(resizing)
+        try await stream.message(["type": "ack", "sequence": 1])
+        try await stream.send(PCInput.move(1100, 900).packet(.desktop))
+        try await stream.message(["type": "ack", "sequence": 2])
+        try await stream.send(PCInput.move(319, 179).packet(.desktop))
+        try await waitForHost { inputs.last == .move(319, 179) }
+        XCTAssertFalse(resizing)
+        XCTAssertEqual(inputs, [.click(1100, 900, 1, true), .button(1, false), .move(319, 179)])
+        try await stream.message(["type": "stop"])
+    }
+
     func testCursorPollDoesNotBypassGeometryChangeOrSuppressKeepalive() async throws {
         let first = try MacTestPicture.texture(4095, 2159)
         let rotated = try MacTestPicture.texture(1080, 1920)

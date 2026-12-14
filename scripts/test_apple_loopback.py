@@ -24,7 +24,7 @@ def swift_client_command(case, env):
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
                               "PCSessionTests.testPythonLiveRates", "PCSessionTests.testAppleControllerClient",
                               "PCSessionTests.testAppleCompanionDisplay", "PCSessionTests.testAppleVideoDisplay",
-                              "PCSessionTests.testAppleLargePreview",
+                              "PCSessionTests.testAppleLargePreview", "PCSessionTests.testAppleEarlyEdit",
                               "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
@@ -661,10 +661,12 @@ def mac_test_bundle():
     return root, bundle
 
 
-def run_mac_media_host(tmp_path, mac_test_bundle, preview):
+def run_mac_media_host(tmp_path, mac_test_bundle, preview=False, edit=False):
     root, bundle = mac_test_bundle
-    env = dict(os.environ, HANDY_VIDEO_HOST_DIR=str(tmp_path), HANDY_TEST_LARGE_PREVIEW=str(int(preview)))
-    command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/testVideoHost", str(bundle)]
+    env = dict(os.environ, HANDY_TEST_LARGE_PREVIEW=str(int(preview)))
+    env["HANDY_EDIT_HOST_DIR" if edit else "HANDY_VIDEO_HOST_DIR"] = str(tmp_path)
+    case = "testEditHost" if edit else "testVideoHost"
+    command = ["xcrun", "xctest", "-XCTest", "OfficeDisplayCoreTests.MacReceiverTests/" + case, str(bundle)]
     with subprocess.Popen(command, env=env, cwd=root) as child:
         try:
             deadline = time.monotonic() + 10
@@ -687,6 +689,17 @@ def mac_video_host(tmp_path, mac_test_bundle):
 @pytest.fixture
 def mac_preview_host(tmp_path, mac_test_bundle):
     yield from run_mac_media_host(tmp_path, mac_test_bundle, preview=True)
+
+
+@pytest.fixture
+def mac_edit_host(tmp_path, mac_test_bundle):
+    yield from run_mac_media_host(tmp_path, mac_test_bundle, edit=True)
+
+
+def test_swift_mac_edit(mac_edit_host, tmp_path):
+    env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_edit_host))
+    command, root = swift_client_command("PCSessionTests.testAppleEarlyEdit", env)
+    subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
 
 
 def test_swift_mac_preview(mac_preview_host, tmp_path):
@@ -714,6 +727,44 @@ def synthetic_viewer(port, tmp_path, monkeypatch):
 
     peer.prepare(check)
     return peer
+
+
+@pytest.mark.parametrize("rate", [256, 1024])
+def test_windows_mac_edit(mac_edit_host, tmp_path, monkeypatch, rate):
+    from windows.pc_desktop import Decoder, configuration
+
+    peer = synthetic_viewer(mac_edit_host, tmp_path, monkeypatch)
+    decoder = Decoder()
+    with peer.connect("adaptive-v3") as channel:
+        channel.send(configuration("office", rate=rate))
+        assert channel.receive("ready")["capabilities"] == ["input"]
+        assert channel.receive("state")["width"] == 1920
+        kind, body = channel.packet()
+        charge = (5 + len(body)) / (rate * 125)
+        seq, base, pos = decoder.decode(kind, body)
+        assert kind == b"V" and seq == 1 and pos == (1919, 1079, True)
+        channel.send(dict(type="ack", sequence=seq))
+        start = time.monotonic()
+        for down in (True, False):
+            channel.send(dict(type="pointer_button", x=350, y=350, button=1, down=down))
+        channel.send(dict(type="text", text="更新🙂"))
+        kind, body = channel.packet()
+        seq, frame, pos = decoder.decode(kind, body)
+        cursor = time.monotonic() - start
+        assert (kind, seq, len(body), pos) == (b"F", 2, 19, (350, 350, True)) and frame is base
+        channel.send(dict(type="ack", sequence=seq))
+        kind, body = channel.packet()
+        seq, frame, pos = decoder.decode(kind, body)
+        updated = time.monotonic() - start
+        assert (kind, seq, pos) == (b"F", 3, (350, 350, True))
+        assert struct.unpack_from("!HH", body, 15) == (0, 1)
+        assert len(body) + 5 <= min(16384, rate * 125 // 10)
+        assert frame.getpixel((350, 350)) == (0, 255, 0)
+        assert frame.getpixel((300, 300)) == base.getpixel((300, 300))
+        assert cursor < updated < charge
+        channel.send(dict(type="ack", sequence=seq))
+        channel.send(dict(type="stop"))
+        print("Click to cursor and changed pixels, milliseconds", rate, round(cursor * 1000), round(updated * 1000))
 
 
 @pytest.mark.parametrize("rate", [256, 1024])

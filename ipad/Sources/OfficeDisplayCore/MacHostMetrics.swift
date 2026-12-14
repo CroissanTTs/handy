@@ -12,6 +12,8 @@ public struct MacHostMetrics {
     public private(set) var fullFrames = 0, tileFrames = 0, cursorFrames = 0, skipped = 0
     /// Subset of cursorFrames sent without another desktop capture.
     public private(set) var earlyCursorFrames = 0
+    /// Subset of tileFrames and mediaBytes sent while waiting for a large image's budget.
+    public private(set) var earlyEditFrames = 0, earlyEditBytes = 0
     /// Cost at the configured rate, in seconds. Independent of timing and ACK measurements.
     public private(set) var lastJPEGCharge: TimeInterval?
     public private(set) var lastJPEGBytes = 0, softenedPreviews = 0
@@ -60,6 +62,10 @@ public struct MacHostMetrics {
                 hardwareVideo = packet.hardwareVideo
             }
             if packet.videoFailed { videoFallback = true }
+            if packet.early == .edit {
+                earlyEditFrames += 1
+                earlyEditBytes += packet.wire.count
+            }
             if packet.isRepair {
                 repairFrames += 1
                 repairBytes += packet.wire.count

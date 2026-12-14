@@ -627,6 +627,9 @@ private struct SenderMetrics: View {
             if value.earlyCursorFrames > 0 {
                 LabeledContent("其中提前更新光标", value: "\(value.earlyCursorFrames) 帧")
             }
+            if value.earlyEditFrames > 0 {
+                LabeledContent("其中提前更新局部画面", value: "\(value.earlyEditFrames) 帧 · \(number(Double(value.earlyEditBytes) / 1024)) KiB")
+            }
             if let charge = value.lastJPEGCharge {
                 LabeledContent("最近 JPEG 发送预算", value: "\(number(Double(value.lastJPEGBytes) / 1024)) KiB · \(number(charge * 1000)) ms")
                 if value.softenedPreviews > 0 {

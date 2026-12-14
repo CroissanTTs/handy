@@ -3,6 +3,7 @@ import Foundation
 
 /// One ordered media write. Keep metadata, never captured pixels or queued packets, until presentation.
 struct MacFrameWindow {
+    enum EarlyUpdate: Sendable { case cursor, edit }
     static let fpsLimit = 24
     static let maxFrames = 8
     private static let maxDelta = 24 * 1024
@@ -27,6 +28,16 @@ struct MacFrameWindow {
     private var nextCursor: TimeInterval?
     private var lastPresentationDelay: TimeInterval = 0
     private static let cursorInterval: TimeInterval = 0.05
+    private struct EditPlan {
+        var bytes = 0
+        var attempts = 3
+        var requested: TimeInterval?
+        var started: TimeInterval?
+        var next: TimeInterval = 0
+        var retry = false
+    }
+    private var edit = EditPlan()
+    private var lastEdit: TimeInterval?
     private var lastActivity: TimeInterval?
     private var waitingForIdlePong = false
 
@@ -51,8 +62,8 @@ struct MacFrameWindow {
         return max(0, next - now)
     }
 
-    /// Only sample the pointer on a fully presented canvas. Leave enough time
-    /// for a cursor ACK before the next image, using the last observed delay.
+    /// Only send early feedback on a fully presented canvas. Leave enough time
+    /// for its ACK before the next image, using the last observed delay.
     func cursorDelay(at now: TimeInterval) -> TimeInterval? {
         guard canSample, pending.isEmpty, let nextCursor,
               max(now, nextCursor) + max(Self.cursorInterval, lastPresentationDelay) < earliest
@@ -61,19 +72,52 @@ struct MacFrameWindow {
     }
 
     mutating func cursorUnchanged(at now: TimeInterval) {
+        edit.started = nil
         nextCursor = now + Self.cursorInterval
     }
 
+    /// Retain a time only. Coalesce successive keys without pushing the deadline
+    /// back forever. Wheel motion supersedes a pending small-edit check.
+    mutating func noteInput(_ input: PCInput, at now: TimeInterval) {
+        switch input {
+        case .button, .click, .key, .text:
+            lastEdit = now
+            if edit.requested == nil { edit.requested = now }
+        case .scroll, .scrollAt:
+            lastEdit = nil
+            edit.requested = nil
+            edit.retry = false
+        case .move, .relative: break
+        }
+    }
+
+    /// Consume a request before suspending capture so new input cannot be lost.
+    /// A still-unchanged desktop gets one retry for UI work arriving a little later.
+    mutating func beginEdit(at now: TimeInterval) -> Int? {
+        guard edit.bytes >= 40, edit.attempts > 0, edit.started == nil,
+              cursorDelay(at: now) == 0, earliest - now >= 0.125, now >= edit.next,
+              edit.requested.map({ now - $0 >= 0.04 }) ?? edit.retry else { return nil }
+        edit.attempts -= 1
+        edit.started = now
+        edit.next = now + 0.125
+        edit.retry = edit.requested != nil
+        edit.requested = nil
+        return edit.bytes
+    }
+
+    mutating func deferLargeEdit() { edit.retry = false }
+
     mutating func sent(start: TimeInterval, now: TimeInterval, bytes: Int, delta: Bool,
-                       video: Bool = false, earlyCursor: Bool = false) throws {
+                       video: Bool = false, early: EarlyUpdate? = nil) throws {
         guard canSample, !(video && delta), bytes >= 24, bytes <= OfficeWire.mediaLimit + OfficeWire.headerLength else {
             throw MacHostIdentity.Failure.protocolError
         }
-        if earlyCursor, !delta || bytes != 24 || cursorDelay(at: start) != 0 {
-            throw MacHostIdentity.Failure.protocolError
+        if let early {
+            let fits = early == .cursor ? bytes == 24 : edit.started == start && bytes >= 40 && bytes <= edit.bytes
+            guard delta, fits, cursorDelay(at: start) == 0 else { throw MacHostIdentity.Failure.protocolError }
         }
         if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
-        draining = earlyCursor || retired == 0 || !delta || bytes > min(Self.maxDelta, byteLimit)
+        draining = early != nil || retired == 0 || !delta || bytes > min(Self.maxDelta, byteLimit)
         videoPending = video
         sequence &+= 1
         writing = sequence
@@ -82,13 +126,25 @@ struct MacFrameWindow {
         lastActivity = now
         waitingForIdlePong = false
         lastStart = start
-        // Sending a pointer during a long wait adds to the outstanding charge.
+        // Sending feedback during a long wait adds to the outstanding charge.
         // Never replace the still-unpaid bytes of the previous desktop image.
         let charge = Double(bytes) / Double(bytesPerSecond)
-        let base = earlyCursor ? max(now, earliest) : now
+        let base = early != nil ? max(now, earliest) : now
         earliest = max(start + 1 / Double(Self.fpsLimit), base + charge)
-        let allowCursor = earlyCursor || (!video && draining && charge >= 0.125)
+        let allowCursor = early != nil || (!video && draining && charge >= 0.125)
         nextCursor = allowCursor ? now + Self.cursorInterval : nil
+        if early == .edit {
+            edit.started = nil
+            edit.bytes -= bytes
+            edit.retry = false
+        } else if early == nil {
+            // At most three extra captures per exclusive image, never more than
+            // 100 ms of traffic or one eighth of the original framed bytes.
+            let limit = allowCursor && charge >= 0.25 ? min(16 * 1024, bytesPerSecond / 10, bytes / 8) : 0
+            // Input accepted during capture or JPEG encoding may not be in this image yet.
+            edit = EditPlan(bytes: limit, requested: lastEdit.flatMap { $0 >= start ? $0 : nil })
+            lastEdit = nil
+        }
     }
 
     /// Discard a sample that needed a larger packet. Resample after the last ACK, even
@@ -100,6 +156,7 @@ struct MacFrameWindow {
     mutating func skipped(start: TimeInterval, now: TimeInterval) throws -> Bool {
         guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
         nextCursor = nil
+        edit = EditPlan()
         earliest = start + 0.125
         guard pending.isEmpty, now - lastActivity >= 3 else { return false }
         self.lastActivity = now

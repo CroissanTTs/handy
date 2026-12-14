@@ -73,6 +73,52 @@ final class MacReceiverTests: XCTestCase {
         } else { XCTAssertGreaterThan(step, 6) }
     }
 
+    @MainActor
+    func testEditHost() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HANDY_EDIT_HOST_DIR"] else {
+            throw XCTSkip("Run the synthetic edit peer from scripts/test_apple_loopback.py")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let base = try MacTestPicture.texture(1920, 1080)
+        let edit = try MacTestPicture.texture(1920, 1080, edited: true)
+        let done = expectation(description: "Editing viewer disconnected")
+        var point = base.cursor, inputs = [PCInput](), active = false
+        var captures = 0, metrics: MacHostMetrics?
+        weak var host: MacReceiver?
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowInput: true, readCursor: {
+            HostCursor(width: 1920, height: 1080, position: point)
+        }, capture: {
+            captures += 1
+            return HostPicture(image: inputs.count == 3 ? edit.image : base.image, cursor: point)
+        }, input: { input in
+            guard let input else { return }
+            inputs.append(input)
+            if case .click(let x, let y, _, _) = input { point = CGPoint(x: x, y: y) }
+        }, event: { event in
+            switch event {
+            case .listening(let port):
+                do { try String(port).write(to: folder.appendingPathComponent("port"), atomically: true, encoding: .utf8) }
+                catch { XCTFail("Cannot signal test server") }
+            case .review(let id, _, let code): self.checkLoopback(code, folder: folder, id: id, host: host)
+            case .sharing: active = true
+            case .metrics(let value): metrics = value
+            case .disconnected where active: done.fulfill()
+            case .failed, .controlling, .fileSessions: XCTFail("Unexpected editing host event")
+            default: break
+            }
+        })
+        host = server
+        server.start()
+        defer { server.stop() }
+        await fulfillment(of: [done], timeout: 105)
+        XCTAssertEqual(inputs, [.click(350, 350, 1, true), .click(350, 350, 1, false), .text("更新🙂")])
+        let sent = try XCTUnwrap(metrics)
+        XCTAssertEqual(captures, 2)
+        XCTAssertEqual([sent.fullFrames, sent.earlyCursorFrames, sent.earlyEditFrames, sent.tileFrames], [1, 1, 1, 1])
+        XCTAssertEqual(sent.mediaBytes, sent.lastJPEGBytes + 24 + sent.earlyEditBytes)
+        XCTAssertEqual(sent.peakPendingFrames, 1)
+    }
+
     func testCertificateRoundTrip() throws {
         let identity = try MacHostIdentity()
         let stored = try JSONEncoder().encode(identity)

@@ -46,7 +46,8 @@ actor MacFrameEncoder {
         let videoFailed: Bool
         let jpegCharge: TimeInterval?
         let softened: Bool
-        let earlyCursor: Bool
+        let early: MacFrameWindow.EarlyUpdate?
+        var earlyCursor: Bool { early == .cursor }
         var isVideo: Bool { wire[4] == OfficeWire.Kind.h264.rawValue }
         var cursorOnly: Bool { wire.count == 24 }
         var isDelta: Bool { cursorOnly || patches > 0 || isScroll }
@@ -562,16 +563,17 @@ actor MacFrameEncoder {
             motionWindow = window.lowerBound...(window.upperBound + charge)
         }
         return Encoded(wire: wire, patches: 0, references: 0, isRepair: false, isScroll: false,
-                       hardwareVideo: nil, videoFailed: false, jpegCharge: nil, softened: false, earlyCursor: true)
+                       hardwareVideo: nil, videoFailed: false, jpegCharge: nil, softened: false, early: .cursor)
     }
 
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                lastInput: TimeInterval? = nil, deltaLimit: Int? = nil) throws -> Encoded? {
+                lastInput: TimeInterval? = nil, deltaLimit: Int? = nil, earlyEdit: Bool = false) throws -> Encoded? {
         try Task.checkCancellation()
         let w = picture.image.width, h = picture.image.height
         guard (1...4096).contains(w), (1...4096).contains(h), w * h <= 8_847_360
         else { throw PCDecoder.Failure.header }
         if let deltaLimit, deltaLimit < 24 { throw NeedsDrain() }
+        if earlyEdit, deltaLimit == nil || videoEncoder != nil { throw NeedsDrain() }
         if previous?.width != w || previous?.height != h {
             guard deltaLimit == nil else { throw NeedsDrain() }
             previous = nil
@@ -601,7 +603,7 @@ actor MacFrameEncoder {
             cursor = point
             return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
                            isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
-                           jpegCharge: kind == .visual ? charge : nil, softened: softened, earlyCursor: false)
+                           jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil)
         }
 
         let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)
@@ -610,6 +612,8 @@ actor MacFrameEncoder {
             // the current packet but must not indefinitely starve the rest of the page.
             if regions.isEmpty {
                 scratch = bitmap
+                // A speculative capture cannot start repairs or replace a cursor packet.
+                if earlyEdit { return nil }
                 if point != cursor {
                     repair?.quietSince = nil
                     return packet(.tiles, body: Data())
@@ -619,17 +623,18 @@ actor MacFrameEncoder {
                 cache = batch.cache
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references, isRepair: true)
             }
+            if earlyEdit, regions.count > 8 { throw NeedsDrain() }
             var batch = Batch(cache: cache)
             for p in regions {
                 if try batch.append(p, from: bitmap, limit: limit) != .added { break }
             }
             if batch.count == regions.count {
-                if point != cursor || regions.count > 1 { repair?.quietSince = nil }
+                if earlyEdit || point != cursor || regions.count > 1 { repair?.quietSince = nil }
                 cache = batch.cache
                 repair?.covered(regions)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
             }
-        } else if let previous, let scroll = bitmap.scroll(from: previous),
+        } else if !earlyEdit, let previous, let scroll = bitmap.scroll(from: previous),
                   let regions = bitmap.residuals(from: previous, after: scroll) {
             try Task.checkCancellation()
             var batch = Batch(cache: cache)

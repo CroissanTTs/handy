@@ -32,6 +32,68 @@ final class MacFrameEncoderTests: XCTestCase {
         return Data(bytes: try XCTUnwrap(canvas.data), count: image.height * canvas.bytesPerRow)
     }
 
+    func testEarlyEditRequiresEveryTileToFitBeforeCommittingCacheAndCursor() async throws {
+        let encoder = MacFrameEncoder(), control = MacFrameEncoder(), decoder = PCDecoder()
+        let base = try MacTestPicture.sample(1)
+        let point = CGPoint(x: 127, y: 63)
+        let edit = try MacTestPicture.sample(2, cursor: point)
+        let reuse = try MacTestPicture.sample(3, cursor: point)
+        try decode(try await encode(encoder, 1, base), decoder, .visual, 1)
+        _ = try await encode(control, 1, base)
+        let expected = try await encode(control, 2, edit)
+        XCTAssertEqual(expected.patches, 2)
+        do {
+            _ = try await encoder.encode(edit, sequence: 2, deltaLimit: expected.wire.count - 1, earlyEdit: true)
+            XCTFail("A partial edit would make the next cache reference unsafe")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        let unchanged = try await encoder.encode(base, sequence: 2)
+        XCTAssertNil(unchanged)
+        let result = try await encoder.encode(edit, sequence: 2, deltaLimit: expected.wire.count, earlyEdit: true)
+        let packet = try XCTUnwrap(result)
+        XCTAssertEqual(packet.early, .edit)
+        XCTAssertEqual(packet.wire, expected.wire)
+        try decode(packet, decoder, .tiles, 2)
+        let reference = try await encode(encoder, 3, reuse)
+        let normal = try await encode(control, 3, reuse)
+        XCTAssertEqual(reference.references, 1)
+        XCTAssertEqual(reference.wire, normal.wire)
+        let final = try decode(reference, decoder, .tiles, 3)
+        XCTAssertEqual(try rgb(final.image), try rgb(reuse.image))
+    }
+
+    func testEarlyEditLeavesScrollAndQuietRepairToNormalSampling() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let page = try MacTestPicture.scrolling(0, width: 1024, height: 768)
+        let edited = try MacTestPicture.scrolling(0, width: 1024, height: 768, edit: true)
+        let moved = try MacTestPicture.scrolling(31, width: 1024, height: 768, edit: true)
+        try decode(try await encode(encoder, 1, page), decoder, .visual, 1)
+        _ = try await encoder.encode(page, sequence: 2, at: 0)
+        let silent = try await encoder.encode(page, sequence: 2, at: 1, deltaLimit: 16_384, earlyEdit: true)
+        XCTAssertNil(silent, "A probe must not send even a ready repair")
+        let result = try await encoder.encode(edited, sequence: 2, at: 1.1, deltaLimit: 3200, earlyEdit: true)
+        let update = try XCTUnwrap(result)
+        XCTAssertEqual(update.early, .edit)
+        XCTAssertEqual(update.patches, 1)
+        try decode(update, decoder, .tiles, 2)
+        do {
+            _ = try await encoder.encode(moved, sequence: 3, at: 1.3, deltaLimit: 16_384, earlyEdit: true)
+            XCTFail("Large scrolls must retain the prior canvas until the scheduled capture")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        let next = try await encoder.encode(moved, sequence: 3, at: 1.4)
+        let scroll = try XCTUnwrap(next)
+        XCTAssertTrue(scroll.isScroll)
+        XCTAssertNil(scroll.early)
+        var last = try decode(scroll, decoder, .tiles, 3)
+        for tick in 2...12 {
+            let number = last.sequence + 1
+            if let repair = try await encoder.encode(moved, sequence: number, at: Double(tick)) {
+                XCTAssertTrue(repair.isRepair)
+                last = try decode(repair, decoder, .tiles, number)
+            }
+        }
+        XCTAssertEqual(try rgb(last.image), try rgb(moved.image))
+    }
+
     func testSettledDocumentRestoresSharpEdgesThenStopsSending() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
         let document = try MacTestPicture.document()
