@@ -1,6 +1,7 @@
 """Session-only input totals for the PC receiver. No coordinates, keys or text."""
 from collections import Counter
 import threading
+import time
 
 
 GROUPS = ('move', 'button', 'key', 'text', 'wheel')
@@ -10,7 +11,10 @@ KINDS = {**{name: name for name in GROUPS}, 'move_abs':'move', 'pointer_button':
 
 
 class InputTotals:
-    def __init__(self):
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self._timing = self._released_at = self._next_picture = None
+        self._pressed_at = {}
         self._lock = threading.Lock()
         self._queued, self._sent, self._failed = Counter(), Counter(), Counter()
         self._pad = None
@@ -59,13 +63,64 @@ class InputTotals:
         return '       '.join(f'{label}  {status(*row)}'
                               for label,row in zip(('左键','右键'),self.pad_snapshot()))
 
-    def submitted_button(self, *, positioned):
+    def submitted_button(self, *, positioned, button, down, started):
+        now = self.clock()
         with self._lock:
             self._sent['button'] += 1
             if positioned:
                 self._positioned += 1
             else:
                 self._in_place += 1
+            if button not in (1, 3):
+                return
+            if down:
+                self._pressed_at[button] = now
+                return
+            pressed = self._pressed_at.pop(button, None)
+            if pressed is None:
+                return
+            # Only the latest completed click. Timings are process-local and
+            # unrelated to the foreground application, text, keys or coordinates.
+            self._timing = (button, self._ms(now-pressed), self._ms(now-started), None)
+            self._released_at = now
+            self._next_picture = None
+
+    @staticmethod
+    def _ms(seconds):
+        return min(99999, max(0, round(seconds * 1000)))
+
+    def picture(self, sequence, capture_started):
+        # Cursor-only packets and pictures already being captured when the
+        # press ended do not qualify. A changed picture need not be a menu.
+        with self._lock:
+            if self._released_at is not None and self._next_picture is None:
+                elapsed = capture_started - self._released_at
+                if 0 <= elapsed <= 5:
+                    self._next_picture = sequence
+                elif elapsed > 5:
+                    self._released_at = None
+
+    def acknowledged(self, sequence):
+        with self._lock:
+            if self._next_picture is None or (sequence - self._next_picture) % (1 << 32) >= 1 << 31:
+                return
+            elapsed = self.clock() - self._released_at
+            if 0 <= elapsed <= 5:
+                self._timing = (*self._timing[:3], self._ms(elapsed))
+            self._released_at = self._next_picture = None
+
+    def timing(self):
+        with self._lock:
+            return self._timing
+
+    def timing_label(self):
+        sample = self.timing()
+        if sample is None:
+            return ''
+        button, duration, submit, feedback = sample
+        name = '右键' if button == 3 else '左键'
+        after = '—' if feedback is None else f'{feedback} ms'
+        return f'{name}按住 {duration} ms    松开提交 {submit} ms    松开至新画面确认 {after}'
 
     def button_forms(self):
         with self._lock:
@@ -128,18 +183,21 @@ class ObservedInput:
 
         def positioned(x, y, button, down, cancelled):
             self.totals.targeted(x, y, button, down)
+            started = self.totals.clock()
             try:
                 result = target(x, y, button, down, cancelled)
             except Exception:
                 self.totals.failed('button')
                 raise
             if result:
-                self.totals.submitted_button(positioned=True)
+                self.totals.submitted_button(positioned=True, button=button, down=down, started=started)
             return result
         return positioned
 
     def apply(self, event):
         kind = event['type']
+        if kind == 'button':
+            started = self.totals.clock()
         try:
             result = self.target.apply(event)
         except Exception:
@@ -147,7 +205,8 @@ class ObservedInput:
             raise
         if result is not False:
             if kind == 'button':
-                self.totals.submitted_button(positioned=False)
+                self.totals.submitted_button(positioned=False, button=event['button'],
+                                             down=event['down'], started=started)
             else:
                 self.totals.sent(kind)
         return result

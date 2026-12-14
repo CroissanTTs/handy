@@ -191,14 +191,20 @@ class NativeInput:
 
     def text(self, text):
         encoded = text.encode('utf-16-le')
-        for start in range(0, len(encoded), 128):
+        start = 0
+        while start < len(encoded):
             if self._cancelled():
                 return
+            end = min(start + 128, len(encoded))
+            # Never split a surrogate pair across two cancellable SendInput calls.
+            if end < len(encoded) and 0xD8 <= encoded[end-1] <= 0xDB:
+                end -= 2
             values = []
-            for position in range(start, min(start+128,len(encoded)), 2):
+            for position in range(start, end, 2):
                 unit = int.from_bytes(encoded[position:position+2], 'little')
                 values.extend((self._key(0,unit,0x0004),self._key(0,unit,0x0006)))
             self._emit(values)
+            start = end
 
 
 def _integer(value, low, high):

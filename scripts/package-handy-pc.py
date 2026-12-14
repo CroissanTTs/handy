@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = '0.11.0-rc.4'
+BUILD = '0.11.0-rc.5'
 NAME = 'HandyPC-' + BUILD
 HELPER = 'handy-share-temporary.ps1'
 EXCLUDE = ('numpy', 'matplotlib', 'scipy', 'torch', 'pandas', 'IPython', 'pytest')

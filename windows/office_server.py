@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from windows import diagnostics, file_transfer, mobile_paste, pc_pairing
-from windows.office_delta import TileEncoder
+from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
 from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
 from windows.office_input_queue import LatestInputQueue
@@ -194,6 +194,7 @@ class _ViewSession:
         self.version3 = 'role' in config
         self.pc_ready = {}
         self.pc_lease = None
+        self.interaction = None
         self.spatial = False
         self.claim = None
         self.worker = None
@@ -314,8 +315,73 @@ class _EncoderWorker:
             pass
 
 
+class _InteractionPacer:
+    """Let the PC see a change soon after a discrete action, even at low adaptive FPS.
+
+    Only the existing capture loop may sample. Media budget, ACK debt, mode,
+    the configured maximum FPS and cancellation all still apply. Motion and
+    wheel samples never trigger a poll. Ignore extra edges inside a burst.
+    """
+    def __init__(self):
+        self._loop = asyncio.get_running_loop()
+        self._wake = asyncio.Event()
+        self._last = self._posted = float('-inf')
+
+    def submitted(self, event):
+        # Single input worker. The worker has completed the input call, so
+        # the foreground application can now process the event.
+        kind = event['type']
+        if kind in ('pointer_button', 'button'):
+            if event['button'] == 3 and event['down']:
+                return  # Standard context menus act on release.
+        elif kind != 'text' and not (kind == 'key' and event['down']):
+            return
+        now = time.monotonic()
+        if now - self._posted >= .12:
+            self._posted = now
+            try:
+                self._loop.call_soon_threadsafe(self.signal, now)
+            except RuntimeError:
+                pass  # Input cleanup outlived the connection's event loop.
+
+    def signal(self, now):
+        if now - self._last >= .12:
+            self._last = now
+            self._wake.set()
+
+    def due(self, started, fps, maximum):
+        normal = started + 1 / fps
+        earliest = started + 1 / min(20, maximum)
+        for offset in (.020, .140):
+            poll = self._last + offset
+            if poll > started:
+                return min(normal, max(earliest, poll))
+        return normal
+
+    async def wait(self, started, fps, maximum, *, delivery=None):
+        if fps >= min(20, maximum):
+            await asyncio.sleep(max(0, started + 1 / fps - time.monotonic()))
+            return
+        while True:
+            self._wake.clear()
+            delay = self.due(started, fps, maximum) - time.monotonic()
+            if delay <= 0:
+                await asyncio.sleep(0)
+                break
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=delay)
+            except asyncio.TimeoutError:
+                break
+        # Early sampling is for an idle link. Never use it to stack another
+        # picture behind a previous one that has not yet been acknowledged.
+        remaining = started + 1 / fps - time.monotonic()
+        if remaining > 0 and delivery is not None and delivery()[0]:
+            await asyncio.sleep(remaining)
+
+
 class _InputWorker:
-    def __init__(self, factory, *, lease=None):
+    def __init__(self, factory, *, lease=None, interaction=None):
+        self.interaction = interaction
         self.lease = lease
         self.queue = LatestInputQueue(maxsize=128)
         self.closed = threading.Event()
@@ -349,7 +415,9 @@ class _InputWorker:
                     if event.get('type') == '_mobile_paste':
                         self._paste(target, event)
                     else:
-                        target.apply(event)
+                        result = target.apply(event)
+                        if self.interaction is not None and result is None:
+                            self.interaction.submitted(event)
         except Exception:
             self.failed.set()
             self.ready.set()
@@ -932,7 +1000,9 @@ class OfficeReceiver:
                 capture = self.capture_factory()
             if not pc or access.control:
                 factory = (lambda:self._input_owner(claim, smooth=controller, pc=pc)) if version3 else self.input_factory
-                worker = _InputWorker(factory, lease=lease)
+                if pc and version3 and not controller:
+                    view.interaction = _InteractionPacer()
+                worker = _InputWorker(factory, lease=lease, interaction=view.interaction if view else None)
             if version3 and not pc:
                 mobile_session = nonce
                 self._mobile_sessions[nonce] = (cert, ready, worker)
@@ -1098,6 +1168,8 @@ class OfficeReceiver:
             if ack:
                 if not ready.is_set() or not encoder.policy.ack(value['sequence'], now):
                     raise _StageFailure('ack', ProtocolError('Unknown acknowledgment'))
+                if view is not None and view.pc_lease is not None and self.pc_input_totals is not None:
+                    self.pc_input_totals.acknowledged(value['sequence'])
                 if view is not None and view.first_packet and not view.first_ack:
                     view.first_ack=True
                     self._log('startup_first_render first_render_ack_ms='+str(max(0,int((now-view.started)*1000))))
@@ -1329,6 +1401,9 @@ class OfficeReceiver:
                     preview = view.version3 and kind == b'V' and encoder.last_snapshot.get('reason') == 'first_frame'
                     def callback():
                         encoder.policy.sent(sequence,total,preview=preview)
+                        if (view.pc_lease is not None and self.pc_input_totals is not None and
+                                any(k != b'F' or len(payload) > TILE_HEADER.size for k,payload in frames)):
+                            self.pc_input_totals.picture(sequence, capture_started)
                         view.first_packet=True
                         ready.set()
                 await _at('streaming' if ready.is_set() else 'first_frame',
@@ -1361,7 +1436,11 @@ class OfficeReceiver:
                 reason = encoder.last_snapshot.get('reason')
                 view.reason = reason if reason in STATUS_REASONS else 'office'
                 await self._status(writer,lock,view)
-            await asyncio.sleep(max(0,1/encoder.policy.settings()[0]-(time.monotonic()-started)))
+            fps = encoder.policy.settings()[0]
+            if view.interaction is not None:
+                await view.interaction.wait(started, fps, self.fps, delivery=encoder.policy.delivery)
+            else:
+                await asyncio.sleep(max(0, 1/fps - (time.monotonic()-started)))
 
     async def _status(self, writer, lock, view):
         config, mode = view.config, view.mode

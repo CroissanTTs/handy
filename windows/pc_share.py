@@ -19,7 +19,7 @@ from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
-BUILD = 'RC 4'
+BUILD = 'RC 5'
 BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
 
 
@@ -522,7 +522,9 @@ class Share:
                 caption = ('本次测试已结束' if ended else '请在 Mac 画面里点这里    ·    左键和右键各一次')
                 if not ended and bounds is None:
                     caption = '等待此区域显示在主屏幕上'
-                self.test_pad.config(text=caption + '\n' + meter.pad_result() + f'       按键响应  {self.pad_keys}')
+                status = caption + '\n' + meter.pad_result() + f'       按键响应  {self.pad_keys}'
+                timing = meter.timing_label()
+                self.test_pad.config(text=status + ('\n' + timing if timing else ''))
                 if ended:
                     self.test_pad.config(bg='#b4d4db')
                 title += '  ·  ' + meter.pad_label()

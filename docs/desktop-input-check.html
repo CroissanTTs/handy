@@ -47,11 +47,12 @@ em{color:var(--weak);font-style:normal;font-size:.9rem}output{font-weight:600;co
 <div class="pad" id="right">在此点右键</div>
 <div class="pad" id="wheel">在此上下滚动</div>
 </div>
+<p id="rightTime" aria-live="polite">右键区只显示本页收到按下、松开与菜单事件的间隔，不弹出浏览器菜单。</p>
 <div class="rail" id="slide"><div id="end"></div><span id="hint">按住滑块拖到右侧框内</span><div id="handle">→</div></div>
 </section>
 <section>
 <div class="test"><h2>中英文与表情</h2><output id="status">等待输入</output></div>
-<p>点输入框，用 Handy 发送 <code>Handy 中文 123 👋</code>。再试拖选文字、撤销、重做。输入内容仅留在页面内。</p>
+<p>点击下面的输入区，直接打出 <code>Handy 中文 123 👋</code>。清空后试粘贴同一句。只用测试文字。</p>
 <textarea id="sample" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="只输入测试文字" aria-label="混合文字测试"></textarea>
 <div class="test"><em id="keys">修饰键均已松开</em><em id="edit">可观察选区和编辑操作</em></div>
 </section>
@@ -70,7 +71,25 @@ function mark(el,text){
 }
 corners.forEach(el=>el.addEventListener('click',()=>mark(el,'✓')));
 get('double').addEventListener('dblclick',e=>{if(e.button===0)mark(e.currentTarget,'双击已收到')});
-get('right').addEventListener('contextmenu',e=>{e.preventDefault();if(e.button===2)mark(e.currentTarget,'右键已收到')});
+const right=get('right');
+let press=null,release=null,menu=null;
+function rightTimes(e){
+ if(e.type==='contextmenu')e.preventDefault();
+ if(e.button!==2)return;
+ if(e.type==='mousedown'){
+  press=e.timeStamp;release=menu=null;
+  get('rightTime').textContent='已收到右键按下，等待松开。';
+  return;
+ }
+ if(e.type==='mouseup')release=e.timeStamp;
+ else{menu=e.timeStamp;mark(right,'右键已收到')}
+ if(press===null||release===null)return;
+ const held=Math.round(release-press);
+ const result=menu===null?'等待菜单事件':menu<release?'菜单事件先于松开':'松开到菜单事件 '+Math.round(menu-release)+' ms';
+ get('rightTime').textContent='本页收到右键按住 '+held+' ms · '+result;
+}
+for(const type of ['mousedown','mouseup','contextmenu'])right.addEventListener(type,rightTimes);
+right.addEventListener('mouseleave',()=>{press=release=menu=null});
 get('wheel').addEventListener('wheel',e=>{
  if(!e.deltaY||e.ctrlKey)return;
  e.preventDefault();
