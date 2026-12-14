@@ -43,6 +43,28 @@ li+li{margin-top:6px}
 kbd{font:600 13px system-ui;border:1px solid var(--edge);padding:2px 5px;border-radius:5px;white-space:nowrap}
 @media(max-width:780px){#scenes{grid-template-columns:repeat(3,1fr)}main{padding-top:18px}section{padding:16px}p,ol{font-size:14px}}
 @media(max-width:500px){#screen{border-radius:10px}nav{display:grid;grid-template-columns:repeat(2,1fr)}#scenes button{padding:7px 9px;font-size:14px}#scenes{gap:6px}.line{gap:2px}header small{font-size:11px}.line small{font-size:12px}h1{margin-top:18px}}
+#measure{margin:18px 0;border:1px solid var(--edge);border-radius:16px;background:var(--panel);padding:0 clamp(12px,2.5vw,22px) 0}
+#measure[open]{padding-bottom:18px}
+#measure summary{font-size:17px;font-weight:650;padding:14px 0;cursor:pointer;color:var(--accent)}
+#measure summary small{font-weight:400;margin-left:10px}
+#measure summary::marker{font-size:13px}
+#measure nav{margin:14px 0 12px;display:flex;flex-wrap:wrap}
+#measure .matrix{display:grid;grid-template-columns:120px repeat(2,minmax(105px,1fr)) minmax(160px,auto);align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--edge)}
+#measure label{display:block;min-width:0}
+#measure label span{display:block;font-size:13px;color:var(--soft);margin-bottom:3px}
+#measure input{font:inherit;line-height:1.25;min-height:42px;border:1px solid var(--edge);background:var(--paper);border-radius:8px;padding:7px 9px;width:100%;color:var(--ink)}
+#measure input:focus-visible{outline:3px solid #eea230;outline-offset:2px}
+#measure input[aria-invalid="true"]{border-color:#df7846}
+#measure output{font-size:14px;white-space:pre-line;overflow-wrap:anywhere;text-align:right;color:var(--soft)}
+#measure .summary{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:14px}
+#measure .summary span{color:var(--accent);font-size:15px;font-weight:600}
+@media(max-width:705px){
+ #measure .matrix{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px}
+ #measure .matrix strong,#measure .matrix output{grid-column:1 / -1;text-align:left}
+ #measure input{font-size:16px}
+ #measure summary small{display:block;margin:3px 0 0}
+ #measure nav button{font-size:14px;padding:6px 10px}
+}
 </style>
 </head>
 <body>
@@ -72,6 +94,16 @@ kbd{font:600 13px system-ui;border:1px solid var(--edge);padding:2px 5px;border-
   <button><span>05　40–50 秒</span>小窗视频</button>
   <button><span>06　50–60 秒</span>全屏视频</button>
 </div>
+<details id="measure">
+  <summary>记录两次实测<small>比较下行、更新与延迟</small></summary>
+  <p>第一轮用对照应用，第二轮用 Handy。每项可填一个数，或用空格隔开多轮读数，自动取中位数。只记录相同口径和相同单位的值。切换指标会保留当前页里的数据，关页后清空。</p>
+  <nav aria-label="选择记录的指标" id="metric">
+    <button aria-pressed="true">下行</button><button aria-pressed="false">更新</button><button aria-pressed="false">延迟</button>
+  </nav>
+  <p id="meaning"></p>
+  <div id="entries"></div>
+  <div class="summary"><span id="comparison" role="status"></span><button id="saveReadings" disabled>导出本地 CSV</button></div>
+</details>
 <section>
   <h2>怎样读结果</h2>
   <ol>
@@ -81,7 +113,7 @@ kbd{font:600 13px system-ui;border:1px solid var(--edge);padding:2px 5px;border-
     <li>完整一轮结束后显示浏览器实际绘制次数。它反映被控电脑生成的画面，不能作为接收端帧率。浏览器缩放、系统合成和远程编码均会影响对照。请保持页面位于前台。</li>
   </ol>
 </section>
-<small>独立的人工对照场景，和自动化报告的像素内容不同。无第三方资源，不保存输入，也不读取屏幕或剪贴板。</small>
+<small>独立的人工对照场景，和自动化报告的像素内容不同。无第三方资源。本页不读取屏幕或剪贴板，只有点击导出才会写出填写的数值。</small>
 </main>
 <script>
 "use strict";
@@ -208,14 +240,14 @@ function ring(frame){
   out.beginPath();out.arc(0,0,21,angle,angle+3.2);out.strokeStyle=green;out.lineCap="round";out.stroke();
   out.restore();
 }
-const answer="先看重复区域是否发生变化。再把光标坐标单独发送，并按照对端已经显示的画面调整视频码率。局部输入和滚动可以继续复用已有文字。";
+const answer="先核对变化区域，再单独发送光标坐标。根据对端已显示的画面调整视频码率。输入和滚动时可复用已有的文字图块。";
 let hit=0,lastButton="";
 function draw(i,t){
   if(i===5) movie(t,0,0,1920,1080);
   else{
     out.drawImage(base.canvas,0,0);
     const off=i===3?4*t:0;
-    out.drawImage(page.canvas,0,off,1300,816,48,193,1300,816);
+    out.drawImage(page.canvas,0,off,1300,798,48,193,1300,798);
     const progress=i===1?Math.min(answer.length,Math.floor(t*8/30)) : answer.length;
     const message=answer.slice(0,progress);
     for(let j=0;j<5;j++) text(out,message.slice(j*15,j*15+15),1426,747+j*39,25,fg);
@@ -324,7 +356,8 @@ canvas.addEventListener("pointerdown",e=>{
   hit++;lastButton=e.button===2?"右键":"左键";draw(current,currentTick);
 });
 window.addEventListener("keydown",e=>{
-  if(e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+  if(e.altKey||e.ctrlKey||e.metaKey||e.repeat||e.isComposing||
+     (e.target instanceof Element&&e.target.closest("#measure")))return;
   if(e.key==="Escape")exit();
   else if(/^[1-6]$/.test(e.key))start(Number(e.key)-1);
   else if(e.code==="Space"&&(running||e.target.tagName!=="BUTTON")){
@@ -334,6 +367,99 @@ window.addEventListener("keydown",e=>{
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&running&&!paused)freeze()});
 document.addEventListener("fullscreenchange",sizeInfo);
 window.addEventListener("resize",sizeInfo);
+
+function initComparison(){
+  const units=["kB/s","次/秒","ms"], labels=["下行","更新","延迟"];
+  const hints=[
+    "下行按十进制 kB/s 填写。10 秒内下行增量为 1 MB 时，平均为 100 kB/s。补齐六段后按每段 10 秒估计总量。",
+    "填写控制端看到的每秒更新次数。固定输出帧率、有效像素更新和带光标的更新应分别理解。",
+    "填写同类延迟。心跳往返、视频确认和点击到画面的耗时不能直接比较。"
+  ];
+  const samples=units.map(()=>names.map(()=>["",""]));
+  const tabs=Array.from($("metric").children);
+  const format=n=>String(Math.round(n*100)/100);
+  const median=s=>{
+    if(!s.trim())return null;
+    const rows=s.trim().split(/[\s,，、]+/);
+    if(rows.length>30||!rows.every(v=>/^(?:\d{1,7}(?:\.\d{0,4})?|\.\d{1,4})$/.test(v)))return NaN;
+    const ordered=rows.map(Number).sort((a,b)=>a-b);
+    const half=ordered.length>>1;
+    return rows.length%2?ordered[half]:(ordered[half-1]+ordered[half])/2;
+  };
+  function difference(a,b,unit){
+    const d=b-a;
+    if(Math.abs(d)<.005)return "持平";
+    const value=(d<0?"少 ":"多 ")+format(Math.abs(d))+" "+unit;
+    return a>0?value+"（"+(d<0?"−":"+")+format(100*Math.abs(d)/a)+"%）":value;
+  }
+  let metric=0;
+  const fields=names.map((name,row)=>{
+    const line=document.createElement("div");
+    line.className="matrix";
+    const title=document.createElement("strong");
+    line.append(title);
+    title.textContent=name;
+    const inputs=["对照","Handy"].map((key,col)=>{
+      const label=document.createElement("label"), span=document.createElement("span");
+      const entry=document.createElement("input");
+      entry.autocomplete="off";entry.maxLength=170;entry.spellcheck=false;
+      entry.inputMode="decimal";entry.setAttribute("aria-describedby","meaning");
+      entry.oninput=()=>{samples[metric][row][col]=entry.value;update()};
+      label.append(span,entry);line.append(label);
+      return {key,entry,span};
+    });
+    const out=document.createElement("output");
+    line.append(out);$("entries").append(line);
+    return {inputs,out};
+  });
+  function update(){
+    let totalA=0,totalB=0,n=0;
+    const unit=units[metric];
+    fields.forEach(({inputs,out},i)=>{
+      const values=samples[metric][i].map(median);
+      inputs.forEach(({entry},j)=>entry.setAttribute("aria-invalid",String(Number.isNaN(values[j]))));
+      const [a,b]=values;
+      if(values.some(Number.isNaN)){out.textContent="请填非负数，每项最多 30 次";return}
+      if(a===null||b===null){out.textContent="等待两组读数";return}
+      totalA+=a;totalB+=b;n++;
+      out.textContent=format(a)+" → "+format(b)+" "+unit+"\n"+difference(a,b,unit);
+    });
+    const values=samples.flat(2).map(median);
+    const error=values.some(Number.isNaN);
+    $("saveReadings").disabled=error||!values.some(Number.isFinite);
+    $("comparison").textContent=error?"有无效读数，请核对后再导出":metric===0&&n===6?
+      "一分钟估计 "+format(totalA/100)+" → "+format(totalB/100)+" MB，"+difference(totalA/100,totalB/100,"MB"):
+      labels[metric]+"已对照 "+n+" / 6 段";
+  }
+  function select(which){
+    metric=which;
+    tabs.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===which)));
+    $("meaning").textContent=hints[which];
+    fields.forEach(({inputs},i)=>inputs.forEach(({entry,span,key},j)=>{
+      entry.value=samples[which][i][j];
+      span.textContent=key+" · "+units[which];
+      entry.setAttribute("aria-label",names[i]+" "+key+" "+labels[which]+" "+units[which]);
+    }));
+    update();
+  }
+  tabs.forEach((tab,i)=>tab.onclick=()=>select(i));
+  $("saveReadings").onclick=()=>{
+    if($("saveReadings").disabled)return;
+    const rows=["场景,指标,单位,对照中位数,Handy中位数,差值,对照各次,Handy各次"];
+    samples.forEach((set,k)=>set.forEach((pair,i)=>{
+      const [a,b]=pair.map(median);
+      if(a===null&&b===null)return;
+      const measured=pair.map(s=>s.trim()?s.trim().split(/[\s,，、]+/).map(Number).join(" "):"");
+      rows.push([names[i],labels[k],units[k],a,b,a===null||b===null?"":format(b-a),...measured].join(","));
+    }));
+    const url=URL.createObjectURL(new Blob(["\ufeff"+rows.join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"}));
+    const anchor=document.createElement("a");
+    anchor.href=url;anchor.download="Handy-一分钟对照.csv";anchor.click();
+    setTimeout(()=>URL.revokeObjectURL(url),10000);
+  };
+  select(0);
+}
+initComparison();
 build();reset();sizeInfo();
 </script>
 </body>
