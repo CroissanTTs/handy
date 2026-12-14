@@ -38,7 +38,8 @@ def test_media_timing_separates_budget_wait_from_actual_drain(monkeypatch,tmp_pa
     import types
     import windows.office_server as module
     clock=[0.0]
-    monkeypatch.setattr(module,'time',types.SimpleNamespace(monotonic=lambda:clock[0]))
+    monkeypatch.setattr(module,'time',types.SimpleNamespace(
+        monotonic=lambda:int(64*clock[0])/64, perf_counter=lambda:clock[0]))
     async def sleep(delay):clock[0]+=delay
     monkeypatch.setattr(module.asyncio,'sleep',sleep)
     class Budget:
@@ -491,3 +492,69 @@ def test_capture_resize_updates_viewer_status_and_controller_geometry_without_di
         status=until(viewer,'status')
         assert (status['width'],status['height'],status['display_reason'])==(120,90,'user_changed')
         assert displays[0].calls==calls and not displays[0].closed
+
+
+@pytest.mark.parametrize("codec", ["adaptive-v3", "adaptive-v4"])
+@pytest.mark.parametrize("pause", [True, False], ids=["pause-resume", "two-rate-edits"])
+def test_coalesced_display_transitions_confirm_the_last_mode_once(service, monkeypatch, codec, pause):
+    """A slow final write must not swallow the state needed to unlock the next frame."""
+    from tests.test_pc_remote import wait_for
+
+    receiver, connect, auth, captures, _, _, _ = service
+    displays, readonly = setup(receiver)
+    blocked, release = threading.Event(), threading.Event()
+    changes = []
+    original = receiver._media_drain
+
+    async def hold_first_frame(writer, deadline, typ, total, queued, started):
+        await original(writer, deadline, typ, total, queued, started)
+        if total == queued and not blocked.is_set():
+            blocked.set()
+            while not release.is_set():
+                await asyncio.sleep(.005)
+
+    monkeypatch.setattr(receiver, "_media_drain", hold_first_frame)
+    monkeypatch.setattr(receiver, "_log_config", lambda value: changes.append(value.copy()))
+    config = configured(role="display", display=True)
+    with connect() as screen:
+        try:
+            auth(screen, {"codec": codec})
+            send(screen, dict(config, input=False) if codec.endswith("4") else config)
+            assert until(screen, "ready")["codec"] == codec
+            initial = until(screen, "state")
+            kind, frame = receive(screen)
+            assert kind in (b'F', b'V') and frame[1] & 2
+            assert blocked.wait(2)
+            display = (displays or readonly)[0]
+            calls = display.calls.copy()
+            count = len(changes)
+            send(screen, dict(type="ack", sequence=struct.unpack_from("!I", frame, 2)[0]))
+            send(screen, dict(config, display=not pause, rate_kbps=256))
+            send(screen, dict(config, rate_kbps=2048))
+            wait_for(lambda: len(changes) == count + 2)
+        finally:
+            release.set()
+        states, images = [], []
+        reports = 0
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            kind, packet = receive(screen)
+            if kind == b'J':
+                if packet['type'] == 'state':
+                    states.append(packet)
+                elif packet['type'] == 'status' and packet['rate_kbps'] == 2048:
+                    # A status about the old frame may race the reconfiguration.
+                    reports += 1
+                    if images or reports > 1:
+                        break
+                elif packet['type'] == 'ping':
+                    send(screen, {'type':'pong'})
+            elif packet[1] & 2:
+                images.append(packet)
+                send(screen, dict(type="ack", sequence=struct.unpack_from("!I",packet,2)[0]))
+        assert reports > 0
+        assert states == ([initial] if pause else [])
+        assert bool(images) == pause
+        if pause:
+            assert images[0][1] & 1
+        assert display.calls == calls

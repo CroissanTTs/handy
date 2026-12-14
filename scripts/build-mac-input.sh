@@ -8,10 +8,10 @@ ref="${1:-}"
 [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo '请传入 Windows 分支完整的提交号。' >&2; exit 1; }
 mode="${2:---build}"
 case "$mode" in
-    --prepare-only|--build) ;;
-    *) echo '只接受 --prepare-only 或 --build' >&2; exit 1 ;;
+    --prepare-only|--build|--build-voice) ;;
+    *) echo '只接受 --prepare-only、--build 或 --build-voice' >&2; exit 1 ;;
 esac
-if [[ "$mode" == --build && "$(uname -s)" != Darwin ]]; then
+if [[ "$mode" != --prepare-only && "$(uname -s)" != Darwin ]]; then
     echo '请在装有 Xcode 的 Mac 上构建。' >&2
     exit 1
 fi
@@ -23,12 +23,15 @@ if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
 fi
 [[ ! -L build ]] || { echo 'build 是符号链接，已停止。' >&2; exit 1; }
 mkdir -p build
-dest="$(mktemp -d "$root/build/HandyMac-028.XXXXXXXX")"
+dest="$(mktemp -d "$root/build/HandyMac-029.XXXXXXXX")"
 echo "新建副本 $dest"
 git -c core.autocrlf=false archive --format=tar "$base" AppleApp ipad LICENSE docs/protocol \
     scripts/check-mac-entry.sh scripts/build-mac-local.sh scripts/MacEntryCheck.swift |
     tar -xf - -C "$dest"
 git show "$ref:docs/collaboration/mac-native-input.patch" > "$dest/changes.patch"
+for path in scripts/prepare-voice.py scripts/voice.lock.json; do
+    git show "$ref:$path" > "$dest/$path"
+done
 cd "$dest"
 (
     unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_COMMON_DIR
@@ -40,11 +43,15 @@ cd "$dest"
     git -c core.autocrlf=false apply --check --unidiff-zero --whitespace=error changes.patch
     git -c core.autocrlf=false apply --unidiff-zero --whitespace=error changes.patch
 )
-[[ "$(awk '$1 == "CURRENT_PROJECT_VERSION:" { print $2 }' AppleApp/project.yml)" == 28 ]]
-[[ "$(grep -c 'CURRENT_PROJECT_VERSION = 28;' AppleApp/Handy.xcodeproj/project.pbxproj)" == 2 ]]
+[[ "$(awk '$1 == "CURRENT_PROJECT_VERSION:" { print $2 }' AppleApp/project.yml)" == 29 ]]
+[[ "$(grep -c 'CURRENT_PROJECT_VERSION = 29;' AppleApp/Handy.xcodeproj/project.pbxproj)" == 2 ]]
 echo "工程 $dest/AppleApp/Handy.xcodeproj"
 if [[ "$mode" == --prepare-only ]]; then exit 0; fi
-swift test -j 1 --package-path ipad --filter 'PCKeyboard'
+if [[ "$mode" == --build-voice ]]; then
+    python3 scripts/prepare-voice.py --platform apple
+fi
+python3 -B scripts/test_desktop_windows.py
+swift test -j 1 --package-path ipad --filter 'PCKeyboard|ActionRecipe|OfflineSpeech|MacSplitState|MacFrameWindow|MacHostMetrics|TransferPermissionTests'
 bash scripts/check-mac-entry.sh
 bash scripts/build-mac-local.sh
-echo "本地签名通过，未启动 $dest/build/Apple-028/HandyMac.app"
+echo "本地签名通过，未启动 $dest/build/Apple-029/HandyMac.app"

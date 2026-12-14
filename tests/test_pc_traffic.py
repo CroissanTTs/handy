@@ -165,7 +165,7 @@ def test_partial_jpeg_progress_excludes_parallel_upload_and_never_confirms_early
     setup_display(receiver)
     peer = approved(service)
     other = Peer(peer.data, peer.address, peer.port)
-    desk = Desktop(peer, ack_on_paint=True)
+    desk = Desktop(peer, ack_on_paint=True, split=False)  # Scripted Mac v3.
     now = [0.]
     desk.traffic = SessionTraffic(clock=lambda: now[0])
     first, second = jpeg(1), jpeg(2)

@@ -91,6 +91,15 @@ public final class OfficeFrameOrderTest {
         reject(order, visual(7));
         check(order.accept(frame(6, 3, 64, 64, false)));
         check(order.accept(patchFrame(7, 2)));
-        System.out.println("OfficeFrameOrderTest passed: mixed F/V resets, lossy cursor-only batches, sequence boundaries and uint32 wrap");
+        order = new OfficeFrameOrder();
+        order.enablePcVisuals();
+        check(order.accept(visual(1)));
+        check(order.accept(patchFrame(2, 2)) && !order.exact());
+        check(order.accept(frame(3, 2, 64, 64, true)) && !order.exact());
+        order.acceptVideo(4,64,64,true);
+        reject(order,patchFrame(5,2)); // The H surface still cannot be used as a JPEG canvas.
+        check(order.accept(visual(5)));
+        check(order.accept(patchFrame(6, 2)));
+        System.out.println("OfficeFrameOrderTest passed: mixed F/V resets, PC JPEG patches, lossy cursor-only batches, sequence boundaries and uint32 wrap");
     }
 }

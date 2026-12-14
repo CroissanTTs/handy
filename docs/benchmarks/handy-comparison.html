@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Handy · 一分钟远程画面对照</title>
+<style>
+*{box-sizing:border-box}
+:root{--paper:#f4f6f3;--panel:white;--ink:#162e37;--soft:#526771;--edge:#d6e1db;--accent:#07694f;--lift:#e0f4e9;font:16px/1.65 system-ui,"Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+@media(prefers-color-scheme:dark){:root{--paper:#0b151a;--panel:#13242a;--ink:#e5efee;--soft:#adc1c3;--edge:#30494d;--accent:#7ee1bd;--lift:#164638}}
+body{background:var(--paper);color:var(--ink);margin:0}
+main{max-width:1160px;margin:auto;padding:28px clamp(14px,4vw,46px) 48px}
+header,nav,.line,.logo{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.logo{font-weight:750;letter-spacing:-.5px;font-size:20px;gap:9px}
+.logo svg{color:var(--accent);width:34px;height:34px}
+small{font-size:13px;color:var(--soft)}
+h1{font-weight:720;letter-spacing:-.04em;line-height:1.24;font-size:clamp(30px,4vw,43px);margin:26px 0 12px}
+p{margin:8px 0;color:var(--soft);font-size:15px}
+nav{margin:20px 0 14px;justify-content:flex-start;gap:8px}
+button{font:inherit;font-size:15px;font-weight:550;border:1px solid var(--edge);background:var(--panel);border-radius:10px;min-height:44px;padding:7px 14px;color:var(--ink);cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+button:hover:enabled,button[aria-pressed=true]{color:var(--accent);background:var(--lift);border-color:var(--accent)}
+button:focus-visible,summary:focus-visible,canvas:focus-visible{outline:3px solid #eea230;outline-offset:3px}
+#play{background:var(--accent);color:var(--panel);border-color:var(--accent);font-weight:700}
+#screen{position:relative;border-radius:16px;overflow:hidden;background:#0d1926;aspect-ratio:16/9;display:grid;place-items:center}
+canvas{display:block;width:100%;height:100%;touch-action:manipulation;object-fit:contain;outline-offset:-4px!important}
+#screen:fullscreen,#screen.expand{width:100vw;height:100vh;height:100dvh;border-radius:0;background:#090e14;position:fixed;inset:0;z-index:2}
+#screen:fullscreen canvas,#screen.expand canvas{position:absolute;inset:0}
+#leave{display:none;position:absolute;top:max(10px,env(safe-area-inset-top));right:max(10px,env(safe-area-inset-right));font-size:13px;min-height:38px;background:#132432;color:white;border-color:#516373}
+#screen:fullscreen #leave,#screen.expand #leave{display:block}
+#message{color:var(--accent);font-weight:650}
+.line{margin:14px 0;align-items:baseline;font-size:15px}
+#scenes{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+#scenes button{text-align:left;padding:10px 12px}
+#scenes span{display:block;font-size:12px;color:var(--soft);margin-bottom:2px}
+#scenes button.live{background:var(--lift);border-color:var(--accent);color:var(--accent)}
+section{margin:20px 0;background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:18px 20px}
+h2{font-size:19px;line-height:1.3;margin:0 0 8px}
+ol{padding-left:23px;color:var(--soft);margin:12px 0 0;font-size:15px}
+li+li{margin-top:6px}
+kbd{font:600 13px system-ui;border:1px solid var(--edge);padding:2px 5px;border-radius:5px;white-space:nowrap}
+@media(max-width:780px){#scenes{grid-template-columns:repeat(3,1fr)}main{padding-top:18px}section{padding:16px}p,ol{font-size:14px}}
+@media(max-width:500px){#screen{border-radius:10px}nav{display:grid;grid-template-columns:repeat(2,1fr)}#scenes button{padding:7px 9px;font-size:14px}#scenes{gap:6px}.line{gap:2px}header small{font-size:11px}.line small{font-size:12px}h1{margin-top:18px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="logo"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="currentColor"/><path stroke="var(--panel)" stroke-width="3.6" stroke-linecap="round" d="M11 9v18m14-18v18M11 20l14-4"/></svg>Handy</div>
+  <small>本地对照 · 1920 × 1080</small>
+</header>
+<h1>用同一分钟，比较远程画面</h1>
+<p>在被控电脑上打开此页，先连接一款远程应用，播放一轮。换另一款时保持窗口、网络和显示设置相同。请在控制端查看实际流量与延迟。</p>
+<nav aria-label="播放控制">
+  <button id="play">开始 60 秒对照</button>
+  <button id="big">全屏播放</button>
+  <button id="pause" disabled>暂停</button>
+  <button id="reset">回到起点</button>
+</nav>
+<div id="screen">
+  <canvas id="preview" width="1920" height="1080" tabindex="0" aria-label="合成代码、滚动和视频动效，点击显示本机反馈"></canvas>
+  <button id="leave">退出全屏</button>
+</div>
+<div class="line"><div id="message" role="status">已就绪 · 六个场景，每段 10 秒</div><small id="geometry"></small></div>
+<div id="scenes" role="group" aria-label="点选一个场景单独循环">
+  <button><span>01　00–10 秒</span>静止文字</button>
+  <button><span>02　10–20 秒</span>代码动效</button>
+  <button><span>03　20–30 秒</span>持续动画</button>
+  <button><span>04　30–40 秒</span>页面滚动</button>
+  <button><span>05　40–50 秒</span>小窗视频</button>
+  <button><span>06　50–60 秒</span>全屏视频</button>
+</div>
+<section>
+  <h2>怎样读结果</h2>
+  <ol>
+    <li>把鼠标移开，观察静止时的流量。第二段每秒输入 8 个字符，指示环每秒变化 12 次。第三段仅小图形持续变化，目标 30 次/秒。静止段不刷新倒计时。</li>
+    <li>对照滚动时的细字、视频运动中的连续性和切回文字后恢复清晰的速度。后两段使用相同的合成动画，在画布内分别占 640 × 360 和整个画面。没有音频，未调用本地视频或摄像头。</li>
+    <li>点任一场景可单独循环。<kbd>1</kbd> 至 <kbd>6</kbd> 选择场景，<kbd>空格</kbd> 暂停，<kbd>R</kbd> 从头开始。在画面内单击或右击会切换反馈标记，便于观察操作是否丢失。测流量时请勿连续点击。</li>
+    <li>完整一轮结束后显示浏览器实际绘制次数。它反映被控电脑生成的画面，不能作为接收端帧率。浏览器缩放、系统合成和远程编码均会影响对照。请保持页面位于前台。</li>
+  </ol>
+</section>
+<small>独立的人工对照场景，和自动化报告的像素内容不同。无第三方资源，不保存输入，也不读取屏幕或剪贴板。</small>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const canvas=$("preview"), out=canvas.getContext("2d",{alpha:false});
+const screenBox=$("screen"), buttons=Array.from($("scenes").children);
+const names=["静止文字","代码动效","持续动画","页面滚动","小窗视频","全屏视频"];
+const labels=["0 Hz","8 字 / 秒，12 Hz 动效","30 Hz 局部","120 px / 秒","640 × 360","1920 × 1080"];
+const font='"Microsoft YaHei UI","PingFang SC",sans-serif', mono='Consolas,Menlo,monospace';
+const layer=(w,h)=>{let b=document.createElement("canvas");b.width=w;b.height=h;return b.getContext("2d",{alpha:false});};
+const rect=(g,x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
+function text(g,s,x,y,size,color,style=font,weight=400){
+  g.font=weight+" "+size+"px "+style;g.fillStyle=color;g.fillText(s,x,y);
+}
+const base=layer(1920,1080), page=layer(1300,2120), texture=layer(2070,1230);
+const fg="#deebf4", muted="#8aa4b9", green="#72e2ba", blue="#93bdfb";
+const sample=[
+  ["// 计算每个采样窗口的速率，保留原始时序",muted],
+  ["export function measure(samples, windowMs = 1000) {",blue],
+  ["  if (samples.length < 2) return null",fg],
+  ["  const last = samples.at(-1)",green],
+  ["  const begin = last.time - windowMs",green],
+  ["  const points = samples.filter(p => p.time >= begin)",fg],
+  ["  const elapsed = last.time - points[0].time",fg],
+  ["  if (elapsed <= 0) return null",fg],
+  ["  const bytes = last.total - points[0].total",green],
+  ["  return {",blue],
+  ["    frames: points.length - 1,",fg],
+  ["    elapsed,",fg],
+  ["    kilobytesPerSecond: bytes / elapsed,",fg],
+  ["  }",blue],["}",blue],["",muted],
+  ["// 场景切换时，单独记录恢复清晰的时间",muted],
+  ["const capture = makeFrameSeries({",green],
+  ["  width: 1920,",fg],["  height: 1080,",fg],["  frameRate: 30,",fg],
+  ["  smoothScroll: true,",fg],["  theme: 'midnight'",fg],["})",green],
+  ["",fg],["test('不同设备分别统计', () => {",blue],
+  ["  const state = new Map()",fg],
+  ["  state.set('laptop', capture.clone())",fg],["  assert(state.size === 1)",fg],["})",blue],["",fg]
+];
+function build(){
+  rect(base,0,0,1920,1080,"#111d2b");
+  rect(base,0,0,1920,90,"#192c3c");
+  rect(base,0,1022,1920,58,"#192c3c");
+  text(base,"Handy",54,59,38,green,font,700);
+  text(base,"/   桌面画面对照",206,57,28,fg);
+  text(base,"workbench   /   src   /   metrics.ts",75,156,27,muted,mono);
+  rect(base,50,185,1270,2,"#2c4355");
+  rect(base,1350,90,2,932,"#2c4355");
+  text(base,"工作记录",1400,161,32,fg,font,650);
+  text(base,"已完成",1400,230,24,green);
+  for(const [i,line] of ["整理采样数据","检查屏幕尺寸","统计关键帧间隔"].entries()){
+    const y=286+i*52;
+    text(base,"✓",1404,y,25,green);
+    text(base,line,1450,y,25,fg);
+  }
+  rect(base,1398,440,464,2,"#2c4355");
+  text(base,"输入内容",1400,507,24,muted);
+  text(base,"如何让光标和画面同时保持流畅？",1400,564,25,fg);
+  rect(base,1398,616,466,323,"#182b3b");
+  text(base,"正在分析",1494,684,28,green,font,600);
+  text(base,"UTF-8    /    TypeScript    /    1920 × 1080",57,1061,23,muted,mono);
+  text(base,"左键或右键查看点击反馈",1581,1061,22,muted);
+  rect(page,0,0,1300,2120,"#111d2b");
+  for(let n=0;n<56;n++){
+    const y=32+n*38;
+    const [line,tint]=sample[n%sample.length];
+    text(page,String(n+1).padStart(2,"0"),18,y,24,"#7592ab",mono);
+    text(page,line,116,y,27,tint,line.startsWith("//")?font:mono);
+  }
+  const w=texture.canvas.width,h=texture.canvas.height;
+  let seed=1353579;
+  const noise=()=>((seed=Math.imul(1664525,seed)+1013904223|0)>>>0)/4294967296;
+  const grad=texture.createLinearGradient(0,0,w,h);
+  grad.addColorStop(0,"#203257");grad.addColorStop(.45,"#165863");grad.addColorStop(1,"#663950");
+  rect(texture,0,0,w,h,grad);
+  for(let s of [78,31,11,4]){
+    const t=layer(Math.ceil(w/s),Math.ceil(h/s));
+    const pix=t.createImageData(t.canvas.width,t.canvas.height);
+    for(let p=0;p<pix.data.length;p+=4){
+      const n=255*noise();
+      pix.data[p]=n*.78;pix.data[p+1]=n;pix.data[p+2]=160+n*.23;pix.data[p+3]=255;
+    }
+    t.putImageData(pix,0,0);texture.globalAlpha=.18;
+    texture.drawImage(t.canvas,0,0,w,h);
+  }
+  texture.globalAlpha=1;
+  for(let i=0;i<225;i++){
+    const phase=noise()*8;
+    texture.strokeStyle="rgba(236,255,246,"+(.06+noise()*.16)+")";
+    texture.lineWidth=noise()*2+1;
+    texture.beginPath();
+    for(let x=0;x<w;x+=16){
+      const y=i*6+34*Math.sin(x/260+phase)+13*Math.sin(x/90+i*.03);
+      if(x===0) texture.moveTo(x,y);else texture.lineTo(x,y);
+    }
+    texture.stroke();
+  }
+}
+function movie(frame,x,y,w,h){
+  const u=frame*Math.PI/150, g=out;
+  g.save();g.translate(x,y);g.scale(w/1920,h/1080);
+  g.beginPath();g.rect(0,0,1920,1080);g.clip();
+  g.drawImage(texture.canvas,-72+70*Math.cos(3*u),-72+70*Math.sin(2*u));
+  for(let i=0;i<7;i++){
+    const cx=960+740*Math.sin(u*(i%3+1)+i),cy=540+360*Math.cos(u*(i%2+1)+1.7*i);
+    const r=60+23*i;
+    const grad=g.createRadialGradient(cx-r*.36,cy-r*.46,7,cx,cy,r);
+    grad.addColorStop(0,"#f7fff4");
+    grad.addColorStop(.17,["#bbffd9","#ffdd98","#d4c5ff"][i%3]);
+    grad.addColorStop(1,["#168673","#cb5b3d","#64519d"][i%3]);
+    g.beginPath();g.arc(cx,cy,r,0,Math.PI*2);g.fillStyle=grad;g.fill();
+    g.beginPath();g.arc(cx,cy,r+20+i*5,u+i,u+i+4.6);g.lineWidth=3;g.strokeStyle="#e7fff2";g.stroke();
+  }
+  rect(g,47,893,740,132,"rgba(9,21,35,.9)");
+  text(g,"MOTION   /   "+String(frame).padStart(3,"0"),83,957,52,green,mono,650);
+  text(g,"水平移动 · 细线 · 渐变 · 连续动画",84,1001,25,fg);
+  g.restore();
+}
+function ring(frame){
+  out.save();out.translate(1450,675);
+  out.strokeStyle="#326457";out.lineWidth=6;
+  out.beginPath();out.arc(0,0,21,0,Math.PI*2);out.stroke();
+  const angle=frame*.33;
+  out.beginPath();out.arc(0,0,21,angle,angle+3.2);out.strokeStyle=green;out.lineCap="round";out.stroke();
+  out.restore();
+}
+const answer="先看重复区域是否发生变化。再把光标坐标单独发送，并按照对端已经显示的画面调整视频码率。局部输入和滚动可以继续复用已有文字。";
+let hit=0,lastButton="";
+function draw(i,t){
+  if(i===5) movie(t,0,0,1920,1080);
+  else{
+    out.drawImage(base.canvas,0,0);
+    const off=i===3?4*t:0;
+    out.drawImage(page.canvas,0,off,1300,816,48,193,1300,816);
+    const progress=i===1?Math.min(answer.length,Math.floor(t*8/30)) : answer.length;
+    const message=answer.slice(0,progress);
+    for(let j=0;j<5;j++) text(out,message.slice(j*15,j*15+15),1426,747+j*39,25,fg);
+    ring(i===1?Math.floor(t*12/30):i===2?t:0);
+    text(out,"0"+(i+1)+"   /   "+names[i],824,58,30,fg,font,650);
+    text(out,labels[i],1124,57,26,muted);
+    if(i===4){
+      rect(out,589,515,658,378,"#e1fff0");movie(t,598,524,640,360);
+    }
+  }
+  if(hit){
+    rect(out,790,930,340,88,hit%2?"#f7d992":"#82e8c6");
+    text(out,lastButton+"  ·  "+hit,875,988,34,"#162934",font,700);
+  }
+}
+let mode=null,running=false,paused=false,current=0,lastPhase=-1,next=0;
+let offset=0,epoch=0,frame=-1,painted=Array(6).fill(0);
+const status=s=>{$("message").textContent=s};
+function sizeInfo(){
+  const r=screenBox.getBoundingClientRect(), w=Math.round(Math.min(r.width,r.height*16/9)*devicePixelRatio);
+  $("geometry").textContent="显示约 "+w+" × "+Math.round(w*9/16)+" 物理像素";
+}
+function mark(s){
+  buttons.forEach((b,i)=>{
+    b.setAttribute("aria-pressed",String(s===i&&mode===i));
+    b.classList.toggle("live",i===s);
+  });
+}
+function stop(){
+  cancelAnimationFrame(next);next=0;running=paused=false;
+  $("pause").disabled=true;$("pause").textContent="暂停";
+}
+function summary(){
+  stop();mark(-1);status("一轮已结束 · 可以切换远程应用后重播");
+  rect(out,0,0,1920,1080,"#122232");
+  text(out,"本轮结束",138,184,68,green,font,700);
+  text(out,"每段 10 秒，以下为被控端浏览器提交的绘制次数。请单独对照控制端读数。",142,263,31,fg);
+  for(let i=0;i<6;i++){
+    const y=397+i*89;
+    text(out,"0"+(i+1),145,y,30,muted,mono);
+    text(out,names[i],264,y,34,fg,font,500);
+    rect(out,570,y-20,855,8,"#28435a");
+    rect(out,570,y-20,Math.max(8,painted[i]/300*855),8,i<2?blue:green);
+    text(out,painted[i]+" 次",1510,y,32,fg);
+  }
+  text(out,"按 R 再来一次，或点「退出全屏」返回页面。",142,1000,26,muted);
+}
+function advance(ts){
+  if(!running||paused) return;
+  const ms=offset+Math.max(0,ts-epoch);
+  if(mode===null&&ms>=60000){summary();return;}
+  current=mode===null?Math.floor(ms/10000):mode;
+  const tick=Math.min(299,Math.floor((ms%10000)*.03));
+  const phase=current===0?0:current===1?Math.floor(tick*12/30)*100+Math.floor(tick*8/30):tick;
+  if(current!==lastPhase){
+    lastPhase=current;
+    frame=-1;
+    mark(current);
+    status((mode===null?"第 "+(current+1)+" / 6 段":"单段循环")+" · "+names[current]);
+  }
+  if(phase!==frame){
+    frame=phase;draw(current,tick);currentTick=tick;
+    if(mode===null)painted[current]++;
+  }
+  next=requestAnimationFrame(advance);
+}
+let currentTick=0;
+function start(n){
+  stop();hit=0;mode=n;lastPhase=-1;frame=-1;
+  offset=0;epoch=performance.now();painted.fill(0);
+  $("pause").disabled=false;running=true;advance(epoch);
+}
+function freeze(){
+  if(!running)return;
+  if(paused){
+    epoch=performance.now();paused=false;$("pause").textContent="暂停";lastPhase=-1;advance(epoch);
+  }else{
+    offset+=performance.now()-epoch;paused=true;cancelAnimationFrame(next);$("pause").textContent="继续";
+    status("已暂停 · "+names[current]);
+  }
+}
+function reset(){
+  stop();mode=null;lastPhase=-1;hit=0;current=currentTick=0;draw(0,0);mark(-1);status("已就绪 · 六个场景，每段 10 秒");
+}
+async function expand(){
+  if(!running)start(null);
+  if(screenBox.requestFullscreen){
+    try{await screenBox.requestFullscreen()}catch(e){screenBox.classList.add("expand")}
+  }else screenBox.classList.add("expand");
+  sizeInfo();
+}
+function exit(){
+  screenBox.classList.remove("expand");
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  sizeInfo();
+}
+buttons.forEach((b,i)=>{b.onclick=()=>start(i)});
+$("play").onclick=()=>start(null);
+$("big").onclick=expand;
+$("reset").onclick=reset;
+$("pause").onclick=freeze;
+$("leave").onclick=exit;
+canvas.addEventListener("contextmenu",e=>e.preventDefault());
+canvas.addEventListener("pointerdown",e=>{
+  if((!running&&lastPhase===5)||![0,2].includes(e.button))return;
+  hit++;lastButton=e.button===2?"右键":"左键";draw(current,currentTick);
+});
+window.addEventListener("keydown",e=>{
+  if(e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+  if(e.key==="Escape")exit();
+  else if(/^[1-6]$/.test(e.key))start(Number(e.key)-1);
+  else if(e.code==="Space"&&(running||e.target.tagName!=="BUTTON")){
+    e.preventDefault();if(running)freeze();else start(null);
+  }else if(e.key.toLowerCase()==="r")start(null);
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&running&&!paused)freeze()});
+document.addEventListener("fullscreenchange",sizeInfo);
+window.addEventListener("resize",sizeInfo);
+build();reset();sizeInfo();
+</script>
+</body>
+</html>

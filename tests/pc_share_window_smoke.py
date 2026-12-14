@@ -55,7 +55,8 @@ def main():
         pc_pairing.write_map(data/'pc-authorized.json', {key: {'name':'演示设备'}})
         app.options()
         popup, = list(widgets(root, Hidden))
-        choice, = list(widgets(popup, ttk.Combobox))
+        choice, disk = list(widgets(popup, ttk.Combobox))
+        assert disk.instate(['disabled']) and disk.current() == 0
         _, control, files, both = list(widgets(popup, tk.Radiobutton))
         confirm, _, _ = list(widgets(popup, ttk.Button))
         assert choice.current() == -1
@@ -63,9 +64,13 @@ def main():
         assert not app.selected
         choice.current(0)
         both.invoke()
+        assert disk.instate(['readonly']) and disk.current() == 0
+        disk.current(2)
         control.invoke()
+        assert disk.instate(['disabled']) and disk.current() == 0
         confirm.invoke()
         assert app.selected == key and app.scope == pc_pairing.Access(control=True)
+        assert app.file_scope == 'transfer' and '磁盘' not in app.scope_info['text']
         assert app.test_pad.winfo_manager() and '等待连接' in app.test_pad['text']
         layout()
         assert not app.review_area.winfo_manager()

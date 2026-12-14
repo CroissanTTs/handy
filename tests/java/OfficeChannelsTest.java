@@ -1,0 +1,504 @@
+package com.limelight.control;
+
+import com.limelight.binding.PlatformBinding;
+import com.limelight.nvstream.http.LimelightCryptoProvider;
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.Signature;
+import java.security.cert.X509Certificate;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Real connection threads and protocol over bounded, synthetic byte streams. No DNS, sockets or device identity. */
+public final class OfficeChannelsTest {
+    private static void check(boolean value,String failure) {
+        if(!value)throw new AssertionError(failure);
+    }
+    private static void await(CountDownLatch event,String failure) throws InterruptedException {
+        check(event.await(3,TimeUnit.SECONDS),failure);
+    }
+    private static String nonce(int n) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(ByteBuffer.allocate(32).putInt(n).array());
+    }
+    private static final class Wire extends InputStream implements Closeable {
+        final BlockingQueue<byte[]> incoming=new LinkedBlockingQueue<>(32);
+        final BlockingQueue<Map<String,Object>> sent=new LinkedBlockingQueue<>(64);
+        final CountDownLatch closed=new CountDownLatch(1),blocked=new CountDownLatch(1),unblock=new CountDownLatch(1);
+        final String challenge;
+        volatile boolean blockAck;
+        boolean supportsPcSplit,pcOffered;
+        private ByteBuffer bytes=ByteBuffer.allocate(0);
+        Wire(String host,int id) {
+            challenge=nonce(id);
+            json("{\"type\":\"hello\",\"host\":\""+host+"\",\"nonce\":\""+challenge+"\"}");
+        }
+        Wire splitCapable() {supportsPcSplit=true;return this;}
+        void packet(char tag,byte[] data) {
+            incoming.add(ByteBuffer.allocate(data.length+5).putInt(data.length+1).put((byte)tag).put(data).array());
+        }
+        void json(String message) {packet('J',message.getBytes(StandardCharsets.UTF_8));}
+        void ready(int version) {
+            json("{\"type\":\"ready\",\"width\":800,\"height\":400,\"fps_limit\":60,\"tile\":64,\"codec\":\"adaptive-v"+version+"\"}");
+        }
+        void state(boolean display) {
+            state(display,800,400);
+        }
+        void state(boolean display,int width,int height) {
+            json("{\"type\":\"state\",\"width\":"+width+",\"height\":"+height+",\"adapted\":false,\"display\":"+display+",\"reason\":\"disabled\"}");
+        }
+        void frame(int number) {
+            frame(number,800,400,number==1);
+        }
+        void frame(int number,int width,int height,boolean reset) {
+            packet('F',ByteBuffer.allocate(19).put((byte)1).put((byte)(reset?3:2)).putInt(number)
+                    .putShort((short)width).putShort((short)height).putShort((short)0).putShort((short)0)
+                    .put((byte)1).putInt(0).array());
+        }
+        @Override public int read() {throw new AssertionError("Unexpected single-byte read");}
+        @Override public int read(byte[] data,int offset,int length) throws IOException {
+            try {
+                if(!bytes.hasRemaining()) {
+                    byte[] next=incoming.poll(5,TimeUnit.SECONDS);
+                    if(next==null || next.length==0)return -1;
+                    bytes=ByteBuffer.wrap(next);
+                }
+                int count=Math.min(length,bytes.remaining());bytes.get(data,offset,count);return count;
+            } catch(InterruptedException e) {throw new IOException(e);}
+        }
+        @Override public void close() {
+            incoming.offer(new byte[0]);unblock.countDown();closed.countDown();
+        }
+        final OutputStream output=new OutputStream(){
+            @Override public void write(int b){throw new AssertionError("Unexpected single-byte write");}
+            @Override public void write(byte[] data) throws IOException {
+                ByteBuffer header=ByteBuffer.wrap(data);
+                check(header.getInt()==data.length-4&&header.get()=='J',"Only framed JSON may be sent");
+                Map<String,Object> value=OfficeAuth.parseMessage(Arrays.copyOfRange(data,5,data.length));
+                if(blockAck&&"ack".equals(value.get("type"))) {
+                    blocked.countDown();
+                    try {await(unblock,"Blocked feedback write was never cancelled");}
+                    catch(InterruptedException e){throw new IOException(e);}
+                }
+                sent.add(value);
+            }
+        };
+        Map<String,Object> take(String type) throws InterruptedException {
+            for(int i=0;i<5;i++) {
+                Map<String,Object> value=sent.poll(2,TimeUnit.SECONDS);
+                check(value!=null,"Missing "+type);
+                if("pong".equals(value.get("type"))&&!"pong".equals(type))continue;
+                check(type.equals(value.get("type")),"Expected "+type+", got "+value.get("type"));
+                return value;
+            }
+            throw new AssertionError("Only heartbeats while waiting for "+type);
+        }
+        void eof(){incoming.add(new byte[0]);}
+    }
+    private static final class Session implements OfficeConnection.Listener,AutoCloseable {
+        final CountDownLatch bound=new CountDownLatch(1),ready=new CountDownLatch(1),state=new CountDownLatch(1),
+                rendering=new CountDownLatch(1),resume=new CountDownLatch(1),closed=new CountDownLatch(1),resized=new CountDownLatch(1);
+        final AtomicInteger opened=new AtomicInteger(),errors=new AtomicInteger(),closes=new AtomicInteger();
+        final OfficeConnection connection;
+        volatile int error;
+        Session(X509Certificate pin,Wire... paths) {
+            ArrayDeque<Wire> wires=new ArrayDeque<>(Arrays.asList(paths));
+            connection=new OfficeConnection(new android.content.Context(),"fixture.invalid",pin,this,
+                    (channel,host,expected,securing)->{
+                        check(pin==expected&&host.equals("fixture.invalid"),"Both paths must use the same host and pin");
+                        opened.incrementAndGet();
+                        Wire wire=wires.remove();
+                        securing.run();channel.attach(wire);
+                        check(!channel.offerPcSplit||!channel.offerSpatial,"Mobile and PC protocols must not mix");
+                        wire.pcOffered=channel.offerPcSplit;
+                        channel.pcSplit=wire.supportsPcSplit&&wire.pcOffered;
+                        channel.bind(wire,wire.output,millis->check(millis>0,"Finite packet deadline required"));
+                    });
+        }
+        public void onReady(int w,int h){ready.countDown();}
+        public void onInputReady(){bound.countDown();}
+        public void onUnsupportedVideo(long seq,int w,int h,boolean reset){
+            check(seq==3 && w==800 && h==400 && reset,"unsupported video must retain validated envelope metadata");
+            connection.reportVideoError();
+        }
+        public void onState(int w,int h,boolean display,boolean adapted,String reason){
+            state.countDown();if(w==320&&h==200)resized.countDown();
+        }
+        public void onFrame(OfficeFrame frame) {
+            if(frame.sequence==2) {
+                rendering.countDown();
+                try {await(resume,"Media callback never released");}
+                catch(InterruptedException e){Thread.currentThread().interrupt();}
+            }
+            connection.acknowledgeFrame(frame.sequence);
+        }
+        public void onError(String stage,int code,String message) {error=code;errors.incrementAndGet();}
+        public void onClosed(){closes.incrementAndGet();closed.countDown();}
+        public void close(){resume.countDown();connection.close();}
+    }
+    private static void split(X509Certificate pin,String host,KeyPair pair) throws Exception {
+        Wire media=new Wire(host,1),input=new Wire(host,2);
+        try(Session session=new Session(pin,media,input)) {
+            OfficeConnection client=session.connection;
+            client.start();client.start();
+            check("adaptive-v4".equals(media.take("auth").get("codec")),"Primary must request v4");
+            Map<String,Object> initial=media.take("config");
+            check(Boolean.TRUE.equals(initial.get("input")),"Desktop must opt into input");
+            check("ping-v1".equals(initial.get("timing")),"only the opening v4 offer asks for measured channel latency");
+            check("dict-v1".equals(initial.get("tile_codec")),"v4 must opt into dictionary tiles on its first configuration");
+            media.ready(4);media.state(true);media.frame(1);
+            Map<String,Object> auth=input.take("auth");
+            check(auth.size()==5&&"input-v1".equals(auth.get("codec"))&&media.challenge.equals(auth.get("session")),"Invalid binding shape");
+            Signature verifier=Signature.getInstance("SHA256withRSA");verifier.initVerify(pair.getPublic());
+            verifier.update(("LRO1\n"+host+"\n"+input.challenge+"\ninput-v1\n"+media.challenge).getBytes(StandardCharsets.US_ASCII));
+            check(verifier.verify(Base64.getUrlDecoder().decode((String)auth.get("signature"))),"Signature must bind both challenges");
+            media.take("ack");client.sendUtf8Text("discard-before-binding");client.sendMouseAbsolute(11,22);
+            check(!client.isInputChannelReady(),"Input enabled before side confirmation");
+            input.json("{\"type\":\"input_ready\"}");await(session.bound,"Missing input binding");
+            client.sendMouseButtonDown((byte)1);
+            check(Long.valueOf(2048).equals(input.take("pointer_button").get("x")),"pre-binding motion cannot influence the next click");
+            client.sendMouseButtonUp((byte)1);input.take("pointer_button");
+            media.frame(2);await(session.rendering,"Media callback must be stalled");
+            client.sendMouseAbsolute(20,35);client.sendMouseButtonDown((byte)1);client.sendMouseButtonUp((byte)1);
+            input.take("move_abs");
+            check(Boolean.TRUE.equals(input.take("pointer_button").get("down")),"Mouse down blocked by render");
+            check(Boolean.FALSE.equals(input.take("pointer_button").get("down")),"Mouse up blocked by render");
+            media.blockAck=true;session.resume.countDown();await(media.blocked,"Expected blocked ACK write");
+            client.sendUtf8Text("split");check("split".equals(input.take("text").get("text")),"Text stalled behind feedback write");
+            input.json("{\"type\":\"ping\"}");input.take("pong");
+            String stamp="71F6915f-fc08-4423-814a-3353e6153b65";
+            client.sendUtf8Text("before-resize");
+            input.json("{\"type\":\"ping\",\"fence\":\""+stamp+"\"}");
+            check("before-resize".equals(input.take("text").get("text")),"Do not overtake old input");
+            check(stamp.equals(input.take("pong").get("fence")),"Echo the exact resize fence on the input socket");
+            check(!client.deliverySummary().contains("往返"),"no made up latency before the first measurement");
+            input.json("{\"type\":\"ping\",\"probe\":345,\"rtt_ms\":4}");
+            check(Long.valueOf(345).equals(input.take("pong").get("probe")),"reply to the matching input probe");
+            check(client.deliverySummary().contains("操作往返 4 ms"),"expose measured round trip separately from applied frames");
+            media.unblock.countDown();media.take("ack");
+            client.configurePolicy("auto",512);Map<String,Object> updated=media.take("config");
+            check(Boolean.TRUE.equals(updated.get("input"))&&!updated.containsKey("tile_codec")&&!updated.containsKey("timing"),"Reconfiguration must preserve the binding without repeating the dictionary offer");
+            // Synthetic 800x400 High-profile SPS/PPS followed by an IDR prefix.
+            // The incompatible payload must never be handed to a decoder.
+            byte[] high=java.util.HexFormat.of().parseHex("000000016764001eacb201906742000003000200000300791e2c5c9000000168ebc3cb22c000000165888404bf");
+            media.packet('H',ByteBuffer.allocate(19+high.length).put((byte)1).put((byte)3).putInt(3)
+                    .putShort((short)800).putShort((short)400).putShort((short)0).putShort((short)0)
+                    .put((byte)0).putInt(high.length).put(high).array());
+            media.take("video_error");media.frame(4);media.take("ack");
+            client.sendUtf8Text("still-live");input.take("text");
+            input.eof();await(media.closed,"Input loss must release media");await(session.closed,"Session not closed");
+            check(session.opened.get()==2&&session.errors.get()==1&&session.closes.get()==1,"One error and no reconnect after input failure");
+            client.sendUtf8Text("discard-after-close");client.start();
+            check(!client.isInputChannelReady()&&session.opened.get()==2,"A retired connection must not accept events or reconnect");
+        }
+    }
+    private static void roles(X509Certificate pin,String host) throws Exception {
+        Wire viewer=new Wire(host,3);
+        try(Session s=new Session(pin,viewer)) {
+            OfficeConnection c=s.connection;c.setDisplayOnly(true);c.configureDesktop(800,400,false,true,true);c.start();
+            viewer.take("auth");Map<String,Object> config=viewer.take("config");
+            check(Boolean.FALSE.equals(config.get("input"))&&Boolean.FALSE.equals(config.get("adapt"))&&Boolean.TRUE.equals(config.get("display")),"View-only must never opt into input or resize");
+            viewer.ready(4);viewer.state(true);viewer.frame(1);viewer.take("ack");
+            c.sendUtf8Text("forbidden");c.sendMouseButtonDown((byte)1);c.sendMouseMove((short)1,(short)1);
+            c.sendKeyboardInput((short)65,(byte)3,(byte)0,(byte)0);
+            c.suspendInput(true);c.suspendInput(false);
+            s.resume.countDown();viewer.state(true);viewer.frame(2);viewer.take("ack");
+            c.configurePolicy("auto",512);viewer.take("config");
+            check(!c.isInputChannelReady()&&s.opened.get()==1,"Viewer must not open a side channel");
+            try {c.setDisplayOnly(false);throw new AssertionError("View-only role became mutable");}catch(IllegalStateException expected){}
+        }
+        Wire mouse=new Wire(host,4);
+        try(Session s=new Session(pin,mouse)) {
+            OfficeConnection c=s.connection;c.setControllerOnly(true);c.start();
+            check("adaptive-v3".equals(mouse.take("auth").get("codec")),"Controller uses a single v3 path");
+            Map<String,Object> cfg=mouse.take("config");
+            check("controller".equals(cfg.get("role"))&&Boolean.FALSE.equals(cfg.get("display"))&&Boolean.FALSE.equals(cfg.get("video"))&&!cfg.containsKey("input"),"Pure mouse cannot negotiate video");
+            mouse.ready(3);mouse.state(false);await(s.state,"Controller state required");c.sendMouseButtonAtCursor((byte)1,true);mouse.take("button");
+            mouse.frame(1);await(s.closed,"Controller must reject unexpected frames");
+            check(s.opened.get()==1&&s.errors.get()==1,"Controller cannot retry on a media violation");
+        }
+    }
+    private static void failureAndFallback(X509Certificate pin,String host) throws Exception {
+        String rejected="{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}";
+        Wire old=new Wire(host,5),legacy=new Wire(host,6);
+        try(Session s=new Session(pin,old,legacy)) {
+            OfficeConnection c=s.connection;c.start();old.take("auth");old.take("config");old.json(rejected);
+            check("adaptive-v3".equals(legacy.take("auth").get("codec")),"Legacy retry needs v3");
+            Map<String,Object> cfg=legacy.take("config");
+            check(!cfg.containsKey("input")&&!cfg.containsKey("tile_codec"),"Legacy retry must preserve exact v3 shape");
+            legacy.ready(3);legacy.state(true);legacy.frame(1);legacy.take("ack");
+            c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);
+            check(Long.valueOf(0x80a2).equals(legacy.take("key").get("code")),"Sunshine must retain Moonlight keyboard flags");
+            c.sendUtf8Text("legacy");legacy.take("text");check(!c.isVersion4()&&s.opened.get()==2,"Fallback did not stay single-channel");
+        }
+        for(String response:new String[]{rejected,"{\"type\":\"input_ready\",\"extra\":1}","{\"type\":\"ready\"}"}) {
+            Wire a=new Wire(host,7),b=new Wire(host,8);
+            try(Session s=new Session(pin,a,b)) {
+                s.connection.start();a.take("auth");a.take("config");a.ready(4);b.take("auth");b.json(response);
+                await(s.closed,"Secondary authentication failure did not end session");
+                await(a.closed,"Primary remained active after rejection");await(b.closed,"Secondary remained active after rejection");
+                check(s.opened.get()==2&&s.bound.getCount()==1&&s.errors.get()==1,"Side rejection cannot downgrade to v3");
+            }
+        }
+        Wire a=new Wire(host,9),b=new Wire(host,10);
+        try(Session s=new Session(pin,a,b)) {
+            s.connection.start();a.take("auth");a.take("config");a.ready(4);b.take("auth");b.json("{\"type\":\"input_ready\"}");
+            await(s.bound,"Side failed to bind");s.connection.sendUtf8Text("discard-before-pixels");b.json("{\"type\":\"ping\"}");b.take("pong");
+            a.eof();await(b.closed,"Display loss must release input");await(s.closed,"Display loss did not end session");
+        }
+    }
+    private static void pc(X509Certificate pin,String host) throws Exception {
+        String ready="{\"type\":\"ready\",\"width\":800,\"height\":400,\"fps_limit\":24,\"tile\":64,"+
+                "\"codec\":\"adaptive-v3\",\"platform\":\"macos\",\"capabilities\":";
+        for(int i=0;i<4;i++) {
+            Wire media=new Wire(host,100+i);
+            boolean controller=i==1,viewOnly=i==2,locked=i==3;
+            try(Session s=new Session(pin,media)) {
+                OfficeConnection c=s.connection;
+                c.setPcPeer((fingerprint,nonce,codec,session)->{
+                    check(host.equals(fingerprint)&&media.challenge.equals(nonce)&&"adaptive-v3".equals(codec)&&session==null,"wrong PC proof");
+                    return "{\"type\":\"pc_auth\",\"codec\":\"adaptive-v3\"}";
+                });
+                c.setControllerOnly(controller);c.setDisplayOnly(viewOnly);
+                c.configurePolicy("video",1024,true);c.configureDesktop(800,400,true,true,true);c.start();
+                media.take("pc_auth");Map<String,Object> initial=media.take("config");
+                check(media.pcOffered!=controller,"Only desktop roles offer the PC split protocol");
+                check(!initial.containsKey("input")&&!initial.containsKey("video_scale")&&!initial.containsKey("tile_codec")
+                        &&"office".equals(initial.get("strategy"))&&Boolean.FALSE.equals(initial.get("video"))
+                        &&Boolean.FALSE.equals(initial.get("adapt"))&&Boolean.valueOf(!controller).equals(initial.get("display")),
+                        "PC v3 must start with compatible JPEG/PNG and fixed role");
+                media.json(ready+(locked?"[\"files-v2\"]}":"[\"input\",\"files-v2\"]}"));
+                media.state(!controller);await(s.state,"PC state rejected");
+                if(!controller) {media.frame(1);media.take("ack");}
+                check(c.isInputChannelReady()==(!locked&&!viewOnly),"unexpected PC input permission");
+                check(!c.canReconfigure()&&c.canUseFiles()==(!viewOnly&&!controller),"wrong PC capabilities");
+                c.configureDesktop(123,234,false,true,true);
+                c.sendUtf8Text("test");
+                if(!locked&&!viewOnly) {
+                    media.take("text");c.sendMouseButtonDown((byte)1);
+                    Map<String,Object> click=media.take("pointer_button");
+                    check((Long)click.get("x")<800&&(Long)click.get("y")<400,"PC click outside actual desktop");
+                    int[] panelKeys={160,161,162,163,164,165,91,92,65,13,112};
+                    int[] macKeys={16,0x136,17,0x19d,18,0x1b8,91,92,65,13,112};
+                    for(int k=0;k<panelKeys.length;k++)for(int dir:new int[]{3,4}) {
+                        c.sendKeyboardInput((short)(0x8000|panelKeys[k]),(byte)dir,(byte)0,(byte)0);
+                        Map<String,Object> stroke=media.take("key");
+                        check(Long.valueOf(macKeys[k]).equals(stroke.get("code"))&&Boolean.valueOf(dir==3).equals(stroke.get("down")),"Mac key mapping");
+                    }
+                    try {c.sendKeyboardInput((short)0x802d,(byte)3,(byte)0,(byte)0);throw new AssertionError("Mac Insert");}
+                    catch(IllegalArgumentException expected) {}
+                }
+                media.json("{\"type\":\"ping\"}");media.take("pong");
+            }
+        }
+        Wire win=new Wire(host,107);
+        try(Session s=new Session(pin,win)) {
+            OfficeConnection c=s.connection;c.setPcPeer((fp,n,k,session)->"{\"type\":\"pc_auth\"}");
+            c.start();win.take("pc_auth");win.take("config");
+            win.json(ready.replace("macos","windows").replace("24","60")+"[\"input\",\"reconfigure\"]}");
+            win.state(true);win.frame(1);win.take("ack");
+            check(!c.isMacPeer()&&c.canReconfigure()&&!c.canUseFiles(),"Windows PC hints");
+            c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);
+            check(Long.valueOf(0x80a2).equals(win.take("key").get("code")),"Windows PC must retain Moonlight flags");
+        }
+        for(String response:new String[]{"{\"type\":\"error\",\"code\":-2}",
+                "{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}",
+                ready+"[\"input\",\"input\"]}",ready+"[[\"input\"]]}",ready+"[true]}"}) {
+            Wire media=new Wire(host,108);
+            try(Session s=new Session(pin,media)) {
+                s.connection.setPcPeer((fp,n,c,session)->"{\"type\":\"pc_auth\"}");
+                s.connection.start();media.take("pc_auth");media.take("config");media.json(response);
+                await(s.closed,"PC rejection not terminal");
+                check(s.errors.get()==1&&s.opened.get()==1,"PC must not fall back to Sunshine or legacy");
+                if(response.contains("-2"))check(s.error==-2,"Mac denials without a message must keep the code");
+            }
+        }
+    }
+    private static String splitReady(String platform,String capabilities) {
+        return "{\"type\":\"ready\",\"width\":800,\"height\":400,\"fps_limit\":24,\"tile\":64,"+
+                "\"codec\":\"adaptive-v4\",\"platform\":\""+platform+"\",\"capabilities\":"+capabilities+"}";
+    }
+    private static void openPcSplit(Session s,String host,Wire media,Wire side,boolean viewer) throws Exception {
+        OfficeConnection c=s.connection;
+        c.setPcPeer((fp,n,codec,session)->{
+            check(host.equals(fp),"Proof requested for wrong peer");
+            if(session==null)check("adaptive-v4".equals(codec)&&media.challenge.equals(n),"Wrong main proof");
+            else check("input-v1".equals(codec)&&media.challenge.equals(session)&&side!=null&&
+                    side.challenge.equals(n),"Side proof must bind both nonces");
+            return "{\"type\":\"pc_auth\",\"codec\":\""+codec+"\"}";
+        });
+        c.setDisplayOnly(viewer);c.configurePolicy("video",1024,true);c.configureDesktop(800,400,!viewer,true,true);c.start();
+        check("adaptive-v4".equals(media.take("pc_auth").get("codec")),"Signed desktop protocol mismatch");
+        Map<String,Object> cfg=media.take("config");
+        check(cfg.size()==10&&Boolean.valueOf(!viewer).equals(cfg.get("input"))&&"display".equals(cfg.get("role"))&&
+                Boolean.TRUE.equals(cfg.get("display"))&&Boolean.FALSE.equals(cfg.get("video"))&&Boolean.FALSE.equals(cfg.get("adapt"))&&
+                "office".equals(cfg.get("strategy"))&&!cfg.containsKey("timing")&&!cfg.containsKey("video_scale")&&!cfg.containsKey("tile_codec"),
+                "Only the input request may be added to the PC config");
+    }
+    private static void pcSplit(X509Certificate pin,String host) throws Exception {
+        final String permissions="[\"input\",\"input-v1\",\"reconfigure\",\"files-v2\"]";
+        final String token="E4F33C19-F651-460a-8767-9D06B6909F12";
+        final String fence="{\"type\":\"ping\",\"fence\":\""+token+"\"}";
+        for(boolean mac:new boolean[]{true,false}) {
+            Wire media=new Wire(host,201).splitCapable(),side=new Wire(host,202).splitCapable();
+            try(Session s=new Session(pin,media,side)) {
+                OfficeConnection c=s.connection;
+                openPcSplit(s,host,media,side,false);
+                media.json(splitReady(mac?"macos":"windows",permissions));media.state(true);
+                check("input-v1".equals(side.take("pc_auth").get("codec")),"PC must sign the input protocol");
+                side.json("{\"type\":\"input_ready\"}");await(s.bound,"PC side binding");
+                check(c.isVersion4()&&c.isMacPeer()==mac&&c.canReconfigure()!=mac&&c.canUseFiles(),"PC capability mismatch");
+                c.sendUtf8Text("discard-before-frame");
+                side.json("{\"type\":\"ping\"}");side.take("pong");
+                media.frame(1);media.take("ack");
+                c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);
+                check(Long.valueOf(mac?17:0x80a2).equals(side.take("key").get("code")),"Wrong PC local keyboard mapping");
+                media.frame(2);await(s.rendering,"PC render did not block");
+                c.sendMouseAbsolute(700,344);side.take("move_abs");
+                media.blockAck=true;s.resume.countDown();await(media.blocked,"PC feedback did not stall");
+                c.sendUtf8Text("independent");check("independent".equals(side.take("text").get("text")),"PC input blocked");
+                media.unblock.countDown();media.take("ack");
+                media.state(true,320,200);await(s.resized,"Missing resize state");
+                Map<String,Object> released=side.take("key");
+                check(Boolean.FALSE.equals(released.get("down"))&&Long.valueOf(mac?17:0x80a2).equals(released.get("code")),
+                        "PC resize must release the same mapped key before the new geometry");
+                c.sendUtf8Text("discard-during-resize");
+                side.json("{\"type\":\"ping\"}");side.take("pong");
+                media.frame(3,320,200,true);media.take("ack");
+                side.json(fence);check(token.equals(side.take("pong").get("fence")),"Resize pong missing or on wrong channel");
+                c.sendMouseButtonDown((byte)1);Map<String,Object> click=side.take("pointer_button");
+                check(Long.valueOf(160).equals(click.get("x"))&&Long.valueOf(100).equals(click.get("y")),"Old PC geometry reused");
+                c.configurePolicy("video",512,true);
+                if(!mac)check(!media.take("config").containsKey("input"),"PC cannot re-request input after authorization");
+                media.json("{\"type\":\"ping\"}");media.take("pong");
+                side.eof();await(s.closed,"Side loss did not release PC");await(media.closed,"PC media not cancelled");
+                check(s.errors.get()==1&&s.opened.get()==2&&!c.isInputChannelReady(),"PC reconnect after disconnect");
+            }
+        }
+        for(String caps:new String[]{permissions,"[\"reconfigure\",\"input\"]","[\"reconfigure\",\"input-v1\"]","[\"reconfigure\"]"}) {
+            Wire media=new Wire(host,211).splitCapable();
+            try(Session s=new Session(pin,media)) {
+                boolean viewer=caps.equals(permissions);
+                openPcSplit(s,host,media,null,viewer);
+                media.json(splitReady("windows",caps));media.state(true);media.frame(1);media.take("ack");
+                OfficeConnection c=s.connection;
+                check(!c.canUseInput()&&!c.canUseFiles()&&s.opened.get()==1,"Missing PC grant or view-only must not open input");
+                c.sendUtf8Text("forbidden");c.sendMouseButtonDown((byte)1);
+                c.sendKeyboardInput((short)65,(byte)3,(byte)0,(byte)0);
+                s.resume.countDown();media.state(true);media.frame(2);media.take("ack");
+                c.configurePolicy("auto",512);
+                check(!media.take("config").containsKey("input"),"Reduced grants must not be overwritten");
+                media.json("{\"type\":\"ping\"}");media.take("pong");
+            }
+        }
+        for(String fault:new String[]{"main-denied","version","no-alpn","wrong-peer","same-nonce","side-denied",
+                "bad-ready","malformed-fence","media-fence","probe"}) {
+            Wire media=new Wire(host,220).splitCapable();
+            Wire side=new Wire(fault.equals("wrong-peer")?"0".repeat(64):host,fault.equals("same-nonce")?220:221);
+            if(!fault.equals("no-alpn"))side.splitCapable();
+            try(Session s=new Session(pin,media,side)) {
+                openPcSplit(s,host,media,side,false);
+                String ready=splitReady("macos",permissions);
+                boolean main=fault.equals("main-denied")||fault.equals("version");
+                boolean preProof=fault.equals("no-alpn")||fault.equals("wrong-peer")||fault.equals("same-nonce");
+                if(main)media.json(fault.equals("version")?ready.replace("v4","v3"):
+                        "{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}");
+                else {
+                    media.json(ready);
+                    if(!preProof) {
+                        side.take("pc_auth");
+                        if(fault.equals("side-denied"))side.json("{\"type\":\"error\",\"code\":-2}");
+                        else if(fault.equals("bad-ready"))side.json("{\"type\":\"input_ready\",\"extra\":true}");
+                        else {
+                            side.json("{\"type\":\"input_ready\"}");await(s.bound,"PC malformed packet fixture");
+                            if(fault.equals("media-fence"))media.json(fence);
+                            else if(fault.equals("probe"))side.json("{\"type\":\"ping\",\"probe\":1,\"rtt_ms\":2}");
+                            else side.json(fence.replace(token,"1-2-3-4-5"));
+                        }
+                    }
+                }
+                await(s.closed,"PC protocol violation was not terminal: "+fault);
+                await(media.closed,"Primary not cancelled: "+fault);
+                if(!main)await(side.closed,"Secondary not cancelled: "+fault);
+                check(s.opened.get()==(main?1:2)&&s.errors.get()==1&&s.closes.get()==1&&(!preProof||side.sent.isEmpty()),
+                        "Unexpected PC retry or proof: "+fault);
+            }
+        }
+    }
+    private static void heldDuringRecovery(X509Certificate pin,String host) throws Exception {
+        for(boolean split:new boolean[]{true,false}) {
+            Wire first=new Wire(host,301),other=new Wire(host,302);
+            Wire media=split?first:other,controls=other;
+            try(Session s=new Session(pin,first,other)) {
+                OfficeConnection c=s.connection;c.start();first.take("auth");first.take("config");
+                if(!split) {
+                    first.json("{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}");
+                    media.take("auth");media.take("config");
+                }
+                media.ready(split?4:3);media.state(true);
+                c.sendMouseButtonDown((byte)3); // not ready, must not create any later release
+                if(split) {
+                    controls.take("auth");controls.json("{\"type\":\"input_ready\"}");await(s.bound,"Input not bound");
+                }
+                media.frame(1);media.take("ack");
+                for(int n=0;n<2;n++) {
+                    c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);controls.take("key");
+                }
+                c.sendMouseAbsolute(611,245);controls.take("move_abs");
+                c.sendMouseButtonDown((byte)1);controls.take("pointer_button");
+                c.sendMouseButtonDown((byte)2);controls.take("pointer_button");
+                c.sendMouseButtonUp((byte)2);controls.take("pointer_button");
+                // Same geometry: a slow H.264 fallback still retires a drag and a repeated modifier down.
+                c.reportVideoError();media.take("video_error");media.state(true);
+                Map<String,Object> mouse=controls.take("button"),key=controls.take("key");
+                check(mouse.size()==3&&Boolean.FALSE.equals(mouse.get("down"))&&Long.valueOf(1).equals(mouse.get("button")),
+                        "A suspended drag needs an unpositioned release on the correct channel");
+                check(Boolean.FALSE.equals(key.get("down"))&&Long.valueOf(0x80a2).equals(key.get("code")),
+                        "A repeated Ctrl down must be released once before waiting for the next image");
+                c.sendMouseButtonUp((byte)1);c.sendMouseButtonDown((byte)3);c.sendMouseAbsolute(90,50);
+                c.sendKeyboardInput((short)65,(byte)3,(byte)0,(byte)0);c.sendUtf8Text("not-ready");
+                media.state(true);s.resume.countDown();media.frame(2);media.take("ack");
+                c.sendKeyboardInput((short)0x80a2,(byte)4,(byte)0,(byte)0);c.sendMouseButtonUp((byte)1);
+                c.sendUtf8Text("restored");check("restored".equals(controls.take("text").get("text")),
+                        "No queued input or stale release may cross recovery");
+                c.sendMouseButtonDown((byte)2);controls.take("pointer_button");
+                c.suspendInput(true);c.suspendInput(true);
+                check(Long.valueOf(2).equals(controls.take("button").get("button")),"Explicit suspension must release held buttons once");
+                c.sendMouseButtonDown((byte)1);c.sendKeyboardInput((short)68,(byte)3,(byte)0,(byte)0);c.sendUtf8Text("hidden");
+                c.suspendInput(false);c.sendUtf8Text("active");
+                check("active".equals(controls.take("text").get("text")),"Suspension cannot pass other input");
+            }
+        }
+    }
+    public static void verify(X509Certificate pin) throws Exception {
+        KeyPairGenerator rsa=KeyPairGenerator.getInstance("RSA");rsa.initialize(2048);KeyPair pair=rsa.generateKeyPair();
+        PlatformBinding.identity=new LimelightCryptoProvider(){
+            public X509Certificate getClientCertificate(){return pin;}
+            public PrivateKey getClientPrivateKey(){return pair.getPrivate();}
+            public byte[] getPemEncodedClientCertificate(){throw new AssertionError();}
+            public String encodeBase64String(byte[] data){throw new AssertionError();}
+        };
+        String host=OfficeAuth.fingerprint(pin);
+        split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
+        String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
+        Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));
+        check("files-v2".equals(files.get("codec"))&&files.size()==4,"Invalid file challenge shape");
+        Signature verify=Signature.getInstance("SHA256withRSA");verify.initVerify(pair.getPublic());
+        verify.update(("LRO1\n"+host+"\n"+nonce(90)+"\nfiles-v2").getBytes(StandardCharsets.UTF_8));
+        check(verify.verify(Base64.getUrlDecoder().decode((String)files.get("signature"))),"File authentication reused desktop signature");
+        System.out.println("OfficeChannelsTest passed: authenticated binding, blocked rendering and ACK, immutable roles, cancellation and bounded fallback");
+    }
+}

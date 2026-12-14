@@ -11,11 +11,26 @@ public final class OfficeActivityLifecycleTest {
     /** Shared inert platform fixtures for the separate no-video mouse Activity test. */
     public static Map<String,String> baseSources() {
         Map<String,String> sources=new LinkedHashMap<>();
-        sources.put("android/content/Context.java","package android.content;public class Context {public static final int MODE_PRIVATE=0;public static final String SENSOR_SERVICE=\"sensor\";public Object getSystemService(String n){return android.hardware.SensorManager.instance;}public SharedPreferences getSharedPreferences(String n,int m){return new SharedPreferences();}public android.content.res.Resources getResources(){return new android.content.res.Resources();}public Context getApplicationContext(){return this;}}");
-        sources.put("android/content/SharedPreferences.java","package android.content;public class SharedPreferences {public String getString(String k,String d){return d;}public int getInt(String k,int d){return d;}public Editor edit(){return new Editor();}public static class Editor {public Editor putString(String k,String v){return this;}public Editor putInt(String k,int v){return this;}public void apply(){}}}");
-        sources.put("android/content/Intent.java","package android.content;public class Intent {public boolean getBooleanExtra(String k,boolean d){return d;}public String getStringExtra(String s){return null;}public byte[] getByteArrayExtra(String s){return null;}}");
+        sources.put("android/net/ConnectivityManager.java","package android.net;public class ConnectivityManager {public static ConnectivityManager instance;public boolean metered;public boolean isActiveNetworkMetered(){return metered;}}");
+        sources.put("android/content/Context.java","package android.content;public class Context {public static final int MODE_PRIVATE=0;public static final String CONNECTIVITY_SERVICE=\"connectivity\",SENSOR_SERVICE=\"sensor\";public Object getSystemService(String n){return CONNECTIVITY_SERVICE.equals(n)?android.net.ConnectivityManager.instance:android.hardware.SensorManager.instance;}public SharedPreferences getSharedPreferences(String n,int m){return new SharedPreferences();}public android.content.res.Resources getResources(){return new android.content.res.Resources();}public Context getApplicationContext(){return this;}}");
+        sources.put("com/limelight/R.java","package com.limelight;public class R {public static class array {public static int remote_desktop_resolutions=123;}}");
+        sources.put("android/preference/PreferenceManager.java","package android.preference;public class PreferenceManager {public static android.content.SharedPreferences getDefaultSharedPreferences(android.content.Context c){return new android.content.SharedPreferences();}}");
+        sources.put("android/content/SharedPreferences.java","package android.content;public class SharedPreferences {public static String resolution;public String getString(String k,String d){return \"office_desktop_resolution\".equals(k)&&resolution!=null?resolution:d;}public int getInt(String k,int d){return d;}public Editor edit(){return new Editor();}public static class Editor {public Editor putString(String k,String v){if(\"office_desktop_resolution\".equals(k))resolution=v;return this;}public Editor putInt(String k,int v){return this;}public void apply(){}}}");
+        sources.put("android/content/Intent.java","""
+            package android.content;
+            public class Intent {
+                public Class<?> target;
+                private final java.util.Map<String,Object> extras=new java.util.HashMap<>();
+                public Intent(){}public Intent(Context c,Class<?> target){this.target=target;}
+                public Intent putExtra(String k,Object value){extras.put(k,value);return this;}
+                public boolean hasExtra(String key){return extras.containsKey(key);}
+                public boolean getBooleanExtra(String k,boolean d){return d;}
+                public String getStringExtra(String s){return (String)extras.get(s);}
+                public byte[] getByteArrayExtra(String s){return (byte[])extras.get(s);}
+            }
+            """);
         sources.put("android/content/DialogInterface.java","package android.content;public interface DialogInterface {void dismiss();interface OnClickListener{void onClick(DialogInterface d,int n);}interface OnCancelListener{void onCancel(DialogInterface d);}}");
-        sources.put("android/content/res/Resources.java","package android.content.res;public class Resources {public static android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();public android.util.DisplayMetrics getDisplayMetrics(){return metrics;}public Configuration getConfiguration(){return new Configuration();}}");
+        sources.put("android/content/res/Resources.java","package android.content.res;public class Resources {public String[] getStringArray(int id){return new String[]{\"current\",\"1080p\"};}public static android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();public android.util.DisplayMetrics getDisplayMetrics(){return metrics;}public Configuration getConfiguration(){return new Configuration();}}");
         sources.put("android/content/res/Configuration.java","package android.content.res;public class Configuration {public static final int ORIENTATION_LANDSCAPE=2;public int orientation=2;}");
         sources.put("android/content/pm/ActivityInfo.java","package android.content.pm;public class ActivityInfo {public static final int SCREEN_ORIENTATION_PORTRAIT=1,SCREEN_ORIENTATION_LANDSCAPE=0;}");
         sources.put("android/util/DisplayMetrics.java","package android.util;public class DisplayMetrics {public float density=1;public int widthPixels=800,heightPixels=400;}");
@@ -42,6 +57,12 @@ public final class OfficeActivityLifecycleTest {
                 public interface OnTouchListener {boolean onTouch(View v,Object e);}
                 public int visibility;public Object layout;public View parent;public boolean enabled=true;public OnClickListener click;
                 public View(android.content.Context c){}
+                public android.graphics.RenderEffect effect;
+                public void setRenderEffect(android.graphics.RenderEffect value){effect=value;}
+                public void invalidate(){}
+                public int getWidth(){return 1920;}public int getHeight(){return 1080;}
+                public boolean isHardwareAccelerated(){return true;}
+                protected void onSizeChanged(int w,int h,int ow,int oh){}
                 public void setVisibility(int v){visibility=v;}public int getVisibility(){return visibility;}
                 public void setBackgroundColor(int c){}public void setPadding(int a,int b,int c,int d){}
                 public void setOnClickListener(OnClickListener c){click=c;}public void setEnabled(boolean v){enabled=v;}
@@ -53,28 +74,35 @@ public final class OfficeActivityLifecycleTest {
         sources.put("android/view/Gravity.java","package android.view;public class Gravity {public static final int TOP=1,START=2;}");
         sources.put("android/view/WindowManager.java","package android.view;public class WindowManager {public Display getDefaultDisplay(){return new Display();}public static class Display{public int getRotation(){return 0;}}public static class LayoutParams {public static final int FLAG_KEEP_SCREEN_ON=1;}}");
         sources.put("android/view/Window.java","package android.view;public class Window {public void addFlags(int f){}public void clearFlags(int f){}}");
-        sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin;public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
+        sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin;public void setMarginEnd(int margin){}public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
         sources.put("android/widget/LinearLayout.java","package android.widget;public class LinearLayout extends android.view.ViewGroup {public LinearLayout(android.content.Context c){super(c);}}");
         sources.put("android/widget/HorizontalScrollView.java","package android.widget;public class HorizontalScrollView extends FrameLayout {public HorizontalScrollView(android.content.Context c){super(c);}public void setHorizontalScrollBarEnabled(boolean v){}}");
         sources.put("android/widget/Button.java","package android.widget;public class Button extends android.view.View {public String text;public Button(android.content.Context c){super(c);}public void setText(String s){text=s;}public void setTextSize(int s){}public void setMinWidth(int w){}public void setMinimumWidth(int w){}public void setAllCaps(boolean b){}}");
         sources.put("android/app/Activity.java","""
             package android.app;
             public class Activity extends android.content.Context {
-                public void onCreate(android.os.Bundle b){}protected void onResume(){}protected void onPause(){}protected void onDestroy(){}
+                public void onCreate(android.os.Bundle b){}protected void onResume(){}protected void onPause(){}protected void onStop(){}protected void onDestroy(){}
+                public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){}
                 public void onWindowFocusChanged(boolean b){}public void onConfigurationChanged(android.content.res.Configuration c){}
-                public android.view.WindowManager getWindowManager(){return new android.view.WindowManager();}public android.view.Window getWindow(){return new android.view.Window();}public android.content.Intent getIntent(){return new android.content.Intent();}
+                public android.content.Intent intent=new android.content.Intent(),launched;
+                public void startActivity(android.content.Intent value){launched=value;}
+                public android.view.WindowManager getWindowManager(){return new android.view.WindowManager();}public android.view.Window getWindow(){return new android.view.Window();}public android.content.Intent getIntent(){return intent;}
                 public void setContentView(android.view.View v){}public void finish(){}public boolean isFinishing(){return false;}public boolean isDestroyed(){return false;}public void setRequestedOrientation(int n){}
             }
             """);
         sources.put("android/app/AlertDialog.java","""
             package android.app;
             public class AlertDialog implements android.content.DialogInterface {
+                public static android.content.DialogInterface.OnClickListener selection;
+                public static android.content.DialogInterface.OnClickListener positive;
+                public static int selected;
+                public static void choose(int n){selection.onClick(new AlertDialog(),n);}
                 public void show(){}public void dismiss(){}
                 public static class Builder {
                     public Builder(Activity a){}public Builder setTitle(String t){return this;}public Builder setMessage(String t){return this;}
-                    public Builder setPositiveButton(String t,android.content.DialogInterface.OnClickListener l){return this;}
+                    public Builder setPositiveButton(String t,android.content.DialogInterface.OnClickListener l){positive=l;return this;}
                     public Builder setNegativeButton(String t,android.content.DialogInterface.OnClickListener l){return this;}
-                    public Builder setSingleChoiceItems(String[] t,int n,android.content.DialogInterface.OnClickListener l){return this;}
+                    public Builder setSingleChoiceItems(String[] t,int n,android.content.DialogInterface.OnClickListener l){selected=n;selection=l;return this;}
                     public Builder setOnCancelListener(android.content.DialogInterface.OnCancelListener l){return this;}
                     public AlertDialog create(){return new AlertDialog();}public AlertDialog show(){return create();}
                 }
@@ -82,20 +110,43 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.put("com/limelight/control/ClientDiagnostics.java","package com.limelight.control;public class ClientDiagnostics {public static final java.util.List<Object[]> records=new java.util.ArrayList<>();public static ClientDiagnostics get(android.content.Context c){return new ClientDiagnostics();}public void record(Object...a){records.add(a);}public void flush(Object...a){}}");
         sources.put("com/limelight/utils/UiHelper.java","package com.limelight.utils;public class UiHelper {public static void applyControlInsets(android.view.View v){}}");
+        sources.put("com/limelight/control/PcIdentity.java","""
+            package com.limelight.control;
+            class PcIdentity {
+                static final String EXTRA_CLIENT="com.limelight.control.PcClient";
+                static PcIdentity open(android.content.Context c,String h,java.security.cert.X509Certificate p,String id){return new PcIdentity();}
+                String auth(String host,String nonce,String codec,String session){return "pc_auth";}
+            }
+            """);
         sources.put("com/limelight/control/OfficeConnection.java","""
             package com.limelight.control;
             public class OfficeConnection implements RemoteInput {
                 public interface Listener {
                     void onReady(int w,int h);void onFrame(OfficeFrame f);void onVideo(OfficeVideoFrame f);
+                    default void onUnsupportedVideo(long seq,int width,int height,boolean reset){}
                     default void onSecuring(){}
+                    default void onInputReady(){}
                     void onState(int w,int h,boolean d,boolean a,String r);void onCapabilities(boolean v);
                     void onError(String s,int c,String m);void onClosed();default void onStatus(OfficeStatus s){}
                 }
-                public boolean version2=true,closed,controllerOnly;public String strategy;public int rateKbps;public int videoErrors;
+                public boolean version2=true,closed,controllerOnly,displayOnly;public String strategy;public int rateKbps;public int videoErrors;
+                public void setDisplayOnly(boolean value){displayOnly=value;}
+                public boolean split=true,inputBound=true;
+                public boolean isVersion4(){return split&&!controllerOnly;}
+                interface PcProof {String auth(String host,String nonce,String codec,String session) throws java.io.IOException,java.security.GeneralSecurityException;}
+                boolean pc,pcInput=true,pcFiles=true;
+                public void setPcPeer(PcProof proof){pc=true;split=false;}
+                public boolean canReconfigure(){return !pc&&version2;}
+                public boolean isMacPeer(){return pc;}
+                public boolean canUseInput(){return pcInput&&!displayOnly;}
+                public boolean canUseFiles(){return pcFiles&&!displayOnly&&!controllerOnly;}
+                String deliverySummary(){return "更新 30 次/秒 · 操作往返 4 ms";}
+                public boolean isInputChannelReady(){return canUseInput()&&(!isVersion4()||inputBound);}
+                public void suspendInput(boolean value){}
                 public final java.util.List<Long> acks=new java.util.ArrayList<>();
                 public final java.util.List<String> configs=new java.util.ArrayList<>(),inputs=new java.util.ArrayList<>();
                 public OfficeConnection(android.content.Context c,String h,java.security.cert.X509Certificate p,Listener l){}
-                public void setControllerOnly(boolean v){controllerOnly=v;}public void configurePolicy(String s,int r){strategy=s;rateKbps=r;}public boolean isVersion3(){return true;}public void start(){}public void close(){closed=true;}public boolean isVersion2(){return version2;}
+                public void setControllerOnly(boolean v){controllerOnly=v;}public void configurePolicy(String s,int r,boolean compact){strategy=s;rateKbps=r;}public boolean supportsCompact(){return true;}public boolean isVersion3(){return true;}public void start(){}public void close(){closed=true;}public boolean isVersion2(){return version2;}
                 public void configureDesktop(int w,int h,boolean d,boolean a,boolean v){configs.add(w+","+h+","+d+","+a+","+v);}
                 public void acknowledgeFrame(long s){acks.add(s);}public void reportVideoError(){videoErrors++;}
                 public void sendMouseAbsolute(int x,int y){inputs.add("absolute:"+x+","+y);}public void sendMouseMove(short x,short y){inputs.add("relative");}
@@ -117,7 +168,25 @@ public final class OfficeActivityLifecycleTest {
                 public OfficeFrame(long s,boolean reset,boolean pixels){sequence=s;this.reset=reset;if(pixels)patches.add(new Object());}
             }
             """);
-        sources.put("com/limelight/control/OfficeVideoFrame.java","package com.limelight.control;public class OfficeVideoFrame {public long sequence;public int width=800,height=400,cursorX=10,cursorY=20;public boolean cursorVisible=true,reset=true;public OfficeVideoFrame(long s){sequence=s;}}");
+        sources.put("com/limelight/control/OfficeVideoFrame.java","package com.limelight.control;public class OfficeVideoFrame {public long sequence;public int width=800,height=400,streamWidth=800,streamHeight=400,cursorX=10,cursorY=20;public byte[] data={0,0,1,65,1};public boolean cursorVisible=true,reset=true;public OfficeVideoFrame(long s){sequence=s;}}");
+        sources.put("android/os/Build.java","package android.os;public class Build {public static class VERSION {public static int SDK_INT=33;}}");
+        sources.put("android/annotation/TargetApi.java","package android.annotation;public @interface TargetApi {int value();}");
+        sources.put("android/graphics/RuntimeShader.java","""
+            package android.graphics;
+            public class RuntimeShader {
+                public static boolean failModel,missingShader;
+                public static int models;
+                public RuntimeShader(String src) {
+                    if(missingShader)throw new NoSuchMethodError("RuntimeShader driver missing");
+                    if(src.contains("half4x4")) {
+                        models++;
+                        if(failModel) throw new IllegalArgumentException("model rejected by driver");
+                    }
+                }
+                public void setFloatUniform(String name,float x,float y){}
+            }
+            """);
+        sources.put("android/graphics/RenderEffect.java","package android.graphics;public class RenderEffect {public static RenderEffect createRuntimeShaderEffect(RuntimeShader src,String name){return new RenderEffect();} }");
         sources.put("com/limelight/control/OfficeDesktopView.java","""
             package com.limelight.control;
             public class OfficeDesktopView extends android.view.View {
@@ -126,25 +195,30 @@ public final class OfficeActivityLifecycleTest {
                 public void setContentVisible(boolean v){content=v;}void apply(Batch b)throws java.io.IOException{}
                 void afterDraw(Runnable r){completions.add(r);}void cancelDraw(){completions.clear();}public void paint(){if(content&&visibility==VISIBLE){var ready=new java.util.ArrayList<>(completions);completions.clear();for(Runnable r:ready)r.run();}}
                 public void close(){cancelDraw();}
-                static class Decoder {Batch decode(OfficeFrame f)throws java.io.IOException{return new Batch(f);}void acceptVideo(long s,int w,int h,boolean r)throws java.io.IOException{}void close(){}}
-                static class Batch {final OfficeFrame frame;final boolean first;Batch(OfficeFrame f){frame=f;first=f.first;}void close(){}}
+                static class Decoder {void enablePcVisuals(){}Batch decode(OfficeFrame f,boolean progressive)throws java.io.IOException{return new Batch(f);}void acceptVideo(long s,int w,int h,boolean r)throws java.io.IOException{}void close(){}}
+                static class Batch {final OfficeFrame frame;final boolean first,exact;Batch(OfficeFrame f){frame=f;first=f.first;exact=!f.jpeg;}void close(){}}
             }
             """);
         sources.put("com/limelight/control/OfficeVideoSurface.java","""
             package com.limelight.control;
             public class OfficeVideoSurface extends android.view.View {
-                public interface Callback{void onRendered(long s);void onFailure();default void onCancelled(){}}
-                public Callback callback;public long sequence;public boolean closed;
-                public OfficeVideoSurface(android.content.Context c){super(c);}public void fit(int w,int h){}
-                public void submit(OfficeVideoFrame f,Callback c){callback=c;sequence=f.sequence;}
-                public void render(){Callback c=callback;callback=null;if(c!=null)c.onRendered(sequence);}
-                public void pause(){Callback c=callback;callback=null;if(c!=null)c.onCancelled();}
+                public interface Callback{void onRendered(long s);void onFailure();default void onFailure(String phase){onFailure();}default void onSoftwareRetry(String phase){}default void onCancelled(){}default void onPresentationTime(long ms){}default void onPresentationDelayed(){}default void onSurfaceLost(){onCancelled();}}
+                public Callback callback,queued;public long sequence,next;public boolean closed;
+                public OfficeVideoSurface(android.content.Context c){super(c);}public void fit(int w,int h,int sw,int sh){}
+                public synchronized void submit(OfficeVideoFrame f,Callback c){
+                    if(callback==null){callback=c;sequence=f.sequence;}
+                    else if(queued==null){queued=c;next=f.sequence;}
+                    else throw new AssertionError("More than two video frames in flight");
+                }
+                public void render(){render(16);}
+                public synchronized void render(long ms){Callback c=callback;long id=sequence;callback=queued;sequence=next;queued=null;if(c!=null){c.onPresentationTime(ms);c.onRendered(id);}}
+                public synchronized void pause(){Callback c=callback,q=queued;callback=queued=null;if(c!=null)c.onCancelled();if(q!=null)q.onCancelled();}
                 public void close(){closed=true;pause();}
             }
             """);
         sources.put("com/limelight/control/OfficeCursorOverlay.java","package com.limelight.control;public class OfficeCursorOverlay extends android.view.View {public int x,y;public boolean shown=true,active,video,edgeMarker;public OfficeCursorOverlay(android.content.Context c,OfficeDesktopView d){super(c);}public void setPosition(int x,int y){this.x=x;this.y=y;}public void setDesktop(int w,int h){}public void setShown(boolean v){shown=v;}public boolean isShownLocally(){return shown;}public void setActive(boolean v){active=v;}public void setVideo(boolean v){video=v;}public void setEdgeMarker(boolean v){edgeMarker=v;}public void close(){active=false;}}");
-        sources.put("com/limelight/control/SessionOverlay.java","package com.limelight.control;public class SessionOverlay {public boolean ready,controlOnly,padHidden,gesture,statsVisible=true;public boolean isGestureActive(){return gesture;}public void setTransportInfo(String v){transport=v;}public String transport;public String info;public final RemoteInput input;public SessionOverlay(android.app.Activity a,android.widget.FrameLayout p,RemoteInput i,Runnable r){input=i;}public void setInfo(String s){info=s;}public void setStatsOffset(int p){}public void setStatsVisible(boolean v){statsVisible=v;}public boolean areStatsVisible(){return statsVisible;}public void setEditing(boolean v){}public void beginSession(){}public void setReady(boolean v){ready=v;}public void cancelInput(){}public void setControlOnly(boolean v){controlOnly=v;}public void setPadHidden(boolean v){padHidden=v;}public void refreshLayout(){}public void close(){}}");
-        sources.put("com/limelight/control/ControlPanel.java","package com.limelight.control;public class ControlPanel {public interface EditorListener{void changed(boolean v);}public boolean ready;public int textOpens;public ControlPanel(android.app.Activity a,android.widget.FrameLayout p,RemoteInput i,EditorListener l){}public void setReady(boolean v){ready=v;}public void cancel(){}public void refreshLayout(){}public void showTextInput(){if(ready)textOpens++;}public void close(){}}");
+        sources.put("com/limelight/control/SessionOverlay.java","package com.limelight.control;public class SessionOverlay {interface Delivery{String sample();} void setDeliverySource(Delivery source){}public boolean ready,controlOnly,padHidden,gesture,statsVisible=true;public boolean isGestureActive(){return gesture;}public void setTransportInfo(String v){transport=v;}public String transport;public String info;public final RemoteInput input;public SessionOverlay(android.app.Activity a,android.widget.FrameLayout p,RemoteInput i,Runnable r){input=i;}public void setInfo(String s){info=s;}public void setStatsOffset(int p){}public void setStatsVisible(boolean v){statsVisible=v;}public boolean areStatsVisible(){return statsVisible;}public void setEditing(boolean v){}public void beginSession(){}public void setReady(boolean v){ready=v;}public void cancelInput(){}public void setControlOnly(boolean v){controlOnly=v;}public void setPadHidden(boolean v){padHidden=v;}public void refreshLayout(){}public void close(){}}");
+        sources.put("com/limelight/control/ControlPanel.java","package com.limelight.control;public class ControlPanel {public interface EditorListener{void changed(boolean v);}public boolean ready;public int textOpens;public ControlPanel(android.app.Activity a,android.widget.FrameLayout p,RemoteInput i,EditorListener l,OfficeConnection connection){}public void setReady(boolean v){ready=v;}public void cancel(){}public void refreshLayout(){}public void showTextInput(){if(ready)textOpens++;}public void close(){}}");
         sources.put("com/limelight/control/ConnectionScreen.java","""
             package com.limelight.control;
             public class ConnectionScreen extends android.widget.FrameLayout {
@@ -165,6 +239,201 @@ public final class OfficeActivityLifecycleTest {
         Path scratch=Files.createTempDirectory("office-activity-jvm-");
         Path classes=Files.createDirectory(scratch.resolve("classes"));
         Map<String,String> sources=baseSources();
+        sources.put("com/limelight/control/FileTransferActivity.java","package com.limelight.control;public class FileTransferActivity extends android.app.Activity{}");
+        sources.put("com/limelight/control/OfflineVoice.java","""
+            package com.limelight.control;
+            final class OfflineVoice {
+                interface Listener {void onReady();void onResult(String text);void onError(String message);}
+                static OfflineVoice current;
+                Listener listener;int stops,cancels;
+                static OfflineVoice start(android.content.Context context,Listener callback) {
+                    current=new OfflineVoice();current.listener=callback;return current;
+                }
+                void stop(){stops++;}void cancel(){cancels++;}
+            }
+            """);
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean requesting,paused;public boolean isRequestingVoicePermission(){return requesting;}public void onHostFocus(){}public boolean onPermissionsResult(int id,String[] names,int[] values){requesting=false;return true;}public void pause(){paused=true;}public void resume(){paused=false;}public void close(){}"));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean hidden,mac;public void setMacPeer(boolean v){mac=v;}public void setHidden(boolean h){hidden=h;}public void close()"));
+        sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public void close()","public void pause(){}public void resume(){}public void close()"));
+        sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public String info;",
+                "public String info,summary=\"\";public void setStreamStatus(String label,String detail){summary=label;info=detail;}public String details(){return summary+info+transport;}"));
+        sources.compute("android/os/Handler.java",(key,s)->s.replace("queue.add(new Entry(r,token))","if(time<=SystemClock.uptimeMillis())queue.add(new Entry(r,token))"));
+        sources.put("com/limelight/control/PurposeAssertions.java","""
+            package com.limelight.control;
+            import android.app.AlertDialog;
+            import android.os.Handler;
+            import android.view.View;
+            import android.widget.Button;
+            import java.lang.reflect.*;
+            import static com.limelight.control.ActivityAssertions.*;
+            final class PurposeAssertions {
+                static void run(Constructor<?> ctor,Method build)throws Exception{
+                    OfficeActivity app=new OfficeActivity();set(app,"root",new android.widget.FrameLayout(app));
+                    set(app,"resumed",true);set(app,"host","fixture.invalid");
+                    Object active=ctor.newInstance(app,"fixture.invalid",null);set(app,"session",active);build.invoke(app,active);
+                    OfficeConnection connection=(OfficeConnection)get(active,"connection");
+                    OfficeConnection.Listener events=(OfficeConnection.Listener)active;
+                    Button mode=(Button)get(app,"modeButton");
+                    ControlPanel panel=(ControlPanel)get(app,"panel");
+                    events.onCapabilities(true);events.onReady(800,400);events.onState(800,400,true,false,"disabled");Handler.drain();
+                    purpose(app,"MOUSE");
+                    check(!mode.enabled&&connection.configs.size()==1,"Initial state alone cannot enable mode changes");
+                    reader(()->events.onFrame(new OfficeFrame(1,true,true)));Handler.drain();((OfficeDesktopView)get(app,"desktop")).paint();
+                    check(mode.enabled&&panel.ready,"Painted desktop must allow a switch");
+                    call(app,"showPurpose");android.content.DialogInterface.OnClickListener old=AlertDialog.selection;
+                    AlertDialog.choose(1);
+                    AlertDialog.selection=null;call(app,"showPurpose");
+                    old.onClick(new AlertDialog(),0);
+                    check(AlertDialog.selection==null&&connection.configs.size()==2&&!mode.enabled&&!panel.ready,
+                            "Neither the toolbar nor a delayed selection may reverse the pending request");
+                    events.onError("frame",-1,"timeout");Handler.drain();
+                    ConnectionScreen error=(ConnectionScreen)get(app,"connectionScreen");
+                    check(connection.closed&&!panel.ready&&error.getVisibility()==View.VISIBLE&&error.retryEnabled&&"frame".equals(error.stage),
+                            "Loss of the transition reply must lead to the retry page on disconnect");
+                    error.retry.run();Object retry=get(app,"session");
+                    OfficeConnection next=(OfficeConnection)get(retry,"connection");
+                    OfficeConnection.Listener fresh=(OfficeConnection.Listener)retry;
+                    fresh.onCapabilities(true);fresh.onReady(800,400);fresh.onState(800,400,true,false,"disabled");Handler.drain();
+                    reader(()->fresh.onFrame(new OfficeFrame(1,true,true)));Handler.drain();((OfficeDesktopView)get(app,"desktop")).paint();
+                    events.onState(800,400,false,false,"disabled");Handler.drain();
+                    old.onClick(new AlertDialog(),2);
+                    check(next.configs.size()==1&&((Button)get(app,"modeButton")).enabled&&"DISPLAY".equals(get(app,"purpose").toString()),
+                            "A stale dialog and state from a disconnected session cannot change a new desktop");
+                    call(app,"showPurpose");AlertDialog.choose(2);fresh.onState(800,400,false,false,"disabled");Handler.drain();
+                    ControlPanel retryPanel=(ControlPanel)get(app,"panel");
+                    check(next.configs.size()==2&&retryPanel.ready&&retryPanel.textOpens==1,"New session may enter text mode normally");
+                    app.onPause();
+                }
+            }
+            """);
+        sources.put("com/limelight/control/VideoQueueAssertions.java","""
+            package com.limelight.control;
+            import android.os.Handler;
+            import java.lang.reflect.*;
+            import java.util.List;
+            import java.util.concurrent.Semaphore;
+            import static com.limelight.control.ActivityAssertions.*;
+            final class VideoQueueAssertions {
+                final OfficeActivity activity=new OfficeActivity();
+                final Object session;
+                final OfficeConnection.Listener events;
+                final OfficeConnection connection;
+                final OfficeVideoSurface video;
+                final OfficeDesktopView desktop;
+                final Semaphore slots;
+                VideoQueueAssertions(Constructor<?> ctor,Method build)throws Exception{
+                    set(activity,"root",new android.widget.FrameLayout(activity));set(activity,"resumed",true);
+                    session=ctor.newInstance(activity,"synthetic.invalid",null);set(activity,"session",session);build.invoke(activity,session);
+                    events=(OfficeConnection.Listener)session;connection=(OfficeConnection)get(session,"connection");
+                    video=(OfficeVideoSurface)get(activity,"video");desktop=(OfficeDesktopView)get(activity,"desktop");
+                    slots=(Semaphore)get(session,"slots");
+                    events.onReady(800,400);events.onState(800,400,true,false,"disabled");Handler.drain();
+                    reader(()->events.onVideo(new OfficeVideoFrame(1)));Handler.drain();
+                    check(slots.availablePermits()==0&&connection.acks.isEmpty(),"Reset needs both slots until the first latch");
+                    video.render();
+                    check(connection.acks.equals(List.of(1L))&&slots.availablePermits()==2,"Reset ACK or ticket lost");
+                }
+                static OfficeVideoFrame delta(long s){OfficeVideoFrame f=new OfficeVideoFrame(s);f.reset=false;return f;}
+                void offer(long s)throws Exception{reader(()->events.onVideo(delta(s)));Handler.drain();}
+                Thread blocked(Runnable work)throws Exception{
+                    Thread t=new Thread(work,"waiting-media-reader");t.setDaemon(true);t.start();
+                    long end=System.nanoTime()+1_000_000_000L;
+                    while(t.isAlive()&&!slots.hasQueuedThreads()&&System.nanoTime()<end)Thread.sleep(1);
+                    check(slots.hasQueuedThreads(),"Media boundary bypassed a pending frame");
+                    return t;
+                }
+                void resume(Thread t)throws Exception{t.join(1000);check(!t.isAlive(),"Reader failed to resume");Handler.drain();}
+                void finish()throws Exception{call(session,"close");Handler.drain();check(slots.availablePermits()==2,"Video ticket leak or double release");}
+                static void run(Constructor<?> ctor,Method build)throws Exception{
+                    VideoQueueAssertions q=new VideoQueueAssertions(ctor,build);
+                    q.offer(2);
+                    check(q.slots.availablePermits()==1,"A small consecutive H delta must leave room for one more");
+                    q.offer(3);
+                    check(q.video.queued!=null&&q.slots.availablePermits()==0&&q.connection.acks.equals(List.of(1L)),"Early submission cannot ACK either delta");
+                    Thread fourth=q.blocked(()->q.events.onVideo(delta(4)));
+                    SessionOverlay overlay=(SessionOverlay)get(q.activity,"overlay");
+                    check(overlay.ready,"A full decoder queue cannot disable controls");
+                    overlay.input.sendKeyboardInput((short)65,(byte)3,(byte)0,(byte)0);
+                    check(q.connection.inputs.contains("key"),"The UI must still forward keys while the reader waits");
+                    q.video.render();q.resume(fourth);
+                    check(q.connection.acks.equals(List.of(1L,2L))&&q.video.sequence==3&&q.video.next==4,"Queue must remain FIFO after one latch");
+                    q.video.render();q.video.render();
+                    check(q.connection.acks.equals(List.of(1L,2L,3L,4L)),"ACK exactly the shown frames in order");
+                    reader(()->q.events.onVideo(new OfficeVideoFrame(0xffffffffL)));Handler.drain();q.video.render();q.offer(0);
+                    check(q.slots.availablePermits()==1,"The uint32 sequence wrap must allow the next delta");
+                    q.video.render();
+                    q.finish();
+                    for(boolean jpeg:new boolean[]{false,true}){
+                        VideoQueueAssertions b=new VideoQueueAssertions(ctor,build);b.offer(2);
+                        OfficeFrame pixels=new OfficeFrame(3,true,true);pixels.jpeg=jpeg;
+                        Thread image=b.blocked(()->b.events.onFrame(pixels));b.video.render();b.resume(image);
+                        check(b.slots.availablePermits()==0&&b.connection.acks.equals(List.of(1L,2L)),"An F or V after H must wait for draw exclusively");
+                        Thread back=b.blocked(()->b.events.onVideo(delta(4)));b.desktop.paint();b.resume(back);
+                        check(b.slots.availablePermits()==0&&b.connection.acks.equals(List.of(1L,2L,3L)),"First H after image media must remain exclusive");
+                        b.video.render();b.finish();
+                    }
+                    OfficeVideoFrame limit=delta(2);limit.width=1920;limit.height=1080;limit.data=new byte[256*1024];
+                    check(OfficeActivity.videoRenderWeight(limit,128L*1024*1024)==1,"1080p at 256 KiB qualifies on an adequate heap");
+                    check(OfficeActivity.videoRenderWeight(limit,127L*1024*1024)==2,"Small heaps must keep H serial");
+                    limit.width=2560;limit.height=1440;
+                    check(OfficeActivity.videoRenderWeight(limit,256L*1024*1024)==2,"Large canvases stay serial even with compact video");
+                    for(String kind:new String[]{"large","tiny","reset","stream","canvas","gap","unsupported"}){
+                        VideoQueueAssertions b=new VideoQueueAssertions(ctor,build);b.offer(2);
+                        OfficeVideoFrame next=delta(3);
+                        switch(kind) {
+                            case "large":next.data=new byte[256*1024+1];break;
+                            case "tiny":next.data=new byte[4];break;
+                            case "reset":next.reset=true;break;
+                            case "stream":next.streamWidth=600;break;
+                            case "canvas":next.width=1024;break;
+                            case "gap":next.sequence=9;break;
+                        }
+                        // The fake decoder admits bad envelopes so the test can check admission independently.
+                        Thread guard=b.blocked(()->{
+                            if(kind.equals("unsupported"))b.events.onUnsupportedVideo(3,800,400,false);
+                            else b.events.onVideo(next);
+                        });
+                        check(b.video.queued==null&&b.connection.videoErrors==0,"Unexpected speculative submission: "+kind);
+                        b.video.render();b.resume(guard);
+                        if(kind.equals("unsupported"))check(b.connection.videoErrors==1&&b.slots.availablePermits()==2,"Unsupported H must drain and recover");
+                        else check(b.slots.availablePermits()==0,"An exceptional H must occupy both tickets: "+kind);
+                        b.finish();
+                    }
+                    for(String end:new String[]{"cancel","pause","close","disconnect","decoder","lost","reverse","wrong-id"}){
+                        VideoQueueAssertions b=new VideoQueueAssertions(ctor,build);b.offer(2);b.offer(3);
+                        OfficeVideoSurface.Callback first=b.video.callback,second=b.video.queued;
+                        Thread waiting=end.equals("decoder")||end.equals("close")||end.equals("disconnect")?
+                                b.blocked(()->b.events.onVideo(delta(4))):null;
+                        boolean recovery=false;
+                        switch(end) {
+                            case "cancel":call(b.session,"cancelRender");break;
+                            case "pause":purpose(b.activity,"MOUSE");b.events.onState(800,400,false,false,"disabled");Handler.drain();break;
+                            case "close":call(b.session,"close");break;
+                            case "disconnect":b.events.onError("fake",-1,"interrupted");break;
+                            case "decoder":first.onFailure();recovery=true;break;
+                            case "lost":second.onSurfaceLost();recovery=true;break;
+                            case "reverse":second.onRendered(3);recovery=true;break;
+                            case "wrong-id":first.onRendered(7);recovery=true;break;
+                        }
+                        if(waiting!=null)b.resume(waiting);
+                        first.onRendered(2);second.onRendered(3);first.onFailure();second.onCancelled();Handler.drain();
+                        check(b.slots.availablePermits()==2&&b.connection.acks.equals(List.of(1L)),"No stale ACK or stranded slot: "+end);
+                        check(b.connection.videoErrors==(recovery?1:0),"Unexpected number of recovery requests: "+end);
+                        if(recovery){
+                            if(waiting==null)b.offer(4);
+                            check(b.video.callback==null&&b.slots.availablePermits()==2,"H must drain without redisplay after failure");
+                            OfficeFrame preview=new OfficeFrame(5,true,true);preview.jpeg=true;
+                            reader(()->b.events.onFrame(preview));Handler.drain();
+                            check(b.connection.acks.equals(List.of(1L)),"No ACK before replacement paint");
+                            b.desktop.paint();
+                            check(b.connection.acks.equals(List.of(1L,5L))&&!(Boolean)get(b.session,"videoShowing"),
+                                    "One compatible image must restore display and ACK after "+end);
+                        }
+                        b.finish();
+                    }
+                }
+            }
+            """);
         sources.put("com/limelight/control/ActivityAssertions.java","""
             package com.limelight.control;
             import java.lang.reflect.*;
@@ -181,31 +450,188 @@ public final class OfficeActivityLifecycleTest {
                     m.invoke(a,java.lang.Enum.valueOf((Class)p,name));
                 }
                 static void reader(Runnable r)throws Exception{Thread t=new Thread(r,"fake-reader");t.setDaemon(true);t.start();t.join(1000);check(!t.isAlive(),"media reader stuck on rendering permit");}
-                public static void run()throws Exception{
+                public static void run(java.security.cert.X509Certificate pin)throws Exception{
                     android.content.res.Resources.metrics.widthPixels=1080;android.content.res.Resources.metrics.heightPixels=2400;
                     OfficeActivity a=new OfficeActivity();set(a,"root",new android.widget.FrameLayout(a));
+                    SpatialVideoLayer layer=new SpatialVideoLayer(a);
+                    OfficeVideoFrame compact=new OfficeVideoFrame(1);
+                    compact.width=1920;compact.height=1080;compact.streamWidth=1280;compact.streamHeight=720;
+                    layer.geometry(compact);layer.setMode(1);
+                    check(layer.effect==null,"ordinary scaling must never allocate the shader");
+                    layer.setMode(2);
+                    check(layer.effect!=null && layer.detail().contains("1280"),"compact raster and GPU enabled");
+                    check(layer.currentMode().contains("增强") && layer.currentMode().contains("GPU"),"active spatial model must be visible to the user");
+                    for(int i=0;i<10;i++)layer.presented(65);
+                    check(layer.effect==null && layer.detail().contains("流畅"),"slow presentation must fall back");
+                    check(layer.currentMode().contains("兼容"),"pacing fallback must be visible to the user");
+                    android.os.Build.VERSION.SDK_INT=32;layer.setMode(2);
+                    check(layer.effect==null && layer.detail().contains("不可用"),"old OS fallback");
+                    android.os.Build.VERSION.SDK_INT=33;layer.setMode(2);layer.clearFrame();
+                    check(layer.effect==null && layer.detail().isEmpty(),"discard the effect after native repair");
+                    layer.setMode(3);layer.geometry(compact);
+                    check(layer.effect!=null && layer.detail().contains("神经网络"),"strong mode on compact H.264");
+                    check(layer.currentMode().contains("神经网络"),"badge must match the active model");
+                    for(int i=0;i<10;i++)layer.presented(43);
+                    check(layer.effect!=null && layer.detail().contains("空间超分"),"slow model falls back to spatial");
+                    layer.clearFrame();layer.geometry(compact);
+                    check(layer.detail().contains("空间超分"),"frame repair does not defeat throttling");
+                    for(int i=0;i<10;i++)layer.presented(63);
+                    check(layer.effect==null && layer.detail().contains("流畅"),"second downgrade");
+                    layer.setMode(3);
+                    check(layer.effect!=null && android.graphics.RuntimeShader.models==1,"explicit retry reuses model");
+                    layer.presented(160);layer.presented(24);layer.presented(24);
+                    check(layer.currentMode().contains("神经网络"),"one cold shader sample is not congestion");
+                    layer.presented(118);layer.presented(113);
+                    check(layer.currentMode().contains("GPU"),"repeated long stalls should reduce only one filter level");
+                    layer.presented(24);layer.presented(105);layer.presented(114);
+                    check(layer.currentMode().contains("兼容"),"stalled fallback should not build a long queue");
+                    layer.setMode(3);
+                    layer.geometry(new OfficeVideoFrame(2));
+                    check(layer.effect==null && layer.detail().contains("原尺寸"),"native video is never filtered");
+                    android.graphics.RuntimeShader.failModel=true;
+                    SpatialVideoLayer incompatible=new SpatialVideoLayer(a);
+                    incompatible.setMode(3);incompatible.geometry(compact);
+                    check(incompatible.effect!=null && incompatible.detail().contains("模型不可用"),"compile failure fallback");
+                    android.graphics.RuntimeShader.failModel=false;
+                    incompatible.setMode(3);
+                    check(incompatible.effect!=null && incompatible.detail().contains("神经网络"),"explicit retry must retry a formerly unavailable model");
+                    android.graphics.RuntimeShader.missingShader=true;
+                    SpatialVideoLayer missingShader=new SpatialVideoLayer(a);
+                    missingShader.setMode(3);missingShader.geometry(compact);
+                    check(missingShader.effect==null && missingShader.detail().contains("普通缩放"),"missing driver method must keep ordinary video");
+                    android.graphics.RuntimeShader.missingShader=false;
+                    SpatialVideoLayer staged=new SpatialVideoLayer(a);
+                    staged.setPlaybackMode(3);
+                    int models=android.graphics.RuntimeShader.models;
+                    for(int i=0;i<20;i++)staged.geometry(compact);
+                    check(staged.effect==null&&staged.currentMode().contains("准备"),"submissions alone cannot warm the GPU");
+                    staged.presented(16);
+                    check(staged.effect==null,"do not compile effects while revealing the first ordinary picture");
+                    staged.geometry(compact);
+                    check(staged.effect!=null&&staged.currentMode().contains("GPU")&&staged.detail().contains("准备"),"first successful ordinary latch unlocks only spatial");
+                    for(int i=0;i<5;i++){staged.presented(20);staged.geometry(compact);}
+                    check(android.graphics.RuntimeShader.models==models,"five spatial samples cannot compile the model");
+                    staged.presented(26);staged.geometry(compact);
+                    check(staged.currentMode().contains("神经网络")&&android.graphics.RuntimeShader.models==models+1,"six smooth spatial latches should enable the model");
+                    staged.presented(20);staged.presented(86);staged.presented(84);
+                    for(int i=0;i<25;i++){staged.geometry(compact);staged.presented(16);}
+                    check(staged.currentMode().contains("GPU")&&staged.detail().contains("流畅"),"neural stall must stick to spatial without auto retry");
+                    staged.presented(84);staged.presented(84);staged.clearFrame();staged.geometry(compact);
+                    check(staged.effect==null&&staged.currentMode().contains("兼容"),"two GPU stalls survive a JPEG repair");
+                    staged.setPlaybackMode(3);staged.geometry(compact);
+                    check(staged.effect==null&&staged.detail().contains("准备"),"explicit retry starts with a clean ordinary frame");
+                    staged.presented(15);staged.geometry(compact);staged.presented(20);staged.presented(61);
+                    for(int i=0;i<25;i++){staged.geometry(compact);staged.presented(15);}
+                    check(staged.currentMode().contains("GPU")&&staged.detail().contains("流畅"),"slow spatial cannot escalate to neural");
+                    staged.setPlaybackMode(3);staged.presented(14);staged.geometry(compact);
+                    for(int i=0;i<12;i++){staged.presented(40);staged.geometry(compact);}
+                    check(!staged.detail().contains("准备")&&staged.currentMode().contains("GPU"),"marginal performance must end observation");
+                    staged.setPlaybackMode(2);staged.geometry(compact);
+                    check(staged.effect==null,"spatial mode also lets ordinary video latch first");
+                    staged.presented(20);staged.geometry(compact);
+                    for(int i=0;i<18;i++){staged.presented(18);staged.geometry(compact);}
+                    check(staged.currentMode().contains("GPU")&&!staged.detail().contains("准备"),"spatial choice cannot escalate");
+                    staged.setPlaybackMode(3);staged.geometry(new OfficeVideoFrame(4));
+                    for(int i=0;i<20;i++)staged.presented(18);
+                    staged.geometry(compact);check(staged.effect==null,"native latches cannot warm compact video");
+                    android.os.Build.VERSION.SDK_INT=32;staged.setPlaybackMode(3);
+                    check(!staged.detail().contains("准备")&&staged.detail().contains("不可用"),"older systems do not offer an unusable warmup");
+                    android.os.Build.VERSION.SDK_INT=33;
+                    SpatialVideoLayer badDriver=new SpatialVideoLayer(a);
+                    badDriver.setPlaybackMode(3);badDriver.geometry(compact);
+                    android.graphics.RuntimeShader.missingShader=true;
+                    badDriver.presented(24);badDriver.geometry(compact);
+                    android.graphics.RuntimeShader.missingShader=false;
+                    check(badDriver.effect==null&&badDriver.detail().contains("不可用"),"failed GPU warmup must stay on ordinary scaling");
+                    badDriver.clearFrame();badDriver.geometry(compact);
+                    check(badDriver.effect==null,"a repaired stream cannot jump over failed GPU warmup into neural");
+                    badDriver.setPlaybackMode(3);badDriver.presented(19);badDriver.geometry(compact);
+                    android.graphics.RuntimeShader.failModel=true;
+                    for(int i=0;i<6;i++){badDriver.presented(23);badDriver.geometry(compact);}
+                    check(badDriver.currentMode().contains("GPU")&&badDriver.detail().contains("模型不可用"),"shader compilation failure keeps the running GPU pass");
+                    android.graphics.RuntimeShader.failModel=false;
+                    badDriver.clearFrame();badDriver.geometry(compact);
+                    check(badDriver.currentMode().contains("GPU")&&!badDriver.detail().contains("准备"),"a failed model stays retired until manual selection");
                     Class<?> type=Class.forName("com.limelight.control.OfficeActivity$Session");
                     Constructor<?> ctor=type.getDeclaredConstructors()[0];ctor.setAccessible(true);
                     Object s=ctor.newInstance(a,"fake",null);set(a,"session",s);
                     Method build=OfficeActivity.class.getDeclaredMethod("buildSessionUi",type);build.setAccessible(true);build.invoke(a,s);
+                    OfficeActivity slow=new OfficeActivity();set(slow,"root",new android.widget.FrameLayout(slow));set(slow,"scaleMode",3);
+                    set(slow,"resumed",true);slow.onWindowFocusChanged(true);
+                    Object slowSession=ctor.newInstance(slow,"fake",null);set(slow,"session",slowSession);build.invoke(slow,slowSession);
+                    OfficeVideoSurface slowTarget=(OfficeVideoSurface)get(slow,"video");
+                    SpatialVideoLayer slowLayer=(SpatialVideoLayer)get(slow,"videoLayer");
+                    OfficeConnection slowConnection=(OfficeConnection)get(slowSession,"connection");
+                    OfficeConnection.Listener slowListener=(OfficeConnection.Listener)slowSession;
+                    reader(()->slowListener.onVideo(compact));Handler.drain();
+                    check(slowLayer.effect==null&&slowLayer.detail().contains("准备"),"office must opt in to staging");
+                    slowTarget.callback.onPresentationTime(16);slowTarget.pause();
+                    reader(()->slowListener.onVideo(compact));Handler.drain();
+                    check(slowLayer.effect==null&&slowConnection.acks.isEmpty(),"cancelled timing callbacks cannot promote or ACK");
+                    slow.onWindowFocusChanged(false);slowTarget.render(12);slow.onWindowFocusChanged(true);
+                    reader(()->slowListener.onVideo(compact));Handler.drain();
+                    check(slowLayer.effect==null,"a hidden frame may ACK but cannot advance the filter");
+                    slowLayer.setPlaybackMode(3);slowTarget.render();
+                    reader(()->slowListener.onVideo(compact));Handler.drain();
+                    check(slowLayer.effect==null,"old choice cannot warm a reselected mode");
+                    slowTarget.render();
+                    long savedTime=android.os.SystemClock.now;
+                    for(int n=0;n<3;n++) {
+                        reader(()->slowListener.onVideo(compact));Handler.drain();
+                        android.os.SystemClock.now+=110;
+                        slowTarget.render(11);
+                    }
+                    check(slowLayer.effect==null&&slowLayer.currentMode().contains("兼容"),"the local decode/UI queue is part of filter cost");
+                    android.os.SystemClock.now=savedTime;
+                    slowLayer.setPlaybackMode(3);
+                    reader(()->slowListener.onVideo(compact));Handler.drain();slowTarget.render();
+                    check(slowLayer.effect==null&&slowConnection.acks.contains(1L),"first ordinary latch should be ACKed before the first shader");
+                    for(int n=0;n<6;n++) {
+                        reader(()->slowListener.onVideo(compact));Handler.drain();
+                        check(slowLayer.currentMode().contains("GPU")&&!slowLayer.currentMode().contains("神经网络"),"real callback path must warm spatial first");
+                        slowTarget.render(20);
+                    }
+                    reader(()->slowListener.onVideo(compact));Handler.drain();
+                    check(slowLayer.currentMode().contains("神经网络")&&!slowTarget.closed,"neural upgrade cannot restart the decoder");
+                    slowConnection.acks.clear();
+                    slowTarget.callback.onPresentationDelayed();Handler.drain();
+                    check(slowLayer.detail().contains("GPU")&&slowConnection.videoErrors==0,"slow model should keep spatial GPU and hardware video");
+                    slowTarget.callback.onPresentationDelayed();Handler.drain();
+                    check(slowLayer.detail().contains("普通缩放")&&slowConnection.videoErrors==0&&(Integer)get(slow,"scaleMode")==3,"ordinary fallback must retain saved settings");
+                    OfficeVideoSurface.Callback lost=slowTarget.callback;
+                    lost.onSurfaceLost();lost.onRendered(1);Handler.drain();
+                    check(slowConnection.videoErrors==1&&slowConnection.acks.isEmpty(),"lost surface cannot strand the current H or acknowledge it");
+                    reader(()->slowListener.onFrame(new OfficeFrame(2,true,true)));Handler.drain();
+                    ((OfficeDesktopView)get(slow,"desktop")).paint();
+                    check(slowConnection.acks.contains(2L),"next complete preview after a lost surface must remain renderable");
+                    slow.onDestroy();ClientDiagnostics.records.clear();
                     OfficeConnection.Listener events=(OfficeConnection.Listener)s;
                     OfficeConnection c=(OfficeConnection)get(s,"connection");
-                    check(c.configs.get(0).startsWith("1920,1080,true,true,"),"portrait phone must request landscape 1920x1080 instead of viewport pixels");
+                    check(c.configs.get(0).equals("1920,1080,true,false,true"),"first config must preserve the PC desktop, independent of phone orientation");
                     OfficeDesktopView png=(OfficeDesktopView)get(a,"desktop");OfficeVideoSurface h=(OfficeVideoSurface)get(a,"video");
                     SessionOverlay overlay=(SessionOverlay)get(a,"overlay");ControlPanel panel=(ControlPanel)get(a,"panel");
                     ConnectionScreen loading=(ConnectionScreen)get(a,"connectionScreen");
                     View chrome=(View)get(a,"chrome");
                     check(loading.getVisibility()==View.VISIBLE&&chrome.getVisibility()!=View.VISIBLE,"connection page is the only active screen at startup");
-                    check(c.strategy.equals("office")&&c.rateKbps==1024,"explicit office policy and 1024kbps default stored before connect");
+                    check(c.strategy.equals("auto")&&c.rateKbps==1024,"auto strategy with conservative fallback while network is unknown");
+                    android.net.ConnectivityManager network=new android.net.ConnectivityManager();
+                    android.net.ConnectivityManager.instance=network;
+                    check(a.suggestedRate()==4096,"unmetered Wi-Fi may use the full 4 Mbps budget");
+                    network.metered=true;
+                    check(a.suggestedRate()==1024,"metered networks protect the mobile allowance");
+                    android.net.ConnectivityManager.instance=null;
                     events.onCapabilities(true);android.os.SystemClock.now=1010;events.onReady(800,400);Handler.drain();
                     check(overlay.info.contains("准备")&&!overlay.info.contains("接收"),"ready must say the host is preparing display mode before state");
-                    android.os.SystemClock.now=1030;events.onState(800,400,true,true,"adapted");Handler.drain();
+                    android.os.SystemClock.now=1030;events.onState(800,400,true,false,"disabled");Handler.drain();
+                    check(overlay.info.contains("保持电脑当前分辨率"),"default stream must explain unchanged desktop");
                     check(overlay.info.contains("正在接收首屏预览"),"state must describe receiving first preview while pixels are absent");
                     check(!panel.ready,"state display=true must still wait for painted pixels");
                     android.os.SystemClock.now=1060;reader(()->events.onFrame(new OfficeFrame(1,true,true)));Handler.drain();
                     check(c.acks.isEmpty()&&!panel.ready,"PNG ACK and inputs must wait for onDraw");
                     check(chrome.getVisibility()!=View.VISIBLE,"decoding the first frame must not show the control screen yet");
                     android.os.SystemClock.now=1120;png.paint();check(c.acks.equals(java.util.List.of(1L))&&panel.ready,"painted PNG must ACK and enable controls");
+                    check(overlay.summary.contains("画面 PNG")&&overlay.summary.contains("键鼠 独立")&&overlay.summary.contains("原生"),
+                            "compact card must identify the actual picture, input path and native output");
                     check(loading.getVisibility()==View.GONE&&chrome.getVisibility()==View.VISIBLE,"painted first frame opens the desktop controls");
                     Object[] started=ClientDiagnostics.records.stream().filter(r->"started".equals(r[3])).findFirst().orElseThrow();
                     check(started[6].toString().contains("ready_ms=10; state_ms=30; first_packet_ms=60; first_draw_ms=120"),"started message must retain deterministic monotonic startup timings outside truncated profile");
@@ -230,17 +656,35 @@ public final class OfficeActivityLifecycleTest {
                     check(c.acks.get(4)==6L,"next F after Surface cancellation must remain receivable");
                     reader(()->events.onVideo(new OfficeVideoFrame(7)));Handler.drain();
                     purpose(a,"MOUSE");check(h.callback!=null,"mode request must finish the active H before pausing");
+                    int pendingSwitch=c.configs.size();
+                    android.widget.Button mode=(android.widget.Button)get(a,"modeButton");
+                    purpose(a,"DISPLAY");purpose(a,"TEXT");
+                    check(c.configs.size()==pendingSwitch&&"MOUSE".equals(get(a,"purpose").toString())&&overlay.controlOnly,
+                            "Do not send the reverse display config or switch locally before the host replies");
+                    check(!mode.enabled&&!panel.ready&&overlay.info.contains("停止"),"Show that the accepted role change is still pending");
+                    events.onState(800,400,true,false,"disabled");Handler.drain();
+                    purpose(a,"DISPLAY");
+                    check((Boolean)get(s,"awaitingState")&&!mode.enabled&&!panel.ready&&c.configs.size()==pendingSwitch,
+                            "A late display=true must not complete a mouse request");
                     h.render();events.onState(800,400,false,false,"disabled");Handler.drain();
+                    check(mode.enabled&&!(Boolean)get(s,"awaitingState"),"Matching state re-enables the mode selector");
                     check(panel.ready&&overlay.controlOnly&&((LocalPointer)get(a,"pointer")).isHover(),"pure mouse state must enable large pad and physical hover without frames");
+                    check(overlay.summary.contains("画面 已停")&&overlay.summary.contains("键鼠 独立"),"mouse-only card must not claim to receive pixels");
                     int configs=c.configs.size();purpose(a,"TEXT");
                     check(c.configs.size()==configs&&panel.ready&&panel.textOpens==1&&overlay.padHidden,"same-config pure text must open locally without awaiting duplicate state");
                     purpose(a,"DISPLAY");check(!panel.ready&&!((LocalPointer)get(a,"pointer")).isHover(),"return to display restores prior hover and gates input");
+                    int displayRequest=c.configs.size();events.onState(800,400,false,false,"disabled");Handler.drain();
+                    purpose(a,"MOUSE");purpose(a,"TEXT");
+                    check(!mode.enabled&&!panel.ready&&c.configs.size()==displayRequest&&(Boolean)get(s,"awaitingState"),
+                            "Old control state cannot undo the display request");
                     events.onState(800,400,true,true,"adapted");Handler.drain();
+                    check(!panel.ready&&!((Boolean)get(s,"awaitingState")),"Display confirmation must still wait for pixels before input");
                     reader(()->events.onFrame(new OfficeFrame(8,true,true)));Handler.drain();png.paint();
+                    check(mode.enabled&&panel.ready,"Restored frame must make future switches usable");
                     int rotationConfigs=c.configs.size();
                     android.content.res.Resources.metrics.widthPixels=2400;android.content.res.Resources.metrics.heightPixels=1080;
                     a.onConfigurationChanged(new android.content.res.Configuration());
-                    check(c.configs.size()==rotationConfigs&&panel.ready&&!((Boolean)get(s,"awaitingState")),"phone rotation changes local layout only, keeping 1920x1080 and ready input");
+                    check(c.configs.size()==rotationConfigs&&panel.ready&&!((Boolean)get(s,"awaitingState")),"phone rotation changes local layout only, preserving the desktop and ready input");
                     android.content.res.Resources.metrics.widthPixels=1080;android.content.res.Resources.metrics.heightPixels=2400;
                     a.onConfigurationChanged(new android.content.res.Configuration());
                     check(c.configs.size()==rotationConfigs&&panel.ready,"rotating back must not resize/rotate PC or reset the stream");
@@ -250,14 +694,16 @@ public final class OfficeActivityLifecycleTest {
                     events.onState(800,400,true,true,"adapted");Handler.drain();
                     reader(()->events.onFrame(new OfficeFrame(10,true,true)));Handler.drain();png.paint();
                     check(panel.ready&&c.acks.contains(10L),"video failure must recover on the same connection");
+                    check(overlay.summary.contains("兼容"),"a recovery must show actual fallback rather than the selected effect");
                     LocalPointer lp=(LocalPointer)get(a,"pointer");
                     OfficeFrame remote=new OfficeFrame(11,false,false);remote.cursorX=75;remote.cursorY=85;
                     final OfficeFrame firstRemote=remote;reader(()->events.onFrame(firstRemote));Handler.drain();png.paint();
                     check(lp.getX()!=75,"cursor frame preceding ownership status must preserve local intent");
                     events.onStatus(new OfficeStatus());Handler.drain();
                     check(lp.getX()==75&&lp.getY()==85,"status after an isolated cursor frame must adopt cached remote cursor");
-                    check(overlay.transport.contains("png")&&overlay.transport.contains("1024")&&overlay.transport.contains("2 台")&&overlay.transport.contains("请求"),"traffic card must expose actual transport, peers and requested dimensions");
+                    check(overlay.transport.contains("PNG 无损图块")&&!overlay.transport.contains("[png]")&&!overlay.transport.contains("video_encode_failed")&&!overlay.transport.contains("nearest_mode")&&overlay.transport.contains("1024")&&overlay.transport.contains("2 台")&&overlay.transport.contains("电脑当前分辨率 800 × 400")&&!overlay.transport.contains("1920"),"traffic card must not present unused protocol dimensions as a request");
                     check(overlay.transport.contains("视频编码失败")&&overlay.transport.contains("平均")&&overlay.transport.contains("兼容显示模式"),"card must explain fallback and display outcome in Chinese and label average FPS");
+                    check(overlay.transport.contains("独立操作"),"connection card must identify an authenticated input channel");
                     overlay.gesture=true;remote=new OfficeFrame(12,false,false);remote.cursorX=95;final OfficeFrame heldRemote=remote;
                     reader(()->events.onFrame(heldRemote));Handler.drain();png.paint();
                     OfficeStatus localStatus=new OfficeStatus();localStatus.remoteCursor=false;events.onStatus(localStatus);events.onStatus(new OfficeStatus());Handler.drain();
@@ -272,6 +718,25 @@ public final class OfficeActivityLifecycleTest {
                     events.onState(1,1,true,false,"disabled");Handler.drain();
                     check(get(a,"session")==retried&&loading.getVisibility()==View.VISIBLE,"retired callbacks cannot reveal controls for the new attempt");
                     a.onPause();
+                    OfficeActivity settings=new OfficeActivity();set(settings,"root",new android.widget.FrameLayout(settings));
+                    Object settingSession=ctor.newInstance(settings,"fake",null);set(settings,"session",settingSession);build.invoke(settings,settingSession);
+                    OfficeConnection configConnection=(OfficeConnection)get(settingSession,"connection");
+                    OfficeConnection.Listener configEvents=(OfficeConnection.Listener)settingSession;
+                    call(settings,"showResolution");
+                    check(android.app.AlertDialog.selected==0,"default resolution choice follows PC");
+                    android.app.AlertDialog.choose(0);
+                    check(configConnection.configs.size()==1,"same selection must not reset the stream");
+                    call(settings,"showResolution");android.app.AlertDialog.choose(1);
+                    check(configConnection.configs.get(1).equals("1920,1080,true,true,true"),"explicit 1080p enables adaptation");
+                    check("1080p".equals(android.content.SharedPreferences.resolution),"resolution shared with main settings");
+                    configEvents.onState(1920,1080,true,true,"exact_mode");Handler.drain();
+                    call(settings,"showResolution");android.app.AlertDialog.choose(0);
+                    check(configConnection.configs.get(2).equals("1920,1080,true,false,true"),"switching back must release host mode");
+                    configEvents.onState(2560,1080,true,false,"disabled");Handler.drain();
+                    check(((SessionOverlay)get(settings,"overlay")).info.contains("2560 × 1080"),"display actual ultrawide dimensions");
+                    check("current".equals(android.content.SharedPreferences.resolution),"restore must persist");
+                    call(settings,"releaseSession");
+                    android.content.SharedPreferences.resolution="1080p";
                     OfficeActivity viewer=new OfficeActivity();set(viewer,"root",new android.widget.FrameLayout(viewer));set(viewer,"displayOnly",true);
                     Object viewing=ctor.newInstance(viewer,"fake",null);set(viewer,"session",viewing);build.invoke(viewer,viewing);
                     OfficeConnection.Listener viewEvents=(OfficeConnection.Listener)viewing;
@@ -280,10 +745,12 @@ public final class OfficeActivityLifecycleTest {
                     OfficeCursorOverlay viewCursor=(OfficeCursorOverlay)get(viewer,"cursor");
                     SessionOverlay viewOverlay=(SessionOverlay)get(viewer,"overlay");
                     check(viewConnection.configs.equals(java.util.List.of("1920,1080,true,false,true"))&&!viewConnection.controllerOnly,"view-only starts with display role and no host mode change");
+                    check(viewConnection.displayOnly,"transport must know view-only before it can request a secondary input connection");
                     check(get(viewer,"panel")==null&&viewOverlay.padHidden,"view-only has no mouse or keyboard UI");
                     viewEvents.onCapabilities(true);viewEvents.onReady(800,400);viewEvents.onState(800,400,true,false,"disabled");Handler.drain();
                     OfficeFrame upper=new OfficeFrame(70,true,true);upper.cursorX=0;upper.cursorY=0;
                     reader(()->viewEvents.onFrame(upper));Handler.drain();viewPng.paint();
+                    check(viewOverlay.summary.contains("键鼠 关闭"),"view-only card must not imply input permission");
                     check(viewCursor.active&&viewCursor.edgeMarker&&viewCursor.shown&&viewCursor.x==0&&viewCursor.y==0,"viewer shows the top-left cursor on the first frame");
                     check(viewConnection.acks.equals(java.util.List.of(70L))&&!viewOverlay.ready&&!viewOverlay.statsVisible,"first painted frame is acknowledged and leaves the calibration corners clear");
                     OfficeFrame lower=new OfficeFrame(71,false,false);lower.cursorX=799;lower.cursorY=399;
@@ -298,12 +765,92 @@ public final class OfficeActivityLifecycleTest {
                     check(viewConnection.inputs.isEmpty(),"view-only cannot emit input even via legacy fallback");
                     viewer.onConfigurationChanged(new android.content.res.Configuration());
                     check(viewConnection.configs.size()==1,"rotating viewer must preserve host dimensions");
+                    android.content.SharedPreferences.resolution=null;
                     viewer.onPause();
+                    OfficeActivity waiting=new OfficeActivity();set(waiting,"root",new android.widget.FrameLayout(waiting));
+                    Object pending=ctor.newInstance(waiting,"fake",null);set(waiting,"session",pending);build.invoke(waiting,pending);
+                    OfficeConnection delayed=(OfficeConnection)get(pending,"connection");delayed.inputBound=false;
+                    OfficeConnection.Listener delayedEvents=(OfficeConnection.Listener)pending;
+                    ControlPanel delayedPanel=(ControlPanel)get(waiting,"panel");
+                    delayedEvents.onReady(800,400);delayedEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                    reader(()->delayedEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();((OfficeDesktopView)get(waiting,"desktop")).paint();
+                    check(delayed.acks.equals(java.util.List.of(1L))&&!delayedPanel.ready,"painting and ACK continue without allowing early input");
+                    delayed.inputBound=true;delayedEvents.onInputReady();Handler.drain();
+                    check(delayedPanel.ready,"late input authentication enables the painted desktop without waiting for another frame");
+                    delayedPanel.requesting=true;waiting.onPause();
+                    check(!delayed.closed&&delayedPanel.paused,"a microphone permission prompt must suspend inputs without losing the desktop");
+                    waiting.onRequestPermissionsResult(101,new String[]{"microphone"},new int[]{-1});waiting.onResume();
+                    check(get(waiting,"session")==pending&&!delayedPanel.paused&&!delayedPanel.requesting,"permission response returns to the original desktop");
+                    delayedPanel.requesting=true;waiting.onPause();call(waiting,"onStop");
+                    check(delayed.closed,"leaving the app during a permission prompt must close the desktop");
+                    delayedEvents.onInputReady();Handler.drain();
+                    check(!delayedPanel.ready,"late side-channel events after pause cannot re-enable controls");
+                    for(boolean inputAllowed:new boolean[]{true,false}) {
+                        OfficeActivity mac=new OfficeActivity();set(mac,"root",new android.widget.FrameLayout(mac));set(mac,"resumed",true);
+                        String client="b".repeat(64);set(mac,"pcClient",client);
+                        Object attached=ctor.newInstance(mac,"mac.invalid",pin);set(mac,"session",attached);build.invoke(mac,attached);
+                        OfficeConnection peer=(OfficeConnection)get(attached,"connection");OfficeConnection.Listener macEvents=(OfficeConnection.Listener)attached;
+                        peer.pcInput=inputAllowed;peer.split=inputAllowed;peer.inputBound=false;
+                        ControlPanel controls=(ControlPanel)get(mac,"panel");OfficeDesktopView screen=(OfficeDesktopView)get(mac,"desktop");
+                        int records=ClientDiagnostics.records.size();
+                        macEvents.onCapabilities(true);macEvents.onReady(800,400);macEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                        reader(()->macEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();screen.paint();
+                        SessionOverlay card=(SessionOverlay)get(mac,"overlay");
+                        if(inputAllowed) {
+                            check(!controls.ready&&card.summary.contains("验证中")&&card.info.contains("Mac v4"),"PC side authentication must gate input");
+                            peer.inputBound=true;macEvents.onInputReady();Handler.drain();
+                            check(card.summary.contains("键鼠 独立")&&card.info.contains("独立连接"),"PC v4 must show the actual channel");
+                        } else check(card.summary.contains("未授权")&&card.info.contains("Mac v3"),"Legacy Mac viewer must report missing input permission");
+                        check(peer.pc&&controls.mac&&controls.ready==inputAllowed&&controls.hidden!=inputAllowed,"PC capabilities must drive visible and usable inputs");
+                        check(records==ClientDiagnostics.records.size(),"must not send Windows client diagnostics to a PC-protocol peer");
+                        call(mac,"openFiles");
+                        check(mac.launched==null&&!peer.closed&&peer.configs.size()==1,"Mac desktop cannot pause display, require explicit confirmation");
+                        android.app.AlertDialog.positive.onClick(new android.app.AlertDialog(),1);
+                        check(mac.launched!=null&&client.equals(mac.launched.getStringExtra(PcIdentity.EXTRA_CLIENT))&&
+                                "mac.invalid".equals(mac.launched.getStringExtra("Host")),"Mac file launch lost pinned identity");
+                        mac.onPause();
+                        check(peer.closed&&!controls.ready,"Mac desktop must release keys and close on background");
+                    }
+                    for(String exit:new String[]{"back","home","failure"}) {
+                        OfficeActivity app=new OfficeActivity();set(app,"root",new android.widget.FrameLayout(app));set(app,"resumed",true);
+                        set(app,"host","unrelated");app.intent.putExtra("ServerCert",new byte[]{9,9,9});
+                        Object owned=ctor.newInstance(app,"active.invalid",pin);set(app,"session",owned);build.invoke(app,owned);
+                        OfficeConnection peer=(OfficeConnection)get(owned,"connection");OfficeConnection.Listener remoteEvents=(OfficeConnection.Listener)owned;
+                        ControlPanel controls=(ControlPanel)get(app,"panel");OfficeDesktopView screen=(OfficeDesktopView)get(app,"desktop");
+                        remoteEvents.onReady(800,400);remoteEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                        reader(()->remoteEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();screen.paint();
+                        LocalPointer pointer=(LocalPointer)get(app,"pointer");pointer.button(1,true);check(pointer.isHeld(),"fixture needs a drag");
+                        check(java.util.Arrays.stream(OfficeActivity.class.getDeclaredMethods()).anyMatch(m->m.getName().equals("openFiles")),"desktop needs a file-browser entry");
+                        call(app,"openFiles");
+                        check(!controls.ready&&!pointer.isHeld()&&app.launched==null,"release controls and wait for host to stop media before switching");
+                        check(peer.configs.get(1).startsWith("1920,1080,false,false,"),"file browser must pause display traffic and display adaptation");
+                        reader(()->remoteEvents.onFrame(new OfficeFrame(2,false,true)));Handler.drain();screen.paint();
+                        check(peer.acks.contains(2L)&&!controls.ready,"in-flight frame must ACK without reopening input");
+                        remoteEvents.onState(800,400,false,false,"disabled");Handler.drain();
+                        check(app.launched!=null&&app.launched.target==FileTransferActivity.class,"explicit file page only");
+                        check("active.invalid".equals(app.launched.getStringExtra("Host"))&&java.util.Arrays.equals(pin.getEncoded(),app.launched.getByteArrayExtra("ServerCert")),"must hand off active host and pin, never stale intent data");
+                        app.onPause();check(!peer.closed&&get(app,"session")==owned,"opening files must not disconnect desktop");
+                        FileTransferActivity page=new FileTransferActivity();page.intent=app.launched;
+                        Method stopped=OfficeActivity.class.getDeclaredMethod("onFilesStopped",android.app.Activity.class,boolean.class);
+                        stopped.invoke(null,new FileTransferActivity(),false);check(!peer.closed,"another file page cannot end this desktop");
+                        stopped.invoke(null,page,true);check(!peer.closed,"an explicit document picker keeps the paused desktop");
+                        if(exit.equals("home")){stopped.invoke(null,page,false);check(peer.closed&&get(app,"session")==null,"Home while in files releases the paused desktop");continue;}
+                        if(exit.equals("failure")){remoteEvents.onError("input",-4,"revoked");Handler.drain();app.onResume();
+                            check(peer.closed&&get(app,"session")==null&&!controls.ready,"a revoked session cannot silently resume");continue;}
+                        app.onResume();
+                        check(!peer.closed&&get(app,"session")==owned&&!controls.ready&&peer.configs.get(2).startsWith("1920,1080,true,false,"),"resume the same desktop but wait for a new frame");
+                        purpose(app,"MOUSE");
+                        check(peer.configs.size()==3&&!((android.widget.Button)get(app,"modeButton")).enabled,"Returning from files cannot race a new role request");
+                        remoteEvents.onState(800,400,true,false,"disabled");Handler.drain();reader(()->remoteEvents.onFrame(new OfficeFrame(3,true,true)));Handler.drain();screen.paint();
+                        check(controls.ready&&((android.widget.Button)get(app,"modeButton")).enabled,"paint restores input after files");app.onPause();check(peer.closed,"ordinary pause must still disconnect");
+                    }
                     Method weight=OfficeActivity.class.getDeclaredMethod("renderWeight",boolean.class,int.class,int.class,long.class);weight.setAccessible(true);
                     check((Integer)weight.invoke(null,false,1920,1080,128L*1024*1024)==1,"1080p PNG on sufficient heap uses one permit");
                     check((Integer)weight.invoke(null,false,1920,1080,127L*1024*1024)==2,"small heap keeps PNG exclusive");
                     check((Integer)weight.invoke(null,false,2560,1440,256L*1024*1024)==2,"large PNG stays exclusive");
                     check((Integer)weight.invoke(null,true,800,400,256L*1024*1024)==2,"JPEG stays exclusive");
+                    PurposeAssertions.run(ctor,build);
+                    VideoQueueAssertions.run(ctor,build);
                     for(String ending:new String[]{"paint","close","cancel","fail","pause"}) {
                         OfficeActivity piped=new OfficeActivity();set(piped,"root",new android.widget.FrameLayout(piped));
                         Object ps=ctor.newInstance(piped,"fake",null);set(piped,"session",ps);build.invoke(piped,ps);
@@ -399,7 +946,9 @@ public final class OfficeActivityLifecycleTest {
         ArrayList<String> arguments=new ArrayList<>();
         arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
         Path source=Path.of("android/app/src/main/java/com/limelight/control");
-        for(String name:new String[]{"OfficeActivity.java","LocalPointer.java","RemoteInput.java","TiltPointer.java","TiltSensor.java"}) arguments.add(source.resolve(name).toString());
+        for(String name:new String[]{"OfficeActivity.java","SpatialVideoLayer.java","LearnedVideoShader.java","LocalPointer.java","RemoteInput.java","TiltPointer.java","TiltSensor.java",
+                "VoiceInput.java","PanelInput.java","Macro.java"}) arguments.add(source.resolve(name).toString());
+        arguments.add("tests/java/OfficeVoiceTest.java");
         for(Map.Entry<String,String> entry:sources.entrySet()) {
             Path file=scratch.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());arguments.add(file.toString());
         }
@@ -407,7 +956,10 @@ public final class OfficeActivityLifecycleTest {
             if(ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,arguments.toArray(String[]::new))!=0)
                 throw new AssertionError("real Activity/fake Android compilation failed");
             try(URLClassLoader loader=new URLClassLoader(new java.net.URL[]{classes.toUri().toURL()},ClassLoader.getPlatformClassLoader())) {
-                try {loader.loadClass("com.limelight.control.ActivityAssertions").getMethod("run").invoke(null);}
+                try {
+                    loader.loadClass("com.limelight.control.ActivityAssertions").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
+                    loader.loadClass("com.limelight.control.OfficeVoiceTest").getMethod("run").invoke(null);
+                }
                 catch(java.lang.reflect.InvocationTargetException e){if(e.getCause() instanceof Error)throw (Error)e.getCause();throw new RuntimeException(e.getCause());}
             }
         } finally {

@@ -167,3 +167,21 @@ def test_scroll_inside_pane_with_static_full_height_sidebars_uses_narrow_copy():
     assert copy[0] == copy[2] == 40
     assert copy[4] < a.width
     assert d.apply(chunks).tobytes() == b.tobytes()
+
+
+def test_matching_static_code_between_edits_is_not_a_scroll():
+    # The repetitive middle matches shifted copies pixel for pixel, but
+    # neither it nor the surrounding rows actually moved.
+    from windows.office_delta import FrameChange
+    before = Image.new('RGB', (512, 540))
+    for row in range(540):
+        before.paste((35 + (row % 24), 42, 56), (0, row, 512, row+1))
+    after = before.copy()
+    after.paste('cyan', (440, 0, 512, 44))
+    after.paste('white', (0, 500, 96, 540))
+    assert FrameChange(before, after).scroll is None
+    e, d = encoder(), Decoder()
+    d.apply(e.encode(before))
+    messages = e.encode(after)
+    assert HEADER.unpack_from(messages[0])[-2] == 0
+    assert d.apply(messages).tobytes() == after.tobytes()

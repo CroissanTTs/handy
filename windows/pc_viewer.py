@@ -10,7 +10,7 @@ from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fit, map_point
 from windows.pc_desktop import update_box
-from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, button, line
+from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, line
 
 SHORTCUTS = (
     ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
@@ -60,16 +60,25 @@ def performance_text(status, stats, rate):
         pending += f'，待写 {traffic_size(stats["pending_bytes"])}'
     timing = (f'解码 {stats["decode_ms"]} ms    收齐到绘制 {stats["local_ms"]} ms    '
               f'{pending}    待解码 {stats["pending_packets"]} 包    待确认 {stats["pending_paints"]} 帧')
-    return '\n'.join((speed, totals, f'{frames}    请求上限 {rate} kbps', timing))
+    channel = '    独立输入通道' if stats.get('split_input') else ''
+    return '\n'.join((speed, totals, f'{frames}    请求上限 {rate} kbps{channel}', timing))
 
 
 def menu(parent, title):
     widget = tk.Menubutton(parent, text=title + ' ▾', bg='#203653', fg=TEXT, activebackground='#304c70',
-                           activeforeground=MINT, relief='flat', padx=10, pady=8, font=('Segoe UI', 10))
-    widget.pack(side='left', padx=(0, 6))
+                           activeforeground=MINT, relief='flat', padx=6, pady=6, font=('Microsoft YaHei UI', -14))
+    widget.pack(side='left', padx=(0, 4))
     dropdown = tk.Menu(widget, tearoff=False, font=('Segoe UI', 10))
     widget.config(menu=dropdown)
     return dropdown
+
+
+def toolbar_button(parent, title, command, side='left'):
+    control = tk.Button(parent, text=title, command=command, bg='#203653', fg=TEXT,
+                        activebackground='#304c70', activeforeground=MINT, disabledforeground='#8192a7',
+                        relief='flat', padx=7, pady=6, font=('Microsoft YaHei UI', -14))
+    control.pack(side=side, padx=(0, 4))
+    return control
 
 
 class Viewer:
@@ -77,14 +86,17 @@ class Viewer:
         self.hub, self.desktop, self.job = hub, desktop, job
         self.address, self.config = job.peer.address, dict(config)
         self.window = tk.Toplevel(hub.window)
-        self.window.title(self.address + '  ·  LAN Remote')
+        platform = {'macos':'Mac', 'windows':'Windows'}.get(desktop.receiver.platform, '远程桌面')
+        self.window.title(f'{platform}  ·  {self.address}  ·  Handy')
         self.window.geometry(f'{min(1280, self.window.winfo_screenwidth()-60)}x{min(820, self.window.winfo_screenheight()-100)}')
-        self.window.minsize(760, 420)
+        self.window.minsize(480, 270)
         self.window.config(bg=BG)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.closed = self.full = False
         features = self.desktop.receiver
         resume = getattr(job, 'resume', None)
+        if resume and resume.geometry:
+            self.window.geometry(resume.geometry)
         self.reconnect_option = tk.BooleanVar(self.window, resume is not None)
         self.connected_at = time.monotonic()
         self.interactive = features.supports('input')
@@ -101,7 +113,7 @@ class Viewer:
         self.note = tk.StringVar(self.window, '点击画面控制  ·  Ctrl + Alt + Home 释放键盘')
         if self.resume_wait:
             self.note.set('画面已恢复  ·  点击画面继续控制')
-        self.clip_job = None
+        self.clip_job = self.pending_clipboard = None
         self.cross_keys = False
         self.win_next = False
         self.clip_option = tk.BooleanVar(self.window, False)
@@ -112,10 +124,10 @@ class Viewer:
         self.paint_ack = None
         self.active_until = self.last_move = 0
         self.frame = self.photo = self.rendered = self.pending_move = None
-        header = tk.Frame(self.window, bg=CARD, padx=10, pady=8)
+        header = tk.Frame(self.window, bg=CARD, padx=6, pady=6)
         header.pack(fill='x')
-        button(header, '断开', self.close, side='right')
-        self.full_button = button(header, '全屏', self.fullscreen, side='right')
+        toolbar_button(header, '断开', self.close, side='right')
+        self.full_button = toolbar_button(header, '全屏', self.fullscreen, side='right')
         picture = menu(header, '画面')
         if features.supports('reconfigure'):
             for title, value in (('自动平衡', 'auto'), ('办公清晰', 'office'), ('视频优先', 'video')):
@@ -152,14 +164,19 @@ class Viewer:
         clip.add_command(label='远端复制内容 → 本机剪贴板', command=lambda: self.exchange(False))
         clip.add_separator()
         clip.add_command(label='取消传输', command=self.cancel_clip)
-        file_button = button(header, '文件', lambda: self.hub.files(self.address))
+        if self.interactive:
+            actions = menu(header, '操作')
+            actions.add_command(label='组合操作与语音输入…', command=self.open_actions)
+        file_button = toolbar_button(header, '文件', self.open_files)
+        self.computers = menu(header, '电脑')
+        self.computers.configure(postcommand=self.computer_menu)
         if not self.interactive:
             keys.master.configure(state='disabled')
             self.note.set('仅查看  ·  远端尚未允许键鼠控制')
         if not self.interactive or not features.supports('clipboard-v1'):
             clip.master.configure(state='disabled')
-        if not features.supports('files-v1'):
-            file_button.state(['disabled'])
+        if not (features.supports('files-v1') or features.supports('files-v2')):
+            file_button.configure(state='disabled')
         footer = tk.Frame(self.window, bg=CARD, padx=12, pady=6)
         footer.pack(side='bottom', fill='x')
         details = line(footer, '', 10, MINT, textvariable=self.info)
@@ -191,8 +208,54 @@ class Viewer:
         for number in (1, 2, 3):
             self.canvas.bind(f'<ButtonPress-{number}>', lambda e, n=number: self.click(e, n, True))
             self.canvas.bind(f'<ButtonRelease-{number}>', lambda e, n=number: self.click(e, n, False))
-        self.canvas.focus_set()
+        if not resume:
+            self.canvas.focus_set()
         self.timer = self.window.after(1, self.poll)
+
+    def computer_menu(self):
+        menu = self.computers
+        menu.delete(0, 'end')
+        menu.add_command(label='连接其他电脑…', command=self.hub.show)
+        menu.add_command(label='并排显示', command=self.hub.tile,
+                         state='normal' if len(self.hub.viewers) > 1 else 'disabled')
+        menu.add_separator()
+        for address, viewer in self.hub.viewers.items():
+            here = viewer is self
+            menu.add_command(label=address + ('  ·  当前' if here else ''),
+                             command=lambda v=viewer: self.hub.switch(v),
+                             state='disabled' if here else 'normal')
+
+    def current(self):
+        return (not self.closed and not self.hub.closed and self.hub.viewers.get(self.address) is self
+                and not self.job.done.is_set() and not self.job.peer.cancelled.is_set())
+
+    def open_files(self, paths=None):
+        if self.current() and (self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2')):
+            self.lost_focus()
+            self.hub.files(self.address, paths=paths, expected_pin=self.job.peer.fingerprint)
+
+    def open_actions(self):
+        if not self.current() or not self.interactive:
+            return
+        from windows.pc_actions import open_actions
+        self.hub.release_others()
+        open_actions(self)
+
+    def action_ready(self, dialog):
+        """Only the focused local tool of this exact live window may submit."""
+        if (not self.current() or not self.interactive or self.engaged or self.native.enabled
+                or self.resume_wait or not self.keyboard.get() or self.clip_job is not None
+                or not self.frame or self.desktop.waiting_for_frame or self.frame_wait
+                or getattr(dialog, 'master', None) is not self.window):
+            return False
+        try:
+            field = self.window.focus_get()
+            return field is not None and field.winfo_toplevel() is dialog
+        except (tk.TclError, KeyError):
+            return False
+
+    def send_actions(self, dialog, events):
+        return self.action_ready(dialog) and self.desktop.send_actions(events)
 
     def fullscreen(self):
         self.release()
@@ -206,6 +269,8 @@ class Viewer:
         self.route()
 
     def configure(self):
+        if not self.current():
+            return
         if not self.desktop.receiver.supports('reconfigure'):
             self.note.set('对端不支持在连接中修改画面上限，请在下次连接前选择')
             return
@@ -213,7 +278,10 @@ class Viewer:
         self.config.update(strategy=self.mode.get(), video=self.mode.get() != 'office' and
                            self.desktop.receiver.supports('h264'),
                            adapt=self.adapt.get(), rate_kbps=self.rate.get())
-        self.hub.rate.set(self.rate.get())
+        self.hub.picture_settings[self.address] = self.rate.get(), self.adapt.get()
+        if self.hub.selected() == self.address and not self.hub.job:
+            self.hub.rate.set(self.rate.get())
+            self.hub.adapt.set(self.adapt.get())
         self.desktop.send(dict(self.config))
         self.canvas.focus_set()
         self.route()
@@ -246,7 +314,7 @@ class Viewer:
 
     def release(self):
         self.native.enabled = False
-        self.pending_move = None
+        self.pending_move = self.pending_clipboard = None
         self.controls.release()
         self.win_next = False
 
@@ -265,12 +333,15 @@ class Viewer:
         if not keep_canvas:
             self.engaged = False
         self.release()
-        if self.clip_job and (self.paste or self.copy):
+        if self.clip_job:
             self.cancel_clip()
+        elif not self.closed and not keep_canvas and self.interactive:
+            self.note.set('点击画面继续控制')
 
     def arm_win(self):
-        if self.resume_wait or self.desktop.waiting_for_frame:
+        if not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
             return
+        self.hub.release_others(self)
         self.keyboard.set(True)
         self.engaged = True
         self.canvas.focus_set()
@@ -296,6 +367,8 @@ class Viewer:
 
     def key(self, vk, params, down):
         # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
+        if hasattr(self, 'native') and not self.native.enabled:
+            return
         keys = self.controls.keys.values()
         if down and vk == 0x24 and any(k in keys for k in (17,162,163)) and any(k in keys for k in (18,164,165)):
             self.release()
@@ -305,7 +378,8 @@ class Viewer:
                 (not self.controls.mac_shortcuts or 0x5b in self.controls.keys) and
                 all(k in (17,162,163) for k in keys) and not self.win_next):
             self.controls.release()
-            self.events.put(('clipboard', vk))
+            self.pending_clipboard = ('clipboard', vk)
+            self.events.put(self.pending_clipboard)
             return
         if self.win_next and down:
             self.win_next = False
@@ -323,8 +397,10 @@ class Viewer:
             return 'break'
 
     def chord(self, codes):
-        if self.resume_wait or self.desktop.waiting_for_frame:
+        if (not self.current() or not self.interactive or self.clip_job
+                or self.resume_wait or self.desktop.waiting_for_frame):
             return
+        self.hub.release_others(self)
         self.controls.chord(*codes)
         self.canvas.focus_set()
         self.route()
@@ -339,26 +415,50 @@ class Viewer:
         self.desktop.send(event)
 
     def exchange(self, push, paste=False, copy=False):
-        if self.resume_wait or self.desktop.waiting_for_frame:
+        if (not self.current() or not self.interactive or not self.job.peer.fingerprint
+                or not self.desktop.receiver.supports('clipboard-v1')
+                or self.resume_wait or self.desktop.waiting_for_frame):
             return
         if self.clip_job:
             self.note.set('正在传输剪贴板内容…')
             return
+        lock = self.hub.clipboard_lock
+        if not lock.acquire(blocking=False):
+            self.note.set('上一次剪贴板操作尚未结束，请稍后再试')
+            return
         self.canvas.focus_set()
         self.release()
         self.paste, self.copy = paste, copy
-        send = self.desktop.send
+        desktop = self.desktop
         modifier = self.controls.shortcut_modifier
-        trigger = (lambda: Controls(send).chord(modifier, 67)) if copy else None
-        self.clip_job = Job(Peer(self.hub.data, self.address),
-                            lambda job: pc_clipboard.exchange(job.peer, push, job.progress, trigger))
+        peer = Peer(self.hub.data, self.address)
+        peer.expected_pin = self.job.peer.fingerprint
+
+        def trigger():
+            if not peer.cancelled.is_set():
+                events = []
+                Controls(events.append).chord(modifier, 67)
+                desktop.send_actions(events)
+
+        def exchange(job):
+            try:
+                return pc_clipboard.exchange(peer, push, job.progress, trigger if copy else None)
+            finally:
+                lock.release()
+
+        try:
+            self.clip_job = Job(peer, exchange)
+        except Exception:
+            lock.release()
+            raise
 
     def cancel_clip(self):
         if self.clip_job:
             self.clip_job.peer.cancel()
             self.clip_job = None
-            self.route()
-            self.note.set('已取消剪贴板传输')
+            if not self.closed:
+                self.route()
+                self.note.set('已取消剪贴板传输')
 
     def bounds(self):
         return self.canvas.winfo_width(), self.canvas.winfo_height()
@@ -368,7 +468,7 @@ class Viewer:
             return map_point(self.bounds(), self.frame[1].size, event.x, event.y, bool(self.controls.buttons))
 
     def move(self, event):
-        if not self.resume_wait and self.window.focus_get() == self.canvas:
+        if self.engaged and not self.clip_job and not self.resume_wait and self.window.focus_get() == self.canvas:
             self.pending_move = self.point(event)
             now = time.perf_counter()
             self.active_until = now + .08
@@ -383,8 +483,14 @@ class Viewer:
             self.desktop.send(dict(type='move_abs', x=x, y=y))
 
     def click(self, event, number, down):
+        if not self.current():
+            return
         point = self.point(event)
         if point is not None:
+            if down:
+                self.hub.release_others(self)
+                if self.clip_job:
+                    self.cancel_clip()
             if self.resume_wait:
                 if down:
                     # The first click only arms the restored desktop. A previous
@@ -404,7 +510,8 @@ class Viewer:
 
     def wheel(self, event):
         point = self.point(event)
-        if point is not None and not self.resume_wait and self.window.focus_get() == self.canvas:
+        if (point is not None and self.engaged and not self.clip_job and not self.resume_wait
+                and self.window.focus_get() == self.canvas):
             self.pending_move = None
             shift = event.state & 1
             self.desktop.send(dict(type='pointer_wheel', x=point[0], y=point[1],
@@ -483,6 +590,8 @@ class Viewer:
             self.cursor()
 
     def poll(self):
+        if self.closed:
+            return
         started = time.perf_counter()
         if self.job.done.is_set():
             plan = None
@@ -491,10 +600,9 @@ class Viewer:
                 prior = self.job.resume
                 attempts = prior.attempts if prior and time.monotonic() - self.connected_at < 60 else 0
                 plan = Reconnect(self.address, self.job.peer.fingerprint, dict(self.config),
-                                 self.keyboard.get(), self.mac_keys.get(), attempts)
-            self.close(self.job.error or '连接已结束')
-            if plan:
-                self.hub.reconnect(plan)
+                                 self.keyboard.get(), self.mac_keys.get(), attempts,
+                                 '' if self.full else self.window.geometry())
+            self.close(self.job.error or '连接已结束', plan=plan)
             return
         self.wait_for_display()
         while not self.events.empty():
@@ -503,12 +611,14 @@ class Viewer:
                 self.keyboard.set(False)
                 self.route()
             elif isinstance(item, tuple):
-                if self.window.focus_get() == self.canvas:
+                if (item is self.pending_clipboard and self.engaged and self.cross_keys
+                        and self.native.enabled and self.window.focus_get() == self.canvas):
+                    self.pending_clipboard = None
                     self.exchange(item[1] == 86, paste=item[1] == 86, copy=item[1] == 67)
             elif isinstance(item, str):
                 self.note.set(item)
-            elif self.desktop.receiver.supports('files-v1'):
-                self.hub.files(self.address, paths=item)
+            elif self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2'):
+                self.open_files(paths=item)
             else:
                 self.note.set('接收端暂不支持文件传输')
         self.flush_move()
@@ -541,7 +651,7 @@ class Viewer:
         delay = 1 if started < self.active_until or not self.desktop.frames.empty() else 15
         self.timer = self.window.after(delay, self.poll)
 
-    def close(self, reason='已断开远程桌面'):
+    def close(self, reason='已断开远程桌面', *, plan=None):
         if self.closed:
             return
         self.closed = True
@@ -553,7 +663,5 @@ class Viewer:
         self.native.close()
         self.job.peer.cancel()
         self.window.destroy()
-        self.hub.viewer = None
-        if not self.hub.closed:
-            self.hub.note.set(reason)
-            self.hub.show()
+        if hasattr(self.hub, 'viewer_closed'):
+            self.hub.viewer_closed(self, reason, plan)

@@ -216,7 +216,7 @@ def test_resume_does_not_retry_denials_or_late_busy(service, monkeypatch, code, 
     monkeypatch.setattr(receiver, '_frames_v2', reply)
     attempt = Peer(peer.data, peer.address, peer.port, resume_pin=peer.fingerprint)
     with pytest.raises(PeerError) as error:
-        Desktop(attempt).run(configuration())
+        Desktop(attempt, split=False).run(configuration())  # Scripted Mac v3.
     assert not transient(error.value) and not receiver.pc_pairs.reviews()
 
 

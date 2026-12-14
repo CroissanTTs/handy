@@ -19,11 +19,12 @@ def test_chunked_plane_and_reuse_preserve_every_rgb_row(size):
         assert Image.frombytes('RGB', size, plane, 'raw', 'RGB', plane.line_size, 1).tobytes() == raw
 
 
-def test_partial_rgb_write_recovers_same_access_units_and_stays_on_fallback(monkeypatch):
+def test_partial_rgb_write_restores_every_source_byte_and_stays_on_fallback(monkeypatch):
     from windows import office_video
     enc = H264Encoder(641, 361)
     ref = H264Encoder(641, 361)
     ref._pack = False
+    decoders = [av.CodecContext.create('h264','r') for _ in range(2)]
     failures = []
     def incompatible(image, frame):
         failures.append(1)
@@ -34,7 +35,17 @@ def test_partial_rgb_write_recovers_same_access_units_and_stays_on_fallback(monk
             if n == 2:
                 assert enc._pack
                 monkeypatch.setattr(office_video, '_pack_rgb', incompatible)
-            assert enc.encode(image) == ref.encode(image)
+            # Slice-level VBV may choose different quantizers across worker
+            # schedules. Compare the actual encoder input at byte precision,
+            # then verify both resulting streams decode continuously.
+            a, b = enc.encode(image), ref.encode(image)
+            assert enc._rgb.to_image().tobytes() == ref._rgb.to_image().tobytes()
+            assert enc._rgb.to_image().crop((0,0,641,361)).tobytes() == image.tobytes()
+            for decoder, packet in zip(decoders, (a,b)):
+                picture, = decoder.decode(av.Packet(packet))
+                assert (picture.width,picture.height) == (642,362)
+                r,g,b = picture.to_image().getpixel((n*3+40,60))
+                assert r>190 and 135<g<210 and b<105
         assert not enc._pack and failures == [1]
     finally:
         enc.close()
@@ -137,3 +148,59 @@ def test_rate_control_only_accelerates_on_high_bandwidth_and_healthy_feedback(
         assert (picture.width, picture.height) == image.size
     finally:
         e.close()
+
+@pytest.mark.parametrize('source,target', [((1920,1080),(1280,720)),((1081,1931),(720,1288))])
+def test_scaled_video_conversion_fuses_resize_without_changing_native_canvas(source,target,monkeypatch):
+    encoder=H264Encoder(*target,bitrate=2000000)
+    decoder=av.CodecContext.create('h264','r')
+    original=Image.Image.resize
+    calls=[]
+    def capture(self,*args,**kwargs):
+        calls.append((self.size,args[0]))
+        return original(self,*args,**kwargs)
+    monkeypatch.setattr(Image.Image,'resize',capture)
+    try:
+        data=Image.new('RGB',source,'#c13070')
+        ImageDraw.Draw(data).rectangle((source[0]//2,source[1]//2,*source), fill='#2266dd')
+        expected=data.tobytes()
+        for n in range(4):
+            if n==2:
+                class WithoutScale:
+                    def reformat(self,*args,**kwargs):
+                        raise TypeError("simulated older conversion library")
+                encoder.converter=WithoutScale()
+            compressed=encoder.encode_compact(data)
+            decoded,=decoder.decode(av.Packet(compressed))
+            assert (decoded.width,decoded.height)==target
+            assert data.tobytes()==expected
+            assert calls==[(source,target)]*max(0,n-1)
+            for fraction in (.25,.75):
+                color=decoded.to_image().getpixel(tuple(round(fraction*i) for i in target))
+                before=data.getpixel(tuple(round(fraction*i) for i in source))
+                assert max(abs(a-b) for a,b in zip(color,before))<=13
+        with pytest.raises(ValueError):
+            encoder.encode_compact(Image.new('RGB',(256,256),'black'))
+    finally:
+        encoder.close()
+
+def test_mobile_auto_avc_cadence_uses_new_pictures_not_capture_ticks(monkeypatch):
+    from windows.office_adaptive import AdaptiveEncoder
+    encoder=AdaptiveEncoder(enable_video=True)
+    encoder.mobile_tiles=True
+    encoder.configure_strategy('auto',4096)
+    encoder.policy.fps,encoder.policy.quality=60,92
+    monkeypatch.setattr(H264Encoder,'encode',lambda *args:b'unit')
+    desktop=Image.new('RGB',(640,360),'orange')
+    try:
+        for i in range(150):
+            picture=encoder._h264(desktop,(0,0,False),i/30)[0][1]
+            assert encoder.video_fps==30
+            assert picture[1]==(3 if not i else 2), 'Stable 30 Hz must not reconfigure every two seconds'
+        for i in range(180):
+            encoder._h264(desktop,(0,0,False),5+i/60)
+        assert encoder.video_fps==45, 'Keep more bandwidth for sustained high refresh'
+        for i in range(120):
+            encoder._h264(desktop,(0,0,False),8+i/30)
+        assert encoder.video_fps==30
+    finally:
+        encoder.close()

@@ -47,3 +47,8 @@ pc-peers.json
 targets.json
 sunshine.conf
 sunshine_state.json
+/voice/
+/ipad/Vendor/
+/ipad/Sources/OfficeDisplayCore/VoiceAssets/
+*.onnx
+*.aar

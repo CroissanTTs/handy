@@ -1,0 +1,239 @@
+"""Tiny synthetic installation trees. No real exe, microphone, signing key or dist."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import zipfile
+
+import pytest
+
+from scripts import package_windows as release
+from windows import voice_engine
+
+
+def put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+@pytest.fixture
+def voice(tmp_path, monkeypatch):
+    names = set(voice_engine.ASSETS) | {
+        'sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
+        'ONNXRuntime-LICENSE.txt', 'ONNXRuntime-ThirdPartyNotices.txt',
+    }
+    lock, runtime = {}, {}
+    for name in names:
+        data = name.encode('ascii')
+        put(tmp_path/'voice'/name, data)
+        digest = sha256(data).hexdigest()
+        if name in voice_engine.ASSETS:
+            runtime[name] = digest
+        if not name.endswith('.dll'):
+            lock[name] = {'size': len(data), 'sha256': digest}
+    # An unrelated pinned input must not become part of this platform's release.
+    lock['mobile.txt'] = {'size': 1, 'sha256': sha256(b'x').hexdigest()}
+    put(tmp_path/'voice/mobile.txt', b'x')
+    put(tmp_path/'voice/unused.dll', b'x')
+    put(tmp_path/'voice/session.wav', b'x')
+    put(tmp_path/'scripts/voice.lock.json', json.dumps(lock).encode())
+    monkeypatch.setattr(voice_engine, 'ASSETS', runtime)
+    return names
+
+
+def test_voice_only_copies_pinned_nine_files(tmp_path, voice):
+    stage = tmp_path/'stage'
+    release.copy_voice(tmp_path, stage)
+    assert len(voice) == 9
+    assert {f.name for f in (stage/'voice').iterdir()} == voice
+
+
+@pytest.mark.parametrize('name', ['Whisper-LICENSE.txt', 'onnxruntime.dll', 'base-encoder.int8.onnx'])
+def test_changed_voice_file_blocks_delivery(tmp_path, voice, name):
+    path = tmp_path/'voice'/name
+    path.write_bytes(b'?' * path.stat().st_size)
+    with pytest.raises(ValueError):
+        release.copy_voice(tmp_path, tmp_path/'stage')
+
+
+def test_disagreeing_model_hashes_block_delivery(tmp_path, voice):
+    path = tmp_path/'scripts/voice.lock.json'
+    lock = json.loads(path.read_text())
+    lock['base-encoder.int8.onnx']['sha256'] = '0' * 64
+    path.write_text(json.dumps(lock))
+    with pytest.raises(ValueError):
+        release.copy_voice(tmp_path, tmp_path/'stage')
+
+
+@pytest.mark.parametrize('pc', [True, False])
+@pytest.mark.parametrize('with_voice', [True, False])
+def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, pc, with_voice):
+    name = 'HandyPC.exe' if pc else 'LANRemote.exe'
+    stage = tmp_path/'stage'
+    exe = put(stage/name, b'fake')
+    calls = []
+    def invoke(args, **options):
+        assert Path(args[0]) == exe and options['cwd'] == stage
+        assert options['creationflags'] & 0x08000000 and options['check']
+        assert 0 < options['timeout'] <= 120
+        calls.append(args[1])
+        if args[1] == '--synthetic-codec-check':
+            report = Path(args[2])
+            assert not report.is_relative_to(stage)
+            report.write_text(json.dumps({'synthetic_frames': 8, 'encoded_bytes': 128, 'size': [1920, 1080]}))
+    monkeypatch.setattr(subprocess, 'run', invoke)
+    release.self_checks(exe, tmp_path, with_voice)
+    assert calls == ['--synthetic-codec-check'] + (['--synthetic-voice-check'] if with_voice else [])
+
+
+def test_zero_exit_without_codec_receipt_is_rejected(tmp_path, monkeypatch):
+    exe = put(tmp_path/'stage/LANRemote.exe', b'fake')
+    monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: None)
+    with pytest.raises((RuntimeError, OSError)):
+        release.self_checks(exe, tmp_path, False)
+
+
+def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
+    src = tmp_path/'old'
+    stage = tmp_path/'new'
+    for name in ('LANRemote.exe', '_internal/base_library.zip', 'voice/onnxruntime.dll',
+                 'connection.json', 'old.log', 'pc-authorized.json', '_internal/.cache/notes.txt',
+                 '_internal/voice/unknown.txt', '_internal/some.onnx', '_internal/__pycache__/x.pyc',
+                 '_internal/secret.key', '_internal/recording.wav', '_internal/paired-state.json',
+                 '_internal/paired-state.backup-abcd.json', '_internal/state.json',
+                 '_internal/handy-actions.json', '_internal/credentials/test.bin',
+                 '_internal/display-leases/display-abc.json', '_internal/client-diagnostics.jsonl.1',
+                 '_internal/apps.json', '_internal/sunshine.conf'):
+        put(src/name, b'fixture')
+    release.copy_runtime(src, stage, 'LANRemote')
+    assert {f.relative_to(stage).as_posix() for f in stage.rglob('*') if f.is_file()} == {
+        'LANRemote.exe', '_internal/base_library.zip'}
+
+
+def test_reviewed_source_list_matches_product_inputs():
+    wanted = set(release.source_paths(release.ROOT, release.BUILD))
+    assert {'scripts/package-handy-pc.py', 'scripts/package_windows.py', 'scripts/package.ps1',
+            'scripts/prepare-voice.py', 'scripts/voice.lock.json', 'scripts/handy-share-temporary.ps1',
+            'tests/test_packaging_windows.py', 'tests/test_pc_combo.py', 'tests/java/OfficeVoiceTest.java',
+            'tests/android/HandyAppProbe.java', 'tests/native/capture.c', 'windows/file_access.py',
+            'windows/pc_actions.py', 'windows/voice_engine.py', 'windows/codec_check.py', 'docs/files-v2.md',
+            'native/include/stdio.h', 'patches/android.patch', 'ipad/Package.swift', 'docs/combo-012.md'} <= wanted
+    for name in wanted:
+        assert (release.ROOT/name).is_file()
+        assert not name.startswith('android/')
+        assert not set(Path(name).parts) & {'voice', 'build', 'dist', '.cache', '__pycache__'}
+        assert not name.endswith(('.onnx', '.key', '.pyc', '.dll', '.log', '.pem', '.pfx'))
+
+
+def test_verified_sunshine_omits_runtime_state(tmp_path):
+    archive = tmp_path/'.cache/sunshine-windows.zip'
+    archive.parent.mkdir()
+    with zipfile.ZipFile(archive, 'x') as z:
+        for name in ('sunshine.exe', 'assets/configuration.txt', 'config/apps.json', 'sunshine.log',
+                     'credentials.dat', 'cert.pem', 'sunshine_state.json'):
+            z.writestr('Sunshine/' + name, b'fixture')
+    lock = {'downloads': {'sunshine': {'file': archive.name, 'sha256': sha256(archive.read_bytes()).hexdigest()}}}
+    put(tmp_path/'dependencies.lock.json', json.dumps(lock).encode())
+    stage = tmp_path/'stage'
+    release.copy_sunshine(tmp_path, stage, tmp_path/'expand')
+    assert {f.relative_to(stage).as_posix() for f in stage.rglob('*') if f.is_file()} == {
+        'Sunshine/sunshine.exe', 'Sunshine/assets/configuration.txt'}
+
+
+def test_names_and_transport_compatibility():
+    assert release.BUILD == '0.12.0-rc.1'
+    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.12.0-rc.1'
+    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.12.0-rc.1'
+    for path in ('windows/start.cmd', 'windows/firewall.ps1'):
+        assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
+
+
+@pytest.mark.parametrize('pc', [True, False])
+def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, pc, monkeypatch):
+    program = 'HandyPC' if pc else 'LANRemote'
+    commands = []
+    def invoke(args, **kwargs):
+        assert kwargs['check'] and kwargs['creationflags'] & 0x08000000
+        commands.append(args)
+    monkeypatch.setattr(subprocess, 'run', invoke)
+    release.freeze(tmp_path, tmp_path/'scratch', tmp_path/'bin', program, pc)
+    command, = commands
+    assert '--windowed' in command and '--onedir' in command and 'av' in command
+    assert command[command.index('--name') + 1] == program
+    if pc:
+        assert command[-1] == 'windows/pc_share.py'
+        assert 'handy-share-temporary.ps1' in command[command.index('--add-data') + 1]
+    else:
+        assert command[-1] == 'windows/host.py' and 'pystray._win32' in command
+
+
+@pytest.mark.parametrize('pc,with_voice', [(True, True), (True, False), (False, True), (False, False)])
+def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
+    files = ['LICENSE', 'README.md', 'dependencies.lock.json', 'docs/handy-pc.md',
+             'docs/pc-mouse-check.md', 'docs/desktop-input-check.html', 'scripts/voice.lock.json',
+             'scripts/package-sources.txt', 'windows/firewall.ps1', 'windows/start.cmd',
+             'windows/rtsp-60s-test.cmd', 'windows/rtsp-10s-baseline.cmd', 'tests/android/HandyAppProbe.java']
+    for filename in files:
+        if not (tmp_path/filename).exists():
+            put(tmp_path/filename, b'fixture')
+    put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
+    put(tmp_path/'docs/release-0.12.0-rc.1.md', b'new release')
+    for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
+                    'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
+        put(tmp_path/private, b'private')
+    stage = tmp_path/release.product_name(release.BUILD, pc, True)
+    release.copy_sources(tmp_path, stage, release.BUILD, pc, True)
+    if with_voice:
+        release.copy_voice(tmp_path, stage)
+    archive = release.write_archive(stage, with_voice)
+    with zipfile.ZipFile(archive) as z:
+        prefix = stage.name + '/'
+        assert all(path.startswith(prefix) for path in z.namelist())
+        entries = {path[len(prefix):] for path in z.namelist()}
+        assert {name for name in entries if name.startswith('voice/')} == (
+            {'voice/' + name for name in voice} if with_voice else set())
+        assert {name for name in entries if name.startswith('source/')} == {
+            'source/' + name for name in files + ['docs/release-0.12.0-rc.1.md']}
+        if not pc:
+            assert {'start.cmd', 'firewall.ps1'} <= entries
+            assert z.read(prefix + 'README.md') == b'new release'
+        manifest = z.read(prefix + 'SHA256SUMS.txt').decode('utf8').splitlines()
+        assert len(manifest) == len(entries) - 1
+        for line in manifest:
+            digest, relative = line.split('  ', 1)
+            assert sha256(z.read(prefix + relative)).hexdigest() == digest
+
+
+def test_unexpected_voice_file_blocks_archive(tmp_path, voice):
+    stage = tmp_path/'stage'
+    release.copy_voice(tmp_path, stage)
+    put(stage/'voice/unexpected.txt', b'private')
+    with pytest.raises(ValueError):
+        release.write_archive(stage, True)
+    assert not (tmp_path/'stage.zip').exists()
+
+
+@pytest.mark.parametrize('name', ['../outside.py', 'android/local.properties', 'windows/.cache/old.py',
+                                  'windows/handy-actions.json', 'voice/base-tokens.txt'])
+def test_manifest_cannot_reintroduce_private_paths(tmp_path, name):
+    put(tmp_path/'scripts/package-sources.txt', name.encode())
+    with pytest.raises(ValueError):
+        list(release.source_paths(tmp_path, release.BUILD))
+
+
+@pytest.mark.parametrize('include_voice', [False, True])
+def test_optional_android_bundle_cannot_reuse_an_apk_from_other_mode(tmp_path, include_voice):
+    apk = tmp_path/'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk'
+    apk.parent.mkdir(parents=True)
+    with zipfile.ZipFile(apk, 'x') as z:
+        z.writestr('fixture.txt', b'fixture')
+        if include_voice:
+            for name in release.MODELS + release.NOTICES:
+                z.writestr('assets/voice/' + name, b'fixture')
+    stage = tmp_path/'stage'
+    with pytest.raises(ValueError):
+        release.copy_apk(tmp_path, stage, release.BUILD, not include_voice)
+    assert not stage.exists()
+    standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
+    assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

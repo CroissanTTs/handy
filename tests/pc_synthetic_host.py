@@ -125,6 +125,8 @@ class Pattern:
 
 
 class SyntheticReceiver(OfficeReceiver):
+    pc_split = False  # This intentionally v3-only probe has no side-channel reader.
+
     def __init__(self, folder, bind, peer, port=47993):
         # A new private temporary directory only, never an existing host identity.
         data = Path(folder)

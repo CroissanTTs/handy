@@ -5,17 +5,21 @@ import queue
 import threading
 import time
 import weakref
+import zlib
 
 from PIL import Image
 
 from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
+from windows.office_input import validate_input
 from windows.office_input_queue import LatestInputQueue
 from windows.pc_client import PeerError, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
 from windows.pc_controls import fit
 
 
 MEDIA_PONG_INTERVAL = 3.0
+MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config'))
+CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1'))
 
 
 def configuration(strategy='auto', adapt=False, rate=4096):
@@ -72,9 +76,12 @@ class VideoError(Exception):
 
 class ReceiverFeatures:
     """Optional UI hints. The host still enforces its own permissions."""
-    def __init__(self, ready=None):
+    def __init__(self, ready=None, *, request_control=True):
         ready = ready or {}
+        self._request_control = request_control
         self.platform = ready.get('platform', '')
+        if not isinstance(self.platform, str) or len(self.platform) > 64:
+            raise PeerError('接收端平台信息无效')
         features = ready.get('capabilities')
         if 'capabilities' in ready:
             if (not isinstance(features, list) or len(features) > 64
@@ -83,10 +90,18 @@ class ReceiverFeatures:
             self.features = frozenset(features)
         else:
             self.features = None
+        if ready.get('codec') == 'adaptive-v4':
+            if self.platform not in ('windows', 'macos'):
+                raise PeerError('双通道桌面接收端不兼容')
+            self.features = self.features or frozenset()
+            if not {'input', 'input-v1'} <= self.features:
+                self.features = self.features.difference(CONTROL_FEATURES)
         limit = ready.get('fps_limit')
         self.fps_limit = limit if type(limit) is int and 0 < limit <= 240 else None
 
     def supports(self, name):
+        if not self._request_control and name in CONTROL_FEATURES:
+            return False
         if self.features is not None:
             return name in self.features
         # The early four-fps Apple prototype closes its stream on a second
@@ -97,12 +112,16 @@ class ReceiverFeatures:
 
 
 class Decoder:
-    def __init__(self, *, source_platform=''):
+    def __init__(self, *, source_platform='', dict_tiles=False):
         self._restart_after_tiles = source_platform == 'macos'
         self.canvas = self.snapshot = self.video = self.partial = None
         self._native_frame = None
         self._rgb = self._scaled_rgb = None
         self.tiles = {}
+        # Only packed patches supply exact dictionary bytes. Decoded PNG, JPEG and
+        # video pixels must never silently become a basis for another patch.
+        self._dictionaries = {} if dict_tiles else None
+        self.packed_frame = False
         self.dirty = False
         self._box = None
 
@@ -112,6 +131,37 @@ class Decoder:
         else:
             l, t, r, b = self._box
             self._box = min(l, box[0]), min(t, box[1]), max(r, box[2]), max(b, box[3])
+
+    def _clear_tiles(self):
+        self.tiles.clear()
+        if self._dictionaries is not None:
+            self._dictionaries.clear()
+
+    def _packed_tile(self, source, slot, payload, width, height):
+        expected = width * height * 3
+        if (self._dictionaries is None or not 1 <= source <= 257
+                or not 6 <= len(payload) <= expected + 128):
+            raise PeerError('无效的压缩图块')
+        # zlib accepts an unused zdict on a plain stream. Require the wire
+        # dictionary flag and Adler-32 to agree with the source slot.
+        if bool(payload[1] & 0x20) != (source != 257):
+            raise PeerError('压缩图块字典不匹配')
+        basis = None
+        if source != 257:
+            basis = self._dictionaries.get(source)
+            if basis is None or int.from_bytes(payload[2:6], 'big') != zlib.adler32(basis):
+                raise PeerError('压缩图块字典不匹配')
+        try:
+            stream = zlib.decompressobj(zdict=basis) if basis is not None else zlib.decompressobj()
+            raw = stream.decompress(payload, expected + 1)
+        except zlib.error as exc:
+            raise PeerError('压缩图块解码失败') from exc
+        if len(raw) != expected or not stream.eof or stream.unused_data or stream.unconsumed_tail:
+            raise PeerError('压缩图块长度异常')
+        image = Image.frombytes('RGB', (width, height), raw)
+        # The replaced slot may also have been the source for this packet.
+        self._dictionaries[slot] = raw
+        return image
 
     def decode(self, kind, raw):
         header = HEADER if kind == b'F' else VIDEO_HEADER
@@ -123,6 +173,8 @@ class Decoder:
         flags, seq, w, h, x, y, visible, counts = fields
         if self.partial is not None and (kind != b'F' or self.partial != seq or flags & 1):
             raise PeerError('画面分片不连续')
+        if self.partial is None:
+            self.packed_frame = False
         size = (w, h)
         if kind == b'F':
             # Mac stops its encoder even for a cursor-only tile packet. Retain
@@ -131,7 +183,7 @@ class Decoder:
                 self.video = None
             if flags & 1:
                 self.canvas = Image.new('RGB', size)
-                self.tiles.clear()
+                self._clear_tiles()
                 self.dirty = True
                 self._box = (0, 0, w, h)
             if self.canvas is None or self.canvas.size != size:
@@ -156,14 +208,21 @@ class Decoder:
             for _ in range(patches):
                 if offset + PATCH.size > len(raw):
                     raise PeerError('画面块头不完整')
-                px, py, tw, th, cid, length = PATCH.unpack_from(raw, offset)
+                px, py, tw, th, identifier, length = PATCH.unpack_from(raw, offset)
                 offset += PATCH.size
                 box = rectangle(px, py, tw, th, w, h)
-                if not 1 <= cid <= 256 or max(tw, th) > TILE or offset + length > len(raw):
+                source, cid = identifier >> 16, identifier & 0xffff
+                if (not 1 <= cid <= 256 or max(tw, th) > TILE or length > 65536
+                        or offset + length > len(raw)):
                     raise PeerError('无效的画面块')
-                if length:
+                if source:
+                    self.tiles[cid] = self._packed_tile(source, cid, raw[offset:offset+length], tw, th)
+                    self.packed_frame = True
+                elif length:
                     self.tiles[cid] = pixels(raw[offset:offset+length], 'PNG', (tw, th))
-                    offset += length
+                    if self._dictionaries is not None:
+                        self._dictionaries.pop(cid, None)
+                offset += length
                 tile = self.tiles.get(cid)
                 if tile is None or tile.size != (tw, th):
                     raise PeerError('图像缓存不匹配')
@@ -190,6 +249,7 @@ class Decoder:
             payload = raw[header.size:]
             if not flags & 2 or len(payload) != counts[0]:
                 raise PeerError('视频包不完整')
+            self._clear_tiles()
             if kind == b'V':
                 self.video = None
                 self._native_frame = None
@@ -202,7 +262,6 @@ class Decoder:
                     raise VideoError() from exc
             else:
                 raise PeerError('未知的画面格式')
-            self.tiles.clear()
             self.snapshot = self.canvas
         return seq, self.snapshot, (x, y, bool(visible))
 
@@ -253,6 +312,7 @@ class SessionTraffic:
         self._clock = clock
         self._lock = threading.Lock()
         self._received = self._sent = self._media = self._pending = 0
+        self._input_pending = 0
         self._unclassified = 0
         self._decoded = self._presented = 0
         self._base = self._since = self._rates = None
@@ -266,10 +326,12 @@ class SessionTraffic:
                 self._since = self._clock()
 
     def record(self, *, received=0, sent=0, media=0, decoded=0, presented=0,
-               pending=None, unclassified=None):
+               pending=None, unclassified=None, input_pending=None):
         with self._lock:
             if pending is not None:
                 self._pending = pending
+            if input_pending is not None:
+                self._input_pending = input_pending
             classified = unclassified is not None and unclassified < self._unclassified
             if unclassified is not None:
                 self._unclassified = unclassified
@@ -299,11 +361,21 @@ class SessionTraffic:
                     self._since = now if any(delta) else None
             return dict(received_bytes=self._received, sent_bytes=self._sent, media_bytes=self._media,
                         decoded_frames=self._decoded, presented_frames=self._presented,
-                        pending_bytes=self._pending, rates=self._rates.copy() if self._rates else None)
+                        pending_bytes=self._pending+self._input_pending,
+                        rates=self._rates.copy() if self._rates else None)
+
+
+class _InputTraffic:
+    """Share totals without changing the media reader's partial-packet accounting."""
+    def __init__(self, traffic):
+        self.traffic = traffic
+
+    def record(self, *, received=0, sent=0, pending=None, **unused):
+        self.traffic.record(received=received, sent=sent, input_pending=pending)
 
 
 class Desktop:
-    def __init__(self, peer, *, ack_on_paint=False):
+    def __init__(self, peer, *, ack_on_paint=False, split=True, dict_tiles=True):
         self.peer = peer
         self.commands = LatestInputQueue(256)
         self.frames = queue.Queue(1)
@@ -312,6 +384,14 @@ class Desktop:
         self.codec = ''
         self.error = None
         self.wake = None
+        self.input_wake = None
+        self.prefer_split = split
+        self.prefer_dict_tiles = dict_tiles
+        self.dict_tiles = False
+        self.split_input = False
+        self._media_commands = None
+        self._input_error = None
+        self._opening = False
         self.ack_on_paint = ack_on_paint
         self.viewport = None
         self.preview = None, None
@@ -333,19 +413,73 @@ class Desktop:
 
     def send(self, event):
         action = event.get('type')
-        if action == 'config' and not self.receiver.supports('reconfigure'):
-            return
+        if action == 'config':
+            if not self.receiver.supports('reconfigure'):
+                return
+            event = self._configuration(event, self.receiver.supports('display-mode'))
         with self._lock:
-            if action not in ('ack', 'pong', 'video_error', 'stop', 'config'):
-                if self.waiting_for_frame or not self.receiver.supports('input'):
+            if action not in MEDIA_COMMANDS:
+                if self._opening or self._input_error or self.waiting_for_frame or not self.receiver.supports('input'):
                     return
             self._enqueue(event)
+
+    @staticmethod
+    def _configuration(config, allow_resize):
+        # The verified connection selects these immutable settings once.
+        result = dict(config)
+        result.pop('input', None)
+        result.pop('tile_codec', None)
+        if not allow_resize:
+            result.update(adapt=False)
+            result.pop('display_target', None)
+        return result
+
+    def send_actions(self, events):
+        """Accept a complete short key/text step or enqueue none of it."""
+        if not isinstance(events, (list, tuple)) or not 1 <= len(events) <= 32:
+            return False
+        try:
+            batch = [validate_input(event) for event in events]
+        except ValueError:
+            return False
+        held = []
+        for event in batch:
+            if event['type'] == 'text':
+                if held or not event['text']:
+                    return False
+            elif event['type'] == 'key':
+                code = event['code']
+                if not 1 <= code <= 254:
+                    return False
+                if event['down']:
+                    if code in held:
+                        return False
+                    held.append(code)
+                elif not held or held.pop() != code:
+                    return False
+            else:
+                return False
+        with self._lock:
+            if (held or self._opening or self._input_error or self.waiting_for_frame or not self.receiver.supports('input')
+                    or self.peer.cancelled.is_set()
+                    or self.commands.qsize() + len(batch) > self.commands.maxsize):
+                return False
+            for event in batch:
+                self.commands.put_nowait(event)
+            wake = self.input_wake or self.wake
+            if wake:
+                wake.notify()
+            return True
 
     def _enqueue(self, event):
         if not self.peer.cancelled.is_set():
             try:
-                self.commands.put_nowait(event)
-                wake = self.wake
+                if self._media_commands is not None and event['type'] in MEDIA_COMMANDS:
+                    self._media_commands.put_nowait(event)
+                    wake = self.wake
+                else:
+                    self.commands.put_nowait(event)
+                    wake = self.input_wake or self.wake
                 if wake:
                     wake.notify()
             except queue.Full:
@@ -404,12 +538,20 @@ class Desktop:
 
     def _take_commands(self):
         """Only the TLS owner takes batches. Track dispatched downs, not UI intent."""
+        return self._take(self.commands)
+
+    def _take_media(self):
+        return self._take(self._media_commands)
+
+    def _take(self, commands):
         with self._lock:
+            if self._input_error is not None:
+                raise self._input_error
             if self._repair_progress is not None:
                 self._check_repair(time.monotonic())
             batch = []
-            for _ in range(min(32, self.commands.qsize())):
-                event = self.commands.get(block=False)
+            for _ in range(min(32, commands.qsize())):
+                event = commands.get(block=False)
                 batch.append(event)
                 kind = event['type']
                 if kind in ('key', 'button', 'pointer_button'):
@@ -437,6 +579,13 @@ class Desktop:
         except queue.Empty:
             pass
         queued = [self.commands.get(block=False) for _ in range(self.commands.qsize())]
+        if self._media_commands is not None:
+            # Only the side socket writes pongs to this queue. A superseding
+            # state may invalidate the fence, but never change its destination.
+            side_replies = [event for event in queued if event['type'] == 'pong']
+            queued = [self._media_commands.get(block=False) for _ in range(self._media_commands.qsize())]
+            for event in side_replies:
+                self.commands.put_nowait(event)
         for field, number in reversed(self._held):
             kind = 'key' if field == 'code' else 'button'
             self._enqueue({'type': kind, field: number, 'down': False})
@@ -481,15 +630,19 @@ class Desktop:
             count = len(self._shown)
             interval = max(.25, min(2, now - self._started))
             packets = self._packets
+            pending = self.commands.qsize()
+            if self._media_commands is not None:
+                pending += self._media_commands.qsize()
             return dict(fps=round(count / interval),
                         local_ms=round(1000 * sum(f[1] for f in self._shown) / max(1, count)),
                         decode_ms=round(1000 * sum(f[2] for f in self._shown) / max(1, count)),
-                        pending_commands=self.commands.qsize(), pending_paints=len(self._pending),
+                        pending_commands=pending, pending_paints=len(self._pending), split_input=self.split_input,
+                        dict_tiles=self.dict_tiles,
                         pending_packets=packets.qsize() if packets is not None else 0,
                         skipped=self._skipped, **self.traffic.snapshot())
 
     def _new_decoder(self):
-        return Decoder(source_platform=self.receiver.platform)
+        return Decoder(source_platform=self.receiver.platform, dict_tiles=self.dict_tiles)
 
     def _decode(self, packets, wake):
         decoder = self._new_decoder()
@@ -558,8 +711,10 @@ class Desktop:
                     self._repair_sequence = None
                     self._video_fallback = False
                     self.traffic.record(decoded=1)
-                    if kind != b'F' or len(value) > HEADER.size or value[1] & 1:
-                        self.codec = {b'H': 'h264', b'V': 'jpeg', b'F': 'png'}[kind]
+                    if kind != b'F':
+                        self.codec = 'h264' if kind == b'H' else 'jpeg'
+                    elif len(value) > HEADER.size or value[1] & 1:
+                        self.codec = 'rgb/zlib' if decoder.packed_frame else 'png'
                     try:
                         stale = self.frames.get_nowait()
                     except queue.Empty:
@@ -579,13 +734,43 @@ class Desktop:
             self.peer.cancel()
             wake.notify()
 
-    def run(self, config):
-        channel = self.peer.connect('adaptive-v3', traffic=self.traffic)
-        packets = self._packets = queue.Queue(maxsize=4)
-        wake = self.wake = StreamWake()
-        worker = None
+    def _input_stream(self, channel, wake, media_wake):
         try:
             with channel.sock:
+                for _, ping in channel.duplex(self._take_commands, self.peer.cancelled, wake, desktop_stream=True):
+                    # A resize confirmation must follow all earlier controls,
+                    # including a partially written TLS batch. Never redirect
+                    # it to the media queue or push it ahead of a click.
+                    with self._lock:
+                        try:
+                            self.commands.put_nowait(dict(ping, type='pong'))
+                        except queue.Full:
+                            raise PeerError('操作确认队列已满') from None
+        except Exception as exc:
+            with self._lock:
+                if not self.peer.cancelled.is_set():
+                    self._input_error = exc
+                    media_wake.notify()
+
+    def run(self, config):
+        split = self.prefer_split and config.get('role') == 'display' and config.get('display') is True
+        control = config.get('input', True)
+        if type(control) is not bool:
+            raise PeerError('无效的控制请求')
+        config = self._configuration(config, control)
+        self._opening = True
+        channel = self.peer.connect('adaptive-v3', traffic=self.traffic, split=split,
+                                    dict_tiles=split and self.prefer_dict_tiles)
+        packets = self._packets = queue.Queue(maxsize=4)
+        wake = self.wake = StreamWake()
+        worker = input_worker = side = None
+        try:
+            with channel.sock:
+                v4 = channel.codec == 'adaptive-v4'
+                if v4:
+                    config['input'] = control
+                    if channel.dict_tiles:
+                        config['tile_codec'] = 'dict-v1'
                 channel.send(config)
                 try:
                     ready = channel.receive('ready')
@@ -598,15 +783,26 @@ class Desktop:
                             and config.get('role') == 'display' and config.get('display') is True):
                         raise StreamLost(str(exc)) from exc
                     raise
-                if ready.get('codec') != 'adaptive-v3' or ready.get('tile') != 64:
+                if ready.get('codec') != channel.codec or ready.get('tile') != 64:
                     raise PeerError('接收端没有启用兼容的桌面协议')
-                self.receiver = ReceiverFeatures(ready)
+                self.receiver = ReceiverFeatures(ready, request_control=control)
+                self.dict_tiles = v4 and channel.dict_tiles
+                if v4 and self.receiver.supports('input'):
+                    side = self.peer.connect_input(channel.nonce, traffic=_InputTraffic(self.traffic))
+                    self._media_commands = LatestInputQueue(256)
+                    self.input_wake = StreamWake()
+                    input_worker = threading.Thread(target=self._input_stream, args=(side, self.input_wake, wake),
+                                                    name='Handy desktop input', daemon=True)
+                    input_worker.start()
+                    self.split_input = True
+                self._opening = False
                 self.peer.stage('frame')
                 self._started = time.perf_counter()
                 worker = threading.Thread(target=self._decode, args=(packets, wake),
                                           name='Handy desktop decoder', daemon=True)
                 worker.start()
-                for kind, value in channel.duplex(self._take_commands, self.peer.cancelled,
+                take = self._take_media if self.split_input else self._take_commands
+                for kind, value in channel.duplex(take, self.peer.cancelled,
                                                   wake, lambda: not packets.full(), desktop_stream=True,
                                                   on_partial=self._receiving):
                     if kind == b'J':
@@ -620,6 +816,15 @@ class Desktop:
                     packets.put_nowait((kind, value, time.perf_counter(), self._generation))
         finally:
             self.peer.cancel()
+            if self.input_wake is not None:
+                self.input_wake.notify()
+            if input_worker is not None and input_worker.is_alive():
+                input_worker.join(1)
+            if side is not None:
+                side.sock.close()
+            if self.input_wake is not None:
+                self.input_wake.close()
+                self.input_wake = None
             self.wake = None
             self._packets = None
             if worker is not None and worker.is_alive():

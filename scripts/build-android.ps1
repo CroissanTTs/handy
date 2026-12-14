@@ -4,6 +4,7 @@
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$Clang,
     [switch]$SkipPrepare,
+    [switch]$Voice,
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -36,6 +37,13 @@ try {
     }
     $gradleArgs = @('--no-daemon', '--console=plain', ':app:assembleNonRootDebug')
     if ($Offline) { $gradleArgs += '--offline' }
+    if ($Voice) {
+        $voiceArgs = @('--platform', 'android')
+        if ($Offline) { $voiceArgs += '--offline' }
+        & $Python (Join-Path $PSScriptRoot 'prepare-voice.py') @voiceArgs
+        if ($LASTEXITCODE -ne 0) { throw 'Voice verification failed.' }
+        $gradleArgs += '-PhandyVoice=true'
+    }
     Push-Location (Join-Path $projectRoot 'android')
     try {
         & '.\gradlew.bat' @gradleArgs

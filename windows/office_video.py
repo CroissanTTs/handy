@@ -55,6 +55,7 @@ class H264Encoder:
         self.converter = av.video.reformatter.VideoReformatter()
         self._rgb = None
         self._pack = width * height >= 640 * 360
+        self._fused_scale = True
         self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2
         self.codec.thread_count = self.workers
         self.codec.gop_size = fps * 2
@@ -66,6 +67,15 @@ class H264Encoder:
             # Bound bursts on the congested path without resizing the desktop.
             self.codec.options = {**self.codec.options, 'x264-params':
                 self.codec.options['x264-params'] + ':vbv-maxrate=500:vbv-bufsize=192:vbv-init=0.85'}
+        else:
+            # A 2 s IDR can cost several hundred milliseconds at the average
+            # bit rate. Keep one burst within MediaBudget's 64 KiB allowance,
+            # reserving headroom for SPS/PPS, transport and active captures.
+            kbps = int(bitrate) // 1000
+            buffer = max(60, min(480, kbps * 120 // 1000))
+            self.codec.options = {**self.codec.options, 'x264-params':
+                self.codec.options['x264-params'] +
+                f':vbv-maxrate={kbps}:vbv-bufsize={buffer}:vbv-init=0.90'}
         self.codec.open()
 
     def encode(self, image):
@@ -83,7 +93,34 @@ class H264Encoder:
             if self.height % 2:
                 padded.paste(padded.crop((0, self.height - 1, self.coded_width, self.height)), (0, self.height))
             image = padded
-        if self._rgb is None:
+        self._load_rgb(image)
+        return self._encode(self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers))
+
+    def encode_compact(self, image):
+        """Downsample only the negotiated AVC raster during RGB → YUV conversion."""
+        if self.codec is None:
+            raise RuntimeError('Video encoder closed')
+        if (min(image.size) < 720 or max(image.size) > 4096 or image.width * image.height > 8847360
+                or (self.width, self.height) != tuple(2*((side+1)//3) for side in image.size)):
+            raise ValueError('Unexpected compact desktop dimensions')
+        if self._fused_scale:
+            try:
+                self._load_rgb(image if image.mode == 'RGB' else image.convert('RGB'))
+                frame = self.converter.reformat(self._rgb, width=self.width, height=self.height,
+                                                format='yuv420p', interpolation='BILINEAR', threads=self.workers)
+                if (frame.width, frame.height) != (self.width, self.height):
+                    raise ValueError('Unsupported fused conversion')
+            except (AttributeError, TypeError, ValueError, RuntimeError, av.FFmpegError):
+                # No sample has been committed. Fall back once to the portable
+                # conversion, never replay an AU after an encoder failure.
+                self._fused_scale = False
+                self.converter = av.video.reformatter.VideoReformatter()
+            else:
+                return self._encode(frame)
+        return self.encode(image.resize((self.width, self.height), Image.Resampling.BILINEAR))
+
+    def _load_rgb(self, image):
+        if self._rgb is None or (self._rgb.width, self._rgb.height) != image.size:
             self._rgb = av.VideoFrame(*image.size, format='rgb24')
         if self._pack:
             try:
@@ -94,7 +131,8 @@ class H264Encoder:
                 self._pack = False
         if not self._pack:
             self._rgb.set_image(image)
-        frame = self.converter.reformat(self._rgb, format='yuv420p', threads=self.workers)
+
+    def _encode(self, frame):
         frame.pts = self.index
         self.index += 1
         packets = self.codec.encode(frame)

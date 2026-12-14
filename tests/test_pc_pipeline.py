@@ -52,7 +52,7 @@ def test_input_during_blocked_decode_and_backpressure(service, monkeypatch, poll
             first = desk.frames.get(timeout=4)
             assert desk.presented(first[0])
             assert entered.wait(3)
-            # Let the four-packet queue fill. Input still passes over this same TLS socket.
+            # Let the four-packet queue fill. Input must still reach its owner.
             time.sleep(.25)
             for down in (True, False):
                 desk.send(dict(type='key', code=65, down=down))
@@ -115,7 +115,7 @@ def test_mac_small_frame_window_coalesces_only_after_decode_across_wrap(service,
 
     receiver = service[0]
     setup_display(receiver)
-    desk = Desktop(approved(service), ack_on_paint=True)
+    desk = Desktop(approved(service), ack_on_paint=True, split=False)  # Scripted Mac v3.
     image = Image.new('RGB', (128, 64), 'navy')
     tiles = TileEncoder()
     tiles.sequence = 0xfffffffa

@@ -1,0 +1,261 @@
+package org.handy.fixture;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Base64;
+import android.view.View;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.security.cert.X509Certificate;
+
+/** Only for a disposable emulator containing a freshly installed debug app.
+ * This instrument is never included in Handy. All traffic goes to a loopback
+ * fixture that has a synthetic desktop, no system inputs and no real files. */
+public final class HandyAppProbe extends Instrumentation {
+    private Bundle options;
+    private final Bundle output = new Bundle();
+    private Activity view;
+    private static final String TARGET = "net.lanremote.control.debug";
+
+    private static final String LOOPBACK = "127.0.0.1";
+
+    // Only the test application carries these routines. No user pairing,
+    // system certificate, screen capture, input sink or shared folder is used.
+    private void pcFixture(Context ctx, boolean create) throws Exception {
+        Class<?> type=Class.forName("com.limelight.control.PcIdentity");
+        java.util.List<?> saved=(java.util.List<?>)call(type,"saved",new Class<?>[]{Context.class},ctx);
+        if(create) {
+            if(!saved.isEmpty())throw new IllegalStateException("Need a fresh emulator");
+            byte[] der=Base64.decode(options.getString("hostTestPublic"),Base64.DEFAULT);
+            X509Certificate pin=(X509Certificate)java.security.cert.CertificateFactory.getInstance("X.509")
+                    .generateCertificate(new java.io.ByteArrayInputStream(der));
+            Object peer=call(type,"beginPair",new Class<?>[]{Context.class,String.class},ctx,LOOPBACK);
+            call(peer,"remember",new Class<?>[]{Context.class,X509Certificate.class},ctx,pin);
+            output.putString("testPcPublic",(String)get(peer,"client"));
+        } else {
+            if(saved.size()!=1 || !LOOPBACK.equals(get(saved.get(0),"host")) ||
+                    !options.getString("testPcPublic").equals(get(saved.get(0),"client")))
+                throw new IllegalStateException("Wrong fixture identity");
+            call(type,"forget",new Class<?>[]{Context.class,saved.get(0).getClass()},ctx,saved.get(0));
+            output.putBoolean("removed",true);
+        }
+    }
+
+    @Override public void onCreate(Bundle bundle) {
+        super.onCreate(bundle);
+        options = bundle;
+        start();
+    }
+
+    private static Object get(Object instance,String name) throws Exception {
+        Field field=instance.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(instance);
+    }
+    private static Object call(Object instance,String name,Class<?>[] types,Object... args) throws Exception {
+        Method method=(instance instanceof Class ? (Class<?>) instance : instance.getClass()).getDeclaredMethod(name,types);
+        method.setAccessible(true);
+        return method.invoke(Modifier.isStatic(method.getModifiers()) ? null : instance,args);
+    }
+    private static Object call(Object instance,String name) throws Exception {
+        return call(instance,name,new Class<?>[0]);
+    }
+    private byte[] asset(String name) throws Exception {
+        try(InputStream src=getContext().getAssets().open(name); ByteArrayOutputStream dest=new ByteArrayOutputStream()) {
+            byte[] block=new byte[4096];
+            int n;
+            while((n=src.read(block))>0) dest.write(block,0,n);
+            return dest.toByteArray();
+        }
+    }
+    @Override public void onStart() {
+        Context ctx=getTargetContext();
+        int result=Activity.RESULT_CANCELED;
+        try {
+            if (!TARGET.equals(ctx.getPackageName()) || !Build.HARDWARE.startsWith("ranchu") ||
+                    (ctx.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE)==0 ||
+                    !getContext().getPackageName().equals("org.handy.fixture"))
+                throw new IllegalStateException("Wrong test target");
+            String scenario=options.getString("fixture","media");
+            if(scenario.equals("identity")) {
+                Object provider=call(Class.forName("com.limelight.binding.PlatformBinding"),
+                        "getCryptoProvider",new Class<?>[]{Context.class},ctx);
+                X509Certificate cert=(X509Certificate)call(provider,"getClientCertificate");
+                output.putString("testPublic",Base64.encodeToString(cert.getEncoded(),Base64.NO_WRAP));
+            } else if (scenario.equals("pcIdentity") || scenario.equals("pcForget")) {
+                pcFixture(ctx,scenario.equals("pcIdentity"));
+            } else if (scenario.equals("speech")) {
+                // Only PCM bundled with the separate fixture. Never request or open a microphone.
+                for(String name:new String[]{"en","zh"}) {
+                    ByteBuffer pcm=ByteBuffer.wrap(asset(name+".pcm")).order(ByteOrder.LITTLE_ENDIAN);
+                    float[] data=new float[pcm.remaining()/2];
+                    for(int i=0;i<data.length;i++) data[i]=pcm.getShort()/32768f;
+                    long before=SystemClock.elapsedRealtime();
+                    String text=(String)call(Class.forName("com.limelight.control.WhisperModel"),
+                            "decode",new Class<?>[]{Context.class,float[].class},ctx,data);
+                    output.putLong(name+"Ms",SystemClock.elapsedRealtime()-before);
+                    output.putString(name+"Result", text.trim());
+                }
+            } else {
+                exerciseView(ctx);
+            }
+            result=Activity.RESULT_OK;
+        } catch(Throwable failure) {
+            Throwable cause=failure;
+            while(cause.getCause()!=null) cause=cause.getCause();
+            output.putString("failure",cause.getClass().getSimpleName());
+            for(StackTraceElement e:cause.getStackTrace()) {
+                if(e.getClassName().startsWith("org.handy.")||e.getClassName().startsWith("com.limelight.")) {
+                    output.putString("location",e.toString());break;
+                }
+            }
+        } finally {
+            if(view!=null) runOnMainSync(() -> view.finish());
+            finish(result,output);
+        }
+    }
+    // Exercise only the temporary identity and the synthetic Windows input
+    // sink. The fixture never touches a physical input device or real host.
+    private void text(Object link) throws Exception {
+        call(link,"sendUtf8Text",new Class<?>[]{String.class},"Handy 端侧合成校验");
+        output.putBoolean("submitted",true);
+    }
+
+    private long stepAt;
+    private int step;
+
+    private void changeTwice(Object session, String first, String second) throws Exception {
+        Class<?> kind = get(view, "purpose").getClass();
+        Object one = null, two = null;
+        for (Object item : kind.getEnumConstants()) {
+            String name = ((Enum<?>)item).name();
+            if (name.equals(first)) one = item;
+            if (name.equals(second)) two = item;
+        }
+        if(one==null||two==null)throw new IllegalStateException();
+        call(view, "changePurpose", new Class<?>[]{kind}, one);
+        call(view, "changePurpose", new Class<?>[]{kind}, two);
+        if (get(view,"purpose")!=one || !(boolean)get(session,"awaitingState") ||
+                (boolean)get(session,"controlsEnabled")) throw new AssertionError("Busy transition accepted");
+    }
+
+    private void testSwitch(Object session,Object link,long now) throws Exception {
+        if(step==0) {
+            text(link);stepAt=now;step++;
+        } else if(step==1 && now-stepAt>=1800) {
+            call(link,"sendKeyboardInput",new Class<?>[]{short.class,byte.class,byte.class,byte.class},
+                    (short)17,(byte)3,(byte)0,(byte)0);
+            call(link,"sendMouseButtonDown",new Class<?>[]{byte.class},(byte)1);
+            stepAt=now;step++;
+        } else if(step==2 && now-stepAt>=800) {
+            changeTwice(session,"MOUSE","DISPLAY");
+            output.putBoolean("bounced",true);step++;
+        } else if(step==3 && !(boolean)get(session,"display")) {
+            output.putBoolean("paused",true);stepAt=now;step++;
+        } else if(step==4 && now-stepAt>=1000) {
+            text(link);stepAt=now;step++;
+        } else if(step==5 && now-stepAt>=550) {
+            changeTwice(session,"DISPLAY","MOUSE");step++;
+        } else if(step==6 && (boolean)get(session,"display")) {
+            stepAt=now;step++;
+        } else if(step==7 && now-stepAt>=800) {
+            text(link);output.putBoolean("switched",true);step++;
+        }
+    }
+    private void exerciseView(Context ctx) throws Exception {
+        boolean switching = "true".equals(options.getString("switching", "false"));
+        int mode=Integer.parseInt(options.getString("mode","0"));
+        boolean only=options.getString("readonly","false").equals("true");
+        int window=Integer.parseInt(options.getString("windowMs","8500"));
+        if(window<1000 || window>120000)throw new IllegalArgumentException();
+        int rate=Integer.parseInt(options.getString("rate","4096"));
+        if(rate!=256 && rate!=512 && rate!=1024 && rate!=2048 && rate!=4096)throw new IllegalArgumentException();
+        if(mode<0 || mode>4)throw new IllegalArgumentException();
+        ctx.getSharedPreferences("office_policy",Context.MODE_PRIVATE).edit()
+                .putString("strategy", mode==4 ? "office" : "auto")
+                .putInt("rate_kbps",rate).putInt("scale_mode",mode%4).commit();
+        Intent i=new Intent();
+        i.setClassName(TARGET,"com.limelight.control.OfficeActivity");
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        i.putExtra("Host",LOOPBACK);
+        if(options.containsKey("testPcPublic"))
+            i.putExtra("com.limelight.control.PcClient",options.getString("testPcPublic"));
+        i.putExtra("PcName","Handy Synthetic");
+        i.putExtra("ServerCert",Base64.decode(options.getString("hostTestPublic"),Base64.DEFAULT));
+        i.putExtra("DisplayOnly",only);
+        long before=SystemClock.elapsedRealtime();
+        view=startActivitySync(i);
+        output.putString("activity",view.getClass().getSimpleName());
+        final boolean[] state={false,false,false};
+        long start=-1;
+        long[] inputAt={0};
+        StringBuilder displays=new StringBuilder();
+        long[] tick={0};
+        while(SystemClock.elapsedRealtime()-before<window+20000) {
+            runOnMainSync(()->{
+                try {
+                    if(view.isFinishing()||view.isDestroyed()) { state[2]=true;return; }
+                    Object session=get(view,"session");
+                    if(session==null) return;
+                    if((boolean)get(session,"closed")) { state[2]=true;return; }
+                    boolean shown=(boolean)get(session,"firstRendered");
+                    if(!shown)return;
+                    if(!state[0]) {
+                        state[0]=true;
+                        output.putLong("firstMs",SystemClock.elapsedRealtime()-before);
+                    }
+                    Object link=get(session,"connection");
+                    boolean input=(boolean)call(link,"isInputChannelReady");
+                    output.putBoolean("v4",(boolean)call(link,"isVersion4"));
+                    output.putBoolean("side",input);
+                    output.putBoolean("spatial",(boolean)call(link,"supportsCompact"));
+                    output.putBoolean("enabled",(boolean)get(session,"videoAllowed"));
+                    long now=SystemClock.elapsedRealtime();
+                    if(now>=tick[0]){
+                        tick[0]=now+950;
+                        if(displays.length()!=0)displays.append(" | ");
+                        displays.append((String)call(link,"deliverySummary"));
+                    }
+                    if((boolean)get(session,"videoShowing")) {
+                        if(!state[1]) output.putLong("videoMs",SystemClock.elapsedRealtime()-before);
+                        state[1]=true;
+                        String detail=(String)call(get(view,"videoLayer"),"detail");
+                        output.putString("detail",detail);
+                        if(detail.endsWith(" · 神经网络超分")) output.putBoolean("sawNeural",true);
+                        if(detail.contains(" · GPU 空间超分")&&!detail.contains("普通缩放")) output.putBoolean("sawSpatial",true);
+                    }
+                    if(input&&!only&&(boolean)get(session,"controlsEnabled")) {
+                        if(switching) testSwitch(session,link,now);
+                        else if(!output.containsKey("submitted") || (window>9000 && now-inputAt[0]>=1800)) {
+                            inputAt[0]=now;
+                            text(link);
+                        }
+                    }
+                } catch(Exception e) {
+                    output.putString("probeError",e.getClass().getSimpleName()+" "+e.getMessage());
+                    state[2]=true;
+                }
+            });
+            if(state[2])break;
+            if(state[0]&&start<0)start=SystemClock.elapsedRealtime();
+            if(start>0 && SystemClock.elapsedRealtime()-start>window)break;
+            SystemClock.sleep(130);
+        }
+        output.putString("meter",displays.toString());
+        output.putBoolean("shown",state[0]);
+        output.putBoolean("sawVideo",state[1]);
+        output.putBoolean("endedEarly",state[2]);
+    }
+}

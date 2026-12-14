@@ -39,6 +39,9 @@ public final class OfficeDesktopLifecycleTest {
                 private boolean recycled;
                 private Bitmap(int w,int h) { width=w;height=h;pixels=new int[w*h];live++;peak=Math.max(peak,live); }
                 public static Bitmap createBitmap(int w,int h,Config config) { return new Bitmap(w,h); }
+                public static Bitmap createBitmap(int[] data,int w,int h,Config config) {
+                    Bitmap bitmap = new Bitmap(w,h); System.arraycopy(data,0,bitmap.pixels,0,data.length); return bitmap;
+                }
                 public int getWidth() { return width; } public int getHeight() { return height; }
                 public void eraseColor(int color) { check();Arrays.fill(pixels,color); }
                 public boolean isRecycled() { return recycled; }
@@ -189,11 +192,107 @@ public final class OfficeDesktopLifecycleTest {
                 private static void apply(OfficeDesktopView view,OfficeDesktopView.Decoder decoder,OfficeFrame frame) throws Exception {
                     try(OfficeDesktopView.Batch batch=decoder.decode(frame)) { view.apply(batch); }
                 }
+                private static OfficeFrame repair(int sequence,int x,int w,boolean repeat,boolean copy,boolean reference) throws Exception {
+                    byte[] tile=reference?new byte[0]:image("PNG",w,2,0xff738aaa);
+                    ByteBuffer bytes=ByteBuffer.allocate(35+tile.length+(repeat?16:0)+(copy?12:0));
+                    bytes.put((byte)1).put((byte)2).putInt(sequence).putShort((short)129).putShort((short)2)
+                        .putShort((short)0).putShort((short)0).put((byte)0).putShort((short)(copy?1:0)).putShort((short)(repeat?2:1));
+                    if(copy)for(int n:new int[]{0,0,1,0,2,1})bytes.putShort((short)n);
+                    bytes.putShort((short)x).putShort((short)0).putShort((short)w).putShort((short)2).putInt(1).putInt(tile.length).put(tile);
+                    if(repeat)bytes.putShort((short)64).putShort((short)0).putShort((short)64).putShort((short)2).putInt(1).putInt(0);
+                    return OfficeFrame.parse(bytes.array());
+                }
+                private static void rejectRepair(OfficeDesktopView.Decoder decoder,OfficeFrame frame) throws Exception {
+                    try(OfficeDesktopView.Batch ignored=decoder.decode(frame,true)) { throw new AssertionError("unsafe visual repair accepted"); }
+                    catch(java.io.IOException expected) { }
+                }
+                public static void verifyWire(String path) throws Exception {
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    int packed=0, references=0, exact=0;
+                    try (java.io.DataInputStream data=new java.io.DataInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(path)))) {
+                        int count=data.readInt();
+                        for(int i=0;i<count;i++) {
+                            byte type=data.readByte();
+                            byte[] payload=data.readNBytes(data.readInt());
+                            OfficeFrame frame=type=='V'?OfficeFrame.parseVisual(payload):OfficeFrame.parse(payload,true);
+                            boolean extended=false;
+                            for(OfficeFrame.Patch patch:frame.patches) {
+                                if(patch.source!=0) {
+                                    extended=true; packed++;
+                                    if(patch.source!=257) {
+                                        references++;
+                                        try { patch.rgb(null); throw new AssertionError("missing dictionary accepted"); }
+                                        catch(java.io.IOException expected) {}
+                                    }
+                                }
+                            }
+                            if(extended) try {
+                                OfficeFrame.parse(payload);
+                                throw new AssertionError("legacy client accepted extension");
+                            } catch(java.io.IOException expected) {}
+                            try(OfficeDesktopView.Batch b=decoder.decode(frame,true)) { view.apply(b); }
+                            if (data.readBoolean()) {
+                                int[] colors=((Bitmap)field(view,"desktop")).pixels;
+                                for (int n=0;n<colors.length;n++) {
+                                    int expected=0xff000000|(data.readUnsignedByte()<<16)|(data.readUnsignedByte()<<8)|data.readUnsignedByte();
+                                    if(colors[n]!=expected)throw new AssertionError("pixel mismatch at "+i+" / "+n);
+                                }
+                                exact++;
+                            }
+                        }
+                        check(data.read()==-1 && exact>100 && references>100 && packed>256,"insufficient wire stress");
+                    } finally { view.close(); decoder.close(); }
+                    check(Bitmap.live==0,"wire test leaked tile references");
+                }
+                private static void progressiveRecovery() throws Exception {
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    decoder.acceptVideo(1,129,2,true);
+                    rejectRepair(decoder,repair(2,0,64,false,false,false));
+                    apply(view,decoder,visual(2,129,2));
+                    Bitmap preview=(Bitmap)field(view,"desktop");int edge=preview.pixels[128];
+                    rejectRepair(decoder,repair(3,0,1,false,false,false));
+                    rejectRepair(decoder,repair(3,1,64,false,false,false));
+                    rejectRepair(decoder,repair(3,0,64,false,true,false));
+                    try(OfficeDesktopView.Batch b=decoder.decode(repair(3,0,64,true,false,false),true)){view.apply(b);}
+                    check(preview.pixels[0]==0xff738aaa && preview.pixels[64]==0xff738aaa && preview.pixels[128]==edge,
+                            "v4 must apply a full repair tile and new-cache reference on the visible JPEG while retaining the unrepaired edge");
+                    try(OfficeDesktopView.Batch b=decoder.decode(repair(4,0,64,false,false,true),true)){view.apply(b);}
+                    rejectRepair(decoder,repair(5,0,64,false,true,false));
+                    try(OfficeDesktopView.Batch b=decoder.decode(repair(5,128,1,false,false,false),true)){view.apply(b);}
+                    check(preview.pixels[128]==0xff738aaa && !(Boolean)field(view,"desktopJpeg"),"v4 edge coverage must restore an exact base");
+                    try(OfficeDesktopView.Batch b=decoder.decode(repair(6,1,1,false,true,false),true)){view.apply(b);}
+                    apply(view,decoder,visual(7,129,2));
+                    rejectRepair(decoder,repair(8,128,1,false,false,true));
+                    view.close();decoder.close();
+                    check(Bitmap.live==0,"v4 repair must release its new tile cache and preview");
+                }
+                private static OfficeFrame scrollAndPatch(long sequence) throws Exception {
+                    byte[] dot=image("PNG",1,1,0xffaabbcc);
+                    ByteBuffer frame=ByteBuffer.allocate(19+12+16+dot.length).put((byte)1).put((byte)2).putInt((int)sequence)
+                            .putShort((short)4).putShort((short)2).putShort((short)0).putShort((short)0).put((byte)0)
+                            .putShort((short)1).putShort((short)1);
+                    for(int v:new int[]{0,0,1,0,3,2, 2,1,1,1})frame.putShort((short)v);
+                    return OfficeFrame.parse(frame.putInt(5).putInt(dot.length).put(dot).array());
+                }
                 private static int[] shown(OfficeDesktopView view) {
                     Bitmap target=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
                     try { view.onDraw(new Canvas(target));return target.pixels.clone(); } finally { target.recycle(); }
                 }
                 public static void run() throws Exception {
+                    progressiveRecovery();
+                    OfficeDesktopView pc=new OfficeDesktopView(new Context());
+                    OfficeDesktopView.Decoder mac=new OfficeDesktopView.Decoder();mac.enablePcVisuals();
+                    apply(pc,mac,visual(1));
+                    Bitmap base=(Bitmap)field(pc,"desktop");
+                    apply(pc,mac,scrollAndPatch(2));
+                    check(base.pixels[6]==0xffaabbcc&&base.pixels[7]!=0xffaabbcc,"Mac PNG dot modifies the JPEG in place");
+                    apply(pc,mac,scrollAndPatch(3));
+                    check(base.pixels[7]==0xffaabbcc&&base.pixels[6]==0xffaabbcc&&field(pc,"desktop")==base,
+                            "Mac copy uses the previous JPEG/PNG composite before drawing the next dot");
+                    check((Boolean)field(pc,"desktopJpeg"),"mixed Mac canvas is not a Windows lossless baseline");
+                    pc.close();mac.close();check(Bitmap.live==0,"PC must release its JPEG, copy snapshot and tile cache");
                     OfficeDesktopView view=new OfficeDesktopView(new Context());
                     OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
                     apply(view,decoder,visual(7));
@@ -231,6 +330,13 @@ public final class OfficeDesktopLifecycleTest {
                     check(original.isRecycled() && shown(view)[3]==0xff00ff00,"single-batch recovery must finish the swap");
                     view.close();decoder.close();
                     check(Bitmap.live==0,"all synthetic bitmaps must be released");
+                    view=new OfficeDesktopView(new Context());decoder=new OfficeDesktopView.Decoder();
+                    apply(view,decoder,frame(1,1,0,2,0xff010203));
+                    apply(view,decoder,frame(1,2,2,2,0xff040506));
+                    apply(view,decoder,scrollAndPatch(2));
+                    check(Arrays.equals(shown(view),new int[]{0xff010203,0xff010203,0xff010203,0xff040506,
+                            0xff010203,0xff010203,0xffaabbcc,0xff040506}),"overlapping scroll must use the old canvas before a one-pixel dirty patch");
+                    view.close();decoder.close();check(Bitmap.live==0,"scroll snapshot and small PNG patch must be released");
                     // A full 2560x1440 lossless reset may fit into one bounded packet; keep only two canvases.
                     Bitmap.peak=0;
                     view=new OfficeDesktopView(new Context());decoder=new OfficeDesktopView.Decoder();
@@ -276,7 +382,11 @@ public final class OfficeDesktopLifecycleTest {
         if(ToolProvider.getSystemJavaCompiler().run(null,System.out,System.err,arguments.toArray(String[]::new))!=0)
             throw new AssertionError("real renderer/fake Android compilation failed");
         try(URLClassLoader loader=new URLClassLoader(new java.net.URL[]{classes.toUri().toURL()},ClassLoader.getPlatformClassLoader())) {
-            try { loader.loadClass("com.limelight.control.RendererLifecycleAssertions").getMethod("run").invoke(null); }
+            try {
+                Class<?> assertions=loader.loadClass("com.limelight.control.RendererLifecycleAssertions");
+                assertions.getMethod("run").invoke(null);
+                if(args.length>0) assertions.getMethod("verifyWire",String.class).invoke(null,args[0]);
+            }
             catch(java.lang.reflect.InvocationTargetException wrapped) {
                 if(wrapped.getCause() instanceof Error) throw (Error)wrapped.getCause();
                 if(wrapped.getCause() instanceof Exception) throw (Exception)wrapped.getCause();

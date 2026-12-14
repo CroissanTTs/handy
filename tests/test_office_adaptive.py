@@ -660,3 +660,106 @@ def test_v3_active_video_returns_to_png_for_cheap_changed_pixels_after_hysteresi
         assert frames and {kind for kind, _ in frames} == {b'F'}
         assert d.apply([body for _, body in frames]).tobytes() == image.tobytes()
     e.close()
+
+def test_video_window_limits_presentation_debt_even_for_small_pictures():
+    from windows.office_adaptive import AdaptivePolicy
+    p = AdaptivePolicy()
+    p.configure_strategy('auto')
+    p.sent(1, 90000, now=0, preview=True)
+    assert p.ack(1, now=.22)
+    for seq in range(2, 5):
+        assert p.can_capture(.25, video=True)
+        p.sent(seq, 1100, now=.25)
+    assert not p.can_capture(.4, video=True), 'A large cold preview is not proof of a slow route'
+    assert p.can_capture(.4), 'PNG updates retain their existing window'
+    assert p.ack(4, now=.28)
+    for seq in range(5, 8):
+        assert p.can_capture(.3, video=True)
+        p.sent(seq, 1210, now=.3)
+    assert not p.can_capture(.35, video=True)
+    assert p.ack(5, now=.36) and p.can_capture(.36, video=True)
+    with pytest.raises(TimeoutError):
+        p.can_capture(121, video=True)
+
+
+def test_video_window_keeps_steady_long_distance_pipeline_and_byte_limit():
+    from windows.office_adaptive import AdaptivePolicy, MAX_OUTSTANDING_BYTES
+    p = AdaptivePolicy(30)
+    p.configure_strategy('video')
+    for seq in range(1, 8):
+        p.sent(seq, 1150, now=seq*.5)
+        assert p.ack(seq, now=seq*.5+.42)
+    for i in range(12):
+        assert p.can_capture(4+i*.033, video=True)
+        p.sent(8+i, 8700, now=4+i*.033)
+    assert p.ack(19, now=4+.363+.42)
+    p.sent(20, MAX_OUTSTANDING_BYTES, now=5)
+    assert not p.can_capture(5.01, video=True)
+
+def test_first_decoder_start_is_not_an_excuse_for_a_permanent_half_megabit_limit():
+    from windows.office_adaptive import AdaptivePolicy
+    p=AdaptivePolicy()
+    p.configure_strategy('auto')
+    p.sent(1, 25000, now=0, preview=True)
+    assert p.ack(1, now=.022)
+    for seq in range(2,5):
+        p.sent(seq, 8192, now=.03*seq, video=True)
+    assert not p.can_capture(.6,video=True)
+    for seq in range(2,5):
+        assert p.ack(seq, now=.72+.04*seq)
+    assert not p.constrained() and p.settings()[0]>=30
+    assert p.delivery()[1] >= 700
+    # Sustained latency beyond decoder warmup must still engage the limiter.
+    p.sent(5,8192,now=1,video=True)
+    assert p.ack(5,now=1.65) and p.constrained()
+    p.reset_delivery()
+    p.sent(6,8192,now=2,video=True)
+    p.drained(8192,.38)
+    p.ack(6,now=2.65)
+    assert p.constrained()
+
+
+def test_dense_video_probes_are_amortized_but_sparse_corners_cannot_pin_video(monkeypatch):
+    from windows.office_video import H264Encoder
+    monkeypatch.setattr(H264Encoder, "encode", lambda *args: b"\0\0\0\1\x65\x01")
+    size = (640, 360)
+    e = v3('auto',4096)
+    e.mobile_tiles = True
+    try:
+        still = Image.new('RGB',size,'black')
+        e.encode(still, now=0)
+        initial = noise(32, size)
+        assert e.encode(initial, now=.1)[0][0] == b'H'
+        # Ongoing textured motion may skip a full comparison for half a second.
+        assert e._known_motion(noise(33, size), now=.55)
+        assert not e._known_motion(noise(34, size), now=.85)
+        # Sparse edits at opposite corners span the canvas but are cheap.
+        for i in range(25):
+            value = 'red' if i%2 else 'blue'
+            initial.paste(value,(0,0,16,16))
+            initial.paste(value,(624,344,640,360))
+            assert not e._known_motion(initial, now=.13+i*.1)
+            e.encode(initial, now=.13+i*.1)
+        assert e.video_encoder is None
+        assert e.diagnostics()['codec'] == 'png'
+    finally:
+        e.close()
+
+
+def test_video_routes_limit_decode_debt_without_penalizing_long_paths():
+    from windows.office_adaptive import AdaptivePolicy
+    p = AdaptivePolicy()
+    p.configure_strategy("auto")
+    # A slow display may have no faster sample than 310 ms even on a LAN.
+    for seq in range(1, 10):
+        p.sent(seq, 9000, now=seq/2, video=True)
+        p.ack(seq, now=seq/2+.31)
+    for seq in range(10, 13):
+        assert p.can_capture(6, video=True, route_ms=6)
+        p.sent(seq, 9000, now=6, video=True)
+    assert not p.can_capture(6.1, video=True, route_ms=6)
+    assert p.can_capture(6.1, video=True, route_ms=310)
+    assert p.can_capture(6.1, video=True)
+    assert p.can_capture(6.1, route_ms=6)
+    assert p.ack(10, now=6.31)
+    assert p.can_capture(6.31, video=True, route_ms=6)

@@ -17,8 +17,8 @@ from windows.pc_client import Peer, PeerError
 from windows.pc_desktop import Desktop, configuration
 
 
-def display_session(receiver, peer):
-    desk = Desktop(peer, ack_on_paint=True)
+def display_session(receiver, peer, split):
+    desk = Desktop(peer, ack_on_paint=True, split=split)
     with ThreadPoolExecutor(1) as pool:
         task = pool.submit(desk.run, configuration('office'))
         try:
@@ -32,7 +32,8 @@ def display_session(receiver, peer):
     wait_for(lambda: not receiver._collaborators)
 
 
-def test_signed_login_survives_receiver_restart_with_fresh_challenge(service, monkeypatch):
+@pytest.mark.parametrize('split', [False, True])
+def test_signed_login_survives_receiver_restart_with_fresh_challenge(service, monkeypatch, split):
     first, _, _, captures, inputs, _, data = service
     setup_display(first)
     checked = []
@@ -46,7 +47,7 @@ def test_signed_login_survives_receiver_restart_with_fresh_challenge(service, mo
     monkeypatch.setattr(pc_pairing, 'verify', observe)
     client = scoped(service, pc_pairing.Access())
     saved = client.book.read_bytes()
-    display_session(first, client)
+    display_session(first, client, split)
     first.stop()
     second = OfficeReceiver(data, host='127.0.0.1', port=0,
                             capture_factory=first.capture_factory, input_factory=first.input_factory)
@@ -58,15 +59,15 @@ def test_signed_login_survives_receiver_restart_with_fresh_challenge(service, mo
             peer.prepare(lambda _: pytest.fail('unexpected second approval'))
             return peer
 
-        display_session(second, login())
+        display_session(second, login(), split)
         assert len(captures) == 2 and not inputs
         second.pc_pairs.revoke()
         denied = login()
         with pytest.raises(PeerError, match='重新授权'):
-            Desktop(denied).run(configuration('office'))
+            Desktop(denied, split=split).run(configuration('office'))
         assert not second.pc_pairs.reviews() and len(captures) == 2 and not inputs
         assert client.book.read_bytes() == saved
-        assert [r[0] for r in checked] == ['pair'] + ['adaptive-v3']*3
+        assert [r[0] for r in checked] == ['pair'] + ['adaptive-v4' if split else 'adaptive-v3']*3
         assert len({r[1] for r in checked}) == len({r[3] for r in checked}) == 1
         assert len({r[2] for r in checked}) == len(checked)
     finally:

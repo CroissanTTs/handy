@@ -33,6 +33,19 @@ public final class OfficeVideoFrameTest {
         throw new AssertionError("invalid H264 accepted");
     }
     public static void main(String[] args) throws Exception {
+        if(args.length==2 && args[0].equals("--compact")) {
+            byte[] packet=java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[1]));
+            reject(packet); // No ALPN capability.
+            OfficeVideoFrame f=OfficeVideoFrame.parse(packet,true);
+            System.out.println(f.width+":"+f.height+":"+f.streamWidth+":"+f.streamHeight+":"+f.cursorX+":"+f.cursorY+":"+f.reset);
+            for(int index:new int[]{15,17,19}) {
+                byte[] bad=packet.clone();
+                bad[index]^=1;
+                try { OfficeVideoFrame.parse(bad,true);throw new AssertionError("Bad compact header accepted"); }
+                catch(IOException expected) { }
+            }
+            return;
+        }
         if(args.length==1) {
             OfficeVideoFrame parsed=OfficeVideoFrame.parse(java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[0])));
             System.out.println(parsed.sequence+":"+parsed.width+":"+parsed.height+":"+parsed.reset);return;

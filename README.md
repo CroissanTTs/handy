@@ -1,28 +1,23 @@
 # Handy · 顺手
 
-**用手机操控电脑，让平板显示桌面，或从另一台电脑接着工作。**
+用手机操作电脑，在平板上看桌面，或在另一台电脑上并排打开不同主机。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-Handy 把远程桌面、触控板、体感鼠标、快捷键和文件传输放在一起。你可以只用一部手机完成操作，也可以让几台设备分工。设备在同一局域网内就能连接，无需注册 Handy 账号或搭建中转服务器。
+**开发候选版 0.12.0-rc.1**　Windows x64、Android 与 Apple 构建 29 源码。这个分支提供源码和构建脚本。Apple 工程由固定基线和补丁生成，需要在 Mac 上完成 Xcode 构建、签名和设备验证。
 
-*Everything at hand. Remote desktop, motion controls, and file sharing for Windows and Android.*
-
-[快速连接](#快速连接) · [一屏多控](#一屏多控) · [Mac 开发](#在-mac-上继续开发) · [从源码构建](#从源码构建) · [开发计划](#开发计划) · [许可证](#许可证)
-
-> **公开基线**　Windows v0.10.0 · Android v0.9.3
->
-> 测试版沿用原名 **LAN Remote**，启动程序为 `LANRemote.exe`。本仓库提供项目源码、测试和构建脚本。安装包暂未公开发布。
->
-> **Windows 与 Mac 联调**　Windows 端使用 [HandyCheck r3](docs/handy-check.md)，Mac 端使用 [Apple 分支的 HandyMac](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/apple-prototype.md)。先对照 TCP 和 TLS，再验证测试图和模拟输入。无需共享真实桌面。Windows 的画面上限、首屏预览和办公模式保活改进见 [v0.10.14 说明](docs/release-0.10.14.md)。
+[本版说明](docs/release-0.12.0-rc.1.md) · [快速连接](#快速连接) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合与语音](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 ## 选择你的用法
 
-| 想做什么 | 使用设备 | 入口与操作 |
+| 场景 | 入口 | 适用范围 |
 | --- | --- | --- |
-| 在手机上看电脑、改文档 | Android → Windows | 打开「Desktop」，在画面上展开触控板或输入文字 |
-| 坐在沙发上控制电脑 | Android → Windows | 直接选「鼠标」，支持触控、倾斜摇杆、桌面平移和指向遥控，不传桌面画面 |
-| 用平板看，用手机指 | 两台 Android → Windows | 平板选「仅显示」，手机对着平板校准后充当遥控器 |
-| 从另一台电脑接手工作 | Windows ↔ Windows | 选「连接电脑」，支持窗口、全屏、实体键盘和可选的跨机剪贴板 |
-| 只收发几个文件 | Android ↔ Windows、Windows ↔ Windows | 直接打开「文件传输」，无需先进入远程桌面 |
+| 手机看桌面、改文档、看视频 | 打开 Windows 完整版的 `LANRemote.exe`，Android 选择「桌面」 | 支持动态编码、触控、实时状态和实验性视频超分 |
+| 只用手机当鼠标 | 从电脑菜单选择「鼠标」 | 触控、倾斜摇杆、桌面平移和指向遥控，全程不下载桌面 |
+| 平板看、手机指 | 平板选「仅显示」，另一台设备以控制器身份加入 | Windows 可接收一路画面和最多三路独立控制器 |
+| 在一台电脑上并排看不同主机 | Windows 选择「连接电脑」，Mac 打开新连接窗口 | 每个窗口独立认证、控制、传输和断开 |
+| 连接 Mac 或按设备核对安全码 | Android 选「添加 Mac / Handy PC」，电脑或 Apple 移动端使用电脑连接入口 | Ed25519 配对，安卓的该入口目前仅使用 JPEG/PNG |
+| 只上传或下载 | 直接打开「文件传输」 | 每次传输独立建立加密连接，接收端决定可见范围和能否上传 |
+
+完整 Windows 包与独立的 [Handy PC](docs/handy-pc.md) 共用接收端口。同机只启动一个接收端。Handy PC 适合限时、指定对端的电脑联调。日常使用安卓扫码、自动画质、超分或多设备协同，请选完整版。
 
 ## 快速连接
 
@@ -34,7 +29,9 @@ Handy 把远程桌面、触控板、体感鼠标、快捷键和文件传输放�
 
 ### 2. 从另一台设备发起连接
 
-**Android**　安装测试 APK，扫描电脑窗口的二维码，或通过「搜索局域网」找到电脑，也可以手动输入 IP。首次连接时，在电脑上核对设备名称和来源地址，点「允许连接」。无需输入 PIN。手机上选择「Desktop」「鼠标」或「文件传输」。
+**Android**　使用 Windows 完整版时可扫码、搜索或手动输 IP。电脑端核对并批准，手机上选「桌面」「鼠标」或「文件传输」。连接 Mac 或 Handy PC 时用「添加主机 → 添加 Mac / Handy PC」，按两端提示核对安全码。
+
+**Mac、iPhone 或 iPad**　在「连接电脑」中填写目标地址，从「仅显示」开始。要使用键鼠或传文件，请在被控端分别允许相应权限。Mac 用「共享此 Mac」作为接收端。
 
 **Windows**　在第二台电脑运行同一款程序，点「连接电脑」，选择搜索结果或输入地址。选择「远程桌面」或「文件传输」，核对两边显示的安全码，在被控端点「允许连接」。交换控制方向时需单独授权。
 
@@ -48,7 +45,7 @@ Handy 把远程桌面、触控板、体感鼠标、快捷键和文件传输放�
 <details>
 <summary>试一试，在手机上添加一个常用输入按钮</summary>
 
-在电脑上打开记事本，将光标放进编辑区。在手机的「控制面板」点「+ 按钮」，将按钮命名为「会议记录」，填入以下三行并保存。
+在电脑上打开记事本，将光标放进编辑区。在手机的控制面板点「组合操作」，将按钮命名为「会议记录」，填入以下三行并保存。
 
 ```text
 text 会议记录
@@ -64,7 +61,7 @@ text 待办事项
 
 试试用一台 Android 平板和一部 Android 手机控制同一台 Windows 电脑。两台设备分别完成授权后，按以下顺序操作。
 
-1. **平板**长按「Desktop」，选择「仅显示」。将平板摆到合适的位置，固定屏幕方向。
+1. **平板**长按「桌面」，选择「仅显示（搭配另一台设备）」。将平板摆到合适的位置，固定屏幕方向。
 2. **手机**打开「鼠标 → 遥控器」，选择另一台设备作为校准参照，启用传感器。
 3. 用手机顶端依次对准平板上桌面画面的**中心、左上角、右下角**，每次对准后确认。以画面边缘为准，跳过黑边。
 4. 移动手机指向目标，轻点下方控制区单击，长按后移动即可拖拽。换站位或旋转平板后重新校准。
@@ -73,35 +70,42 @@ text 待办事项
 
 ## 画质与流量
 
-| 场景 | 建议选择 | 画面如何传输 |
-| --- | --- | --- |
-| 改文档、看代码、读 AI 回复 | 办公优先 | 传输有变化的 PNG 图块，复用缓存和可复制的滚动区域 |
-| 在文字与动画之间切换 | 自动均衡 | 根据画面变化在图块和视频编码间切换，画面稳定后补清晰 |
-| 持续播放视频 | 视频优先 | 优先使用 H.264 帧间压缩，实际流畅度取决于设备和链路 |
+首次使用建议保留当前桌面分辨率，选择「自动均衡」和自动媒体限速。升级会保留原来的选择，请在「画面」中核对。Android 完整桌面入口在非计费网络采用 4096 kbps，计费或无法判断的网络采用 1024 kbps。它限制媒体负载，静止时不会为了达到上限而重复发送整屏。
 
-Android 的流量面板可查看实时上下行速度与本次连接累计用量。只需要鼠标时，直接从设备页进入「鼠标」最省流量。桌面会话支持请求横屏 1920 × 1080，断开时尝试恢复原显示模式。60 fps 是采样上限，实际帧率随画面和网络变化。
+| 模式 | 如何工作 |
+| --- | --- |
+| 自动均衡 | 文本传变化像素、滚动复制已核实的区域。持续高成本运动切到 H.264，回到办公后逐步修复清晰度 |
+| 办公优先 | 适合打字、阅读代码，保持无损局部更新。频繁播放视频时优先选择自动 |
+| 视频优先 | 更早切入视频编码。选择「视频超分」下的省流档可只缩小视频，文字图块和鼠标坐标保持原尺寸 |
+
+Android 状态卡显示实际更新频率、操作或画面心跳往返、本次上下行和累计用量。更新数包含单独的光标更新。心跳没有包含采集、编码和显示耗时。60 Hz 是采样上限。具体机型兼容性与流量统计见 [Android 使用说明](docs/android-channels.md)。
+
+在 [1080p 合成对照](docs/performance-012.md) 中可以比较代码、小窗、全屏及静止场景。下载 [逐秒交互图](docs/benchmarks/handy-012.html) 后用浏览器本地打开，可切换档位、拖动时间轴查看流量和确认耗时。加密连接的限速结果另列，便于分清编码流量和连接流量。
+
+要在自己的设备上比较，先在被控电脑下载并打开[一分钟实机对照](docs/benchmarks/handy-comparison.html)，然后连接手机。选择「全屏播放」，保持手机上的流量卡可见。换应用、网络或画质档位时每次只改一项，按 R 重播。页面在本机合成内容，不会访问个人屏幕、输入记录或外部服务。
 
 ## 文件与权限
 
-- **文件传输**　Windows 的「打开传输文件夹」对应 `%LOCALAPPDATA%\LANRemote\Transfers`。已授权设备可以下载其中的普通文件。上传同名文件会自动加序号，传输完成后校验 SHA-256。
-- **跨机剪贴板**　仅限 Windows 之间，默认关闭。被控端授权时勾选剪贴板权限，主控端再打开「剪贴板 → 跨机 Ctrl+C / Ctrl+V」。支持纯文字和普通文件。通过剪贴板接收的文件也会保存在传输文件夹中。
-- **设备授权**　扫码和搜索只负责添加设备。仅允许自己发起的请求，安全码不一致时请拒绝。可在「已授权的 Windows 电脑」中单独撤销一台电脑，或用「撤销全部设备」同时移除手机和电脑授权。
+- 默认仅使用 Handy 传输目录。Windows 位置为 `%LOCALAPPDATA%\LANRemote\Transfers`。被控端可单独为指定已配对设备开放本地磁盘，选择只读或允许上传。Mac 可选择本地卷。权限由系统和本轮授权共同决定，结束授权后停止访问。
+- 目录、上传和下载分别使用独立的 TLS 连接，数据与画面、操作分开。使用 Handy 的 files-v2 协议，无需架设 FTP 或 SFTP 服务。上传同名文件自动编号，完成后核对 SHA-256。详见[路径限制和旧版回退](docs/files-v2.md)。
+- Windows 之间可选跨机剪贴板，默认关闭。Mac 的本地输入模式支持手动将本地纯文本发到远端。Android 完整版可手动向 Windows 粘贴文字及支持的格式。文件使用文件入口。
+- 扫码和发现仅添加设备。只批准由自己发起、地址与设备均已核对的请求。两端提供安全码时应逐组比对，证书变化时先停止并核实原因。避免把授权码、屏幕、私钥或配对记录发到公开仓库。
 
 ## 常见问题
 
 <details>
 <summary>能上网，但搜不到电脑或一直连接失败</summary>
 
-校园网、访客 Wi-Fi 和虚拟局域网可能不转发广播。先手动输入被控电脑的 IP，再检查接收端是否就绪、两端是否可互通。网络发现使用 UDP 47994，Handy 桌面和文件传输使用 TCP 47993。Android 添加与配对还依赖 Sunshine 的连接端口。
+校园网、访客 Wi-Fi 和虚拟局域网可能不转发广播。先手动输入被控电脑的 IP，再检查接收端是否就绪、两端是否可互通。网络发现使用 UDP 47994，Handy 桌面和文件传输使用 TCP 47993。Android 使用 Windows 扫码与搜索配对时还依赖 Sunshine 的连接端口。
 
 Windows 测试包附带 `firewall.ps1`。需要时可在可信专用网络中，用管理员 PowerShell 在解压目录执行 `.\firewall.ps1`。规则绑定程序路径，移动安装目录后请重新核对。无需关闭系统防火墙或将端口公开到互联网。
 
 </details>
 
 <details>
-<summary>两个 Windows 端都能发起连接，为什么不能同时打开两路画面？</summary>
+<summary>一台电脑能不能同时打开两个远程桌面？</summary>
 
-同一被控端的自适应桌面支持一路画面和最多三个独立输入控制器。已有显示设备时，另一部手机可以从「鼠标」进入。要交换两台电脑的控制方向，请先结束当前桌面会话。
+可以同时连接不同的主机，例如一台 Windows 和一台 Mac。每台 Windows 被控端同一时间只发送一路自适应桌面画面。如果要另一台设备负责鼠标，选择控制器入口。Mac 接收端的额外控制器需要单独邀请。每台设备都要经过授权。
 
 </details>
 
@@ -114,18 +118,15 @@ Windows 测试包附带 `firewall.ps1`。需要时可在可信专用网络中，
 
 ## 在 Mac 上继续开发
 
-要连接 Windows，请查看 [Apple 开发版](https://github.com/CroissanTTs/handy/tree/codex/apple) 的 HandyMac 和 HandyMobile 工程。下方的 `HandyPreview` 仅用于本分支离线预览。
-
-在装有 Xcode 的 Mac 上克隆仓库。Swift 包需要 Swift 5.9 或更高版本，预览运行在 macOS 13 及以上。无需配置 Windows、Android SDK 或签名证书。
+在已有 Handy 克隆中执行下列命令。脚本从公开 Apple 构建 27 和本分支的补丁创建独立的构建 29 目录，保留本机正在开发的工程。
 
 ```bash
-git clone https://github.com/CroissanTTs/handy.git
-cd handy
-swift test --package-path ipad
-swift run --package-path ipad HandyPreview
+git fetch --no-tags origin codex/windows &&
+rev="$(git rev-parse FETCH_HEAD)" &&
+git show "${rev}:scripts/build-mac-input.sh" | /bin/bash -s -- "$rev" --prepare-only
 ```
 
-点「预览校准」可在合成桌面上切换中心、左上角和右下角。当前预览不联网，真实桌面、键鼠和文件传输尚待接入。用 `open ipad/Package.swift` 在 Xcode 打开项目。模拟器检查、协议入口和联调步骤见 [Mac 开发交接](docs/ipad-handoff.md)。
+用 Xcode 打开新目录内的 `AppleApp/Handy.xcodeproj`，选择 HandyMac 或 HandyMobile。要直接测试和签名 Mac 版，将末尾参数改为 `--build` 或 `--build-voice`。开发签名、离线语音与验收见 [构建 29 交接](docs/collaboration/mac-native-input.md)。本分支根目录的 `ipad` 是早期离线预览，联机功能位于脚本生成的工程中。
 
 ## 从源码构建
 
@@ -139,10 +140,11 @@ python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install -r requirements-build.txt
 & $python .\scripts\prepare.py
-.\scripts\package.ps1 -Python $python -WindowsOnly -Version 0.10.0
+.\scripts\package.ps1 -Python $python -WindowsOnly
+& $python .\scripts\package-handy-pc.py
 ```
 
-Windows 单独打包也会收集 Moonlight 的许可证，请完整运行 `prepare.py`。输出在 `dist\LANRemote-Windows-v0.10.0.zip`。打包脚本会保留已有产物，遇到相同版本的输出目录或 ZIP 会停止。
+完整版输出到 `dist\Handy-Windows-0.12.0-rc.1.zip`，独立版输出到 `dist\HandyPC-0.12.0-rc.1.zip`。如需语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
 
 </details>
 
@@ -160,6 +162,8 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 .\scripts\test.ps1 -Python $python -JavaHome $jdk -Clang $clang
 ```
 
+语音版为 `build-android.ps1` 追加 `-Voice`。首次准备语音需要联网获取锁定的模型与运行库，安装后的识别在本机完成。
+
 构建脚本会按 `dependencies.lock.json` 获取固定版本的 Moonlight Android，应用 `patches/android.patch`，并构建 UTF-8 JNI 桥。调试 APK 输出到 `android\app\build\outputs\apk\nonRoot\debug\app-nonRoot-debug.apk`。
 
 </details>
@@ -168,30 +172,14 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 
 ## 开发计划
 
-### 跨平台连接与文件传输
+Windows、macOS、Android、iPadOS 和 iOS 控制端已有连接 Windows 与 Mac 的实现。各组合仍需实机验收。Apple 端的变更以构建 29 工程为准。
 
-目标是让 **5 种控制端**都能操作 **Windows 和 Mac 两种被控端**。每种组合都要能查看桌面、发送键鼠输入、上传和下载文件。文件传输可以单独使用，无需开启画面。
+- [ ] 对十种控制端和被控端组合分别验证首次授权、连续更新、输入法选词、失焦释放、重连和撤销。
+- [ ] 在桌面、文件和另一台控制器同时繁忙时测量操作往返与实际显示延迟，核对两端文件摘要。
+- [ ] 对照同一段滚动、代码输入和视频，在不同芯片的 Android 真机检查硬解、超分降档与流量。
+- [ ] 验证 iPad 全屏显示和手机指向校准，比较不同机型离线中英文转写的错误率与耗时。
 
-| 发起控制的设备 | 控制 Windows | 控制 Mac |
-| --- | --- | --- |
-| Windows 电脑 | 开发预览 | 计划中 |
-| Mac | 计划中 | 计划中 |
-| Android 手机或平板 | 开发预览 | 计划中 |
-| iPad | 显示原型 | 计划中 |
-| iPhone | 计划中 | 计划中 |
-
-「开发预览」表示已有桌面、输入和双向传输功能，仍需跨设备验证。iPad 的显示原型使用本地模拟画面，尚未接入真实桌面。各组合的进度和验收标准见[跨平台开发与验收清单](docs/roadmap.md)。
-
-- [ ] **先接通 Apple 控制端。** 让 iPad、iPhone 和 Mac 分别连接 Windows，验证首次授权、持续刷新、输入、断线重连和撤销授权。
-- [ ] **让 Mac 接受控制。** 用五种控制端分别连接 Mac，覆盖 Mac 与 Windows 双向互控，以及两台 Mac 之间的控制。
-- [ ] **逐项验证双向传输。** 在全部 10 种组合中分别验证上传和下载，检查进度、取消、同名文件处理和文件完整性。
-- [ ] **验证多设备协同。** 在 iPad 上看桌面，用 iPhone 或 Android 手机对准画面操作。手机断开后，平板应能继续显示。
-
-### 快捷操作与输入法
-
-- [ ] **自定义快捷操作。** 把现有的按键、文字和等待步骤组合成可命名、编辑、排序的按钮。常用动作按被控系统映射，例如同一个「复制」按钮在 Windows 发送 `Ctrl+C`，在 Mac 发送 `⌘C`。
-- [ ] **跨设备文字输入。** 在控制端用熟悉的输入法完成选词、修改和预览，再将确认后的文字送到远端光标处。「输入文字」和「按回车发送」分开操作。
-- [ ] **语音输入。** 按住说话，松开后转写。可选择自动断句、去除口头语或润色，对照原文修改并确认后再输入。优先探索本地识别。
+组合操作支持按键、文本、等待和收藏。语音版使用本地模型生成可编辑草稿，需本人确认发送。详见[组合操作与输入](docs/combo-012.md)。
 
 ### Agent 操作（设想）
 

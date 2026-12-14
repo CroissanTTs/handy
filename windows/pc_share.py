@@ -19,7 +19,7 @@ from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
-BUILD = 'RC 5'
+BUILD = 'RC 1'
 BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
 
 
@@ -107,14 +107,14 @@ class ViewReceiver(OfficeReceiver):
 
     async def _read(self, reader):
         value = await super()._read(reader)
-        if not self.allows(value):
+        if not self.allows(value, reader=reader):
             raise ProtocolError('Outside local sharing scope')
         return value
 
-    def allows(self, value):
+    def allows(self, value, *, reader=None):
         kind = value.get('type')
         if kind == 'pc_auth':
-            return value.get('codec') in ('pair','adaptive-v3')
+            return value.get('codec') in ('pair','adaptive-v3','adaptive-v4')
         if kind == 'config':
             return value.get('role') == 'display' and value.get('display') is True
         return kind in ('ack','pong','stop','video_error')
@@ -155,27 +155,52 @@ class SelectedPairs(ViewPairs):
 
 class OneSessionReceiver(ViewReceiver):
     """An explicit local grant for one host-selected peer, discarded on Stop."""
-    def __init__(self, data, bind, peer, *, selected, scope, **options):
+    def __init__(self, data, bind, peer, *, selected, scope, file_scope='transfer', **options):
         if not isinstance(scope, Access) or not scope.view or scope.clipboard:
             raise ValueError('无效的单次权限')
         super().__init__(data, bind, peer, **options)
         self.pc_pairs = SelectedPairs(data, selected)
         self.scope = scope
+        self._pausable_display = None
+        if file_scope != 'transfer':
+            if not scope.files or file_scope not in ('read','write'):
+                raise ValueError('未选择文件权限')
+            self.file_grants.allow(bytes.fromhex(selected), writable=file_scope == 'write',
+                                   seconds=DURATION, lease=self.pc_pairs.selected)
         if scope.control:
             self.pc_input_totals = InputTotals()
             driver = self.input_factory
             self.input_factory = lambda: ObservedInput(driver(), self.pc_input_totals)
 
-    def allows(self, value):
+    async def _inputs(self, reader, worker, ready, last_seen, encoder=None, view=None, *, side=False):
+        # A primary viewer can pause for Files or switch to a granted mouse /
+        # keyboard without authorizing an independent controller or new files.
+        controls = (self.scope.control and worker is not None and view is not None
+                    and view.split_control is not False)
+        if ((self.scope.files or controls) and not side and view is not None and view.pc_lease is self.pc_pairs.selected
+                and view.claim is not None and view.claim is self._viewer and view.config['role'] == 'display'):
+            self._pausable_display = reader, ready
+        try:
+            await super()._inputs(reader, worker, ready, last_seen, encoder, view, side=side)
+        finally:
+            if self._pausable_display is not None and self._pausable_display[0] is reader:
+                self._pausable_display = None
+
+    def allows(self, value, *, reader=None):
         kind = value.get('type')
+        if kind == 'config' and value.get('display') is False:
+            return (self._pausable_display is not None and self._pausable_display[0] is reader
+                    and self._pausable_display[1].is_set() and value.get('role') == 'display'
+                    and value.get('adapt') is False)
         if kind == 'pc_auth':
-            return value.get('codec') == 'adaptive-v3' or (
-                self.scope.files and value.get('codec') == 'files-v1')
+            return value.get('codec') in ('adaptive-v3','adaptive-v4') or (
+                self.scope.control and value.get('codec') == 'input-v1') or (
+                self.scope.files and value.get('codec') in ('files-v1','files-v2'))
         if kind in ('move', 'move_abs', 'key', 'button', 'wheel', 'pointer_button', 'pointer_wheel', 'text'):
             return self.scope.control
-        if kind in ('list', 'upload', 'download', 'finish'):
+        if kind in ('roots', 'list', 'upload', 'download', 'finish'):
             return self.scope.files
-        return super().allows(value)
+        return super().allows(value, reader=reader)
 
     def stop(self):
         self.pc_pairs.selected.cancelled.set()
@@ -186,7 +211,7 @@ class Share:
     def __init__(self, root, folder, data):
         self.root, self.data = root, data
         self.server = self.rule = self.review = None
-        self.selected, self.scope = None, Access()
+        self.selected, self.scope, self.file_scope = None, Access(), 'transfer'
         self.hub = None
         self.diagnostic = None
         self.pad_keys = 0
@@ -219,7 +244,7 @@ class Share:
             panel.pack(fill='x', pady=4)
             return panel
 
-        line(area, 'HANDY    /    电脑互控                                         0.11.0    ' + BUILD, 14, ACCENT, True)
+        line(area, 'HANDY    /    电脑互控                                         0.12.0    ' + BUILD, 14, ACCENT, True)
         header = row(area)
         self.outbound = button(header, '连接其他电脑', self.connect)
         self.check_btn = button(header, '本机鼠标自检', self.mouse_check)
@@ -352,13 +377,15 @@ class Share:
         self.hub = Hub(self.root, self.data, [self.addresses[0].get()], search=False)
         self.hub.address.set(self.addresses[1].get())
 
-    def set_scope(self, key=None, scope=None):
+    def set_scope(self, key=None, scope=None, file_scope='transfer'):
         self.selected, self.scope = key, scope or Access()
+        self.file_scope = file_scope if self.scope.files else 'transfer'
         self.wait_for_pad()
         if not key:
             self.scope_info.config(text='仅显示    ·    新设备先核对安全码')
         else:
-            self.scope_info.config(text=f'仅本轮    ·    {key[:12].upper()}    ·    {self.scope.summary()}')
+            detail = {'read':'  ·  本机磁盘只读','write':'  ·  本机磁盘可上传'}.get(self.file_scope,'')
+            self.scope_info.config(text=f'仅本轮    ·    {key[:12].upper()}    ·    {self.scope.summary()}{detail}')
         self.start_btn.config(text='接收 7 分钟' if not self.selected else
                              ('允许键鼠和文件' if self.scope.files and self.scope.control else
                               '允许键鼠  ·  7 分钟' if self.scope.control else
@@ -409,7 +436,17 @@ class Share:
                            font=('Microsoft YaHei UI', -15), fg=TEXT, bg=PANEL, selectcolor=BG,
                            activebackground=PANEL, activeforeground=ACCENT).pack(anchor='w', pady=4)
         text('键鼠可操作真实桌面，包括打开其他程序。只允许你信任的设备。', WARN)
-        text('文件传输会开放 Transfers 目录。剪贴板始终关闭。', MUTED, 13)
+        files = ttk.Combobox(box, state='disabled', values=[
+            '仅传输目录    ·    可上传和下载', '本机磁盘    ·    只读，可浏览和下载',
+            '本机磁盘    ·    可浏览、下载和上传新文件'])
+        files.current(0)
+        files.pack(fill='x', pady=(2,5))
+        def toggle_files(*_):
+            enabled = permission.get() in ('files','both')
+            files.configure(state='readonly' if enabled else 'disabled')
+            files.current(0)
+        permission.trace_add('write', toggle_files)
+        text('本机磁盘包含私人文件，受 Windows 权限限制。停止接收即收回。', WARN, 13)
         text('控制时仅统计操作次数，无键值、文字和坐标。不写入日志。', MUTED, 13)
         note = tk.Label(box, text='请选择设备名称和公钥前缀。', fg=ACCENT, bg=PANEL)
         note.pack(anchor='w', pady=6)
@@ -419,7 +456,8 @@ class Share:
                 note.config(text='请先选择已配对的电脑。')
                 return
             mode = permission.get()
-            self.set_scope(choices[index][0], Access(control=mode in ('control','both'), files=mode in ('files','both')))
+            self.set_scope(choices[index][0], Access(control=mode in ('control','both'), files=mode in ('files','both')),
+                           {1:'read',2:'write'}.get(files.current(),'transfer'))
             box.destroy()
         def clear():
             self.set_scope()
@@ -449,7 +487,8 @@ class Share:
             if self.selected is None:
                 server = ViewReceiver(self.data, bind, peer)
             else:
-                server = OneSessionReceiver(self.data, bind, peer, selected=self.selected, scope=self.scope)
+                server = OneSessionReceiver(self.data, bind, peer, selected=self.selected, scope=self.scope,
+                                            file_scope=self.file_scope)
             server.start()
         except Exception as error:
             self.set_scope()
@@ -590,6 +629,14 @@ class Share:
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == '--synthetic-codec-check':
+        from windows.codec_check import synthetic_check
+        synthetic_check(Path(sys.argv[2]))
+        return
+    if sys.argv[1:] == ['--synthetic-voice-check']:
+        from windows.voice_input import synthetic_check
+        synthetic_check()
+        return
     folder = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path.cwd()
     root = tk.Tk()
     root.withdraw()
@@ -607,4 +654,6 @@ def main():
 
 
 if __name__ == '__main__':
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

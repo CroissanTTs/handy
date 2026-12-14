@@ -64,7 +64,7 @@ class Companion:
         self.qr_image = None
         self.logs_window = None
         self.pc_hub = None
-        title = 'Handy  ·  Windows 0.11.0 RC 1'
+        title = 'Handy  ·  Windows 0.12.0 RC 1'
         if runtime.connection_timeout_ms != 10000:
             title += f' · {runtime.connection_timeout_ms // 1000} 秒连接对照'
         root.title(title)
@@ -86,9 +86,12 @@ class Companion:
         heading = tk.Frame(outer, bg='#0b1220')
         heading.pack(fill='x')
         self.label(heading, 'Handy', 24).pack(side='left')
-        self.label(heading, '  Windows   /   0.11.0 RC 1', 10, '#96a9c4').pack(side='left', pady=(8,0))
+        self.label(heading, '  Windows   /   0.12.0 RC 1', 10, '#96a9c4').pack(side='left', pady=(8,0))
         ttk.Button(heading, text='连接电脑', style='Accent.TButton', command=self.connect_pc).pack(side='right', padx=(10, 0))
-        ttk.Button(heading, text='打开传输文件夹', command=self.open_transfers).pack(side='right')
+        ttk.Button(heading, text='传输目录', command=self.open_transfers).pack(side='right')
+        self.grant_button = ttk.Button(heading, text='文件访问', command=self.manage_files)
+        self.grant_button.pack(side='right', padx=8)
+        root.after(1000, self.update_files)
         self.pc_banner = self.label(outer, '本机接收  /  电脑与移动设备', 11, '#b3c5d4')
         self.pc_banner.pack(anchor='w', pady=(4, 0))
         self.status = tk.StringVar(value='准备启动接收端…')
@@ -302,6 +305,25 @@ class Companion:
             self.saved_stream_mode = mode
             self.status.set('空闲省流模式已保存，下次启动接收端生效；当前连接不受影响')
 
+    def manage_files(self):
+        from windows.file_grants_ui import manage
+        window = getattr(self, 'grants_window', None)
+        if window is not None and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+        else:
+            self.grants_window = manage(self.root, self.runtime)
+
+    def update_files(self):
+        if self.closed or self.closing:
+            return
+        office = getattr(self.runtime, 'office', None)
+        grants = getattr(office, 'file_grants', None)
+        count = len(grants.summary()) if grants else 0
+        self.grant_button.config(text=f'磁盘开放 · {count}' if count else '文件访问',
+                                 style='Accent.TButton' if count else 'TButton')
+        self.root.after(1000, self.update_files)
+
     def open_transfers(self):
         try:
             os.startfile(transfer_folder(self.runtime.data))
@@ -500,6 +522,7 @@ def main():
     parser.add_argument('--data-dir', type=Path)
     parser.add_argument('--display-watchdog', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--synthetic-codec-check', type=Path, help=argparse.SUPPRESS)
+    parser.add_argument('--synthetic-voice-check', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--headless-smoke', action='store_true')
     parser.add_argument('--stream-mode', choices=('desktop', 'realtime'), default=None,
                         help='desktop 减少空闲重复帧；realtime 恢复原重复帧下限；不改变手机画质设置')
@@ -509,44 +532,13 @@ def main():
     if args.display_watchdog is not None:
         from windows.office_display import run_watchdog
         raise SystemExit(run_watchdog(args.display_watchdog))
+    if args.synthetic_voice_check:
+        from windows.voice_input import synthetic_check
+        synthetic_check()
+        return
     if args.synthetic_codec_check is not None:
-        # Explicit build verification only: CPU-generated pixels, no display,
-        # input, network, hardware encoder or receiver is created by this branch.
-        from PIL import Image
-        import av
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        from windows import pc_pairing
-        from windows.pc_desktop import Decoder
-        from windows.office_delta import TileEncoder
-        from windows.office_adaptive import VIDEO_HEADER
-        from windows.office_video import H264Encoder
-        auth = pc_pairing.proof(Ed25519PrivateKey.generate(), '1'*64, 'A'*43, 'adaptive-v3')
-        pc_pairing.verify(auth, '1'*64, 'A'*43)
-        size = (1920, 1080)
-        encoder = H264Encoder(*size)
-        decoder = Decoder()
-        count = total = 0
-        try:
-            for value in range(8):
-                rgb = (value * 20, 40, 90)
-                packet = encoder.encode(Image.new('RGB', size, rgb))
-                total += len(packet)
-                header = VIDEO_HEADER.pack(1, 3 if not value else 2, value, *size, 0, 0, 0, len(packet))
-                image = decoder.decode(b'H', header + packet)[1]
-                if image.size == size and all(
-                    max(abs(a-b) for a, b in zip(image.getpixel(point), rgb)) <= 14
-                    for point in ((0, 0), (960, 540), (1919, 1079))
-                ):
-                    count += 1
-        finally:
-            encoder.close()
-        sample = Image.new('RGB', (128,72), '#224488')
-        frame = decoder.decode(b'F', TileEncoder().encode(sample)[0])
-        if count != 8 or frame[1].tobytes() != sample.tobytes():
-            raise RuntimeError('Synthetic codec verification failed')
-        args.synthetic_codec_check.write_text(json.dumps({'synthetic_frames':count,'encoded_bytes':total,
-            'size':size,'chunked_rgb':encoder._pack,
-            'av':av.__version__, 'windows_peer':'signature, h264, tiles'}),encoding='utf-8')
+        from windows.codec_check import synthetic_check
+        synthetic_check(args.synthetic_codec_check)
         return
     data = args.data_dir or Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'LANRemote'
     if not 1000 <= args.connection_timeout_ms <= 120000:
@@ -566,4 +558,6 @@ def main():
 
 
 if __name__ == '__main__':
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

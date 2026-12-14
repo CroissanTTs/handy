@@ -292,3 +292,21 @@ def test_policy_change_during_pending_preview_does_not_reset_desktop_or_starve_i
             kind, body = receive(sock)
         assert kind == b'F' and body[1]&1
         send(sock, {'type':'stop'})
+
+
+def test_render_ack_distinguishes_sub_tick_delivery_on_windows(monkeypatch):
+    import types
+    import windows.office_adaptive as adaptive
+    now = [100.0]
+    monkeypatch.setattr(adaptive, "time", types.SimpleNamespace(
+        monotonic=lambda: int(now[0]*64)/64, perf_counter=lambda: now[0]))
+    policy = AdaptivePolicy()
+    policy.sent(1, 640)
+    now[0] += .0065
+    assert policy.ack(1)
+    assert policy.delivery()[1] == 6
+    policy.sent(2, 640)
+    now[0] += .002
+    assert policy.can_capture()
+    assert policy.ack(2)
+    assert policy.min_rtt == pytest.approx(.002)

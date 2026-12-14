@@ -1,0 +1,60 @@
+# 在独立 Android 模拟器验证画面与输入
+
+两套测试都使用生成的画面，不需要桌面采集、真实键鼠、相册、共享文件夹或麦克风。请先生成 Android 源码并构建 `nonRootDebug`。需要 JDK 21、Android SDK 平台 `android-37.0` 和 Build Tools 36.1.0，并设置 `JAVA_HOME`、`ANDROID_HOME`。在项目根目录使用已安装项目依赖的 Python。
+
+准备一台命名为 `HandyPure012` 的空白 Android 模拟器。参考环境为 API 36.1、x86_64、软件图形、2 核、2048 MiB 内存。以下命令以独立 ADB 服务端口 5188、模拟器控制台端口 5670 为例。若使用专属回环别名，`--serial` 也可以写成 `127.0.0.1:5671`。请先确认两条命令输出分别为 `1` 和 `HandyPure012`，确认这是新建的测试环境再继续。所有命令明确指定同一台空白模拟器。
+
+```powershell
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$guest = @('-H','127.0.0.1','-P','5188','-s','emulator-5670')
+& $adb @guest shell getprop ro.kernel.qemu
+& $adb @guest shell getprop ro.boot.qemu.avd_name
+& $adb @guest shell wm size 1920x1080
+```
+
+## 纹理输出和像素
+
+```powershell
+python -m tests.build_android_video_probe .cache\pixel-fixture.apk
+& $adb @guest install --no-streaming .cache\pixel-fixture.apk
+& $adb @guest shell am start -W --ei mode 0 -n org.handy.syntheticvideo/com.limelight.control.SyntheticVideoActivity
+& $adb @guest logcat -d -v raw HandyPixelTest:I '*:S'
+```
+
+等当前模式的 `done` 出现，再分别把 `mode` 改成 1、2、3 重复最后两条命令。单独的探针不具备网络权限。它直接尝试所选滤镜，逐帧等待对应时间戳，再对合成色块的像素抽样。默认每档 24 帧，核对 `frames=24/24`、`checks=7`、`mismatches=0`、`status=ok`。同时查看 `filter` 与 `final`，确认滤镜是否降档。像素抽查用来识别旧纹理与错误画面，不能替代清晰度评估。
+
+## 完整应用和回环 TLS
+
+```powershell
+python -m tests.build_android_app_probe .cache\lab
+& $adb @guest install --no-streaming .cache\lab\app.apk
+& $adb @guest install --no-streaming .cache\lab\test.apk
+$lab = @('--serial','emulator-5670','--server-port','5188')
+python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --output .cache\original.json
+python -m tests.office_emulator_benchmark @lab --mode 3 --rate 4096 --output .cache\compact.json
+python -m tests.office_emulator_benchmark @lab --mode 0 --rate 1024 --output .cache\metered.json
+python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --scene coding --ms 12600 --view-only --output .cache\view.json
+python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --scene coding --ms 12600 --pc --output .cache\pc.json
+```
+
+- 制作工具在新目录创建 `app.apk`、`test.apk`。前者是用一次性测试密钥重签的测试副本，程序逐项核对除 `META-INF` 之外的包内内容与原包一致。后者为 Android instrumentation。两者只用于空白模拟器，不能作为客户安装包。原 APK 不会被改写。可以传入 `--apk <路径>` 指定调试包。
+- 每轮用临时身份和临时目录创建回环接收端。ADB 仅将模拟器内 `tcp:47993` 映射到动态本机端口，已存在映射时拒绝覆盖，正常结束后撤销。输入指向内存里的模拟记录器。仅显示须无输入，显示与控制须观察到独立通道和约定测试文本。
+- 模式 0 为原尺寸自动均衡，1、2、3 分别请求普通省流、空间超分、神经网络超分，4 为办公优先。`--pc` 只用 0。真实应用分阶段启用增强。`instrument.detail` 是最后观察到的实际模式，`sawSpatial` 和 `sawNeural` 只标记采样时见到的滤镜。标记缺失不能证明从未短暂开启。
+- 混合场景的计时从应用首屏后开始，默认持续约 55.6 秒。首个场景略去前 2 秒，后续各略去切换后的 1 秒。数据报告按首个发出媒体包对齐。`ack` 仅计接收端确认过的更新，`packets` 包含分片和光标包，不能直接视作视频帧率。`ping_p50_ms` 和 `ping_p95_ms` 从应用的操作往返显示值采样。
+- 验证内置离线语音时，制作步骤可指定 `--samples <英语.wav> <中文.wav>`，两段素材均为 16 kHz、单声道、16 位 PCM，每段不超过 25 秒。在对应的语音版测试环境中运行 `& $adb @guest shell am instrument -w -e fixture speech org.handy.fixture/.HandyAppProbe`。使用可公开的测试语句，输出会包含转写文字。
+- 一次性签名不能跨批覆盖安装。再次从头生成测试包时使用新的空白模拟器。测试产物、签名、转写和原始记录留在本地。
+
+## 限速、往返延迟和用途切换
+
+下列测试继续使用上一步的空白模拟器、一次性身份和 `$lab` 变量。分配新的输出路径。后两行需要用包含用途切换探针的最新版 `test.apk`。
+
+```powershell
+python -m tests.office_emulator_benchmark @lab --scene coding --ms 17000 --rtt-ms 4 --down-kbps 10000 --output .cache\coding-link.json
+python -m tests.office_emulator_benchmark @lab --scene video-full --ms 22500 --rtt-ms 180 --down-kbps 1600 --output .cache\movie-link.json
+python -m tests.office_emulator_benchmark @lab --scene mixed --rtt-ms 180 --down-kbps 1600 --output .cache\mix-link.json
+python -m tests.office_emulator_benchmark @lab --scene coding --ms 12200 --switch-purpose --rtt-ms 120 --down-kbps 2100 --output .cache\switch.json
+python -m tests.office_emulator_benchmark @lab --scene coding --ms 10500 --pc --switch-purpose --rtt-ms 60 --down-kbps 4000 --output .cache\pc-switch.json
+```
+
+- 启用 `--rtt-ms` 或 `--down-kbps` 后，独立的回环代理分段转发加密流量。两个方向均增加给定往返值的一半，下行由同一轮的画面及操作连接共同使用。`tls_down_bytes`、`tls_up_bytes` 为转发的字节数，不含 IP、TCP、虚拟局域网和无线重传。和系统计费口径有差异。`video_caps` 记录当前编码上限的变化，实际发送速率按时间窗内字节数计算。
+- `--switch-purpose` 先模拟按住 Ctrl 和鼠标键，然后快速切到鼠标模式并请求切回。主机确认后再次返回画面。只检查内存中的按下、释放、用途序列和文本投递，不访问实体键盘、鼠标或剪贴板。不能与 `--view-only` 同用。

@@ -695,7 +695,7 @@ def test_adaptive_negotiation_first_video_and_render_ack_never_dispatches_input(
         assert inputs[0].events == []
 
 
-@pytest.mark.parametrize('codec', ['png-tiles', 'adaptive-v4', None, {}, 1, ['adaptive-v1']])
+@pytest.mark.parametrize('codec', ['png-tiles', 'adaptive-v5', 'input-v1', None, {}, 1, ['adaptive-v1']])
 def test_auth_rejects_every_codec_except_exact_adaptive_scalar(service, codec):
     _, connect, auth, captures, _, _, _ = service
     with connect() as sock:
@@ -1023,7 +1023,7 @@ def test_slow_media_logs_only_numeric_progress_at_most_once_per_ten_seconds(monk
     import types
     import windows.office_server as module
     clock = [0.0]
-    monkeypatch.setattr(module, 'time', types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(module, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], perf_counter=lambda: clock[0]))
     completed = asyncio.Event()
     class Writer:
         def __init__(self):

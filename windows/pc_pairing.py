@@ -17,7 +17,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 LOCK = threading.RLock()
-CHANNELS = ('pair', 'adaptive-v3', 'files-v1', 'clipboard-v1')
+CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1')
+PC_SPLIT_ALPN = 'handy-pc-v4'
+PC_TILES_ALPN = 'handy-pc-tiles-v1'
 _SCOPED = 'restricted-v1:'
 _LEASES = weakref.WeakSet()
 
@@ -91,30 +93,43 @@ def identity(data, *, create=True):
         return Ed25519PrivateKey.from_private_bytes(path.read_bytes())
 
 
-def challenge(host, nonce, codec, name):
+def challenge(host, nonce, codec, name, *, session=None):
     if (not re.fullmatch('[0-9a-f]{64}', host) or not re.fullmatch('[A-Za-z0-9_-]{43}', nonce)
             or codec not in CHANNELS or not re.fullmatch(r'[\w. -]{1,63}', name) or not name.strip()):
         raise ValueError('无效的电脑身份')
-    return '\n'.join(('LRPC1', host, nonce, codec, name)).encode()
+    fields = ['LRPC1', host, nonce, codec, name]
+    if codec == 'input-v1':
+        if not isinstance(session, str) or not re.fullmatch('[A-Za-z0-9_-]{43}', session):
+            raise ValueError('缺少有效的画面连接标识')
+        fields.append(session)
+    elif session is not None:
+        raise ValueError('当前信道不接受画面连接标识')
+    return '\n'.join(fields).encode()
 
 
 def public_id(key):
     return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
 
 
-def proof(key, host, nonce, codec):
+def proof(key, host, nonce, codec, *, session=None):
     name = re.sub(r'[^\w. -]', '_', socket.gethostname())[:63].strip() or 'Windows'
-    signature = key.sign(challenge(host, nonce, codec, name))
-    return dict(type='pc_auth', key=public_id(key), signature=signature.hex(), name=name, codec=codec)
+    signature = key.sign(challenge(host, nonce, codec, name, session=session))
+    result = dict(type='pc_auth', key=public_id(key), signature=signature.hex(), name=name, codec=codec)
+    if session is not None:
+        result['session'] = session
+    return result
 
 
 def verify(auth, host, nonce):
-    if (set(auth) != {'type', 'key', 'name', 'signature', 'codec'} or auth['type'] != 'pc_auth'
+    fields = {'type', 'key', 'name', 'signature', 'codec'}
+    if auth.get('codec') == 'input-v1':
+        fields.add('session')
+    if (set(auth) != fields or auth['type'] != 'pc_auth'
             or not re.fullmatch('[0-9a-f]{64}', auth['key']) or not re.fullmatch('[0-9a-f]{128}', auth['signature'])):
         raise ValueError('无效的电脑签名')
     public = bytes.fromhex(auth['key'])
     Ed25519PublicKey.from_public_bytes(public).verify(
-        bytes.fromhex(auth['signature']), challenge(host, nonce, auth['codec'], auth['name']))
+        bytes.fromhex(auth['signature']), challenge(host, nonce, auth['codec'], auth['name'], session=auth.get('session')))
     return public
 
 

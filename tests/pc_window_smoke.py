@@ -22,18 +22,28 @@ class Hidden(tk.Toplevel):
         super().__init__(*args, **kwargs)
         self.withdraw()
 
+    def deiconify(self):
+        # Keep picker navigation and switching inside the hidden test surfaces.
+        pass
+
 
 def main():
     root = tk.Tk()
     root.withdraw()
     errors = []
     root.report_callback_exception = lambda t, e, tb: errors.append(e)
-    with tempfile.TemporaryDirectory() as folder, patch.object(tk, 'Toplevel', Hidden), patch.object(host, 'TrayIcon'):
+    with tempfile.TemporaryDirectory() as folder, patch.object(tk, 'Toplevel', Hidden), \
+            patch.object(host, 'TrayIcon'), patch.object(host, 'local_addresses', return_value=['192.0.2.254']), \
+            patch.object(tk.Canvas, 'winfo_pointerxy', return_value=(-1, -1)), \
+            patch.object(Peer, 'connect', side_effect=AssertionError('unexpected network request')):
         data = Path(folder)
         runtime = host.HostRuntime(data/'unused.exe', data)
         with patch.object(host.Companion, 'start', lambda self: None):
             app = host.Companion(root, runtime)
         app.trusted_pcs()
+        app.manage_files()
+        assert app.grants_window.state()=='withdrawn'
+        app.grants_window.destroy()
         app.approval_prompt = True
         import time
         with patch.object(Hidden, 'grab_set'):
@@ -69,11 +79,28 @@ def main():
         hub.files('192.0.2.1', ([('测试文件.txt', 7)], False))
         transfer = hub.transfers['192.0.2.1']
         assert transfer.items.get_children() and transfer.native.handles
+        from windows.pc_client import FilePage, FileRoot, Location
+        transfer.expected_pin = 'b'*64
+        transfer.display(FilePage(Location('V', ('示例',)),
+                         (FileRoot('transfer','传输目录',False),FileRoot('V','模拟盘',False)),
+                         [('文档',None), ('试读.txt',4)], False, False))
+        assert '示例' in transfer.where() and transfer.upload_btn.instate(['disabled'])
+        with patch.object(transfer,'navigate') as navigate:
+            transfer.items.selection_set(transfer.items.get_children()[0])
+            transfer.download()
+            navigate.assert_called_once_with(Location('V',('示例','文档')))
+        transfer.duplicate()
+        other = next(t for t in hub.transfers.values() if t is not transfer)
+        assert other.location == transfer.location and other.expected_pin == transfer.expected_pin
+        other.close()
+        assert list(hub.transfers.values()) == [transfer]
         peer = Peer(data, '192.0.2.1')
         desk = Desktop(peer)
         desk.frames.put((1, Image.new('RGB', (320, 180), '#143a60'), (12, 12, True)))
         job = SimpleNamespace(peer=peer, done=threading.Event(), error=None)
-        viewer = hub.viewer = Viewer(hub, desk, job, configuration())
+        hub.address.set(peer.address)
+        hub.open_viewer(desk, job, configuration())
+        viewer = hub.viewers[peer.address]
         root.update()
         menus = [control for bar in viewer.window.winfo_children()
                  for control in bar.winfo_children() if isinstance(control, tk.Menubutton)]
@@ -139,9 +166,10 @@ def main():
             send(hwnd, msg, 13, 0x11c0000)
         assert desk.commands.get(timeout=1) == dict(type='key', code=0x19c, down=True)
         assert desk.commands.get(timeout=1) == dict(type='key', code=0x19c, down=False)
-        viewer.arm_win()
-        viewer.key(68, 0x200000, True)
-        viewer.key(68, 0x200000, False)
+        with patch.object(viewer.window, 'focus_get', return_value=viewer.canvas):
+            viewer.arm_win()
+            viewer.key(68, 0x200000, True)
+            viewer.key(68, 0x200000, False)
         assert [desk.commands.get(timeout=1)['code'] for _ in range(4)] == [91, 0x120, 0x120, 91]
         viewer.controls.button(1, True, (12, 20))
         viewer.focused()
@@ -176,15 +204,15 @@ def main():
             viewer.focused()
             assert not viewer.native.enabled and not viewer.engaged and not desk.commands.qsize()
         root.update()
-        hub.closed = True
-        viewer.close()
-        hub.closed = False
+        first = viewer
         remote = Peer(data, '192.0.2.2')
         apple = Desktop(remote)
         apple.receiver = ReceiverFeatures(dict(platform='macos', capabilities=[], fps_limit=4))
         apple.frames.put((1, Image.new('RGB', (128, 64)), (17, 6, True)))
         job = SimpleNamespace(peer=remote, done=threading.Event(), error=None)
-        viewer = hub.viewer = Viewer(hub, apple, job, configuration())
+        hub.address.set(remote.address)
+        hub.open_viewer(apple, job, configuration())
+        viewer = hub.viewers[remote.address]
         viewer.paint()
         viewer.focused()
         assert viewer.controls.mac_shortcuts and not viewer.native.enabled
@@ -192,14 +220,32 @@ def main():
         assert '仅查看' in viewer.note.get()
         viewer.configure()
         assert not apple.commands.qsize()
-        hub.closed = True
+        assert len(hub.viewers) == 2 and hub.tile_button.instate(['!disabled'])
+        assert {hub.devices.set(row, 'ip') for row in hub.devices.get_children()} == set(hub.viewers)
+        assert first.native.root != viewer.native.root
+        assert viewer.window.state() == first.window.state() == 'withdrawn'
+        first.computer_menu()
+        targets = first.computers
+        assert remote.address == targets.entrycget('end', 'label')
+        targets.invoke('end')
+        assert not first.native.enabled
+        with patch.object(Hidden, 'state', return_value='withdrawn'):
+            hub.tile()
+        assert viewer.window.state() == first.window.state() == 'withdrawn'
+        assert 'Mac' in viewer.window.title() and peer.address in first.window.title()
+        assert '操作 ▾' in [item['text'] for item in menus]
+        assert not any(isinstance(item, tk.Menubutton) and item['text'] == '操作 ▾'
+                       for bar in viewer.window.winfo_children() for item in bar.winfo_children())
+        assert not first.closed and not peer.cancelled.is_set()
         viewer.close()
-        hub.closed = False
+        assert hub.viewers == {peer.address: first}
+        assert not peer.cancelled.is_set() and hub.tile_button.instate(['disabled'])
         restored = Desktop(Peer(data, '192.0.2.3'))
         restored.frames.put((1, Image.new('RGB', (320, 180)), (12, 12, True)))
         plan = pc_ui.Reconnect(restored.peer.address, 'a'*64, configuration(), True, True, 1)
         job = SimpleNamespace(peer=restored.peer, done=threading.Event(), error=None, resume=plan)
-        viewer = hub.viewer = Viewer(hub, restored, job, configuration())
+        hub.open_viewer(restored, job, configuration())
+        viewer = hub.viewers[restored.peer.address]
         viewer.bounds = lambda: (320, 180)
         viewer.paint()
         viewer.focused()
@@ -210,13 +256,54 @@ def main():
         for down in (True, False):
             viewer.click(SimpleNamespace(x=7, y=4), 1, down)
         assert [restored.commands.get(block=False)['down'] for _ in range(2)] == [True, False]
+        with patch.object(first.window, 'focus_get', return_value=first.canvas), \
+                patch.object(viewer.window, 'focus_get', return_value=viewer.canvas), \
+                patch.object(first, 'bounds', return_value=(320, 180)):
+            first.click(SimpleNamespace(x=32, y=24), 1, True)
+            send(hwnd, 0x100, 17, 0x1d0000)
+            viewer.click(SimpleNamespace(x=16, y=8), 1, True)
+            send(viewer.canvas.winfo_id(), 0x100, 17, 0x1d0000)
+            assert not first.native.enabled and viewer.native.enabled
+            assert [desk.commands.get(timeout=1)['down'] for _ in range(4)] == [True, True, False, False]
+            assert restored.commands.get(timeout=1)['down']
+            assert restored.commands.get(timeout=1) == dict(type='key', code=91, down=True)
+            viewer.lost_focus()
+            assert [restored.commands.get(timeout=1)['down'] for _ in range(2)] == [False, False]
+            assert not desk.commands.qsize() and not restored.commands.qsize()
+        assert all(window.state() == 'withdrawn' for window in (first.window, viewer.window, hub.window))
+        from windows.pc_actions import open_actions
+        action = open_actions(first)
+        assert action.window.state() == 'withdrawn'
+        with patch.object(first.window,'focus_get',return_value=action.source):
+            assert first.action_ready(action.window)
+            action.new()
+            action.title.insert(0,'本机示例')
+            action.source.insert('1.0','key CTRL+S\nwait 250\ntext 不应送出')
+            action.save()
+            action.play()
+            assert [desk.commands.get(timeout=1)['code'] for _ in range(4)] == [17,83,83,17]
+            assert not restored.commands.qsize()
+        with patch.object(first.window,'focus_get',return_value=viewer.canvas):
+            action.check_focus()
+            assert action.player.run is None
+            action.select_tab(1)
+            action.draft.insert('1.0','核对过的文字')
+            action.confirm()
+            assert not desk.commands.qsize() and not restored.commands.qsize()
+        with patch.object(first.window,'focus_get',return_value=action.draft):
+            action.confirm()
+            assert desk.commands.get(timeout=1)==dict(type='text',text='核对过的文字')
+            assert not restored.commands.qsize()
+            action.close()
+        assert first.actions_panel is None and not desk.commands.qsize()
         hub.close()
+        assert not hub.viewers and not hub.transfers
         assert restored.peer.cancelled.is_set()
         assert remote.cancelled.is_set()
         assert peer.cancelled.is_set()
         root.destroy()
         assert not errors, errors
-    print('Hidden Windows UI, transfer table, targeted keypad message and close OK')
+    print('Hidden Windows UI, two desktops, switching, pinned input, transfer table and close OK')
 
 
 if __name__ == '__main__':

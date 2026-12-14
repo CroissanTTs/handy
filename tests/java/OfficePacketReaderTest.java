@@ -70,7 +70,27 @@ public final class OfficePacketReaderTest {
         version2Policy(connection,legacy);
         clientQueuePolicy(connection);
         version3Policy(connection,legacy);
+        splitPolicy(connection,legacy);
         System.out.println("OfficePacketReaderTest connection policy passed: exact bounded retry and legacy/adaptive auth preservation");
+    }
+    private static void splitPolicy(Class<?> connection,String legacy) throws Exception {
+        var retry=connection.getDeclaredMethod("shouldRetryVersion",int.class,String.class,int.class,String.class);retry.setAccessible(true);
+        if(!Boolean.TRUE.equals(retry.invoke(null,4,"auth",-1,"Invalid office request")))
+            throw new AssertionError("Only an old host's exact v4 refusal may retry v3");
+        for(Object[] args:new Object[][]{{4,"input",-1,"Invalid office request"},{4,"auth",-2,"Invalid office request"},
+                {4,"auth",-1,"Invalid office request "},{4,"frame",-1,"Invalid office request"},{5,"auth",-1,"Invalid office request"}})
+            if(Boolean.TRUE.equals(retry.invoke(null,args)))throw new AssertionError("Unexpected split-channel downgrade");
+        var auth=connection.getDeclaredMethod("authForVersion",String.class,int.class);auth.setAccessible(true);
+        if(!auth.invoke(null,legacy,4).equals(legacy.substring(0,legacy.length()-1)+",\"codec\":\"adaptive-v4\"}"))
+            throw new AssertionError("V4 must preserve the main identity challenge");
+        var ready=connection.getDeclaredMethod("validateReady",java.util.Map.class,int.class);ready.setAccessible(true);
+        var parse=Class.forName("com.limelight.control.OfficeAuth").getDeclaredMethod("parseMessage",byte[].class);
+        String json="{\"type\":\"ready\",\"width\":800,\"height\":400,\"fps_limit\":60,\"tile\":64,\"codec\":\"adaptive-v4\"}";
+        ready.invoke(null,parse.invoke(null,(Object)json.getBytes(java.nio.charset.StandardCharsets.UTF_8)),4);
+        for(String bad:new String[]{json.replace("v4","v3"),json.replace("adaptive-v4","png-tiles"),json.replace("}",",\"input\":true}")}) {
+            try {ready.invoke(null,parse.invoke(null,(Object)bad.getBytes(java.nio.charset.StandardCharsets.UTF_8)),4);throw new AssertionError("Ambiguous v4 ready accepted");}
+            catch(java.lang.reflect.InvocationTargetException expected) {if(!(expected.getCause() instanceof IOException))throw expected;}
+        }
     }
     private static void version3Policy(Class<?> connection,String legacy) throws Exception {
         var auth=connection.getDeclaredMethod("authForVersion",String.class,int.class);auth.setAccessible(true);
@@ -80,13 +100,34 @@ public final class OfficePacketReaderTest {
         Object client=connection.getConstructor(context,String.class,java.security.cert.X509Certificate.class,listenerType).newInstance(context.getConstructor().newInstance(),"fake.invalid",new FakeCertificate(),listener);
         var queueField=connection.getDeclaredField("inputs");queueField.setAccessible(true);
         @SuppressWarnings("unchecked") var queue=(java.util.Queue<byte[]>)queueField.get(client);
+        var config=connection.getDeclaredMethod("configForVersion",int.class);config.setAccessible(true);
+        for(int version:new int[]{2,3}) {
+            String first=(String)config.invoke(client,version);
+            if(!first.contains("\"display\":true")||!first.contains("\"adapt\":false")||first.contains("video_scale"))
+                throw new AssertionError("Initial config must preserve the current PC desktop and full-size stream");
+        }
         connection.getMethod("setControllerOnly",boolean.class).invoke(client,true);
         connection.getMethod("configurePolicy",String.class,int.class).invoke(client,"office",512);
         connection.getMethod("configureDesktop",int.class,int.class,boolean.class,boolean.class,boolean.class).invoke(client,1080,1920,true,true,true);
-        var config=connection.getDeclaredMethod("configForVersion",int.class);config.setAccessible(true);
         String v3=(String)config.invoke(client,3);
         if(!v3.contains("\"role\":\"controller\"")||!v3.contains("\"display\":false")||!v3.contains("\"adapt\":false")||!v3.contains("\"rate_kbps\":512"))throw new AssertionError("Controller must never request a display or mode lease");
         if(((String)config.invoke(client,2)).contains("strategy"))throw new AssertionError("V2 config shape changed");
+        var scale=connection.getMethod("configurePolicy",String.class,int.class,boolean.class);
+        scale.invoke(client,"auto",1024,true);
+        var negotiated=connection.getDeclaredField("spatial");negotiated.setAccessible(true);
+        negotiated.set(client,true);
+        if(config.invoke(client,3).toString().contains("video_scale"))throw new AssertionError("controller scaling");
+        connection.getMethod("setControllerOnly",boolean.class).invoke(client,false);
+        if(!config.invoke(client,3).toString().contains("\"video_scale\":\"compact\"") ||
+                config.invoke(client,2).toString().contains("video_scale"))throw new AssertionError("compact negotiation");
+        connection.getMethod("configureDesktop",int.class,int.class,boolean.class,boolean.class,boolean.class).invoke(client,1920,1080,true,false,true);
+        String compactCurrent=config.invoke(client,3).toString();
+        if(!compactCurrent.contains("\"video_scale\":\"compact\"") || !compactCurrent.contains("\"adapt\":false"))
+            throw new AssertionError("Compact video must not switch the actual desktop mode");
+        negotiated.set(client,false);
+        if(config.invoke(client,3).toString().contains("video_scale"))throw new AssertionError("old host config");
+        connection.getMethod("setControllerOnly",boolean.class).invoke(client,true);
+        scale.invoke(client,"office",512,false);
         for(String field:new String[]{"version2","version3","authenticatedVersion2","inputReady"}) {var f=connection.getDeclaredField(field);f.setAccessible(true);f.set(client,true);}
         connection.getMethod("sendMouseAbsolute",int.class,int.class).invoke(client,123,456);queue.clear();
         connection.getMethod("sendMouseButtonDown",byte.class).invoke(client,(byte)1);
@@ -113,6 +154,7 @@ public final class OfficePacketReaderTest {
         catch(java.lang.reflect.InvocationTargetException expected) {if(!(expected.getCause() instanceof IllegalStateException))throw expected;}
         System.out.println("OfficePacketReaderTest V3 passed: role isolation, policy and atomic pointer actions");
     }
+    public static java.security.cert.X509Certificate fixtureCertificate(){return new FakeCertificate();}
     @SuppressWarnings("deprecation")
     private static final class FakeCertificate extends java.security.cert.X509Certificate {
         public void checkValidity() { } public void checkValidity(java.util.Date date) { }
@@ -122,7 +164,7 @@ public final class OfficePacketReaderTest {
         public byte[] getTBSCertificate() {return new byte[0];} public byte[] getSignature() {return new byte[0];}
         public String getSigAlgName() {return "fake";} public String getSigAlgOID() {return "0.0";} public byte[] getSigAlgParams() {return null;}
         public boolean[] getIssuerUniqueID() {return null;} public boolean[] getSubjectUniqueID() {return null;} public boolean[] getKeyUsage() {return null;}
-        public int getBasicConstraints() {return -1;} public byte[] getEncoded() {return new byte[0];}
+        public int getBasicConstraints() {return -1;} public byte[] getEncoded() {return new byte[]{1,2,3};}
         public void verify(java.security.PublicKey key) {throw new AssertionError("No real identity operation allowed");}
         public void verify(java.security.PublicKey key,String provider) {throw new AssertionError("No real identity operation allowed");}
         public String toString() {return "inert certificate";} public java.security.PublicKey getPublicKey() {return null;}
@@ -223,6 +265,11 @@ public final class OfficePacketReaderTest {
         System.out.println("OfficePacketReaderTest heartbeat passed: independent idle pong, normal input, interruptible cancellation");
     }
     public static void main(String[] args) throws Exception {
+        if(args.length==1&&"--channels".equals(args[0])) {
+            Class.forName("com.limelight.control.OfficeChannelsTest")
+                    .getMethod("verify",java.security.cert.X509Certificate.class).invoke(null,new FakeCertificate());
+            return;
+        }
         if(args.length==1&&"--connection-policy".equals(args[0])) {connectionPolicy();return;}
         if(args.length==1&&"--writer-heartbeat".equals(args[0])) {writerHeartbeat();return;}
         Clock clock=new Clock();Chunks stream=new Chunks(clock,packet('F',20),2,1000);
@@ -267,6 +314,9 @@ public final class OfficePacketReaderTest {
         rejects(OfficePacketReader.ProtocolException.class,() -> reader(largeJson).readPacket(20000));
         if(largeJson.at!=5)throw new AssertionError("JSON size must be checked before allocation");
         for(char type:new char[]{'F','V','H'}) {
+            Chunks duringAuth=new Chunks(new Clock(),packet(type,1048576),8192);
+            rejects(OfficePacketReader.ProtocolException.class,() -> reader(duringAuth).readAuthPacket(5000));
+            if(duringAuth.at!=5)throw new AssertionError("Handshake and input-only reads must reject media before allocation");
             Chunks max=new Chunks(new Clock(),packet(type,1048576),8192);
             if(reader(max).readPacket(20000).length!=1048577)throw new AssertionError("One MiB visual limit");
         }

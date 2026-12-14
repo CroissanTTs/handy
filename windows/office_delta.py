@@ -4,6 +4,7 @@ from functools import cached_property
 import hashlib
 import io
 import struct
+import zlib
 from PIL import Image, ImageChops
 
 HEADER = struct.Struct('!BBIHHHHBHH')
@@ -154,7 +155,16 @@ class FrameChange:
         # _scroll requires at least 64 differing rows. Exclude proven gaps.
         if self._dirty_height < 64:
             return None
-        return TileEncoder._scroll(self.old, self.new, self.box)
+        copy = TileEncoder._scroll(self.old, self.new, self.box)
+        if copy is not None:
+            # Repeated lines between an animated icon and new text can match
+            # a vertical shift perfectly while the destination never moved.
+            # _scroll requires 64 changed rows. If those could all lie outside
+            # the copy, confirm that it would replace at least one pixel.
+            _, _, x, y, w, h = copy
+            if self.box[3] - self.box[1] - h >= 64 and not self.has_changes((x, y, x+w, y+h)):
+                return None
+        return copy
 
 
 class TileEncoder:
@@ -163,6 +173,9 @@ class TileEncoder:
         self.cursor = None
         self.sequence = 0
         self.cache = OrderedDict()
+        self.dictionary = False
+        self.sources = {}
+        self.destinations = {}
         self.stats = {'frames': 0, 'bytes': 0, 'pngs': 0, 'references': 0, 'copies': 0}
 
     @staticmethod
@@ -252,7 +265,7 @@ class TileEncoder:
         copies = []
         copy = None
         if reset:
-            self.cache.clear()
+            self.clear()
         elif box is not None:
             copy = change.scroll
             if copy:
@@ -319,7 +332,30 @@ class TileEncoder:
             reference = self._patch(image, tile_box, references_only=True)
             if reference is not None:
                 return reference
-        return self._patch(image, dirty)
+        return self._patch(image, dirty, compact=self.dictionary)
+
+    def clear(self):
+        self.cache.clear()
+        self.sources.clear()
+        self.destinations.clear()
+
+    def _compact(self, x, y, raw, cid, key):
+        """Re-use exact bytes already sent on this canvas, never decoded video pixels."""
+        grid = x // TILE, y // TILE
+        previous = self.sources.get(grid)
+        entry = self.cache.get(previous) if previous else None
+        basis = entry if entry and previous == self.destinations.get(entry[0], (None,None))[1] else None
+        old = self.destinations.pop(cid, None)
+        if old and self.sources.get(old[0]) == old[1]:
+            self.sources.pop(old[0])
+        if key is None:
+            return
+        self.sources[grid] = key
+        self.destinations[cid] = grid, key
+        if basis is None or len(raw) < 64:
+            return 257, zlib.compress(raw, 5)
+        stream = zlib.compressobj(5, zdict=basis[1])
+        return basis[0], stream.compress(raw) + stream.flush()
 
     def _lookup(self, image, tile_box):
         """Read a candidate slot without changing cache order or accounting."""
@@ -328,7 +364,7 @@ class TileEncoder:
         key = (*tile.size, hashlib.sha256(raw).digest())
         return tile, raw, key, self.cache.get(key)
 
-    def _patch(self, image, tile_box, *, references_only=False):
+    def _patch(self, image, tile_box, *, references_only=False, compact=False):
         x, y = tile_box[:2]
         tile, raw, key, entry = self._lookup(image, tile_box)
         tw, th = tile.size
@@ -350,11 +386,19 @@ class TileEncoder:
                 _, (cid, _) = self.cache.popitem(last=False)
             else:
                 cid = len(self.cache) + 1
-            stream = io.BytesIO()
-            tile.save(stream, format='PNG', compress_level=3)
-            png = stream.getvalue()
-            self.cache[key] = (cid, raw)
-            self.stats['pngs'] += 1
+            if compact:
+                source, png = self._compact(x, y, raw, cid, key)
+                self.cache[key] = (cid, raw)
+                cid |= source << 16
+                self.stats['packed'] = self.stats.get('packed', 0) + 1
+            else:
+                if self.destinations:
+                    self._compact(x, y, raw, cid, None)
+                stream = io.BytesIO()
+                tile.save(stream, format='PNG', compress_level=3)
+                png = stream.getvalue()
+                self.cache[key] = (cid, raw)
+                self.stats['pngs'] += 1
         return PATCH.pack(x, y, tw, th, cid, len(png)) + png
 
 

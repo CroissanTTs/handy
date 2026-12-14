@@ -85,7 +85,7 @@ def test_explicit_end_reason_wins_over_subsequent_eof(service, monkeypatch, mess
     monkeypatch.setattr(receiver, '_frames_v2', reply)
     attempt = Peer(peer.data, peer.address, peer.port, resume_pin=peer.fingerprint)
     with pytest.raises(PeerError) as error:
-        Desktop(attempt).run(configuration())
+        Desktop(attempt, split=False).run(configuration())  # Scripted Mac v3.
     assert transient(error.value) is retryable
     if message['type'] in ('stop', 'disconnect'):
         assert '对方已结束' in str(error.value)

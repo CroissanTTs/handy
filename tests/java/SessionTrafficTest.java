@@ -34,6 +34,12 @@ public class SessionTrafficTest {
         meter.start(0,0,0); value=meter.rebaseRates(100000,50000000L,1000);
         check(value.downBytes==50000000L && value.downBytesPerSecond==-1,"UI resume keeps total, rate waits for new interval");
         value=meter.sample(101000,51000000L,1200); near(value.downBytesPerSecond,1000000,"Fresh sample after resume");
+        meter.start(0,2000,1000);
+        value=meter.sample(1000,202000,1000+256+128);
+        check(value.upBytes==384 && value.upBytesPerSecond==384,"UID total includes media feedback and independent keyboard traffic");
+        value=meter.rebaseRates(13000,202800,139384);
+        check(value.downBytes==200800 && value.upBytes==138384 && value.upBytesPerSecond==-1,
+                "file upload during an overlay pause must stay in the application total without a bogus rate");
         meter.start(0,Long.MAX_VALUE-10000,Long.MAX_VALUE-10000);
         check(meter.sample(1000,Long.MAX_VALUE-9000,Long.MAX_VALUE-9500).downBytes==1000,"Long counters do not overflow");
         check(SessionTraffic.formatBytes(1000000).equals("1.0 MB"),"Decimal data units");

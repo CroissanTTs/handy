@@ -308,6 +308,8 @@ class HostRuntime:
         if self.client is None:
             raise RuntimeError('请先启动接收端')
         from windows.pc_pairing import PcPairs
+        if getattr(self.office, 'file_grants', None):
+            self.office.file_grants.revoke()
         (self.office.pc_pairs if self.office else PcPairs(self.data)).revoke()
         return self.client.request('POST', '/api/clients/unpair-all', {}).get('status') is True
 

@@ -1,0 +1,331 @@
+"""Shared Windows packaging. Only the two explicit synthetic probes may run here."""
+import argparse
+from hashlib import sha256
+from importlib import metadata
+import json
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == '__main__':
+    sys.path.insert(0, str(ROOT))
+
+from windows import voice_engine
+from windows.host_core import safe_extract, verify_digest
+
+BUILD = '0.12.0-rc.1'
+MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
+LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
+NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
+           'ONNXRuntime-LICENSE.txt', 'ONNXRuntime-ThirdPartyNotices.txt')
+VOICE_FILES = (*MODELS, *LIBRARIES, *NOTICES)
+EXCLUDE = ('numpy', 'matplotlib', 'scipy', 'torch', 'pandas', 'IPython', 'pytest')
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+PRIVATE = {
+    '.cache', '.git', '.gradle', '.pytest_cache', '__pycache__', 'config', 'voice',
+    'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'connection.json',
+    'paired-state.json', 'pc-authorized.json', 'pc-peers.json',
+    'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
+}
+OMIT = ('.pyc', '.pyo', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',
+        '.log', '.jsonl', '.wav', '.pcm', '.onnx', '.sqlite', '.sqlite3')
+
+
+def product_name(version, pc, windows_only):
+    if not re.fullmatch(r'\d+\.\d+(\.\d+)?(-rc\.\d+)?', version):
+        raise ValueError('Invalid release version')
+    prefix = 'HandyPC-' if pc else ('Handy-Windows-' if windows_only else 'Handy-Windows-Android-')
+    return prefix + version
+
+
+def digest(path):
+    checksum = sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def regular(path, directory=False):
+    info = path.lstat()
+    expected = stat.S_ISDIR if directory else stat.S_ISREG
+    if not expected(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError('Unexpected link or non-regular release input: ' + str(path))
+    return path
+
+
+def checked_file(root, name):
+    parts = Path(name).parts
+    if not parts or '..' in parts or Path(name).anchor or ':' in name:
+        raise ValueError('Invalid release input path: ' + name)
+    folder = root
+    for part in parts[:-1]:
+        folder = regular(folder / part, directory=True)
+    return regular(folder / parts[-1])
+
+
+def copy(path, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, destination)
+
+
+def verify_voice(folder, lock):
+    regular(folder, directory=True)
+    if set(voice_engine.ASSETS) != set(MODELS + LIBRARIES):
+        raise ValueError('Review the updated Windows voice runtime list')
+    # The two extracted DLL hashes are pinned in the engine. voice.lock.json
+    # pins their upstream archive, the three model files and the four notices.
+    voice_engine.verify(folder)
+    for name in MODELS + NOTICES:
+        spec = lock.get(name, {})
+        path = regular(folder/name)
+        if path.stat().st_size != spec.get('size'):
+            raise ValueError('Missing or changed voice input: ' + name)
+        actual = voice_engine.ASSETS[name] if name in MODELS else digest(path)
+        if actual != spec.get('sha256'):
+            raise ValueError('Voice lock mismatch: ' + name)
+
+
+def copy_voice(root, stage):
+    lock = json.loads(checked_file(root, 'scripts/voice.lock.json').read_text('utf8'))
+    verify_voice(root/'voice', lock)
+    dest = stage/'voice'
+    dest.mkdir(parents=True)
+    for name in VOICE_FILES:
+        copy(regular(root/'voice'/name), dest/name)
+    verify_voice(dest, lock)
+
+
+def omitted(name):
+    lower = name.casefold()
+    return (lower in PRIVATE or lower.endswith(OMIT) or lower in LIBRARIES + MODELS
+            or lower.startswith(('paired-state.backup-', 'client-diagnostics.jsonl.')))
+
+
+def source_paths(root, version):
+    manifest = checked_file(root, 'scripts/package-sources.txt')
+    paths = {line for line in manifest.read_text('utf8').splitlines() if line and not line.startswith('#')}
+    for note in ('release', 'rtsp-timeout-comparison'):
+        name = f'docs/{note}-{version}.md'
+        if (root/name).is_file():
+            paths.add(name)
+    for name in sorted(paths):
+        if any(omitted(part) for part in Path(name).parts) or name.startswith('android/'):
+            raise ValueError('Unexpected source input: ' + name)
+        checked_file(root, name)
+        yield name
+
+
+def copy_sources(root, stage, version, pc, windows_only):
+    source = stage/'source'
+    for name in source_paths(root, version):
+        copy(root/name, source/name)
+        if name.startswith('third_party/') or (not pc and name.startswith('docs/')):
+            copy(source/name, stage/name)
+    copy(source/'LICENSE', stage/'LICENSE')
+    if pc:
+        copy(source/'docs/handy-pc.md', stage/'README.md')
+        copy(source/'docs/pc-mouse-check.md', stage/'pc-mouse-check.md')
+        copy(source/'docs/desktop-input-check.html', stage/'Handy-桌面交互验收.html')
+    else:
+        readme = source/'README.md'
+        if windows_only:
+            for label in ('rtsp-timeout-comparison', 'release'):
+                note = source/f'docs/{label}-{version}.md'
+                if note.is_file():
+                    readme = note
+            for filename in ('rtsp-60s-test.cmd', 'rtsp-10s-baseline.cmd'):
+                copy(source/'windows'/filename, stage/filename)
+        copy(readme, stage/'README.md')
+        copy(source/'dependencies.lock.json', stage/'dependencies.lock.json')
+        for filename in ('start.cmd', 'firewall.ps1'):
+            copy(source/'windows'/filename, stage/filename)
+    (stage/'VERSION.txt').write_text(f'{"HandyPC" if pc else "Handy Windows"} v{version}\n',
+                                     encoding='utf8', newline='\r\n')
+
+
+def copy_licenses(stage, pc):
+    packages = ['pillow', 'PyInstaller', 'cryptography', 'cffi', 'pycparser',
+                'typing-extensions', 'av', 'packaging', 'setuptools',
+                'pyinstaller-hooks-contrib', 'altgraph', 'pywin32-ctypes', 'pefile']
+    if not pc:
+        packages += ['qrcode', 'colorama', 'pystray', 'six']
+    for package in packages:
+        dist = metadata.distribution(package)
+        for file in dist.files or ():
+            if '.dist-info/' in file.as_posix() and any(
+                    term in file.name.upper() for term in ('LICENSE', 'COPYING', 'NOTICE')):
+                path = Path(dist.locate_file(file))
+                if path.is_file() and not omitted(file.name):
+                    copy(regular(path), stage/'third_party'/'python'/package/file.name)
+
+
+def copy_tree(source, destination, *, sunshine=False):
+    regular(source, directory=True)
+    for path in source.iterdir():
+        if omitted(path.name) or (sunshine and re.search(
+                r'(^|[-_])(state|credentials)([-_.]|$)', path.name, re.I)):
+            continue
+        # Only the verified upstream distribution may provide these templates.
+        if not sunshine and path.name.casefold() in ('apps.json', 'sunshine.conf'):
+            continue
+        target = destination/path.name
+        if path.is_dir():
+            copy_tree(path, target, sunshine=sunshine)
+        else:
+            copy(regular(path), target)
+
+
+def copy_runtime(source, stage, program):
+    # A reused PyInstaller output may be a previous installation. Take only
+    # the executable and its PyInstaller 6 runtime, never adjacent user state.
+    regular(source, directory=True)
+    executable = program + '.exe'
+    copy(regular(source/executable), stage/executable)
+    copy_tree(source/'_internal', stage/'_internal')
+
+
+def copy_sunshine(root, stage, scratch):
+    lock = json.loads(checked_file(root, 'dependencies.lock.json').read_text('utf8'))
+    entry = lock['downloads']['sunshine']
+    archive = checked_file(root, '.cache/' + entry['file'])
+    verify_digest(archive, entry['sha256'])
+    safe_extract(archive, scratch)
+    copy_tree(scratch/'Sunshine', stage/'Sunshine', sunshine=True)
+    regular(stage/'Sunshine/sunshine.exe')
+
+
+def self_checks(executable, scratch, voice):
+    report = scratch/'synthetic-codec.json'
+    opts = dict(cwd=executable.parent, creationflags=NO_WINDOW, check=True, timeout=90)
+    subprocess.run([executable, '--synthetic-codec-check', report], **opts)
+    receipt = json.loads(regular(report).read_text('utf8'))
+    if (receipt.get('synthetic_frames') != 8 or receipt.get('size') != [1920, 1080]
+            or receipt.get('encoded_bytes', 0) <= 0):
+        raise RuntimeError('Invalid synthetic codec receipt')
+    if voice:
+        subprocess.run([executable, '--synthetic-voice-check'], **opts)
+
+
+def freeze(root, scratch, destination, program, pc):
+    if (destination/program).exists():
+        raise FileExistsError('Use an empty Windows build path or explicitly reuse it with -SkipBuildWindows.')
+    exclude = [arg for name in EXCLUDE for arg in ('--exclude-module', name)]
+    if pc:
+        extra = ['--add-data', str(root/'scripts/handy-share-temporary.ps1') + ';.', 'windows/pc_share.py']
+    else:
+        extra = ['--hidden-import', 'pystray._win32', 'windows/host.py']
+    subprocess.run([sys.executable, '-m', 'PyInstaller', '--onedir', '--windowed', '--name', program,
+                    '--paths', str(root), '--log-level', 'WARN', '--distpath', str(destination),
+                    '--specpath', str(scratch), '--workpath', str(scratch/'work'), *exclude,
+                    '--collect-all', 'av', *extra], cwd=root, check=True, creationflags=NO_WINDOW)
+
+
+def write_archive(stage, voice):
+    # Stage under .cache and publish only after verifying the complete ZIP.
+    paths = []
+    for path in sorted(stage.rglob('*')):
+        relative = path.relative_to(stage)
+        directory = path.is_dir()
+        regular(path, directory=directory)
+        if relative.parts[0] == 'voice':
+            if not voice or (relative != Path('voice') and relative.as_posix() not in {
+                    'voice/' + name for name in VOICE_FILES}):
+                raise ValueError('Unexpected voice file in release')
+        elif any(omitted(part) for part in relative.parts):
+            raise ValueError('Private or generated file in release: ' + relative.as_posix())
+        if not directory:
+            paths.append(path)
+    if voice and {file.name for file in (stage/'voice').iterdir()} != set(VOICE_FILES):
+        raise ValueError('Incomplete Windows voice bundle')
+    manifest = stage/'SHA256SUMS.txt'
+    manifest.write_text(''.join(f'{digest(f)}  {f.relative_to(stage).as_posix()}\n' for f in paths),
+                        encoding='utf8', newline='\n')
+    archive = stage.parent/(stage.name + '.zip')
+    with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=4) as z:
+        for path in [*paths, manifest]:
+            z.write(path, path.relative_to(stage.parent).as_posix())
+    with zipfile.ZipFile(archive) as z:
+        if z.testzip() or len(z.namelist()) != len(paths) + 1:
+            raise RuntimeError('ZIP verification failed')
+    return archive
+
+
+def copy_apk(root, stage, version, voice):
+    apk = checked_file(root, 'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk')
+    with zipfile.ZipFile(apk) as z:
+        contents = {name for name in z.namelist() if name.startswith('assets/voice/')}
+    expected = {'assets/voice/' + name for name in MODELS + NOTICES} if voice else set()
+    if contents != expected:
+        raise ValueError('Rebuild the Android APK with matching -Voice settings.')
+    standalone = stage.parent/f'LANRemote-v{version}.apk'
+    copy(apk, standalone)
+    copy(standalone, stage/'Android'/standalone.name)
+    return standalone
+
+
+def package(*, pc=False, version=BUILD, windows_only=True, voice=False,
+            windows_build_path=None, skip_build_windows=False):
+    if sys.platform != 'win32' or sys.maxsize <= 2**32:
+        raise RuntimeError('Requires 64-bit Windows Python')
+    name = product_name(version, pc, windows_only)
+    program = 'HandyPC' if pc else 'LANRemote'
+    dist = ROOT/'dist'
+    names = [name, name + '.zip']
+    if not windows_only:
+        names.append(f'LANRemote-v{version}.apk')
+    for filename in names:
+        if (dist/filename).exists():
+            raise FileExistsError('Existing delivery retained: ' + filename)
+
+    cache = ROOT/'.cache'
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='handy-', dir=cache) as folder:
+        scratch = Path(folder)
+        stage = scratch/name
+        stage.mkdir()
+        if voice:
+            copy_voice(ROOT, stage)
+        copy_sources(ROOT, stage, version, pc, windows_only)
+        copy_licenses(stage, pc)
+        if not pc:
+            copy_sunshine(ROOT, stage, scratch/'extract')
+        if not windows_only:
+            copy_apk(ROOT, stage, version, voice)
+
+        if windows_build_path:
+            build = (ROOT/windows_build_path).resolve()
+        else:
+            build = cache/'packaged' if skip_build_windows else scratch/'bin'
+        if not skip_build_windows:
+            freeze(ROOT, scratch, build, program, pc)
+        copy_runtime(build/program, stage, program)
+        self_checks(stage/(program + '.exe'), scratch, voice)
+        write_archive(stage, voice)
+        dist.mkdir(exist_ok=True)
+        for filename in names:
+            output = dist/filename
+            (scratch/filename).rename(output)
+            if output.is_file():
+                print(digest(output), output.name, flush=True)
+        print('Packaged', dist/name, flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('--voice', action='store_true', help='Include the verified local Windows voice runtime')
+    parser.add_argument('--version', default=BUILD)
+    parser.add_argument('--windows-only', action='store_true')
+    parser.add_argument('--skip-build-windows', action='store_true')
+    parser.add_argument('--windows-build-path', type=Path)
+    package(**vars(parser.parse_args()))
+
+
+if __name__ == '__main__':
+    main()

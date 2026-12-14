@@ -136,7 +136,7 @@ def test_exclusive_mac_h264_failure_over_tls_repairs_without_ack_or_new_motion(
         service, monkeypatch, video, fault):
     host = service[0]
     setup_display(host)
-    desk = Desktop(approved(service), ack_on_paint=True)
+    desk = Desktop(approved(service), ack_on_paint=True, split=False)  # Scripted Mac v3.
     size = tuple(video['packets'][0]['size'])
     desk.viewport = (320, 180)
     fail_seq = 2 if fault == 'damaged_idr' else 4

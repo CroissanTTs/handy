@@ -1,0 +1,57 @@
+{
+  "sherpa-onnx-LICENSE.txt": {
+    "url": "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v1.13.2/LICENSE",
+    "size": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "Whisper-LICENSE.txt": {
+    "url": "https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE",
+    "size": 1063,
+    "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d"
+  },
+  "ONNXRuntime-LICENSE.txt": {
+    "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/f9969f242e60517139f141ba901c33adb1cbc69b/LICENSE",
+    "size": 1073,
+    "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+  },
+  "ONNXRuntime-ThirdPartyNotices.txt": {
+    "url": "https://raw.githubusercontent.com/microsoft/onnxruntime/f9969f242e60517139f141ba901c33adb1cbc69b/ThirdPartyNotices.txt",
+    "size": 334795,
+    "sha256": "d8696258afcf9df7827a5e01d6b6d55ee9b461b4e82020f5f48242deb9cc2270"
+  },
+  "base-encoder.int8.onnx": {
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-encoder.int8.onnx",
+    "size": 29120534,
+    "sha256": "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11"
+  },
+  "base-decoder.int8.onnx": {
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-decoder.int8.onnx",
+    "size": 130672026,
+    "sha256": "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d"
+  },
+  "base-tokens.txt": {
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-tokens.txt",
+    "size": 816730,
+    "sha256": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+  },
+  "sherpa-onnx-static-link-onnxruntime-1.13.2.aar": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.2/sherpa-onnx-static-link-onnxruntime-1.13.2.aar",
+    "size": 38208264,
+    "sha256": "9b2a290b8c7f31bd0aba35abb4628e87fe8d0eb71796a98aa12f3acd089ceaed"
+  },
+  "sherpa-onnx-v1.13.2-ios-no-tts.tar.bz2": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.2/sherpa-onnx-v1.13.2-ios-no-tts.tar.bz2",
+    "size": 74464736,
+    "sha256": "29715a208d7b45eb133cd7112a1000b717b18e0c16d2f076bc3265164c5bd1a8"
+  },
+  "sherpa-onnx-v1.13.2-osx-universal2-static-no-tts-lib.tar.bz2": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.2/sherpa-onnx-v1.13.2-osx-universal2-static-no-tts-lib.tar.bz2",
+    "size": 34707685,
+    "sha256": "da84dc0d6c7c09de1030caea2a2abadd1504bd66887100cf3af357df178c10ce"
+  },
+  "sherpa-onnx-v1.13.2-win-x64-shared-MT-Release-no-tts-lib.tar.bz2": {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.2/sherpa-onnx-v1.13.2-win-x64-shared-MT-Release-no-tts-lib.tar.bz2",
+    "size": 6998133,
+    "sha256": "bb5a188bd8d2d90dea188734c4101bfcaf2663a4b7e06bb897be4d55970abb79"
+  }
+}

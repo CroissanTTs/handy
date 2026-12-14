@@ -36,6 +36,18 @@ public final class OfficeAuthTest {
         byte[] signature=OfficeAuth.sign(host,nonce,pair.getPrivate());
         Signature verifier=Signature.getInstance("SHA256withRSA");verifier.initVerify(pair.getPublic());verifier.update(OfficeAuth.challenge(host,nonce));
         if(!verifier.verify(signature)) throw new AssertionError("RSA signature");
+        var side=java.util.Arrays.stream(OfficeAuth.class.getDeclaredMethods())
+                .filter(m->m.getName().equals("inputChallenge")).findFirst()
+                .orElseThrow(()->new AssertionError("Independent input requires a domain-separated challenge binding both nonces"));
+        side.setAccessible(true);
+        String inputNonce="b"+"A".repeat(42);
+        byte[] bound=(byte[])side.invoke(null,host,inputNonce,nonce);
+        if(!new String(bound,StandardCharsets.US_ASCII).equals("LRO1\n"+host+"\n"+inputNonce+"\ninput-v1\n"+nonce))
+            throw new AssertionError("Input authentication must bind the host, side challenge, codec and live display");
+        for(String session:new String[]{inputNonce,nonce+"=",nonce.substring(1),nonce.substring(0,42)+"B",null}) {
+            try {side.invoke(null,host,inputNonce,session);throw new AssertionError("Invalid or reused session challenge accepted");}
+            catch(java.lang.reflect.InvocationTargetException error){if(!(error.getCause() instanceof IllegalArgumentException))throw error;}
+        }
         System.out.println("OfficeAuthTest passed: exact LRO1 RSA challenge and canonical host/nonce bounds");
     }
 }

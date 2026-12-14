@@ -42,7 +42,7 @@ def test_paint_barrier_over_tls_releases_old_controls_and_waits_for_replacement(
     receiver = service[0]
     setup_display(receiver)
     peer = approved(service)
-    desk = Desktop(peer, ack_on_paint=True)
+    desk = Desktop(peer, ack_on_paint=True, split=False)  # Scripted Mac v3.
     begun, proceed, finish = (threading.Event() for _ in range(3))
     seen = []
     original = receiver._read

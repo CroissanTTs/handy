@@ -1,4 +1,6 @@
 """Blocking, cancellable Windows peer transport. Call from a worker thread."""
+from dataclasses import dataclass
+import unicodedata
 import hashlib
 import ipaddress
 import json
@@ -17,6 +19,8 @@ from windows import file_transfer as files, lan_discovery, pc_pairing
 from windows.office_delta import MAX_FRAME
 
 PORT = 47993
+PC_SPLIT_ALPN = pc_pairing.PC_SPLIT_ALPN
+PC_TILES_ALPN = pc_pairing.PC_TILES_ALPN
 STREAM_TIMEOUT = 35
 LENGTH = struct.Struct('!I')
 MESSAGES = {
@@ -39,7 +43,10 @@ FILE_ERRORS = {
     'folder_unavailable': '对方未开放传输文件夹，请检查共享设置',
     'checksum': '文件校验失败，请确认源文件没有变化后重传',
     'disk_full': '对方磁盘剩余空间不足',
-    'storage_error': '对方无法读写传输文件夹，请检查权限和可用空间',
+    'storage_error': '对方无法读写所选目录，请检查权限和可用空间',
+    'read_only': '远端仅开放只读访问',
+    'invalid_path': '所选路径不可用，请检查目录或返回上一级',
+    'root_unavailable': '位置未开放或已收回，请刷新文件位置',
     'name_conflict': '同名文件过多，请更换名称后重试',
 }
 
@@ -50,6 +57,45 @@ class PeerError(Exception):
 
 class RemoteRejection(PeerError):
     """A negative error code from the peer, distinct from a malformed response."""
+
+
+class LegacyFiles(RemoteRejection):
+    """Pinned older receiver explicitly reports an unknown protocol."""
+
+
+@dataclass(frozen=True)
+class Location:
+    root: str
+    path: tuple = ()
+
+    def __post_init__(self):
+        if not isinstance(self.path, tuple) or not files._valid_location(self.root, list(self.path)):
+            raise PeerError('文件位置无效')
+
+    def child(self, name):
+        return Location(self.root, self.path + (safe_name(name),))
+
+    def parent(self):
+        return Location(self.root, self.path[:-1])
+
+    def fields(self):
+        return {'root': self.root, 'path': list(self.path)}
+
+
+@dataclass(frozen=True)
+class FileRoot:
+    key: str
+    name: str
+    writable: bool
+
+
+@dataclass(frozen=True)
+class FilePage:
+    location: Location | None
+    roots: tuple
+    rows: list
+    more: bool
+    writable: bool
 
 
 class AuthorizationRequired(RemoteRejection):
@@ -159,6 +205,8 @@ class Channel:
     def __init__(self, sock, *, traffic=None):
         self.sock = sock
         self.traffic = traffic
+        self.codec = self.nonce = None
+        self.dict_tiles = False
 
     def __enter__(self):
         return self
@@ -217,6 +265,8 @@ class Channel:
             code, reason = value.get('code'), value.get('message')
             if type(code) is not int or code >= 0:
                 raise PeerError('无效的远端错误码')
+            if (code == -2 and reason == 'Invalid PC identity') or (code == -1 and reason == 'Invalid office request'):
+                raise LegacyFiles(MESSAGES[code])
             if code == -2:
                 raise AuthorizationRequired(MESSAGES[code])
             if code == -3:
@@ -261,6 +311,8 @@ class Channel:
                 length, = LENGTH.unpack_from(received)
                 if not 2 <= length <= MAX_FRAME + 1:
                     raise PeerError('远端数据长度异常')
+                if self.codec == 'input-v1' and (length > 32769 or (len(received) >= 5 and received[4:5] != b'J')):
+                    raise PeerError('独立输入通道收到无效数据')
                 if (traffic is not None or on_partial is not None) and len(received) >= 5:
                     # Reuse the framing cursor, never buffer a second image.
                     # Count the header once its type is known, then each prefix
@@ -283,6 +335,16 @@ class Channel:
                         counted = progress
                 if len(received) >= length + 4:
                     packet = self.decode(bytes(received[4:4+length]), desktop_stream=desktop_stream)
+                    if self.codec == 'input-v1':
+                        kind, reply = packet
+                        if kind != b'J' or reply.get('type') != 'ping':
+                            raise PeerError('独立输入通道响应异常')
+                        if set(reply) != {'type'} and (
+                                set(reply) != {'type', 'fence'} or not isinstance(reply['fence'], str)
+                                or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', reply['fence'])):
+                            raise PeerError('独立输入通道确认无效')
+                    elif desktop_stream and packet[0] == b'J' and 'fence' in packet[1]:
+                        raise PeerError('错误的显示确认通道')
                     del received[:4+length]
                     counted = 0
             complete = packet is not None
@@ -363,16 +425,21 @@ class Peer:
     def __init__(self, data, address, port=PORT, *, resume_pin=None):
         self.data, self.address, self.port = Path(data), address, port
         self.resume_pin = resume_pin
+        self.expected_pin = None  # Set by the originating desktop or file window, never by the peer.
         self.fingerprint = None
         self.public_id = self.renewal = None
         self.phase = ''
         self.on_stage = None
         self.book = self.data / 'pc-peers.json'
         self.sock = None
+        self.input_peer = None
+        self._expected_public_id = None
         self.cancelled = threading.Event()
 
     def cancel(self):
         self.cancelled.set()
+        if self.input_peer is not None:
+            self.input_peer.cancel()
         sock = self.sock
         if sock is not None:
             try:
@@ -386,13 +453,33 @@ class Peer:
         if self.on_stage is not None:
             self.on_stage(name)
 
-    def connect(self, codec, progress=lambda note: None, *, traffic=None):
+    def connect_input(self, session, *, traffic=None):
+        """Bind a fresh TLS owner to exactly this pinned desktop and local key."""
+        if (not self.fingerprint or not self.public_id or self.input_peer is not None
+                or self.cancelled.is_set()):
+            raise PeerError('当前桌面无法绑定输入通道')
+        side = self.input_peer = Peer(self.data, self.address, self.port)
+        side.expected_pin = self.fingerprint
+        side._expected_public_id = self.public_id
+        if self.cancelled.is_set():
+            side.cancel()
+        return side.connect('input-v1', session=session, traffic=traffic)
+
+    def connect(self, codec, progress=lambda note: None, *, traffic=None, split=False, session=None, dict_tiles=False):
         if self.cancelled.is_set():
             raise PeerError('已取消')
+        if dict_tiles and not (split and codec == 'adaptive-v3'):
+            raise PeerError('仅双通道显示连接支持压缩图块协商')
+        if split and codec != 'adaptive-v3':
+            raise PeerError('当前连接不支持双通道协商')
+        if (codec == 'input-v1') != (session is not None):
+            raise PeerError('输入通道缺少有效的画面绑定')
         self.stage('identity')
         pin = pc_pairing.read_map(self.book).get(self.address)
         if pin is not None and (not isinstance(pin, str) or not re.fullmatch('[0-9a-f]{64}', pin)):
             raise PeerError('设备证书记录异常，已停止连接，请核实设备')
+        if self.expected_pin is not None and (pin != self.expected_pin or codec == 'pair'):
+            raise PeerError('目标或证书记录已变化，请重新连接')
         if self.resume_pin is not None and (codec != 'adaptive-v3' or pin != self.resume_pin
                                             or not (self.data/'credentials'/'pc-client.key').is_file()):
             raise PeerError('设备或授权记录已变化，请手动连接')
@@ -406,10 +493,15 @@ class Peer:
         except FileNotFoundError as error:
             raise PeerError('本机设备身份缺失，请核实设备后手动重新授权') from error
         self.public_id = pc_pairing.public_id(key)
+        if self._expected_public_id is not None and self.public_id != self._expected_public_id:
+            raise PeerError('本机设备身份已变化，请重新连接')
         if self.renewal is not None and self.public_id != self.renewal[2]:
             raise PeerError('本机设备身份已变化，请重新连接')
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
+        negotiate = split or codec in ('adaptive-v4', 'input-v1')
+        if negotiate and ssl.HAS_ALPN:
+            context.set_alpn_protocols([PC_TILES_ALPN, PC_SPLIT_ALPN] if dict_tiles else [PC_SPLIT_ALPN])
         context.check_hostname = False
         # Self-signed receiver. Verify the exact DER pin before signing any session.
         context.verify_mode = ssl.CERT_NONE
@@ -430,18 +522,36 @@ class Peer:
             local = self.data / 'credentials' / 'cert.pem'
             if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
                 raise PeerError('无法连接本机，请选择另一台电脑')
-            channel = Channel(sock, traffic=traffic if codec == 'adaptive-v3' else None)
+            channel = Channel(sock, traffic=traffic if codec in ('adaptive-v3', 'adaptive-v4', 'input-v1') else None)
             self.stage('hello')
             hello = channel.receive('hello')
             if self.cancelled.is_set() or hello.get('host') != fingerprint:
                 raise PeerError('接收端身份验证失败或连接已取消')
-            auth = pc_pairing.proof(key, fingerprint, hello['nonce'], codec)
+            if negotiate:
+                selected = sock.selected_alpn_protocol() if ssl.HAS_ALPN else None
+                # Absence on the first, verified connection is the only legacy
+                # path. No second proof or downgrade after a failed attempt.
+                if selected == PC_TILES_ALPN and dict_tiles:
+                    channel.dict_tiles = True
+                    codec = 'adaptive-v4'
+                elif selected == PC_SPLIT_ALPN:
+                    if split:
+                        codec = 'adaptive-v4'
+                elif selected is not None or not split:
+                    raise PeerError('独立输入通道协商失败')
+            channel.codec, channel.nonce = codec, hello['nonce']
+            auth = pc_pairing.proof(key, fingerprint, channel.nonce, codec, session=session)
             self.stage('pair' if codec == 'pair' else 'auth')
             if codec == 'pair':
                 progress('请在对方电脑核对 ' + pc_pairing.check_code(auth) + ' 并点击允许')
             sock.settimeout(100 if codec == 'pair' else 35)
+            if codec == 'input-v1':
+                sock.settimeout(8)
             channel.send(auth)
-            if codec == 'pair':
+            if codec == 'input-v1':
+                if channel.receive('input_ready') != {'type': 'input_ready'}:
+                    raise PeerError('独立输入通道确认无效')
+            elif codec == 'pair':
                 if channel.receive('paired', 'denied')['type'] != 'paired':
                     raise PeerError('授权被拒绝、已超时或有重复请求')
                 with pc_pairing.LOCK:
@@ -454,6 +564,13 @@ class Peer:
                         pc_pairing.write_map(self.book, peers)
             elif codec == 'files-v1':
                 channel.receive('files')
+            elif codec == 'files-v2':
+                files_hello = channel.receive('files')
+                if (set(files_hello) != {'type','scope','writable'} or
+                        files_hello['scope'] not in ('device','transfer') or type(files_hello['writable']) is not bool):
+                    raise PeerError('无效的远端文件权限')
+                channel.file_scope = files_hello['scope']
+                channel.file_write = files_hello['writable']
             elif codec == 'clipboard-v1':
                 channel.receive('clipboard')
             return channel
@@ -467,32 +584,91 @@ class Peer:
                 pass
             progress('已获授权，正在建立加密连接…')
 
+    def roots(self):
+        with self.connect('files-v2') as channel:
+            channel.send({'type': 'roots'})
+            result, seen = [], set()
+            while len(result) <= 64:
+                entry = channel.receive('root', 'end')
+                if entry['type'] == 'end':
+                    if entry.get('more') is not False or not seen:
+                        raise PeerError('远端文件位置不完整，请刷新')
+                    return tuple(result)
+                key, name, writable = entry.get('id'), entry.get('name'), entry.get('writable')
+                if (set(entry) != {'type','id','name','writable'} or not files._valid_location(key, [])
+                        or key in seen or not isinstance(name, str) or not 1 <= len(name) <= 255
+                        or any(unicodedata.category(c).startswith('C') for c in name)
+                        or type(writable) is not bool or (writable and not channel.file_write)
+                        or (key != 'transfer' and channel.file_scope != 'device')):
+                    raise PeerError('远端文件位置无效')
+                seen.add(key)
+                result.append(FileRoot(key,name,writable))
+            raise PeerError('远端文件位置过多')
+
+    def _file_channel(self, location, *, writing=False):
+        if location is None:
+            return self.connect('files-v1')
+        if not isinstance(location, Location):
+            raise PeerError('文件位置无效')
+        channel = self.connect('files-v2')
+        if ((writing and not channel.file_write)
+                or (location.root != 'transfer' and channel.file_scope != 'device')):
+            channel.sock.close()
+            raise PeerError('当前目录只读或已收回，请刷新文件位置')
+        return channel
+
+    def browse(self, location=None, offset=0, *, roots=(), refresh=False):
+        # Probe only on entry. Never retry a path or write on a weaker codec.
+        if location is None:
+            try:
+                roots = self.roots()
+            except LegacyFiles:
+                rows, more = self.listing(offset)
+                return FilePage(None, (), rows, more, True)
+            # A Mac may share only its local volumes. Choose a default on entry
+            # only, never retarget a previously selected directory or a write.
+            location = Location(next((r.key for r in roots if r.key == 'transfer'), roots[0].key))
+        elif not roots or refresh:
+            roots = self.roots()
+        root = next((item for item in roots if item.key == location.root), None)
+        if root is None:
+            raise PeerError('文件位置已收回，请刷新位置后重新选择')
+        with self._file_channel(location) as ch:
+            rows, more = self._listing(ch, offset, location)
+            return FilePage(location, roots, rows, more, root.writable and ch.file_write)
+
     def listing(self, offset=0):
+        ch = self.connect('files-v1')
+        with ch:
+            return self._listing(ch, offset, None)
+
+    def _listing(self, channel, offset, location):
         if type(offset) is not int or not 0 <= offset <= 2**31 - 1:
             raise PeerError('无效的文件列表位置')
-        channel = self.connect('files-v1')
-        with channel:
-            channel.send(dict(type='list', offset=offset))
-            entries = []
-            while len(entries) <= files.PAGE_SIZE:
-                entry = channel.receive('file', 'end')
-                if entry['type'] == 'end':
-                    more = entry.get('more')
-                    if type(more) is not bool or (more and not entries):
-                        raise PeerError('远端文件列表不完整，请刷新重试')
-                    return entries, more
-                entries.append((safe_name(entry.get('name')), size_of(entry.get('size'))))
-            raise PeerError('文件列表过长')
+        channel.send(dict(type='list', offset=offset, **(location.fields() if location else {})))
+        entries = []
+        while len(entries) <= files.PAGE_SIZE:
+            entry = channel.receive(*(('file','dir','end') if location else ('file','end')))
+            if entry['type'] == 'end':
+                more = entry.get('more')
+                if type(more) is not bool or (more and not entries):
+                    raise PeerError('远端文件列表不完整，请刷新重试')
+                return entries, more
+            directory = entry['type'] == 'dir'
+            if directory and set(entry) != {'type','name'}:
+                raise PeerError('远端目录无效')
+            entries.append((safe_name(entry.get('name')), None if directory else size_of(entry.get('size'))))
+        raise PeerError('文件列表过长')
 
-    def upload(self, path, progress, *, waiting=None):
+    def upload(self, path, progress, *, waiting=None, location=None):
         """Progress counts payload bytes. Only saved(name) confirms publication."""
         path = Path(path)
         name = safe_name(path.name)
         stream, info = files._open_download(path.parent, name)
         with stream:
-            channel = self.connect('files-v1')
+            channel = self._file_channel(location, writing=True)
             with channel:
-                channel.send(dict(type='upload', name=name, size=info.st_size))
+                channel.send(dict(type='upload', name=name, size=info.st_size, **(location.fields() if location else {})))
                 channel.receive('accept')
                 digest, count = hashlib.sha256(), 0
                 while count < info.st_size:
@@ -528,10 +704,10 @@ class Peer:
                     progress(name, 0, 0)
                 return saved
 
-    def download(self, name, folder, progress):
-        channel = self.connect('files-v1')
+    def download(self, name, folder, progress, *, location=None):
+        channel = self._file_channel(location)
         with channel:
-            channel.send(dict(type='download', name=safe_name(name)))
+            channel.send(dict(type='download', name=safe_name(name), **(location.fields() if location else {})))
             return self.read_file(channel, name, folder, progress)
 
     def read_file(self, channel, name, folder, progress):

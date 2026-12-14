@@ -119,12 +119,12 @@ def test_input_worker_wakes_an_idle_display_only_for_deliberate_actions():
             worker.apply(dict(type='move_abs', x=5, y=8))
             assert await asyncio.to_thread(sink.moved.wait, 1)
             await asyncio.sleep(0)
-            started = time.monotonic()
+            started = time.perf_counter()
             assert pace.due(started, 1, 60) == started+1
             loop = asyncio.get_running_loop()
             loop.call_later(.02, worker.apply, dict(type='pointer_button', x=5, y=8, button=3, down=False))
             await asyncio.wait_for(pace.wait(started, 1, 60), timeout=.6)
-            assert time.monotonic() - started >= .045
+            assert time.perf_counter() - started >= .045
         finally:
             worker.close()
             assert await asyncio.to_thread(worker.finished.wait, 2)
@@ -137,10 +137,10 @@ def test_extra_poll_waits_for_outstanding_picture_to_clear():
 
     async def run():
         pacer = _InteractionPacer()
-        start = time.monotonic()
+        start = time.perf_counter()
         pacer.signal(start)
         await pacer.wait(start, 5, 60, delivery=lambda: (5000, 30, False))
-        assert time.monotonic() - start >= .19
+        assert time.perf_counter() - start >= .19
 
     asyncio.run(run())
 
@@ -154,3 +154,21 @@ def test_timing_accepts_cumulative_ack_after_wrap_but_rejects_stale_ack():
     assert meter.timing()[-1] is None
     meter.acknowledged(0)
     assert meter.timing() == (3, 0, 0, 0)
+
+
+def test_video_poll_does_not_sleep_again_after_one_full_frame(monkeypatch):
+    import types
+    import windows.office_server as module
+    delays = []
+    async def observe(delay):
+        delays.append(delay)
+    async def run():
+        pace = module._InteractionPacer()
+        # 19 ms of work on a host whose slower clock advanced only one tick.
+        monkeypatch.setattr(module, "time", types.SimpleNamespace(
+            perf_counter=lambda: 20.019, monotonic=lambda: 20.015625))
+        monkeypatch.setattr(module.asyncio, "sleep", observe)
+        await pace.wait(20, 60, 60)
+        await pace.wait(20, 30, 60)
+    asyncio.run(run())
+    assert delays == pytest.approx([0, 1/30-.019])

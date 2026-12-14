@@ -179,7 +179,7 @@ def test_two_identities_preserve_display_keys_and_independent_file_access(servic
                 channel.sock.settimeout(4)
                 channel.send(config())
                 ready = channel.receive('ready')
-                assert set(ready['capabilities']) == {'input', 'files-v1'}
+                assert set(ready['capabilities']) == {'input', 'files-v1', 'files-v2'}
                 assert channel.receive('state')['display'] is False
                 assert channel.receive('status')['status_codec'] == 'control'
                 for event in (key(17), key(18), click(1, 18), key(65)):

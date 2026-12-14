@@ -46,7 +46,7 @@ def test_resize_receives_one_large_jpeg_across_stall_windows_without_early_ack(
     setup_display(receiver)
     peer = approved(service)
     now = fake_clock(monkeypatch)
-    desk = Desktop(peer, ack_on_paint=True)
+    desk = Desktop(peer, ack_on_paint=True, split=False)  # Scripted v3.
     first, replacement = jpeg(1, (128, 64)), jpeg(2, (640, 360))
     assert len(replacement) > 200000
     seen = []
@@ -121,7 +121,7 @@ def test_slow_windows_packet_keeps_lease_without_interleaving_ping_or_early_ack(
     receiver = service[0]
     setup_display(receiver)
     peer = approved(service)
-    desk = Desktop(peer, ack_on_paint=True)
+    desk = Desktop(peer, ack_on_paint=True, split=False)  # Scripted v3.
     image = jpeg(1, (256, 160))
     events = []
     read = receiver._read

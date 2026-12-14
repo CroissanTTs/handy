@@ -34,9 +34,41 @@ public final class OfficeVideoSurfaceTest {
                 public void setTransform(android.graphics.Matrix m) {}
                 protected void onSizeChanged(int w,int h,int ow,int oh) {}
                 public boolean post(Runnable r) {r.run();return true;}
+                public final java.util.concurrent.ConcurrentLinkedQueue<Runnable> delayed=new java.util.concurrent.ConcurrentLinkedQueue<>();
+                public boolean postDelayed(Runnable r,long ms) { delayed.add(r);return true; }
+                public void tick() { int count=delayed.size();for(int i=0;i<count;i++)delayed.remove().run(); }
             }
             """);
-        sources.put("android/media/MediaFormat.java","package android.media;public class MediaFormat {public static final String KEY_MAX_INPUT_SIZE=\"max-input-size\";public static MediaFormat createVideoFormat(String s,int w,int h) {return new MediaFormat();}public void setInteger(String k,int v) {}}");
+        sources.put("android/os/Build.java","package android.os;public class Build {public static class VERSION{public static int SDK_INT=33;}}");
+        sources.put("android/media/MediaFormat.java","""
+            package android.media;
+            public class MediaFormat {
+                public static final String KEY_MAX_INPUT_SIZE="max-input-size",KEY_LOW_LATENCY="low-latency";
+                boolean low,sps,pps;
+                public static MediaFormat createVideoFormat(String s,int w,int h) {return new MediaFormat();}
+                public void setInteger(String k,int v) {if(KEY_LOW_LATENCY.equals(k))low=v==1;}
+                public void setByteBuffer(String k,java.nio.ByteBuffer b) {
+                    if(b.remaining()<6 || b.getInt(0)!=1)throw new AssertionError("Codec parameter set needs an Annex B prefix");
+                    if(k.equals("csd-0"))sps=(b.get(4)&31)==7;
+                    if(k.equals("csd-1"))pps=(b.get(4)&31)==8;
+                }
+            }
+            """);
+        sources.put("android/media/MediaCodecInfo.java","""
+            package android.media;
+            public class MediaCodecInfo {
+                public String getName(){return "test.software";}
+                public boolean isEncoder(){return false;}
+                public boolean isSoftwareOnly(){return true;}
+                public String[] getSupportedTypes(){return new String[]{"video/avc"};}
+                public CodecCapabilities getCapabilitiesForType(String type){return new CodecCapabilities();}
+                public static class CodecCapabilities {
+                    public static final String FEATURE_LowLatency="low-latency", FEATURE_AdaptivePlayback="adaptive-playback";
+                    public boolean isFeatureSupported(String key){return !FEATURE_AdaptivePlayback.equals(key)||MediaCodec.adaptive;}
+                }
+            }
+            """);
+        sources.put("android/media/MediaCodecList.java","package android.media;public class MediaCodecList {public static int REGULAR_CODECS=0;public MediaCodecList(int k){}public MediaCodecInfo[] getCodecInfos(){return new MediaCodecInfo[]{new MediaCodecInfo()};}}");
         sources.put("android/media/MediaCodec.java","""
             package android.media;
             import java.nio.ByteBuffer;
@@ -44,19 +76,49 @@ public final class OfficeVideoSurfaceTest {
                 public static final int BUFFER_FLAG_CODEC_CONFIG=2;
                 public static volatile int live,created,renders;
                 public static volatile long lastPts;
-                public static volatile boolean failStart;
+                public static volatile boolean failStart,adaptive;
+                public static volatile boolean stallHardware;
+                public static volatile boolean requireCsd,rejectLow,blockStart,insideStart;
+                public static volatile long inputPts;
+                public static volatile int hardwareStarted,softwareStarted;
+                private ByteBuffer buffer;
+                private boolean low;
+                private boolean software;
+                public String getName(){return software?"test.software":"test.hardware";}
+                public MediaCodecInfo getCodecInfo(){return new MediaCodecInfo();}
+                public static MediaCodec createByCodecName(String name){
+                    MediaCodec decoder=createDecoderByType("video/avc");decoder.software=true;return decoder;
+                }
                 private long pts;private boolean ready;
                 public static final class BufferInfo {public int flags;public long presentationTimeUs;}
                 public static MediaCodec createDecoderByType(String type) {live++;created++;return new MediaCodec();}
-                public void configure(MediaFormat f,android.view.Surface s,Object c,int flags) {}
-                public void start() {if(failStart) throw new IllegalStateException("synthetic decoder failure");}
-                public int dequeueInputBuffer(long timeout) {return 0;}
-                public ByteBuffer getInputBuffer(int index) {return ByteBuffer.allocate(1048576);}
-                public void queueInputBuffer(int index,int offset,int size,long time,int flags) {pts=time;ready=true;}
+                public void configure(MediaFormat f,android.view.Surface s,Object c,int flags) {
+                    if(requireCsd && !(f.sps && f.pps)) throw new IllegalArgumentException("missing AVC decoder configuration");
+                    low=f.low;
+                }
+                public void start() {
+                    insideStart=true;
+                    while(blockStart) java.util.concurrent.locks.LockSupport.parkNanos(5000000);
+                    insideStart=false;
+                    if(failStart || (rejectLow && low)) throw new IllegalStateException("synthetic decoder failure");
+                    if(software)softwareStarted++;else hardwareStarted++;
+                }
+                public static volatile boolean noImmediateInput;
+                public static volatile int queued;
+                public int dequeueInputBuffer(long timeout) {return noImmediateInput && timeout==0 ? -1 : 0;}
+                public ByteBuffer getInputBuffer(int index) {return buffer=ByteBuffer.allocate(1048576);}
+                public void queueInputBuffer(int index,int offset,int size,long time,int flags) {
+                    if(requireCsd && ((buffer.get(3)&31)==7 || (buffer.get(4)&31)==7))
+                        throw new IllegalStateException("must not resubmit SPS with IDR after csd-0");
+                    if(ready) throw new IllegalStateException("the pending sample must not be queued twice");
+                    inputPts=pts=time;ready=true;queued++;
+                }
                 public int dequeueOutputBuffer(BufferInfo info,long timeout) {
+                    if(stallHardware&&!software){java.util.concurrent.locks.LockSupport.parkNanos(timeout*1000);return -1;}
                     if(!ready) return -1;ready=false;info.presentationTimeUs=pts;info.flags=0;return 0;
                 }
                 public void releaseOutputBuffer(int index,boolean render) {if(render) {lastPts=pts;renders++;}}
+                public void releaseOutputBuffer(int index,long timestampNs) {lastPts=timestampNs/1000;renders++;}
                 public void stop() {}public void release() {live--;}
             }
             """);
@@ -73,6 +135,11 @@ public final class OfficeVideoSurfaceTest {
                     volatile int rendered,failed,cancelled;volatile long sequence;
                     public void onRendered(long value) {sequence=value;rendered++;}
                     public void onFailure() {failed++;}
+                    volatile int retries;volatile String phase;
+                    volatile int delays,lost;
+                    public void onPresentationDelayed(){delays++;}
+                    public void onSurfaceLost(){lost++;onCancelled();}
+                    public void onSoftwareRetry(String value) {phase=value;retries++;}
                     public void onCancelled() {cancelled++;}
                 }
                 static OfficeVideoFrame frame(long seq,boolean reset) throws Exception {
@@ -95,19 +162,30 @@ public final class OfficeVideoSurfaceTest {
                     check(MediaCodec.created==0,"submit without texture must be nonblocking and wait");
                     SurfaceTexture texture=new SurfaceTexture();view.onSurfaceTextureAvailable(texture,640,480);
                     waitFor(()->MediaCodec.renders==1);check(cb.rendered==0,"release-output must not ACK before latch");
-                    latch(view,texture);waitFor(()->cb.rendered==1);check(cb.sequence==1,"first ACK sequence");
+                    // TextureView may call once with zero, then latch on RenderThread
+                    // without a second listener invocation. This must not deadlock.
+                    view.onSurfaceTextureUpdated(texture);view.tick();
+                    check(cb.rendered==0,"a zero timestamp cannot ACK a pending frame");
+                    texture.timestamp=MediaCodec.lastPts*1000+500;
+                    view.tick();
+                    check(cb.rendered==1 && cb.sequence==1,"late RenderThread latch without a second callback");
+                    view.tick();latch(view,texture);
+                    check(cb.rendered==1,"a real callback racing a deferred timestamp check ACKs once");
                     view.submit(frame(2,false),cb);waitFor(()->MediaCodec.renders==2);
                     view.onSurfaceTextureUpdated(texture);check(cb.rendered==1,"stale texture timestamp cannot ACK next frame");
-                    latch(view,texture);waitFor(()->cb.rendered==2);
+                    view.tick();check(cb.rendered==1,"old PTS is not a latch on deferred check");
+                    texture.timestamp=MediaCodec.lastPts*1000;view.tick();waitFor(()->cb.rendered==2);
                     view.submit(frame(3,true),cb);waitFor(()->MediaCodec.renders==3);
                     check(MediaCodec.created==2 && MediaCodec.live==1 && Surface.live==1,"new segment recreates and frees codec/surface");
                     latch(view,texture);waitFor(()->cb.rendered==3);
                     view.pause();waitFor(()->MediaCodec.live==0);check(Surface.live==0,"pause releases worker-owned surface");
                     view.submit(frame(4,false),cb);waitFor(()->cb.failed==1);
                     view.submit(frame(4,true),cb);waitFor(()->MediaCodec.renders==4);
-                    view.onSurfaceTextureDestroyed(texture);waitFor(()->MediaCodec.live==0);
+                    view.onSurfaceTextureUpdated(texture);
+                    view.onSurfaceTextureDestroyed(texture);view.tick();waitFor(()->MediaCodec.live==0);
                     latch(view,texture);check(cb.rendered==3,"destroyed texture cannot ACK cancelled output");
                     check(cb.cancelled==1,"surface destruction completes active ticket as cancellation");
+                    check(cb.lost==1,"surface loss must be distinguished from an intentional pause");
                     SurfaceTexture replacement=new SurfaceTexture();view.onSurfaceTextureAvailable(replacement,640,480);
                     view.submit(frame(5,true),cb);waitFor(()->MediaCodec.renders==5);latch(view,replacement);
                     waitFor(()->cb.rendered==4);check(cb.sequence==5,"cancelled ticket permits recreated segment to progress");
@@ -135,6 +213,99 @@ public final class OfficeVideoSurfaceTest {
                     check(System.nanoTime()-cancelStart<500000000L,"UI cancellation never joins producer");bounded.close();
                     check(MediaCodec.live==0 && Surface.live==0,"cancelled producer owns no leaked decoder");
                     check(overflow.cancelled==6,"repeated close cannot duplicate queued cancellations");
+                    // The decoder may accept one dependent input during the previous
+                    // latch, but must not release its output or ACK it early.
+                    int origin=MediaCodec.renders, firstInput=MediaCodec.queued;
+                    OfficeVideoSurface pipeline=new OfficeVideoSurface(new Context());
+                    SurfaceTexture screen=new SurfaceTexture();
+                    Callback pc=new Callback();
+                    pipeline.onSurfaceTextureAvailable(screen,640,480);
+                    pipeline.submit(frame(1,true),pc);
+                    waitFor(()->MediaCodec.renders==origin+1);latch(pipeline,screen);
+                    pipeline.submit(frame(2,false),pc);
+                    waitFor(()->MediaCodec.renders==origin+2);
+                    pipeline.submit(frame(3,false),pc);
+                    waitFor(()->MediaCodec.queued==firstInput+3||pc.failed!=0);
+                    check(MediaCodec.queued==firstInput+3 && pc.failed==0,"prefeed exactly one sample while frame 2 awaits its latch");
+                    check(MediaCodec.renders==origin+2 && pc.rendered==1,"prefeed is not a render or ACK");
+                    latch(pipeline,screen);waitFor(()->MediaCodec.renders==origin+3);
+                    check(pc.sequence==2&&MediaCodec.queued==firstInput+3,"no duplicate queue of a prefed frame");
+                    latch(pipeline,screen);waitFor(()->pc.sequence==3);
+                    pipeline.submit(frame(4,false),pc);
+                    waitFor(()->MediaCodec.renders==origin+4);
+                    MediaCodec.noImmediateInput=true;
+                    pipeline.submit(frame(5,false),pc);
+                    Thread.sleep(30);
+                    check(MediaCodec.queued==firstInput+4,"no blocking wait to prefeed");
+                    latch(pipeline,screen);waitFor(()->MediaCodec.renders==origin+5);
+                    MediaCodec.noImmediateInput=false;
+                    pipeline.submit(frame(6,true),pc);
+                    Thread.sleep(30);
+                    check(MediaCodec.queued==firstInput+5,"a reset never crosses a pending latch");
+                    latch(pipeline,screen);waitFor(()->MediaCodec.renders==origin+6);
+                    latch(pipeline,screen);
+                    pipeline.submit(frame(7,false),pc);
+                    waitFor(()->MediaCodec.renders==origin+7);
+                    pipeline.submit(frame(8,false),pc);
+                    waitFor(()->MediaCodec.queued==firstInput+8);
+                    pipeline.pause();latch(pipeline,screen);
+                    check(pc.cancelled==2&&pc.rendered==6&&pc.failed==0,"pause cancels both active and prefed samples exactly once");
+                    pipeline.close();waitFor(()->MediaCodec.live==0&&Surface.live==0);
+                    int initial=MediaCodec.renders;
+                    MediaCodec.stallHardware=true;
+                    OfficeVideoSurface recovery=new OfficeVideoSurface(new android.content.Context());
+                    Callback retry=new Callback();
+                    SurfaceTexture newTexture=new SurfaceTexture();
+                    recovery.onSurfaceTextureAvailable(newTexture,640,480);
+                    recovery.submit(frame(1,true),retry);
+                    waitFor(()->MediaCodec.renders==initial+1);
+                    check(retry.retries==1&&"等待解码输出".equals(retry.phase)&&retry.rendered==0,"retry same IDR without premature ACK");
+                    latch(recovery,newTexture);waitFor(()->retry.rendered==1);
+                    recovery.submit(frame(2,false),retry);waitFor(()->MediaCodec.renders==initial+2);
+                    latch(recovery,newTexture);waitFor(()->retry.rendered==2);
+                    check(retry.failed==0&&retry.sequence==2&&retry.retries==1,"software consumes dependent frame exactly once");
+                    recovery.close();waitFor(()->MediaCodec.live==0&&Surface.live==0);
+                    MediaCodec.stallHardware=false;
+                    MediaCodec.requireCsd=true;MediaCodec.rejectLow=true;MediaCodec.adaptive=true;
+                    int hw=MediaCodec.hardwareStarted,sw=MediaCodec.softwareStarted;
+                    OfficeVideoSurface compatible=new OfficeVideoSurface(new Context());
+                    Callback good=new Callback();SurfaceTexture codecTime=new SurfaceTexture();
+                    compatible.onSurfaceTextureAvailable(codecTime,640,480);compatible.submit(frame(1,true),good);
+                    waitFor(()->good.delays>0 || good.failed>0);
+                    check(good.failed==0 && good.retries==0 && MediaCodec.hardwareStarted==hw+1 && MediaCodec.softwareStarted==sw,
+                            "rejecting low-latency must keep hardware decoding with separate CSD");
+                    codecTime.timestamp=MediaCodec.inputPts*1000;
+                    compatible.onSurfaceTextureUpdated(codecTime);
+                    check(good.rendered==1,"drivers reporting the exact input PTS must ACK a latched frame");
+                    compatible.submit(frame(2,false),good);
+                    waitFor(()->MediaCodec.inputPts==66666);
+                    compatible.onSurfaceTextureUpdated(codecTime);
+                    check(good.rendered==1,"a prior input PTS must not ACK the next frame");
+                    codecTime.timestamp=MediaCodec.inputPts*1000;compatible.onSurfaceTextureUpdated(codecTime);
+                    waitFor(()->good.rendered==2);
+                    compatible.submit(frame(3,true),good);waitFor(()->MediaCodec.inputPts==99999);
+                    check(MediaCodec.hardwareStarted==hw+1,"compatible IDR on adaptive hardware should not recreate the decoder");
+                    latch(compatible,codecTime);waitFor(()->good.rendered==3);
+                    OfficeVideoFrame changed=frame(4,true);
+                    changed.data[changed.data.length-6]^=4;
+                    compatible.submit(changed,good);waitFor(()->MediaCodec.inputPts==133332);
+                    check(MediaCodec.hardwareStarted==hw+2,"a changed PPS must be configured afresh");
+                    latch(compatible,codecTime);waitFor(()->good.rendered==4);
+                    compatible.close();waitFor(()->MediaCodec.live==0 && Surface.live==0);
+                    MediaCodec.adaptive=false;
+                    MediaCodec.requireCsd=false;MediaCodec.rejectLow=false;
+                    OfficeVideoSurface stuck=new OfficeVideoSurface(new Context());
+                    Callback stuckCallback=new Callback();MediaCodec.blockStart=true;
+                    stuck.onSurfaceTextureAvailable(new SurfaceTexture(),640,480);
+                    try {
+                        stuck.submit(frame(1,true),stuckCallback);waitFor(()->MediaCodec.insideStart);
+                        long end=System.nanoTime()+6000000000L;
+                        while(stuckCallback.failed==0 && System.nanoTime()<end)Thread.sleep(10);
+                        check(stuckCallback.failed==1 && stuckCallback.rendered==0 && MediaCodec.insideStart,
+                                "a wedged native start must independently release the delivery permit");
+                    } finally { stuck.close();MediaCodec.blockStart=false; }
+                    waitFor(()->MediaCodec.live==0 && Surface.live==0);
+                    check(stuckCallback.cancelled==0 && stuckCallback.failed==1,"late worker cleanup must not complete twice");
                 }
             }
             """);

@@ -1,5 +1,7 @@
 """Windows peer picker and transfer windows. Tk updates stay on the owner thread."""
 from dataclasses import dataclass, replace
+from functools import cached_property
+from math import ceil, sqrt
 from pathlib import Path
 import queue
 import socket
@@ -10,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from windows import file_transfer, pc_fingerprint, pc_pairing
 from windows.office_budget import ALLOWED_RATES
-from windows.pc_client import (AuthorizationRequired, CertificateChanged, Peer, PeerError,
+from windows.pc_client import (AuthorizationRequired, CertificateChanged, FilePage, Location, Peer, PeerError,
                                RemoteRejection, StreamLost, UploadUnconfirmed, address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
@@ -106,7 +108,7 @@ def table(parent, names, headings):
 def panel(parent, title):
     window = tk.Toplevel(parent)
     window.configure(bg=BG)
-    window.title(title + '  ·  LAN Remote')
+    window.title(title + '  ·  Handy')
     window.geometry('800x550')
     window.minsize(720, 470)
     body = tk.Frame(window, bg=BG, padx=24, pady=20)
@@ -249,6 +251,7 @@ class Reconnect:
     keyboard: bool
     mac_keys: bool
     attempts: int = 0
+    geometry: str = ''
     delays = (800, 1800, 4000)
 
 
@@ -259,6 +262,15 @@ class Renewal:
     fingerprint: str
     public_id: str
     config: dict
+
+
+@dataclass
+class Retry:
+    """One pending attempt. Its identity fences stale Tk timer callbacks."""
+    plan: Reconnect
+    timer: str = None
+    job: object = None
+    desktop: Desktop = None
 
 
 class Job:
@@ -305,28 +317,47 @@ class Job:
 
 
 class Hub:
+    # The OS clipboard is process-external. A cancelled worker must exit before
+    # another window may exchange data, including after reopening the picker.
+    clipboard_lock = threading.Lock()
+    closed = False
+    picture_address = None
+
+    @cached_property
+    def viewers(self):
+        return {}
+
+    @cached_property
+    def retries(self):
+        return {}
+
+    @cached_property
+    def picture_settings(self):
+        return {}
+
     def __init__(self, root, data, local, search=True):
         self.data, self.local = Path(data), local
         self.window, body = panel(root, '连接电脑')
-        self.window.protocol('WM_DELETE_WINDOW', self.close)
+        self.window.protocol('WM_DELETE_WINDOW', self.dismiss)
         self.results = queue.SimpleQueue()
         self.book = self.data / 'pc-peers.json'
         self.nearby = []
-        self.job = self.desktop = self.viewer = None
-        self.retry_timer = None
+        self.job = self.desktop = None
         self.renewal = self.changed = None
         self.transfers = {}
         self.searching = self.closed = self.show_search_note = False
         top = row(body)
-        line(top, '连接电脑', 19, TEXT).pack(side='left')
+        self.heading = line(top, '连接电脑', 19, TEXT)
+        self.heading.pack(side='left')
         self.scan = button(top, '搜索局域网', self.search, side='right')
-        line(body, '选择设备或输入对方 IP。跨网络使用对方的 Tailscale 地址。').pack(anchor='w', pady=(4, 12))
+        self.tile_button = button(top, '并排显示', self.tile, side='right')
+        line(body, '双击设备打开桌面，可同时连接多台。跨网络可填写对方的 Tailscale 地址。').pack(anchor='w', pady=(4, 12))
         address = row(body, (0, 14))
         self.address = tk.StringVar(self.window)
         self.entry = ttk.Entry(address, textvariable=self.address)
         self.entry.pack(side='left', fill='x', expand=True, padx=(0, 8))
         self.entry.bind('<Return>', lambda e: self.start('desktop'))
-        button(address, '远程桌面', lambda: self.start('desktop'), True)
+        self.connect_button = button(address, '远程桌面', lambda: self.start('desktop'), True)
         button(address, '文件传输', lambda: self.start('files'))
         picture = row(body, (0, 12))
         self.rate = tk.IntVar(self.window, 4096)
@@ -352,10 +383,10 @@ class Hub:
         self.address.trace_add('write', self._target_changed)
         self.cancel_button = button(actions, '取消连接', self.cancel, side='right')
         self.cancel_button.state(['disabled'])
-        self.devices = table(body, ('ip','record','network'), ('电脑地址','本地记录','局域网发现'))
+        self.devices = table(body, ('ip','record','network'), ('电脑地址','连接状态','局域网发现'))
         self.devices.configure(selectmode='browse')
         self.devices.bind('<<TreeviewSelect>>', self.select)
-        self.devices.bind('<Double-1>', lambda e: self.start('desktop') if self.devices.identify_row(e.y) else None)
+        self.devices.bind('<Double-1>', self.open_row)
         self.refresh()
         # Keep room for the device list at large Windows text scales.
         body.update_idletasks()
@@ -367,9 +398,77 @@ class Hub:
         self.timer = self.window.after(40, self.poll)
 
     def show(self):
-        target = self.viewer.window if self.viewer else self.window
-        target.deiconify()
-        target.lift()
+        if not self.closed:
+            self.release_others()
+            self.window.deiconify()
+            self.window.lift()
+            self.entry.focus_set()
+
+    def dismiss(self):
+        if self.viewers or self.retries or self.transfers:
+            if self.job:
+                self.cancel()
+            self.window.withdraw()
+        else:
+            self.close()
+
+    def release_others(self, keep=None):
+        for view in tuple(self.viewers.values()):
+            if view is not keep and (view.engaged or view.native.enabled or view.clip_job):
+                view.lost_focus()
+
+    def switch(self, viewer):
+        if self.closed or self.viewers.get(viewer.address) is not viewer or viewer.closed:
+            return
+        self.release_others()
+        viewer.window.deiconify()
+        viewer.window.lift()
+        viewer.canvas.focus_set()
+
+    def tile(self):
+        count = len(self.viewers)
+        if self.closed or count < 2:
+            return
+        self.release_others()
+        columns = ceil(sqrt(count))
+        rows = ceil(count / columns)
+        cell_width = self.window.winfo_screenwidth() // columns
+        cell_height = (self.window.winfo_screenheight() - 60) // rows
+        for index, viewer in enumerate(self.viewers.values()):
+            if viewer.full:
+                viewer.fullscreen()
+            window = viewer.window
+            window.state('normal')
+            x, y = index % columns * cell_width + 8, index // columns * cell_height + 6
+            window.geometry(f'{max(480, cell_width-24)}x{max(270, cell_height-52)}+{x}+{y}')
+            window.lift()
+
+    def viewer_closed(self, viewer, reason, plan=None):
+        address = viewer.address
+        if self.viewers.get(address) is not viewer:
+            return
+        del self.viewers[address]
+        if self.closed:
+            return
+        if not self.job:
+            self.note.set(address + '  ·  ' + reason)
+        if plan:
+            self.reconnect(plan, detached=True)
+        else:
+            self.refresh()
+        if not self.viewers and self.window.state() == 'withdrawn':
+            self.show()
+
+    def selected(self):
+        try:
+            return address_of(self.address.get())
+        except PeerError:
+            return None
+
+    def _buttons(self):
+        address = self.selected()
+        self.connect_button.configure(text='切换到桌面' if address in self.viewers else '远程桌面')
+        self.cancel_button.state(['!disabled' if self.job or address in self.retries else 'disabled'])
 
     def refresh(self):
         try:
@@ -377,10 +476,21 @@ class Hub:
         except (ValueError, OSError) as exc:
             self.note.set(message(exc))
             return
+        count = len(self.viewers)
+        self.heading.configure(text=f'连接电脑  ·  {count} 台在线' if count else '连接电脑')
+        self.tile_button.state(['!disabled' if count >= 2 else 'disabled'])
+        self._buttons()
         self.devices.delete(*self.devices.get_children())
-        for ip in dict.fromkeys([*known, *self.nearby]):
-            self.devices.insert('', 'end', values=(ip, '已保存' if ip in known else '新设备',
-                                                   '已发现' if ip in self.nearby else '—'))
+        for ip in dict.fromkeys([*self.viewers, *self.retries, *known, *self.nearby]):
+            state = '已保存' if ip in known else '新设备'
+            if ip in self.viewers:
+                view = self.viewers[ip]
+                platform = {'macos':'Mac', 'windows':'Windows'}.get(view.desktop.receiver.platform)
+                state = ('已连接' if view.interactive else '仅查看') + (' · ' + platform if platform else '')
+            elif ip in self.retries:
+                plan = self.retries[ip].plan
+                state = f'重连中 {plan.attempts}/{len(plan.delays)}'
+            self.devices.insert('', 'end', values=(ip, state, '已发现' if ip in self.nearby else '—'))
 
     def search(self):
         if self.searching:
@@ -400,6 +510,12 @@ class Hub:
         if items:
             self.address.set(self.devices.set(items[0], 'ip'))
 
+    def open_row(self, event):
+        item = self.devices.identify_row(event.y)
+        if item:
+            self.address.set(self.devices.set(item, 'ip'))
+            self.start('desktop')
+
     def _clear_offer(self):
         self.renewal = self.changed = None
         if hasattr(self, 'recover_button'):
@@ -408,19 +524,24 @@ class Hub:
     def _target_changed(self, *_):
         if self.closed:
             return
-        try:
-            target = address_of(self.address.get())
-        except PeerError:
-            target = None
+        target = self.selected()
+        if target != self.picture_address:
+            if target in self.picture_settings or self.picture_address in self.picture_settings:
+                rate, adapt = self.picture_settings.get(target, (4096, False))
+                self.rate.set(rate)
+                self.adapt.set(adapt)
+            self.picture_address = target
         if self.job and self.job.peer.address != target:
             self.cancel()
             self.note.set('已切换目标，原连接已取消')
         elif (self.renewal and self.renewal.address != target) or (self.changed and self.changed[0] != target):
             self._clear_offer()
             self.note.set('已切换目标，请核对地址后连接')
+        if hasattr(self, 'connect_button'):
+            self._buttons()
 
     def _offer(self, job):
-        if self.closed or self.viewer or self.job or self.retry_timer is not None:
+        if self.closed or self.job or job.peer.address in self.viewers or job.peer.address in self.retries:
             return
         try:
             address = address_of(self.address.get())
@@ -442,7 +563,7 @@ class Hub:
         self.recover_button.pack(side='left', padx=(6, 0))
 
     def recover(self):
-        if self.closed or self.job or self.viewer or self.retry_timer is not None:
+        if self.closed or self.job or self.selected() in self.viewers or self.selected() in self.retries:
             return
         if self.changed:
             pc_fingerprint.show(self.window, *self.changed[1:])
@@ -450,12 +571,12 @@ class Hub:
             self.start('desktop', renewal=self.renewal)
 
     def forget(self):
-        if self.job or self.viewer:
-            self.note.set('请先结束当前连接')
-            return
         try:
             ip = address_of(self.address.get())
-            if ip in self.transfers:
+            if self.job or ip in self.viewers or ip in self.retries:
+                raise PeerError('请先结束这台电脑的连接')
+            # Duplicate windows have independent registry keys but share the device pin.
+            if any(window.address == ip for window in self.transfers.values()):
                 raise PeerError('请先关闭对应的文件窗口')
             if not messagebox.askyesno('移除记录', '移除本机保存的 ' + ip + ' 地址和证书记录？对方的授权仍会保留。', parent=self.window):
                 return
@@ -464,35 +585,87 @@ class Hub:
                 records.pop(ip, None)
                 pc_pairing.write_map(self.book, records)
             self._clear_offer()
+            self.picture_settings.pop(ip, None)
             self.refresh()
             self.note.set('已移除本地记录')
         except (PeerError, ValueError, OSError) as exc:
             self.note.set(message(exc))
 
-    def reconnect(self, plan, *, reason=None):
-        if self.closed or self.job or self.viewer or self.retry_timer is not None:
+    def reconnect(self, plan, *, reason=None, detached=False):
+        address = plan.address
+        if self.closed or address in self.viewers or address in self.retries:
+            return
+        if self.job and (not detached or self.job.peer.address == address):
             return
         if plan.attempts >= len(plan.delays):
-            self.note.set('自动重连未成功，' + (reason or '请检查网络后手动连接'))
+            if not self.job:
+                self.note.set(address + ' 自动重连未成功，' + (reason or '请检查网络后手动连接'))
             return
         delay = plan.delays[plan.attempts]
         plan = replace(plan, attempts=plan.attempts+1)
-        self.note.set(f'连接中断，将在 {delay/1000:g} 秒后重连 {plan.address}  ·  {plan.attempts}/{len(plan.delays)}')
-        self.cancel_button.state(['!disabled'])
+        attempt = self.retries[address] = Retry(plan)
+        if not self.job:
+            self.note.set(f'连接中断，将在 {delay/1000:g} 秒后重连 {address}  ·  {plan.attempts}/{len(plan.delays)}')
+        if detached:
+            self.refresh()
+        else:
+            self.cancel_button.state(['!disabled'])
+
         def retry():
-            self.retry_timer = None
-            if self.closed or self.job or self.viewer:
+            if self.closed or self.retries.get(address) is not attempt or attempt.job:
                 return
-            try:
-                current = address_of(self.address.get())
-            except PeerError:
-                current = None
-            if current != plan.address:
+            attempt.timer = None
+            if detached:
+                # The closed desktop owns this retry. Never use the picker's
+                # current address, display settings or pairing state.
+                peer = Peer(self.data, address, resume_pin=plan.fingerprint)
+                attempt.desktop = Desktop(peer, ack_on_paint=True)
+                attempt.job = Job(peer, lambda job: attempt.desktop.run(dict(plan.config)))
+                attempt.job.resume = plan
+                return
+            del self.retries[address]
+            if self.selected() != address:
                 self.note.set('地址已更改，已停止自动重连')
                 self.cancel_button.state(['disabled'])
                 return
             self.start('desktop', resume=plan)
-        self.retry_timer = self.window.after(delay, retry)
+        attempt.timer = self.window.after(delay, retry)
+
+    def cancel_retry(self, address):
+        attempt = self.retries.pop(address, None)
+        if not attempt:
+            return
+        if attempt.timer is not None:
+            self.window.after_cancel(attempt.timer)
+        if attempt.job:
+            attempt.job.peer.cancel()
+
+    def poll_retries(self):
+        for address, attempt in tuple(self.retries.items()):
+            job = attempt.job
+            if not job or self.retries.get(address) is not attempt:
+                continue
+            if job.done.is_set():
+                del self.retries[address]
+                if job.retryable:
+                    self.reconnect(attempt.plan, reason=job.error, detached=True)
+                elif not self.job:
+                    self.note.set(address + '  ·  ' + (job.error or '自动重连已停止'))
+                self.refresh()
+            elif not attempt.desktop.frames.empty():
+                del self.retries[address]
+                self.open_viewer(attempt.desktop, job, attempt.plan.config)
+
+    def open_viewer(self, desktop, job, config):
+        from windows.pc_viewer import Viewer
+        address = job.peer.address
+        if self.closed or address in self.viewers:
+            job.peer.cancel()
+            return
+        self.viewers[address] = Viewer(self, desktop, job, config)
+        if not self.job:
+            self.note.set('已连接到 ' + address)
+        self.refresh()
 
     def _display_controls(self, enabled):
         state = ['!disabled'] if enabled else ['disabled']
@@ -501,12 +674,7 @@ class Hub:
 
     def start(self, mode, *, resume=None, renewal=None):
         self.show_search_note = False
-        if self.job:
-            return
-        if self.retry_timer is not None:
-            self.cancel()
-        if mode == 'desktop' and self.viewer:
-            self.show()
+        if self.closed or self.job:
             return
         try:
             ip = address_of(self.address.get())
@@ -515,8 +683,18 @@ class Hub:
         except PeerError as exc:
             self.note.set(str(exc))
             return
-        if mode == 'files' and ip in self.transfers:
-            self.files(ip)
+        viewer = self.viewers.get(ip)
+        if viewer and mode == 'desktop':
+            self.switch(viewer)
+            return
+        if mode == 'files' and (viewer or ip in self.transfers):
+            self.files(ip, expected_pin=viewer.job.peer.fingerprint if viewer else None)
+            return
+        if viewer or ip in self.retries:
+            self.note.set('请先取消这台电脑的重连' if not viewer else '请先断开这台电脑的桌面连接')
+            return
+        if resume and (mode != 'desktop' or resume.address != ip):
+            self.note.set('目标已变化，已停止自动重连')
             return
         if renewal and (mode != 'desktop' or resume or self.renewal is not renewal or renewal.address != ip):
             self._clear_offer()
@@ -535,6 +713,8 @@ class Hub:
             if plan:
                 self.rate.set(config['rate_kbps'])
                 self.adapt.set(config['adapt'])
+            self.picture_address = ip
+            self.picture_settings[ip] = config['rate_kbps'], config['adapt']
             self._display_controls(False)
         desk = self.desktop = Desktop(peer, ack_on_paint=True) if mode == 'desktop' else None
         def operation(job):
@@ -544,43 +724,53 @@ class Hub:
             if mode == 'desktop':
                 desk.run(config)
             elif mode == 'files':
-                return peer.listing()
+                return peer.browse()
         self.config = config
         self.job = Job(peer, operation)
         self.job.resume = resume
         self.cancel_button.state(['!disabled'])
 
-    def files(self, address, listing=None, paths=None):
+    def files(self, address, listing=None, paths=None, *, expected_pin=None):
+        if self.closed:
+            return
         dialog = self.transfers.get(address)
         if dialog is None:
-            dialog = self.transfers[address] = Transfers(self, address, listing, paths)
+            dialog = self.transfers[address] = Transfers(self, address, listing, paths, expected_pin=expected_pin)
         else:
             dialog.window.deiconify()
             dialog.window.lift()
+            if expected_pin and dialog.expected_pin != expected_pin:
+                dialog.note.set('设备身份已变化，请关闭此窗口并重新连接')
+                return
             if paths:
                 dialog.drop(paths)
 
     def cancel(self):
         self._clear_offer()
-        if self.retry_timer is not None:
-            self.window.after_cancel(self.retry_timer)
-            self.retry_timer = None
-            self.note.set('已取消自动重连')
-            self.cancel_button.state(['disabled'])
         if self.job:
             self.job.peer.cancel()
             self.job = self.desktop = None
             self._display_controls(True)
             self.note.set('已取消连接')
             self.cancel_button.state(['disabled'])
+        elif self.retries and self.selected() in self.retries:
+            address = self.selected()
+            self.cancel_retry(address)
+            self.note.set('已取消自动重连  ·  ' + address)
+            self.cancel_button.state(['disabled'])
+            if not self.closed and hasattr(self, 'devices'):
+                self.refresh()
 
     def poll(self):
+        if self.closed:
+            return
+        self.poll_retries()
         if not self.results.empty():
             self.nearby = self.results.get()
             self.searching = False
             self.scan.config(text='搜索局域网')
             self.refresh()
-            if self.show_search_note and not self.job and not self.viewer:
+            if self.show_search_note and not self.job:
                 self.note.set(f'发现 {len(self.nearby)} 台电脑' if self.nearby else '未收到广播响应，可以直接输入 IP 连接。')
         job = self.job
         if job:
@@ -596,16 +786,12 @@ class Hub:
                 elif job.error and (job.authorization_required or job.changed):
                     self._offer(job)
                 if not job.error and self.mode == 'files':
-                    self.files(job.peer.address, job.result)
+                    self.files(job.peer.address, job.result, expected_pin=job.peer.fingerprint)
             elif self.desktop and not self.desktop.frames.empty():
-                from windows.pc_viewer import Viewer
-                self.viewer = Viewer(self, self.desktop, job, self.config)
+                desktop = self.desktop
                 self.job = self.desktop = None
                 self._display_controls(True)
-                self.cancel_button.state(['disabled'])
-                self.note.set('已连接到 ' + job.peer.address)
-                self.refresh()
-                self.window.withdraw()
+                self.open_viewer(desktop, job, self.config)
         if not self.closed:
             self.timer = self.window.after(12 if self.desktop else 40, self.poll)
 
@@ -615,26 +801,50 @@ class Hub:
         self.closed = True
         self.window.after_cancel(self.timer)
         self.cancel()
-        if self.viewer:
-            self.viewer.close()
+        for address in tuple(self.retries):
+            self.cancel_retry(address)
+        for viewer in tuple(self.viewers.values()):
+            viewer.close()
         for transfer in list(self.transfers.values()):
             transfer.close()
         self.window.destroy()
 
 
 class Transfers:
-    def __init__(self, hub, address, listing=None, paths=None):
+    expected_pin = None
+    location = None
+    roots = ()
+    directories = frozenset()
+    writable = True
+    page = None
+
+    def __init__(self, hub, address, listing=None, paths=None, *, expected_pin=None, offset=0):
         self.hub, self.address = hub, address
+        self.expected_pin = expected_pin
+        self.registry_key = address
         self.window, body = panel(hub.window, '文件传输  ·  ' + address)
+        self.window.geometry('850x615')
+        self.window.minsize(765,530)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
-        self.offset = 0
+        self.offset = offset
         self.job = None
         self.closed = False
         self.drops = queue.SimpleQueue()
         heading = row(body)
-        line(heading, '远端传输文件夹', 18, TEXT).pack(side='left')
-        button(heading, '刷新', self.refresh, side='right')
-        line(body, address + '    ·    拖入或选择本机文件上传，双击远端文件下载。').pack(anchor='w', pady=(6, 14))
+        line(heading, '文件传输', 18, TEXT).pack(side='left')
+        line(heading, '     ' + address).pack(side='left')
+        button(heading, '新窗口', self.duplicate, side='right')
+        button(heading, '刷新位置', self.reload, side='right')
+        nav = row(body, 10)
+        self.volume = ttk.Combobox(nav, state='disabled', width=20)
+        self.volume.pack(side='left', padx=(0,8))
+        self.volume.bind('<<ComboboxSelected>>', self.choose_volume)
+        self.up = button(nav, '上一级', self.parent)
+        self.up.state(['disabled'])
+        button(nav, '刷新', self.refresh, side='right')
+        self.path = tk.StringVar(self.window, '读取位置中…')
+        self.breadcrumb = ttk.Entry(nav, state='readonly', textvariable=self.path)
+        self.breadcrumb.pack(side='left', fill='x', expand=True, padx=(0,6))
         self.note = tk.StringVar(self.window)
         line(body, '', 10, MINT, textvariable=self.note, wraplength=660).pack(side='bottom', fill='x', pady=(10, 0))
         # Keep the original or confirmed name visible during a read-only refresh.
@@ -644,32 +854,103 @@ class Transfers:
         self.progress.pack(side='bottom', fill='x', pady=(12, 0))
         bar = tk.Frame(body, bg=BG)
         bar.pack(side='bottom', fill='x')
-        button(bar, '上传文件', self.pick, True)
-        button(bar, '下载所选', self.download)
+        self.upload_btn = button(bar, '上传文件', self.pick, True)
+        self.upload_btn.state(['disabled'])
+        button(bar, '打开 / 下载', self.download)
         self.stop = button(bar, '取消', self.cancel)
         self.stop.state(['disabled'])
         self.next = button(bar, '下一页', lambda: self.refresh(self.offset + file_transfer.PAGE_SIZE), side='right')
         self.prev = button(bar, '上一页', lambda: self.refresh(max(0, self.offset - file_transfer.PAGE_SIZE)), side='right')
-        self.items = table(body, ('name','size'), ('文件名','大小'))
+        self.items = table(body, ('name','size'), ('名称    ·    双击进入文件夹或下载','大小'))
+        self.items.tag_configure('folder', foreground=MINT)
+        self.items.bind('<Return>', lambda e: self.download())
+        self.items.bind('<BackSpace>', lambda e: self.parent())
         self.items.bind('<Double-1>', lambda e: self.download() if self.items.identify_row(e.y) else None)
         self.window.update_idletasks()
         self.native = WindowMessages(self.window, self.drops.put)
         self.timer = self.window.after(60, self.poll)
         if paths:
             self.drops.put(paths)
-        elif listing is not None:
+        if listing is not None:
             self.display(listing)
         else:
-            self.refresh()
+            self.reload()
 
     def display(self, listing):
-        rows, more = listing
+        if not isinstance(listing, FilePage):
+            # A legacy post-upload refresh returns only the rows and more flag.
+            rows, more = listing
+            listing = FilePage(self.location, self.roots, rows, more, self.writable)
+        self.page = listing
+        self.location, self.roots, self.writable = listing.location, listing.roots, listing.writable
+        rows, more = listing.rows, listing.more
+        if hasattr(self, 'volume'):
+            self.upload_btn.state(['!disabled' if self.writable else 'disabled'])
+            self.volume.configure(values=[item.name + ('' if item.writable else ' · 只读') for item in self.roots],
+                                  state='readonly' if self.roots else 'disabled')
+            if self.roots:
+                self.volume.current(next(i for i,r in enumerate(self.roots) if r.key == self.location.root))
+            else:
+                self.volume.set('传输目录 · 兼容模式')
+            self.up.state(['!disabled' if self.location and self.location.path else 'disabled'])
+            self.path.set(self.where())
+            self.breadcrumb.xview_moveto(1)
         self.items.delete(*self.items.get_children())
+        self.directories = {name for name, size in rows if size is None}
         for name, size in rows:
-            self.items.insert('', 'end', values=(name, size_text(size)))
+            self.items.insert('', 'end', values=(name, '文件夹' if size is None else size_text(size)),
+                              tags=('folder',) if size is None else ())
         self.next.state(['!disabled' if more else 'disabled'])
         self.prev.state(['!disabled' if self.offset else 'disabled'])
-        self.note.set(f'第 {self.offset // file_transfer.PAGE_SIZE + 1} 页，{len(rows)} 个文件。保存时自动避开同名文件。')
+        hint = ('当前只读，可下载。' if not self.writable else
+                '同名文件自动编号。' if any(r.key != 'transfer' for r in self.roots) else
+                '需浏览磁盘时，请在被控端临时开放后刷新位置。')
+        self.note.set(f'第 {self.offset // file_transfer.PAGE_SIZE + 1} 页，{len(rows)} 项。{hint}')
+
+    def where(self):
+        if not self.location:
+            return '传输目录'
+        name = next((r.name for r in self.roots if r.key == self.location.root), self.location.root)
+        return name.rstrip('/\\') + '/' + '/'.join(self.location.path)
+
+    def duplicate(self):
+        if self.closed or not self.expected_pin:
+            return
+        other = Transfers(self.hub, self.address, self.page, expected_pin=self.expected_pin, offset=self.offset)
+        other.registry_key = object()
+        self.hub.transfers[other.registry_key] = other
+
+    def parent(self):
+        if self.location and self.location.path:
+            self.navigate(self.location.parent())
+
+    def choose_volume(self, _=None):
+        index = self.volume.current()
+        if self.location and 0 <= index < len(self.roots):
+            selected = self.roots[index].key
+            self.volume.current(next(i for i,r in enumerate(self.roots) if r.key == self.location.root))
+            self.navigate(Location(selected))
+
+    def reload(self):
+        self.navigate(None)
+
+    def navigate(self, location, offset=0):
+        roots = self.roots
+        def done(job):
+            if self.succeeded(job):
+                if not self.expected_pin:
+                    self.expected_pin = job.peer.fingerprint
+                self.offset = offset
+                self.display(job.result)
+            elif self.page is None:
+                self.writable = False
+                # Keep the same native callback target after a failed probe.
+                while True:
+                    try:
+                        self.drops.get_nowait()
+                    except queue.Empty:
+                        break
+        self.run(lambda job: job.peer.browse(location, offset, roots=roots), done)
 
     def run(self, operation, complete):
         if self.closed:
@@ -681,7 +962,9 @@ class Transfers:
         self.stop.config(text='取消')
         self.stop.state(['!disabled'])
         self.complete = complete
-        self.job = Job(Peer(self.hub.data, self.address), operation)
+        peer = Peer(self.hub.data, self.address)
+        peer.expected_pin = self.expected_pin
+        self.job = Job(peer, operation)
 
     def succeeded(self, job):
         if job.peer.cancelled.is_set() and job.result is None and not job.rejected:
@@ -693,15 +976,11 @@ class Transfers:
         return False
 
     def refresh(self, offset=0):
-        def done(job):
-            if self.succeeded(job):
-                self.offset = offset
-                self.display(job.result)
-        self.run(lambda job: job.peer.listing(offset), done)
+        self.navigate(self.location, offset)
 
     def pick(self):
         if not self.job and not self.closed:
-            paths = filedialog.askopenfilenames(parent=self.window, title='上传到 ' + self.address)
+            paths = filedialog.askopenfilenames(parent=self.window, title='上传到 ' + self.address + '  ·  ' + self.where())
             if paths and not self.closed:
                 self.upload(paths)
 
@@ -710,7 +989,9 @@ class Transfers:
             return
         if isinstance(paths, str):
             self.note.set(paths)
-        elif not self.job and messagebox.askyesno('上传文件', f'将 {len(paths)} 个文件上传到 {self.address} 的传输文件夹？', parent=self.window):
+        elif not self.writable:
+            self.note.set('当前目录不可上传，请刷新位置')
+        elif not self.job and messagebox.askyesno('上传文件', f'将 {len(paths)} 个文件上传到 {self.address} 的 {self.where()} ？', parent=self.window):
             if not self.closed:
                 self.upload(paths)
         elif not self.closed and not self.job and not self.items.get_children():
@@ -719,6 +1000,10 @@ class Transfers:
     def upload(self, paths):
         if self.closed or self.job or not paths:
             return
+        if not self.writable:
+            self.note.set('当前目录只读，请在被控端调整权限')
+            return
+        location, roots = self.location, self.roots
         paths = tuple(paths)
         self.receipt.set('')
         saved = []
@@ -737,7 +1022,7 @@ class Transfers:
                 job.stop_text = '取消上传'
                 job.report(f'正在上传第 {len(saved) + 1}/{len(paths)} 个文件…')
                 try:
-                    saved.append(job.peer.upload(path, job.progress, waiting=waiting))
+                    saved.append(job.peer.upload(path, job.progress, waiting=waiting, location=location))
                 except UploadUnconfirmed as exc:
                     unconfirmed = exc.name
                     raise
@@ -745,7 +1030,7 @@ class Transfers:
             job.stop_text = '停止刷新'
             job.report(f'已保存 {len(saved)} 个文件，正在刷新列表…')
             if not job.peer.cancelled.is_set():
-                return job.peer.listing()
+                return job.peer.browse(location, roots=roots) if location else job.peer.listing()
 
         def done(job):
             if unconfirmed:
@@ -771,12 +1056,22 @@ class Transfers:
         if not names:
             self.note.set('请先选择要下载的文件')
             return
+        location = self.location
+        if any(name in self.directories for name in names):
+            if len(names) != 1 or not location:
+                self.note.set('请逐个打开文件夹，或只选择普通文件下载')
+                return
+            try:
+                self.navigate(location.child(names[0]))
+            except PeerError as error:
+                self.note.set(str(error))
+            return
         folder = filedialog.askdirectory(parent=self.window, title='选择下载位置', mustexist=True)
         if folder and not self.closed:
             def done(job):
                 if self.succeeded(job):
                     self.note.set(f'已下载并校验 {len(job.result)} 个文件    ' + str(job.result[-1]))
-            self.run(lambda job: [job.peer.download(name, folder, job.progress) for name in names], done)
+            self.run(lambda job: [job.peer.download(name, folder, job.progress, location=location) for name in names], done)
 
     def poll(self):
         if self.closed:
@@ -815,5 +1110,5 @@ class Transfers:
         self.complete = None
         self.native.close()
         self.window.after_cancel(self.timer)
-        self.hub.transfers.pop(self.address, None)
+        self.hub.transfers.pop(getattr(self, 'registry_key', self.address), None)
         self.window.destroy()
