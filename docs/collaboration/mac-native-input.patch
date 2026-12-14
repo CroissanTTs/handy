@@ -1,0 +1,575 @@
+diff --git a/AppleApp/Handy/MacKeyboard.swift b/AppleApp/Handy/MacKeyboard.swift
+--- a/AppleApp/Handy/MacKeyboard.swift
++++ b/AppleApp/Handy/MacKeyboard.swift
+@@ -97,7 +97,7 @@
+
+     // Only use the side-specific flags for the modifier in this event. A generic Shift
+     // flag can still be set after the right key is released while the left stays down.
+-    private static let modifiers: [UInt16: (NSEvent.ModifierFlags, Int32, Int32)] = [
++    fileprivate static let modifiers: [UInt16: (NSEvent.ModifierFlags, Int32, Int32)] = [
+         55: (.command, NX_DEVICELCMDKEYMASK, NX_DEVICERCMDKEYMASK),
+         54: (.command, NX_DEVICERCMDKEYMASK, NX_DEVICELCMDKEYMASK),
+         56: (.shift, NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK),
+@@ -131,7 +131,7 @@
+     }
+
+     // Leave hide, quit, close, minimize, app switching, Spotlight, Esc and window cycling local.
+-    private static let localCommandKeys: Set<UInt16> = [4, 12, 13, 46, 48, 49, 53, 50]
++    fileprivate static let localCommandKeys: Set<UInt16> = [4, 12, 13, 46, 48, 49, 53, 50]
+
+     override func keyDown(with event: NSEvent) {
+         guard focused else { return super.keyDown(with: event) }
+@@ -148,4 +148,240 @@
+         keyboard.change(event.keyCode, down: false).forEach(send)
+     }
+ }
++
++/// The remote canvas itself is the first responder. Never observe another view's events.
++/// AppKit owns composition. Only insertText commits, and no completed text is retained.
++class MacCanvasInput: NSView, NSTextInputClient {
++    var send: (PCInput) -> Void = { _ in }
++    private var keyboard = PCKeyboard(command: .control)
++    private var physical = false
++    private var enabled = false
++    private var armed = false
++    private var focus: (Bool) -> Void = { _ in }
++    private var anchor = CGPoint.zero
++    private var marked = ""
++    private var selection = NSRange(location: 0, length: 0)
++    private var cancelling = false
++    private var interpreting: NSEvent?
++    private var interpretingMarked = false
++
++    override var acceptsFirstResponder: Bool { enabled && armed }
++    private var focused: Bool {
++        enabled && armed && window?.firstResponder === self && window?.isKeyWindow == true
++            && window?.attachedSheet == nil && !isHiddenOrHasHiddenAncestor
++    }
++
++    func configureKeyboard(command: PCKeyboard.Command, physical: Bool, enabled: Bool,
++                           focus: @escaping (Bool) -> Void) {
++        if keyboard.command != command || self.physical != physical || self.enabled != enabled {
++            endTyping()
++            keyboard = PCKeyboard(command: command)
++        }
++        self.focus = focus
++        self.physical = physical
++        self.enabled = enabled
++    }
++
++    func beginTyping(at point: CGPoint, flags: NSEvent.ModifierFlags) {
++        guard enabled, let window, window.isKeyWindow, window.attachedSheet == nil else { return }
++        if !focused {
++            armed = true
++            guard window.makeFirstResponder(self), focused else {
++                endTyping()
++                return
++            }
++            let notify = focus
++            DispatchQueue.main.async { notify(true) }
++        }
++        discardComposition()
++        anchor = point
++        syncModifiers(flags)
++    }
++
++    func endTyping() {
++        guard armed else { return }
++        armed = false
++        keyboard.release().forEach(send)
++        discardComposition()
++        let notify = focus
++        DispatchQueue.main.async { notify(false) }
++    }
++
++    override func resignFirstResponder() -> Bool {
++        endTyping()
++        return super.resignFirstResponder()
++    }
++
++    // Postpone modifiers until a real shortcut, navigation key or click. A local
++    // input-source change or a composed capital letter must not toggle the PC IME.
++    private func syncModifiers(_ flags: NSEvent.ModifierFlags) {
++        for key: UInt16 in [55, 54, 59, 62, 58, 61, 56, 60] {
++            guard let (family, side, other) = MacKeyboardButton.modifiers[key] else { continue }
++            let sides = flags.rawValue & UInt(side | other)
++            let down = sides != 0 ? sides & UInt(side) != 0 :
++                flags.contains(family) && [55, 59, 58, 56].contains(key)
++            keyboard.change(key, down: down).forEach(send)
++        }
++    }
++
++    override func flagsChanged(with event: NSEvent) {
++        guard focused else { return super.flagsChanged(with: event) }
++        guard let (family, side, other) = MacKeyboardButton.modifiers[event.keyCode] else { return }
++        let flags = event.modifierFlags
++        let sides = flags.rawValue & UInt(side | other)
++        if sides == 0 && !flags.contains(family) {
++            // A device may omit left/right bits on release. Clear the whole
++            // family when none remain, even if its down used a fallback side.
++            for code in MacKeyboardButton.modifiers.keys.sorted() {
++                if MacKeyboardButton.modifiers[code]?.0 == family {
++                    keyboard.change(code, down: false).forEach(send)
++                }
++            }
++            return
++        }
++        let down = sides != 0 ? sides & UInt(side) != 0 : !keyboard.holds(event.keyCode)
++        if !down || (physical && family != .command) {
++            keyboard.change(event.keyCode, down: down).forEach(send)
++        }
++    }
++
++    override func performKeyEquivalent(with event: NSEvent) -> Bool {
++        guard focused, event.type == .keyDown, event.modifierFlags.contains(.command) else { return false }
++        if event.keyCode == 47 { // Command-period gives the keyboard back to the local window.
++            endTyping()
++            window?.makeFirstResponder(nil)
++            return true
++        }
++        guard !MacKeyboardButton.localCommandKeys.contains(event.keyCode),
++              PCKeys.scanCode(event.keyCode) != nil else { return false }
++        guard !event.isARepeat else { return true }
++        discardComposition()
++        syncModifiers(event.modifierFlags)
++        if !keyboard.holds(event.keyCode) {
++            keyboard.change(event.keyCode, down: true).forEach(send)
++            keyboard.change(event.keyCode, down: false).forEach(send)
++        }
++        return true
++    }
++
++    private func passKey(_ event: NSEvent) {
++        guard focused else { return }
++        syncModifiers(event.modifierFlags)
++        keyboard.change(event.keyCode, down: true, isRepeat: event.isARepeat).forEach(send)
++    }
++
++    override func keyDown(with event: NSEvent) {
++        guard focused else { return super.keyDown(with: event) }
++        if event.modifierFlags.contains(.command) {
++            if !performKeyEquivalent(with: event) { super.keyDown(with: event) }
++            return
++        }
++        let editing = [36, 48, 51, 53, 76, 115, 116, 117, 119, 121, 123, 124, 125, 126]
++        if physical || keyboard.holds(event.keyCode) ||
++            (!hasMarkedText() && (editing.contains(Int(event.keyCode)) ||
++                event.modifierFlags.contains(.control) || event.modifierFlags.contains(.function))) {
++            passKey(event)
++            return
++        }
++        // Input methods also need the arrows, Enter, space and Escape while composing.
++        interpreting = event
++        interpretingMarked = hasMarkedText()
++        defer { interpreting = nil; interpretingMarked = false }
++        interpretKeyEvents([event])
++    }
++
++    override func keyUp(with event: NSEvent) {
++        guard focused else { return super.keyUp(with: event) }
++        keyboard.change(event.keyCode, down: false).forEach(send)
++    }
++
++    override func doCommand(by selector: Selector) {
++        guard focused, let event = interpreting, !interpretingMarked, !hasMarkedText() else { return }
++        passKey(event)
++    }
++
++    // There is no local copy of the remote document. Keep only the current preedit.
++    private func string(_ value: Any) -> String? {
++        (value as? NSAttributedString)?.string ?? (value as? String)
++    }
++
++    private func discardComposition() {
++        guard !cancelling else { return }
++        cancelling = true
++        defer { cancelling = false }
++        unmarkText()
++        inputContext?.discardMarkedText()
++    }
++
++    func insertText(_ value: Any, replacementRange: NSRange) {
++        guard focused, !cancelling, !physical, let text = string(value) else { return }
++        if interpreting != nil { interpretingMarked = true }
++        unmarkText()
++        guard !text.isEmpty, text.utf8.count <= 16384,
++              text.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value != 127 ||
++                  [9, 10, 13].contains($0.value) }) else { return }
++        syncModifiers([])
++        send(.text(text))
++    }
++
++    func setMarkedText(_ value: Any, selectedRange span: NSRange, replacementRange: NSRange) {
++        guard focused, !cancelling, !physical, let text = string(value) else { return }
++        if interpreting != nil { interpretingMarked = true }
++        guard text.utf8.count <= 16384 else { return discardComposition() }
++        marked = text
++        let count = marked.utf16.count
++        let start = min(count, max(0, span.location))
++        selection = NSRange(location: start, length: min(count - start, max(0, span.length)))
++        needsDisplay = true
++        inputContext?.invalidateCharacterCoordinates()
++    }
++
++    func unmarkText() {
++        marked = ""
++        selection = NSRange(location: 0, length: 0)
++        needsDisplay = true
++    }
++
++    func hasMarkedText() -> Bool { !marked.isEmpty }
++    func markedRange() -> NSRange {
++        NSRange(location: marked.isEmpty ? NSNotFound : 0, length: marked.utf16.count)
++    }
++    func selectedRange() -> NSRange { selection }
++    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
++
++    func attributedSubstring(forProposedRange range: NSRange,
++                             actualRange: NSRangePointer?) -> NSAttributedString? {
++        let length = marked.utf16.count
++        guard range.location >= 0, range.location < length, range.length > 0 else { return nil }
++        let slice = NSRange(location: range.location, length: min(length - range.location, range.length))
++        actualRange?.pointee = slice
++        return NSAttributedString(string: marked).attributedSubstring(from: slice)
++    }
++
++    private var preeditRect: NSRect {
++        let width = min(300, bounds.width)
++        let x = max(bounds.minX, min(bounds.maxX - width, anchor.x))
++        let y = max(bounds.minY, min(bounds.maxY - 30, anchor.y + 12))
++        return NSRect(x: x, y: y, width: width, height: 25)
++    }
++
++    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
++        guard let window else { return .zero }
++        actualRange?.pointee = selection
++        return window.convertToScreen(convert(preeditRect, to: nil))
++    }
++
++    func characterIndex(for point: NSPoint) -> Int { NSNotFound }
++
++    override func draw(_ dirtyRect: NSRect) {
++        super.draw(dirtyRect)
++        guard focused, hasMarkedText() else { return }
++        let rect = preeditRect
++        NSColor.black.withAlphaComponent(0.82).setFill()
++        NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
++        (marked as NSString).draw(in: rect.insetBy(dx: 6, dy: 3), withAttributes: [
++            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.white
++        ])
++    }
++}
+ #endif
+diff --git a/AppleApp/Handy/PointerSurface.swift b/AppleApp/Handy/PointerSurface.swift
+--- a/AppleApp/Handy/PointerSurface.swift
++++ b/AppleApp/Handy/PointerSurface.swift
+@@ -100,23 +100,31 @@
+ #else
+ struct PointerSurface: NSViewRepresentable {
+     let width, height: Int
++    let command: PCKeyboard.Command
++    let physical, keyboardEnabled: Bool
++    let focus: (Bool) -> Void
+     let send: (PCInput) -> Void
+
+     func makeNSView(context: Context) -> MacPointerCanvas {
+-        MacPointerCanvas(width: width, height: height, send: send)
++        let view = MacPointerCanvas(width: width, height: height, send: send)
++        updateNSView(view, context: context)
++        return view
+     }
+
+     func updateNSView(_ view: MacPointerCanvas, context: Context) {
+         view.configure(width: width, height: height, send: send)
+-    }
+-
+-    static func dismantleNSView(_ view: MacPointerCanvas, coordinator: ()) { view.cancel() }
++        view.configureKeyboard(command: command, physical: physical, enabled: keyboardEnabled, focus: focus)
++    }
++
++    static func dismantleNSView(_ view: MacPointerCanvas, coordinator: ()) {
++        view.cancel()
++        view.configureKeyboard(command: .control, physical: false, enabled: false, focus: { _ in })
++    }
+ }
+
+ /// Receive events only inside the remote canvas. No global monitors or system permissions.
+-final class MacPointerCanvas: NSView {
++final class MacPointerCanvas: MacCanvasInput {
+     private var width, height: Int
+-    private var send: (PCInput) -> Void
+     private var held = Set<Int>()
+     private var motion = PCScrollMotion()
+     private var lastWheel: TimeInterval?
+@@ -125,8 +133,9 @@
+     init(width: Int, height: Int, send: @escaping (PCInput) -> Void) {
+         self.width = width
+         self.height = height
+-        self.send = send
+         super.init(frame: .zero)
++        self.send = send
++        setAccessibilityIdentifier("desktop.canvas")
+         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                        owner: self, userInfo: nil))
+     }
+@@ -161,6 +170,7 @@
+         held.removeAll()
+         lastWheel = nil
+         for button in buttons { send(.button(button, false)) }
++        endTyping()
+     }
+
+     private func pixel(_ event: NSEvent) -> (x: Int, y: Int)? {
+@@ -169,7 +179,10 @@
+     }
+
+     private func down(_ event: NSEvent, _ button: Int) {
+-        guard window?.isKeyWindow == true, let p = pixel(event), held.insert(button).inserted else { return }
++        guard window?.isKeyWindow == true, let p = pixel(event), !held.contains(button) else { return }
++        // Taking keyboard focus must not consume the first click or synthesize another one.
++        beginTyping(at: convert(event.locationInWindow, from: nil), flags: event.modifierFlags)
++        held.insert(button)
+         send(.click(p.x, p.y, button, true))
+     }
+
+diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
+--- a/AppleApp/Handy/HandyApp.swift
++++ b/AppleApp/Handy/HandyApp.swift
+@@ -415,6 +415,8 @@
+     @State private var pad = false
+     #if os(macOS)
+     @State private var commandAsControl = true
++    @State private var physicalKeys = false
++    @State private var typing = false
+     #endif
+
+     var body: some View {
+@@ -424,13 +426,20 @@
+                                      cursor: frame.visible ? (frame.x, frame.y) : nil) {
+                     Image(decorative: frame.image, scale: 1).resizable()
+                 }
++                #if os(macOS)
++                .allowsHitTesting(false)
++                #endif
+                 if remote.canInput && remote.mode == .desktop {
+                     #if os(iOS)
+                     MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height),
+                                        send: remote.input)
+                         .accessibilityLabel("桌面，轻点单击，单指拖动，双指滚动")
+                     #else
+-                    PointerSurface(width: frame.image.width, height: frame.image.height, send: remote.input)
++                    PointerSurface(width: frame.image.width, height: frame.image.height,
++                                   command: remote.features?.macOS == true || !commandAsControl ? .system : .control,
++                                   physical: physicalKeys, keyboardEnabled: !remote.isTemporary && remote.fileTarget == nil,
++                                   focus: { typing = $0 }, send: remote.input)
++                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                     #endif
+                 }
+             } else {
+@@ -488,11 +497,24 @@
+                         let modifier = mac ? 91 : 17
+                         let key = mac ? "⌘" : "Ctrl+"
+                         #if os(macOS)
+-                        MacKeyboard(command: mac || !commandAsControl ? .system : .control,
+-                                    macHost: mac, send: remote.input)
+-                            .frame(width: 184, height: 28)
++                        if remote.mode == .desktop {
++                            Label(typing ? (physicalKeys ? "键盘已连接 · 原始键位" : "键盘已连接 · ⌘. 退出")
++                                         : "点击画面直接打字", systemImage: "keyboard")
++                                .font(.caption)
++                                .allowsHitTesting(false)
++                        } else {
++                            MacKeyboard(command: mac || !commandAsControl ? .system : .control,
++                                        macHost: mac, send: remote.input)
++                                .frame(width: 184, height: 28)
++                        }
+                         #endif
+                         Menu("快捷键") {
++                            #if os(macOS)
++                            if remote.mode == .desktop {
++                                Toggle("原始键位 · 使用远端输入法", isOn: $physicalKeys)
++                                Divider()
++                            }
++                            #endif
+                             Button("复制  \(key)C") { remote.chord([modifier, 67]) }
+                             Button("粘贴  \(key)V") { remote.chord([modifier, 86]) }
+                             Button("保存  \(key)S") { remote.chord([modifier, 83]) }
+@@ -508,19 +530,27 @@
+                             Button("Esc") { remote.chord([27]) }
+                         }.fixedSize()
+                     }
+-                    HStack {
+-                        TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
+-                            .textFieldStyle(.roundedBorder).lineLimit(1...3)
+-                        Button("发送") {
+-                            remote.input(.text(draft))
+-                            draft = ""
+-                        }.disabled(draft.isEmpty || draft.utf8.count > 16384)
+-                    }.frame(maxWidth: 310)
++                    #if os(macOS)
++                    if remote.mode != .desktop { textSender }
++                    #else
++                    textSender
++                    #endif
+                 }
+             }
+             .buttonStyle(.bordered)
+             .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(8)
+         }
++    }
++
++    private var textSender: some View {
++        HStack {
++            TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
++                .textFieldStyle(.roundedBorder).lineLimit(1...3)
++            Button("发送") {
++                remote.input(.text(draft))
++                draft = ""
++            }.disabled(draft.isEmpty || draft.utf8.count > 16384)
++        }.frame(maxWidth: 310)
+     }
+
+     private var statistics: some View {
+diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
+--- a/scripts/MacEntryCheck.swift
++++ b/scripts/MacEntryCheck.swift
+@@ -46,6 +46,7 @@
+         try checkKeyboard()
+         try checkScroll()
+         try checkPointer()
++        try checkCanvasKeyboard()
+         try checkFileResults()
+         try checkRateLabels()
+         try checkControllerAccess()
+@@ -354,6 +355,94 @@
+         print("Local mouse buttons, hover, drag, focus and both wheel sources passed")
+     }
+
++    /// A hidden synthetic remote desktop. Events stay in this process and end at an array.
++    private static func checkCanvasKeyboard() throws {
++        let bounds = NSRect(x: 0, y: 0, width: 420, height: 320)
++        let window = TestWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
++        let root = NSView(frame: bounds)
++        window.contentView = root
++        defer { window.contentView = nil }
++        var inputs = [PCInput]()
++        let canvas = MacPointerCanvas(width: 800, height: 400) { inputs.append($0) }
++        canvas.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
++        root.addSubview(canvas)
++        let field = NSTextField(frame: NSRect(x: 0, y: 301, width: 220, height: 18))
++        root.addSubview(field)
++        window.layoutIfNeeded()
++        let none = NSRange(location: NSNotFound, length: 0)
++        func keyboard(_ physical: Bool = false, enabled: Bool = true) {
++            canvas.configureKeyboard(command: .control, physical: physical, enabled: enabled, focus: { _ in })
++        }
++        func click(_ count: Int = 1, y: CGFloat = 200) throws {
++            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
++                guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 100, y: y),
++                    modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil,
++                    eventNumber: count, clickCount: count, pressure: 1) else { throw Failure("Missing click") }
++                if type == .leftMouseDown { canvas.mouseDown(with: event) }
++                else { canvas.mouseUp(with: event) }
++            }
++        }
++        func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [],
++                 _ type: NSEvent.EventType = .keyDown) throws -> NSEvent {
++            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
++                timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: "",
++                charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { throw Failure("Key") }
++            return e
++        }
++        func expect(_ values: [PCInput], _ label: String) throws {
++            guard inputs == values else { throw Failure("Canvas " + label) }
++            inputs.removeAll()
++        }
++        keyboard()
++        canvas.insertText("ignored", replacementRange: none)
++        try click(y: 20)
++        guard !canvas.acceptsFirstResponder, !window.isVisible else { throw Failure("Automatic focus") }
++        try expect([], "inactive")
++        try click()
++        try click(2)
++        let pair: [PCInput] = [.click(200, 100, 1, true), .click(200, 100, 1, false)]
++        try expect(pair + pair, "first and double clicks")
++        guard window.firstResponder === canvas else { throw Failure("No keyboard focus") }
++        canvas.insertText("a", replacementRange: none)
++        canvas.setMarkedText("zhong", selectedRange: NSRange(location: 5, length: 0), replacementRange: none)
++        guard canvas.hasMarkedText(), canvas.markedRange().length == 5, canvas.selectedRange().location == 5,
++              !canvas.firstRect(forCharacterRange: none, actualRange: nil).isEmpty else {
++            throw Failure("IME candidate anchor")
++        }
++        try expect([.text("a")], "no provisional text")
++        canvas.insertText(NSAttributedString(string: "中🙂"), replacementRange: none)
++        canvas.unmarkText()
++        guard !canvas.hasMarkedText() else { throw Failure("Composition was retained") }
++        try expect([.text("中🙂")], "single IME commit")
++        for (local, remote) in [(36, 0x11c), (51, 0x10e), (123, 0x1cb), (53, 0x101)] {
++            canvas.keyDown(with: try key(UInt16(local)))
++            canvas.keyUp(with: try key(UInt16(local), [], .keyUp))
++            try expect([.key(remote, true), .key(remote, false)], "editing key")
++        }
++        canvas.flagsChanged(with: try key(55, .command, .flagsChanged))
++        guard canvas.performKeyEquivalent(with: try key(8, .command)),
++              !canvas.performKeyEquivalent(with: try key(12, .command)) else { throw Failure("Shortcut routing") }
++        canvas.flagsChanged(with: try key(55, [], .flagsChanged))
++        try expect(PCKeys.chord([17, 67]), "balanced copy")
++        canvas.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
++        guard window.makeFirstResponder(field) else { throw Failure("Cannot focus another view") }
++        canvas.insertText("ignored", replacementRange: none)
++        guard !canvas.hasMarkedText() else { throw Failure("Preedit retained on blur") }
++        try expect([], "no commit after blur")
++        keyboard(true)
++        try click()
++        canvas.keyDown(with: try key(0))
++        keyboard(true, enabled: false)
++        try expect(pair + [.key(0x11e, true), .key(0x11e, false)], "release on input revocation")
++        canvas.insertText("ignored", replacementRange: none)
++        keyboard()
++        try click()
++        guard canvas.performKeyEquivalent(with: try key(47, .command)) else { throw Failure("Local exit") }
++        canvas.insertText("ignored", replacementRange: none)
++        try expect(pair, "local exit")
++        print("Canvas first click, direct typing, composition, editing, shortcuts and release passed")
++    }
++
+     private static func checkScroll() throws {
+         let frame = NSRect(x: 0, y: 0, width: 400, height: 280)
+         let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+@@ -458,18 +547,33 @@
+         let canvas = try SyntheticDesktop(compact: true).capture().image
+         model.frame = PCFrame(sequence: 1, image: canvas, x: 7, y: 5, visible: true)
+         settle(desktop)
+-        guard model.canInput, !model.waitingForDisplay, find(desktop, "desktop.keyboard") != nil else {
++        func canvasView(_ view: NSView) -> MacPointerCanvas? {
++            if let canvas = view as? MacPointerCanvas { return canvas }
++            for child in view.subviews {
++                if let result = canvasView(child) { return result }
++            }
++            return nil
++        }
++        guard model.canInput, !model.waitingForDisplay, find(desktop, "desktop.keyboard") == nil,
++              let surface = canvasView(desktop), !surface.acceptsFirstResponder,
++              surface.bounds.width > 100, surface.bounds.height > 100 else {
+             throw Failure("Fresh canvas did not enable the approved controls")
+         }
++        let center = NSPoint(x: surface.bounds.midX, y: surface.bounds.midY)
++        let point = surface.convert(center, to: desktop.superview)
++        guard desktop.hitTest(point) === surface else { throw Failure("Overlay intercepts the canvas") }
+         model.frame = nil
+         settle(desktop)
+-        guard model.waitingForDisplay, !model.canInput, find(desktop, "desktop.keyboard") == nil else {
++        guard model.waitingForDisplay, !model.canInput, canvasView(desktop) == nil,
++              find(desktop, "desktop.keyboard") == nil else {
+             throw Failure("Input survived canvas invalidation")
+         }
+         model.frame = PCFrame(sequence: 2, image: canvas, x: 8, y: 6, visible: true)
+         model.features = try PCFeatures(platform: "macos", capabilities: [])
+         settle(desktop)
+-        guard find(desktop, "desktop.keyboard") == nil else { throw Failure("Missing input capability") }
++        guard find(desktop, "desktop.keyboard") == nil, canvasView(desktop) == nil else {
++            throw Failure("Missing input capability")
++        }
+         // The second pass uses the same MacHome and an in-memory listener instead
+         // of a network service. Only this instance ever receives a Start click.
+         let fake = TestListener()
