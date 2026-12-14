@@ -422,8 +422,10 @@ struct MacEntryCheck {
             }
             return button
         }
+        UserDefaults.standard.register(defaults: ["devices": ["example.invalid"]])
         let home = show(Home().frame(minWidth: 600, minHeight: 490))
         settle(home)
+        _ = try visible(home, "connection.connect", "连接")
         let entry = try visible(home, "home.synthetic", "合成联调")
         guard entry.convert(entry.bounds, to: home).maxY < 84,
               find(home, "synthetic.start") == nil else { throw Failure("Unexpected initial page") }

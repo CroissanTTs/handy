@@ -432,8 +432,7 @@ struct MacHome<Client: View>: View {
     }
 }
 
-@available(macOS 14, *)
-private struct MacAction: NSViewRepresentable {
+struct MacAction: NSViewRepresentable {
     let title: String
     var symbol: String?
     let id: String

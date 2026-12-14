@@ -7,8 +7,9 @@ private enum MemoryStore: ClientDeviceStore {
     static var reads = 0, writes = 0
     static var lastHost: String?
     static var saved: String? = String(repeating: "0", count: 64)
+    static var hasKey = true
     static let key = Curve25519.Signing.PrivateKey()
-    static func read(_ account: String) -> Data? { reads += 1; return key.rawRepresentation }
+    static func read(_ account: String) -> Data? { reads += 1; return hasKey ? key.rawRepresentation : nil }
     static func identity() -> Curve25519.Signing.PrivateKey { reads += 1; return key }
     static func pin(_ address: String) -> String? { lastHost = address; reads += 1; return saved }
     static func remember(_ address: String, fingerprint: String) { lastHost = address; saved = fingerprint; writes += 1 }
@@ -40,6 +41,47 @@ struct MacConnectionCheck {
         }
     }
 
+    private static func checkShortcuts(_ preferences: UserDefaults) throws {
+        func launch() -> Remote { Remote(store: MemoryStore.self, preferences: preferences) }
+        try require(launch().address.isEmpty, "New install picked an unknown destination")
+        preferences.set(["bad:invalid", "DESK.invalid:47993", "desk.invalid", "other.invalid"], forKey: "devices")
+        preferences.set("bad:invalid", forKey: "preferredHost")
+        let model = launch()
+        try require(model.devices == ["desk.invalid", "other.invalid"] && model.address == "desk.invalid",
+                    "Existing list did not migrate")
+        model.address = "invalid:42"
+        model.togglePreferredHost()
+        try require(model.preferredHost == nil, "Invalid port became a shortcut")
+        model.address = " [::1]:47993 "
+        model.togglePreferredHost()
+        let next = launch()
+        try require(next.address == "::1" && next.isPreferred && !next.isListed && !next.preferDirect,
+                    "Pinned address changed trust or routing")
+        next.togglePreferredHost()
+        try require(launch().address == "desk.invalid", "Removing shortcut lost paired device")
+        next.address = "other.invalid"
+        next.togglePreferredHost()
+        let pinned = launch()
+        try require(pinned.address == "other.invalid" && pinned.isPreferred && pinned.isListed &&
+                    !pinned.busy && pinned.diagnostics.isEmpty && MemoryStore.reads == 0 && MemoryStore.writes == 0,
+                    "Opening app or editing shortcuts accessed credentials")
+        pinned.forget()
+        let remaining = launch()
+        try require(remaining.address == "desk.invalid" && remaining.preferredHost == nil &&
+                    remaining.devices == ["desk.invalid"], "Forgotten destination returned")
+        remaining.connect()
+        try require(!remaining.busy && remaining.status.contains("重新请求授权") && MemoryStore.reads == 1,
+                    "Missing pin triggered pairing or key creation")
+        MemoryStore.saved = String(repeating: "0", count: 64)
+        MemoryStore.hasKey = false
+        remaining.connect()
+        try require(!remaining.busy && remaining.status.contains("本机身份") && MemoryStore.reads == 3,
+                    "Missing identity was replaced on connect")
+        remaining.forget()
+        try require(launch().address.isEmpty, "Last forgotten device returned")
+        print("Verified shortcuts, migration, removal and missing credentials")
+    }
+
     private static func check() async throws {
         let arguments = CommandLine.arguments
         guard arguments.count == 3, let port = UInt16(arguments[2]), port != 0 else {
@@ -53,7 +95,8 @@ struct MacConnectionCheck {
         let suite = "handy.fixture." + UUID().uuidString
         guard let preferences = UserDefaults(suiteName: suite) else { throw Failure(reason: "Missing fixture") }
         defer { preferences.removePersistentDomain(forName: suite) }
-        let prior = ["example.invalid", "127.0.0.1"]
+        if test == "shortcuts" { try checkShortcuts(preferences); return }
+        let prior = test == "permanent" ? ["example.invalid"] : ["example.invalid", "127.0.0.1"]
         preferences.register(defaults: ["devices": prior])
         let remote = Remote(store: MemoryStore.self, preferences: preferences, port: port,
                             limits: .init(approvalSeconds: test == "approval" ? 1 : 10,
@@ -262,6 +305,18 @@ struct MacConnectionCheck {
                         "Device preferences changed")
         } else if test == "permanent" {
             try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "Normal pin not saved")
+            try await waitFor(seconds: 4) { FileManager.default.fileExists(atPath: "session-closed") }
+            let reads = MemoryStore.reads
+            let reopened = Remote(store: MemoryStore.self, preferences: preferences, port: port)
+            defer { reopened.disconnect() }
+            try require(reopened.address == "127.0.0.1" && reopened.isListed && !reopened.busy &&
+                        reopened.diagnostics.isEmpty && MemoryStore.reads == reads, "Failed to restore address safely")
+            reopened.connect()
+            reopened.connect()
+            try await waitFor { !reopened.busy || reopened.code != nil || reopened.ready }
+            try require(reopened.ready && reopened.canInput && reopened.code == nil && reopened.pending == nil &&
+                        !reopened.diagnostics.contains { $0.step == .approval } && MemoryStore.writes == 1 &&
+                        MemoryStore.reads == reads + 2, "Reopening required a second pair or duplicate lookup")
         } else {
             try require(MemoryStore.writes == 0 && MemoryStore.saved == oldBinding, "Mismatched pin overwritten")
             if test == "wrong_port" {

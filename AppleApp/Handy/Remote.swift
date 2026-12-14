@@ -64,7 +64,11 @@ final class Remote: ObservableObject {
     private var publicationExpiry: Task<Void, Never>?
     #endif
     @Published private(set) var endMS: Int?
-    @Published var devices: [String]
+    @Published private(set) var devices: [String]
+    @Published private(set) var preferredHost: String?
+    var selectedHost: String? { PCDestination.validated(address) }
+    var isPreferred: Bool { preferredHost != nil && preferredHost == selectedHost }
+    var isListed: Bool { selectedHost.map(devices.contains) ?? false }
     @Published var status = "在被控电脑上启动 LAN Remote"
     @Published var code: String?
     @Published var pending: String?
@@ -96,7 +100,34 @@ final class Remote: ObservableObject {
         self.preferences = preferences
         self.port = port
         self.limits = limits
-        devices = preferences.stringArray(forKey: "devices") ?? []
+        // An address is only a form default. Never load credentials or dial on launch.
+        var seen = Set<String>()
+        let known = (preferences.stringArray(forKey: "devices") ?? [])
+            .compactMap(PCDestination.validated).filter { seen.insert($0).inserted }
+        let preferred = preferences.string(forKey: "preferredHost").flatMap(PCDestination.validated)
+        devices = known
+        preferredHost = preferred
+        address = preferred ?? known.first ?? ""
+    }
+
+    func togglePreferredHost() {
+        guard !busy, fileTarget == nil, let host = selectedHost else { return }
+        address = host
+        preferredHost = preferredHost == host ? nil : host
+        preferences.set(preferredHost, forKey: "preferredHost")
+    }
+
+    private func rememberPairedHost(_ host: String) {
+        guard devices.first != host else { return }
+        devices = [host] + devices.filter { $0 != host }
+        preferences.set(devices, forKey: "devices")
+    }
+
+    private func becameReady() {
+        guard !ready else { return }
+        record(.ready)
+        ready = true
+        if !isTemporary, let target { rememberPairedHost(target) }
     }
 
     private func record(_ step: PCStep) {
@@ -235,7 +266,20 @@ final class Remote: ObservableObject {
         record(.identity)
         do {
             let pin = try store.pin(host)
-            let identity = try store.identity()
+            if !renew, pin == nil, devices.contains(host) {
+                status = "找不到已保存的配对，请核实目标后选择「重新请求授权」"
+                return
+            }
+            let identity: Curve25519.Signing.PrivateKey
+            if !renew, pin != nil {
+                guard let data = try store.read("ed25519") else {
+                    status = "找不到本机身份，请核实目标后重新请求授权"
+                    return
+                }
+                identity = try Curve25519.Signing.PrivateKey(rawRepresentation: data)
+            } else {
+                identity = try store.identity()
+            }
             if files, let pin, !renew {
                 fileTarget = FileTarget(address: host, client: PCFiles(host: host, pin: pin, identity: identity,
                                                                        port: port, preference: activePreference))
@@ -244,7 +288,7 @@ final class Remote: ObservableObject {
             }
             fileIntent = files
             start(host: host, pin: pin, identity: identity, pair: pin == nil || renew)
-        } catch { status = "无法访问钥匙串，请检查设备权限" }
+        } catch { status = "无法读取本机钥匙串，请检查 Handy 的钥匙串访问权限" }
     }
 
     private func start(host: String, pin: String?, identity: Curve25519.Signing.PrivateKey, pair: Bool) {
@@ -277,15 +321,14 @@ final class Remote: ObservableObject {
         switch event {
         case .check(let check): code = check; status = "请在被控电脑核对安全码并点击允许"
         case .paired(let pin): pending = pin; status = "被控电脑已批准，请确认双方安全码一致"
-        case .controlsReady: record(.ready); ready = true
+        case .controlsReady: becameReady()
         case .features(let value): features = value
         case .metrics(let value): metrics = value
         case .displayPending:
             frame = nil
         case .frame(let picture):
-            if !ready { record(.ready) }
             frame = picture
-            ready = true
+            becameReady()
         case .reconnecting(let attempt, let limit, let reason):
             ready = false
             frame = nil
@@ -313,8 +356,7 @@ final class Remote: ObservableObject {
                     return disconnect("本地设备身份已更改，请重新配对")
                 }
                 try store.remember(host, fingerprint: pending)
-                devices = [host] + devices.filter { $0 != host }
-                preferences.set(devices, forKey: "devices")
+                rememberPairedHost(host)
             } catch { return disconnect("未保存配对，请核实设备和钥匙串权限") }
         }
         session?.stop()
@@ -331,11 +373,16 @@ final class Remote: ObservableObject {
     }
 
     func forget() {
-        guard !busy else { return }
+        guard !busy, fileTarget == nil, let host = selectedHost else { return }
         do {
-            try store.forget(address)
-            devices.removeAll { $0 == address }
+            try store.forget(host)
+            devices.removeAll { $0 == host }
             preferences.set(devices, forKey: "devices")
+            if preferredHost == host {
+                preferredHost = nil
+                preferences.removeObject(forKey: "preferredHost")
+            }
+            address = preferredHost ?? devices.first ?? ""
             status = "已移除本地记录。请在对方电脑单独撤销授权。"
         } catch { status = "无法移除钥匙串记录" }
     }

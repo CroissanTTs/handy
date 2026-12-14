@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Local development only. Never replace a version or silently fall back to ad hoc signing.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version="$(awk '$1 == "CURRENT_PROJECT_VERSION:" { print $2 }' AppleApp/project.yml)"
+[[ "$version" =~ ^[1-9][0-9]*$ ]] || { echo "无法读取构建号" >&2; exit 1; }
+destination="$(printf 'build/Apple-%03d' "$version")"
+if [[ -e "$destination" || -L "$destination" ]]; then
+    echo "已存在 $destination，未覆盖。" >&2
+    exit 1
+fi
+
+identity="$(security find-identity -v -p codesigning |
+    awk '/"Apple Development:/ && length($2) == 40 { print $2 }')"
+if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
+    echo "此脚本需要唯一可用的 Apple Development 签名身份。请在 Xcode 中选择开发团队。" >&2
+    exit 1
+fi
+
+derived=.tmp/HandyMacLocal
+nice -n 15 xcodebuild -project AppleApp/Handy.xcodeproj -scheme HandyMac \
+    -configuration Release -sdk macosx -destination "platform=macOS,arch=$(uname -m)" \
+    -derivedDataPath "$derived" -jobs 1 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+    SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO SWIFT_USE_PARALLEL_WMO_TARGETS=NO \
+    SWIFT_COMPILATION_MODE=singlefile 'OTHER_SWIFT_FLAGS=$(inherited) -j1 -driver-batch-count 1' build
+app="$derived/Build/Products/Release/HandyMac.app"
+[[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == "$version" ]]
+[[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.lanremote.handy.mac ]]
+codesign --force --options runtime --timestamp=none --sign "$identity" "$app"
+codesign --verify --deep --strict "$app"
+requirement="$(codesign -d -r- "$app" 2>&1)"
+[[ "$requirement" == *'anchor apple generic'* && "$requirement" != *cdhash* ]]
+mkdir -p build
+mkdir "$destination"
+ditto "$app" "$destination/HandyMac.app"
+codesign --verify --deep --strict "$destination/HandyMac.app"
+echo "$destination/HandyMac.app"

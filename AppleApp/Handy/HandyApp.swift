@@ -80,48 +80,41 @@ struct Home: View {
             NavigationStack {
                 Form {
                     Section("被控电脑") {
-                        TextField("IP 或主机名（可带 :47993）", text: $remote.address)
-                            .autocorrectionDisabled()
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                            .keyboardType(.asciiCapable)
+                        if remote.busy {
+                            Label(remote.address, systemImage: "desktopcomputer")
+                                .privacySensitive()
+                        } else {
+                            destination
+                            #if os(macOS)
+                            if remote.supportsDirect {
+                                Toggle("为此地址优先直连", isOn: $remote.preferDirect)
+                                    .accessibilityIdentifier("connection.preferDirect")
+                                if remote.preferDirect {
+                                    Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                             #endif
-                        if !remote.devices.isEmpty {
-                            Menu("已配对设备") {
-                                ForEach(remote.devices, id: \.self) { host in
-                                    Button(host) { remote.address = host }
+                            Picker("工作模式", selection: $remote.mode) {
+                                ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
+                            }
+                            if remote.mode.displays {
+                                Picker("画面策略", selection: $remote.strategy) {
+                                    Text("办公 · JPEG / PNG").tag(PCStrategy.office)
+                                    Text("自动 · 支持 H.264").tag(PCStrategy.auto)
+                                    Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
                                 }
-                            }
-                        }
-                        #if os(macOS)
-                        if remote.supportsDirect {
-                            Toggle("为此地址优先直连", isOn: $remote.preferDirect)
-                                .accessibilityIdentifier("connection.preferDirect")
-                            if remote.preferDirect {
-                                Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        #endif
-                        Picker("工作模式", selection: $remote.mode) {
-                            ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
-                        }
-                        if remote.mode.displays {
-                            Picker("画面策略", selection: $remote.strategy) {
-                                Text("办公 · JPEG / PNG").tag(PCStrategy.office)
-                                Text("自动 · 支持 H.264").tag(PCStrategy.auto)
-                                Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
-                            }
-                            Picker("画面流量上限", selection: $remote.displayRate) {
-                                ForEach(PCDisplayRate.allCases, id: \.self) { rate in
-                                    Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                                Picker("画面流量上限", selection: $remote.displayRate) {
+                                    ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                                        Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                                    }
                                 }
+                                .accessibilityIdentifier("connection.displayRate")
+                                .help("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
                             }
-                            .accessibilityIdentifier("connection.displayRate")
-                            .help("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
+                            Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
                         }
-                        Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
-                    }.disabled(remote.busy)
+                    }
                     Section("连接状态") {
                         if remote.isTemporary {
                             Label("临时联调 · 不保存配对，不自动重连", systemImage: "hourglass")
@@ -156,20 +149,19 @@ struct Home: View {
                         }
                         #endif
                         if !remote.busy {
-                            Button("连接") { remote.connect() }
-                                .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
-                            Button { remote.connect(files: true) } label: {
-                                Label("文件传输", systemImage: "folder")
-                            }.disabled(remote.address.isEmpty)
-                            #if os(macOS)
-                            HStack { trialButtons }.buttonStyle(.bordered)
-                            #else
-                            trialButtons
-                            #endif
-                            if remote.devices.contains(remote.address) {
-                                Button("重新请求授权") { remote.connect(renew: true) }
-                                Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
-                                Button("移除本地配对", role: .destructive) { forget = true }
+                            DisclosureGroup("联调与诊断") {
+                                #if os(macOS)
+                                HStack { trialButtons }.buttonStyle(.bordered)
+                                #else
+                                trialButtons
+                                #endif
+                            }
+                            if remote.isListed {
+                                DisclosureGroup("管理配对") {
+                                    Button("重新请求授权") { remote.connect(renew: true) }
+                                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
+                                    Button("移除本地配对", role: .destructive) { forget = true }
+                                }
                             }
                         }
                         if !remote.diagnostics.isEmpty {
@@ -199,6 +191,55 @@ struct Home: View {
                 .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
                     Button("移除", role: .destructive) { remote.forget() }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private var destination: some View {
+        HStack {
+            TextField("IP 或主机名（可带 :47993）", text: $remote.address)
+                .autocorrectionDisabled()
+                .privacySensitive()
+                .accessibilityIdentifier("connection.host")
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.asciiCapable)
+                #endif
+                .onSubmit { remote.connect() }
+            Button { remote.togglePreferredHost() } label: {
+                Label(remote.isPreferred ? "取消固定" : "固定地址",
+                      systemImage: remote.isPreferred ? "pin.fill" : "pin")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("connection.pinHost")
+            .disabled(remote.selectedHost == nil)
+            .help(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
+        }
+        HStack {
+            #if os(macOS)
+            MacAction(title: "连接", symbol: "display", id: "connection.connect", prominent: true) {
+                remote.connect()
+            }.disabled(remote.address.isEmpty)
+            #else
+            Button("连接") { remote.connect() }
+                .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
+                .controlSize(.large)
+                .accessibilityIdentifier("connection.connect")
+            #endif
+            Button("文件传输") { remote.connect(files: true) }
+                .buttonStyle(.bordered).disabled(remote.address.isEmpty)
+            Spacer(minLength: 0)
+            if !remote.devices.isEmpty || remote.preferredHost != nil {
+                Menu("切换设备") {
+                    if let host = remote.preferredHost {
+                        Button { remote.address = host } label: { Label(host, systemImage: "pin") }
+                    }
+                    ForEach(remote.devices.filter { $0 != remote.preferredHost }, id: \.self) { host in
+                        Button(host) { remote.address = host }
+                    }
+                }
+                .fixedSize()
             }
         }
     }

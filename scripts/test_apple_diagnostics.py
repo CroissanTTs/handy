@@ -63,7 +63,7 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None):
                 child.terminate()
 
 
-@pytest.mark.parametrize("case", ["address", "invalid_mode", "wrong_port", "refused", "silent",
+@pytest.mark.parametrize("case", ["shortcuts", "address", "invalid_mode", "wrong_port", "refused", "silent",
                                   "probe_changed", "probe_refused", "probe_unanswered", "probe_silent", "probe_cancel",
                                   "compare_changed", "compare_preference_changed", "compare_refused",
                                   "compare_unanswered", "compare_cancel"])
@@ -366,21 +366,30 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     monkeypatch.setattr(receiver, "_write", send)
     if case == "first_frame":
         monkeypatch.setattr(receiver, "_frames_v2", keepalive_without_picture)
+    def first_session_closed():
+        return captures and captures[0].closed and not receiver._collaborators
+
     drive(app_probe, case, folder, receiver.port, receiver,
-          lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events))
+          lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events),
+          closed=first_session_closed if case == "permanent" else None)
     expected = [] if case in ("pin", "pin_port", "pin_preferred", "hello") else ["pair"]
     if case in ("first_frame", "success", "default_port", "permanent", "drop", "unauthorized"):
         expected.append("adaptive-v3")
+    if case == "permanent":
+        expected.append("adaptive-v3")
+        assert len(captures) == 2 and not receiver.pc_pairs.reviews()
     assert [p["codec"] for p in proofs] == expected
-    if len(expected) == 2:
-        assert proofs[0]["key"] == proofs[1]["key"]
-        assert proofs[0]["signature"] != proofs[1]["signature"]
+    if len(expected) >= 2:
+        assert len({p["key"] for p in proofs}) == 1
+        assert len({p["signature"] for p in proofs}) == len(proofs)
     if case == "first_frame":
         assert len(pongs) >= 5
     if case in ("success", "default_port", "permanent", "drop", "first_frame"):
         rates = {"success": 256, "default_port": 512, "permanent": 1024, "drop": 2048}
-        assert [(v["rate_kbps"], v["strategy"], v["role"]) for v in configs] == [
-            (rates.get(case, 4096), "office", "display")]
+        requested = [(rates.get(case, 4096), "office", "display")]
+        if case == "permanent":
+            requested.append((4096, "office", "display"))
+        assert [(v["rate_kbps"], v["strategy"], v["role"]) for v in configs] == requested
     if case not in ("success", "default_port", "permanent", "drop"):
         assert not captures
     if case in ("success", "default_port", "permanent"):
