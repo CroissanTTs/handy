@@ -1,6 +1,7 @@
 """Validated session-owned input; tests inject a sink and never send OS input."""
 
 import ctypes
+from contextlib import contextmanager
 import os
 import threading
 from ctypes.wintypes import POINT
@@ -44,12 +45,8 @@ class NativeInput:
         self._cancelled = cancelled
         self._absolute_move, self._screen_size = absolute_move, screen_size
 
-    def cursor_position(self):
-        if self._user32 is None:
-            return None
-        get_cursor = self._user32.GetCursorPos
-        get_cursor.argtypes = [ctypes.POINTER(POINT)]
-        get_cursor.restype = ctypes.c_int
+    @contextmanager
+    def _physical_pixels(self):
         set_dpi = getattr(self._user32, 'SetThreadDpiAwarenessContext', None)
         previous = None
         if set_dpi is not None:
@@ -57,13 +54,32 @@ class NativeInput:
             set_dpi.restype = ctypes.c_void_p
             previous = set_dpi(ctypes.c_void_p(-4))
         try:
+            yield
+        finally:
+            if previous is not None and set_dpi is not None:
+                set_dpi(ctypes.c_void_p(previous))
+
+    def cursor_position(self):
+        if self._user32 is None:
+            return None
+        get_cursor = self._user32.GetCursorPos
+        get_cursor.argtypes = [ctypes.POINTER(POINT)]
+        get_cursor.restype = ctypes.c_int
+        with self._physical_pixels():
             point = POINT()
             if get_cursor(ctypes.byref(point)):
                 return point.x, point.y
             return None
-        finally:
-            if previous is not None and set_dpi is not None:
-                set_dpi(ctypes.c_void_p(previous))
+
+    def _primary_size(self):
+        if self._screen_size is not None:
+            return self._screen_size()
+        if self._user32 is None:
+            raise OSError('Missing primary screen size')
+        metrics = self._user32.GetSystemMetrics
+        metrics.argtypes = [ctypes.c_int]
+        metrics.restype = ctypes.c_int
+        return metrics(0), metrics(1)
 
     def move_abs(self, x, y):
         x, y = _integer(x, 0, 4095), _integer(y, 0, 4095)
@@ -75,22 +91,12 @@ class NativeInput:
         if self._user32 is None:
             raise OSError('Injected bridge requires an injected absolute pointer')
         user32 = self._user32
-        set_dpi = getattr(user32, 'SetThreadDpiAwarenessContext', None)
-        previous = None
-        if set_dpi is not None:
-            set_dpi.argtypes = [ctypes.c_void_p]; set_dpi.restype = ctypes.c_void_p
-            previous = set_dpi(ctypes.c_void_p(-4))
-        try:
-            user32.GetSystemMetrics.argtypes = [ctypes.c_int]
-            user32.GetSystemMetrics.restype = ctypes.c_int
+        with self._physical_pixels():
             user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
             user32.SetCursorPos.restype = ctypes.c_int
-            width, height = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+            width, height = self._primary_size()
             if width < 1 or height < 1 or not user32.SetCursorPos(min(x,width-1), min(y,height-1)):
                 raise OSError('Absolute pointer unavailable')
-        finally:
-            if previous is not None:
-                set_dpi(ctypes.c_void_p(previous))
 
     def _emit(self, values):
         if not values:
@@ -114,9 +120,29 @@ class NativeInput:
     def move(self, dx, dy):
         self._emit([self._mouse(dx, dy, flags=0x0001)])
 
-    def button(self, button, down):
+    @staticmethod
+    def _button_flag(button, down):
         flags = {1:(0x0002,0x0004), 2:(0x0020,0x0040), 3:(0x0008,0x0010)}[button]
-        self._emit([self._mouse(flags=flags[0 if down else 1])])
+        return flags[0 if down else 1]
+
+    def button(self, button, down):
+        self._emit([self._mouse(flags=self._button_flag(button, down))])
+
+    def button_at(self, x, y, button, down, cancelled):
+        """Use one native mouse record for a PC pixel and its button transition."""
+        x, y = _integer(x, 0, 4095), _integer(y, 0, 4095)
+        with self._physical_pixels():
+            width, height = self._primary_size()
+            if not (0 <= x < width and 0 <= y < height):
+                # A stale down must never be clamped onto an unrelated edge control.
+                raise OSError('The captured desktop no longer matches the click')
+            # The capture is primary-only. Aim at the centre of the destination pixel.
+            nx, ny = ((2*x+1)*32768//width, (2*y+1)*32768//height)
+            flags = 0x8000 | 0x0001 | self._button_flag(button, down)
+            if self._cancelled() or cancelled():
+                return False
+            self._emit([self._mouse(nx, ny, flags=flags)])
+            return True
 
     def key(self, code, down):
         if 0x100 < code < 0x1ff:
@@ -229,6 +255,20 @@ class OfficeInput:
 
     def paste(self, value, cancelled):
         return self.native.paste(value, lambda: self._stop.is_set() or cancelled())
+
+    def button_at(self, x, y, button, down, cancelled):
+        button = _integer(button, 1, 3)
+        if type(down) is not bool:
+            raise ValueError('按键状态无效')
+        if self._stop.is_set() or cancelled() or down == (button in self.buttons):
+            return False
+        if not self.native.button_at(x, y, button, down, cancelled):
+            return False
+        if down:
+            self.buttons.add(button)
+        else:
+            self.buttons.remove(button)
+        return True
 
     def apply(self, command):
         command = validate_input(command)

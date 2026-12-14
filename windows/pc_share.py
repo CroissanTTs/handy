@@ -1,5 +1,7 @@
 """Dedicated PC-only entry point for the production receiver. Idle until Start."""
 from collections import Counter
+import ctypes
+from ctypes.wintypes import RECT
 import ipaddress
 import json
 import os
@@ -17,8 +19,34 @@ from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
-BUILD = 'RC 2'
+BUILD = 'RC 3'
 BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
+
+
+def pad_bounds(widget):
+    """The test widget's own physical rectangle on the primary capture."""
+    if os.name != 'nt' or not widget.winfo_ismapped():
+        return None
+    try:
+        hwnd = widget.winfo_id()
+        user = ctypes.WinDLL('user32')
+        rect = RECT()
+        get = user.GetWindowRect
+        get.argtypes, get.restype = [ctypes.c_void_p,ctypes.POINTER(RECT)], ctypes.c_int
+        dpi = getattr(user, 'SetThreadDpiAwarenessContext', None)
+        previous = None
+        if dpi:
+            dpi.argtypes, dpi.restype = [ctypes.c_void_p], ctypes.c_void_p
+            previous = dpi(ctypes.c_void_p(-4))
+        try:
+            if get(hwnd, ctypes.byref(rect)) and rect.right > rect.left and rect.bottom > rect.top:
+                return rect.left, rect.top, rect.right, rect.bottom
+        finally:
+            if previous and dpi:
+                dpi(ctypes.c_void_p(previous))
+    except (AttributeError, OSError, tk.TclError):
+        pass
+    return None
 
 
 def endpoints(bind, peer):
@@ -222,14 +250,40 @@ class Share:
         self.head = line(panel, '尚未监听', 18, TEXT, True)
         self.hint = line(panel, '关闭敏感窗口后再开始。Mac 请选择「仅显示」，点普通「连接」。', 14, MUTED)
         self.code = line(panel, '等待本机核对', 22, ACCENT, True)
-        review = row(panel)
+        self.review_area = review = row(panel)
         self.yes = button(review, '安全码一致，允许仅显示', lambda: self.decide(True), True)
         self.no = button(review, '拒绝', lambda: self.decide(False))
+        self.test_pad = tk.Label(panel, bg='#143d48', fg=ACCENT, justify='center',
+                                 font=('Microsoft YaHei UI', -15, 'bold'), cursor='hand2',
+                                 relief='flat', borderwidth=0, height=3)
+        for number in (1,3):
+            for action,down in (('ButtonPress',True),('ButtonRelease',False)):
+                self.test_pad.bind(f'<{action}-{number}>',
+                                   lambda _, b=number, d=down: self.pad_event(b,d))
         self.summary = line(area, '请在两端核对安全码。授权保存在「已授权的电脑」，可随时撤销。', 13, MUTED)
         self.totals = line(area, '已关闭键鼠和文件通道', 13, ACCENT)
         self.action_hint = line(area, '选择「本次权限」可允许已配对设备控制电脑。', 13, MUTED)
         self.controls()
         root.after(200, self.tick)
+
+    def pad_event(self, button, down):
+        if self.server and self.server.pc_input_totals is not None and self.server.counts['shown']:
+            meter = self.server.pc_input_totals
+            meter.received(button, down)
+            self.test_pad.config(bg='#277061' if down else '#143d48')
+            self.render_counts(self.server)
+        return 'break'
+
+    def pad_visible(self, visible):
+        if visible:
+            if not self.test_pad.winfo_manager():
+                self.code.pack_forget()
+                self.review_area.pack_forget()
+                self.test_pad.pack(fill='x', pady=5, ipady=9)
+        elif self.test_pad.winfo_manager():
+            self.test_pad.pack_forget()
+            self.code.pack(fill='x', pady=3)
+            self.review_area.pack(fill='x', pady=7)
 
     def controls(self):
         idle = not self.server and not self.rule and not self.closing
@@ -255,6 +309,7 @@ class Share:
         self.hub.address.set(self.addresses[1].get())
 
     def set_scope(self, key=None, scope=None):
+        self.pad_visible(False)
         self.selected, self.scope = key, scope or Access()
         if not key:
             self.scope_info.config(text='仅显示    ·    新设备先核对安全码')
@@ -353,6 +408,8 @@ class Share:
             self.head.config(text='未启动，端口已占用' if busy else '未启动，请检查地址、证书或端口')
             self.hint.config(text='需要已有 Handy Windows 设备身份。请勿与其他接收端同时使用。')
             return
+        self.pad_visible(False)
+        self.test_pad.config(bg='#143d48')
         self.server = server
         self.summary.config(text='正在准备接收…')
         if self.scope.control:
@@ -409,6 +466,15 @@ class Share:
         if meter:
             counters = meter.summary()
             title += '  ·  ' + counters
+            if counts['shown']:
+                self.pad_visible(True)
+                bounds = None if ended else pad_bounds(self.test_pad)
+                meter.pad(bounds)
+                caption = ('本次测试已结束' if ended else '在这里试点左右键   ·   按下 / 松开   ·   窗口含本机点击')
+                if not ended and bounds is None:
+                    caption = '等待测试区显示，窗口计数包含本机操作'
+                self.test_pad.config(text=caption + '\n' + meter.pad_label())
+                title += '  ·  ' + meter.pad_label()
             self.totals.config(text=counters)
             self.action_hint.config(text=meter.hint())
         self.root.title(title)

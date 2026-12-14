@@ -46,20 +46,21 @@ class SharedInputArbiter:
         # native input call. All input decisions still hold the shared lock.
         return self._pointer_owner
 
-    def owner(self, token, *, smooth=False, clock=time.perf_counter):
-        return _InputOwner(self, token, smooth, clock)
+    def owner(self, token, *, smooth=False, clock=time.perf_counter, pc=False):
+        return _InputOwner(self, token, smooth, clock, pc)
 
 
 class _InputOwner:
     _POINTER_INTERVAL = 1 / 120
     _MAX_STRIDE = 72  # physical pixels per update, including diagonal motion
 
-    def __init__(self, arbiter, token, smooth, clock):
+    def __init__(self, arbiter, token, smooth, clock, pc=False):
         self.arbiter, self.token = arbiter, token
         self._pressed = {}  # (kind, source code) -> shared identity, in press order
         self.cancelled = threading.Event()
         self._blocked_by = None
         self._read_cursor = getattr(arbiter.target, 'cursor_position', None) if smooth else None
+        self._positioned = getattr(arbiter.target, 'button_at', None) if pc else None
         self._clock = clock
         self._goal = None
         self._position = self._last_pixel = None
@@ -161,7 +162,7 @@ class _InputOwner:
         if press[0] == 'button' and not shared._buttons:
             shared._drag_owner = shared._drag_id = None
 
-    def _held(self, kind, code, down):
+    def _held(self, kind, code, down, point=None):
         press = kind, code
         if down == (press in self._pressed):
             return
@@ -172,8 +173,12 @@ class _InputOwner:
         if (down and not count) or (not down and count == 1):
             # Pair the final up with the exact native code used by the first
             # down, even when that connection has already gone away.
-            field = 'code' if kind == 'key' else 'button'
-            shared.target.apply({'type': kind, field: first, 'down': down})
+            if point is not None:
+                if not self._positioned(*point, first, down, self.cancelled.is_set):
+                    return
+            else:
+                field = 'code' if kind == 'key' else 'button'
+                shared.target.apply({'type': kind, field: first, 'down': down})
         if down:
             if kind == 'button' and not shared._buttons:
                 shared._drag_owner = self
@@ -216,6 +221,8 @@ class _InputOwner:
                         return
                 else:
                     self._goal = None
+            if kind == 'pointer_button' and self._positioned is not None:
+                return self._held('button', command['button'], command['down'], (command['x'],command['y']))
             if kind in ('pointer_button','pointer_wheel'):
                 shared.target.apply({'type':'move_abs','x':command['x'],'y':command['y']})
                 # request_stop() can arrive while the native move is blocked.

@@ -155,7 +155,26 @@ def main():
         changed = desk.commands.get(timeout=1)
         assert changed['strategy'] == 'office' and changed['rate_kbps'] == 256
         assert hub.rate.get() == 256
-        viewer.text_box()
+        # Real subclass on our hidden window, with the OS text reader replaced.
+        # Never query the system IME or send events to any other process.
+        from windows.pc_ime import GCS_RESULTSTR, WM_IME_COMPOSITION
+        with patch.object(viewer.window, 'focus_get', return_value=viewer.canvas), \
+                patch.object(viewer, 'bounds', return_value=(320, 180)), \
+                patch.object(viewer.native.composition, 'read', return_value='中文🙂') as read:
+            viewer.focused()
+            assert not viewer.native.enabled
+            for down in (True, False):
+                viewer.click(SimpleNamespace(x=160, y=90), 1, down)
+            assert [desk.commands.get(timeout=1)['down'] for _ in range(2)] == [True, False]
+            assert viewer.native.enabled and viewer.engaged
+            send(hwnd, WM_IME_COMPOSITION, 0, GCS_RESULTSTR)
+            send(hwnd, 0x286, ord('中'), 0)
+            send(hwnd, 0x102, ord('中'), 0)
+            read.assert_called_once_with(hwnd)
+            assert desk.commands.get(timeout=1) == {'type':'text', 'text':'中文🙂'}
+            viewer.lost_focus()
+            viewer.focused()
+            assert not viewer.native.enabled and not viewer.engaged and not desk.commands.qsize()
         root.update()
         hub.closed = True
         viewer.close()

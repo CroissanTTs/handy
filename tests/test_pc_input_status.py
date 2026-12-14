@@ -48,6 +48,7 @@ def test_apple_display_mouse_key_text_without_access_to_system_input(service, re
     other = Peer(peer.data, receiver.host, receiver.port)
     desk = Desktop(other, ack_on_paint=True)
     meter = receiver.pc_input_totals
+    meter.pad((60,40,80,75))
     try:
         with ThreadPoolExecutor(1) as pool:
             job = pool.submit(desk.run, configuration('auto'))
@@ -66,14 +67,24 @@ def test_apple_display_mouse_key_text_without_access_to_system_input(service, re
                     assert not sent
                     return
                 for down in (True,False):
+                    desk.send(dict(type='pointer_button', x=61, y=71, button=3, down=down))
+                for down in (True,False):
                     desk.send(dict(type='key', code=0x11e, down=down))
                 desk.send(dict(type='text', text='中🙂'))
                 desk.send(dict(type='pointer_wheel', x=12, y=17, vertical=-120, horizontal=0))
                 wait_for(lambda: meter.snapshot()[-1][1] == 1)
-                assert moved == [(10,15),(72,61),(72,61),(12,17)]
-                assert sent == [('mouse',2),('mouse',4),('keyboard',8),('keyboard',10)] + [
+                assert moved == [(10,15),(12,17)]
+                assert sent == [('mouse',0x8003),('mouse',0x8005),('mouse',0x8009),('mouse',0x8011),
+                                ('keyboard',8),('keyboard',10)] + [
                     ('keyboard',4),('keyboard',6)] * 3 + [('mouse',0x800)]
-                assert meter.snapshot() == ((1,4,0),(2,2,0),(2,2,0),(1,1,0),(1,1,0))
+                assert meter.snapshot() == ((1,2,0),(4,4,0),(2,2,0),(1,1,0),(1,1,0))
+                assert meter.pad_snapshot() == ((1,1,0,0),(1,1,0,0))
+                assert '尚未收到完整点击' in meter.hint()
+                for button in (1,3):
+                    meter.received(button, True)
+                    meter.received(button, False)
+                assert meter.pad_snapshot() == ((1,1,1,1),(1,1,1,1))
+                assert '收到了按下和松开' in meter.hint()
                 assert '中🙂' not in meter.summary() and '72' not in meter.summary()
                 assert not job.done()
             finally:

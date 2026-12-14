@@ -10,7 +10,7 @@ from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fit, map_point
 from windows.pc_desktop import update_box
-from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, button, line, row
+from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, button, line
 
 SHORTCUTS = (
     ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
@@ -90,6 +90,7 @@ class Viewer:
         self.interactive = features.supports('input')
         self.resume_wait = bool(resume and self.interactive)
         self.frame_wait = False
+        self.engaged = False
         self.keyboard = tk.BooleanVar(self.window, self.interactive and (not resume or resume.keyboard))
         self.mac_keys = tk.BooleanVar(self.window, resume.mac_keys if resume else features.platform == 'macos')
         self.diagnostics = tk.BooleanVar(self.window, False)
@@ -142,7 +143,6 @@ class Viewer:
             keys.add_cascade(label=platform, menu=group)
             for title, codes in shortcuts:
                 group.add_command(label=title, command=lambda seq=codes: self.chord(seq))
-        text_button = button(header, '输入文字', self.text_box)
         clip = menu(header, '剪贴板')
         clip.add_checkbutton(label='跨机 Ctrl+C / Ctrl+V', variable=self.clip_option, command=self.toggle_clipboard)
         clip.add_separator()
@@ -155,7 +155,6 @@ class Viewer:
         file_button = button(header, '文件', lambda: self.hub.files(self.address))
         if not self.interactive:
             keys.master.configure(state='disabled')
-            text_button.state(['disabled'])
             self.note.set('仅查看  ·  远端尚未允许键鼠控制')
         if not self.interactive or not features.supports('clipboard-v1'):
             clip.master.configure(state='disabled')
@@ -180,7 +179,7 @@ class Viewer:
         self.background = self.canvas.create_image(0, 0, anchor='nw')
         self.marker = self.canvas.create_polygon(0,0,0,0,0,0, fill=MINT, outline=BG, width=2, state='hidden')
         self.window.update_idletasks()
-        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key)
+        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit)
         self.canvas.bind('<FocusIn>', lambda e: self.focused())
         self.canvas.bind('<FocusOut>', lambda e: self.lost_focus())
         self.canvas.bind('<KeyPress>', lambda e: self.fallback_key(e, True))
@@ -201,7 +200,7 @@ class Viewer:
         self.full = not self.full
         self.window.attributes('-fullscreen', self.full)
         self.window.update_idletasks()
-        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key)
+        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit)
         self.full_button.config(text='退出全屏' if self.full else '全屏')
         self.canvas.focus_set()
         self.route()
@@ -237,13 +236,13 @@ class Viewer:
             self.native.enabled = False
             self.note.set('仅查看  ·  远端尚未允许键鼠控制')
             return
-        self.native.enabled = (self.keyboard.get() and self.window.focus_get() == self.canvas
-                               and self.clip_job is None)
+        self.native.enabled = (self.engaged and self.keyboard.get() and self.frame is not None
+                               and self.window.focus_get() == self.canvas and self.clip_job is None)
         if self.win_next or self.clip_job:
             return
         mode = '左 Ctrl → ⌘，右 Ctrl → Control' if self.controls.mac_shortcuts else '控制中'
         self.note.set(mode + '  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled else
-                      ('键盘留在本机  ·  可在“键盘”中切换' if not self.keyboard.get() else '点击画面控制'))
+                      ('键盘留在本机  ·  可在“键盘”中切换' if not self.keyboard.get() else '点击画面直接打字'))
 
     def release(self):
         self.native.enabled = False
@@ -258,11 +257,13 @@ class Viewer:
         if self.paint_ack is not None:
             self.window.after_cancel(self.paint_ack)
             self.paint_ack = None
-        self.lost_focus()
+        self.lost_focus(keep_canvas=True)
         self.canvas.itemconfigure(self.marker, state='hidden')
         self.focused()
 
-    def lost_focus(self):
+    def lost_focus(self, *, keep_canvas=False):
+        if not keep_canvas:
+            self.engaged = False
         self.release()
         if self.clip_job and (self.paste or self.copy):
             self.cancel_clip()
@@ -271,6 +272,7 @@ class Viewer:
         if self.resume_wait or self.desktop.waiting_for_frame:
             return
         self.keyboard.set(True)
+        self.engaged = True
         self.canvas.focus_set()
         self.route()
         self.win_next = True
@@ -327,38 +329,14 @@ class Viewer:
         self.canvas.focus_set()
         self.route()
 
-    def text_box(self):
-        if self.resume_wait or self.desktop.waiting_for_frame:
+    def commit(self, event):
+        # A Windows IME callback can re-enter the window procedure. Recheck
+        # session boundaries without making nested calls into Tk.
+        if (self.closed or not self.engaged or not self.interactive or not self.native.enabled
+                or not self.frame or self.resume_wait or self.desktop.waiting_for_frame
+                or self.clip_job is not None):
             return
-        self.release()
-        popup = tk.Toplevel(self.window)
-        popup.title('发送文字')
-        popup.config(bg=CARD, padx=16, pady=14)
-        popup.transient(self.window)
-        line(popup, '使用本机输入法编辑，确认后输入到远端当前光标位置。').pack(anchor='w')
-        entry = tk.Text(popup, width=52, height=7, bg=BG, fg=TEXT, insertbackground=MINT,
-                        font=('Segoe UI', 11), wrap='word', padx=8, pady=8, relief='flat')
-        entry.pack(pady=12)
-        def submit():
-            from windows.office_input import validate_input
-            if self.desktop.waiting_for_frame:
-                error.config(text='画面正在更新，请稍后再发送')
-                return
-            try:
-                value = validate_input(dict(type='text', text=entry.get('1.0', 'end-1c')))
-            except ValueError as exc:
-                error.config(text=str(exc))
-                return
-            self.desktop.send(value)
-            popup.destroy()
-            self.canvas.focus_set()
-        actions = row(popup)
-        button(actions, '发送', submit, True, 'right')
-        error = line(actions, '', color=MINT)
-        error.pack(side='left')
-        popup.bind('<Control-Return>', lambda e: submit())
-        popup.bind('<Escape>', lambda e: popup.destroy())
-        entry.focus_set()
+        self.desktop.send(event)
 
     def exchange(self, push, paste=False, copy=False):
         if self.resume_wait or self.desktop.waiting_for_frame:
@@ -412,10 +390,12 @@ class Viewer:
                     # The first click only arms the restored desktop. A previous
                     # drag, key chord or clipboard operation is never replayed.
                     self.resume_wait = False
+                    self.engaged = True
                     self.canvas.focus_set()
                     self.focused()
                 return
             if down:
+                self.engaged = True
                 self.canvas.focus_set()
                 if not self.native.enabled and self.keyboard.get():
                     self.focused()

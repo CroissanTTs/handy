@@ -154,7 +154,7 @@ def test_ui_clears_stale_drag_and_move_before_restoring_control(tmp_path):
     viewer = Viewer.__new__(Viewer)
     viewer.desktop = desk
     viewer.controls = Controls(desk.send)
-    viewer.interactive, viewer.win_next = True, True
+    viewer.interactive, viewer.win_next, viewer.engaged = True, True, True
     viewer.closed = viewer.resume_wait = viewer.frame_wait = False
     viewer.native, viewer.window, viewer.canvas, viewer.note = Mock(), Mock(), Mock(), Mock()
     viewer.keyboard, viewer.marker, viewer.cursor = Mock(), Mock(), Mock()

@@ -931,7 +931,7 @@ class OfficeReceiver:
             else:
                 capture = self.capture_factory()
             if not pc or access.control:
-                factory = (lambda:self._input_owner(claim, smooth=controller)) if version3 else self.input_factory
+                factory = (lambda:self._input_owner(claim, smooth=controller, pc=pc)) if version3 else self.input_factory
                 worker = _InputWorker(factory, lease=lease)
             if version3 and not pc:
                 mobile_session = nonce
@@ -1116,11 +1116,11 @@ class OfficeReceiver:
             if self.pc_input_totals is not None and view is not None and view.pc_lease is not None:
                 self.pc_input_totals.queued(value['type'])
 
-    def _input_owner(self, claim, *, smooth=False):
+    def _input_owner(self, claim, *, smooth=False, pc=False):
         with self._claim_lock:
             if self._shared_input is None:
                 self._shared_input = SharedInputArbiter(self.input_factory())
-            return self._shared_input.owner(claim, smooth=smooth)
+            return self._shared_input.owner(claim, smooth=smooth, pc=pc)
 
     def _log_config(self, config):
         self._log('view_config role=' + config['role'] + ' strategy=' + config['strategy'] +

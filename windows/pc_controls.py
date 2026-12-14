@@ -3,6 +3,8 @@ import ctypes as c
 import os
 
 from windows.pc_clipboard import paths_from_drop
+from windows.pc_ime import (CanvasComposition, CompositionReader, WM_IME_STARTCOMPOSITION,
+                            WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION)
 
 
 def physical_key(vk, params):
@@ -95,11 +97,17 @@ class Controls:
 
 class WindowMessages:
     """Subclass only our own HWNDs, on Tk's UI thread. Keep callbacks alive until detach."""
-    def __init__(self, window, drop, canvas=None, key=None):
-        self.enabled = False
+    def __init__(self, window, drop, canvas=None, key=None, commit=None):
+        self._enabled = False
+        self.composition = None
         self.handles = []
         if os.name != 'nt':
             return
+        if key is not None and commit is not None and canvas is not None:
+            try:
+                self.composition = CanvasComposition(CompositionReader(), commit, drop)
+            except (OSError, AttributeError):
+                drop('本机输入法暂不可用，仍可使用实体按键')
         user = c.WinDLL('user32')
         user.GetAncestor.argtypes, user.GetAncestor.restype = [c.c_void_p, c.c_uint], c.c_void_p
         self.root = user.GetAncestor(window.winfo_id(), 2)
@@ -125,7 +133,20 @@ class WindowMessages:
                 finally:
                     self.shell.DragFinish(wp)
                 return 0
+            if self.composition is not None and msg == 0x0008:  # WM_KILLFOCUS
+                self.composition.reset()
             if self.enabled and key:
+                if self.composition is not None:
+                    if msg in (WM_IME_STARTCOMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_COMPOSITION):
+                        if self.composition.process(hwnd, msg, lp):
+                            return 0
+                    if msg == 0x0286:  # WM_IME_CHAR, result already handled above
+                        return 0
+                    if msg in (0x100, 0x104) and self.composition.owner is not None:
+                        # The IME owns conversion, selection and navigation. Releases
+                        # for existing PC keys must still be allowed through.
+                        if wp not in (0x5b, 0x5c):
+                            return 0
                 if msg in (0x100, 0x101, 0x104, 0x105):
                     if wp not in (0x5b, 0x5c):
                         key(wp, lp, msg in (0x100, 0x104))
@@ -143,6 +164,16 @@ class WindowMessages:
                 self.handles.append(hwnd)
         if self.root in self.handles:
             self.shell.DragAcceptFiles(self.root, True)
+
+    @property
+    def enabled(self):
+        return self._enabled
+
+    @enabled.setter
+    def enabled(self, value):
+        self._enabled = bool(value)
+        if not value and self.composition is not None:
+            self.composition.reset()
 
     def close(self):
         self.enabled = False

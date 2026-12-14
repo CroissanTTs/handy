@@ -44,6 +44,29 @@ def main():
         control.invoke()
         confirm.invoke()
         assert app.selected == key and app.scope == pc_pairing.Access(control=True)
+        with patch.object(pc_share.OneSessionReceiver, 'start'), \
+                patch.object(pc_share.OneSessionReceiver, 'stop'), \
+                patch.object(pc_share, 'pad_bounds', return_value=(2,2,52,52)):
+            app.addresses[0].set('100.64.0.1')
+            app.addresses[1].set('100.64.0.2')
+            app.start()
+            app.server.counts['shown'] = 1
+            app.render_counts(app.server)
+            meter = app.server.pc_input_totals
+            assert app.test_pad.winfo_manager() and not app.review_area.winfo_manager()
+            for number in (1,3):
+                for down in (True,False):
+                    meter.targeted(4,7,number,down)
+                    app.pad_event(number,down)
+            assert meter.pad_snapshot() == ((1,1,1,1),(1,1,1,1))
+            assert '左键  目标 1/1   窗口 1/1' in root.title()
+            app.stop()
+            assert '本次测试已结束' in app.test_pad['text']
+            app.pad_event(1,True)
+            assert meter.pad_snapshot() == ((1,1,1,1),(1,1,1,1))
+            app.start()
+            assert not app.test_pad.winfo_manager() and app.review_area.winfo_manager()
+            app.stop()
         app.stop()
         assert not app.selected and app.scope == pc_pairing.Access()
         app.addresses[0].set('100.64.0.1')
