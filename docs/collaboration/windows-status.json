@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 30,
-  "phase": "active",
+  "revision": 31,
+  "phase": "paused",
   "tested_commit": "53bf4a70bbf3d6cf56c13222dbd8e3b7d99ba45e",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
