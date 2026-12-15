@@ -7,6 +7,8 @@ public struct PCFrame {
     public let image: CGImage
     public let x, y: Int
     public let visible: Bool
+    /// True when any fragment replaced pixels, including a tile-cache reference.
+    public internal(set) var includesPixels = true
 }
 
 private struct Body {
@@ -146,11 +148,13 @@ public final class PCDecoder {
         }
         pending = nil
         last = sequence
+        let includesPixels = changed
         if changed {
             snapshot = canvas.makeImage()
             changed = false
         }
         guard let snapshot else { throw Failure.image }
-        return PCFrame(sequence: sequence, image: snapshot, x: x, y: y, visible: visible == 1)
+        return PCFrame(sequence: sequence, image: snapshot, x: x, y: y, visible: visible == 1,
+                       includesPixels: includesPixels)
     }
 }

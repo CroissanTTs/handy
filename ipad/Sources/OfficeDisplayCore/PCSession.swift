@@ -114,11 +114,17 @@ public struct PCMetrics {
     /// The request sent in this connection's config, not a measurement or a host guarantee.
     public internal(set) var requestedRate: PCDisplayRate?
     public internal(set) var presentation = PCPresentationStats()
+    public internal(set) var transport = PCTransportTiming()
+    /// Time between submission and UI acceptance of a subsequent pixel update.
+    public internal(set) var feedback = PCInputFeedback()
     /// Nil until the first interval after the initial state packet.
     public internal(set) var rates: PCSessionRates?
     public internal(set) var mediaReceived = 0
     public internal(set) var received = 0, sent = 0, frames = 0, firstFrameMS = 0
-    public internal(set) var decodeMS = 0, encodeMS = 0, pendingWrites = 0
+    public internal(set) var decodeMS = 0, pendingWrites = 0
+    public internal(set) var reportedEncodeMS: Int?
+    /// Retain the legacy numeric accessor for previous callers.
+    public var encodeMS: Int { reportedEncodeMS ?? 0 }
     public internal(set) var codec = ""
     public internal(set) var hardwareVideo: Bool?
     public internal(set) var videoFallback = false
@@ -170,6 +176,9 @@ public final class PCSession {
     private var held = PCHeldInputs()
     private var presentation = PCPresentation()
     private var meter = PCSessionRateMeter()
+    private let primaryTiming = PCTransportMeter()
+    private let inputTiming = PCTransportMeter()
+    private var firstMediaHeader: TimeInterval?
     private var partialMedia = Data()
     private var repairDeadline: DispatchTime?
     private var metrics = PCMetrics()
@@ -292,11 +301,13 @@ public final class PCSession {
     }
 
     public func input(_ value: PCInput) {
+        let submitted = ProcessInfo.processInfo.systemUptime
         queue.async {
             guard self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
             do {
                 let data = try value.packet(self.mode)
                 guard self.held.record(value) else { return }
+                if self.mode.displays { self.metrics.feedback.note(value, at: submitted) }
                 self.write(data, lane: self.inputLane)
             }
             catch { self.finish("输入格式或长度无效") }
@@ -307,6 +318,7 @@ public final class PCSession {
         queue.async {
             guard self.stage == .streaming else { return }
             do {
+                self.metrics.feedback.discardPending()
                 let data = try self.releases()
                 if !data.isEmpty { self.write(data, lane: self.inputLane) }
             } catch { self.finish("无法释放按键，已断开") }
@@ -326,9 +338,11 @@ public final class PCSession {
             guard self.stage == .streaming else { return }
             self.startSampling()
             guard self.presentation.accept(sequence, at: accepted) else { return }
+            let publish = self.metrics.feedback.acknowledge(sequence, at: accepted)
             do {
                 self.write(try OfficeWire.message(["type": "ack", "sequence": sequence]))
                 self.interactive = true
+                if publish { self.report() }
             } catch { self.finish("无法确认画面") }
         }
     }
@@ -343,7 +357,22 @@ public final class PCSession {
         guard stage == .streaming, !meter.active,
               meter.begin(metrics, accepted: presentation.stats.accepted, at: ProcessInfo.processInfo.systemUptime)
         else { return }
+        primaryTiming.begin(connection)
+        inputTiming.begin(inputConnection)
         scheduleSample()
+    }
+
+    private func updateTransport() {
+        // Publish on the next existing metrics event. Async path reports must
+        // not replay a rate interval or keep a stopped connection alive.
+        primaryTiming.collect(connection, queue: queue) { [weak self] seconds in
+            guard let self, self.stage == .streaming else { return }
+            self.metrics.transport.record(seconds: seconds, input: false)
+        }
+        inputTiming.collect(inputConnection, queue: queue) { [weak self] seconds in
+            guard let self, self.stage == .streaming else { return }
+            self.metrics.transport.record(seconds: seconds, input: true)
+        }
     }
 
     private func scheduleSample() {
@@ -352,6 +381,7 @@ public final class PCSession {
             if let rates = self.meter.sample(self.metrics, accepted: self.presentation.stats.accepted,
                                              at: ProcessInfo.processInfo.systemUptime) {
                 self.metrics.rates = rates
+                if !rates.isIdle { self.updateTransport() }
                 self.report()
             }
             // Publish a final zero interval, then sleep until there is new traffic.
@@ -362,6 +392,8 @@ public final class PCSession {
     private func invalidateDisplay() throws {
         interactive = false
         presentation.invalidate()
+        firstMediaHeader = nil
+        metrics.feedback.discardPending()
         let data = try releases()
         if !data.isEmpty { write(data, lane: inputLane) }
         if metrics.frames > 0 { event(.displayPending) }
@@ -484,7 +516,11 @@ public final class PCSession {
         read(5) { session, prefix in
             let header = try OfficeWire.header(prefix)
             let media = header.kind != .json
-            if media { session.metrics.mediaReceived += prefix.count }
+            if media {
+                session.metrics.mediaReceived += prefix.count
+                // Don't credit a partially received frame to a later click.
+                if session.firstMediaHeader == nil { session.firstMediaHeader = ProcessInfo.processInfo.systemUptime }
+            }
             session.read(header.payloadBytes, media: media) { session, data in
                 if header.kind == .json { try session.message(data) }
                 else { try session.media(header.kind, data) }
@@ -663,7 +699,7 @@ public final class PCSession {
         case (.streaming, "status"):
             guard value.role == (mode.displays ? "display" : "controller"),
                   let geometry, try size() == geometry else { throw invalid }
-            metrics.encodeMS = value.encode_ms ?? 0
+            metrics.reportedEncodeMS = value.encode_ms.flatMap { $0 >= 0 ? $0 : nil }
             report()
         case (.streaming, "stop"), (.streaming, "disconnect"): finish("对方已断开")
         default: throw invalid
@@ -697,6 +733,10 @@ public final class PCSession {
         metrics.frames += 1
         if metrics.frames == 1 { metrics.firstFrameMS = Int((now - started) * 1000) }
         try presentation.decoded(frame.sequence, at: now)
+        if let firstMediaHeader {
+            metrics.feedback.frame(frame.sequence, began: firstMediaHeader, cursorOnly: !frame.includesPixels)
+            self.firstMediaHeader = nil
+        }
         firstFrameDeadline = nil
         reached(.ready)
         event(.frame(frame))

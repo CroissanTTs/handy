@@ -10,11 +10,12 @@ public struct PCPresentationStats: Sendable {
 /// Only metadata lives on the session queue. A cumulative ACK retires the covered prefix,
 /// including across a UInt32 wrap. Obsolete geometry and failed video cannot enable input.
 struct PCPresentation {
+    static let maxPending = 128
     private var waiting = [(sequence: UInt32, decoded: TimeInterval)]()
     private(set) var stats = PCPresentationStats()
 
     mutating func decoded(_ sequence: UInt32, at time: TimeInterval) throws {
-        guard waiting.count < 128 else { throw PCDecoder.Failure.sequence }
+        guard waiting.count < Self.maxPending else { throw PCDecoder.Failure.sequence }
         waiting.append((sequence, time))
         stats.pending = waiting.count
         stats.peak = max(stats.peak, waiting.count)

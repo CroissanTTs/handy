@@ -206,7 +206,27 @@ struct MacEntryCheck {
               idle.frames == "其中画面 0 B/s\n解码 0.0 帧/秒 · 界面接收 0.0 帧/秒" else {
             throw Failure("Idle desktop still displaying activity")
         }
-        print("Desktop rates, media, display and controller labels passed")
+        let missing = DesktopTimingLabels(metrics, splitInput: false)
+        guard missing.network == "TCP 往返 —", missing.actions == nil, missing.processing == "编码 — · 解码 0 ms" else {
+            throw Failure("A missing RTT or host report must not appear as zero")
+        }
+        metrics.transport.record(seconds: 0.032, input: false)
+        metrics.transport.record(seconds: 0.0002, input: true)
+        metrics.feedback.note(.button(3, false), at: 1.00)
+        metrics.feedback.frame(1, began: 1.02, cursorOnly: false)
+        _ = metrics.feedback.acknowledge(1, at: 1.075)
+        metrics.reportedEncodeMS = 0
+        let timing = DesktopTimingLabels(metrics, splitInput: true)
+        guard timing.network == "TCP 往返 · 画面 32 ms · 输入 <1 ms",
+              timing.actions?.contains("左键 — · 右键 75 ms") == true,
+              timing.actions?.contains("键盘 — · 滚动 —") == true,
+              timing.processing == "编码 0 ms · 解码 0 ms" else { throw Failure("Mixed timing labels") }
+        metrics.requestedRate = nil
+        let withoutScreen = DesktopTimingLabels(metrics, splitInput: false)
+        guard withoutScreen.actions == nil, withoutScreen.network == "TCP 往返 32 ms" else {
+            throw Failure("Control-only connection showed display feedback")
+        }
+        print("Desktop rates, media, input feedback and separate transport labels passed")
     }
 
     private enum FileProbe: FileBrowserClient {

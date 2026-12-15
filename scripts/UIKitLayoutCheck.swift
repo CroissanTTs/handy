@@ -64,7 +64,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let remote = Remote()
         remote.attachFixture(LayoutInput())
         remote.mode = mode
-        remote.features = try PCFeatures(platform: "windows", capabilities: ["input", "files-v1", "clipboard-v1"])
+        remote.features = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1", "files-v1", "clipboard-v1"],
+                                         splitMode: mode.displays ? mode : nil)
         if mode.displays {
             let image = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 64)).image { context in
                 UIColor.darkGray.setFill()
@@ -75,6 +76,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         var metrics = PCMetrics()
         if mode.displays { metrics.requestedRate = .kbps2048 }
+        metrics.transport.record(seconds: 0.035, input: false)
+        if mode == .desktop {
+            metrics.transport.record(seconds: 0.021, input: true)
+            metrics.feedback.note(.button(3, false), at: 1)
+            metrics.feedback.frame(1, began: 1.04, cursorOnly: false)
+            _ = metrics.feedback.acknowledge(1, at: 1.09)
+        }
         remote.metrics = metrics
         remote.ready = true
         let overlay = Desktop(remote: remote, checkMobileLayout: !production)

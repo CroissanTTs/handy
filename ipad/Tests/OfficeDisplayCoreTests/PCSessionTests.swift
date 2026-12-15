@@ -753,6 +753,11 @@ final class PCSessionTests: XCTestCase {
                     sample = nil
                 } else if readyCount == 2, fresh != nil {
                     XCTAssertNil(metrics.rates)
+                    XCTAssertNil(metrics.transport.primaryMS)
+                    XCTAssertNil(metrics.transport.inputMS)
+                    XCTAssertEqual(metrics.transport.reports, 0)
+                    XCTAssertEqual(metrics.feedback.count, 0)
+                    XCTAssertNil(metrics.reportedEncodeMS)
                     fresh?.fulfill()
                     fresh = nil
                 }

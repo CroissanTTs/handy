@@ -632,6 +632,31 @@ struct DesktopRateLabels {
     }
 }
 
+struct DesktopTimingLabels {
+    let network: String
+    let processing: String
+    let actions: String?
+
+    init(_ metrics: PCMetrics, splitInput: Bool) {
+        func time(_ ms: Double?) -> String {
+            guard let ms, ms.isFinite, ms >= 0 else { return "—" }
+            if ms < 1 { return "<1 ms" }
+            return String(format: "%.0f ms", locale: Locale(identifier: "en_US_POSIX"), ms)
+        }
+        let primary = time(metrics.transport.primaryMS)
+        network = splitInput ? "TCP 往返 · 画面 \(primary) · 输入 \(time(metrics.transport.inputMS))"
+                             : "TCP 往返 \(primary)"
+        let encoded = metrics.reportedEncodeMS.map { "\($0) ms" } ?? "—"
+        processing = "编码 \(encoded) · 解码 \(metrics.decodeMS) ms"
+        let value = metrics.feedback
+        if metrics.requestedRate != nil, value.count > 0 {
+            actions = "本机操作至界面收到新画面（估算）\n" +
+                "左键 \(time(value[.left])) · 右键 \(time(value[.right]))\n" +
+                "键盘 \(time(value[.typing])) · 滚动 \(time(value[.scroll]))"
+        } else { actions = nil }
+    }
+}
+
 struct Desktop: View {
     @ObservedObject var remote: Remote
     @State private var draft = ""
@@ -880,6 +905,7 @@ struct Desktop: View {
             }
             if let m = remote.metrics {
                 let labels = DesktopRateLabels(m)
+                let timing = DesktopTimingLabels(m, splitInput: remote.features?.splitInput == true)
                 Text(verbatim: labels.throughput)
                     .font(.caption.monospacedDigit().bold())
                     .accessibilityIdentifier("desktop.throughput")
@@ -890,6 +916,17 @@ struct Desktop: View {
                 }
                 Text("收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
                     .font(.caption.monospacedDigit())
+                Text(verbatim: timing.network)
+                    .font(.caption.monospacedDigit())
+                    .accessibilityIdentifier("desktop.transportRTT")
+                if let actions = timing.actions {
+                    Text(verbatim: actions)
+                        .font(.caption.monospacedDigit())
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("desktop.inputFeedback")
+                    Text("排除纯光标，其他画面变化也可能计入。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let rate = m.requestedRate {
                     Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")
                         .font(.caption.monospacedDigit())
@@ -909,7 +946,7 @@ struct Desktop: View {
                 if m.videoFallback { Text("视频解码已停用，回退至办公画面").font(.caption) }
                 if m.requestedRate != nil {
                     if m.frames > 0 {
-                        Text("首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n编码 \(m.encodeMS) ms · 解码 \(m.decodeMS) ms")
+                        Text(verbatim: "首帧解码完成 \(m.firstFrameMS) ms · 已解码 \(m.frames) 帧\n\(timing.processing)")
                             .font(.caption.monospacedDigit())
                     }
                     let p = m.presentation

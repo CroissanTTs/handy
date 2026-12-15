@@ -861,6 +861,60 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertFalse(held)
     }
 
+    func testAppleSplitViewerTimesIndirectPointerAndTypingAtTheAcceptedFrame() async throws {
+        let synthetic = SyntheticDesktop(compact: true)
+        var received = [PCInput](), hostReady = false
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { try synthetic.capture() }, input: { value in
+                if let value { received.append(value) }
+                synthetic.apply(value)
+            }, observe: { event in
+                if case .metrics(let stats) = event, stats.firstAckMS != nil { hostReady = true }
+            })
+        defer { receiver.stop() }
+        var last: PCMetrics?, features: PCFeatures?, newest: PCFrame?
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                  mode: .desktop, pair: false, split: true) { event in
+            switch event {
+            case .features(let value): features = value
+            case .frame(let frame): newest = frame
+            case .metrics(let metrics): last = metrics
+            case .closed(let reason): XCTFail(reason)
+            default: break
+            }
+        }
+        client.start()
+        defer { client.stop() }
+        try await waitForHost { hostReady && newest != nil }
+        XCTAssertTrue(try XCTUnwrap(features).splitInput)
+        let bounds = CGRect(x: 0, y: 0, width: 256, height: 128)
+        var mouse = try XCTUnwrap(PCHardwarePointer(surface: .desktop(width: 128, height: 64), bounds: bounds))
+        let point = CGPoint(x: 160, y: 80)
+        mouse.hover(at: point).forEach(client.input)
+        mouse.press(mask: 2, at: point).forEach(client.input)
+        mouse.release(at: point).forEach(client.input)
+        mouse.beginScroll(at: point, continuous: true)
+        mouse.scroll(dx: 0, dy: -24).forEach(client.input)
+        mouse.endScroll()
+        client.input(.text("输入🙂"))
+        try await waitForHost { last?.feedback.count == 3 }
+        XCTAssertEqual(received, [.move(80, 40), .click(80, 40, 3, true), .click(80, 40, 3, false),
+                                  .scrollAt(x: 80, y: 40, vertical: -120, horizontal: 0), .text("输入🙂")])
+        let measured = try XCTUnwrap(last)
+        XCTAssertGreaterThan(measured.presentation.accepted, 1)
+        XCTAssertNil(measured.feedback[.left])
+        for action in [PCInputFeedback.Action.right, .scroll, .typing] {
+            XCTAssertGreaterThan(try XCTUnwrap(measured.feedback[action]), 0)
+        }
+        XCTAssertEqual(newest?.x, 80)
+        XCTAssertEqual(newest?.y, 40)
+        // Local transport can legitimately round to zero. Never synthesize RTT from an ACK.
+        try await waitForHost { (last?.transport.reports ?? 0) >= 2 }
+        for ms in [last?.transport.primaryMS, last?.transport.inputMS].compactMap({ $0 }) {
+            XCTAssertTrue(ms.isFinite && ms > 0)
+        }
+    }
+
     func testMacReceivesAtomicAndRelativeWheelInOrder() async throws {
         let pattern = SyntheticDesktop(compact: true)
         var inputs = [PCInput]()

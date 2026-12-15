@@ -72,6 +72,7 @@ final class PCInteropTests: XCTestCase {
                 }
                 XCTAssertEqual(SHA256.hash(data: rgb).hex, item["rgb8_sha256"] as? String, "sequence \(index)")
             }
+            XCTAssertEqual(frame.includesPixels, index != 5)
             if index == 5 { XCTAssertTrue(previous === image) }
             previous = image
         }
@@ -87,8 +88,19 @@ final class PCInteropTests: XCTestCase {
         rest[1] = 2
         let decoder = PCDecoder()
         XCTAssertNil(try decoder.decode(.tiles, first))
-        XCTAssertNotNil(try decoder.decode(.tiles, rest))
+        XCTAssertTrue(try XCTUnwrap(decoder.decode(.tiles, rest)).includesPixels)
         XCTAssertThrowsError(try decoder.decode(.tiles, rest))
+        // A cursor-only final fragment cannot hide a pixel update in an earlier fragment.
+        var edits = rest
+        edits[1] = 0
+        edits[5] = 3
+        var empty = Data(first)
+        empty[1] = 2
+        empty[5] = 3
+        XCTAssertNil(try decoder.decode(.tiles, edits))
+        XCTAssertTrue(try XCTUnwrap(decoder.decode(.tiles, empty)).includesPixels)
+        empty[5] = 4
+        XCTAssertFalse(try XCTUnwrap(decoder.decode(.tiles, empty)).includesPixels)
         let interrupted = PCDecoder()
         XCTAssertNil(try interrupted.decode(.tiles, first))
         XCTAssertThrowsError(try interrupted.decode(.tiles, Data(wire(items[3]).dropFirst(5))))
