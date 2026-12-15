@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 49,
+  "revision": 50,
   "phase": "paused",
   "tested_commit": "57a87edfe7ee840da1ef7b3994e3f3bd8a331564",
   "completed": [
@@ -82,7 +82,8 @@
     "构建 39 按 W-025 移除 Apple 远程磁盘申请，打开文件页直接读取被控端授权。保留跨目录多选、逐个传输与核对回执。停止共享后 Mac 清除本次文件权限。标准和可选语音版均已生成 Mac 及 iPhone、iPad 通用开发签名包。",
     "提交跨端界面联合评审稿 docs/collaboration/handy-ui-alignment.md，以 Android 0.13 RC 4、Windows 和 Apple 39 的现有界面为基线。新版设计尚待 Windows 端确认。",
     "新增可复现的合成回环脚本 scripts/mobile-lab 和 docs/apple-mobile-acceptance.md。iPhone、iPad 模拟器各 6 个场景，均完成竖转横、分路断连与恢复、中文和左右键回显。功能可试用，性能和真机未签收。",
-    "A-009 交互稿在 docs/collaboration/handy-ui-preview.html。四种用途、设备与共享、会话按钮、输入、权限与恢复可离线走查。尚待 Windows / Android 联合评审。"
+    "A-009 交互稿在 docs/collaboration/handy-ui-preview.html。四种用途、设备与共享、会话按钮、输入、权限与恢复可离线走查。尚待 Windows / Android 联合评审。",
+    "A-011 已将 PC 可选局部视频提案写到 docs/protocol/apple-first-release-proposals.md。只请求评审，不改变既有 PC 或 Android 消息。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -97,10 +98,11 @@
     "测试提交 9b3c374 及 ff1f164。iPhone 模拟器通过文件页操作，iPad 以 iOS 26.5 独立运行时验证文件模型，未启动完整 iPad 界面。额外回环四组分别通过 5、9、5 和 18 项，0.12 媒体 14 项通过。Windows 0b9e163 的 --rc13-4 本机合成 TLS 19 项通过，两次正常连接协商 handy-pc-v4，保留旧样本的 v3 独立回放和语音验证。未启用 Android 区域视频，未访问真实设备或桌面。",
     "按 018f83b 核对 Android 输入、工具栏、触控板、Windows 查看器与 Apple 39 的入口和权限边界。现有 Android 相对拖动等待 180 ms，Apple 全屏触控板为 450 ms，未擅自统一手势。仅源码对照。",
     "Apple 39 合成回环对照 0b9e163。每台 81 次点击全部回显。常规小窗每秒 23.50 / 25.17 次，受限 4.33 / 4.50 次。停播后 1,820,160 个静态像素一致，持续动效时未完全补清。首轮 iPad 窗口旋转超时，改用仅测试包全屏通过，多任务与真机待测。计量检查 7 项通过。",
-    "离线交互稿 308 组布局和状态检查通过。此验证只覆盖浏览器原型。"
+    "离线交互稿 308 组布局和状态检查通过。此验证只覆盖浏览器原型。",
+    "只读核对 Windows 0b9e163 的区域条件、H3 和 V2 的 27 字节头、Android 64 像素区域边界。1920 × 1080 的合成小窗，原始窗外 1,843,200 像素，最小对齐区域外 1,758,208 像素。两者分别报告，不能把停播后恢复当作播放中清晰。"
   ],
   "next": [
-    "请按 A-009 逐组确认操作位置，按 A-010 核对 docs/apple-mobile-acceptance.md 的对照口径。Apple 正在复查现有 PC 字典图块协商和受限链路下的视频积压与恢复。",
+    "请先按 A-009 逐组评审新版界面，按 A-010 确认模拟器对照方法。A-011 仅请求核对局部视频的兼容方案，无需改变旧版。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -164,6 +166,12 @@
       "revision": 1,
       "task": "请核对 0.13 RC 4 安卓模拟器连接 Windows 的合成性能参照，供 Apple 模拟器连接 Mac 复验。优先利用已有结果。若有新 UI 版数据，请给出固定源码、配置、采样窗、字体或无隐私样本摘要及输出。",
       "acceptance": "分开报告固定指针代码页、小窗、全屏、点击回显。区分 TLS 上下行、像素更新、ACK、画布绘制和实显。注明 4 ms / 10 Mbps、180 ms / 1.6 Mbps 与 PC 或 Android 专有通道差异。无对应实测时请标明未测，不需要真实桌面或增加自动任务。"
+    },
+    {
+      "id": "A-011",
+      "revision": 1,
+      "task": "请评审 docs/protocol/apple-first-release-proposals.md 中在 PC 画面通道复用 H3 / V2 的可选方案。0.13 RC 4 的局部视频仅启用在 Android v4。目标是 Mac 与 Windows 均能保持运动小窗外的清晰底图。现阶段只需确认方案或给出替代，不必阻塞 A-009 界面评审或更改现有客户端。",
+      "acceptance": "请确认可选 PC ALPN、dict-v1、底图与图块缓存的有效期、区域增大和解码失败的回退。未协商仍沿用原 PC 消息。用合成场景区分原始素材窗外、64 像素对齐区域外、停播后静态区的校验，注明哪些已验证。"
     }
   ],
   "replies": [
