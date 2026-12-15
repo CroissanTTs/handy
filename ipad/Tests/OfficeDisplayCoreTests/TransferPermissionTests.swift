@@ -42,6 +42,8 @@ final class TransferPermissionTests: XCTestCase {
         catch TransferError.permission {}
         do { _ = try await client.browse(nil); XCTFail("Missing browser permission") }
         catch TransferError.permission {}
+        do { _ = try await client.requestDiskAccess(writable: false); XCTFail("Missing file permission") }
+        catch TransferError.permission {}
     }
 
     func testBrowserTreeRoundTripAndReadOnlyLegacyDenied() async throws {
@@ -57,7 +59,14 @@ final class TransferPermissionTests: XCTestCase {
         for writable in [true, false] {
             let (receiver, files, _, _, _) = try await fixture(folder: root, display: false, fileWrite: writable)
             defer { receiver.stop() }
+            let review = try await files.requestDiskAccess(writable: true)
+            XCTAssertEqual(review, .unsupported)
+            do {
+                _ = try await files.browse(nil, requiringDevice: true)
+                XCTFail("Local-only Mac share must not return a different root after an access request")
+            } catch TransferError.permission {}
             let listing = try await files.browse(nil)
+            XCTAssertFalse(listing.device)
             XCTAssertEqual(listing.writable, writable)
             XCTAssertEqual(listing.page.entries.map(\.name), ["nested"])
             XCTAssertTrue(try XCTUnwrap(listing.page.entries.first).isDirectory)

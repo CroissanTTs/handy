@@ -39,6 +39,9 @@ private extension PCStream {
                 throw TransferError.protocolViolation
             }
             keys = ["type", "scope", "writable"]
+        case "request_access" where tree:
+            guard value.writable != nil else { throw TransferError.protocolViolation }
+            keys = ["type", "writable"]
         case "root": keys = ["type", "id", "name", "writable"]
         case "dir": keys = ["type", "name"]
         case "list": keys = ["type", "offset"]
@@ -201,11 +204,28 @@ public struct PCFiles {
         }
     }
 
+    /// Never reuse a review channel for browsing. A cancelled or denied request
+    /// must not start another operation, including a legacy probe.
+    public func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess {
+        try await withChannel(.fileBrowser) { channel, grant in
+            var review = PCDiskReview(writable: writable,
+                                      alreadyWritable: grant.scope == "device" && grant.writable == true)
+            try await channel.send(PCDiskReview.request(writable: writable), timeout: 10)
+            while true {
+                let data = try await channel.json(deadline: review.deadline)
+                try Task.checkCancellation()
+                if let result = try review.accept(data) { return result }
+            }
+        }
+    }
+
     /// Nil requests the root chooser, or the transfer directory when that is the sole grant.
-    public func browse(_ location: PCFileLocation?, offset: Int = 0) async throws -> PCFileListing {
+    public func browse(_ location: PCFileLocation?, offset: Int = 0,
+                       requiringDevice: Bool = false) async throws -> PCFileListing {
         guard (0...Int(Int32.max)).contains(offset) else { throw TransferError.protocolViolation }
         return try await withChannel(.fileBrowser) { channel, grant in
             let device = grant.scope == "device"
+            if requiringDevice && !device { throw TransferError.permission }
             let write = grant.writable == true
             if location == nil && device {
                 guard offset == 0 else { throw TransferError.protocolViolation }
@@ -217,7 +237,7 @@ public struct PCFiles {
                     if item.type == "end" {
                         guard item.more == false, !entries.isEmpty else { throw TransferError.protocolViolation }
                         return PCFileListing(location: nil, page: PCFilePage(entries: entries, more: false),
-                                             device: true, writable: false)
+                                             device: true, deviceWritable: write, writable: false)
                     }
                     guard let id = item.id, let label = item.name, let writable = item.writable,
                           entries.count < PCFilePage.limit, ids.insert(id).inserted else {
@@ -242,7 +262,8 @@ public struct PCFiles {
             fields["offset"] = offset
             try await channel.message(fields)
             let page = try await channel.page(tree: true)
-            return PCFileListing(location: folder, page: page, device: device, writable: write && folder.writable)
+            return PCFileListing(location: folder, page: page, device: device,
+                                 deviceWritable: device && write, writable: write && folder.writable)
         }
     }
 
@@ -314,7 +335,12 @@ extension PCStream {
             guard share.legacy else { throw TransferError.permission }
             try await message(["type": "files"])
         }
-        let request = try await receive("roots", "list", "upload", "download", tree: tree)
+        let request = try await receive("roots", "list", "upload", "download", "request_access", tree: tree)
+        if request.type == "request_access" {
+            // Mac permissions remain local-only for the lifetime of this share.
+            guard tree else { throw TransferError.protocolViolation }
+            return try await message(["type": "error", "code": -7, "message": "invalid_request"])
+        }
         if request.type == "roots" {
             guard tree else { throw TransferError.protocolViolation }
             for root in try share.roots() {

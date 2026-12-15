@@ -43,7 +43,7 @@ def app_probe(tmp_path_factory):
     return program
 
 
-def drive(program, case, folder, port, receiver=None, seen=None, closed=None, clipboard=False):
+def drive(program, case, folder, port, receiver=None, seen=None, closed=None, clipboard=False, review=None):
     if receiver:
         assert receiver.host == "127.0.0.1" and receiver.port == port
     with subprocess.Popen([program, case, str(port)], cwd=folder) as child:
@@ -57,6 +57,8 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None, cl
                             assert receiver.pc_pairs.decide(request["id"], case != "denied", clipboard)
                             marker.unlink()
                             break
+                if review:
+                    review.poll()
                 if seen and seen():
                     (folder / "input-seen").touch()
                     seen = None
@@ -329,6 +331,88 @@ def test_handycheck_retries_accept_between_plain_and_secure(app_probe, tmp_path)
         receiver.stop()
 
 
+class SyntheticDiskReview:
+    """Run the reviewed Windows inbox unchanged, with only disposable test roots."""
+    choices = ("deny", "busy", "expired", "cancel", "read", "write")
+
+    def __init__(self, receiver, folder, monkeypatch):
+        from windows import file_requests, file_transfer
+        assert receiver.host == "127.0.0.1"
+        self.folder = folder
+        self.now = 100
+        self.inbox = file_requests.Inbox(clock=lambda: self.now)
+        monkeypatch.setattr(receiver, "file_requests", self.inbox)
+        self.grants = receiver.file_grants
+        self.requests, self.answers, self.files = [], [], []
+        self.cancelled = None
+        self.saved = False
+        volume, readonly = folder / "scratch", folder / "readonly"
+        self.documents = volume / "项目"
+        self.documents.mkdir(parents=True)
+        readonly.mkdir()
+        (self.documents / "样本.bin").write_bytes(b"read-me")
+        (folder / "received").mkdir()
+        (folder / "upload.bin").write_bytes(b"from-apple")
+        monkeypatch.setattr(file_transfer, "_device_roots", lambda: {"V": (volume, True), "R": (readonly, False)})
+
+    def received(self, value):
+        kind = value["type"]
+        if kind == "request_access":
+            n = len(self.requests)
+            assert value == {"type": "request_access", "writable": n not in (0, 2)}
+            self.choice = self.choices[n]
+            if self.choice != "busy":
+                self.now += 6
+            self.requests.append(self.choice)
+        elif kind == "pc_auth" and value["codec"] == "files-v2" and self.saved:
+            # A valid save receipt remains valid if the disk is withdrawn before
+            # the first refresh. The sender must not upload a second time.
+            self.grants.revoke()
+            self.saved = False
+        elif kind in ("roots", "list", "download", "upload"):
+            self.files.append((kind, value.get("root")))
+
+    def sending(self, value):
+        if value["type"] == "waiting":
+            item = self.inbox.current()
+            assert item and self.inbox.blocked.is_set()
+            if self.choice == "expired":
+                self.now += 61
+                assert not self.inbox.decide(item, "read", 900)
+            elif self.choice == "cancel":
+                self.cancelled = item
+                (self.folder / "review-ready").touch()
+            else:
+                assert self.inbox.decide(item, self.choice, 900)
+        elif value["type"] == "access":
+            self.answers.append((value["result"], value["writable"]))
+        elif value["type"] == "saved":
+            self.saved = True
+
+    def poll(self):
+        if self.cancelled and not self.inbox.blocked.is_set():
+            assert not self.inbox.decide(self.cancelled, "write", 900) and not self.grants.entries()
+            self.cancelled = None
+            (self.folder / "review-ended").touch()
+
+    def verify(self):
+        assert self.requests == list(self.choices)
+        assert self.answers == [("denied", False), ("busy", False), ("expired", False),
+                                ("granted", False), ("granted", True)]
+        assert not self.grants.entries() and not self.inbox.blocked.is_set()
+        assert self.files == [
+            ("list", "transfer"), ("roots", None), ("list", "V"), ("list", "V"), ("download", "V"),
+            ("roots", None), ("list", "R"), ("roots", None), ("list", "V"), ("list", "V"),
+            ("upload", "V"), ("list", "transfer"),
+        ]
+        assert (self.folder / "received/样本.bin").read_bytes() == b"read-me"
+        assert (self.documents / "upload.bin").read_bytes() == b"from-apple"
+        assert not list((self.folder / "readonly").iterdir())
+        assert sorted(p.name for p in (self.folder / "Transfers").iterdir()) == ["example.txt"]
+        # One additional authentication fails closed before sending any file operation.
+        return len(self.requests) + len(self.files) + 1
+
+
 @pytest.mark.parametrize("case", ["pin", "pin_port", "pin_preferred", "hello", "approval", "denied", "address_change", "rotated",
                                   "unauthorized", "first_frame", "success", "default_port", "permanent", "drop"])
 def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
@@ -336,6 +420,9 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     setup(receiver)
     split = case == "permanent" and os.environ.get("HANDY_PC_SPLIT_FIXTURE") == "1"
     styled = split and os.environ.get("HANDY_PC_STYLED_FIXTURE") == "1"
+    review = None
+    if styled and os.environ.get("HANDY_PC_REVIEW_FIXTURE") == "1":
+        review = SyntheticDiskReview(receiver, folder, monkeypatch)
     synthetic_clipboard = ["LOOPBACK"]
     style_attempts = []
     if split:
@@ -381,6 +468,8 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
     async def receive(reader):
         value = await read(reader)
+        if review:
+            review.received(value)
         if value["type"] == "pc_auth":
             proofs.append(value)
             if case == "unauthorized" and value["codec"] == "adaptive-v3":
@@ -395,6 +484,8 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
     async def send(writer, lock, kind, value, *args, **kwargs):
         if kind == b"J":
+            if review:
+                review.sending(value)
             if case == "hello" and value["type"] == "hello":
                 value = dict(value, host="0" * 64)
             if replacement and value["type"] == "paired":
@@ -420,14 +511,15 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
     drive(app_probe, case, folder, receiver.port, receiver,
           lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events),
-          closed=first_session_closed if case == "permanent" else None, clipboard=split)
+          closed=first_session_closed if case == "permanent" else None, clipboard=split, review=review)
     expected = [] if case in ("pin", "pin_port", "pin_preferred", "hello") else ["pair"]
     session = ["adaptive-v4", "input-v1"] if split else ["adaptive-v3"]
     if case in ("first_frame", "success", "default_port", "permanent", "drop", "unauthorized"):
         expected.extend(session)
     if case == "permanent":
         if split:
-            expected.extend(["clipboard-v1"] * (4 if styled else 2) + ["files-v2"])
+            expected.extend(["clipboard-v1"] * (4 if styled else 2))
+            expected.extend(["files-v2"] * (review.verify() if review else (2 if styled else 1)))
             assert style_attempts == ([True, True] if styled else [])
             assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n混排Z"] if styled else [])
         expected.extend(session)

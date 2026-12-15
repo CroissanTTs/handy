@@ -10,7 +10,8 @@ protocol FileBrowserClient {
 
 protocol DeviceFileBrowserClient: FileBrowserClient {
     var browser: Bool { get }
-    func browse(_ location: PCFileLocation?, offset: Int) async throws -> PCFileListing
+    func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing
+    func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess
     func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String
     func download(_ name: String, from location: PCFileLocation, to folder: URL,
                   progress: @escaping FileProgress) async throws -> String
@@ -23,15 +24,15 @@ struct FileTarget: Identifiable {
     let address: String
     let model: FileBrowserModel
 
-    @MainActor init(address: String, client: any FileBrowserClient) {
+    @MainActor init(address: String, client: any FileBrowserClient, allowDiskRequests: Bool = true) {
         self.address = address
-        model = FileBrowserModel(client)
+        model = FileBrowserModel(client, allowDiskRequests: allowDiskRequests)
     }
 }
 
 @MainActor
 final class FileBrowserModel: ObservableObject {
-    private enum Phase { case idle, listing, uploading, downloading, refreshingAfterSave }
+    private enum Phase { case idle, listing, uploading, downloading, refreshingAfterSave, requesting, verifying }
     private let client: any FileBrowserClient
     private let browser: (any DeviceFileBrowserClient)?
     @Published private(set) var location: PCFileLocation?
@@ -51,8 +52,13 @@ final class FileBrowserModel: ObservableObject {
     private var operation: Task<Void, Never>?
     private var token = UUID()
     private var closed = false
+    private var allowDiskRequests: Bool
+    private var hasFileGrant = false
+    private var deviceWritable = false
+    private var usedBrowser = false
 
-    init(_ client: any FileBrowserClient) {
+    init(_ client: any FileBrowserClient, allowDiskRequests: Bool = true) {
+        self.allowDiskRequests = allowDiskRequests
         self.client = client
         browser = client as? any DeviceFileBrowserClient
         legacy = browser?.browser != true
@@ -61,6 +67,10 @@ final class FileBrowserModel: ObservableObject {
 
     var busy: Bool { phase != .idle }
     var canUpload: Bool { !busy && !closed && writable && (legacy || location != nil) }
+    var canRequestDisk: Bool {
+        guard allowDiskRequests, !busy, !closed, hasFileGrant, !legacy, unconfirmedName == nil else { return false }
+        return !deviceWritable
+    }
     var hasParent: Bool { location != nil && (device || location?.path.isEmpty == false) }
     var trail: [String] {
         guard let location else { return [legacy ? "传输目录" : "所有位置"] }
@@ -71,6 +81,8 @@ final class FileBrowserModel: ObservableObject {
         return progress.completed == progress.total
     }
     var cancelTitle: String {
+        if phase == .requesting { return "取消申请" }
+        if phase == .verifying { return "停止核对" }
         if phase == .refreshingAfterSave { return "停止刷新" }
         return awaitingReceipt ? "停止等待" : "取消"
     }
@@ -106,13 +118,67 @@ final class FileBrowserModel: ObservableObject {
         show(nil)
     }
 
-    private func update(_ target: PCFileLocation?, offset: Int) async throws {
+    private func discardLocations() {
+        hasFileGrant = false
+        deviceWritable = false
+        writable = false
+        device = false
+        location = nil
+        entries = []
+        more = false
+        offset = 0
+        offerLegacy = false
+    }
+
+    /// A receipt can never unlock an existing directory or repeat a transfer.
+    /// Only explicitly opening a root from the new listing permits a file action.
+    func requestDiskAccess(writable: Bool) {
+        guard canRequestDisk, let browser, !device || writable else { return }
+        let choice = writable ? "上传和下载" : "只读浏览"
+        run(.requesting, "申请\(choice)，等待对方在电脑上确认，最长 60 秒…") { model, _ in
+            let answer = try await browser.requestDiskAccess(writable: writable)
+            try Task.checkCancellation()
+            switch answer {
+            case .granted(let canWrite):
+                model.discardLocations()
+                model.phase = .verifying
+                model.status = "对方已回复，正在重新核对磁盘权限…"
+                try await model.update(nil, offset: 0, reviewedWrite: canWrite)
+                let writableRoot = model.entries.contains { $0.root?.writable == true }
+                if !writableRoot { return "当前磁盘只读，请选择位置下载文件" }
+                return "已获临时磁盘访问，请选择位置，上传以各目录权限为准"
+            case .denied:
+                model.hasError = true
+                return "对方未同意磁盘申请，原有文件权限不变"
+            case .expired:
+                model.hasError = true
+                return "申请已过期。请先确认对方能在电脑上审批"
+            case .busy:
+                model.hasError = true
+                return "对方正在处理其他申请，稍后可手动申请"
+            case .unsupported:
+                model.hasError = true
+                model.allowDiskRequests = false
+                return "此版本不支持在线申请，请在对方电脑本机开放磁盘，再刷新位置"
+            }
+        }
+    }
+
+    private func update(_ target: PCFileLocation?, offset: Int, reviewedWrite: Bool? = nil) async throws {
         let page: PCFilePage
         if let browser, !legacy {
-            let listing = try await browser.browse(target, offset: offset)
+            let listing = try await browser.browse(target, offset: offset, requiringDevice: reviewedWrite != nil)
             try Task.checkCancellation()
+            if let reviewedWrite {
+                guard listing.device, listing.location == nil,
+                      reviewedWrite || !listing.deviceWritable
+                else { throw TransferError.permission }
+            }
+            hasFileGrant = true
+            usedBrowser = true
             location = listing.location
             device = listing.device
+            deviceWritable = listing.deviceWritable
             writable = listing.writable
             page = listing.page
         } else {
@@ -135,7 +201,7 @@ final class FileBrowserModel: ObservableObject {
             } catch TransferError.permission {
                 // Old Mac receivers also use -2 for unknown codecs. Never infer a
                 // protocol downgrade from that ambiguous response or repeat an operation.
-                model.offerLegacy = !model.legacy && target == nil && model.location == nil && model.entries.isEmpty
+                model.offerLegacy = !model.legacy && !model.usedBrowser && target == nil && model.location == nil && model.entries.isEmpty
                 model.writable = false
                 throw TransferError.permission
             }
@@ -194,7 +260,9 @@ final class FileBrowserModel: ObservableObject {
             model.status = receipt + "，正在刷新列表…"
             do { try await model.update(folder, offset: 0) }
             catch {
-                if let transfer = error as? TransferError, transfer == .permission { model.writable = false }
+                if let transfer = error as? TransferError, transfer == .permission {
+                    model.discardLocations()
+                }
                 model.hasError = !Task.isCancelled
                 if !model.closed && !Task.isCancelled { model.certificateChange = error as? PCFingerprintChange }
                 return receipt + "。列表尚未刷新。"
@@ -234,7 +302,9 @@ final class FileBrowserModel: ObservableObject {
                 try Task.checkCancellation()
                 self.status = try await action(self) { sent, total in sender.yield((sent, total)) }
             } catch is CancellationError {
-                switch phase {
+                switch self.phase {
+                case .requesting: self.status = "已取消申请。若对方已确认，请刷新核对位置"
+                case .verifying: self.status = "已停止核对，请刷新位置确认权限"
                 case .uploading: self.status = "已取消上传"
                 case .downloading: self.status = "已取消下载，未保存新文件"
                 default: self.status = "已取消刷新"
@@ -242,8 +312,20 @@ final class FileBrowserModel: ObservableObject {
             } catch {
                 self.hasError = true
                 if !self.closed && !Task.isCancelled { self.certificateChange = error as? PCFingerprintChange }
-                self.status = self.certificateChange?.description ?? (error as? TransferError)?.errorDescription
-                    ?? "文件不可用或连接失败，请刷新重试"
+                let transfer = error as? TransferError
+                if (self.usedBrowser && transfer == .permission) || self.certificateChange != nil || transfer == .identity {
+                    self.discardLocations()
+                }
+                if self.certificateChange == nil, transfer != .identity, self.phase == .verifying {
+                    self.status = "磁盘权限已变化或位置核对失败，请刷新。未开始传输"
+                } else if self.phase == .requesting && transfer == .timeout {
+                    self.status = "磁盘申请超时，请刷新位置核对结果"
+                } else if self.phase == .requesting && transfer == .peer {
+                    self.status = "申请未完成，请在对方电脑本机核对文件权限"
+                } else {
+                    self.status = self.certificateChange?.description ?? transfer?.errorDescription
+                        ?? "文件不可用或连接失败，请刷新重试"
+                }
             }
         }
     }
@@ -276,6 +358,7 @@ struct FileBrowser: View {
     @State private var pickedLegacy = false
     @State private var appeared = false
     @State private var failedSelection = false
+    @State private var requestingDisk = false
 
     init(target: FileTarget) {
         address = target.address
@@ -357,6 +440,17 @@ struct FileBrowser: View {
             }
         }
         .alert("无法读取所选文件或文件夹", isPresented: $failedSelection) { Button("好") {} }
+        .confirmationDialog("申请临时磁盘访问", isPresented: $requestingDisk, titleVisibility: .visible) {
+            if !model.device {
+                Button("只读浏览") { model.requestDiskAccess(writable: false) }
+                    .accessibilityIdentifier("files.askRead")
+            }
+            Button("申请上传和下载") { model.requestDiskAccess(writable: true) }
+                .accessibilityIdentifier("files.askWrite")
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("由对方在电脑上选择范围和时间，审批期间远程操作会暂停。上传需要单独批准。")
+        }
     }
 
     private var controls: some View {
@@ -413,6 +507,14 @@ struct FileBrowser: View {
         Button(model.unconfirmedName == nil ? "刷新" : "刷新核对") { model.load(0) }
             .buttonStyle(.bordered)
             .accessibilityIdentifier("files.refresh")
+        if model.canRequestDisk {
+            Button { requestingDisk = true } label: {
+                Text(model.device ? "申请上传" : "申请磁盘访问").fixedSize()
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("files.askAccess")
+            .accessibilityHint("申请对方临时开放本地磁盘，等待对方在电脑上确认")
+        }
     }
 
     private var transferProgress: some View {

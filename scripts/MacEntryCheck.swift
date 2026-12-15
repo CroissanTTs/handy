@@ -299,19 +299,35 @@ struct MacEntryCheck {
             var legacyRequests = 0
             var writes = [PCFileLocation]()
             var revoked = false
-            func browse(_ location: PCFileLocation?, offset: Int) async throws -> PCFileListing {
-                guard !revoked else { throw TransferError.permission }
+            var device = true
+            var allowWrite = true
+            var waits = false
+            var receipt = PCDiskAccess.denied
+            var requests = [Bool]()
+            var probes = [Bool]()
+            func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess {
+                requests.append(writable)
+                if waits { try? await Task.sleep(nanoseconds: 4_000_000_000) }
+                return receipt
+            }
+            func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing {
+                probes.append(requiringDevice)
+                guard !revoked, !requiringDevice || device else { throw TransferError.permission }
+                if !device {
+                    return PCFileListing(location: try PCFileLocation(root: "transfer", label: "示例", writable: true),
+                                         page: PCFilePage(entries: [], more: false), device: false, deviceWritable: false, writable: true)
+                }
                 guard offset == 0 else { throw TransferError.protocolViolation }
                 let entries: [PCFileEntry]
                 if let location {
                     entries = location.path.isEmpty ? [try PCFileEntry("目录", size: 0, directory: true)] : []
                 } else {
                     entries = try ["X", "Y"].map {
-                        PCFileEntry(root: try PCFileLocation(root: $0, label: $0, writable: $0 == "Y"))
+                        PCFileEntry(root: try PCFileLocation(root: $0, label: $0, writable: $0 == "Y" && allowWrite))
                     }
                 }
                 return PCFileListing(location: location, page: PCFilePage(entries: entries, more: false),
-                                     device: true, writable: location?.writable == true)
+                                     device: true, deviceWritable: allowWrite, writable: allowWrite && location?.writable == true)
             }
             func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String {
                 writes.append(location)
@@ -337,6 +353,85 @@ struct MacEntryCheck {
             guard ready() else { throw Failure("File state did not settle") }
         }
         let selection = FileManager.default.temporaryDirectory.appendingPathComponent("测试.bin")
+        let request = BrowserProbe()
+        request.device = false
+        let requesting = FileBrowserModel(request)
+        guard !requesting.canRequestDisk else { throw Failure("Offered access before a signed file listing") }
+        requesting.load(0)
+        try waitUntil { !requesting.busy }
+        guard requesting.canRequestDisk, requesting.canUpload else { throw Failure("Transfer grant missing") }
+        for decision in [PCDiskAccess.denied, .expired, .busy] {
+            request.receipt = decision
+            requesting.requestDiskAccess(writable: false)
+            requesting.requestDiskAccess(writable: true)
+            try waitUntil { !requesting.busy }
+            guard requesting.hasError, requesting.canUpload, requesting.canRequestDisk, request.probes == [false],
+                  request.requests.last == false, requesting.location?.root == "transfer", !requesting.offerLegacy
+            else { throw Failure("Denied review changed the original folder or retried") }
+        }
+        request.receipt = .granted(writable: true)
+        request.waits = true
+        requesting.requestDiskAccess(writable: true)
+        try waitUntil { request.requests.count == 4 }
+        guard !requesting.canUpload, requesting.cancelTitle == "取消申请" else { throw Failure("Review not isolated") }
+        requesting.cancel()
+        try waitUntil { !requesting.busy }
+        guard request.probes == [false], !requesting.device, requesting.status.contains("已取消申请") else {
+            throw Failure("Delayed grant was accepted after cancellation")
+        }
+        request.waits = false
+        requesting.requestDiskAccess(writable: true)
+        try waitUntil { !requesting.busy }
+        guard request.probes == [false, true], requesting.entries.isEmpty, !requesting.canUpload,
+              !requesting.offerLegacy, requesting.hasError, !requesting.device else {
+            throw Failure("Grant receipt bypassed fresh device authentication")
+        }
+        requesting.load(0)
+        try waitUntil { !requesting.busy }
+        request.receipt = .granted(writable: false)
+        request.device = true
+        request.allowWrite = false
+        requesting.requestDiskAccess(writable: true)
+        try waitUntil { !requesting.busy }
+        guard requesting.device, requesting.canRequestDisk, requesting.entries.count == 2,
+              !requesting.entries.contains(where: { $0.root?.writable == true }),
+              requesting.status.contains("只读"), request.probes.last == true else {
+            throw Failure("Read-only response to a write request must stay read-only")
+        }
+        requesting.open(requesting.entries[1])
+        try waitUntil { !requesting.busy }
+        requesting.transfer(selected: selection, download: nil)
+        guard request.writes.isEmpty, !requesting.canUpload else { throw Failure("Read-only write") }
+        request.receipt = .granted(writable: true)
+        request.allowWrite = true
+        requesting.requestDiskAccess(writable: true)
+        try waitUntil { !requesting.busy }
+        guard requesting.location == nil, requesting.entries.last?.root?.writable == true,
+              !requesting.canRequestDisk, request.writes.isEmpty else { throw Failure("Changed grant reused folder") }
+        requesting.open(requesting.entries[1])
+        try waitUntil { !requesting.busy }
+        guard requesting.canUpload else { throw Failure("Fresh writable root missing") }
+        request.revoked = true
+        requesting.load(0)
+        try waitUntil { !requesting.busy }
+        guard requesting.location == nil, requesting.entries.isEmpty, !requesting.canUpload, !requesting.offerLegacy,
+              requesting.hasError, request.legacyRequests == 0 else { throw Failure("Revoked disk still actionable") }
+        request.revoked = false
+        request.device = false
+        requesting.load(0)
+        try waitUntil { !requesting.busy }
+        request.receipt = .unsupported
+        requesting.requestDiskAccess(writable: false)
+        try waitUntil { !requesting.busy }
+        guard !requesting.canRequestDisk, !requesting.offerLegacy, requesting.status.contains("本机"),
+              request.legacyRequests == 0 else { throw Failure("Unsupported request downgraded to files-v1") }
+        let mac = FileBrowserModel(request, allowDiskRequests: false)
+        mac.load(0)
+        try waitUntil { !mac.busy }
+        guard !mac.canRequestDisk, !FileBrowserModel(FileProbe.interrupted).canRequestDisk
+        else { throw Failure("Review on a known manual-only receiver") }
+        print("Disk request denial, cancellation, fresh permission, upgrade and withdrawal passed")
+
         let probe = BrowserProbe()
         let browser = FileBrowserModel(probe)
         browser.load(0)

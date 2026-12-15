@@ -36,6 +36,69 @@ struct MacConnectionCheck {
         if !condition { throw Failure(reason: reason) }
     }
 
+    // This process runs in a temporary directory with a synthetic, paired receiver.
+    static func exerciseDiskReview(_ model: FileBrowserModel) async throws {
+        func idle() async throws { try await waitFor { !model.busy } }
+        func open(root: String? = nil, name: String = "") async throws {
+            guard let row = model.entries.first(where: { root != nil ? $0.root?.root == root : $0.name == name }) else {
+                throw Failure(reason: "Missing synthetic file row")
+            }
+            model.open(row)
+            try await idle()
+            try require(!model.hasError && model.device, "Cannot open approved location")
+        }
+        for (writable, hint) in [(false, "未同意"), (true, "处理其他"), (false, "过期")] {
+            try require(model.canRequestDisk, "Disk request not available")
+            model.requestDiskAccess(writable: writable)
+            try await idle()
+            try require(model.hasError && model.status.contains(hint) && !model.device &&
+                        model.entries.contains { $0.name == "example.txt" }, "Incorrect unsuccessful review")
+        }
+        model.requestDiskAccess(writable: true)
+        try await waitFor { FileManager.default.fileExists(atPath: "review-ready") }
+        model.cancel()
+        try await waitFor { !model.busy && FileManager.default.fileExists(atPath: "review-ended") }
+        try require(model.status.contains("取消申请") && !model.device, "Review remained active after cancel")
+
+        model.requestDiskAccess(writable: true)
+        try await idle()
+        try require(model.device && !model.canUpload && model.canRequestDisk &&
+                    !model.entries.contains { $0.root?.writable == true }, "Read-only decision was widened")
+        try await open(root: "V")
+        try await open(name: "项目")
+        let upload = URL(fileURLWithPath: "upload.bin")
+        model.transfer(selected: upload, download: nil)
+        try require(!model.busy && !model.canUpload, "Read-only upload attempted")
+        guard let sample = model.entries.first(where: { $0.name == "样本.bin" }) else {
+            throw Failure(reason: "Missing synthetic download")
+        }
+        let output = URL(fileURLWithPath: "received", isDirectory: true)
+        model.transfer(selected: output, download: sample)
+        try await idle()
+        let bytes = try Data(contentsOf: output.appendingPathComponent(sample.name))
+        try require(!model.hasError && bytes == Data("read-me".utf8), "Download failed")
+
+        model.requestDiskAccess(writable: true)
+        try await idle()
+        try require(!model.hasError && model.device && model.location == nil && !model.canUpload,
+                    "Write request did not return to the root chooser")
+        try await open(root: "R")
+        try require(!model.canUpload && !model.canRequestDisk, "Read-only volume offered write escalation")
+        model.goUp()
+        try await idle()
+        try await open(root: "V")
+        try await open(name: "项目")
+        try require(model.canUpload, "Fresh write approval unavailable")
+        model.transfer(selected: upload, download: nil)
+        try await idle()
+        try require(model.hasError && model.status.contains("已校验并保存") && model.entries.isEmpty &&
+                    !model.canUpload && !model.offerLegacy, "Withdrawal lost the receipt or retained access")
+        model.load(0)
+        try await idle()
+        try require(!model.hasError && !model.device && model.entries.map(\.name) == ["example.txt"],
+                    "Explicit refresh did not recover transfer access")
+    }
+
     static func waitFor(seconds: TimeInterval = 15, _ condition: () -> Bool) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
         while !condition() {
@@ -340,6 +403,15 @@ struct MacConnectionCheck {
                 try require(!model.hasError && !model.legacy && !model.device &&
                             model.entries.contains(where: { $0.name == "example.txt" }),
                             "Windows v2 transfer directory unavailable")
+                if ProcessInfo.processInfo.environment["HANDY_PC_REVIEW_FIXTURE"] == "1" {
+                    try await exerciseDiskReview(model)
+                } else if ProcessInfo.processInfo.environment["HANDY_PC_STYLED_FIXTURE"] == "1" {
+                    model.requestDiskAccess(writable: false)
+                    try await waitFor { !model.busy }
+                    try require(model.hasError && !model.canRequestDisk && !model.offerLegacy &&
+                                model.status.contains("本机") && model.entries.first?.name == "example.txt",
+                                "Unsupported receiver did not preserve transfer-only scope")
+                }
                 remote.fileTarget = nil
             }
             remote.input(.click(73, 75, 1, true))

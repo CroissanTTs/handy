@@ -13,6 +13,7 @@ import tempfile
 REVIEWED = "7005afeb370452cc33db9f0c0e2f87faba6dc3bd"
 REVIEWED_RC = "952fc753356ca8de511b7d409ec1c69b74e61d17"
 REVIEWED_013 = "caefa1212249f0fbf26a2b0aa4bfe7356bf12e16"
+REVIEWED_013_RC2 = "3999bd4a3d9fe4a3b8acb66dbb30d1b2bbdca997"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "test_no_listener[shortcuts]",
@@ -35,14 +36,19 @@ def main():
                         help="only check live display budgets with the 0.12 client and receiver")
     checks.add_argument("--rc13", action="store_true",
                         help="check Windows 0.13 RC 1, including authorized styled clipboard writes in memory")
+    checks.add_argument("--rc13-2", dest="rc2", action="store_true",
+                        help="check 0.13 RC 2 with a temporary disk review and synthetic roots")
     args = parser.parse_args()
+    styled = args.rc13 or args.rc2
     reviewed = REVIEWED_RC if args.rc or args.rc_media or args.rc_rate else REVIEWED
-    for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE"):
+    for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_REVIEW_FIXTURE"):
         os.environ.pop(flag, None)
-    if args.rc13:
-        reviewed = REVIEWED_013
+    if args.rc2:
+        os.environ["HANDY_PC_REVIEW_FIXTURE"] = "1"
+    if styled:
+        reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
         os.environ["HANDY_PC_STYLED_FIXTURE"] = "1"
-    if args.rc or args.rc_rate or args.rc13:
+    if args.rc or args.rc_rate or styled:
         os.environ["HANDY_PC_SPLIT_FIXTURE"] = "1"
     os.chdir(ROOT)
     os.nice(15)
@@ -72,7 +78,10 @@ def main():
         from windows import office_server
 
         modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
-        if args.rc13:
+        if args.rc2:
+            from windows import file_requests, file_grants, file_transfer
+            modules.extend([file_requests, file_grants, file_transfer])
+        if styled:
             from windows import mobile_clipboard, pc_clipboard
             modules.extend([mobile_clipboard, pc_clipboard])
         for module in modules:
@@ -94,9 +103,9 @@ def main():
         if args.rc_rate:
             cases = ["scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[permanent]",
                      "scripts/test_apple_loopback.py::test_windows_mac_live_video"]
-        if args.rc or args.rc_rate or args.rc13:
+        if args.rc or args.rc_rate or styled:
             cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
-        if args.rc_media or args.rc13:
+        if args.rc_media or styled:
             cases.append("scripts/test_apple_loopback.py::test_mac_scroll_replay")
         return pytest.main(["-q", "--import-mode=importlib", "--tb=short", *cases])
 

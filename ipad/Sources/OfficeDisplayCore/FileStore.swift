@@ -116,6 +116,8 @@ public struct PCFileListing: Sendable {
     public let location: PCFileLocation?
     public let page: PCFilePage
     public let device: Bool
+    /// Host-wide permission, independent of an individual read-only volume.
+    public let deviceWritable: Bool
     public let writable: Bool
 }
 
