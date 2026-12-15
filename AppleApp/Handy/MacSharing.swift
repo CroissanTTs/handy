@@ -22,6 +22,7 @@ protocol MacListener: AnyObject {
     func stop()
     func inviteController()
     func revokeController()
+    func revokeClipboard()
     func decide(_ id: UUID, allow: Bool)
 }
 
@@ -45,6 +46,7 @@ struct MacSharingAccess {
     let folder: URL?
     var deviceFiles = false
     var fileWrite = false
+    var clipboard = false
 
     func canStart(screen: @autoclosure () -> Bool, input: @autoclosure () -> Bool) -> Bool {
         (display || control || folder != nil || deviceFiles) && (!display || screen()) && (!control || input())
@@ -54,6 +56,7 @@ struct MacSharingAccess {
         var access = [String]()
         if display { access.append("查看主屏幕") }
         if control { access.append(display ? "使用键鼠和文字输入（可单独控制）" : "使用键鼠和文字输入（不共享画面）") }
+        if display && control && clipboard { access.append("主设备可手动读写剪贴板") }
         let permission = fileWrite ? "浏览、下载并新增文件" : "浏览和下载文件（只读）"
         if deviceFiles { access.append("在本机可访问的卷中" + permission) }
         if let folder { access.append("在「\(folder.lastPathComponent)」及子目录中" + permission) }
@@ -75,6 +78,7 @@ struct MacHostSetup {
     var fileWrite = false
     let allowDisplay: Bool
     let allowInput: Bool
+    var clipboard: MacClipboardAccess?
     let controllerSize: MacReceiver.ControllerSize
     let readCursor: MacReceiver.ReadCursor
     let capture: MacReceiver.Capture
@@ -92,7 +96,7 @@ struct MacHostSetup {
         }
         return try MacReceiver(identity: identity, sharedFolder: sharedFolder,
                                deviceFiles: deviceFiles, fileWrite: fileWrite, allowDisplay: allowDisplay,
-                               allowInput: allowInput, controllerSize: controllerSize,
+                               allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
                                readCursor: readCursor, capture: capture, input: input, event: event)
     }
 }
@@ -107,6 +111,7 @@ private final class Sharing: ObservableObject {
     @Published private(set) var companion: MacCompanionState = .closed
     @Published private(set) var resizing = false
     @Published var control = false
+    @Published var clipboard = false
     @Published var display = true
     @Published var folder: URL?
     @Published var deviceFiles = false
@@ -129,7 +134,7 @@ private final class Sharing: ObservableObject {
 
     var access: MacSharingAccess {
         MacSharingAccess(display: display, control: control, folder: folder,
-                         deviceFiles: deviceFiles, fileWrite: fileWrite)
+                         deviceFiles: deviceFiles, fileWrite: fileWrite, clipboard: clipboard)
     }
 
     var indicator: String {
@@ -181,6 +186,7 @@ private final class Sharing: ObservableObject {
 
     func start(synthetic: Bool) {
         guard receiver == nil else { return }
+        if synthetic || !display || !control { clipboard = false }
         if synthetic {
             control = false
             folder = nil
@@ -197,6 +203,8 @@ private final class Sharing: ObservableObject {
                                      deviceFiles: !synthetic && deviceFiles, fileWrite: !synthetic && fileWrite,
                                      allowDisplay: synthetic || display,
                                      allowInput: synthetic || control,
+                                     clipboard: clipboard ? MacClipboardAccess(read: DeviceClipboard.read,
+                                                                              write: DeviceClipboard.write) : nil,
                                      controllerSize: { [weak self] in self?.controllerSize() },
                                      readCursor: { [weak self] in self?.readCursor() },
                                      capture: { [weak self] in
@@ -262,6 +270,7 @@ private final class Sharing: ObservableObject {
         approved = false
         synthetic = false
         control = false
+        clipboard = false
         folder = nil
         deviceFiles = false
         fileWrite = false
@@ -656,6 +665,13 @@ private struct ActiveSharing: View {
                 CompanionControls(sharing: sharing)
             }
             Section {
+                if sharing.clipboard {
+                    Button("立即撤销剪贴板权限") {
+                        sharing.receiver?.revokeClipboard()
+                        sharing.clipboard = false
+                    }
+                    .accessibilityIdentifier("share.revokeClipboard")
+                }
                 Button("停止接收并撤销授权", role: .destructive) { sharing.stop() }
                 Text("主设备可在停止接收前重新连接。切换共享权限需先手动停止。").font(.caption)
                 if let receiver = sharing.receiver {
@@ -787,6 +803,15 @@ private struct HostPermissions: View {
                     }
                 }
                 Toggle("允许已批准的设备使用键鼠和文字输入", isOn: $sharing.control).disabled(!input)
+                    .onChange(of: sharing.control) { if !$0 { sharing.clipboard = false } }
+                if sharing.display && sharing.control {
+                    Toggle("允许主设备手动交换剪贴板文字", isOn: $sharing.clipboard)
+                        .accessibilityIdentifier("share.clipboard")
+                    if sharing.clipboard {
+                        Text("主设备可在共享桌面期间读取当前剪贴板文字，或用文字及基础格式替换它。请先移除敏感内容。")
+                            .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if !sharing.display {
                     Text("只需控制时请勾选键鼠和文字输入。对方能操作此 Mac，收不到屏幕画面。").font(.caption)
                 }

@@ -3,6 +3,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import socket
@@ -27,15 +28,22 @@ def app_probe(tmp_path_factory):
     build = ["swift", "build", "-j", "1", "--package-path", "ipad"]
     subprocess.run(build + ["--target", "OfficeDisplayCore"], cwd=ROOT, check=True)
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
-    subprocess.run(["xcrun", "swiftc", "-j", "1", "-target", platform.machine() + "-apple-macosx13.0",
+    runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework/macos-arm64_x86_64"
+    libraries = []
+    if runtime.is_dir():
+        libraries = ["-I", runtime / "Headers", runtime / "libHandyWhisperRuntime.a", "-lc++", "-lz",
+                     "-framework", "Accelerate", "-framework", "CoreML",
+                     "-framework", "AudioToolbox", "-framework", "CoreAudio"]
+    target = platform.machine() + ("-apple-macosx13.4" if libraries else "-apple-macosx13.0")
+    subprocess.run(["xcrun", "swiftc", "-j", "1", "-target", target,
                     "-parse-as-library", "-whole-module-optimization", "-D", "HANDY_ENTRY_CHECK",
                     "-I", products / "Modules", *sorted((products / "OfficeDisplayCore.build").glob("*.swift.o")),
-                    *sorted((ROOT / "AppleApp" / "Handy").glob("*.swift")),
+                    *libraries, *sorted((ROOT / "AppleApp" / "Handy").glob("*.swift")),
                     "scripts/MacConnectionCheck.swift", "-o", program], cwd=ROOT, check=True)
     return program
 
 
-def drive(program, case, folder, port, receiver=None, seen=None, closed=None):
+def drive(program, case, folder, port, receiver=None, seen=None, closed=None, clipboard=False):
     if receiver:
         assert receiver.host == "127.0.0.1" and receiver.port == port
     with subprocess.Popen([program, case, str(port)], cwd=folder) as child:
@@ -46,7 +54,7 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None):
                 if receiver and marker.exists() and case != "approval":
                     for request in receiver.pc_pairs.reviews():
                         if request["address"] == "127.0.0.1" and request["check"] == marker.read_text():
-                            assert receiver.pc_pairs.decide(request["id"], case != "denied", False)
+                            assert receiver.pc_pairs.decide(request["id"], case != "denied", clipboard)
                             marker.unlink()
                             break
                 if seen and seen():
@@ -326,6 +334,21 @@ def test_handycheck_retries_accept_between_plain_and_secure(app_probe, tmp_path)
 def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
+    split = case == "permanent" and os.environ.get("HANDY_PC_SPLIT_FIXTURE") == "1"
+    synthetic_clipboard = ["LOOPBACK"]
+    if split:
+        # Only an in-memory implementation, and only in this loopback receiver.
+        assert receiver.host == "127.0.0.1"
+        from windows import pc_clipboard
+        def exchange(value=None):
+            if value is None:
+                return synthetic_clipboard[-1]
+            assert isinstance(value, str)
+            synthetic_clipboard.append(value)
+        monkeypatch.setattr(pc_clipboard, "clipboard", exchange)
+        transfer = folder / "Transfers"
+        transfer.mkdir(exist_ok=True)
+        (transfer / "example.txt").write_text("Sample", encoding="utf-8")
     read, write = receiver._read, receiver._write
     proofs, pongs, viewers, configs = [], [], [], []
     replacement = rotated_loopback_context(folder) if case == "rotated" else None
@@ -371,14 +394,22 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
     drive(app_probe, case, folder, receiver.port, receiver,
           lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events),
-          closed=first_session_closed if case == "permanent" else None)
+          closed=first_session_closed if case == "permanent" else None, clipboard=split)
     expected = [] if case in ("pin", "pin_port", "pin_preferred", "hello") else ["pair"]
+    session = ["adaptive-v4", "input-v1"] if split else ["adaptive-v3"]
     if case in ("first_frame", "success", "default_port", "permanent", "drop", "unauthorized"):
-        expected.append("adaptive-v3")
+        expected.extend(session)
     if case == "permanent":
-        expected.append("adaptive-v3")
+        if split:
+            expected.extend(["clipboard-v1", "clipboard-v1", "files-v2"])
+            assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"]
+        expected.extend(session)
         assert len(captures) == 2 and not receiver.pc_pairs.reviews()
     assert [p["codec"] for p in proofs] == expected
+    if split:
+        parents = [p["session"] for p in proofs if p["codec"] == "input-v1"]
+        assert len(set(parents)) == 2
+        assert len(configs) == 2 and all(c.get("input") is True for c in configs)
     if len(expected) >= 2:
         assert len({p["key"] for p in proofs}) == 1
         assert len({p["signature"] for p in proofs}) == len(proofs)

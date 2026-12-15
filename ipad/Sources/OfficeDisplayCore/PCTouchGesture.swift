@@ -30,7 +30,7 @@ public struct PCScrollMotion {
 /// Recreate only after all fingers leave. A frame refresh must not reset a live gesture.
 public struct PCTouchGesture {
     public enum Surface: Equatable {
-        case desktop(width: Int, height: Int)
+        case desktop(width: Int, height: Int, stretch: Bool = false)
         case trackpad
     }
 
@@ -44,8 +44,8 @@ public struct PCTouchGesture {
 
     public init(surface: Surface, bounds: CGRect) {
         switch surface {
-        case .desktop(let width, let height):
-            viewport = DesktopViewport(desktopWidth: width, desktopHeight: height, in: bounds)
+        case .desktop(let width, let height, let stretch):
+            viewport = DesktopViewport(desktopWidth: width, desktopHeight: height, in: bounds, stretch: stretch)
             area = viewport?.rect ?? .zero
         case .trackpad:
             viewport = nil

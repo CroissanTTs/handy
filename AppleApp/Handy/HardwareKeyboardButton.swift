@@ -1,0 +1,152 @@
+#if os(iOS)
+import OfficeDisplayCore
+import SwiftUI
+import UIKit
+
+/// The visible keyboard button itself owns first responder. It never installs
+/// a window monitor and cannot intercept typing in the local draft field.
+struct HardwareKeyboardButton: UIViewRepresentable {
+    let command: PCKeyboard.Command
+    let send: (PCInput) -> Void
+
+    func makeUIView(context: Context) -> KeyTarget {
+        KeyTarget(command: command, send: send)
+    }
+
+    func updateUIView(_ view: KeyTarget, context: Context) {
+        view.apply(command: command, send: send)
+    }
+
+    static func dismantleUIView(_ view: KeyTarget, coordinator: ()) { view.finish() }
+
+    final class KeyTarget: UIButton {
+        private var command: PCKeyboard.Command
+        private var keyboard: PCHardwareKeyboard
+        private var send: (PCInput) -> Void
+        private var captured = Set<Int>()
+        private var activating = false
+
+        init(command: PCKeyboard.Command, send: @escaping (PCInput) -> Void) {
+            self.command = command
+            keyboard = PCHardwareKeyboard(command: command)
+            self.send = send
+            super.init(frame: .zero)
+            configuration = .tinted()
+            accessibilityIdentifier = "desktop.hardwareKeyboard"
+            refresh()
+            addTarget(self, action: #selector(toggle), for: .touchUpInside)
+            NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
+                                                   name: UIScene.willDeactivateNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
+                                                   name: UIWindow.didResignKeyNotification, object: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        func apply(command: PCKeyboard.Command, send: @escaping (PCInput) -> Void) {
+            if command != self.command {
+                finish()
+                keyboard = PCHardwareKeyboard(command: command)
+                self.command = command
+            }
+            self.send = send
+        }
+
+        override var canBecomeFirstResponder: Bool { activating || isFirstResponder }
+
+        @objc private func toggle() {
+            if isFirstResponder { finish() }
+            else if window?.isKeyWindow == true, window?.windowScene?.activationState == .foregroundActive {
+                activating = true
+                defer { activating = false }
+                _ = becomeFirstResponder()
+            }
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            guard activating else { return false }
+            let ok = super.becomeFirstResponder()
+            refresh()
+            return ok
+        }
+
+        override func resignFirstResponder() -> Bool {
+            releaseKeys()
+            let ok = super.resignFirstResponder()
+            refresh()
+            return ok
+        }
+
+        private func refresh() {
+            let on = isFirstResponder
+            configuration = on ? .filled() : .tinted()
+            configuration?.image = UIImage(systemName: on ? "keyboard.fill" : "keyboard")
+            accessibilityLabel = on ? "停止转发实体键盘" : "转发实体键盘"
+            accessibilityHint = "再次点按或按 Command 加句号退出，中文请用文字框"
+            accessibilityValue = on ? "已开启" : "已关闭"
+        }
+
+        private func releaseKeys() {
+            captured.removeAll()
+            keyboard.release().forEach(send)
+        }
+
+        func finish() {
+            if isFirstResponder { _ = resignFirstResponder() } else { releaseKeys() }
+        }
+
+        override func willMove(toWindow newWindow: UIWindow?) {
+            if window !== newWindow { finish() }
+            super.willMove(toWindow: newWindow)
+        }
+
+        @objc private func deactivate(_ note: Notification) {
+            if let lost = note.object as? UIWindow, lost === window { finish() }
+            if let scene = note.object as? UIScene, scene === window?.windowScene { finish() }
+        }
+
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            guard isFirstResponder, window?.isKeyWindow == true, window?.windowScene?.activationState == .foregroundActive else {
+                return super.pressesBegan(presses, with: event)
+            }
+            var local = presses
+            for press in presses {
+                guard let key = press.key else { continue }
+                let usage = Int(key.keyCode.rawValue)
+                var flags: PCHardwareKeyboard.Modifiers = []
+                if key.modifierFlags.contains(.command) { flags.insert(.command) }
+                if key.modifierFlags.contains(.control) { flags.insert(.control) }
+                if key.modifierFlags.contains(.alternate) { flags.insert(.option) }
+                if key.modifierFlags.contains(.shift) { flags.insert(.shift) }
+                if flags.contains(.command), key.keyCode == .keyboardPeriod {
+                    finish()
+                    return
+                }
+                guard keyboard.captures(usage, modifiers: flags) else { continue }
+                captured.insert(usage)
+                keyboard.press(usage, modifiers: flags).forEach(send)
+                local.remove(press)
+            }
+            if !local.isEmpty { super.pressesBegan(local, with: event) }
+        }
+
+        override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            var local = presses
+            for press in presses {
+                guard let key = press.key else { continue }
+                let usage = Int(key.keyCode.rawValue)
+                guard captured.remove(usage) != nil else { continue }
+                keyboard.lift(usage).forEach(send)
+                local.remove(press)
+            }
+            if !local.isEmpty { super.pressesEnded(local, with: event) }
+        }
+
+        override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            releaseKeys()
+            super.pressesCancelled(presses, with: event)
+        }
+    }
+}
+#endif

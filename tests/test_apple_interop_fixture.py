@@ -12,7 +12,10 @@ from windows.pc_desktop import Decoder, configuration
 FIXTURE = Path(__file__).resolve().parents[1] / "docs/protocol/apple-pc-v3-sessions.json"
 
 
-def verify_apple_sessions(sessions):
+def verify_apple_sessions(sessions, *, current_host=False):
+    # The original public trace predates files-v2 and 30 fps. Keep both capability
+    # lists exact, including the absence of clipboard permission.
+    expected = ["input", "files-v1"] + (["files-v2"] if current_host else [])
     assert [s["scenario"] for s in sessions] == [
         "pair_denied", "pair_allowed", "files_list", "display_stop"]
     hosts, identities, nonces = set(), set(), set()
@@ -48,8 +51,8 @@ def verify_apple_sessions(sessions):
                     assert (message["width"], message["height"]) == (128, 64)
                     if action == "ready" and "platform" in message:
                         assert message["platform"] == "macos"
-                        assert message["capabilities"] == ["input", "files-v1"]
-                        assert message["fps_limit"] == 24
+                        assert message["capabilities"] == expected
+                        assert message["fps_limit"] == (30 if current_host else 24)
                         capabilities = True
                     if action == "state":
                         assert message["display"] and not message["adapted"]

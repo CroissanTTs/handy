@@ -15,6 +15,16 @@ protocol ClientDeviceStore {
 
 extension Devices: ClientDeviceStore {}
 
+@MainActor
+protocol DesktopInputLink: AnyObject {
+    func input(_ value: PCInput)
+    func releaseInputs()
+    func resumeInput()
+    func stop()
+}
+
+extension PCConnection: DesktopInputLink {}
+
 /// Pure per-window state. The editor receives a short-lived capability for this
 /// focus interval only. It never looks up a global "current" remote.
 struct RemoteInputContext {
@@ -193,7 +203,17 @@ final class Remote: ObservableObject {
         }
     }
     private var fileIntent = false
-    private var session: PCConnection?
+    private var session: (any DesktopInputLink)?
+    #if HANDY_ENTRY_CHECK
+    func attachFixture(_ sink: any DesktopInputLink) {
+        address = "simulator.invalid"
+        target = address
+        session = sink
+        #if os(iOS)
+        sceneActivity(true)
+        #endif
+    }
+    #endif
     private var check: PCHelloCheck?
     private var pairingKey: Curve25519.Signing.PrivateKey?
     private var target: String?
@@ -530,9 +550,7 @@ final class Remote: ObservableObject {
                 guard try store.read("ed25519") == pairingKey.rawRepresentation else {
                     return disconnect("本地设备身份已更改，请重新配对")
                 }
-                guard (try store.pin(host) ?? pending) == pending else {
-                    return disconnect("其他窗口的设备绑定已改变，请核实后重新连接")
-                }
+                // remember performs the final binding comparison. Avoid a duplicate Keychain request.
                 try store.remember(host, fingerprint: pending)
                 invitation = nil
                 rememberPairedHost(host)
@@ -600,6 +618,24 @@ final class Remote: ObservableObject {
         inputPaused = false
         features = nil
         status = reason
+    }
+
+    var canExchangeClipboard: Bool {
+        canInput && mode == .desktop && !isTemporary && fileTarget == nil && features?.clipboard == true
+    }
+
+    func clipboard(token: UUID) throws -> PCClipboard {
+        guard acceptsInput, canExchangeClipboard, actionToken == token else { throw PCClipboardError.denied }
+        guard let pin = try store.pin(address), pin == activePin, let bytes = try store.read("ed25519"),
+              let identity = try? Curve25519.Signing.PrivateKey(rawRepresentation: bytes),
+              identity.publicKey.rawRepresentation == activePublicKey else { throw PCClipboardError.identity }
+        let sessionID = connectionID
+        return PCClipboard(host: address, pin: pin, identity: identity, port: port, preference: activePreference,
+                           allowStyled: features?.styledClipboard == true) { [weak self] in
+            guard let self else { return false }
+            return self.connectionID == sessionID && self.actionToken == token && self.acceptsInput &&
+                self.canExchangeClipboard && self.activePin == pin
+        }
     }
 
     func openFiles() {

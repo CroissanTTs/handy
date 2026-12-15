@@ -1,0 +1,191 @@
+import SwiftUI
+import OfficeDisplayCore
+
+/// The controller panel and floating pad share the same bounds so landscape,
+/// split view and keyboard resizes cannot put controls on top of one another.
+struct MobileControls<Stats: View, Sender: View>: View {
+    @ObservedObject var remote: Remote
+    @Binding var stretch: Bool
+    let statistics: Stats
+    let textSender: Sender
+    @State var expanded = true
+    @State var showStatistics = false
+    @State var showPad = false
+
+    private var canSend: Bool {
+        remote.canInput && remote.actionToken == nil && remote.fileTarget == nil
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
+                                        pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)))
+            if let pad = layout.pad {
+                Trackpad(remote: remote)
+                    .id(remote.inputGeneration)
+                    .frame(width: pad.width, height: pad.height)
+                    .measuredForLayoutCheck("pad")
+                    .position(x: pad.midX, y: pad.midY)
+            }
+            VStack(alignment: .trailing, spacing: 4) {
+                toolbar.measuredForLayoutCheck("toolbar")
+                if expanded {
+                    ViewThatFits(in: .vertical) {
+                        details.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { details }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                }
+            }
+            .frame(width: layout.panel.width, alignment: .trailing)
+            .measuredForLayoutCheck("panel")
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .frame(width: layout.panel.width, height: layout.panel.height, alignment: .topTrailing)
+            .position(x: layout.panel.midX, y: layout.panel.midY)
+        }
+        .coordinateSpace(name: "mobileRoot")
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 0) {
+            if expanded {
+                if canSend && !remote.isTemporary {
+                    tool(remote.canExchangeClipboard ? "组合、语音与剪贴板" : "组合与语音", icon: "waveform") { _ = remote.beginActions() }
+                        .accessibilityIdentifier("desktop.actions")
+                }
+                if canSend && remote.mode == .desktop {
+                    tool("触控板", icon: showPad ? "hand.draw.fill" : "hand.draw") { showPad.toggle() }
+                }
+                if remote.canOpenFiles {
+                    tool("文件传输", icon: "folder") { remote.openFiles() }
+                }
+                tool("统计", icon: showStatistics ? "chart.bar.fill" : "chart.bar") { showStatistics.toggle() }
+                Button(role: .destructive) { remote.disconnect() } label: {
+                    Label("断开", systemImage: "xmark.circle").labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("断开")
+            }
+            tool("工具栏", icon: expanded ? "chevron.right" : "ellipsis") { expanded.toggle() }
+        }
+        .buttonStyle(.plain)
+        .font(.body)
+        .frame(height: 46)
+    }
+
+    private func tool(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(verbatim: title))
+    }
+
+    private var details: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if remote.needsResume {
+                Button(remote.isTemporary ? "确认是测试图，启用操作" : "已重连，继续控制") { remote.resumeInput() }
+                    .buttonStyle(.borderedProminent)
+            } else if remote.waitingForDisplay {
+                Label("等待新画面", systemImage: "clock").font(.caption)
+                    .accessibilityIdentifier("desktop.waitingForDisplay")
+            } else if remote.mode.displays && !remote.canInput {
+                Label("仅查看", systemImage: "eye").font(.caption)
+            }
+            if remote.mode.displays || (canSend && remote.mode == .control) {
+                HStack {
+                    if remote.mode.displays {
+                        fitButton
+                    }
+                    if canSend && !remote.isTemporary && remote.mode != .text {
+                        #if os(iOS)
+                        HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
+                                               send: remote.routedInput)
+                            .id(remote.inputGeneration)
+                            .frame(width: 44, height: 44)
+                            .help("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
+                        #endif
+                        Menu("快捷键") { RemoteShortcutItems(remote: remote) }.fixedSize()
+                    }
+                }
+            }
+            if canSend {
+                if remote.isTemporary {
+                    HStack {
+                        Button("测试按键") { remote.chord([65]) }
+                        Button("测试文字") { remote.input(.text("Handy test")) }
+                    }
+                } else { textSender.measuredForLayoutCheck("sender") }
+            }
+            if showStatistics { statistics }
+        }
+        .buttonStyle(.bordered)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var fitButton: some View {
+        Button {
+            // Stop the old gesture before switching both the image and the touch map.
+            remote.releaseInputs()
+            stretch.toggle()
+        } label: {
+            let title = stretch ? "恢复等比" : "铺满窗口"
+            let icon = stretch ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+            ViewThatFits(in: .horizontal) {
+                Label(title, systemImage: icon).fixedSize()
+                Image(systemName: icon).accessibilityLabel(title)
+            }
+        }
+        .accessibilityIdentifier("desktop.fit")
+        .accessibilityHint("仅在当前窗口拉伸画面，受控电脑分辨率不变")
+    }
+}
+
+struct RemoteShortcutItems: View {
+    @ObservedObject var remote: Remote
+
+    var body: some View {
+        let mac = remote.features?.macOS == true
+        let modifier = mac ? 91 : 17
+        let key = mac ? "⌘" : "Ctrl+"
+        Group {
+            Button("远端复制  \(key)C") { remote.chord([modifier, 67]) }
+            Button("远端粘贴  \(key)V") { remote.chord([modifier, 86]) }
+            Button("保存  \(key)S") { remote.chord([modifier, 83]) }
+            Button(mac ? "切换应用  ⌘Tab" : "切换窗口  Alt+Tab") { remote.chord([mac ? 91 : 18, 9]) }
+            if !mac { Button("文件资源管理器  Win+E") { remote.chord([91, 69]) } }
+            Button("回车") { remote.chord([13]) }
+            Button("退格") { remote.chord([8]) }
+            Button("Esc") { remote.chord([27]) }
+            Section("方向键") {
+                ForEach([37, 38, 39, 40], id: \.self) { code in
+                    Button(["←", "↑", "→", "↓"][code - 37]) { remote.chord([code]) }
+                }
+            }
+        }
+    }
+}
+
+#if HANDY_ENTRY_CHECK && os(macOS)
+struct MobileWidgetFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+#endif
+
+private extension View {
+    @ViewBuilder func measuredForLayoutCheck(_ id: String) -> some View {
+        #if HANDY_ENTRY_CHECK && os(macOS)
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: MobileWidgetFrames.self, value: [id: proxy.frame(in: .named("mobileRoot"))])
+            }
+        }
+        #else
+        self
+        #endif
+    }
+}

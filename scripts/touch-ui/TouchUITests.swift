@@ -48,6 +48,7 @@ final class TouchUITests: XCTestCase {
         input.typeText("Handy")
         XCTAssertTrue(send.isEnabled)
         send.tap()
+        XCTAssertTrue(app.staticTexts["fixture.textAccepted"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertFalse(send.isEnabled)
         XCTAssertTrue(app.buttons["断开"].firstMatch.isHittable)
     }

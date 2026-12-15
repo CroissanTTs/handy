@@ -86,13 +86,30 @@ private struct RotationFixture: View {
     }
 }
 
+@MainActor
+private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
+    @Published var accepted = false
+    func input(_ value: PCInput) {
+        if case .text(let draft) = value { accepted = draft == "Handy" }
+    }
+    func releaseInputs() {}
+    func resumeInput() {}
+    func stop() {}
+}
+
 /// No connection or device lookup. Supply the production desktop with synthetic counters.
 private struct RateFixture: View {
     let mode: PCMode
     @StateObject private var remote = Remote()
+    @StateObject private var sink = TouchInputRecorder()
 
     var body: some View {
-        Desktop(remote: remote).onAppear {
+        Desktop(remote: remote).overlay(alignment: .bottomLeading) {
+            if sink.accepted {
+                Text("OK").accessibilityIdentifier("fixture.textAccepted").allowsHitTesting(false)
+            }
+        }.onAppear {
+            remote.attachFixture(sink)
             let controller = !mode.displays
             remote.mode = mode
             remote.features = try? PCFeatures(platform: controller ? "macos" : "windows",

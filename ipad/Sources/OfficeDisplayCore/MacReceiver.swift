@@ -38,12 +38,15 @@ public final class MacReceiver {
     private let allowInput: Bool
     private let controllerSize: ControllerSize?
     private let shared: MacFileShare?
+    private var clipboard: MacClipboardAccess?
+    private var clipboardLink: NWConnection?
     private var fileSessions = 0
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
     private var stopped = false
     private var ownership = MacInputOwnership()
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
+        clipboard: clipboard != nil,
         controllerSize: controllerSize, readCursor: readCursor, capture: capture,
         input: { [weak self] in self?.route($0, from: .primary) },
         event: { [weak self] in self?.primaryEvent($0) })
@@ -54,7 +57,7 @@ public final class MacReceiver {
 
     public init(identity: MacHostIdentity, loopback: Bool = false,
                 sharedFolder: URL? = nil, deviceFiles: Bool = false, fileWrite: Bool? = nil,
-                allowDisplay: Bool = true, allowInput: Bool = false,
+                allowDisplay: Bool = true, allowInput: Bool = false, clipboard: MacClipboardAccess? = nil,
                 controllerSize: ControllerSize? = nil, readCursor: ReadCursor? = nil,
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
@@ -66,6 +69,7 @@ public final class MacReceiver {
         } else { shared = nil }
         self.allowDisplay = allowDisplay
         self.allowInput = allowInput
+        self.clipboard = allowDisplay && allowInput ? clipboard : nil
         self.controllerSize = allowInput ? controllerSize : nil
         self.host = identity.fingerprint
         self.readCursor = allowDisplay ? readCursor : nil
@@ -116,6 +120,9 @@ public final class MacReceiver {
         let channel = PCStream(link)
         // A challenge opened before an invitation or left over from an old one cannot claim it.
         let invited = companion
+        // Bind the challenge itself to this display. A stale channel cannot
+        // regain clipboard permission after a new session with the same key.
+        let display = primary.clipboardDisplay
         link.stateUpdateHandler = { [weak self, weak link] state in
             MainActor.assumeIsolated {
                 guard let self, let link else { return }
@@ -172,7 +179,17 @@ public final class MacReceiver {
             } else {
                 guard proof.key == allowed else { throw TransferError.permission }
                 if proof.codec == .clipboard {
-                    return try await channel.message(["type": "error", "code": -8])
+                    guard let clipboard, let display, primary.clipboardDisplay === display,
+                          clipboardLink == nil, companion?.review == nil else {
+                        return try await channel.message(["type": "error", "code": -8])
+                    }
+                    clipboardLink = link
+                    defer { if clipboardLink === link { clipboardLink = nil } }
+                    try await clipboard.serve(channel) {
+                        !self.stopped && self.clipboardLink === link && self.allowed == proof.key &&
+                            self.companion?.review == nil && self.primary.clipboardDisplay === display
+                    }
+                    return
                 }
                 if let shared, proof.codec == .fileBrowser || (proof.codec == .files && shared.legacy) {
                     fileSessions += 1
@@ -298,6 +315,8 @@ public final class MacReceiver {
                 input(accepted)
             }
         } else if owner == .primary {
+            clipboardLink?.cancel()
+            clipboardLink = nil
             revokeController()
             ownership = MacInputOwnership()
             input(nil)
@@ -306,8 +325,16 @@ public final class MacReceiver {
         }
     }
 
+    public func revokeClipboard() {
+        clipboard = nil
+        primary.clipboard = false
+        clipboardLink?.cancel()
+        clipboardLink = nil
+    }
+
     public func stop() {
         stopped = true
+        revokeClipboard()
         allowed = nil
         listener.cancel()
         for value in incoming.values {
@@ -324,6 +351,7 @@ public final class MacReceiver {
 @MainActor
 private final class MacPeer {
     private let allowDisplay, allowInput, files, fileBrowser: Bool
+    var clipboard: Bool
     private let controllerSize: MacReceiver.ControllerSize?
     private let readCursor: MacReceiver.ReadCursor?
     private let capture: MacReceiver.Capture
@@ -358,7 +386,7 @@ private final class MacPeer {
     private var windowStart: TimeInterval = 0
     private var messageCount = 0
 
-    init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false,
+    init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false, clipboard: Bool = false,
          controllerSize: MacReceiver.ControllerSize?,
          readCursor: MacReceiver.ReadCursor? = nil,
          capture: @escaping MacReceiver.Capture, input: @escaping MacReceiver.Input,
@@ -367,11 +395,18 @@ private final class MacPeer {
         self.allowInput = allowInput
         self.files = files
         self.fileBrowser = fileBrowser
+        self.clipboard = clipboard
         self.controllerSize = controllerSize
         self.readCursor = readCursor
         self.capture = capture
         self.input = input
         self.event = event
+    }
+
+    var clipboardDisplay: NWConnection? {
+        guard clipboard, allowInput, displayedSize != nil,
+              !split.enabled || (split.control && inputLink != nil) else { return nil }
+        return active
     }
 
     var displayedSize: (Int, Int)? {
@@ -698,6 +733,9 @@ private final class MacPeer {
         if allowInput && (!split.enabled || split.control) {
             result.append("input")
             if split.enabled { result.append("input-v1") }
+            if stage == .stream && clipboard {
+                result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
+            }
         }
         if files { result.append("files-v1") }
         if fileBrowser { result.append("files-v2") }

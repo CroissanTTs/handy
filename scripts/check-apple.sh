@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift test -j 1 --package-path ipad
+swift test -j 1 --no-parallel --package-path ipad
 swift build -j 1 --package-path ipad --product HandyPreview
 
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"

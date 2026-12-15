@@ -1,5 +1,6 @@
 """Opt-in build-time voice assets. The installed apps never download an engine."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -119,6 +120,32 @@ def apple_inputs(ios, mac, dest):
         'module HandyWhisperRuntime { header "c-api.h" export * }\n',encoding='utf8')
 
 
+def apple_vocabulary(source, dest):
+    """Keep byte-level Whisper tokens intact through sherpa-onnx 1.13.2.
+
+    This runtime filters invalid UTF-8 before joining tokens (upstream PR
+    k2-fsa/sherpa-onnx#3965). Encode only split sequences, NULs and marker
+    collisions. Preserve every token ID, the model and the verified input.
+    """
+    with tempfile.NamedTemporaryFile(dir=dest, delete=False) as out:
+        temporary = Path(out.name)
+        for index, line in enumerate(source.read_bytes().splitlines()):
+            token, number = line.split()
+            if int(number) != index:
+                raise ValueError("Unexpected Whisper token ID")
+            if token != b"=":
+                raw = base64.b64decode(token, validate=True)
+                try:
+                    text = raw.decode("utf-8")
+                    complete = "\0" not in text and not any(0xe000 <= ord(c) < 0xe100 for c in text)
+                except UnicodeDecodeError:
+                    complete = False
+                if not complete:
+                    token = base64.b64encode("".join(chr(0xe000 + b) for b in raw).encode())
+            out.write(token + b" " + number + b"\n")
+    os.replace(temporary, dest / "base-tokens-utf8.txt")
+
+
 def apple(ios,mac,models,root):
     if sys.platform != 'darwin':
         raise SystemExit('Build the optional Apple XCFramework on a Mac with Xcode.')
@@ -138,7 +165,12 @@ def apple(ios,mac,models,root):
             subprocess.run(['xcrun','libtool','-static','-o',library,*parts],check=True)
             args.extend(['-library',library,'-headers',dest/'headers'])
         subprocess.run([*args,'-output',target],check=True)
-    populate(root/'ipad/Sources/OfficeDisplayCore/VoiceAssets',models)
+    # The supplied Mac static objects target 13.4. The app's optional
+    # xcconfig and the package agree without changing non-voice deployments.
+    (target/'Deployment.xcconfig').write_text("MACOSX_DEPLOYMENT_TARGET = 13.4\n", encoding="ascii")
+    assets = root/'ipad/Sources/OfficeDisplayCore/VoiceAssets'
+    populate(assets, models)
+    apple_vocabulary(models['base-tokens.txt'], assets)
 
 
 def main():

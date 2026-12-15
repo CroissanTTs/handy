@@ -16,7 +16,7 @@ let voiceLibraries: [LinkerSetting] = voice ? [
 
 let package = Package(
     name: "OfficeDisplayCore",
-    platforms: [.iOS(.v16), .macOS(.v13)],
+    platforms: [.iOS(.v16), .macOS(voice ? "13.4" : "13.0")],
     products: [
         .library(name: "OfficeDisplayCore", targets: ["OfficeDisplayCore"]),
         .executable(name: "HandyPreview", targets: ["HandyPreview"])

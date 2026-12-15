@@ -18,7 +18,12 @@ private enum MemoryStore: ClientDeviceStore {
     static func read(_ account: String) -> Data? { reads += 1; return hasKey ? key.rawRepresentation : nil }
     static func identity() -> Curve25519.Signing.PrivateKey { reads += 1; return key }
     static func pin(_ address: String) -> String? { lastHost = address; reads += 1; return saved }
-    static func remember(_ address: String, fingerprint: String) { lastHost = address; saved = fingerprint; writes += 1 }
+    static func remember(_ address: String, fingerprint: String) throws {
+        if let saved, saved != fingerprint { throw Devices.Failure.changed }
+        lastHost = address
+        saved = fingerprint
+        writes += 1
+    }
     static func forget(_ address: String) { saved = nil; writes += 1 }
 }
 
@@ -118,6 +123,7 @@ struct MacConnectionCheck {
             throw Failure(reason: "Missing test parameters")
         }
         let test = arguments[1]
+        let split = test == "permanent" && ProcessInfo.processInfo.environment["HANDY_PC_SPLIT_FIXTURE"] == "1"
         let pattern = ["pattern", "pattern_auto", "pattern_preferred"].contains(test)
         let direct = test.hasSuffix("_preferred") || test == "compare_preference_changed"
         let comparing = test.hasPrefix("compare_")
@@ -271,6 +277,10 @@ struct MacConnectionCheck {
                                      .tcp, .tls, .hello, .authorization, .firstFrame, .ready]
             try require(steps == expected, "Unexpected progression")
             try require(remote.ready && remote.isTemporary == temporary, "No usable session")
+            if split {
+                try require(remote.features?.splitDesktop == true && remote.features?.splitInput == true,
+                            "Expected both v4 desktop and bound input on first login")
+            }
             try await waitFor { remote.metrics?.requestedRate == remote.displayRate }
             try require(remote.frame?.image.width == (pattern ? 1920 : 80) &&
                         remote.frame?.image.height == (pattern ? 1080 : 80), "Incorrect frame")
@@ -283,6 +293,28 @@ struct MacConnectionCheck {
                 remote.resumeInput()
             }
             try require(remote.canInput, "Input unavailable after confirmation")
+            if split {
+                try require(remote.canExchangeClipboard && remote.features?.styledClipboard == false,
+                            "Wrong Windows clipboard negotiation")
+                guard let token = remote.beginActions() else { throw Failure(reason: "Unable to open actions") }
+                let clipboard = try remote.clipboard(token: token)
+                let received = try await clipboard.fetchText()
+                try require(received == "LOOPBACK", "Did not read the in-memory Windows clipboard")
+                try await clipboard.send(PCClipboardValue(text: "SYNTHETIC-CLIP"))
+                remote.endActions(token: token)
+                do {
+                    _ = try await clipboard.fetchText()
+                    throw Failure(reason: "Expired clipboard action retained access")
+                } catch PCClipboardError.denied {}
+                remote.openFiles()
+                guard let model = remote.fileTarget?.model else { throw Failure(reason: "Missing file browser") }
+                model.load(0)
+                try await waitFor { !model.busy }
+                try require(!model.hasError && !model.legacy && !model.device &&
+                            model.entries.contains(where: { $0.name == "example.txt" }),
+                            "Windows v2 transfer directory unavailable")
+                remote.fileTarget = nil
+            }
             remote.input(.click(73, 75, 1, true))
             remote.input(.click(73, 75, 1, false))
             if pattern {
@@ -350,6 +382,10 @@ struct MacConnectionCheck {
             reopened.connect()
             reopened.connect()
             try await waitFor { !reopened.busy || reopened.code != nil || reopened.ready }
+            if split {
+                try require(reopened.features?.splitDesktop == true && reopened.features?.splitInput == true,
+                            "Reopening did not bind a fresh v4 input stream")
+            }
             try require(reopened.ready && reopened.canInput && reopened.code == nil && reopened.pending == nil &&
                         !reopened.diagnostics.contains { $0.step == .approval } && MemoryStore.writes == 1 &&
                         MemoryStore.reads == reads + 2, "Reopening required a second pair or duplicate lookup")

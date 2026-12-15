@@ -26,6 +26,7 @@ struct MacEntryCheck {
         }
         func stop() { stops += 1 }
         func inviteController() { invites += 1; setup?.event(.companion(.waiting)) }
+        func revokeClipboard() {}
         func revokeController() { revocations += 1; setup?.event(.companion(.closed)) }
         func decide(_ id: UUID, allow: Bool) { decisions += 1 }
     }
@@ -44,6 +45,8 @@ struct MacEntryCheck {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        try checkMobileControls()
+        try checkClipboardItem()
         try checkInvitationCode()
         try checkLocalSummary()
         try checkKeyboard()
@@ -83,6 +86,77 @@ struct MacEntryCheck {
               abs(large.0 * 9 - large.1 * 16) < 16,
               MacSharingAccess.inputSize(.zero) == nil else { throw Failure("Controller coordinate space") }
         print("Independent controller permission and input coordinate checks passed")
+    }
+
+    /// Exercise the shared SwiftUI layout at phone, split-view and tablet dimensions.
+    /// Uses AppKit text and button metrics, so this supplements the UIKit suite.
+    private static func checkMobileControls() throws {
+        for (w, h, mode) in [(320, 480, PCMode.desktop), (390, 763, .control), (568, 276, .desktop),
+                             (744, 320, .control), (507, 730, .desktop), (834, 1194, .desktop),
+                             (1194, 834, .view), (375, 224, .text)] {
+            let size = CGSize(width: w, height: h)
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            defer { window.contentView = nil }
+            let remote = Remote()
+            remote.address = "mobile.invalid"
+            remote.mode = mode
+            remote.features = try PCFeatures(platform: "windows", capabilities: ["input", "files-v1"])
+            if mode.displays {
+                let image = try SyntheticDesktop(compact: true).capture().image
+                remote.frame = PCFrame(sequence: 1, image: image, x: 0, y: 0, visible: false)
+            }
+            var metrics = PCMetrics()
+            if mode.displays { metrics.requestedRate = .kbps2048 }
+            remote.metrics = metrics
+            remote.ready = true
+            var frames = [String: CGRect]()
+            let overlay = Desktop(remote: remote, checkMobileLayout: true)
+                .onPreferenceChange(MobileWidgetFrames.self) { frames = $0 }
+            let view = NSHostingView(rootView: overlay)
+            window.contentView = view
+            window.setContentSize(size)
+            view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.09))
+            view.layoutSubtreeIfNeeded()
+            let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -1, dy: -1)
+            guard !window.isVisible, view.bounds.size == size,
+                  let bar = frames["toolbar"], bar.height >= 44, bar.width > 0, bounds.contains(bar),
+                  let panel = frames["panel"], bounds.contains(panel), panel.contains(bar),
+                  (frames["sender"] != nil) == (mode != .view),
+                  (frames["pad"] != nil) == (mode == .desktop || mode == .control) else {
+                throw Failure("Mobile toolbar or mode at \(w)x\(h) \(frames)")
+            }
+            if let pad = frames["pad"] {
+                guard bounds.contains(pad), !panel.intersects(pad) else {
+                    throw Failure("Mobile pad overlap at \(w)x\(h)")
+                }
+            }
+            if let sender = frames["sender"] {
+                guard bounds.contains(sender), !bar.intersects(sender), sender.height >= 18 else {
+                    throw Failure("Mobile text entry at \(w)x\(h) \(frames)")
+                }
+            }
+            print("SwiftUI layout \(w) × \(h) \(mode.rawValue) passed")
+        }
+    }
+
+    private static func checkClipboardItem() throws {
+        let value = try PCClipboardValue(text: "文🙂字 abc", runs: [
+            .init(start: 0, length: 4, style: 4), .init(start: 5, length: 3, style: 3)
+        ])
+        // A standalone item is never attached to the general system pasteboard.
+        let item = try DeviceClipboard.item(value)
+        guard item.string(forType: .string) == value.text,
+              let bytes = item.data(forType: .rtf),
+              let rich = NSAttributedString(rtf: bytes, documentAttributes: nil),
+              rich.string == value.text, rich.attribute(.underlineStyle, at: 1, effectiveRange: nil) != nil,
+              let font = rich.attribute(.font, at: 5, effectiveRange: nil) as? NSFont,
+              NSFontManager.shared.traits(of: font).contains([.boldFontMask, .italicFontMask]),
+              !MacSharingAccess(display: true, control: true, folder: nil).permissions.contains("剪贴板"),
+              MacSharingAccess(display: true, control: true, folder: nil, clipboard: true).permissions.contains("剪贴板")
+        else { throw Failure("In-memory styled pasteboard conversion or access default") }
+        print("Synthetic styled pasteboard item passed without system clipboard access")
     }
 
     private static func checkInvitationCode() throws {

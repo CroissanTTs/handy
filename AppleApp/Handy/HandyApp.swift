@@ -639,6 +639,7 @@ struct Desktop: View {
     @State private var expanded = true
     @State private var stats = false
     @State private var pad = false
+    @State private var stretch = false
     #if os(macOS)
     @State private var commandAsControl = true
     @State private var physicalKeys = false
@@ -649,11 +650,26 @@ struct Desktop: View {
     @State private var typing = false
     #endif
 
+    #if HANDY_ENTRY_CHECK && os(macOS)
+    var checkMobileLayout = false
+    #endif
+
     var body: some View {
+        #if HANDY_ENTRY_CHECK && os(macOS)
+        if checkMobileLayout {
+            MobileControls(remote: remote, stretch: $stretch, statistics: statistics,
+                           textSender: textSender, showStatistics: true, showPad: true)
+        } else { content }
+        #else
+        content
+        #endif
+    }
+
+    private var content: some View {
         ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
                 OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
-                                     cursor: frame.visible ? (frame.x, frame.y) : nil) {
+                                     cursor: frame.visible ? (frame.x, frame.y) : nil, stretch: stretch) {
                     Image(decorative: frame.image, scale: 1).resizable()
                 }
                 #if os(macOS)
@@ -661,7 +677,8 @@ struct Desktop: View {
                 #endif
                 if remote.canInput && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
                     #if os(iOS)
-                    MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height),
+                    MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height,
+                                                         stretch: stretch),
                                        send: remote.routedInput)
                         .id(remote.inputGeneration)
                         .accessibilityLabel("桌面，轻点单击，单指拖动，双指滚动")
@@ -684,6 +701,9 @@ struct Desktop: View {
                 Text(remote.waitingForDisplay ? "正在等待新画面…" : remote.mode.rawValue)
                     .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            #if os(iOS)
+            MobileControls(remote: remote, stretch: $stretch, statistics: statistics, textSender: textSender)
+            #else
             if remote.canInput && remote.actionToken == nil && remote.fileTarget == nil && (remote.mode == .control || pad) {
                 Trackpad(remote: remote)
                     .id(remote.inputGeneration)
@@ -691,25 +711,21 @@ struct Desktop: View {
                     .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             VStack(alignment: .trailing) {
-                #if os(macOS)
                 Text(verbatim: remote.address)
                     .font(.caption.bold()).lineLimit(1).truncationMode(.middle)
                     .frame(maxWidth: 275, alignment: .trailing).privacySensitive()
-                #endif
                 HStack {
                     if remote.isTemporary {
                         Text("临时联调").font(.caption.bold()).foregroundStyle(.secondary)
                     }
                     if expanded {
-                        #if os(macOS)
                         ControllerMenu(remote: remote)
-                        #endif
                         if remote.canInput && !remote.isTemporary {
                             Button { remote.beginActions() } label: {
                                 Label("组合与语音", systemImage: "waveform")
                             }
                             .accessibilityIdentifier("desktop.actions")
-                            .help("组合操作与语音输入")
+                            .help(remote.canExchangeClipboard ? "组合操作、语音输入与剪贴板" : "组合操作与语音输入")
                         }
                         if remote.canInput && remote.mode == .desktop {
                             Button { pad.toggle() } label: { Label("触控板", systemImage: "hand.draw") }
@@ -747,9 +763,6 @@ struct Desktop: View {
                 } else if expanded && remote.canInput && remote.actionToken == nil && remote.fileTarget == nil {
                     if remote.mode != .text {
                         let mac = remote.features?.macOS == true
-                        let modifier = mac ? 91 : 17
-                        let key = mac ? "⌘" : "Ctrl+"
-                        #if os(macOS)
                         if remote.mode == .desktop {
                             VStack(alignment: .trailing, spacing: 3) {
                                 Label(typing ? (physicalKeys ? "按键直通 · ⌘. 退出" : "本地输入 · ⌘. 退出")
@@ -773,9 +786,7 @@ struct Desktop: View {
                                 .id(remote.inputGeneration)
                                 .frame(width: 184, height: 28)
                         }
-                        #endif
                         Menu("快捷键") {
-                            #if os(macOS)
                             if remote.mode == .desktop {
                                 Section("键盘与鼠标") {
                                     Toggle("持续按键直通", isOn: $physicalKeys)
@@ -785,31 +796,18 @@ struct Desktop: View {
                                 }
                                 Divider()
                             }
-                            #endif
-                            Button("远端复制  \(key)C") { remote.chord([modifier, 67]) }
-                            Button("远端粘贴  \(key)V") { remote.chord([modifier, 86]) }
-                            Button("保存  \(key)S") { remote.chord([modifier, 83]) }
-                            Button(mac ? "切换应用  ⌘Tab" : "切换窗口  Alt+Tab") { remote.chord([mac ? 91 : 18, 9]) }
+                            RemoteShortcutItems(remote: remote)
                             if !mac {
-                                Button("文件资源管理器  Win+E") { remote.chord([91, 69]) }
-                                #if os(macOS)
                                 Toggle("转发时将 ⌘ 映射为 Ctrl", isOn: $commandAsControl)
-                                #endif
                             }
-                            Button("回车") { remote.chord([13]) }
-                            Button("退格") { remote.chord([8]) }
-                            Button("Esc") { remote.chord([27]) }
                         }.fixedSize()
                     }
-                    #if os(macOS)
                     if remote.mode != .desktop { textSender }
-                    #else
-                    textSender
-                    #endif
                 }
             }
             .buttonStyle(.bordered)
             .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(8)
+            #endif
         }
         .disabled(remote.actionToken != nil)
         .allowsHitTesting(remote.actionToken == nil)
@@ -956,7 +954,8 @@ struct Trackpad: View {
                 Button("上滚") { remote.input(.scroll(120, 0)) }
                 Button("下滚") { remote.input(.scroll(-120, 0)) }
             }
-        }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .controlSize(.small)
+        }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func click(_ button: Int) {

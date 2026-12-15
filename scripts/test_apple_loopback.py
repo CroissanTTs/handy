@@ -1093,8 +1093,8 @@ def test_mac_receiver(tmp_path, monkeypatch):
                 channel.send(configuration("office"))
                 ready = channel.receive("ready")
                 assert ready["codec"] == "adaptive-v3" and ready["platform"] == "macos"
-                assert ready["capabilities"] == ["input", "files-v1"]
-                assert ready["fps_limit"] == 24
+                assert ready["capabilities"] == ["input", "files-v1", "files-v2"]
+                assert ready["fps_limit"] == 30
                 assert channel.receive("state")["display"]
                 decoder = Decoder()
                 for expected in (1, 2, 3, 4):
@@ -1247,9 +1247,114 @@ def test_mac_receiver(tmp_path, monkeypatch):
                         channel.receive("ping")
                 assert 13 < time.monotonic() - idle < 22
             assert child.wait(timeout=10) == 0
-            verify_apple_sessions(sessions)
+            verify_apple_sessions(sessions, current_host=True)
             if os.environ.get("HANDY_PRINT_APPLE_FIXTURE") == "1":
                 print("HANDY_APPLE_SESSIONS=" + json.dumps(sessions, separators=(",", ":")))
         finally:
             if child.poll() is None:
                 child.terminate()
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_PC_SPLIT_FIXTURE") != "1",
+                    reason="Requires the reviewed Windows RC, use check-apple-windows.py --rc")
+def test_windows_split_mac(monkeypatch):
+    """The real RC Python client and a loopback-only Mac receiver with artificial I/O."""
+    from tempfile import TemporaryDirectory
+    from windows.pc_client import Peer, PeerError
+    from windows.pc_desktop import Decoder, ReceiverFeatures, configuration
+
+    with TemporaryDirectory(prefix="handy-split-") as directory:
+        folder = Path(directory)
+        env = dict(os.environ, HANDY_RC_HOST_DIR=directory)
+        command = mac_test_command("MacReceiverTests.testWindowsSplitClient")
+        with subprocess.Popen(command, env=env, cwd=ROOT) as child:
+            def wait(name):
+                deadline = time.monotonic() + 8
+                marker = folder / name
+                while not marker.exists():
+                    assert child.poll() is None and time.monotonic() < deadline, name
+                    time.sleep(.02)
+                return marker
+
+            try:
+                port = int(wait("port").read_text())
+                assert 0 < port < 65536
+                first = synthetic_viewer(port, folder, monkeypatch)
+                identity = folder / "synthetic"
+
+                def secondary():
+                    return Peer(identity, "127.0.0.1", port)
+
+                def display(peer):
+                    return peer.connect("adaptive-v3", split=True, dict_tiles=True)
+
+                def first_frame(channel, number):
+                    assert channel.receive("state")["display"] is True
+                    kind, body = channel.packet()
+                    seq, image, _ = Decoder(source_platform="macos").decode(kind, body)
+                    assert seq == 1 and image.size == (128, 64)
+                    channel.send(dict(type="ack", sequence=seq))
+                    wait(f"ack-{number}")
+
+                def configure(channel, control):
+                    assert channel.codec == "adaptive-v4"
+                    config = configuration("office", rate=1024)
+                    config["input"] = control
+                    channel.send(config)
+                    ready = channel.receive("ready")
+                    assert ready["codec"] == "adaptive-v4" and ready["platform"] == "macos"
+                    features = ReceiverFeatures(ready, request_control=control)
+                    assert features.supports("files-v2")
+                    for name in ("input", "input-v1", "clipboard-v1"):
+                        assert features.supports(name) is control
+                        assert (name in ready["capabilities"]) is control
+
+                with display(first) as main:
+                    configure(main, True)
+                    nonce = main.nonce
+                    with first.connect_input(nonce) as keys:
+                        first_frame(main, 1)
+                        for down in (True, False):
+                            keys.send(dict(type="pointer_button", x=37, y=12, button=1, down=down))
+                        keys.send(dict(type="text", text="更新🙂"))
+                        wait("input")
+                        with secondary().connect("clipboard-v1") as board:
+                            board.send(dict(type="get"))
+                            assert board.receive("text") == {"type": "text", "text": "SYNTHETIC"}
+                        with secondary().connect("clipboard-v1") as board:
+                            board.send(dict(type="text", text="本机回环🙂"))
+                            assert board.receive("done") == {"type": "done"}
+
+                        browser = secondary()
+                        root = browser.browse()
+                        assert root.location.root == "transfer" and root.writable
+                        assert root.rows == [("资料", None)]
+                        sub = root.location.child("资料")
+                        sample = folder / "样本.bin"
+                        sample.write_bytes(bytes(range(256)) * 509)
+                        stored = browser.upload(sample, lambda *_: None, location=sub)
+                        assert stored == sample.name
+                        assert browser.browse(sub, roots=root.roots).rows == [(stored, sample.stat().st_size)]
+                        saved = browser.download(stored, folder, lambda *_: None, location=sub)
+                        assert saved != sample and saved.read_bytes() == sample.read_bytes()
+                        keys.send(dict(type="key", code=65, down=True))
+                        wait("held")
+                        main.send(dict(type="stop"))
+                        wait("released-1")
+
+                with pytest.raises(PeerError, match="剪贴板"):
+                    secondary().connect("clipboard-v1")
+                # Reuse only the previously authorized identity with a fresh nonce.
+                resumed = Peer(identity, "127.0.0.1", port, resume_pin=first.fingerprint)
+                with display(resumed) as main:
+                    assert main.nonce != nonce
+                    configure(main, False)
+                    first_frame(main, 2)
+                    with pytest.raises(PeerError, match="剪贴板"):
+                        secondary().connect("clipboard-v1")
+                    main.send(dict(type="stop"))
+                    wait("released-2")
+                assert child.wait(timeout=8) == 0
+            finally:
+                if child.poll() is None:
+                    child.terminate()

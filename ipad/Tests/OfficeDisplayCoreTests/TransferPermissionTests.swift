@@ -262,6 +262,79 @@ final class TransferPermissionTests: XCTestCase {
         }
     }
 
+    func testClipboardRequiresSameLiveControllingDisplayAndExplicitPermission() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        var reads = 0
+        var written: [PCClipboardValue] = []
+        let memory = MacClipboardAccess(read: { reads += 1; return "合成文字🙂" },
+                                        write: { written.append($0) })
+        for (permission, mode, split) in [(false, PCMode.desktop, true), (true, .view, true),
+                                          (true, .desktop, true), (true, .desktop, false)] {
+            var acknowledged = false
+            var disconnected = false
+            let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+                clipboard: permission ? memory : nil, capture: { picture }, input: { _ in },
+                observe: { event in
+                    if case .metrics(let metrics) = event { acknowledged = metrics.firstAckMS != nil }
+                    if case .sharing = event { disconnected = false }
+                    if case .disconnected = event { disconnected = true }
+                })
+            defer { receiver.stop() }
+            var allowed = true
+            let client = PCClipboard(host: "127.0.0.1", pin: pin, identity: key, port: port,
+                                     allowStyled: true, current: { allowed })
+            func expectDenied(_ link: PCClipboard) async throws {
+                do { _ = try await link.fetchText(); XCTFail("Clipboard authorization bypass") }
+                catch PCClipboardError.denied {}
+            }
+            try await expectDenied(client)
+            let before = reads, count = written.count
+            var features: PCFeatures?
+            let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                       mode: mode, pair: false, split: split) { event in
+                if case .features(let next) = event { features = next }
+            }
+            desktop.start()
+            defer { desktop.stop() }
+            try await waitForHost { acknowledged && features != nil }
+            let authorized = permission && mode == .desktop
+            XCTAssertEqual(features?.clipboard, authorized)
+            XCTAssertEqual(features?.styledClipboard, authorized)
+            if authorized {
+                let guest = PCClipboard(host: "127.0.0.1", pin: pin, identity: Curve25519.Signing.PrivateKey(),
+                                        port: port, current: { true })
+                try await expectDenied(guest)
+                let plain = try await client.fetchText()
+                XCTAssertEqual(plain, "合成文字🙂")
+                let payload = try PCClipboardValue(text: "文🙂字", runs: [.init(start: 1, length: 2, style: 3)])
+                try await client.send(payload)
+                XCTAssertEqual(written.last, payload)
+                allowed = false
+                try await expectDenied(client)
+                allowed = true
+                let stale = try await channel(.clipboard, key: key, port: port, pin: pin)
+                defer { stale.link.cancel() }
+                _ = try await controllerReply(stale, "clipboard")
+                if !split {
+                    receiver.revokeClipboard()
+                    try await expectDenied(client)
+                    XCTAssertFalse(disconnected, "Revoking the clipboard also closed the main display")
+                }
+                desktop.stop()
+                try await waitForHost { disconnected }
+                try? await stale.message(["type": "text", "text": "stale"])
+                if let response = try? await stale.json(timeout: 2) {
+                    let error = try clipboardFields(response)
+                    XCTAssertEqual(error["type"] as? String, "error")
+                    XCTAssertEqual(clipboardInteger(error["code"]), -8)
+                }
+                try await expectDenied(client)
+            } else { try await expectDenied(client) }
+            XCTAssertEqual(reads, before + (authorized ? 1 : 0))
+            XCTAssertEqual(written.count, count + (authorized ? 1 : 0))
+        }
+    }
+
     func testInterruptedUploadDoesNotBlockDesktopOrExposePartialFile() async throws {
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1567,6 +1640,7 @@ final class TransferPermissionTests: XCTestCase {
     }
 
     private func fixture(folder: URL?, display: Bool, fileWrite: Bool = true,
+                         clipboard: MacClipboardAccess? = nil,
                          readCursor: MacReceiver.ReadCursor? = nil,
                          capture: MacReceiver.Capture? = nil,
                          input: MacReceiver.Input? = nil,
@@ -1586,7 +1660,7 @@ final class TransferPermissionTests: XCTestCase {
         }
         let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder,
                                      fileWrite: fileWrite, allowDisplay: display,
-                                     allowInput: input != nil, controllerSize: controllerSize,
+                                     allowInput: input != nil, clipboard: clipboard, controllerSize: controllerSize,
                                      readCursor: readCursor,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },
                                      input: input ?? { if $0 != nil { XCTFail("Unexpected input") } }) { event in

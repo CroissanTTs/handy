@@ -316,6 +316,68 @@ final class MacReceiverTests: XCTestCase {
     }
 
     @MainActor
+    func testWindowsSplitClient() async throws {
+        guard let path = ProcessInfo.processInfo.environment["HANDY_RC_HOST_DIR"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let shared = folder.appendingPathComponent("shared")
+        try FileManager.default.createDirectory(at: shared.appendingPathComponent("资料"), withIntermediateDirectories: true)
+        func signal(_ marker: String, _ value: String = "") {
+            do { try value.write(to: folder.appendingPathComponent(marker), atomically: true, encoding: .utf8) }
+            catch { XCTFail("Cannot signal the synthetic peer") }
+        }
+        let pattern = SyntheticDesktop(compact: true)
+        var host: MacReceiver?
+        var active = false, sessions = 0, reviews = 0, releases = 0, reads = 0
+        var acknowledgments = Set<Int>()
+        var inputs = [PCInput]()
+        var copied = [PCClipboardValue]()
+        let done = expectation(description: "Reconnected with an independent viewer")
+        let board = MacClipboardAccess(read: { reads += 1; return "SYNTHETIC" }, write: { copied.append($0) })
+        let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
+                                     fileWrite: true, allowInput: true, clipboard: board, capture: {
+            try pattern.capture()
+        }, input: { event in
+            guard active else { return }
+            guard let event else { releases += 1; return }
+            XCTAssertEqual(sessions, 1)
+            inputs.append(event)
+            if case .text = event { signal("input") }
+            if event == .key(65, true) { signal("held") }
+        }, event: { event in
+            switch event {
+            case .listening(let port): signal("port", String(port))
+            case .review(let id, _, let code):
+                reviews += 1
+                self.checkLoopback(code, folder: folder, id: id, host: host)
+            case .sharing:
+                active = true
+                sessions += 1
+            case .metrics(let value) where value.firstAckMS != nil:
+                if acknowledgments.insert(sessions).inserted { signal("ack-\(sessions)") }
+            case .disconnected where active:
+                active = false
+                XCTAssertEqual(sessions, releases)
+                signal("released-\(sessions)")
+                if sessions == 2 { done.fulfill() }
+            case .failed, .controlling: XCTFail("Unexpected session or listener failure")
+            default: break
+            }
+        })
+        host = server
+        server.start()
+        defer { server.stop() }
+        await fulfillment(of: [done], timeout: 45)
+        XCTAssertEqual(sessions, 2)
+        XCTAssertEqual(reviews, 1)
+        XCTAssertEqual(acknowledgments, [1, 2])
+        XCTAssertEqual(inputs, [.click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂"), .key(65, true)])
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(copied, [try PCClipboardValue(text: "本机回环🙂")])
+    }
+
+    @MainActor
     func testWindowsClient() async throws {
         guard let directory = ProcessInfo.processInfo.environment["HANDY_REVERSE_TEST_DIR"] else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")

@@ -19,6 +19,7 @@ public struct PCFeatures {
     /// True only after the session has bound its separately authenticated input channel.
     public let splitInput: Bool
     public let fileBrowser: Bool
+    public let clipboard, styledClipboard: Bool
     /// Nil when the host predates capability announcements.
     public let canReconfigure: Bool?
 
@@ -38,6 +39,8 @@ public struct PCFeatures {
             splitInput = false
             input = capabilities?.contains("input") ?? true
         }
+        clipboard = input && capabilities?.contains("clipboard-v1") == true
+        styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
         fileBrowser = capabilities?.contains("files-v2") == true
         files = fileBrowser || (capabilities?.contains("files-v1") ?? !splitDesktop)
         canReconfigure = capabilities?.contains("reconfigure")

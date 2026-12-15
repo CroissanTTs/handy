@@ -39,9 +39,9 @@ private final class MicrophoneBuffer: @unchecked Sendable {
 
 private actor VoiceWorker {
     static let shared = VoiceWorker()
-    func run(_ buffer: [Float], at rate: Double) throws -> String {
+    func run(_ buffer: [Float], at rate: Double, script: OfflineSpeech.ChineseScript) throws -> String {
         try Task.checkCancellation()
-        return try OfflineSpeech.transcribe(buffer, rate: rate)
+        return try script.convert(OfflineSpeech.transcribe(buffer, rate: rate))
     }
 }
 
@@ -58,6 +58,7 @@ private final class ActionVoiceRecorder: ObservableObject {
     @Published private(set) var remaining = 25
     @Published private(set) var hint = "点开始录音，最多 25 秒。识别后可修改文字。"
     @Published var draft = ""
+    @Published var script = OfflineSpeech.ChineseScript.original
 
     func begin() {
         guard OfflineSpeech.available, !recording, !decoding else { return }
@@ -137,9 +138,10 @@ private final class ActionVoiceRecorder: ObservableObject {
         decoding = true
         hint = "本机识别中…"
         let marker = generation
-        inference = Task { @MainActor [weak self] in
+        let script = self.script
+        inference = Task(priority: .utility) { @MainActor [weak self] in
             do {
-                let result = try await VoiceWorker.shared.run(samples, at: rate)
+                let result = try await VoiceWorker.shared.run(samples, at: rate, script: script)
                 guard let self, marker == self.generation, !Task.isCancelled else { return }
                 self.draft += (self.draft.isEmpty ? "" : "\n") + result
                 self.hint = "请核对文字，确认后才会发送"
@@ -200,18 +202,26 @@ struct RemoteActions: View {
             Picker("操作类型", selection: $page) {
                 Text("组合").tag(0)
                 Text("离线语音").tag(1)
+                if remote.canExchangeClipboard { Text("剪贴板").tag(2) }
             }
             .pickerStyle(.segmented)
             .onChange(of: page) { _ in
                 if playback != nil || voice.recording || voice.decoding { stop() }
                 note = ""
             }
-            if page == 0 { recipes } else { dictation }
+            if page == 0 { recipes }
+            else if page == 1 { dictation }
+            else if remote.canExchangeClipboard {
+                ClipboardPanel(remote: remote, token: token)
+            }
             if !note.isEmpty {
                 Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .buttonStyle(.bordered)
+        .onChange(of: remote.canExchangeClipboard) { available in
+            if !available && page == 2 { page = 0 }
+        }
         .onDisappear { stop(); voice.draft = "" }
         .onChange(of: valid) { active in if !active { stop(); voice.draft = "" } }
     }
@@ -266,6 +276,14 @@ struct RemoteActions: View {
         VStack(alignment: .leading, spacing: 10) {
             if OfflineSpeech.available {
                 Text("Whisper Base · 本机识别").font(.subheadline).bold()
+                Picker("中文输出", selection: $voice.script) {
+                    ForEach(OfflineSpeech.ChineseScript.allCases, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(voice.recording || voice.decoding)
+                .accessibilityHint("仅影响下一次录音")
                 Text(voice.hint).font(.callout).foregroundStyle(.secondary)
                 HStack {
                     if voice.recording {
@@ -283,7 +301,7 @@ struct RemoteActions: View {
                 Text("轻量版未包含离线模型，可使用系统键盘听写或安装语音版。")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            TextEditor(text: $voice.draft).frame(minHeight: 120)
+            TextEditor(text: $voice.draft).frame(minHeight: 120).privacySensitive()
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.45)))
                 .accessibilityLabel("待确认文字")
             HStack {

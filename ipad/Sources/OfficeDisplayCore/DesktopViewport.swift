@@ -6,12 +6,16 @@ public struct DesktopViewport {
     private let width: Int
     private let height: Int
 
-    public init?(desktopWidth: Int, desktopHeight: Int, in bounds: CGRect) {
+    public init?(desktopWidth: Int, desktopHeight: Int, in bounds: CGRect, stretch: Bool = false) {
         guard (1...4096).contains(desktopWidth), (1...4096).contains(desktopHeight),
               bounds.width.isFinite, bounds.height.isFinite,
               bounds.minX.isFinite, bounds.minY.isFinite, bounds.width > 0, bounds.height > 0 else { return nil }
         width = desktopWidth
         height = desktopHeight
+        if stretch {
+            rect = bounds
+            return
+        }
         let scale = min(bounds.width / CGFloat(width), bounds.height / CGFloat(height))
         let size = CGSize(width: CGFloat(width) * scale, height: CGFloat(height) * scale)
         rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,

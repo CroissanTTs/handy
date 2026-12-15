@@ -153,4 +153,16 @@ final class PCTouchGestureTests: XCTestCase {
         XCTAssertThrowsError(try PCInput.scrollAt(x: 0, y: 0, vertical: 32768, horizontal: 0).packet(.desktop))
         XCTAssertThrowsError(try PCInput.scroll(0, -32769).packet(.desktop))
     }
+
+    func testOptInFillMapsEveryLocalPointUsingTheSameRectAsThePicture() throws {
+        let fit = try XCTUnwrap(DesktopViewport(desktopWidth: 800, desktopHeight: 400, in: bounds))
+        XCTAssertNil(fit.pixel(at: point(10, 10)))
+        let fill = try XCTUnwrap(DesktopViewport(desktopWidth: 800, desktopHeight: 400, in: bounds, stretch: true))
+        XCTAssertEqual(fill.rect, bounds)
+        for (x, y) in [(0, 0), (1, 1), (400, 120), (799, 399)] {
+            let center = try XCTUnwrap(fill.position(x: x, y: y))
+            var touch = PCTouchGesture(surface: .desktop(width: 800, height: 400, stretch: true), bounds: bounds)
+            XCTAssertEqual(touch.sample([center], ending: true), [.click(x, y, 1, true), .click(x, y, 1, false)])
+        }
+    }
 }
