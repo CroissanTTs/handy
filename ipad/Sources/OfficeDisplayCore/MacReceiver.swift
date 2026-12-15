@@ -374,7 +374,9 @@ private final class MacPeer {
     private var encoder = MacFrameEncoder()
     private var strategy = PCStrategy.office
     private var metrics = MacHostMetrics(start: 0)
-    private var rateKbps = 4096
+    private var rateKbps: Int { metrics.displayRate.rawValue }
+    private var advertisedVideo = false
+    private var pendingQuality: (rate: PCDisplayRate, strategy: PCStrategy)?
     private var lastInput: TimeInterval?
     private var geometry: (Int, Int)?
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
@@ -513,6 +515,8 @@ private final class MacPeer {
         lastInput = nil
         frames = MacFrameWindow()
         strategy = .office
+        advertisedVideo = false
+        pendingQuality = nil
         encoder = MacFrameEncoder()
         metrics = MacHostMetrics(start: 0)
         input(nil)
@@ -572,10 +576,14 @@ private final class MacPeer {
         let text, role, strategy, display_target, video_scale, fence: String?
         let width, height, rate_kbps: Int?
 
-        func configuration(controller: Bool) throws -> Int {
+        var requestedStrategy: PCStrategy {
+            video == true ? PCStrategy(rawValue: strategy ?? "") ?? .office : .office
+        }
+
+        func configuration(controller: Bool) throws -> PCDisplayRate {
             guard type == "config", display == !controller, role == (controller ? "controller" : "display"),
                   video != nil, adapt != nil, ["auto", "office", "video"].contains(strategy ?? ""),
-                  let rate_kbps, PCDisplayRate(rawValue: rate_kbps) != nil,
+                  let rate_kbps, let rate = PCDisplayRate(rawValue: rate_kbps),
                   let width, let height, (1...4096).contains(width), (1...4096).contains(height)
             else { throw MacHostIdentity.Failure.protocolError }
             if controller {
@@ -588,7 +596,7 @@ private final class MacPeer {
                       min(width, height) >= 600, width * height <= 8_847_360
                 else { throw MacHostIdentity.Failure.protocolError }
             }
-            return rate_kbps
+            return rate
         }
     }
 
@@ -610,16 +618,16 @@ private final class MacPeer {
         switch stage {
         case .config:
             let controller = r.role == "controller"
-            rateKbps = try r.configuration(controller: controller)
+            let rate = try r.configuration(controller: controller)
             guard split.configure(controller: controller, request: r.input, allowed: allowInput) else { throw invalid }
             if controller { return startController() }
             guard allowDisplay else { throw invalid }
-            let requested = r.video == true ? PCStrategy(rawValue: r.strategy ?? "") ?? .office : .office
-            strategy = MacFrameEncoder.strategy(requested, rateKbps: rateKbps)
+            metrics = MacHostMetrics(start: now, displayRate: rate)
+            strategy = MacFrameEncoder.strategy(r.requestedStrategy, rateKbps: rateKbps)
+            advertisedVideo = strategy != .office
             encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy)
             frames = MacFrameWindow(rateKbps: rateKbps)
             stage = .stream
-            metrics = MacHostMetrics(start: now)
             timeout(15)
             event(.sharing)
             nextFrame()
@@ -658,12 +666,15 @@ private final class MacPeer {
                 nextFrame()
                 return
             }
-            // Older viewers re-send config on every quality or display-mode change. The current
-            // Mac sender keeps its original size, bitrate and codec, without resetting the canvas.
             if r.type == "config" {
-                _ = try r.configuration(controller: stage == .controller)
+                let rate = try r.configuration(controller: stage == .controller)
                 guard split.configure(controller: stage == .controller, request: r.input, allowed: allowInput)
                 else { throw invalid }
+                // Legacy viewers may still request a display mode. Mac advertises
+                // only quality changes and keeps the host's native geometry.
+                guard stage == .stream, geometry != nil, r.adapt == false else { return }
+                pendingQuality = (rate, r.requestedStrategy)
+                nextFrame()
                 return
             }
             if r.type == "ack" {
@@ -749,7 +760,10 @@ private final class MacPeer {
         }
         if files { result.append("files-v1") }
         if fileBrowser { result.append("files-v2") }
-        if stage == .stream, strategy != .office { result.append("h264") }
+        if stage == .stream {
+            result.append("reconfigure")
+            if advertisedVideo { result.append("h264") }
+        }
         return result
     }
 
@@ -833,6 +847,22 @@ private final class MacPeer {
                             self.idleTimer = nil
                         } else { try await Task.sleep(nanoseconds: nanos) }
                         continue
+                    }
+                    if let update = self.pendingQuality, let (width, height) = self.geometry {
+                        guard self.frames.count == 0 else { return self.frames.waitForDrain() }
+                        guard self.frames.changeBudget(update.rate, at: now) else { return }
+                        self.pendingQuality = nil
+                        self.metrics.displayRate = update.rate
+                        let video = self.advertisedVideo && !self.metrics.videoFallback
+                        self.strategy = MacFrameEncoder.strategy(video ? update.strategy : .office,
+                                                                 rateKbps: self.rateKbps)
+                        await self.encoder.reconfigure(rate: update.rate, strategy: self.strategy)
+                        guard self.active === current, self.stage == .stream, !Task.isCancelled else { return }
+                        self.send(["type": "status", "role": "display", "width": width, "height": height,
+                                   "rate_kbps": self.rateKbps, "strategy": self.strategy.rawValue,
+                                   "encode_ms": Int(self.metrics.encodeMS.rounded())])
+                        self.event(.metrics(self.metrics))
+                        guard self.active === current, self.stage == .stream else { return }
                     }
                     try await self.sample(current)
                     nextPing = ProcessInfo.processInfo.systemUptime + 3

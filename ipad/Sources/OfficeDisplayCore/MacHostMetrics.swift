@@ -5,6 +5,8 @@ import Foundation
 /// but exclude TLS, JSON and independent file transfers. ACK delay includes the viewer's work.
 public struct MacHostMetrics {
     public internal(set) var feedback = MacInputFeedback()
+    /// Currently applied media budget. Not a throughput sample or a pending request.
+    public internal(set) var displayRate: PCDisplayRate
     public private(set) var captureMS = 0.0, encodeMS = 0.0
     public private(set) var firstAckMS: Double?
     public private(set) var ackMS: Double?
@@ -33,7 +35,8 @@ public struct MacHostMetrics {
     private var sampleStart: TimeInterval
     private var sampleFrames = 0, sampleBytes = 0
 
-    init(start: TimeInterval) {
+    init(start: TimeInterval, displayRate: PCDisplayRate = .kbps4096) {
+        self.displayRate = displayRate
         self.start = start
         sampleStart = start
     }

@@ -797,7 +797,7 @@ def test_windows_mac_edit(mac_edit_host, tmp_path, monkeypatch, rate):
     decoder = Decoder()
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("office", rate=rate))
-        assert channel.receive("ready")["capabilities"] == ["input"]
+        assert channel.receive("ready")["capabilities"] == ["input", "reconfigure"]
         assert channel.receive("state")["width"] == 1920
         kind, body = channel.packet()
         charge = (5 + len(body)) / (rate * 125)
@@ -836,7 +836,7 @@ def test_windows_mac_preview(mac_preview_host, tmp_path, monkeypatch, rate):
     arrivals = []
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("office", rate=rate))
-        assert channel.receive("ready")["capabilities"] == []
+        assert channel.receive("ready")["capabilities"] == ["reconfigure"]
         assert channel.receive("state")["width"] == 4095
         for expected in (1, 2, 3):
             kind, body = channel.packet()
@@ -886,7 +886,7 @@ def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enab
         first_video = 2 if strategy == "auto" else 1
         ready = channel.receive("ready")
         assert ready["platform"] == "macos"
-        assert ready["capabilities"] == (["h264"] if expect_video else [])
+        assert ready["capabilities"] == ["reconfigure"] + (["h264"] if expect_video else [])
         assert channel.receive("state")["width"] == 321
         # Failure on the last motion still needs a fresh JPEG before any repair.
         repair = 7 if reject_at == 5 else 6
@@ -906,8 +906,13 @@ def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enab
                 # Damage the predictive picture only at the viewer. Real viewers skip its ACK.
                 with pytest.raises(VideoError):
                     decoder.decode(kind, body[:19] + bytes(len(body) - 19))
+                # Queue a new video budget *before* rejecting the current H.
+                # A pending change must not re-enable a failed decoder.
+                channel.send(configuration("video", rate=2048))
                 channel.send(dict(type="video_error"))
                 channel.send(dict(type="video_error"))
+                status = channel.receive("status")
+                assert status["rate_kbps"] == 2048 and status["strategy"] == "office"
                 continue
             seq, image, cursor = decoder.decode(kind, body)
             assert seq == step + 1 and image.size == (321, 181) and cursor == (320, 180, True)
@@ -916,6 +921,37 @@ def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enab
                                ((40 + 16 * t, 20), (255, 255, 255))]:
                 assert max(abs(a - b) for a, b in zip(image.getpixel(point), rgb)) <= (1 if step == repair else 14)
             channel.send(dict(type="ack", sequence=seq))
+        channel.send(dict(type="stop"))
+
+
+def test_windows_mac_live_video(mac_video_host, tmp_path, monkeypatch):
+    """Retune AVC, go below the video threshold, and return with an independent picture."""
+    from windows.pc_desktop import Decoder, configuration
+
+    decoder = Decoder()
+    peer = synthetic_viewer(mac_video_host, tmp_path, monkeypatch)
+    with peer.connect("adaptive-v3") as channel:
+        channel.send(configuration("video", rate=4096))
+        assert channel.receive("ready")["capabilities"] == ["reconfigure", "h264"]
+        assert channel.receive("state")["width"] == 321
+        changes = {2: (2048, "video"), 3: (512, "office"), 4: (4096, "video")}
+        for sequence, expected in enumerate((b"V", b"H", b"H", b"V", b"H", b"H", b"F"), 1):
+            kind, body = channel.packet()
+            assert kind == expected
+            if kind == b"H":
+                assert body[1] == (2 if sequence == 6 else 3)
+            seq, image, cursor = decoder.decode(kind, body)
+            assert seq == sequence and image.size == (321, 181) and cursor == (320, 180, True)
+            if sequence == 4:
+                assert channel.receive("ping") == {"type": "ping"}
+                channel.send(dict(type="pong"))
+            if sequence in changes:
+                rate, effective = changes[sequence]
+                channel.send(configuration("video", rate=rate))
+            channel.send(dict(type="ack", sequence=seq))
+            if sequence in changes:
+                status = channel.receive("status")
+                assert (status["rate_kbps"], status["strategy"]) == (rate, effective)
         channel.send(dict(type="stop"))
 
 
@@ -1105,7 +1141,7 @@ def test_mac_receiver(tmp_path, monkeypatch):
                 channel.send(configuration("office"))
                 ready = channel.receive("ready")
                 assert ready["codec"] == "adaptive-v3" and ready["platform"] == "macos"
-                assert ready["capabilities"] == ["input", "files-v1", "files-v2"]
+                assert ready["capabilities"] == ["input", "files-v1", "files-v2", "reconfigure"]
                 assert ready["fps_limit"] == 30
                 assert channel.receive("state")["display"]
                 decoder = Decoder()
@@ -1115,7 +1151,7 @@ def test_mac_receiver(tmp_path, monkeypatch):
                     assert cursor == ((17, 6, True) if seq == 1 else (37, 12, True))
                     if expected == 1:
                         channel.send(dict(type="pointer_button", button=1, down=True, x=37, y=12))
-                        # Legacy Windows viewers send config again even when reconfigure is absent.
+                        # An unadvertised resolution change cannot mutate the native Mac canvas.
                         channel.send(configuration("video", adapt=True, rate=512))
                         channel.send(dict(type="video_error"))
                         with pytest.raises(PeerError, match="剪贴板"):
@@ -1303,10 +1339,23 @@ def test_windows_split_mac(monkeypatch):
                 def first_frame(channel, number):
                     assert channel.receive("state")["display"] is True
                     kind, body = channel.packet()
-                    seq, image, _ = Decoder(source_platform="macos").decode(kind, body)
-                    assert seq == 1 and image.size == (128, 64)
+                    decoder = Decoder(source_platform="macos")
+                    seq, image, _ = decoder.decode(kind, body)
+                    assert seq == 1 and image.size == (259, 131)
+                    # Send before the first presentation. Neither the new budget nor the
+                    # coalesced interim choice may release that frame or reset the canvas.
+                    channel.send(configuration("office", rate=2048))
+                    channel.send(configuration("office", rate=512))
                     channel.send(dict(type="ack", sequence=seq))
                     wait(f"ack-{number}")
+                    status = channel.receive("status")
+                    assert (status["width"], status["height"], status["role"]) == (259, 131, "display")
+                    assert (status["rate_kbps"], status["strategy"]) == (512, "office")
+                    kind, body = channel.packet()
+                    seq, changed, _ = decoder.decode(kind, body)
+                    assert kind == b"F" and seq == 2 and changed.size == image.size
+                    assert changed.getpixel((258, 130)) == (0, 0, 255)
+                    channel.send(dict(type="ack", sequence=2))
 
                 def configure(channel, control):
                     assert channel.codec == "adaptive-v4"
@@ -1316,7 +1365,8 @@ def test_windows_split_mac(monkeypatch):
                     ready = channel.receive("ready")
                     assert ready["codec"] == "adaptive-v4" and ready["platform"] == "macos"
                     features = ReceiverFeatures(ready, request_control=control)
-                    assert features.supports("files-v2")
+                    assert features.supports("files-v2") and features.supports("reconfigure")
+                    assert not features.supports("display-mode")
                     for name in ("input", "input-v1", "clipboard-v1"):
                         assert features.supports(name) is control
                         assert (name in ready["capabilities"]) is control

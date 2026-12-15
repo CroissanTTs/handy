@@ -388,7 +388,7 @@ actor MacFrameEncoder {
     private var cache = Cache()
     private var patchBudget = 0
     private var repair: Repair?
-    private let rateKbps: Int
+    private var rateKbps: Int
     private var strategy: PCStrategy
     private var motionWindow: ClosedRange<TimeInterval>?
     private var videoEncoder: MacVideoEncoder?
@@ -400,6 +400,20 @@ actor MacFrameEncoder {
     init(rateKbps: Int = 4096, strategy: PCStrategy = .office) {
         self.rateKbps = rateKbps
         self.strategy = Self.strategy(strategy, rateKbps: rateKbps)
+    }
+
+    /// Keep the viewer's exact tile references and the original repair allowance.
+    /// A bitrate change on an AVC stream requires a new independently decodable picture.
+    func reconfigure(rate: PCDisplayRate, strategy requested: PCStrategy) {
+        let next = Self.strategy(requested, rateKbps: rate.rawValue)
+        guard rate.rawValue != rateKbps || next != strategy else { return }
+        rateKbps = rate.rawValue
+        strategy = next
+        motionWindow = nil
+        videoEncoder = nil
+        if let remaining = repair?.remainingBytes {
+            repair?.remainingBytes = min(remaining, 4 * rateKbps * 125)
+        }
     }
 
     private func nextRepair(_ bitmap: Bitmap, at now: TimeInterval, lastInput: TimeInterval?,

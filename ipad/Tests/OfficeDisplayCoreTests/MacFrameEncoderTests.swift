@@ -215,6 +215,12 @@ final class MacFrameEncoderTests: XCTestCase {
         _ = try await encoder.encode(picture, sequence: 2, at: 0)
         var total = 0, frames = 0, tiles = 0
         for i in 0..<160 {
+            // A user may experiment with the budget. The original preview
+            // must not buy another repair pass on each settings change.
+            if i == 30 || i == 90 {
+                await encoder.reconfigure(rate: .kbps4096, strategy: .auto)
+                await encoder.reconfigure(rate: .kbps256, strategy: .office)
+            }
             let sequence = UInt32(frames + 2)
             guard let packet = try await encoder.encode(picture, sequence: sequence, at: 1 + Double(i) / 8)
             else { continue }
@@ -230,6 +236,20 @@ final class MacFrameEncoderTests: XCTestCase {
         let idle = try await encoder.encode(picture, sequence: UInt32(frames + 2), at: 300)
         XCTAssertNil(idle)
         print("Weak-link repair: 256 kbps, \(frames) packets, \(tiles) tiles, \(total) B")
+    }
+
+    func testLiveBudgetPreservesPixelReferenceAndCache() async throws {
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        try decode(try await encode(encoder, 1, MacTestPicture.sample(1)), decoder, .visual, 1)
+        try decode(try await encode(encoder, 2, MacTestPicture.sample(2)), decoder, .tiles, 2)
+        await encoder.reconfigure(rate: .kbps256, strategy: .auto)
+        let same = try await encoder.encode(MacTestPicture.sample(2), sequence: 3)
+        XCTAssertNil(same)
+        let reused = try await encode(encoder, 3, MacTestPicture.sample(3))
+        XCTAssertEqual(reused.references, 1)
+        XCTAssertEqual(reused.wire.count, 40)
+        let frame = try decode(reused, decoder, .tiles, 3)
+        XCTAssertEqual(try rgb(frame.image), try rgb(MacTestPicture.sample(3).image))
     }
 
     func testEdgeTileColorsOrientationReferencesAndSequenceWrap() async throws {

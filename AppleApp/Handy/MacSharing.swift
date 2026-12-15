@@ -745,6 +745,7 @@ private struct SenderMetrics: View {
     var body: some View {
         Group {
             LabeledContent("近期发送", value: "\(number(value.framesPerSecond)) 帧/秒 · \(number(value.bytesPerSecond.map { $0 / 1024 })) KiB/s")
+            LabeledContent("当前画面上限", value: "\(value.displayRate.rawValue) kbps")
             LabeledContent("累计媒体", value: ByteCountFormatter.string(fromByteCount: Int64(value.mediaBytes), countStyle: .file))
             LabeledContent("最近采集 / 编码", value: "\(number(value.captureMS)) / \(number(value.encodeMS)) ms")
             LabeledContent("首帧确认 / 最近确认", value: "\(number(value.firstAckMS)) / \(number(value.ackMS)) ms")

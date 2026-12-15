@@ -30,10 +30,12 @@ def main():
     checks.add_argument("--rc", action="store_true", help="require the reviewed 0.12 split desktop and input session")
     checks.add_argument("--rc-media", action="store_true",
                         help="only run the reviewed 0.12 viewer against synthetic Mac frames")
+    checks.add_argument("--rc-rate", action="store_true",
+                        help="only check live display budgets with the 0.12 client and receiver")
     args = parser.parse_args()
-    reviewed = REVIEWED_RC if args.rc or args.rc_media else REVIEWED
+    reviewed = REVIEWED_RC if args.rc or args.rc_media or args.rc_rate else REVIEWED
     os.environ.pop("HANDY_PC_SPLIT_FIXTURE", None)
-    if args.rc:
+    if args.rc or args.rc_rate:
         os.environ["HANDY_PC_SPLIT_FIXTURE"] = "1"
     os.chdir(ROOT)
     os.nice(15)
@@ -67,7 +69,7 @@ def main():
                 raise RuntimeError("Unexpected receiver source")
         print(f"Mac app model / Windows {reviewed[:7]} / local synthetic TLS only", flush=True)
         cases = ["scripts/test_apple_diagnostics.py::" + name for name in CASES]
-        if args.rc_media:
+        if args.rc_media or args.rc_rate:
             from windows import pc_desktop
 
             if not Path(pc_desktop.__file__).resolve().is_relative_to(peer) or not hasattr(pc_desktop, "update_box"):
@@ -76,8 +78,12 @@ def main():
             cases = ["scripts/test_apple_loopback.py::" + name for name in (
                 "test_mac_tile_cache_replay", "test_mac_tile_viewer_snapshots",
                 "test_windows_mac_edit", "test_windows_mac_preview", "test_windows_mac_video",
+                "test_windows_mac_live_video",
             )]
-        elif args.rc:
+        if args.rc_rate:
+            cases = ["scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[permanent]",
+                     "scripts/test_apple_loopback.py::test_windows_mac_live_video"]
+        if args.rc or args.rc_rate:
             cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
         return pytest.main(["-q", "--import-mode=importlib", "--tb=short", *cases])
 

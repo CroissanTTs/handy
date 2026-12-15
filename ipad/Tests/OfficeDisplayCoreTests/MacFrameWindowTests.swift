@@ -12,6 +12,37 @@ final class MacFrameWindowTests: XCTestCase {
         return w
     }
 
+    func testLiveBudgetKeepsChargesAndSequenceThroughWriteAndPresentation() throws {
+        var w = try opened(rate: 256)
+        try w.sent(start: 1, now: 1, bytes: 32000, delta: false)
+        XCTAssertFalse(w.changeBudget(.kbps4096, at: 1.1))
+        XCTAssertEqual(try w.acknowledge(2, at: 1.2), 1)
+        var beforeWriteCompletes = w
+        XCTAssertFalse(beforeWriteCompletes.changeBudget(.kbps4096, at: 2))
+        XCTAssertTrue(w.written(2))
+        XCTAssertFalse(w.changeBudget(.kbps4096, at: 1.9))
+        XCTAssertEqual(w.remaining(at: 1.9), 0.1, accuracy: 0.001)
+        XCTAssertTrue(w.changeBudget(.kbps4096, at: 2))
+        XCTAssertEqual(w.byteLimit, 65536)
+        XCTAssertNil(w.cursorDelay(at: 2))
+        try w.sent(start: 2, now: 2, bytes: 20480, delta: true)
+        XCTAssertTrue(w.written(3))
+        XCTAssertEqual(w.remaining(at: 2), 0.04, accuracy: 0.001)
+        XCTAssertFalse(w.changeBudget(.kbps256, at: 3))
+        XCTAssertEqual(try w.acknowledge(3, at: 3), 2)
+        XCTAssertTrue(w.changeBudget(.kbps256, at: 3))
+        XCTAssertEqual(w.byteLimit, 16000)
+        XCTAssertEqual(w.sequence, 3)
+        XCTAssertNil(try w.acknowledge(2, at: 3))
+        try w.sent(start: 3, now: 3, bytes: 3200, delta: true)
+        // The 1 s ACK established the spacing for the next in-flight delta.
+        XCTAssertEqual(w.remaining(at: 3), 1.0 / 6, accuracy: 0.001)
+        XCTAssertEqual(w.sequence, 4)
+        XCTAssertTrue(w.written(4))
+        XCTAssertEqual(try w.acknowledge(4, at: 3.02), 3)
+        XCTAssertEqual(w.remaining(at: 3.02), 0.08, accuracy: 0.001)
+    }
+
     func testOnlyOneWriteAndFirstPresentationRequiredInEitherOrder() throws {
         var w = MacFrameWindow()
         XCTAssertThrowsError(try w.acknowledge(0, at: 0))

@@ -861,15 +861,60 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertFalse(held)
     }
 
+    func testLiveBudgetCoalescesBeforeAckWithoutChangingViewGrantOrCanvas() async throws {
+        var step = 1
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { try MacTestPicture.sample(step) })
+        defer { receiver.stop() }
+        let (display, _) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.view.configuration(split: true))
+        let ready = try await controllerReply(display, "ready")
+        let capabilities = try XCTUnwrap(ready["capabilities"] as? [String])
+        XCTAssertEqual(capabilities, ["reconfigure"])
+        _ = try await controllerReply(display, "state")
+        let decoder = PCDecoder()
+        func frame(_ expected: OfficeWire.Kind) async throws -> PCFrame {
+            let header = try OfficeWire.header(await display.read(5, timeout: 3))
+            XCTAssertEqual(header.kind, expected)
+            let body = try await display.read(header.payloadBytes, timeout: 3)
+            return try XCTUnwrap(decoder.decode(header.kind, body))
+        }
+        let first = try await frame(.visual)
+        try await display.send(PCMode.view.configuration(.video, rate: .kbps1024))
+        try await display.send(PCMode.view.configuration(.video, rate: .kbps512))
+        step = 2
+        try await display.message(["type": "ack", "sequence": 1])
+        let status = try await controllerReply(display, "status")
+        XCTAssertEqual(status["rate_kbps"] as? Int, 512)
+        XCTAssertEqual(status["strategy"] as? String, "office")
+        XCTAssertEqual(status["role"] as? String, "display")
+        XCTAssertEqual(status["width"] as? Int, first.image.width)
+        XCTAssertEqual(status["height"] as? Int, first.image.height)
+        let next = try await frame(.tiles)
+        XCTAssertEqual(next.sequence, 2)
+        XCTAssertEqual(try MacTestPicture.rgba(next.image), try MacTestPicture.rgba(MacTestPicture.sample(2).image))
+        // Neither an increased budget nor the original display key grants input.
+        try await display.send(PCMode.desktop.configuration(rate: .kbps2048, split: true))
+        _ = try await controllerReply(display, "error")
+    }
+
     func testAppleSplitViewerTimesIndirectPointerAndTypingAtTheAcceptedFrame() async throws {
         let synthetic = SyntheticDesktop(compact: true)
         var received = [PCInput](), hostReady = false
+        var hostRate: PCDisplayRate?
+        // Freeze the automatic test ticker until input to distinguish a
+        // reconfiguration from an unrelated frame already on the wire.
+        let initial = try synthetic.capture()
         let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
-            capture: { try synthetic.capture() }, input: { value in
+            capture: { received.isEmpty ? initial : try synthetic.capture() }, input: { value in
                 if let value { received.append(value) }
                 synthetic.apply(value)
             }, observe: { event in
-                if case .metrics(let stats) = event, stats.firstAckMS != nil { hostReady = true }
+                if case .metrics(let stats) = event, stats.firstAckMS != nil {
+                    hostReady = true
+                    hostRate = stats.displayRate
+                }
             })
         defer { receiver.stop() }
         var last: PCMetrics?, features: PCFeatures?, newest: PCFrame?
@@ -887,6 +932,13 @@ final class TransferPermissionTests: XCTestCase {
         defer { client.stop() }
         try await waitForHost { hostReady && newest != nil }
         XCTAssertTrue(try XCTUnwrap(features).splitInput)
+        XCTAssertEqual(features?.canReconfigure, true)
+        XCTAssertEqual(hostRate, .kbps4096)
+        XCTAssertTrue(client.requestDisplayRate(.kbps1024))
+        try await waitForHost { last?.reportedRate == .kbps1024 }
+        XCTAssertEqual(last?.requestedRate, .kbps1024)
+        XCTAssertEqual(hostRate, .kbps1024)
+        XCTAssertEqual(newest?.sequence, 1)
         let bounds = CGRect(x: 0, y: 0, width: 256, height: 128)
         var mouse = try XCTUnwrap(PCHardwarePointer(surface: .desktop(width: 128, height: 64), bounds: bounds))
         let point = CGPoint(x: 160, y: 80)
@@ -1653,7 +1705,7 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.send(OfficeWire.displayConfiguration(rateKbps: 4096))
         let ready = try await message("ready")
         XCTAssertEqual(ready["platform"] as? String, "macos")
-        XCTAssertEqual(ready["capabilities"] as? [String], [])
+        XCTAssertEqual(ready["capabilities"] as? [String], ["reconfigure"])
         XCTAssertEqual(ready["fps_limit"] as? Int, 30)
         let state = try await message("state")
         XCTAssertEqual(state["adapted"] as? Bool, false)

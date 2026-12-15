@@ -13,8 +13,8 @@ struct MacFrameWindow {
         let bytes: Int
     }
 
-    private let bytesPerSecond: Int
-    let byteLimit: Int
+    private var bytesPerSecond: Int
+    var byteLimit: Int { min(64 * 1024, bytesPerSecond / 2) }
     private(set) var sequence: UInt32
     private var writing: UInt32?
     private var pending: [Flight] = []
@@ -48,7 +48,16 @@ struct MacFrameWindow {
     init(rateKbps: Int = 4096, sequence: UInt32 = 0) {
         self.sequence = sequence
         bytesPerSecond = rateKbps * 125
-        byteLimit = min(64 * 1024, bytesPerSecond / 2)
+    }
+
+    /// Debit previously sent bytes at their original rate, even if an ACK
+    /// raced the socket completion. Retain the sequence and ACK history.
+    mutating func changeBudget(_ rate: PCDisplayRate, at now: TimeInterval) -> Bool {
+        guard canSample, pending.isEmpty, remaining(at: now) == 0 else { return false }
+        bytesPerSecond = rate.rawValue * 125
+        nextCursor = nil
+        edit = EditPlan()
+        return true
     }
 
     var count: Int { pending.count }

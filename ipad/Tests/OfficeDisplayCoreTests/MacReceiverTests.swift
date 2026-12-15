@@ -334,7 +334,9 @@ final class MacReceiverTests: XCTestCase {
             do { try value.write(to: folder.appendingPathComponent(marker), atomically: true, encoding: .utf8) }
             catch { XCTFail("Cannot signal the synthetic peer") }
         }
-        let pattern = SyntheticDesktop(compact: true)
+        // A single changed 64 x 64 tile in a compact 128 x 64 test image
+        // legitimately triggers a whole JPEG. Use a larger canvas to verify deltas.
+        var sample = 0
         var host: MacReceiver?
         var active = false, sessions = 0, reviews = 0, releases = 0, reads = 0
         var acknowledgments = Set<Int>()
@@ -344,7 +346,8 @@ final class MacReceiverTests: XCTestCase {
         let board = MacClipboardAccess(read: { reads += 1; return "SYNTHETIC" }, write: { copied.append($0) })
         let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
                                      fileWrite: true, allowInput: true, clipboard: board, capture: {
-            try pattern.capture()
+            sample = min(2, sample + 1)
+            return try MacTestPicture.sample(sample, cursor: CGPoint(x: 17, y: 6))
         }, input: { event in
             guard active else { return }
             guard let event else { releases += 1; return }
@@ -360,6 +363,7 @@ final class MacReceiverTests: XCTestCase {
                 self.checkLoopback(code, folder: folder, id: id, host: host)
             case .sharing:
                 active = true
+                sample = 0
                 sessions += 1
             case .metrics(let value) where value.firstAckMS != nil:
                 if acknowledgments.insert(sessions).inserted { signal("ack-\(sessions)") }
