@@ -48,11 +48,33 @@ public final class PCDecoder {
     private var video: PCVideoDecoder?
     public var hardwareVideo: Bool? { video?.hardware }
     private var cache = [Int: CGImage]()
+    // Only negotiated packed RGB can supply a dictionary, never PNG or decoded video.
+    private let dictionary: Bool
+    private var bases = [Int: Data]()
     private var pending: UInt32?
     private var last: UInt32?
     private var changed = false
 
-    public init() {}
+    public convenience init() { self.init(dictionary: false) }
+
+    init(dictionary: Bool) { self.dictionary = dictionary }
+
+    private func compressed(_ body: inout Body, size: Int, source: Int,
+                            id: Int, width: Int, height: Int) throws -> CGImage {
+        guard dictionary, (1...PCTileCodec.independent).contains(source) else { throw Failure.tile }
+        let basis = bases[source]
+        guard source == PCTileCodec.independent || basis != nil else { throw Failure.tile }
+        let rgb = try PCTileCodec.unpack(body.take(size), size: width * height * 3, basis: basis)
+        guard let provider = CGDataProvider(data: rgb as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 24,
+                                  bytesPerRow: width * 3, space: space,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { throw Failure.image }
+        bases[id] = rgb
+        return image
+    }
 
     public func decode(_ kind: OfficeWire.Kind, _ payload: Data) throws -> PCFrame? {
         guard kind == .tiles || kind == .visual || kind == .h264 else { throw Failure.unsupported }
@@ -82,6 +104,7 @@ public final class PCDecoder {
             let image = try video.decode(unit, width: width, height: height)
             last = sequence
             cache.removeAll(keepingCapacity: true)
+            bases.removeAll(keepingCapacity: true)
             canvas = nil
             snapshot = image
             changed = false
@@ -93,6 +116,7 @@ public final class PCDecoder {
             let reuse = !reset && kind == .tiles
             if reuse && (snapshot?.width != width || snapshot?.height != height) { throw Failure.header }
             cache.removeAll(keepingCapacity: true)
+            bases.removeAll(keepingCapacity: true)
             canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
@@ -130,11 +154,14 @@ public final class PCDecoder {
             for _ in 0..<patches {
                 let px = try body.number(), py = try body.number()
                 let w = try body.number(), h = try body.number()
-                let id = try body.number(4), size = try body.number(4)
+                let source = try body.number(), id = try body.number(), size = try body.number(4)
                 let target = try destination(px, py, w, h)
-                guard (1...256).contains(id), max(w, h) <= 64 else { throw Failure.tile }
-                if size > 0 {
+                guard (1...256).contains(id), max(w, h) <= 64, size <= 65536 else { throw Failure.tile }
+                if source > 0 {
+                    cache[id] = try compressed(&body, size: size, source: source, id: id, width: w, height: h)
+                } else if size > 0 {
                     cache[id] = try body.image(.png, length: size, width: w, height: h)
+                    bases[id] = nil
                 }
                 guard let tile = cache[id], tile.width == w, tile.height == h else { throw Failure.tile }
                 canvas.draw(tile, in: target)

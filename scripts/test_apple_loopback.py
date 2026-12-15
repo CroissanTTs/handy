@@ -1006,6 +1006,54 @@ def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enab
         channel.send(dict(type="stop"))
 
 
+def test_windows_rejects_pending_mac_video(mac_video_host, tmp_path, monkeypatch):
+    """Defer presentation, then reject a group of five pending AVC pictures."""
+    from windows.pc_desktop import Decoder, VideoError, configuration
+
+    peer = synthetic_viewer(mac_video_host, tmp_path, monkeypatch)
+    with peer.connect("adaptive-v3", split=True, dict_tiles=True) as channel:
+        assert channel.codec == "adaptive-v4" and channel.dict_tiles
+        channel.send(dict(configuration("video"), input=False, tile_codec="dict-v1"))
+        assert "h264" in channel.receive("ready")["capabilities"]
+        assert channel.receive("state")["width"] == 321
+        decoder = Decoder(source_platform="macos", dict_tiles=True)
+        kind, body = channel.packet()
+        assert kind == b"V" and decoder.decode(kind, body)[0] == 1
+        channel.send(dict(type="ack", sequence=1))
+        # A single blocked or unpresented H must not throttle a split desktop to one RTT.
+        channel.sock.settimeout(4)
+
+        def media():
+            kind, body = channel.packet()
+            if kind == b"J":
+                assert body == {"type": "ping"}
+                channel.send(dict(type="pong"))
+                kind, body = channel.packet()
+            return kind, body
+
+        for seq in range(2, 7):
+            kind, body = media()
+            assert kind == b"H" and int.from_bytes(body[2:6], "big") == seq
+            if seq == 2:
+                assert decoder.decode(kind, body)[0] == 2
+            if seq == 3:
+                with pytest.raises(VideoError):
+                    decoder.decode(kind, body[:19] + bytes(len(body) - 19))
+        channel.send(dict(type="video_error"))
+        channel.send(dict(type="video_error"))
+        channel.send(dict(type="ack", sequence=2))  # Late paint from the retired group.
+        decoder = Decoder(source_platform="macos", dict_tiles=True)
+        for seq, wanted in [(7, b"V"), (8, b"F")]:
+            kind, body = media()
+            assert kind == wanted
+            got, image, _ = decoder.decode(kind, body)
+            assert got == seq and image.size == (321, 181)
+            if kind == b"F":
+                assert decoder.packed_frame and image.getpixel((120, 20)) == (255, 255, 255)
+            channel.send(dict(type="ack", sequence=got))
+        channel.send(dict(type="stop"))
+
+
 def test_windows_mac_live_video(mac_video_host, tmp_path, monkeypatch):
     """Retune AVC, go below the video threshold, and return with an independent picture."""
     from windows.pc_desktop import Decoder, configuration
@@ -1424,13 +1472,13 @@ def test_windows_split_mac(monkeypatch):
                 def secondary():
                     return Peer(identity, "127.0.0.1", port)
 
-                def display(peer):
-                    return peer.connect("adaptive-v3", split=True, dict_tiles=True)
+                def display(peer, *, dictionary=True):
+                    return peer.connect("adaptive-v3", split=True, dict_tiles=dictionary)
 
                 def first_frame(channel, number, keys=None):
                     assert channel.receive("state")["display"] is True
                     kind, body = channel.packet()
-                    decoder = Decoder(source_platform="macos")
+                    decoder = Decoder(source_platform="macos", dict_tiles=channel.dict_tiles)
                     seq, image, _ = decoder.decode(kind, body)
                     assert seq == 1 and image.size == (259, 131)
                     # Send before the first presentation. Neither the new budget nor the
@@ -1445,6 +1493,7 @@ def test_windows_split_mac(monkeypatch):
                     kind, body = channel.packet()
                     seq, changed, _ = decoder.decode(kind, body)
                     assert kind == b"F" and seq == 2 and changed.size == image.size
+                    assert decoder.packed_frame is channel.dict_tiles
                     assert changed.getpixel((258, 130)) == (0, 0, 255)
                     if keys is not None:
                         (folder / "remap").touch()
@@ -1471,6 +1520,8 @@ def test_windows_split_mac(monkeypatch):
                     assert channel.codec == "adaptive-v4"
                     config = configuration("office", rate=1024)
                     config["input"] = control
+                    if channel.dict_tiles:
+                        config["tile_codec"] = "dict-v1"
                     channel.send(config)
                     ready = channel.receive("ready")
                     assert ready["codec"] == "adaptive-v4" and ready["platform"] == "macos"
@@ -1482,6 +1533,7 @@ def test_windows_split_mac(monkeypatch):
                         assert (name in ready["capabilities"]) is control
 
                 with display(first) as main:
+                    assert main.dict_tiles
                     configure(main, True)
                     nonce = main.nonce
                     with first.connect_input(nonce) as keys:
@@ -1531,8 +1583,8 @@ def test_windows_split_mac(monkeypatch):
                     secondary().connect("clipboard-v1")
                 # Reuse only the previously authorized identity with a fresh nonce.
                 resumed = Peer(identity, "127.0.0.1", port, resume_pin=first.fingerprint)
-                with display(resumed) as main:
-                    assert main.nonce != nonce
+                with display(resumed, dictionary=False) as main:
+                    assert main.nonce != nonce and not main.dict_tiles
                     configure(main, False)
                     first_frame(main, 2)
                     with pytest.raises(PeerError, match="剪贴板"):

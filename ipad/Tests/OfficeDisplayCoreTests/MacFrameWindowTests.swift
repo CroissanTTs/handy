@@ -128,6 +128,137 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertTrue(window.canSample)
     }
 
+    func testSplitVideoFlightsStaySeparateFromDeltasAndRespectByteCap() throws {
+        var w = MacFrameWindow(rateKbps: 1024, pipelineVideo: true)
+        try w.sent(start: 0, now: 0, bytes: 1234, delta: false)
+        XCTAssertFalse(w.written(1))
+        _ = try w.acknowledge(1, at: 0.2)
+        XCTAssertNil(w.videoLimit)
+        try w.sent(start: 1, now: 1.02, bytes: 4000, delta: false, video: true)
+        XCTAssertTrue(w.written(2))
+        XCTAssertEqual(w.videoLimit, 60_000)
+        // A 20 ms encode and a 31.25 ms transmission can overlap in steady state.
+        XCTAssertEqual(w.remaining(at: 1.02), 1 / 30.0 - 0.02, accuracy: 0.00001)
+        XCTAssertThrowsError(try w.sent(start: 2, now: 2, bytes: 1024, delta: true))
+        XCTAssertThrowsError(try w.sent(start: 2, now: 2, bytes: 1024, delta: false))
+        XCTAssertThrowsError(try w.sent(start: 2, now: 2, bytes: 60_001, delta: false, video: true))
+        try w.sent(start: 2, now: 2, bytes: 60_000, delta: false, video: true)
+        XCTAssertFalse(w.written(3))
+        XCTAssertEqual(w.pendingBytes, 64_000)
+        XCTAssertFalse(w.changeBudget(.kbps4096, at: 3))
+        XCTAssertNil(w.cursorDelay(at: 3))
+        XCTAssertEqual(try w.acknowledge(2, at: 2.03), 1.02)
+        XCTAssertTrue(w.rejectVideo(at: 2.04))
+        XCTAssertNil(try w.acknowledge(3, at: 2.07))
+        XCTAssertEqual(w.pendingBytes, 0)
+        XCTAssertGreaterThan(w.remaining(at: 2.07), 0.30)
+        try w.sent(start: 3, now: 3, bytes: 1200, delta: true)
+        XCTAssertTrue(w.written(4))
+        XCTAssertNil(w.videoLimit)
+        XCTAssertFalse(w.rejectVideo(at: 3.01))
+        XCTAssertThrowsError(try w.sent(start: 4, now: 4, bytes: 4000, delta: false, video: true))
+    }
+
+    func testSplitCadenceAbsorbsShortTimerSlipsButDoesNotChaseAStall() throws {
+        var w = MacFrameWindow(rateKbps: 4096, pipelineVideo: true)
+        try w.sent(start: 0, now: 0, bytes: 1000, delta: false)
+        XCTAssertFalse(w.written(1))
+        _ = try w.acknowledge(1, at: 0.01)
+        let period = 1.0 / Double(MacFrameWindow.fpsLimit)
+        for i in 0..<60 {
+            let planned = 1 + Double(i) * period
+            let t = planned + (i == 0 ? 0 : 0.003)
+            try w.sent(start: t, now: t + 0.006, bytes: 500, delta: true)
+            XCTAssertTrue(w.written(w.sequence))
+            _ = try w.acknowledge(w.sequence, at: t + 0.013)
+            if i == 59 {
+                XCTAssertEqual(w.remaining(at: t), planned + period - t, accuracy: 0.00001)
+            }
+        }
+        try w.sent(start: 4, now: 4.006, bytes: 500, delta: true)
+        XCTAssertEqual(w.remaining(at: 4), period, accuracy: 0.00001)
+        XCTAssertTrue(w.written(w.sequence))
+        _ = try w.acknowledge(w.sequence, at: 4.013)
+        try w.sent(start: 4.04, now: 4.05, bytes: 100_000, delta: false)
+        XCTAssertEqual(w.remaining(at: 4.05), 100000.0 / 512000, accuracy: 0.00001)
+    }
+
+    func testOneDuplicateInContinuousMotionGetsOneExtraTickOnly() throws {
+        var w = MacFrameWindow(pipelineVideo: true)
+        try w.sent(start: 0, now: 0, bytes: 1000, delta: false)
+        XCTAssertFalse(w.written(1))
+        _ = try w.acknowledge(1, at: 0.01)
+        for i in 1...3 {
+            let t = Double(i) * 0.04
+            try w.sent(start: t, now: t, bytes: 1000, delta: false, video: true)
+            XCTAssertTrue(w.written(w.sequence))
+        }
+        XCTAssertFalse(try w.skipped(start: 0.16, now: 0.17))
+        XCTAssertEqual(w.count, 3)
+        XCTAssertEqual(w.remaining(at: 0.16), 1.0 / 30, accuracy: 0.00001)
+        _ = try w.acknowledge(4, at: 0.18)
+        XCTAssertFalse(try w.skipped(start: 0.20, now: 0.21))
+        XCTAssertEqual(w.remaining(at: 0.20), 0.125, accuracy: 0.00001)
+        XCTAssertTrue(w.idleWait)
+    }
+
+    func testSplitVideoUsesOnlyEarnedCreditAndNeverBanksIdleSeconds() throws {
+        var w = MacFrameWindow(rateKbps: 1024, pipelineVideo: true)
+        try w.sent(start: 0, now: 0.01, bytes: 512, delta: false)
+        XCTAssertFalse(w.written(1))
+        _ = try w.acknowledge(1, at: 0.03)
+        let step = 1 / Double(MacFrameWindow.fpsLimit)
+        for i in 0..<12 {
+            let t = 1 + Double(i) * step
+            // 8,400 bytes per pair fit within two display intervals at 1024 kbps.
+            try w.sent(start: t, now: t + 0.01, bytes: i.isMultiple(of: 2) ? 1000 : 7400,
+                       delta: false, video: true)
+            XCTAssertTrue(w.written(w.sequence))
+            _ = try w.acknowledge(w.sequence, at: t + 0.02)
+            XCTAssertEqual(w.remaining(at: t + 0.02), step - 0.02, accuracy: 0.00001)
+        }
+        // No idle bonus. Never carry old-rate credit across a live reconfiguration.
+        try w.sent(start: 8, now: 8, bytes: 32000, delta: false, video: true)
+        XCTAssertTrue(w.written(w.sequence))
+        _ = try w.acknowledge(w.sequence, at: 8.01)
+        XCTAssertEqual(w.remaining(at: 8), 0.25, accuracy: 0.00001)
+        XCTAssertFalse(w.changeBudget(.kbps4096, at: 8.23))
+        XCTAssertTrue(w.changeBudget(.kbps4096, at: 8.25))
+        try w.sent(start: 8.32, now: 8.32, bytes: 51200, delta: false, video: true)
+        XCTAssertEqual(w.remaining(at: 8.32), 0.1, accuracy: 0.00001)
+    }
+
+    func testVideoErrorDiscardsOnlyQueuedVideoAndKeepsTheLastWriteBarrier() throws {
+        var w = MacFrameWindow(rateKbps: 4096, sequence: .max - 2, pipelineVideo: true)
+        try w.sent(start: 0, now: 0, bytes: 1024, delta: false)
+        XCTAssertFalse(w.written(.max - 1))
+        _ = try w.acknowledge(.max - 1, at: 0.2)
+        for i in 0..<MacFrameWindow.maxFrames {
+            let t = 1 + 0.04 * Double(i)
+            try w.sent(start: t, now: t, bytes: 2000, delta: false, video: true)
+            if i+1 < MacFrameWindow.maxFrames {
+                XCTAssertTrue(w.written(w.sequence))
+            }
+        }
+        let last = w.sequence
+        XCTAssertEqual(w.count, MacFrameWindow.maxFrames)
+        XCTAssertFalse(w.canSample)
+        XCTAssertEqual(try w.acknowledge(0, at: 1.3), 1.04)
+        XCTAssertEqual(w.count, MacFrameWindow.maxFrames - 2)
+        XCTAssertTrue(w.rejectVideo(at: 1.31))
+        XCTAssertFalse(w.rejectVideo(at: 1.32))
+        XCTAssertEqual(w.pendingBytes, 0)
+        XCTAssertNil(w.ackDeadline)
+        XCTAssertNil(try w.acknowledge(last, at: 1.33))
+        XCTAssertFalse(w.canSample)
+        XCTAssertTrue(w.written(last))
+        try w.sent(start: 1.5, now: 1.5, bytes: 10_000, delta: false)
+        XCTAssertFalse(w.written(last &+ 1))
+        XCTAssertFalse(w.rejectVideo(at: 1.6))
+        XCTAssertEqual(w.pendingBytes, 10_000)
+        XCTAssertEqual(try w.acknowledge(last &+ 1, at: 1.7), 1.5)
+    }
+
     func testCountByteBudgetAndExclusiveFrames() throws {
         for (rate, cap) in [(256, 16000), (512, 32000), (1024, 64000), (2048, 65536), (4096, 65536)] {
             var w = try opened(rate: rate)

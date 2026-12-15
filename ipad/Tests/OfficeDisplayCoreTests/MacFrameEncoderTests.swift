@@ -106,6 +106,31 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertNil(idle)
     }
 
+    func testSparseAnimationRepairsTextWithinSpareBudgetWithoutDelayingInput() async throws {
+        let encoder = MacFrameEncoder(rateKbps: 1024, dictionary: true)
+        let decoder = PCDecoder(dictionary: true)
+        let images = try [false, true].map { try MacTestPicture.document(1025, 769, edited: $0) }
+        let preview = try await encode(encoder, 1, images[0])
+        var frame = try decode(preview, decoder, .visual, 1)
+        var repairs = 0
+        for index in 1...36 {
+            let sequence = UInt32(index + 1)
+            let cap = index == 10 ? 55 : 4096
+            let update = try await encoder.encode(images[index % 2], sequence: sequence,
+                at: Double(index) / 10, lastInput: 0.4, deltaLimit: cap)
+            let packet = try XCTUnwrap(update)
+            XCTAssertLessThanOrEqual(packet.wire.count, cap)
+            XCTAssertFalse(packet.isRepair, "The current edit must take priority")
+            if index < 9 || index == 10 { XCTAssertEqual(packet.patches, 1) }
+            repairs += packet.patches - 1
+            frame = try decode(packet, decoder, .tiles, sequence)
+        }
+        XCTAssertEqual(repairs, 17 * 13 - 1)
+        XCTAssertTrue(try rgb(frame.image) == rgb(images[0].image))
+        let idle = try await encoder.encode(images[0], sequence: 38, at: 10)
+        XCTAssertNil(idle)
+    }
+
     func testSlowLinkRepairsOnceWithinBudgetAndInterleavesCurrentPixels() async throws {
         let encoder = MacFrameEncoder(rateKbps: 256), decoder = PCDecoder()
         let base = try MacTestPicture.document(1025, 769)

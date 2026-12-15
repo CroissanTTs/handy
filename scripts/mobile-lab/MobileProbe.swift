@@ -39,19 +39,21 @@ private func matches(_ image: CGImage, channel: Int) -> Bool {
 
 // Hash a synthetic decoded frame in wire order. Never snapshot other windows,
 // save screenshots or export pixels. See the editor-reference exclusions in RC4.
-private func digest(_ image: CGImage) throws -> String {
+private func digest(_ image: CGImage, outsideWindow: Bool = false) throws -> String {
     guard image.width == 1920, image.height == 1080,
           let ctx = CGContext(data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 7680,
                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
                               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
           let bytes = ctx.data?.assumingMemoryBound(to: UInt8.self) else { throw LabError.invalid }
     ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1920, height: 1080))
-    var rgb = Data(count: 1820160*3)
+    var rgb = Data(count: (outsideWindow ? 1843200 : 1820160)*3)
     rgb.withUnsafeMutableBytes { storage in
         let pixels = storage.baseAddress!.assumingMemoryBound(to: UInt8.self)
         var dest = 0
-        for y in 68..<1080 where !(544..<608).contains(y) {
+        for y in 0..<1080 {
+            if !outsideWindow && (y < 68 || (544..<608).contains(y)) { continue }
             for x in 0..<1920 {
+                if outsideWindow && (360..<720).contains(y) && (853..<1493).contains(x) { continue }
                 let src = y*7680 + x*4
                 pixels[dest] = bytes[src]
                 pixels[dest+1] = bytes[src+1]
@@ -83,6 +85,7 @@ private final class Probe: ObservableObject {
     var color: Int?
     var sawAt: Double?
     var badFrame = false
+    var live: (UInt32, CGImage)?
     var split = false
     var sizes: [[Int]] = []
     var rotationError: Int?
@@ -123,6 +126,10 @@ private final class Probe: ObservableObject {
         if frame.includesPixels {
             delivered.append(t)
             sequences.append(frame.sequence)
+            // Retain just one decoded snapshot. Hash it after the timed playback.
+            if live == nil, name == "window" || name == "weak", let first = delivered.first, t - first >= 12 {
+                live = (frame.sequence, frame.image)
+            }
         }
         if let color, sawAt == nil,
            let tile = frame.image.cropping(to: CGRect(x: 32, y: 32, width: 1, height: 1)),
@@ -250,6 +257,7 @@ private final class Probe: ObservableObject {
             payload["finished"] = labClock()
             payload["resumed"] = remote.recovery != nil
             payload["split"] = split
+            payload["dictionary"] = remote.features?.dictionaryTiles == true
             payload["accepted"] = delivered
             payload["sequences"] = sequences
             payload["decode"] = DecodeProbe.shared.snapshot()
@@ -263,6 +271,10 @@ private final class Probe: ObservableObject {
             }
             if ["window", "weak", "coding"].contains(name) {
                 payload["static"] = try digest(image)
+            }
+            if let (seq, sample) = live {
+                payload["liveSeq"] = seq
+                payload["liveImage"] = try digest(sample, outsideWindow: true)
             }
             remote.disconnect()
             try output(payload, to: directory.appendingPathComponent("mobile.json"))

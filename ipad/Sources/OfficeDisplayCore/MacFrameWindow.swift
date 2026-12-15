@@ -22,6 +22,9 @@ struct MacFrameWindow {
     private var retired: UInt32 = 0
     private var draining = false
     private var videoPending = false
+    private let pipelineVideo: Bool
+    private var videoPaidThrough: TimeInterval?
+    private var moving = false
     private var earliest: TimeInterval = 0
     private var lastStart: TimeInterval = 0
     private var idleStart: TimeInterval?
@@ -45,8 +48,9 @@ struct MacFrameWindow {
     private var lastActivity: TimeInterval?
     private var waitingForIdlePong = false
 
-    init(rateKbps: Int = 4096, sequence: UInt32 = 0) {
+    init(rateKbps: Int = 4096, sequence: UInt32 = 0, pipelineVideo: Bool = false) {
         self.sequence = sequence
+        self.pipelineVideo = pipelineVideo
         bytesPerSecond = rateKbps * 125
     }
 
@@ -55,6 +59,8 @@ struct MacFrameWindow {
     mutating func changeBudget(_ rate: PCDisplayRate, at now: TimeInterval) -> Bool {
         guard canSample, pending.isEmpty, remaining(at: now) == 0 else { return false }
         bytesPerSecond = rate.rawValue * 125
+        videoPaidThrough = nil
+        moving = false
         nextCursor = nil
         edit = EditPlan()
         return true
@@ -65,7 +71,11 @@ struct MacFrameWindow {
     var canSample: Bool {
         writing == nil && !draining && count < Self.maxFrames && byteLimit - pendingBytes >= 24
     }
-    /// nil permits an exclusive JPEG, AVC picture, resize or large delta on an empty window.
+    /// Never mix AVC and non-AVC flights. A video_error does not carry a sequence.
+    var videoLimit: Int? {
+        pipelineVideo && videoPending ? byteLimit - pendingBytes : nil
+    }
+    /// nil permits an exclusive JPEG, first AVC picture, resize or large delta on an empty window.
     var deltaLimit: Int? {
         pending.isEmpty ? nil : min(Self.maxDelta, byteLimit - pendingBytes)
     }
@@ -154,8 +164,12 @@ struct MacFrameWindow {
             let fits = early == .cursor ? bytes == 24 : edit.started == start && bytes >= 40 && bytes <= edit.bytes
             guard delta, fits, cursorDelay(at: start) == 0 else { throw MacHostIdentity.Failure.protocolError }
         }
-        if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
-        draining = early != nil || retired == 0 || !delta || bytes > min(Self.maxDelta, byteLimit)
+        if let videoLimit {
+            guard video, bytes <= videoLimit else { throw MacHostIdentity.Failure.protocolError }
+        } else if let deltaLimit, !delta || bytes > deltaLimit { throw MacHostIdentity.Failure.protocolError }
+        let pipelined = video && pipelineVideo
+        draining = early != nil || retired == 0 ||
+            (pipelined ? bytes > byteLimit : !delta || bytes > min(Self.maxDelta, byteLimit))
         videoPending = video
         sequence &+= 1
         writing = sequence
@@ -163,13 +177,37 @@ struct MacFrameWindow {
         pendingBytes += bytes
         lastActivity = now
         waitingForIdlePong = false
+        moving = pipelineVideo && early == nil && (video || (delta && bytes > 24))
+            && lastStart > 0 && start - lastStart < 2 / Double(Self.fpsLimit)
         lastStart = start
         idleStart = nil
         // Sending feedback during a long wait adds to the outstanding charge.
         // Never replace the still-unpaid bytes of the previous desktop image.
         let charge = Double(bytes) / Double(bytesPerSecond)
-        let base = early != nil ? max(now, earliest) : now
-        earliest = max(start + 1 / Double(Self.fpsLimit), base + charge)
+        let period = 1 / Double(Self.fpsLimit)
+        // The prior write can travel while the next video frame is being encoded.
+        // Credit at most one capture interval, retaining all unpaid byte charges.
+        let paid: TimeInterval
+        if pipelined {
+            let anchor = max(start, now - period)
+            // Variable-size P-pictures can earn up to 120 ms (at most 64 KiB)
+            // for the next burst. No credit from a stall or a different stream.
+            if let prior = videoPaidThrough, anchor - prior <= 0.25 {
+                let spare = min(0.12, Double(byteLimit) / Double(bytesPerSecond))
+                paid = max(prior, anchor - spare) + charge
+            } else {
+                paid = max(earliest, anchor) + charge
+            }
+            videoPaidThrough = paid
+        } else {
+            videoPaidThrough = nil
+            paid = (early != nil ? max(now, earliest) : now) + charge
+        }
+        // Do not permanently shift the 30 Hz clock on every slightly late
+        // wake-up. Re-anchor on a stall. ACK spacing and byte charges still win.
+        let slip = start - earliest
+        let onTime = pipelineVideo && early == nil && earliest > 0 && slip >= 0 && slip <= period / 6
+        earliest = max((onTime ? earliest : start) + period, paid)
         let allowCursor = early != nil || (!video && draining && charge >= 0.125)
         nextCursor = allowCursor ? now + Self.cursorInterval : nil
         if early == .cursor, edit.requested != nil, edit.bytes >= 40, edit.attempts > 0 {
@@ -200,7 +238,15 @@ struct MacFrameWindow {
         guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
         nextCursor = nil
         edit = EditPlan()
+        // A single duplicate at a moving source's refresh boundary is not
+        // evidence of idle. Probe once at normal cadence, then return to 8 Hz.
+        if moving {
+            moving = false
+            earliest = start + 1 / Double(Self.fpsLimit)
+            return false
+        }
         idleStart = pending.isEmpty ? start : nil
+        videoPaidThrough = nil
         earliest = start + 0.125
         // Capture and encode suspend. Preserve an input received after the
         // sampled image was taken even if that image turned out unchanged.
@@ -228,23 +274,26 @@ struct MacFrameWindow {
             return nil
         }
         let sent = pending[index].sent
+        let reserve = videoPending && pipelineVideo ? 1 : 2
         retire(through: index, at: now)
-        // Spread small packets across a long RTT. Reserve two slots for coalesced paints.
+        // Keep room for coalesced paints, with at least one free slot on long links.
         lastPresentationDelay = max(0, now - sent)
-        spacing = min(0.25, lastPresentationDelay / Double(Self.maxFrames - 2))
+        spacing = min(0.25, lastPresentationDelay / Double(Self.maxFrames - reserve))
         return sent
     }
 
-    /// video_error carries no sequence. It can retire only the one exclusive AVC picture.
-    /// Keep its bandwidth charge and write barrier, without recording a presentation or RTT.
+    /// A decoder waiting for a clean canvas will ignore queued AVC predictors.
+    /// Retire only the outstanding all-AVC group, preserving the write and byte barriers.
     mutating func rejectVideo(at now: TimeInterval) -> Bool {
-        guard videoPending, count == 1 else { return false }
-        retire(through: 0, at: now)
+        guard videoPending, !pending.isEmpty else { return false }
+        videoPaidThrough = nil
+        moving = false
+        retire(through: count - 1, at: now)
         return true
     }
 
     private mutating func retire(through index: Int, at now: TimeInterval) {
-        videoPending = false
+        if index == count - 1 { videoPending = false }
         for entry in pending.prefix(index + 1) { pendingBytes -= entry.bytes }
         pending.removeFirst(index + 1)
         retired = min(0x8000_0000, retired + UInt32(index + 1))

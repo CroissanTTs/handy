@@ -56,6 +56,31 @@ def report(packets, down, up, accepted, begin, end):
     return row
 
 
+def full_video_window(packets, down, up, accepted, receipts):
+    """Compare only the video portion of the peer's video-to-code workload."""
+    row = report(packets, down, up, accepted, 2, 10)
+    start = packets[0][0]
+    acks = [ms for t, ms in receipts if start + 2 <= t < start + 10]
+    if (not acks or not row['video'] or not row['down_kB_s'] or not row['accepted_s']
+            or not all(math.isfinite(n) and n >= 0 for n in acks)):
+        raise ValueError('missing full-screen video evidence')
+    row.update(ack_s=round(len(acks) / 8, 3), ack_ms=[percentile(acks, q) for q in (.5, .95)])
+    return row
+
+
+def live_background(packets, app, reference):
+    """Check a decoded in-window H frame, never the restored canvas after playback."""
+    seq, image = app.get('liveSeq'), app.get('liveImage')
+    if (type(seq) is not int or not 1 <= seq <= len(packets)
+            or seq not in app['sequences'] or not isinstance(image, str)
+            or len(image) != 64 or any(c not in '0123456789abcdef' for c in image)):
+        raise ValueError('missing live video sample')
+    t, _, kind = packets[seq-1]
+    if kind != 'H' or not 9 <= t-packets[0][0] < 15:
+        raise ValueError('sample is not a video frame inside the comparison window')
+    return image == reference
+
+
 def validate(scenario, device, host, client):
     count = 81 if scenario == 'echo' else 2 if scenario == 'link' else 0
     reconnect = scenario == 'link'
@@ -70,6 +95,7 @@ def validate(scenario, device, host, client):
                                or not 0 < client['recover_ms'] < 20000))
             or len(decoded) != count or any(not 0 < a <= b for a, b in zip(decoded, samples))
             or client['device'] != device or client['split'] is not True or client['resumed'] != reconnect
+            or client['dictionary'] is not True
             or host['pairs'] != 1 or host['streams'] != (2 if reconnect else 1)
             or host['texts'] != (2 if reconnect else 1) or host['incorrect'] or host['clicks'] != count
             or len(samples) != count or not all(0 < n < 5000 for n in samples)):

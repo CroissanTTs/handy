@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from bridge import Bridge
 from build import APP, BUNDLE, ROOT, check_output_dir
-from measures import percentile, report, validate
+from measures import full_video_window, live_background, percentile, report, validate
 
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
 DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
@@ -129,7 +129,7 @@ def summary(kind, scene, host, app, link, art):
                 kbps_media=1024 if scene == 'weak' else 4096,
                 viewport_pt=app['viewport_pt'], initial_ms=round(app['first_ms'], 2),
                 pair_to_first_ms=round(app['pair_to_first_ms'], 2),
-                split=app['split'], tls_streams=link.count, reviews=host['reviews'],
+                split=app['split'], dictionary=app['dictionary'], tls_streams=link.count, reviews=host['reviews'],
                 paired=host['pairs'], sessions=host['streams'], texts=host['texts'],
                 clicks=host['clicks'], errors=host['incorrect'], peak=host['peak'],
                 coalesced=app.get('coalesced'), peak_waiting=app.get('peak_waiting'),
@@ -143,6 +143,8 @@ def summary(kind, scene, host, app, link, art):
         if scene == 'coding':
             # RC4 emulator README uses --ms 18500. Also retain the longer RC1 interval.
             info['motion30'] = report(packets, link.down.delivered, link.up.delivered, frames, 2, 18)
+        if scene == 'full':
+            info['full8'] = full_video_window(packets, link.down.delivered, link.up.delivered, frames, host['ack'])
         first = packets[0][0]
         acks = [v for t, v in host['ack'] if first+begin <= t < first+end]
         info.update(ack_ms=[percentile(acks, q) for q in (.5, .95)],
@@ -164,6 +166,8 @@ def summary(kind, scene, host, app, link, art):
     if scene in ('window', 'weak', 'coding'):
         reference = art['static' if scene == 'coding' else 'windowStatic']
         info['static_exact'] = app['static'] == reference
+    if scene in ('window', 'weak'):
+        info['playing_outside_exact'] = live_background(packets, app, art['outside'])
     return info
 
 
@@ -206,6 +210,15 @@ def run(path, kind, action):
     if action == 'dispose':
         return stop(path, kind)
     device, state = existing(path, kind)
+    if action == 'boot':
+        if state == 'Shutdown':
+            current = json.loads(sim('list', 'devices', '--json'))['devices']
+            if any(d['state'] != 'Shutdown' for group in current.values() for d in group):
+                raise RuntimeError('another simulator is already active')
+            sim('boot', device, timeout=90)
+        sim('bootstatus', device, timeout=240)
+        print(DEVICES[kind], 'ready')
+        return
     if state != 'Booted':
         raise RuntimeError('the dedicated lab simulator must be running')
     if action == 'install':
@@ -225,7 +238,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('path', type=Path)
     parser.add_argument('kind', choices=DEVICES)
-    parser.add_argument('action', choices=['new', 'install', *CASES, 'dispose'])
+    parser.add_argument('action', choices=['new', 'boot', 'install', *CASES, 'dispose'])
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

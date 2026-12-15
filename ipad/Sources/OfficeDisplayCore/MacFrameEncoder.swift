@@ -330,6 +330,23 @@ actor MacFrameEncoder {
         let width, height: Int
         let data: Data
 
+        /// Canonical top-down RGB8, not ImageIO output or a previously decoded preview.
+        func rgb() -> Data {
+            var raw = Data(count: width * height * 3)
+            raw.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+                data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
+                    let src = input.bindMemory(to: UInt8.self)
+                    let dst = out.bindMemory(to: UInt8.self)
+                    for i in 0..<(width * height) {
+                        dst[3*i] = src[4*i+2]
+                        dst[3*i+1] = src[4*i+1]
+                        dst[3*i+2] = src[4*i]
+                    }
+                }
+            }
+            return raw
+        }
+
         func png() throws -> Data {
             guard let provider = CGDataProvider(data: data as CFData),
                   let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -348,14 +365,37 @@ actor MacFrameEncoder {
         var ids: [Tile: UInt32] = [:]
         var slots: [Tile] = []
         var next = 0
+        // Location is only a compression hint. Reuse always requires exact pixels.
+        var latest: [Int: UInt32] = [:]
+        var locations: [UInt32: Int] = [:]
 
-        mutating func insert(_ tile: Tile) -> UInt32 {
+        var patterns: [UInt32: PCTileCodec.Pattern] = [:]
+
+        func closest(to pattern: PCTileCodec.Pattern, at location: Int) -> UInt32? {
+            var best: UInt32?, distance = Int.max
+            for (id, prior) in patterns where locations[id] == location {
+                let d = pattern.distance(to: prior)
+                if d < distance || (d == distance && id < (best ?? .max)) {
+                    best = id
+                    distance = d
+                }
+            }
+            return best
+        }
+
+        mutating func insert(_ tile: Tile, at location: Int?, pattern: PCTileCodec.Pattern?) -> UInt32 {
             let id = UInt32(next + 1)
             if slots.count < 256 {
                 slots.append(tile)
             } else {
                 ids[slots[next]] = nil
                 slots[next] = tile
+            }
+            if let location {
+                if let old = locations[id], latest[old] == id { latest[old] = nil }
+                locations[id] = location
+                latest[location] = id
+                patterns[id] = pattern
             }
             ids[tile] = id
             next = (next + 1) % 256
@@ -367,25 +407,53 @@ actor MacFrameEncoder {
     private struct Batch {
         enum Result { case added, full, expensive }
         var cache: Cache
+        let dictionary: Bool
         var body = Data()
         var count = 0, references = 0
+        var searchBytes = PCTileCodec.maxRGB
 
         mutating func append(_ p: Region, from bitmap: Bitmap, limit: Int,
                              tileLimit: Int = .max) throws -> Result {
             try Task.checkCancellation()
             let tile = bitmap.tile(p)
             let known = cache.ids[tile]
-            let png = known == nil ? try tile.png() : Data()
-            guard 16 + png.count <= tileLimit else { return .expensive }
-            guard body.count + 16 + png.count <= limit else { return .full }
-            let id = known ?? cache.insert(tile)
+            let grid = dictionary ? (p.y / 64) * 64 + p.x / 64 : nil
+            var payload: Data
+            var pattern: PCTileCodec.Pattern?
+            var source: UInt32 = 0
+            if known != nil {
+                payload = Data()
+            } else if let grid {
+                // Read the old slot first: it may also be this patch's destination.
+                let slot = cache.latest[grid]
+                let raw = tile.rgb()
+                let basis = slot.map { cache.slots[Int($0)-1].rgb() }
+                source = slot ?? UInt32(PCTileCodec.independent)
+                payload = try PCTileCodec.pack(raw, basis: basis)
+                // Match the PC sender's bounded same-grid search for repeated animation.
+                // Skip cheap text and noisy patches. The selected basis is always sent by ID.
+                if payload.count >= 384, payload.count * 4 < raw.count * 3, raw.count <= searchBytes {
+                    searchBytes -= raw.count
+                    let candidate = PCTileCodec.Pattern(raw)
+                    pattern = candidate
+                    if let id = cache.closest(to: candidate, at: grid), id != source {
+                        let other = try PCTileCodec.pack(raw, basis: cache.slots[Int(id)-1].rgb())
+                        if other.count < payload.count { source = id; payload = other }
+                    }
+                }
+            } else {
+                payload = try tile.png()
+            }
+            guard 16 + payload.count <= tileLimit else { return .expensive }
+            guard body.count + 16 + payload.count <= limit else { return .full }
+            let id = known ?? cache.insert(tile, at: grid, pattern: pattern)
             body.put(UInt16(p.x))
             body.put(UInt16(p.y))
             body.put(UInt16(p.width))
             body.put(UInt16(p.height))
-            body.put(id)
-            body.put(UInt32(png.count))
-            body.append(png)
+            body.put(id | (source << 16))
+            body.put(UInt32(payload.count))
+            body.append(payload)
             if known != nil { references += 1 }
             count += 1
             return .added
@@ -399,6 +467,7 @@ actor MacFrameEncoder {
         var pending: [Bool]
         var remainingBytes: Int
         var next = 0
+        var sparseNext = 0
         var quietSince: TimeInterval?
 
         init(width: Int, height: Int, rateKbps: Int) {
@@ -407,6 +476,11 @@ actor MacFrameEncoder {
             // Each preview gets at most four seconds of negotiated bandwidth, even
             // if the connection stays open or a blinking caret interrupts the scan.
             remainingBytes = 4 * rateKbps * 125
+        }
+
+        func region(_ index: Int, in bitmap: Bitmap) -> Region {
+            let x = (index % columns) * 64, y = (index / columns) * 64
+            return Region(x: x, y: y, width: min(64, bitmap.width - x), height: min(64, bitmap.height - y))
         }
 
         mutating func covered(_ regions: [Region]) {
@@ -418,6 +492,7 @@ actor MacFrameEncoder {
         // partial edges conservative, and never replenish this JPEG's budget.
         mutating func moved(_ scroll: Scroll) {
             quietSince = nil
+            sparseNext = 0
             let prior = pending, p = scroll.destination
             for row in (p.y / 64)...((p.y + p.height - 1) / 64) {
                 let top = max(row * 64, p.y)
@@ -441,6 +516,7 @@ actor MacFrameEncoder {
     private var scratch: Bitmap?
     private var cursor: Cursor?
     private var cache = Cache()
+    private let dictionary: Bool
     private var patchBudget = 0
     private var repair: Repair?
     private var rateKbps: Int
@@ -452,7 +528,8 @@ actor MacFrameEncoder {
         rateKbps >= 1024 ? requested : .office
     }
 
-    init(rateKbps: Int = 4096, strategy: PCStrategy = .office) {
+    init(rateKbps: Int = 4096, strategy: PCStrategy = .office, dictionary: Bool = false) {
+        self.dictionary = dictionary
         self.rateKbps = rateKbps
         self.strategy = Self.strategy(strategy, rateKbps: rateKbps)
     }
@@ -471,6 +548,38 @@ actor MacFrameEncoder {
         }
     }
 
+    /// A blinking caret or animated icon should not hold the whole page at JPEG quality.
+    /// Append only after all current changes fit. No extra packet, capture or byte credit.
+    private func restoreBackground(_ bitmap: Bitmap, to batch: inout Batch, at now: TimeInterval,
+                                   lastInput: TimeInterval?, limit: Int) throws {
+        guard var plan = repair else { return }
+        guard let since = plan.quietSince else {
+            repair?.quietSince = now
+            return
+        }
+        guard now - max(since, lastInput ?? since) >= 0.5 else { return }
+        let initial = batch.body.count
+        let ceiling = min(limit, rateKbps * 125 / MacFrameWindow.fpsLimit - 24,
+                          initial + min(6144, plan.remainingBytes))
+        guard ceiling >= initial + 16 else { return }
+        // A photographic tile too large for this packet remains eligible for
+        // ordinary idle repair. Don't retry it on every frame of an animation.
+        plan.sparseNext = max(plan.sparseNext, plan.next)
+        let end = min(plan.sparseNext + 32, plan.pending.count)
+        while plan.sparseNext < end {
+            let index = plan.sparseNext
+            if plan.pending[index] {
+                let result = try batch.append(plan.region(index, in: bitmap), from: bitmap, limit: ceiling)
+                if result == .full, batch.body.count > initial { break }
+                if result == .added { plan.pending[index] = false }
+            }
+            plan.sparseNext += 1
+        }
+        plan.remainingBytes -= batch.body.count - initial
+        while plan.next < plan.pending.count, !plan.pending[plan.next] { plan.next += 1 }
+        repair = plan.next == plan.pending.count || plan.remainingBytes < 40 ? nil : plan
+    }
+
     private func nextRepair(_ bitmap: Bitmap, at now: TimeInterval, lastInput: TimeInterval?,
                             deltaLimit: Int?) throws -> Batch? {
         guard var plan = repair else { return nil }
@@ -483,13 +592,12 @@ actor MacFrameEncoder {
         let limit = min(24 * 1024, rateKbps * 125 / 10, plan.remainingBytes) - 24
         // A nearly full window must not make repair permanently skip an otherwise affordable tile.
         if let deltaLimit, limit + 24 > deltaLimit { return nil }
-        var batch = Batch(cache: cache)
+        var batch = Batch(cache: cache, dictionary: dictionary)
         let end = min(plan.next + 64, plan.pending.count)
         while plan.next < end {
             let index = plan.next
             if !plan.pending[index] { plan.next += 1; continue }
-            let x = (index % plan.columns) * 64, y = (index / plan.columns) * 64
-            let region = Region(x: x, y: y, width: min(64, bitmap.width - x), height: min(64, bitmap.height - y))
+            let region = plan.region(index, in: bitmap)
             // Skip costly photographic tiles once. A tile that would fit in a fresh
             // packet stays pending, without publishing its cache ID in this batch.
             let result = try batch.append(region, from: bitmap, limit: limit, tileLimit: min(6144, limit))
@@ -636,12 +744,14 @@ actor MacFrameEncoder {
     }
 
     func encode(_ picture: HostPicture, sequence: UInt32, at now: TimeInterval = ProcessInfo.processInfo.systemUptime,
-                lastInput: TimeInterval? = nil, deltaLimit: Int? = nil, earlyEdit: Bool = false) throws -> Encoded? {
+                lastInput: TimeInterval? = nil, deltaLimit: Int? = nil, videoLimit: Int? = nil,
+                earlyEdit: Bool = false) throws -> Encoded? {
         try Task.checkCancellation()
         let w = picture.image.width, h = picture.image.height
         guard (1...4096).contains(w), (1...4096).contains(h), w * h <= 8_847_360
         else { throw PCDecoder.Failure.header }
         if let deltaLimit, deltaLimit < 24 { throw NeedsDrain() }
+        if videoLimit != nil && (earlyEdit || deltaLimit == nil) { throw NeedsDrain() }
         if earlyEdit, deltaLimit == nil || videoEncoder != nil { throw NeedsDrain() }
         if previous?.width != w || previous?.height != h {
             guard deltaLimit == nil else { throw NeedsDrain() }
@@ -675,6 +785,31 @@ actor MacFrameEncoder {
                            jpegCharge: kind == .visual ? charge : nil, softened: softened, early: earlyEdit ? .edit : nil)
         }
 
+        if let videoLimit {
+            // Only an existing predictor may continue an outstanding H-only group.
+            // If the picture stops moving or becomes a small edit, resample after
+            // the ACK instead of interleaving a cache or repair with rejected H data.
+            guard let previous, let encoder = videoEncoder else { throw NeedsDrain() }
+            if let changes = bitmap.changes(from: previous) {
+                // Two captures can straddle a delayed source refresh. Suppress
+                // the duplicate without advancing the predictor or its repair plan.
+                if changes.isEmpty, point == cursor { scratch = bitmap; return nil }
+                throw NeedsDrain()
+            }
+            do {
+                let picture = try encoder.encode(bitmap.context)
+                guard picture.body.count + 24 <= videoLimit else { throw NeedsDrain() }
+                cache = Cache()
+                repair = Repair(width: w, height: h, rateKbps: rateKbps)
+                return packet(.h264, body: picture.body, idr: picture.idr)
+            } catch {
+                // VideoToolbox may have advanced even if the outgoing picture did not fit.
+                // Recreate it for a fresh IDR. Never queue or retry the oversized bytes.
+                videoEncoder = nil
+                throw NeedsDrain()
+            }
+        }
+
         let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)
         if let previous, let regions = bitmap.changes(from: previous) {
             // Motion and pointer use defer repairs. An isolated blinking caret takes
@@ -693,20 +828,24 @@ actor MacFrameEncoder {
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references, isRepair: true)
             }
             if earlyEdit, regions.count > 8 { throw NeedsDrain() }
-            var batch = Batch(cache: cache)
+            var batch = Batch(cache: cache, dictionary: dictionary)
             for p in regions {
                 if try batch.append(p, from: bitmap, limit: limit) != .added { break }
             }
             if batch.count == regions.count {
-                if earlyEdit || point != cursor || regions.count > 1 { repair?.quietSince = nil }
-                cache = batch.cache
+                let sparse = dictionary && rateKbps >= 1024 && !earlyEdit && point == cursor && regions.count <= 4
+                if !sparse && (earlyEdit || point != cursor || regions.count > 1) { repair?.quietSince = nil }
                 repair?.covered(regions)
+                if sparse {
+                    try restoreBackground(bitmap, to: &batch, at: now, lastInput: lastInput, limit: limit)
+                }
+                cache = batch.cache
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
             }
         } else if !earlyEdit, let previous, let scroll = bitmap.scroll(from: previous),
                   let regions = bitmap.residuals(from: previous, after: scroll) {
             try Task.checkCancellation()
-            var batch = Batch(cache: cache)
+            var batch = Batch(cache: cache, dictionary: dictionary)
             let p = scroll.destination
             for n in [p.x, p.y + scroll.offset, p.x, p.y, p.width, p.height] {
                 batch.body.put(UInt16(n))
@@ -724,14 +863,15 @@ actor MacFrameEncoder {
 
         guard deltaLimit == nil else { throw NeedsDrain() }
         // Keep JPEG for first paint and geometry changes. Only large updates left after
-        // tiles and scroll detection are candidates for a one-in-flight AVC picture.
+        // tiles and scroll detection can start an AVC group.
         var videoFailed = false
         // Windows starts in auto. Keep isolated page changes on JPEG and wait for a
         // second full change within half a second of the next sampling opportunity.
         let repeated = motionWindow?.contains(now) == true
         if strategy == .video || (strategy == .auto && repeated), previous != nil, min(w, h) >= 64 {
             do {
-                let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps)
+                let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps,
+                                                                  extendedGroup: dictionary)
                 let picture = try encoder.encode(bitmap.context)
                 videoEncoder = encoder
                 cache = Cache()

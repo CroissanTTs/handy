@@ -1,10 +1,22 @@
 """Offline checks for the timing and evidence rules. No simulator or host."""
 import unittest
 
-from measures import LinkClock, percentile, report, validate, packet_window
+from measures import LinkClock, percentile, report, validate, packet_window, live_background
 
 
 class Measurements(unittest.TestCase):
+    def test_full_video_uses_the_published_two_to_ten_second_interval(self):
+        from measures import full_video_window
+        packets = [(100, 500, 'V'), (102, 800, 'H'), (109.5, 900, 'H'), (110, 1200, 'H'),
+                   (119, 1400, 'H')]
+        row = full_video_window(packets, [(102, 4000), (110, 8000)], [(105, 160)],
+                                [102.1, 110, 119], [(102.3, 4), (110, 85)])
+        self.assertEqual(row['window'], [2, 10])
+        self.assertEqual((row['pixels_s'], row['accepted_s'], row['ack_s']), (.25, .125, .125))
+        self.assertEqual((row['down_kB_s'], row['up_kB_s'], row['ack_ms']), (.5, .02, [4, 4]))
+        with self.assertRaises(ValueError):
+            full_video_window(packets, [(102, 4000)], [], [102.1, 119], [(110, 85)])
+
     def test_serialization_shared_by_both_channels(self):
         line = LinkClock(4, 10000)
         # At 10 Mbit/s, 1250 bytes take one millisecond plus 2 ms one-way.
@@ -36,9 +48,19 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(packets[:-1], [], [], [], 2, 4)
 
+    def test_live_background_requires_received_in_window_video(self):
+        packets = [[100, 1000, 'V'], [110, 64, 'F'], [112, 3000, 'H'], [115, 64, 'H']]
+        app = {'liveSeq': 3, 'liveImage': '1'*64, 'sequences': [1, 2, 3, 4]}
+        self.assertTrue(live_background(packets, app, '1'*64))
+        self.assertFalse(live_background(packets, app, '2'*64))
+        for bad in [{'liveSeq': i} for i in (0, 1, 2, 4, 5)] + [
+                {'liveImage': 'x'}, {'sequences': [1, 2, 4]}]:
+            with self.assertRaises(ValueError):
+                live_background(packets, {**app, **bad}, '1'*64)
+
     def test_link_requires_two_paints_and_both_orientations(self):
         host = dict(pairs=1, reviews=1, streams=2, texts=2, clicks=2, incorrect=0)
-        app = dict(split=True, device='pad', echo_ms=[63.1, 70], arrive_ms=[51, 50],
+        app = dict(split=True, dictionary=True, device='pad', echo_ms=[63.1, 70], arrive_ms=[51, 50],
                    resumed=True, recover_ms=1230, attempts=1, viewport_pt=[[834, 1150], [1150, 834]])
         validate('link', 'pad', host, app)
         for key, value in [('arrive_ms', [80, 60]), ('echo_ms', [63.1]),
@@ -62,13 +84,13 @@ class Measurements(unittest.TestCase):
 
     def test_incomplete_or_misleading_evidence_is_rejected(self):
         host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=81, incorrect=0)
-        client = dict(split=True, echo_ms=[15.0]*81, arrive_ms=[10.0]*81, resumed=False,
+        client = dict(split=True, dictionary=True, echo_ms=[15.0]*81, arrive_ms=[10.0]*81, resumed=False,
                       viewport_pt=[[844, 355]], device='phone')
         validate('echo', 'phone', host, client)
         for key, value in [('pairs', 2), ('streams', 0), ('incorrect', 1), ('clicks', 80), ('texts', 0)]:
             with self.assertRaises(ValueError):
                 validate('echo', 'phone', dict(host, **{key: value}), client)
-        for key, value in [('device', 'pad'), ('split', False), ('echo_ms', []),
+        for key, value in [('device', 'pad'), ('split', False), ('dictionary', False), ('echo_ms', []),
                            ('echo_ms', [float("nan")]*81)]:
             with self.assertRaises(ValueError):
                 validate('echo', 'phone', host, dict(client, **{key: value}))

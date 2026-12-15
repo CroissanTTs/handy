@@ -12,6 +12,45 @@ final class MacVideoEncoderTests: XCTestCase {
         return Data(bytes: try XCTUnwrap(canvas.data), count: image.height * canvas.bytesPerRow)
     }
 
+    func testOnlyVideoMayFollowUnacknowledgedSplitVideoAndOverflowRestartsIDR() async throws {
+        let encoder = MacFrameEncoder(strategy: .video), decoder = PCDecoder()
+        for step in 0...2 {
+            let number = UInt32(step + 1)
+            let sample = try await encoder.encode(MacTestPicture.motion(step), sequence: number,
+                at: Double(step) * 0.05, deltaLimit: step == 2 ? 24_576 : nil,
+                videoLimit: step == 2 ? 60_000 : nil)
+            let packet = try XCTUnwrap(sample)
+            let kind: OfficeWire.Kind = step == 0 ? .visual : .h264
+            XCTAssertEqual(try OfficeWire.header(packet.wire.prefix(5)).kind, kind)
+            let frame = try XCTUnwrap(decoder.decode(kind, packet.wire.dropFirst(5)))
+            XCTAssertEqual(frame.sequence, number)
+            if step == 2 { XCTAssertEqual(packet.wire[6], 2) }
+        }
+        // A static sample cannot silently consume the repair plan or write an F
+        // while a decoder may still reject the H sequence.
+        let still = try MacTestPicture.motion(2)
+        let duplicate = try await encoder.encode(still, sequence: 4, at: 0.15,
+                                                 deltaLimit: 24_576, videoLimit: 60_000)
+        XCTAssertNil(duplicate, "An unchanged capture need not wait a full RTT")
+        do {
+            let cursor = HostPicture(image: still.image, cursor: .zero)
+            _ = try await encoder.encode(cursor, sequence: 4, at: 0.18,
+                                         deltaLimit: 24_576, videoLimit: 60_000)
+            XCTFail("A cursor update must wait for the outstanding H group")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        do {
+            _ = try await encoder.encode(MacTestPicture.motion(3), sequence: 4, at: 0.20,
+                                         deltaLimit: 32, videoLimit: 32)
+            XCTFail("Packet exceeded remaining bytes")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        // A discarded predictor cannot become the reference for the next picture.
+        let fresh = try await encoder.encode(MacTestPicture.motion(4), sequence: 4, at: 0.40)
+        let packet = try XCTUnwrap(fresh)
+        XCTAssertTrue(packet.isVideo)
+        XCTAssertTrue(try AVCAccessUnit(packet.wire.dropFirst(24)).isIDR)
+        XCTAssertEqual(try decoder.decode(.h264, packet.wire.dropFirst(5))?.sequence, 4)
+    }
+
     func testMotionAndStaticLosslessRecovery() async throws {
         let encoder = MacFrameEncoder(strategy: .video), decoder = PCDecoder()
         var metrics = MacHostMetrics(start: 0)

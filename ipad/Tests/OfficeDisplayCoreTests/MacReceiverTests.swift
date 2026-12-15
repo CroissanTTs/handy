@@ -26,10 +26,11 @@ final class MacReceiverTests: XCTestCase {
         let endpoint = try XCTUnwrap(NWEndpoint.Port(rawValue: XCTUnwrap(port)))
         let queue = DispatchQueue(label: "test.macos.protocol")
         let pin = identity.fingerprint
-        for (pair, offer, known) in [(false, false, true), (true, true, false),
-                                     (true, true, true), (false, true, true)] {
+        for (pair, offer, known, dictionary) in [(false, false, true, true), (true, true, false, true),
+                                                (true, true, true, true), (false, true, true, false),
+                                                (false, true, true, true)] {
             let link = PCTransport.client(host: "127.0.0.1", port: endpoint, pin: known ? pin : nil,
-                                          pair: pair, split: offer, queue: queue) {
+                                          pair: pair, split: offer, offerDictionary: dictionary, queue: queue) {
                 XCTAssertEqual($0.fingerprint, pin)
             }
             defer { link.cancel() }
@@ -37,7 +38,8 @@ final class MacReceiverTests: XCTestCase {
             link.start(queue: queue)
             let hello = try await stream.json(timeout: 3)
             _ = try OfficeWire.validatedHello(hello, fingerprint: pin)
-            XCTAssertEqual(PCTransport.isSplit(link), offer && known && !pair)
+            XCTAssertEqual(PCTransport.isSplit(link), offer && known && !pair && !dictionary)
+            XCTAssertEqual(PCTransport.usesDictionary(link), offer && known && !pair && dictionary)
         }
     }
 

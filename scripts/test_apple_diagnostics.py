@@ -494,7 +494,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             if case == "unauthorized" and value["codec"] == "adaptive-v3":
                 receiver.pc_pairs.remove(value["key"])
         elif value["type"] == "config":
-            configs.append(value)
+            configs.append(dict(value))  # The host consumes first-config negotiation fields.
         elif value["type"] == "pong":
             pongs.append(True)
         elif value["type"] == "text" and case == "drop":
@@ -557,7 +557,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     if check_pc_media:
         assert len(viewers) == 2 and {entry[0] for entry in wire} == set(viewers)
         for _, alpn, kind, version in wire:
-            assert alpn == "handy-pc-v4"
+            assert alpn == "handy-pc-tiles-v1"
             if kind == b"V":
                 assert version == 1  # No mobile JPEG region.
             if kind == b"H":
@@ -568,8 +568,9 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert len(configs) == 3 and configs[0]["input"] is configs[-1]["input"] is True
         # Updating a budget on the same TLS stream cannot request control, alter
         # display geometry or change the original rendering strategy.
-        initial, change, _ = configs
-        assert change == dict({k: v for k, v in initial.items() if k != "input"}, rate_kbps=512)
+        initial, change, resumed = configs
+        assert initial["tile_codec"] == resumed["tile_codec"] == "dict-v1"
+        assert change == dict({k: v for k, v in initial.items() if k not in ("input", "tile_codec")}, rate_kbps=512)
         assert change["adapt"] is False
     if len(expected) >= 2:
         assert len({p["key"] for p in proofs}) == 1

@@ -16,7 +16,7 @@ nice -n 15 "$py" -B "$lab/build.py" mac "$folder"
 nice -n 15 "$py" -B "$lab/build.py" mobile "$folder"
 ```
 
-以下以 iPhone 为例。新建后等待冷启动完成、负载恢复，再逐条执行。每次仅一个场景。使用同一份素材测 iPad 时，先销毁本轮 iPhone，再把下方的 `phone` 换成 `pad`。退出、测试中断或安装失败时也要执行对应的 `dispose`。该指令校验本轮临时目录记录的设备标识、名字、机型和运行时，不处理已有的其他模拟器。
+以下以 iPhone 为例。新建后等待冷启动完成、负载恢复，再逐条执行。每次仅一个场景。使用同一份素材测 iPad 时，先销毁本轮 iPhone，再把下方的 `phone` 换成 `pad`。退出、测试中断或安装失败时也要执行对应的 `dispose`。该指令校验本轮临时目录记录的设备标识、名字、机型和运行时，不处理已有的其他模拟器。如果本轮专用模拟器已关机，可将下方的 `new` 换成 `boot` 恢复这台设备。
 
 ```sh
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone new
@@ -32,6 +32,8 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone dispose
 
 在本轮私有目录查看 `summaries.jsonl`，只保留经审核的聚合数字。销毁设备后清理本轮生成的编译产物与合成素材。不可签发该包给真机使用。仅更改模拟器 UI 探针时，可用 `build.py ui` 复用本轮核心对象，再执行 `install`。
 
+当前实验包要求两端协商 `handy-pc-tiles-v1` 并使用 `dict-v1`。若要逐项复现普通 PNG 路径的构建 39 基线，请使用提交 `57a87ed` 中同一目录的脚本及其对应业务代码。
+
 ## 链路与取样
 
 - iPad 首次用普通窗口请求旋转未成功。此脚本在独立模拟器包声明全屏，要求同一会话内量到前后两种实际可用尺寸，不能代表生产包的 iPad 多任务模式。该声明不会写入产品工程。
@@ -40,8 +42,10 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone dispose
 - 两条 TLS 流按方向共用模拟链路，双向各加半个 RTT。下行每次最多 1440 字节，流量含 TLS，不含 IP 和 TCP 头。常规为 4 ms、10 Mbps，媒体上限 4096 kbps。弱网为 180 ms、1.6 Mbps，媒体上限 1024 kbps。策略选自动，按 30 Hz 时间轴取最新场景。Mac、模拟器和转发器共用同一台机器的单调时钟。
 - 参考 [Windows 模拟器方法](https://github.com/CroissanTTs/handy/blob/0b9e163/tests/office_emulator_benchmark.py) 和 [素材发生器](https://github.com/CroissanTTs/handy/blob/0b9e163/tests/office_workload_benchmark.py)。字体由 Pillow 本地选择，素材相近，未做跨机器逐字节对齐。使用固定不可见指针。保留输入通道，移动端确认可操作后发送一次合成中文。
 - `link` 验证核对、首帧、竖转横、色块、主动断掉两条流、自动恢复、旧输入失效、手动恢复控制及第二次中文和色块回显。每个阶段均有截止时间，断开后不得再次申请配对。
-- 统计窗以首个媒体包写完为零点，含起点不含终点。`coding` 取 2–65 秒，并保留 `motion30` 的 2–18 秒。`echo` 取 2–40 秒，81 对交替左右键在发送后等到指定颜色再继续。`window` 和 `weak` 在第 8 至 15 秒播放 640 × 360 视频，取 9–15 秒。`full` 取 2–18 秒。视频窗口是源素材区域，Apple 没有宣告 Android 区域视频能力。
+- 统计窗以首个媒体包写完为零点，含起点不含终点。`coding` 取 2–65 秒，并保留 `motion30` 的 2–18 秒。`echo` 取 2–40 秒，81 对交替左右键在发送后等到指定颜色再继续。`window` 和 `weak` 在第 8 至 15 秒播放 640 × 360 视频，取 9–15 秒。`full` 保留构建 39 使用的 2–18 秒，另用 `full8` 记录[Windows 0.14 RC 1 明确的 2–10 秒](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md#加密链路实测)。此处持续播放全屏视频，没有验证 Windows 的后续场景切换。视频窗口是源素材区域，Apple 没有宣告 Android 区域视频能力。
 - `initial_ms` 从确认指纹开始到首张画面进入主线程。`pair_to_first_ms` 另含本轮合成配对。`pixels_s` 仅计有像素的 F、V、H 消息，排除只有光标的 24 字节包。`accepted_s` 是进入界面回调的更新数。`ack_s` 为主机收到的有效确认。三个事件各按自己的时间落窗。
 - `media_kB_s` 为媒体包，`down_kB_s` 和 `up_kB_s` 为转发的 TLS 字节，每 kB 按 1000 字节。`synthetic_ms` 为合成图生成，`encode_ms` 含差分策略，`decode_ms` 为解码，`to_ui_ms` 为解码后至主线程，`ack_ms` 含传输和查看器处理。这些数组依次列中位数和 95 分位。分位数采用最近秩。
 - `arrive_ms` 是操作开始到界面回调收到目标色，`echo_ms` 是到应用窗口取样命中，两者额外列最大值。窗口取样会引入开销和轮询误差，不能等同物理屏幕刷新、手指到屏幕延迟或 Android 自然绘制回调。
-- `static_exact` 取结束时的已解码 RGB 画布，排除顶部 68 行和第 544 至 607 行，以 SHA-256 核对 1,820,160 个像素。持续输入期间和视频停止后分别判断。结果为 false 仍保留以便定位，脚本成功退出只说明取样有效。尚未检查小窗播放期间背景逐像素保真、区域透明度、真机温升或实际吞吐。
+- [构建 40 汇总](../../docs/benchmarks/apple-mobile-40.json)里的 `source_rgb_sha256` 只含合成原图摘要。`coding_static`、`window_static`、`window_outside` 分别取 `scene.json` 的 `static`、`windowStatic`、`outside`。先对照 Pillow 版本、字体和三个摘要，再比较不同主机。摘要一致仍不保证动效时刻和渲染耗时相同。
+- `static_exact` 取结束时的已解码 RGB 画布，排除顶部 68 行和第 544 至 607 行，以 SHA-256 核对 1,820,160 个像素。持续输入期间和视频停止后分别判断。结果为 false 仍保留以便定位，脚本成功退出只说明取样有效。
+- `playing_outside_exact` 另取首张画面约 12 秒后收到的一张解码画布。用帧序号回查主机，必须是第 9–15 秒内已成功发送的 H.264 帧。只排除从 (853, 360) 开始的 640 × 360 小窗，比较窗外全部 1,843,200 个 RGB 像素。取样结束后才计算摘要。单帧相等也不能证明整段保持一致，未检查区域透明度、真机温升或实际网络吞吐。

@@ -16,6 +16,8 @@ public struct PCFeatures {
     public let macOS, input, files: Bool
     /// A v4 display may be view-only and therefore have no input TLS stream.
     public let splitDesktop: Bool
+    /// True only on a display that negotiated handy-pc-tiles-v1 and sent dict-v1.
+    public let dictionaryTiles: Bool
     /// True only after the session has bound its separately authenticated input channel.
     public let splitInput: Bool
     public let fileBrowser: Bool
@@ -23,11 +25,13 @@ public struct PCFeatures {
     /// Nil when the host predates capability announcements.
     public let canReconfigure: Bool?
 
-    init(platform: String?, capabilities: [String]?, splitMode: PCMode? = nil) throws {
-        guard (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
+    init(platform: String?, capabilities: [String]?, splitMode: PCMode? = nil,
+         dictionary: Bool = false) throws {
+        guard !dictionary || splitMode != nil, (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
         else { throw OfficeWire.Failure.invalidConfiguration }
         macOS = platform == "macos"
         splitDesktop = splitMode != nil
+        dictionaryTiles = dictionary
         if let splitMode {
             guard splitMode.displays, platform == "windows" || platform == "macos" else {
                 throw OfficeWire.Failure.invalidConfiguration
@@ -54,10 +58,11 @@ public enum PCMode: String, CaseIterable {
     func offersSplit(enabled: Bool, pair: Bool) -> Bool { enabled && !pair && displays }
 
     func configuration(_ strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
-                       split: Bool = false) throws -> Data {
+                       split: Bool = false, dictionary: Bool = false) throws -> Data {
+        guard !dictionary || (split && displays) else { throw OfficeWire.Failure.invalidConfiguration }
         if displays {
             return try OfficeWire.displayConfiguration(rateKbps: rate.rawValue, strategy: strategy,
-                                                       input: split ? self == .desktop : nil)
+                                                       input: split ? self == .desktop : nil, dictionary: dictionary)
         }
         guard !split else { throw OfficeWire.Failure.invalidConfiguration }
         return try OfficeWire.message(["type": "config", "width": 1920, "height": 1080,
@@ -160,7 +165,7 @@ public final class PCSession {
     private var firstFrameDeadline: DispatchTime?
     private let strategy: PCStrategy
     private let rate: PCDisplayRate
-    private let mediaStream: PCMediaStream
+    private var mediaStream: PCMediaStream
     private var stage = Stage.opening
     private var connection: NWConnection?
     private var split = false
@@ -246,7 +251,8 @@ public final class PCSession {
             self.reached(.tcp)
             if self.offerSplit { self.inputTarget = (destination, endpoint, preference) }
             let link = PCTransport.client(host: destination, port: endpoint, pin: pin, pair: self.pair,
-                                          split: self.offerSplit, preference: preference, queue: self.queue) { [weak self] result in
+                                          split: self.offerSplit, offerDictionary: self.offerSplit,
+                                          preference: preference, queue: self.queue) { [weak self] result in
                 guard let self, self.stage == .opening else { return }
                 switch result {
                 case .accepted(let fingerprint):
@@ -274,7 +280,11 @@ public final class PCSession {
                         self.reached(.certificateRejected)
                         return self.finish("未核对 TLS 主机证书，已停止连接")
                     }
-                    self.split = self.offerSplit && PCTransport.isSplit(primary)
+                    let dictionary = self.offerSplit && PCTransport.usesDictionary(primary)
+                    self.split = self.offerSplit && (dictionary || PCTransport.isSplit(primary))
+                    if dictionary {
+                        self.mediaStream = PCMediaStream(video: self.strategy != .office, dictionary: true)
+                    }
                     self.stage = .hello
                     self.reached(.hello)
                     self.receive()
@@ -679,7 +689,7 @@ public final class PCSession {
             } else {
                 stage = .ready
                 reached(.authorization)
-                write(try mode.configuration(strategy, rate: rate, split: split))
+                write(try mode.configuration(strategy, rate: rate, split: split, dictionary: mediaStream.dictionary))
                 if mode.displays { metrics.requestedRate = rate }
             }
         case (.approval, "denied"): finish("授权被拒绝或已超时")
@@ -693,7 +703,7 @@ public final class PCSession {
             guard value.codec == channel.rawValue, value.tile == 64 else { throw invalid }
             _ = try size()
             let features = try PCFeatures(platform: value.platform, capabilities: value.capabilities,
-                                          splitMode: split ? mode : nil)
+                                          splitMode: split ? mode : nil, dictionary: mediaStream.dictionary)
             guard mode.displays || features.input else { return finish("对方只允许查看，请选择显示模式") }
             firstFrameDeadline = .now() + .seconds(limits.firstFrame)
             if features.splitInput { try bindInput(features) }

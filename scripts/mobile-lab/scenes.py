@@ -123,6 +123,21 @@ def static_digest(image):
                           image.crop((0, 608, 1920, 1080)).tobytes()).hexdigest()
 
 
+def outside_digest(image):
+    """Skip only the 640 x 360 movie at (853, 360); retain every other RGB pixel."""
+    assert image.size == (1920, 1080)
+    data = image.tobytes()
+    key = hashlib.sha256()
+    for y in range(1080):
+        start = y*1920*3
+        if 360 <= y < 720:
+            key.update(data[start:start+853*3])
+            key.update(data[start+1493*3:start+1920*3])
+        else:
+            key.update(data[start:start+1920*3])
+    return key.hexdigest()
+
+
 def prepare(folder, seconds=70, video=True):
     """Keep one static bitmap and small dynamic strips, never a movie on disk."""
     code = Workload(SPEC, 'coding')
@@ -151,6 +166,7 @@ def prepare(folder, seconds=70, video=True):
             if name == 'window':
                 (folder / 'still').write_bytes(bgra(source.base))
                 info['windowStatic'] = static_digest(source.base)
+                info['outside'] = outside_digest(source.base)
             w, h = source.texture.size
             (folder / (name+'-texture')).write_bytes(bgra(source.texture))
             shapes = []

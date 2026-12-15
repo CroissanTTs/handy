@@ -9,10 +9,15 @@ final class PCMediaStream {
     private let video: Bool
     private var failedVideo = false
     private var needsReset = false
-    private var decoder = PCDecoder()
+    private var decoder: PCDecoder
+    let dictionary: Bool
     var hardwareVideo: Bool? { decoder.hardwareVideo }
 
-    init(video: Bool) { self.video = video }
+    init(video: Bool, dictionary: Bool = false) {
+        self.video = video
+        self.dictionary = dictionary
+        self.decoder = PCDecoder(dictionary: dictionary)
+    }
 
     func consume(_ kind: OfficeWire.Kind, _ data: Data, geometry: (Int, Int)) throws -> Result {
         if needsReset {
@@ -27,7 +32,7 @@ final class PCMediaStream {
             guard (frame.image.width, frame.image.height) == geometry else { throw PCDecoder.Failure.header }
             return .frame(frame)
         } catch where kind == .h264 {
-            decoder = PCDecoder()
+            decoder = PCDecoder(dictionary: dictionary)
             failedVideo = true
             needsReset = true
             return .repair

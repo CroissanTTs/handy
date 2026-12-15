@@ -26,7 +26,7 @@ final class MacVideoEncoder {
     private static let invalid = PCDecoder.Failure.video
     let hardware: Bool?
 
-    init(width: Int, height: Int, rateKbps: Int) throws {
+    init(width: Int, height: Int, rateKbps: Int, extendedGroup: Bool = false) throws {
         self.width = width
         self.height = height
         // Bound a video burst to half a second, including the adaptive-v3 envelope.
@@ -49,7 +49,9 @@ final class MacVideoEncoder {
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
             kVTCompressionPropertyKey_ExpectedFrameRate: Self.fps,
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: 2 * Self.fps,
+            // Ordered PC streams restart at an IDR on every encoder change.
+            // Reduce periodic refresh bursts while the same predictor remains valid.
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: (extendedGroup ? 5 : 2) * Self.fps,
             kVTCompressionPropertyKey_AverageBitRate: rateKbps * 850,
             kVTCompressionPropertyKey_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4
         ]
