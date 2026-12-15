@@ -211,6 +211,33 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
             assert sha256(z.read(prefix + relative)).hexdigest() == digest
 
 
+@pytest.mark.parametrize('pc', [False, True])
+def test_packaged_readme_links_reach_bundled_files_without_editing_source(tmp_path, pc):
+    note = 'docs/handy-pc.md' if pc else f'docs/release-{release.BUILD}.md'
+    text = ('[文件访问](files-v2.md#roots) [帮助](../tests/android/README.md) '
+            '[Apple](collaboration/apple-local-files.md) [当前](#help) '
+            '[外部](https://example.org/docs) [未打包](not-in-package.md)\n').encode()
+    files = ['LICENSE', 'README.md', 'dependencies.lock.json', 'docs/handy-pc.md',
+             'docs/files-v2.md', 'docs/pc-mouse-check.md', 'docs/desktop-input-check.html',
+             'docs/collaboration/apple-local-files.md', 'tests/android/README.md',
+             'scripts/package-sources.txt', 'windows/firewall.ps1', 'windows/start.cmd',
+             'windows/rtsp-60s-test.cmd', 'windows/rtsp-10s-baseline.cmd']
+    for name in files:
+        put(tmp_path/name, b'fixture')
+    put(tmp_path/note, text)
+    put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
+    stage = tmp_path/'stage'
+    release.copy_sources(tmp_path, stage, release.BUILD, pc, True)
+    assert (stage/'source'/note).read_bytes() == text
+    current = (stage/'README.md').read_text('utf8')
+    for target in ('source/docs/files-v2.md#roots', 'source/tests/android/README.md',
+                   'source/docs/collaboration/apple-local-files.md'):
+        assert f']({target})' in current
+        assert (stage/target.split('#')[0]).is_file()
+    assert '[当前](#help)' in current and '[外部](https://example.org/docs)' in current
+    assert '[未打包](not-in-package.md)' in current
+
+
 def test_unexpected_voice_file_blocks_archive(tmp_path, voice):
     stage = tmp_path/'stage'
     release.copy_voice(tmp_path, stage)

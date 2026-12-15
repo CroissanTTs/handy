@@ -4,6 +4,7 @@ from hashlib import sha256
 from importlib import metadata
 import json
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import stat
@@ -122,6 +123,24 @@ def source_paths(root, version):
         yield name
 
 
+def copy_readme(note, stage):
+    """Rebase relative links only in the extra README at the archive root."""
+    source = stage/'source'
+    parent = note.parent.relative_to(source).as_posix()
+
+    def link(match):
+        name, _, fragment = match[1].partition('#')
+        if not name or name.startswith('/') or ':' in name or '\\' in name:
+            return match[0]
+        path = posixpath.normpath(posixpath.join(parent, name))
+        if '..' in Path(path).parts or not (source/path).is_file():
+            return match[0]
+        return '](source/' + path + ('#' + fragment if fragment else '') + ')'
+
+    text = note.read_text('utf8')
+    (stage/'README.md').write_text(re.sub(r'\]\(([^()\s]+)\)', link, text), encoding='utf8', newline='\n')
+
+
 def copy_sources(root, stage, version, pc, windows_only):
     source = stage/'source'
     for name in source_paths(root, version):
@@ -130,7 +149,7 @@ def copy_sources(root, stage, version, pc, windows_only):
             copy(source/name, stage/name)
     copy(source/'LICENSE', stage/'LICENSE')
     if pc:
-        copy(source/'docs/handy-pc.md', stage/'README.md')
+        copy_readme(source/'docs/handy-pc.md', stage)
         copy(source/'docs/pc-mouse-check.md', stage/'pc-mouse-check.md')
         copy(source/'docs/desktop-input-check.html', stage/'Handy-桌面交互验收.html')
     else:
@@ -142,7 +161,7 @@ def copy_sources(root, stage, version, pc, windows_only):
                     readme = note
             for filename in ('rtsp-60s-test.cmd', 'rtsp-10s-baseline.cmd'):
                 copy(source/'windows'/filename, stage/filename)
-        copy(readme, stage/'README.md')
+        copy_readme(readme, stage)
         copy(source/'dependencies.lock.json', stage/'dependencies.lock.json')
         for filename in ('start.cmd', 'firewall.ps1'):
             copy(source/'windows'/filename, stage/filename)
