@@ -10,9 +10,9 @@
 - 默认保留现用的增量构建缓存。一次工作完成后可在预览和执行时加 `--include-current-caches` 释放这部分空间。下一次编译需要重新构建。
 - 不清理系统级 Xcode 目录、模拟器、依赖原件、源码、密钥或配对记录。带额外文件的应用目录、非本项目的工作区和有依赖检出的缓存会被跳过。
 
-## 构建 36 的日常连接
+## 构建 37 的日常连接
 
-Windows 启动正式接收端后，打开 `build/Apple-036/HandyMac.app` 或 `build/Apple-036-Voice/HandyMac.app`。首页优先显示手动固定的地址，其次显示最近使用的已配对设备。核对目标后点「连接」。用地址旁的图钉固定或取消固定某个目标，用「切换设备」选择其他目标。地址仅保存在本机。启动、固定和切换目标都不发起网络连接，也不读取钥匙串。
+Windows 启动正式接收端后，打开 `build/Apple-037/HandyMac.app` 或 `build/Apple-037-Voice/HandyMac.app`。首页优先显示手动固定的地址，其次显示最近使用的已配对设备。核对目标后点「连接」。用地址旁的图钉固定或取消固定某个目标，用「切换设备」选择其他目标。地址仅保存在本机。启动、固定和切换目标都不发起网络连接，也不读取钥匙串。
 
 旧版保存的地址会自动沿用。固定地址不授予控制权。首次正式配对需双方核对安全码。已授权时仍校验证书和签名，缺少已保存的身份或指纹时会停止。核实设备后可在「管理配对」里重新请求授权。测试工具的临时配对不能用作正式授权。
 
@@ -45,6 +45,7 @@ iPhone 和 iPad 在已授权控制的正式会话打开触控板，按住「按�
 - **操作面板** 可随时收起，点右上角的省略号展开。横屏和分屏时，工具栏与触控板按安全区上下排列或并排。空间不足时可滚动面板。点「铺满窗口」会在本机拉伸桌面，触点随画面映射。点「恢复等比」撤销。两者都保留受控电脑的分辨率。
 - **本地放大** 构建 35 起，收到画面后点放大镜。初始为 2 倍，单指平移、双指捏合，或用减号和加号调整到 1 至 4 倍。光标可见时可点瞄准图标将视野移到光标附近。点「完成」保留倍率和位置，点「还原」回到完整画面。横竖屏变化会按窗口大小重新计算可见范围，远端尺寸改变或连接中断时清除局部视野。
 - **调整时的输入** 进入本机查看时会先松开按键，移除远端输入区域和触控板。只有调整模式中的拖动和捏合会改变本机画面。点「完成」后，轻点、单指拖拽、双指滚动和外接指针沿用相同的局部画面坐标。「仅显示」保留查看权限。放大不更改主机分辨率，不会向对端发送新的画面配置。
+- **全屏触控板** 在「显示与控制」或「仅控制」中，点展开面板里手指轻点的图标。单指滑动移动光标，轻点左键，双指轻点右键，双指滑动滚动。拖动时先按住约半秒，再移动手指，抬起松开。原地长按不会按下鼠标。点手指图标收起提示，点「退出全屏触控板」恢复原操作。切到后台会退出全屏触控板。
 - **外接鼠标与触控板** 在支持间接指针输入的设备上，将指针移进「显示与控制」的画面。悬停会移动远端光标。按下左键即可拖拽，右键或中键按系统送达的按键转发。滚动锁定开始时指向的位置。拖出画面、换窗口、变更缩放或切换画面尺寸会松开按键。工具栏和半透明触控板保留原本的操作。
 - **实体键盘** 在有控制权的「显示与控制」或「仅控制」中，点键盘图标后开始转发当前窗口收到的按键。再次点按、按 ⌘. 或切换窗口退出。控制 Windows 时将 ⌘C 等字母组合映射为 Ctrl 快捷键。控制 Mac 时保留 Command。聚焦文字框用本机输入法组词，检查后点「发送」。系统保留的按键可能不会交给 Handy。
 - **直接打字** 构建 36 起，先在电脑上选好编辑位置，再点文字框左侧的「直输」。[输入法组词](https://developer.apple.com/documentation/uikit/uitextinput/markedtextrange)和候选修改留在本机。选中文字或直接输入英文后立即发给当前电脑。点「完成」返回原草稿。需要检查整段内容时，直接用默认文字框和「发送」。
@@ -145,6 +146,7 @@ nice -n 15 bash scripts/build-mac-local.sh
 | --- | --- |
 | iPhone 或 iPad 的桌面画面 | 轻点单击，单指拖动。双指上下或左右滑动，内容跟随手指方向滚动。滚动位置锁定在两指开始时的中点。 |
 | iPhone 或 iPad 的半透明触控板 | 单指移动光标，双指在当前光标位置滚动。点击「左键」「右键」触发按钮。可用工具栏收起触控板。「仅控制」模式不需要传输桌面。 |
+| iPhone 或 iPad 的全屏触控板 | 在整个窗口滑动，光标从当前位置移动。轻点、双指轻点、长按后拖动和双指滚动均作用于当前光标。显示桌面时，外接鼠标仍以实际画面位置为准。 |
 | Mac 桌面画面 | 支持鼠标悬停、左中右键、拖拽、滚轮与触控板滚动。Mac 需要是当前活动窗口。 |
 
 移动端把系统发来的鼠标事件与直接触摸分开处理。参见 [Apple 间接输入开关](https://developer.apple.com/documentation/bundleresources/information-property-list/uiapplicationsupportsindirectinputevents) 和 [滚轮与连续滚动](https://developer.apple.com/documentation/uikit/uipangesturerecognizer/allowedscrolltypesmask)。系统保留或转成触控的鼠标操作可能无法逐键转发。
@@ -309,7 +311,9 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 1. 如需共享真实桌面，点击 HandyMac 顶部「共享此 Mac」并授权「屏幕录制」。如需远端键鼠控制，在「系统设置 / 隐私与安全性 / 辅助功能」允许本开发版，按系统提示重新打开应用，再勾选键鼠选项。
 2. 在可信网络点击「开始接收」。服务在 TCP 47993 等待连接，默认仅查看。Windows 端输入 Mac 地址并请求配对。核对安全码后由 Mac 本机用户批准。反向授权独立于正向配对。
 3. 每次启动接收服务都须重新批准主设备。已绑定的 Windows 端如收到未授权提示，请选择重新授权。只有 Mac 用户另行邀请并批准，第二台设备才能加入控制。停止接收即断开并清除本次授权。不要将端口映射到公网。
-4. 使用主屏幕原始像素尺寸。没有更改显示模式。单边上限为 4096，总像素上限为 8,847,360。Windows 查看器的 Mac 模式可将左 Ctrl 作为 Command，右 Ctrl 仍为物理 Control。
+4. 开始接收前，在「共享主屏幕」下选择「发送画面」。默认「原始像素优先」保留单边不超过 4096 且总像素不超过 8,847,360 的画面。超出时等比缩进 4096 × 2160 范围。弱网可选「最高 1080p」或「最高 720p」，竖屏对应旋转，较小的画面不放大。只调整[采集输出尺寸](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/width)，不改 Mac 显示器设置。接收页显示实际发送尺寸。Windows 查看器的 Mac 模式可将左 Ctrl 作为 Command，右 Ctrl 仍为物理 Control。
+   - 主屏幕分辨率或逻辑坐标改变后，先松开按键，等待完整新画面确认。即使发送尺寸未变，也要重新确认。第二台控制设备可能需要重连。换主显示器或撤销录屏权限会中止本次画面传输。
+   - 共享时按应用[排除 Handy 自身的窗口](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aexcludingapplications%3Aexceptingwindows%3A%29)。其他应用和系统通知可能出现在画面中。请先移走私密内容。
 5. Mac 按本次授权报告键鼠与文件能力。旧查看器在连接中切换画质或请求改变分辨率时，Mac 会继续使用初始配置。键鼠未开启时，来自旧客户端的输入会被忽略。
 6. 从构建 16 起，首屏确认后可连续发送小图块和光标，最多 8 帧待确认，总量按所选码率限制在半秒流量内，最高 64 KiB。达到任一上限就暂停采集，有空位再采最新画面。首屏、尺寸变化、整幅 JPEG、H.264 和较大的增量仍单独等待确认。动态采集上限 30 帧/秒，受码率、包长和确认速度限制。只有光标移动时发送 24 字节的增量包。纵向滚动能复用时，只补发新露出和同时修改的区域。超大预览会降低细节，桌面尺寸和输入坐标不变。真实桌面帧率待测。
 7. 从构建 13 起，发送端会在滚动停止、画面稳定后分批用 PNG 恢复文字边缘。新画面和光标优先，键鼠输入会推迟修复。为限制流量，压缩后过大的图块或超出本次预算的区域可能保留 JPEG 或 H.264 的压缩痕迹。修复结束后，画面和光标持续不变时仅保活，采集上限为每秒 8 次。
@@ -358,7 +362,7 @@ nice -n 15 python -m pytest -q \
   'scripts/test_apple_loopback.py::test_swift_reconnect[desktop]'
 ```
 
-同一次 pytest 运行中，Mac 回环只构建一次 XCTest 测试包。每个测试端仍在独立进程中运行，使用临时身份。Swift 编译和模拟器构建均限制为一个作业。需要更多覆盖时，可从下面的命令中按需选择，逐条执行。涉及模拟器时一次指定一台。
+同一次 pytest 运行中，Mac 回环只构建一次 XCTest 测试包。默认的 Swift 合成主机、显示端和控制端在一个 XCTest 进程内建立独立的 TLS 连接，分别使用临时身份。Python 仍可单独扮演 Windows。Swift 编译和模拟器构建均限制为一个作业。需要更多覆盖时，可从下面的命令中按需选择，逐条执行。涉及模拟器时一次指定一台。
 
 ```bash
 nice -n 15 bash scripts/check-apple.sh
@@ -375,13 +379,12 @@ swift test -j 1 --package-path ipad --filter PCSessionRateTests
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_live_rates
 # Mac 只接收输入。用合成事件验证权限、断线时释放、心跳以及跨进程连接
 swift test -j 1 --package-path ipad --filter TransferPermissionTests.testController
-python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller
+nice -n 15 python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller
 # 单台 Mac 上验证双设备的输入归属和断线释放
 swift test -j 1 --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'
-# 可选的双模拟器联调。需要同时启动两台模拟器，单机低负载验证请跳过此项
-HANDY_TEST_DISPLAY_SIMULATOR='iPad Pro 11-inch (M5)' HANDY_TEST_SIMULATOR='iPhone 17 Pro' \
-  python -m pytest -q 'scripts/test_apple_loopback.py::test_swift_mac_controller[companion]'
+# 一台 Mac 验证显示端、第二台控制设备和旋转后重新连接，不启动模拟器
+nice -n 15 python -m pytest -q 'scripts/test_apple_loopback.py::test_swift_mac_controller[companion]'
 # 复测切换尺寸、旧输入、主桌面断线及合成测试图
 swift test -j 1 --package-path ipad --filter 'TransferPermissionTests.testResize|TransferPermissionTests.testCompanionResize|MacFrameWindowTests.testSyntheticOrientation'
 # 复测并行桌面、文件中断、重试与回执丢失
