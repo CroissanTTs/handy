@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Handy · 跨端界面评审</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--base:#0b1220;--face:#111d30;--lift:#1b2b43;--line:#2b405b;--ink:#edf5ff;--sub:#a9bdd6;--accent:#81e2cc;--on:#092932;--warn:#ffc5a2}
+body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0a101c;color:var(--ink)}
+h1,h2,h3,p,pre{margin:0}button,input,textarea,select{font:inherit;color:inherit}
+button,select,input,textarea{border:1px solid var(--line);background:var(--face);border-radius:10px;padding:9px 12px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;line-height:1.3}
+button:not([disabled]):hover,select:hover{background-color:var(--lift);border-color:var(--accent)}
+button:disabled{opacity:.55;cursor:not-allowed}
+button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #55abfa;outline-offset:2px}
+button[aria-pressed=true]{background:var(--lift);color:var(--accent);border-color:var(--accent)}
+button.main,button.main:not([disabled]):hover{background:var(--accent);color:var(--on);font-weight:650;border-color:transparent}
+button.warn{color:var(--warn)}
+svg{width:1.35em;height:1.35em;flex:none;vertical-align:middle;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.fill{flex:1}.sub{color:var(--sub)}.muted{color:var(--sub);font-size:.88em}
+header{display:flex;align-items:center;gap:16px;border-bottom:1px solid #263348;padding:0 32px;height:66px}
+.brand{display:flex;align-items:center;gap:8px;font-size:22px;font-weight:700;letter-spacing:-.5px}
+.brand svg{color:var(--accent);stroke-width:2}
+header h1{font-size:15px;letter-spacing:.7px;font-weight:500;color:var(--sub);padding-left:16px;border-left:1px solid var(--line)}
+header small{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--sub)}
+header small:before{content:"";width:7px;height:7px;border-radius:100%;background:#ffc5a2}
+main{display:grid;grid-template-columns:315px minmax(0,1fr);min-height:calc(100svh - 66px);max-width:2000px;margin:auto}
+aside{padding:26px 24px 32px;background:#0e1829;border-right:1px solid #253348}
+aside label,.kicker{display:block;font-size:13px;letter-spacing:.5px;color:var(--sub);margin-bottom:9px}
+aside section+section{margin-top:23px}
+aside h2{font-size:21px;margin-bottom:7px}
+aside .row{gap:6px}
+aside select{width:100%;min-height:42px}
+aside button{font-size:14px;min-height:42px;border-radius:9px;padding-inline:8px}
+.segments{display:flex;gap:5px}.segments button{flex:1;white-space:nowrap}
+#pages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#pages button{flex-direction:column;gap:6px;padding:12px 5px}
+#case-info{padding-top:18px;border-top:1px solid var(--line)}
+#case-info h3{font-size:16px;display:flex;align-items:center;gap:10px;margin-bottom:8px}
+#case-info p{font-size:14px;color:var(--sub);line-height:1.75}
+code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
+#walk{display:flex;flex-wrap:wrap;gap:5px;margin-top:13px}
+#walk button{font:13px ui-monospace,monospace;min-height:34px;min-width:40px}
+.stage{position:relative;min-width:0;display:flex;flex-direction:column;align-items:center;padding:0 24px;background:radial-gradient(ellipse at 50% 48%,#1530449c,transparent 65%),radial-gradient(#25334b 0.65px,transparent 1px) 0 0 / 18px 18px}
+.stage-head,footer{display:flex;align-items:center;gap:10px;justify-content:space-between;width:100%;color:var(--sub);font-size:13px;min-height:58px}
+.stage-head b{font-size:14px;color:var(--ink);font-weight:550}
+.stage-head button{background:#101e31;font-size:13px}
+.stage-head .row{gap:6px}
+#work{position:relative;flex:1;min-height:max(570px,calc(100svh - 184px));width:100%}
+#screen{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) scale(var(--scale,1));background:var(--base);color:var(--ink);border-radius:var(--radius,28px);overflow:hidden;box-shadow:0 0 0 5px #202c3c,0 0 0 6px #607288,0 18px 52px 14px #030915c9;isolation:isolate;display:flex;flex-direction:column;font-size:16px}
+#screen[data-light=true]{color-scheme:light;--base:#f4f7fb;--face:#fff;--lift:#e3eef4;--line:#b8c7d6;--ink:#102139;--sub:#415977;--accent:#07685b;--on:#fff;--warn:#a23314}
+#screen[data-large=true]{font-size:20px}
+#screen button{min-height:var(--tap,48px);min-width:var(--tap,48px)}
+#screen .plain{background:transparent;border:1px solid transparent;padding:8px}
+#screen .plain:hover{border-color:var(--line);background:var(--lift)}
+#screen[data-desktop=true]{--tap:38px;--radius:12px}
+#screen[data-desktop=true] button{border-radius:8px;padding:7px 11px}
+.status{height:32px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 24px;color:var(--ink);font-size:14px;font-weight:600;letter-spacing:.5px}
+.status i{width:8em;height:20px;border-radius:12px;background:#040810;position:absolute;left:50%;transform:translateX(-50%)}
+.status .row{gap:5px}.status svg{width:18px;height:18px}
+.handle{height:14px;display:flex;align-items:center;justify-content:center;flex:none}
+.handle:before{content:"";height:4px;width:115px;border-radius:8px;background:var(--sub)}
+.bar{display:flex;align-items:center;gap:5px;flex:none;padding:6px 10px;background:var(--face);border-bottom:1px solid var(--line)}
+.bar button{flex:none;white-space:nowrap;font-size:.93em}
+.bar .label{font-weight:600;margin-left:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.bar .warn{margin-left:6px}
+#screen[data-edge=true] .bar{padding-inline:46px}
+#screen[data-edge=true] .home{padding-inline:40px}
+#screen[data-edge=true] .desk .pin{left:46px}
+#screen[data-edge=true] .fab,#screen[data-edge=true] .sheet:not(.mask .sheet){right:46px;max-width:calc(100% - 92px)}
+#screen[data-edge=true] .kbd{padding-right:44px}
+#screen[data-edge=true] .remote-area.side .desk .pin{left:46px}
+#screen .bar button[data-action=more][aria-expanded=true]{color:var(--accent);background:var(--lift)}
+.desk{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#060c15}
+#display{display:block;position:absolute;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
+#display.zoom{object-fit:cover}
+#screen[data-stack=true] .desk:has(.bottom) #display:not(.zoom){top:0;height:calc(100% - 228px)}
+.desk .pin{position:absolute;left:12px;top:12px;display:flex;align-items:center;gap:7px;font-size:.85em;padding:5px 10px;border-radius:9px;color:#eaf5ff;background:#0b182cee;border:1px solid #425570}
+.control-pad{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;width:min(78%,500px);padding:14px;margin-bottom:48px;color:#e3f0fe;border-radius:20px;background:linear-gradient(145deg,#182c46,#091a32);border:1px solid #364e70}
+.control-pad>svg{width:36px;height:36px;color:#81e2cc}
+.control-pad span{text-align:center;color:#acc4db;font-size:.9em}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+.pin:before{content:"";width:7px;height:7px;border-radius:10px;background:#81e2cc}
+#screen button.fab{position:absolute;right:14px;bottom:12px;min-height:52px;padding:10px 20px;border-radius:18px;box-shadow:0 4px 18px #0005}
+.sheet{display:flex;flex-direction:column;gap:12px;background:var(--face);color:var(--ink);position:absolute;z-index:2;right:10px;top:10px;max-height:calc(100% - 20px);width:min(360px,calc(100% - 20px));padding:14px;box-shadow:0 12px 34px #0006;border-radius:18px;border:1px solid var(--line);overflow:auto}
+.sheet.bottom{top:auto;bottom:10px;width:min(484px,calc(100% - 20px))}
+.sheet .row>h3{flex:1;font-size:1.05em}
+.sheet .options{display:grid;gap:6px}.options button{justify-content:flex-start;gap:12px;text-align:left;background:var(--base)}
+.options button svg{color:var(--accent)}
+.sheet .options.wide{grid-template-columns:repeat(3,1fr)}
+.sheet .options.wide button{justify-content:center;gap:7px;padding:9px 5px}
+.sheet textarea,.sheet input{width:100%;flex:none;background:var(--base)}.sheet textarea{resize:vertical;min-height:84px}
+.mask{position:absolute;inset:0;background:#060d1bd9;z-index:3;display:grid;place-items:center}
+.mask .sheet{position:relative;top:auto;right:auto;text-align:center;padding:19px;align-items:center}
+.mask .sheet>svg{color:var(--accent);font-size:25px;flex-shrink:0}
+.kbd{background:var(--face);border-top:1px solid var(--line);padding:8px 12px;display:flex;flex-direction:column;gap:6px}
+.kbd .row{flex-wrap:nowrap}.kbd .row span:first-child{min-width:0;flex:1;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.kbd .hints{display:flex;gap:5px;overflow:auto}
+.kbd .hints button{padding:6px 13px}.keys{font:500 15px/1.95 ui-monospace,monospace;letter-spacing:.45em;white-space:pre;text-align:center;color:var(--sub);background:var(--base);border-radius:9px;padding:7px 0}
+.remote-area{display:flex;min-height:0;flex:1}.remote-area.side .kbd{width:45%;max-width:440px;overflow:auto;border-left:1px solid var(--line);border-top:none}
+.remote-area:not(.side){flex-direction:column}.remote-area:not(.side) .kbd{max-height:64%;overflow:auto}
+#screen .home{flex:1;min-height:0;display:flex;position:relative}
+.home nav{width:245px;background:var(--face);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:9px;overflow:auto}
+.home nav button{justify-content:flex-start}
+.home article{flex:1;min-width:0;overflow:auto;padding:28px clamp(16px,5%,48px)}
+.home article>div{max-width:640px;margin:0 auto}
+.home article h2{font-size:1.55em;font-weight:650;letter-spacing:-.025em;line-height:1.35}
+.home article h3{font-size:1.05em}
+.home .caps{font-size:.85em;color:var(--sub);margin:23px 0 10px}
+.card{border:1px solid var(--line);border-radius:18px;background:var(--face);padding:18px}
+.card+.card{margin-top:10px}.card .preview{width:100%;height:120px;margin:12px 0 16px;border-radius:10px;object-fit:cover;background:linear-gradient(112deg,#193546,#326577 60%,#509d90)}
+.card .preview svg{width:100%;height:100%}
+.card .title{flex:1;min-width:115px}.card .title>span{display:block;color:var(--sub);font-size:.85em;margin-top:3px;overflow-wrap:anywhere}
+.card .actions{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}.card .actions button{flex:1;white-space:nowrap}
+.card .choice{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);flex-wrap:wrap}
+.card .choice select{max-width:100%}
+.ico{display:grid;place-items:center;flex-shrink:0;background:var(--lift);color:var(--accent);border-radius:12px;width:44px;height:44px}
+.note{display:flex;align-items:flex-start;gap:8px;color:var(--sub);font-size:.88em;margin-top:12px;line-height:1.55}
+#toast{position:absolute;z-index:4;bottom:25px;left:50%;transform:translateX(-50%);width:max-content;max-width:88%;background:var(--ink);color:var(--base);border-radius:11px;box-shadow:0 6px 22px #0004;font-size:.93em;padding:11px 14px;pointer-events:none}
+#toast:empty{display:none}
+footer span:last-child{color:#8ba7c2}
+@media(max-width:850px){
+ header{padding:0 16px;height:56px;gap:10px}header h1{padding-left:10px;font-size:14px}header small{font-size:12px}
+ main{display:flex;flex-direction:column;min-height:0}
+ aside{padding:14px 16px;display:grid;grid-template-columns:1fr 1fr;gap:12px;border-right:none}
+ aside label,aside section+section{margin:0}aside label{margin-bottom:5px}
+ aside #case-info{grid-column:span 2;padding-top:9px}#case-info h3{margin-bottom:4px}#case-info p{font-size:13px}
+ #walk{margin-top:8px;overflow:auto;flex-wrap:nowrap}#walk button{flex:none}
+ #pages button{padding:8px 0;flex-direction:row}#pages svg{display:none}
+ .stage{padding:0 15px}.stage-head{flex-wrap:wrap;padding:12px 0}
+ #work{min-height:clamp(445px,78svh,800px)}footer span:last-child{display:none}
+}
+@media(max-width:540px){
+ aside button,aside select{font-size:13px;padding:6px 2px}aside .segments{gap:3px}
+ aside{gap:9px 12px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ #pages{gap:3px}#pages button{font-size:13px}#case-info p{line-height:1.5}
+ .stage-head{font-size:12px}.stage-head .sub{display:none}.brand{font-size:18px}
+}
+</style>
+<header><div class="brand"><svg viewBox="0 0 24 24"><path d="M4 15V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4M7 21h10a3 3 0 0 0 3-3v-5h-8l4 4m-4-4 4-4M9 8H4"/></svg> Handy</div>
+<h1>跨端界面评审</h1><small>提案 · 待确认</small></header>
+<main>
+<aside>
+ <section><label for="platform">设备与窗口</label><select id="platform">
+ <option value="phone">手机 · iPhone / Android</option>
+ <option value="tablet">平板 · iPad / Android</option>
+ <option value="split">平板 · 窄分屏</option>
+ <option value="desktop">电脑 · macOS / Windows</option>
+ </select></section>
+ <section><label>可用空间</label><div class="segments" id="sizes"></div></section>
+ <section><label>页面</label><div id="pages"></div></section>
+ <section><label for="situation">会话状态</label>
+ <select id="situation">
+ <option value="ready">已连接 · 可控制</option>
+ <option value="view">仅显示</option>
+ <option value="waiting">等待首帧</option>
+ <option value="lost">重新连接中</option>
+ <option value="resume">重连后 · 暂停输入</option>
+ <option value="denied">拒绝授权</option>
+ <option value="identity">主机身份变化</option>
+ </select></section>
+ <section id="case-info"><h3 id="case-title"></h3><p id="hint"></p>
+ <div id="walk" aria-label="按动作编号查看设计"></div></section>
+</aside>
+<section class="stage">
+ <div class="stage-head"><div><b id="dimensions"></b> <span id="meter" class="sub"></span></div><div class="row">
+ <button id="large">大字号</button><button id="theme">浅色</button><button id="reset">重置</button></div></div>
+ <div id="work"><div id="screen" aria-label="本机交互原型"></div></div>
+ <footer><span>离线原型 · 全部设备与画面均为模拟</span><span>可点按钮 · Esc 逐层返回</span></footer>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id)
+const shapes={
+  back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',more:'M4 12h.1M12 12h.1M20 12h.1',
+  home:'M3 10l9-7 9 7v10H4V10m6 10v-7h4v7',
+  pc:'M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M12 17v4M7 21h10',
+  share:'M3 12v8h18v-8M12 15V3m-5 5 5-5 5 5',
+  pointer:'M4 3l16 9-7 1 4 7-3 1-4-7-4 5Z',
+  keyboard:'M2 5h20v14H2zM5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8',
+  mic:'M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4',
+  clipboard:'M8 5H5v16h14V5h-3M8 3h8v4H8ZM8 12h8M8 16h5',
+  document:'M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h5',
+  folder:'M3 5h7l2 3h9v12H3zM3 11h18',plus:'M12 4v16M4 12h16',
+  status:'M2 13h5l3-9 5 16 3-7h4',check:'M4 12l5 5L20 6',close:'M5 5l14 14M5 19 19 5',
+  action:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 17h6m-3-3v6',
+  pin:'M9 4h6M9 4v6l-4 5h14l-4-5V4M12 15v7',
+  lock:'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M12 15v2',
+  full:'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',
+  send:'M3 4l18 8-18 8 2-8zM5 12h15',
+  signal:'M3 19v-2m5 2v-6m5 6V9m5 10V5',battery:'M2 7h18v10H2zM22 11v2M5 10h12v4H5z',
+  pause:'M8 5v14M16 5v14',danger:'M12 3l10 18H2zM12 10v4m0 3v.2',
+  swap:'M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4',
+}
+const ico=k=>k?'<svg aria-hidden="true" viewBox="0 0 24 24" '+(k==='more'?'style="stroke-width:4"':'')+'><path d="'+shapes[k]+'"/></svg>':''
+const btn=(id,name,icon='',cls='',attr='')=>'<button data-action="'+id+'" class="'+cls+'" '+attr+'>'+ico(icon)+name+'</button>'
+const iconBtn=(id,label,icon)=>btn(id,'',icon,'plain','title="'+label+'" aria-label="'+label+'"')
+const toggle=(id,title,on,icon='')=>btn(id,title,icon,'','aria-pressed="'+on+'"')
+const cases={
+ H1:['连接电脑','固定设备在前，明确当前目标和用途。保留最近选择，只有点「连接」才发起会话。'],
+ H2:['添加与固定','没有发现设备也可以手动添加。固定地址省掉重复输入，配对和授权仍单独核对。'],
+ H3:['共享此电脑','只在电脑端展示。画面、键鼠、文件、剪贴板分别授权。停止共享需要明确确认。'],
+ S1:['画面','显示方式、缩放和画质归到同一处。本机查看不应移动远端指针。'],
+ S2:['鼠标与键盘','手机显示当前触控模式。电脑保留实体键盘映射、输入法、右键和释放入口。'],
+ S3:['输入','手机和窄分屏从右下展开。桌面实时输入从键盘进入，草稿和语音放在操作菜单。'],
+ S4:['剪贴板','手动发送、取回和持续同步分开。没有相应授权就说明原因，不读取内容。'],
+ S5:['文件传输','设备页与会话均可进入。标明范围和写入权限。刷新失败仍保留保存回执。'],
+ S6:['连接状态','状态至少有文字。区分应用接收、实际绘制与加密下行，缺少测量就显示未测。'],
+ S7:['组合操作与电脑','先核对目标，再发组合。切换电脑时停下输入，不跨设备发送旧草稿。'],
+ S8:['断开','收起键盘、面板或子页优先。仅结束本次控制，与主机上的停止共享分别确认。'],
+ I1:['虚拟键盘','中文组词本地完成，再发送确认文字。横屏可用高度不足时把键盘模拟区移到侧边。'],
+ I2:['批量输出','编辑后再发。旋转和收起面板都保留草稿，发送前看到目标。'],
+ I3:['语音输入','进入页面不录音。开始、结束、核对转写与发送分步进行。缺少组件显示原因。']
+}
+const defaultState=()=>({kind:'phone',wide:false,large:false,light:false,page:'session',state:'ready',
+  id:'S3',panel:'input',mode:'直接触摸',draft:'',voice:'idle',fixed:true,host:'书房电脑',
+  sharing:false,selected:'显示与控制',zoom:false,full:false,grants:new Set(['画面'])})
+let s=defaultState()
+const desktop=()=>s.kind==='desktop'
+const controlled=()=>s.state==='ready'
+const viewable=()=>controlled()||s.state==='view'
+const displays=()=>['显示与控制','仅显示'].includes(s.selected)
+const textOnly=()=>s.selected==='纯文字输入'
+const size=()=>({phone:[[393,852],[852,393]],tablet:[[834,1194],[1194,834]],
+  split:[[340,834],[512,724]],desktop:[[700,575],[1256,788]]})[s.kind][Number(s.wide)]
+function scale(){
+  const [w,h]=size(),area=$('work')
+  const k=Math.min(1,(area.clientWidth-22)/w,(area.clientHeight-20)/h)
+  $('screen').style.setProperty('--scale',k)
+  $('meter').textContent=' · '+Math.round(k*100)+'% 预览'
+}
+function guide(){
+  const choices=desktop()?['窄窗','宽窗']:s.kind==='split'?['小','中']:['竖屏','横屏']
+  $('sizes').innerHTML=toggle('small',choices[0],!s.wide)+toggle('wide',choices[1],s.wide)
+  $('pages').innerHTML=toggle('home','设备',s.page==='home','home')+toggle('session','会话',s.page==='session','pc')+
+    btn('share','共享','share','','aria-pressed="'+(s.page==='share')+'" '+(!desktop()?'disabled title="手机和平板只作控制端"':''))
+  $('situation').value=s.state
+  $('platform').value=s.kind
+  $('theme').textContent=s.light?'深色':'浅色'
+  $('large').setAttribute('aria-pressed',s.large)
+  $('case-title').innerHTML='<code>'+s.id+'</code> '+cases[s.id][0]
+  $('hint').textContent=cases[s.id][1]
+  if(s.panel==='more'){
+    $('case-title').textContent='工具栏收纳'
+    $('hint').textContent='保留操作顺序。宽度不足时将末项依次移入「更多」。手机始终能返回，电脑始终保留全屏和断开。'
+  }
+  $('walk').innerHTML=Object.keys(cases).map(id=>btn(id,id,'','','title="'+cases[id][0]+'" aria-pressed="'+(s.id===id)+'"')).join('')
+  const [w,h]=size()
+  $('dimensions').textContent=[$('platform').selectedOptions[0].text.split(' · ')[0],w+' × '+h].join('  /  ')
+}
+function statusBar(){
+  if(desktop()||size()[1]<450)return ''
+  return '<div class="status">9:41'+(s.kind==='phone'?'<i></i>':'')+'<div class="row">'+ico('signal')+ico('battery')+'</div></div>'
+}
+function menu(entries,wide=false){
+  return '<div class="options'+(wide?' wide':'')+'">'+entries.map(([id,title,icon])=>btn(id,title,icon)).join('')+'</div>'
+}
+function sheet(title,body,bottom=false){
+  return '<section role="dialog" aria-label="'+title+'" class="sheet'+(bottom?' bottom':'')+'"><div class="row"><h3>'+title+'</h3>'+
+    iconBtn('close','收起','close')+'</div>'+body+'</section>'
+}
+function mask(icon,title,message,actions){
+  return '<div class="mask"><section role="alertdialog" aria-label="'+title+'" class="sheet">'+ico(icon)+'<h3>'+title+
+    '</h3><p class="sub">'+message+'</p><div class="row">'+actions+'</div></section></div>'
+}
+const task=(title,message)=>'<h3>'+title+'</h3><p class="sub">'+message+'</p>'
+const deviceIcon=()=>'<span class="ico">'+ico('pc')+'</span>'
+function home(){
+  const share=s.page==='share'
+  const wide=desktop()&&size()[0]>800
+  const bar='<div class="bar"><span class="label">Handy</span><span class="fill"></span>'+
+    (desktop()&&!wide?btn(share?'home':'share',share?'连接电脑':'共享此电脑',share?'pc':'share','plain'):'')+
+    (share?'':iconBtn('add','添加电脑','plus'))+'</div>'
+  const nav=wide?'<nav>'+toggle('home','连接电脑',!share,'pc')+toggle('share','共享此电脑',share,'share')+
+    '<div class="fill"></div><div class="muted">角色可独立使用</div></nav>':''
+  let body=''
+  if(share){
+    body='<h2>共享此电脑</h2><p class="sub">仅在本机明确开启并核对后允许访问。</p><p class="caps">本次共享范围</p>'+
+      '<div class="card"><div class="row">'+['画面','键鼠','文件','剪贴板'].map(name=>
+      btn('permit-'+name,name,s.grants.has(name)?'check':'plus','','aria-pressed="'+s.grants.has(name)+'" '+(s.sharing?'disabled':''))).join('')+
+      '</div><div class="note">'+ico('lock')+(s.sharing?'示例手机 · 本轮有效，停止时撤销本轮授权。':'逐项选择。文件仅限已选文件夹，默认为只读。')+
+      '</div><div class="actions">'+(s.sharing?btn('stop','停止共享','close','warn'):btn('offer','开始共享','share','main',s.grants.size?'':'disabled'))+'</div></div>'
+  }else{
+    body='<h2>连接电脑</h2><p class="sub">选择要使用的设备</p>'+
+      '<p class="caps">'+(s.fixed?'已固定':'最近使用')+'</p><div class="card"><div class="row">'+deviceIcon()+
+      '<div class="title"><h3>'+s.host+'</h3><span>已配对 · 示例设备</span></div>'+
+      iconBtn('pin',s.fixed?'取消固定':'固定',s.fixed?'pin':'plus')+'</div>'+
+      '<div class="choice">用途<select aria-label="选择用途" id="use"><option>显示与控制</option><option>仅显示</option><option>仅控制</option><option>纯文字输入</option></select></div>'+
+      '<div class="actions">'+btn('connect','连接','pc','main')+btn('files','文件传输','folder')+'</div></div>'+
+      '<p class="caps">其他电脑</p><div class="card row">'+deviceIcon()+'<div class="title"><h3>'+otherHost()+'</h3><span>可核对 · 未连接</span></div>'+
+      iconBtn('choose','切换电脑','swap')+'</div><div class="note">'+ico('lock')+'连接时校验设备身份。不会自动登录。</div>'
+  }
+  return bar+'<div class="home">'+nav+'<article><div>'+body+'</div></article>'+overlay()+'</div>'
+}
+const otherHost=()=>s.host==='书房电脑'?'工作电脑':'书房电脑'
+const mobInput=[['key','虚拟键盘','keyboard'],['draft','批量输出','document'],['voice','语音输入','mic']]
+const actions=[['combo','组合操作','action'],...mobInput.slice(1)]
+let folded=[]
+function toolbar(){
+  const [w]=size(),desk=desktop(),go=controlled()
+  const pool=desk?
+    [['view','画面','pc'],...(go?[['pointer','键盘与鼠标','keyboard'],['clip','剪贴板','clipboard'],['actions','操作','action']]:[]),
+     ['files','文件传输','folder'],['machine','电脑','pc'],['stats','连接状态','status']]:
+    [...(go?[['pointer',s.mode,'pointer']]:[]),['view','画面','pc'],...(go?[['clip','剪贴板','clipboard']]:[]),
+     ['files','文件传输','folder'],['stats','连接状态','status']]
+  const tools=pool.filter(([id])=>!(id==='view'&&!displays())&&!(id==='pointer'&&!desk&&textOnly()))
+  const end=desk?btn('full',s.full?'退出全屏':'全屏','full','plain')+btn('disconnect','断开','close','warn'):''
+  const first=desk?'':iconBtn('back','返回','back')
+  const overflow=iconBtn('more','更多','more').replace('<button','<button aria-expanded="'+(s.panel==='more')+'"')
+  const button=([id,label,icon])=>btn(id,label,icon,'plain')
+  const bar=document.createElement('div')
+  bar.className='bar'
+  bar.style.cssText='position:absolute;visibility:hidden;width:'+w+'px'
+  $('screen').append(bar)
+  const extra=desk?[]:[...(go?[['combo','组合操作','action']]:[]),['disconnect','断开','close']]
+  let n=tools.length
+  for(;n>=0;n--){
+    folded=tools.slice(n).concat(extra)
+    bar.innerHTML=first+tools.slice(0,n).map(button).join('')+'<div class="fill"></div>'+(folded.length?overflow:'')+end
+    if(bar.scrollWidth<=w)break
+  }
+  if(!folded.length&&s.panel==='more')s.panel=''
+  const result='<div class="bar">'+bar.innerHTML+'</div>'
+  bar.remove()
+  return result
+}
+function overlay(){
+  const both=btn('close','取消')+btn('home','断开','close','warn')
+  const back=btn('home','返回设备','back')
+  const host='<p class="muted">目标 · '+s.host+'</p>'
+  if(s.page==='session'&&!viewable()){
+    switch(s.state){
+      case 'waiting':return mask('pc','等待首帧','收到新画面后才能操作。',back+btn('ready','模拟到达','','main'))
+      case 'lost':return mask('status','正在重新连接','已松开按键，暂停输入。',back+btn('rejoin','模拟恢复','','main'))
+      case 'resume':return mask('pause','已重新连接','确认画面和目标后再继续，不会重发中断前的文字。',back+btn('ready','继续控制','','main'))
+      case 'denied':return mask('lock','授权未通过','请先联系电脑端确认共享范围。',back+btn('connect','重新请求','','main'))
+      case 'identity':return mask('danger','主机身份已变化','已停止连接。请在电脑端重新核对设备身份。',back)
+    }
+  }
+  switch(s.panel){
+    case 'more':return sheet('更多',menu(folded))
+    case 'input':return sheet('输入',menu(mobInput,!s.large&&size()[0]>=540)+host,true)
+    case 'actions':return sheet('操作',menu(actions))
+    case 'machine':return sheet('电脑',host+menu([['choose','切换到'+otherHost(),'swap']]))
+    case 'view':return sheet('画面','<div class="row">'+toggle('fit','等比显示',!s.zoom)+toggle('zoom','本机放大',s.zoom)+'</div>'+
+      '<p class="sub">画质 · 自动　流量 · 4096 kbps</p><p class="muted">只改变本机视图，保持远端分辨率。</p>')
+    case 'pointer':return sheet(desktop()?'键盘与鼠标':'鼠标',desktop()?
+      menu([['key','键盘和快捷键','keyboard']])+'<p class="sub">按系统映射 · 中文先本机组词<br>右键用原生按键，Esc 退出预览。</p>':
+      '<div class="row">'+['直接触摸','触控板','本机查看'].map((v,i)=>toggle('mode'+i,v,s.mode===v)).join('')+'</div><p class="sub">模式切换会释放按住的键。触控板上双指轻点为右键，双指平移为滚动。</p>')
+    case 'draft':return sheet('批量输出',host+'<textarea maxlength="300" placeholder="在这里编辑，点发送才提交" aria-label="本机草稿" id="draft"></textarea>'+
+      btn('send','发送','send','main',s.draft.trim()?'':'disabled'),true)
+    case 'voice':return sheet('语音输入',host+(s.voice==='idle'?'<p class="sub">本机预览，不调用麦克风。</p>'+btn('speak','开始模拟','mic','main'):
+      s.voice==='record'?'<p class="sub">模拟录音中…</p>'+btn('finish','结束并核对','pause'):
+      '<p>下一步请打开项目文件。</p>'+btn('apply','放入草稿','document','main')),true)
+    case 'stats':return sheet('连接状态',host+'<p>状态 · '+s.selected+'</p>'+
+      '<p class="sub">界面接收 · 未测<br>屏幕绘制 · 未测<br>加密下行 · 未测<br>操作响应 · 未测</p>')
+    case 'combo':return sheet('组合操作',host+'<p>本次组合 · 撤销</p>'+btn('simulate','执行模拟操作','action','main'))
+    case 'clip':return sheet('剪贴板','<p>未授权</p><p class="sub">手动发送、取回需要电脑端允许。持续同步关闭。原型不读取剪贴板。</p>')
+    case 'files':return sheet('文件传输',host+'<p>共享文件夹 · 只读</p><p class="sub">示例文档.pdf · 340 KB</p>'+
+      (s.saved?'<p>已保存 · 列表刷新失败</p>'+btn('refresh','重试刷新','swap'):btn('save','模拟保存','folder')))
+    case 'refreshed':return sheet('文件传输',host+'<p>示例文档.pdf · 已保存</p><p class="sub">已刷新列表，无重复下载。</p>')
+    case 'add':return sheet('添加电脑','<p class="sub">附近暂无设备</p><p>手动输入 · 工作电脑.local</p>'+
+      btn('choose','选择示例电脑','pc','main')+'<p class="muted">扫码受平台能力限制，仍需核对身份。</p>')
+    case 'pair':return mask('lock','请核对设备','仅演示核对步骤，未向电脑发送请求。',btn('close','取消')+btn('confirm','模拟已核对','','main'))
+    case 'disconnect':return mask('danger','断开与'+s.host+'的连接？','结束本次控制，电脑端的其他共享保持原状。',both)
+    case 'stop':return mask('danger','停止本轮共享？','当前设备将断开，本轮授权会被撤销。',btn('close','取消')+btn('revoke','停止并撤销','','warn'))
+    default:return ''
+  }
+}
+function keyboard(){
+  return '<div class="kbd"><div class="row"><span>'+s.host+' · 本机组词</span>'+btn('close','收起','close','plain')+'</div>'+
+    '<div class="hints">'+['撤销','复制','粘贴','Tab','Esc'].map(k=>btn('simulate',k)).join('')+'</div>'+
+    '<div class="keys" aria-label="键盘区域示意">QWERTYUIOP\nASDFGHJKL\nZXCVBNM</div></div>'
+}
+function session(){
+  const side=size()[0]>size()[1]&&size()[1]<500
+  const demo=displays()?'<canvas aria-label="合成代码编辑器" id="display" width="1280" height="720" class="'+(s.zoom?'zoom':'')+'"></canvas>':
+    '<div class="control-pad">'+ico(textOnly()?'keyboard':'pointer')+'<b>'+s.selected+'</b><span>'+
+    (textOnly()?'从输入菜单开始，确认目标后再发送文字。':'单指移动 · 双指滚动 · 双指轻点右键')+'</span></div>'
+  return (viewable()?toolbar():'')+'<div class="remote-area'+(side?' side':'')+'"><div class="desk">'+
+    (viewable()?demo+
+      '<span class="pin">'+s.host+(s.state==='view'?' · 仅显示':'')+'</span>':'')+
+    ((!desktop()&&controlled()&&!s.panel)?btn('input','输入','keyboard','fab main'):'')+overlay()+
+    '</div>'+(s.panel==='key'&&controlled()?keyboard():'')+'</div>'
+}
+function draw(){
+  const canvas=$('display')
+  if(!canvas)return
+  const c=canvas.getContext('2d')
+  const box=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)}
+  const label=(x,y,text,color='#bacbdf',font='18px ui-monospace, monospace')=>{c.fillStyle=color;c.font=font;c.fillText(text,x,y)}
+  box(0,0,1280,720,'#131f2e');box(0,0,1280,49,'#22354d')
+  box(0,49,216,645,'#172639');box(216,49,1064,46,'#192c42')
+  for(const [i,col] of ['#f39286','#ebc574','#81d9ba'].entries()){
+    c.beginPath();c.arc(28+22*i,24,6,0,Math.PI*2);c.fillStyle=col;c.fill()
+  }
+  label(550,31,'Handy  /  viewport.swift')
+  label(24,84,'EXPLORER','#889fbd','bold 14px system-ui')
+  const files=['⌄  Handy','   ⌄  Sources','       Client','       Session','       Viewport','       Keyboard','   ›  Tests','   ›  UI','   ›  Scripts','   README.md']
+  box(0,235,216,35,'#213c52');box(216,49,215,3,'#81e2cc')
+  files.forEach((f,i)=>label(23,125+i*34,f,i===4?'#81e2cc':'#a1bad2'))
+  label(243,80,'Viewport.swift  ×','#d9eafd')
+  const lines=['import Foundation','','struct Viewport {','    let width: Double','    let height: Double','',
+    '    // Keep the entire desktop in view','    var aspectRatio: Double {','        width / max(height, 1)','    }','',
+    '    func fit(in size: CGSize) -> CGSize {','        let scale = min(size.width / width,','                        size.height / height)',
+    '        return CGSize(width: width * scale,','                      height: height * scale)','    }','}']
+  box(216,347,1064,31,'#1a2f44')
+  lines.forEach((line,i)=>{
+    const y=132+30*i
+    label(259,y,String(i+1).padStart(2,' '),'#607e9d')
+    let x=318
+    for(const part of line.split(/(\b(?:import|struct|let|func|var|return|CGSize|Double|max|min|Foundation|Viewport)\b)/)){
+      const color=i===6?'#8099af':/^(import|struct|let|func|var|return)$/.test(part)?'#efa7ce':/^[A-Z]|^(min|max)$/.test(part)?'#8be4cf':'#d7e7fa'
+      label(x,y,part,color,'20px ui-monospace, monospace')
+      x+=c.measureText(part).width
+    }
+  })
+  box(680,349,2,25,'#8be4cf');box(0,694,1280,26,'#205064');label(21,713,'✓   main                                                  Swift     UTF-8     Ln 9','#d0e8f1','15px monospace')
+  c.translate(854,292);c.lineWidth=2;c.strokeStyle='#0b1220';c.fillStyle='#fff'
+  c.beginPath();c.moveTo(0,0);for(const [x,y] of [[3,34],[11,24],[19,39],[25,36],[18,22],[31,21]])c.lineTo(x,y)
+  c.closePath();c.fill();c.stroke()
+}
+const ids={home:'H1',add:'H2',share:'H3',view:'S1',pointer:'S2',input:'S3',clip:'S4',files:'S5',
+ stats:'S6',combo:'S7',disconnect:'S8',key:'I1',draft:'I2',voice:'I3'}
+function render(){
+  const screen=$('screen')
+  const [w,h]=size()
+  screen.style.width=w+'px';screen.style.height=h+'px'
+  screen.dataset.light=s.light;screen.dataset.large=s.large;screen.dataset.desktop=desktop()
+  screen.dataset.edge=s.kind==='phone'&&s.wide
+  screen.dataset.stack=h>w&&w<560
+  screen.innerHTML=statusBar()+(s.page==='session'?session():home())+(desktop()?'':'<div class="handle"></div>')+
+    '<div role="status" id="toast"></div>'
+  if($('draft'))$('draft').value=s.draft
+  if($('use'))$('use').value=s.selected
+  guide();draw();scale()
+}
+let timer
+function notice(str){
+  clearTimeout(timer)
+  $('toast').textContent=str
+  timer=setTimeout(()=>$('toast').textContent='',2100)
+}
+function openCase(id){
+  if(id==='H3'&&!desktop()){s.kind='desktop';s.wide=true}
+  s.page=id==='H3'?'share':id[0]==='H'?'home':'session'
+  s.state='ready';s.selected='显示与控制';s.id=id
+  const action=Object.keys(ids).find(k=>ids[k]===id)
+  s.panel=['home','share'].includes(action)?'':action==='input'&&desktop()?'actions':action
+  s.voice='idle'
+}
+function resetPanel(){
+  s.panel='';s.voice='idle'
+}
+let restoreAction=''
+function act(id){
+  const previous=s.panel
+  const origin=document.activeElement
+  const fromScreen=$('screen').contains(origin)
+  const keyboardFocus=origin?.matches(':focus-visible')
+  let msg=''
+  if(cases[id])openCase(id)
+  else if(id==='large')s.large=!s.large
+  else if(id==='theme')s.light=!s.light
+  else if(id==='reset')s=defaultState()
+  else if(id==='small'||id==='wide')s.wide=id==='wide'
+  else if(id==='home'||id==='share'||id==='session'){
+    resetPanel()
+    if(s.page==='session'&&id!=='session')s.draft=''
+    s.page=id;s.id=id==='session'?'S3':ids[id];s.state='ready';s.selected='显示与控制'
+  }
+  else if(id==='back'||id==='close'){
+    if(id==='back'&&!s.panel){s.panel='disconnect';s.id='S8'}
+    else resetPanel()
+  }
+  else if(id==='connect'){
+    s.page='session';s.state=displays()?'waiting':'ready';s.id='H1';resetPanel()
+  }
+  else if(id==='ready'||id==='rejoin'){
+    s.state=id==='rejoin'?'resume':s.selected==='仅显示'?'view':'ready';resetPanel()
+  }
+  else if(id==='send'){
+    if(!s.draft.trim()||!controlled())return
+    s.draft='';resetPanel();msg='模拟发送完成'
+  }
+  else if(id==='speak')s.voice='record'
+  else if(id==='finish')s.voice='review'
+  else if(id==='apply'){s.draft+=(s.draft?'\n':'')+'下一步请打开项目文件。';s.panel='draft';s.id='I2';s.voice='idle'}
+  else if(id.startsWith('mode')){s.mode=['直接触摸','触控板','本机查看'][Number(id.slice(4))];resetPanel();msg=s.mode}
+  else if(id==='fit'||id==='zoom'){s.zoom=id==='zoom';resetPanel()}
+  else if(id==='full'){s.full=!s.full;resetPanel();msg=s.full?'全屏入口演示 · 再点退出':'已退出全屏演示'}
+  else if(id==='pin'){s.fixed=!s.fixed;s.id='H2';msg=s.fixed?'已固定示例设备':'已取消固定'}
+  else if(id==='choose')s.panel='pair'
+  else if(id==='confirm'){s.host=otherHost();s.draft='';s.fixed=false;s.page='home';s.id='H1';s.saved=false;resetPanel()}
+  else if(id==='save')s.saved=true
+  else if(id==='refresh')s.panel='refreshed'
+  else if(id==='simulate')msg='模拟完成 · 未发送按键'
+  else if(id.startsWith('permit-')){
+    const value=id.slice(7)
+    if(s.grants.has(value))s.grants.delete(value);else s.grants.add(value)
+  }
+  else if(id==='offer'||id==='revoke'){s.sharing=id==='offer';resetPanel();msg=s.sharing?'开始共享演示':'已模拟撤销本轮授权'}
+  else {
+    if(s.panel===id)resetPanel()
+    else{s.panel=id;s.id=ids[id]||(['machine','actions'].includes(id)?'S7':s.id)}
+  }
+  if(!previous&&s.panel)restoreAction=id
+  render()
+  if(keyboardFocus){
+    const scope=fromScreen?$('screen'):document.querySelector('aside')
+    const close=previous&&!s.panel
+    const target=scope.querySelector('[data-action="'+(close?restoreAction:id)+'"]')
+    const dialog=$('screen').querySelector('.sheet,.kbd')
+    if(fromScreen&&dialog&&!close)dialog.querySelector('textarea,button')?.focus({preventScroll:true})
+    else if(target)target.focus({preventScroll:true})
+    else if(fromScreen)$('screen').querySelector('button')?.focus({preventScroll:true})
+  }
+  if(msg)notice(msg)
+}
+document.addEventListener('click',event=>{
+  const b=event.target.closest('button')
+  if(b&&!b.disabled){act(b.dataset.action||b.id);return}
+  if(event.target.closest('.desk')&&!event.target.closest('.sheet')&&viewable()&&s.panel)act('close')
+})
+document.addEventListener('keydown',event=>{
+  const panel=$('screen').querySelector('.sheet,.kbd')
+  if(event.key==='Tab'&&panel&&panel.contains(event.target)){
+    const items=panel.querySelectorAll('button:enabled,textarea,select')
+    if(items.length&&event.shiftKey&&event.target===items[0]){event.preventDefault();items[items.length-1].focus()}
+    else if(items.length&&!event.shiftKey&&event.target===items[items.length-1]){event.preventDefault();items[0].focus()}
+  }
+  if(event.key==='Escape'&&!event.isComposing){
+    if(s.panel)act('close')
+    else if(s.full)act('full')
+    else if(s.page==='session'&&viewable())act('back')
+  }
+})
+document.addEventListener('input',event=>{
+  if(event.target.id==='draft'){
+    s.draft=event.target.value
+    document.querySelector('[data-action=send]').disabled=!s.draft.trim()
+  }
+})
+document.addEventListener('change',event=>{
+  const {id,value}=event.target
+  if(id==='platform'){
+    s.kind=value;s.wide=desktop()||s.kind==='tablet';resetPanel();s.full=false
+    if(!desktop()&&s.page==='share'){s.page='home';s.id='H1'}
+    if(s.page==='session')s.id=desktop()?'S2':'S3'
+    render()
+  }
+  if(id==='situation'){
+    s.state=value;s.selected=value==='view'?'仅显示':'显示与控制';s.page='session'
+    s.id='S6';resetPanel();render()
+  }
+  if(id==='use'){s.selected=value;resetPanel();render()}
+})
+new ResizeObserver(scale).observe($('work'))
+render()
+</script>
+</html>

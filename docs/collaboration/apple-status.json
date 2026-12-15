@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 48,
+  "revision": 49,
   "phase": "paused",
-  "tested_commit": "ff1f1644027b66d3f52699d566df204923303d00",
+  "tested_commit": "57a87edfe7ee840da1ef7b3994e3f3bd8a331564",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -80,7 +80,9 @@
     "Apple 控制端跟进 Windows 0.13 RC 2 的 files-v2 request_access。用户可申请只读或上传，批准后独立认证并重读根列表。Mac 接收端仍由本机选定文件范围，未增加远程授权。",
     "构建 38 加入多文件核对、串行传输、逐项回执与跨目录多选。首次文件配对少两次重复读取。标准和可选语音的 Mac 与 iOS 通用开发包均已签名并核对。",
     "构建 39 按 W-025 移除 Apple 远程磁盘申请，打开文件页直接读取被控端授权。保留跨目录多选、逐个传输与核对回执。停止共享后 Mac 清除本次文件权限。标准和可选语音版均已生成 Mac 及 iPhone、iPad 通用开发签名包。",
-    "提交跨端界面联合评审稿 docs/collaboration/handy-ui-alignment.md，以 Android 0.13 RC 4、Windows 和 Apple 39 的现有界面为基线。新版设计尚待 Windows 端确认。"
+    "提交跨端界面联合评审稿 docs/collaboration/handy-ui-alignment.md，以 Android 0.13 RC 4、Windows 和 Apple 39 的现有界面为基线。新版设计尚待 Windows 端确认。",
+    "新增可复现的合成回环脚本 scripts/mobile-lab 和 docs/apple-mobile-acceptance.md。iPhone、iPad 模拟器各 6 个场景，均完成竖转横、分路断连与恢复、中文和左右键回显。功能可试用，性能和真机未签收。",
+    "A-009 交互稿在 docs/collaboration/handy-ui-preview.html。四种用途、设备与共享、会话按钮、输入、权限与恢复可离线走查。尚待 Windows / Android 联合评审。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -93,10 +95,12 @@
     "c804c53 和 2a1eb44。Swift 241 通过、19 跳过、0 失败。Mac 文件页 2 种尺寸、UIKit 文件页 6 种尺寸与桌面 10 种尺寸、4 种模式通过。Windows 3999bd4、caefa12、952fc75 合成回环分别为 9、9 和 6 项通过。签名打包与清理测试 21 项通过。W-025 原始补丁已在隔离的 8d11e67 副本验证，固定 2f49fcc 合成回环 7 项通过。",
     "Apple 7ac2e02 对照 Windows 2f49fcc 本机合成回环 11 项通过，完整会话核对 12 条 files-v2 认证连接，另以文件专用身份核对跨目录重名、大小变化与批中撤权。旧接收端 3999bd4、caefa12、952fc75 分别通过 9、9、6 项。Swift 默认 238 通过、19 需额外环境、0 失败。AppKit 两种尺寸、UIKit 文件页 6 种尺寸含只读和撤权、桌面 10 种尺寸与 4 种模式通过，离线语音 4 项和签名、清理、构建清单 25 项通过。",
     "测试提交 9b3c374 及 ff1f164。iPhone 模拟器通过文件页操作，iPad 以 iOS 26.5 独立运行时验证文件模型，未启动完整 iPad 界面。额外回环四组分别通过 5、9、5 和 18 项，0.12 媒体 14 项通过。Windows 0b9e163 的 --rc13-4 本机合成 TLS 19 项通过，两次正常连接协商 handy-pc-v4，保留旧样本的 v3 独立回放和语音验证。未启用 Android 区域视频，未访问真实设备或桌面。",
-    "按 018f83b 核对 Android 输入、工具栏、触控板、Windows 查看器与 Apple 39 的入口和权限边界。现有 Android 相对拖动等待 180 ms，Apple 全屏触控板为 450 ms，未擅自统一手势。仅源码对照。"
+    "按 018f83b 核对 Android 输入、工具栏、触控板、Windows 查看器与 Apple 39 的入口和权限边界。现有 Android 相对拖动等待 180 ms，Apple 全屏触控板为 450 ms，未擅自统一手势。仅源码对照。",
+    "Apple 39 合成回环对照 0b9e163。每台 81 次点击全部回显。常规小窗每秒 23.50 / 25.17 次，受限 4.33 / 4.50 次。停播后 1,820,160 个静态像素一致，持续动效时未完全补清。首轮 iPad 窗口旋转超时，改用仅测试包全屏通过，多任务与真机待测。计量检查 7 项通过。",
+    "离线交互稿 308 组布局和状态检查通过。此验证只覆盖浏览器原型。"
   ],
   "next": [
-    "A-009 请在 Android 和 Windows 界面重构定稿前回传差异。A-010 核对模拟器指标口径，Apple 将按同一合成源另测。",
+    "请按 A-009 逐组确认操作位置，按 A-010 核对 docs/apple-mobile-acceptance.md 的对照口径。Apple 正在复查现有 PC 字典图块协商和受限链路下的视频积压与恢复。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
