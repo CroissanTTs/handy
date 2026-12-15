@@ -735,7 +735,10 @@ struct MacEntryCheck {
         guard try first.draftInput(sample, generation: draftGeneration, textOnly: true) == nil else {
             throw Failure("A delayed button press sent a stale draft")
         }
-        let grant = first.beginActions()
+        let grant = first.beginActions(at: .voice)
+        guard first.actionPage == .voice, second.actionPage == .recipes else {
+            throw Failure("Voice entry changed another window's initial editor")
+        }
         guard try first.draftInput(sample, generation: first.generation, textOnly: true) == nil else {
             throw Failure("Draft submitted while a different editor held the input grant")
         }
@@ -760,7 +763,9 @@ struct MacEntryCheck {
               second.permits(chord, token: other, textOnly: false) else {
             throw Failure("Focus loss interrupted another window or replayed old actions")
         }
-        let current = first.beginActions()
+        guard first.actionPage == .recipes else { throw Failure("Stale voice page after release") }
+        let current = first.beginActions(at: .clipboard)
+        guard first.actionPage == .clipboard else { throw Failure("Clipboard shortcut selected the wrong editor") }
         guard current != grant, !first.permits(chord, token: grant, textOnly: false) else {
             throw Failure("Old local editor could submit to a new session")
         }

@@ -8,6 +8,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
     @Binding var stretch: Bool
     let statistics: Stats
     let textSender: Sender
+    var focusDraft: (UUID) -> Void = { _ in }
     @State var expanded = true
     @State var showStatistics = false
     @State var showPad = false
@@ -41,6 +42,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
         GeometryReader { proxy in
             let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
                                         pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)))
+            #if os(iOS)
+            if let box = layout.inputButton, canSend && !remote.isTemporary {
+                inputMenu(size: box.size, generation: remote.inputGeneration)
+                    .measuredForLayoutCheck("quickInput")
+                    .position(x: box.midX, y: box.midY)
+            }
+            #endif
             if let pad = layout.pad {
                 Trackpad(remote: remote)
                     .id(remote.inputGeneration)
@@ -169,6 +177,40 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     #if os(iOS)
+    private func inputMenu(size: CGSize, generation: UUID) -> some View {
+        Menu {
+            Button { remote.beginDirectTyping(generation: generation) } label: {
+                Label("虚拟键盘", systemImage: "keyboard")
+            }
+            Button {
+                guard let key = remote.prepareBatch(generation: generation) else { return }
+                showStatistics = false
+                focusDraft(key)
+                expanded = true
+            } label: {
+                Label("批量输出", systemImage: "doc.text")
+            }
+            Button { remote.beginActions(at: .voice, generation: generation) } label: {
+                Label("语音输入", systemImage: "mic")
+            }
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                Label("输入", systemImage: "keyboard").fixedSize()
+                Image(systemName: "keyboard")
+            }
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 8)
+            .frame(width: size.width, height: size.height)
+            .background(.regularMaterial, in: Capsule())
+            .contentShape(Rectangle())
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("输入")
+        .accessibilityHint("虚拟键盘、批量输出或语音输入")
+        .accessibilityIdentifier("desktop.quickInput")
+    }
+
     private var fullPad: some View {
         let generation = remote.inputGeneration
         let surface: PCTouchGesture.Surface

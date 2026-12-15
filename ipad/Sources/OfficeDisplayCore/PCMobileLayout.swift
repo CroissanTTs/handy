@@ -1,10 +1,11 @@
 import Foundation
 
 /// Occupied areas in SwiftUI's safe area (including any software keyboard).
-/// Only these two regions intercept input above the desktop.
+/// The compact input launcher must not intercept touches in the toolbar or pad.
 public struct PCMobileLayout {
     public let panel: CGRect
     public let pad: CGRect?
+    public let inputButton: CGRect?
 
     public init(size: CGSize, expanded: Bool, pad requested: Bool) {
         let margin: CGFloat = 8
@@ -32,5 +33,18 @@ public struct PCMobileLayout {
         }
         self.pad = pad
         self.panel = CGRect(x: margin + w - panelWidth, y: margin, width: panelWidth, height: panelHeight)
+        // Use a compact icon when only a narrow strip beside the pad is free.
+        // A portrait pad across the bottom moves the shortcut just above it.
+        guard !expanded, w >= 48 else { inputButton = nil; return }
+        var button = CGRect(x: margin + w - min(92, w), y: margin + h - 48, width: min(92, w), height: 48)
+        if let pad, button.minX < pad.maxX + gap {
+            if pad.maxX + gap + 48 <= margin + w {
+                button.origin.x = margin + w - 48
+                button.size.width = 48
+            } else {
+                button.origin.y = pad.minY - gap - 48
+            }
+        }
+        inputButton = button.minY >= panel.maxY + gap ? button : nil
     }
 }

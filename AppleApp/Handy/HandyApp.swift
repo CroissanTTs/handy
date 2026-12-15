@@ -128,7 +128,7 @@ struct Home: View {
                             }
                             if remote.mode.displays {
                                 Picker("画面策略", selection: $remote.strategy) {
-                                    Text("办公 · JPEG / PNG").tag(PCStrategy.office)
+                                    Text("办公 · JPEG 和无损图块").tag(PCStrategy.office)
                                     Text("自动 · 支持 H.264").tag(PCStrategy.auto)
                                     Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
                                 }
@@ -661,6 +661,10 @@ struct Desktop: View {
     @ObservedObject var remote: Remote
     @State private var draft = ""
     @State private var draftHint = ""
+    #if os(iOS)
+    @State private var draftRequest: UUID?
+    @FocusState private var draftFocused: Bool
+    #endif
     @State private var expanded = true
     @State private var stats = false
     @State private var pad = false
@@ -738,7 +742,8 @@ struct Desktop: View {
                     .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             #if os(iOS)
-            MobileControls(remote: remote, stretch: $stretch, statistics: statistics, textSender: textSender)
+            MobileControls(remote: remote, stretch: $stretch, statistics: statistics, textSender: textSender,
+                           focusDraft: { draftRequest = $0 })
             #else
             if remote.canInput && remote.actionToken == nil && remote.fileTarget == nil && (remote.mode == .control || pad) {
                 Trackpad(remote: remote)
@@ -755,21 +760,36 @@ struct Desktop: View {
                         Text("临时联调").font(.caption.bold()).foregroundStyle(.secondary)
                     }
                     if expanded {
-                        ControllerMenu(remote: remote)
+                        let generation = remote.inputGeneration
+                        if remote.canInput && remote.mode == .desktop {
+                            Button { pad.toggle() } label: {
+                                Label("触控板", systemImage: pad ? "hand.draw.fill" : "hand.draw")
+                            }
+                            .help(pad ? "收起触控板" : "显示触控板")
+                        }
+                        if remote.canExchangeClipboard {
+                            Button { remote.beginActions(at: .clipboard, generation: generation) } label: {
+                                Label("剪贴板", systemImage: "doc.on.clipboard")
+                            }
+                            .accessibilityIdentifier("desktop.clipboard")
+                            .help("剪贴板 · 选择发送、粘贴或取回文字")
+                        }
                         if remote.canInput && !remote.isTemporary {
-                            Button { remote.beginActions() } label: {
-                                Label("组合与语音", systemImage: "waveform")
+                            Button { remote.beginActions(generation: generation) } label: {
+                                Label("操作", systemImage: "waveform")
                             }
                             .accessibilityIdentifier("desktop.actions")
-                            .help(remote.canExchangeClipboard ? "组合操作、语音输入与剪贴板" : "组合操作与语音输入")
-                        }
-                        if remote.canInput && remote.mode == .desktop {
-                            Button { pad.toggle() } label: { Label("触控板", systemImage: "hand.draw") }
+                            .help("组合操作与语音输入")
                         }
                         if remote.canOpenFiles {
                             Button { remote.openFiles() } label: { Label("文件传输", systemImage: "folder") }
+                                .help("文件传输")
                         }
-                        Button { stats.toggle() } label: { Label("统计", systemImage: "chart.bar") }
+                        ControllerMenu(remote: remote)
+                        Button { stats.toggle() } label: {
+                            Label("连接状态", systemImage: stats ? "chart.bar.fill" : "chart.bar")
+                        }
+                        .help("连接状态、流量与延迟")
                         Button("断开", role: .destructive) { remote.disconnect() }
                     }
                     Button { expanded.toggle() } label: {
@@ -853,7 +873,9 @@ struct Desktop: View {
                     Color.black.opacity(0.42).ignoresSafeArea()
                         .onTapGesture { remote.endActions(token: token) }
                     ScrollView {
-                        RemoteActions(remote: remote, token: token, onClose: { remote.endActions(token: token) })
+                        RemoteActions(remote: remote, token: token, onClose: { remote.endActions(token: token) },
+                                      page: remote.actionPage)
+                            .id(token)
                             .padding(16)
                     }
                     .frame(maxWidth: 530, maxHeight: 570)
@@ -891,6 +913,15 @@ struct Desktop: View {
                 TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(1...3)
                     .onChange(of: draft) { _ in draftHint = "" }
+                    #if os(iOS)
+                    .focused($draftFocused)
+                    .onAppear {
+                        guard let requested = draftRequest else { return }
+                        draftRequest = nil
+                        draftFocused = requested == remote.inputGeneration && remote.canInput
+                    }
+                    .accessibilityLabel("批量输出")
+                    #endif
                 Button("发送") {
                     do {
                         if try remote.sendDraft(draft, generation: generation) {
@@ -949,6 +980,11 @@ struct Desktop: View {
                         .accessibilityIdentifier("desktop.inputFeedback")
                     Text("排除纯光标，其他画面变化也可能计入。")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if remote.features?.dictionaryTiles == true {
+                    Text("已协商无损图块压缩 · RGB / zlib")
+                        .font(.caption)
+                        .accessibilityIdentifier("desktop.dictionaryTiles")
                 }
                 if let rate = m.requestedRate {
                     Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")

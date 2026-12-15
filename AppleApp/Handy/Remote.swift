@@ -26,11 +26,14 @@ protocol DesktopInputLink: AnyObject {
 
 extension PCConnection: DesktopInputLink {}
 
+enum RemoteActionPage { case recipes, voice, clipboard }
+
 /// Pure per-window state. The editor receives a short-lived capability for this
 /// focus interval only. It never looks up a global "current" remote.
 struct RemoteInputContext {
     private(set) var generation = UUID()
     private(set) var actionToken: UUID?
+    private(set) var actionPage = RemoteActionPage.recipes
     private(set) var directMode: PCMode?
     private(set) var fullPad = false
 
@@ -42,13 +45,15 @@ struct RemoteInputContext {
     mutating func reset(directMode: PCMode? = nil) {
         generation = UUID()
         actionToken = nil
+        actionPage = .recipes
         self.directMode = directMode
         fullPad = false
     }
 
-    mutating func beginActions() -> UUID {
+    mutating func beginActions(at page: RemoteActionPage = .recipes) -> UUID {
         let token = UUID()
         reset()
+        actionPage = page
         actionToken = token
         return token
     }
@@ -152,6 +157,7 @@ final class Remote: ObservableObject {
     @Published private var routing = RemoteInputContext()
     var inputGeneration: UUID { routing.generation }
     var actionToken: UUID? { routing.actionToken }
+    var actionPage: RemoteActionPage { routing.actionPage }
     #if os(macOS)
     weak var controllerWindow: NSWindow?
     private var foreground: Bool {
@@ -767,6 +773,14 @@ final class Remote: ObservableObject {
         }
     }
 
+    /// Invalidate touches from behind the compact menu before focusing the draft.
+    /// Opening this editor never sends its contents.
+    func prepareBatch(generation: UUID) -> UUID? {
+        guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil else { return nil }
+        releaseInputs()
+        return inputGeneration
+    }
+
     /// A short-lived keyboard target. Old touches, draft callbacks and IME
     /// operations must not cross either edge of a direct typing interval.
     @discardableResult
@@ -827,13 +841,17 @@ final class Remote: ObservableObject {
     }
 
     @discardableResult
-    func beginActions() -> UUID? {
-        guard acceptsInput, actionToken == nil, !isTemporary else { return nil }
+    func beginActions(at page: RemoteActionPage = .recipes, generation: UUID? = nil) -> UUID? {
+        let expected = generation ?? inputGeneration
+        guard expected == inputGeneration, acceptsInput, actionToken == nil, !isTemporary,
+              page != .clipboard || canExchangeClipboard else { return nil }
         #if os(macOS)
-        guard controllerWindow?.makeFirstResponder(nil) == true, acceptsInput else { return nil }
+        guard controllerWindow?.makeFirstResponder(nil) == true, acceptsInput,
+              expected == inputGeneration, actionToken == nil,
+              page != .clipboard || canExchangeClipboard else { return nil }
         #endif
         session?.releaseInputs()
-        return routing.beginActions()
+        return routing.beginActions(at: page)
     }
 
     func sendActions(_ events: [PCInput], token: UUID) -> Bool {

@@ -505,6 +505,26 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             else { throw Failure(detail: "Full-screen trackpad routing") }
             sink.edits = nil
         }
+        let priorMenu = remote.inputGeneration
+        guard (remote.prepareBatch(generation: priorMenu) != nil) == (mode != .view),
+              remote.beginActions(at: .voice, generation: priorMenu) == nil else {
+            throw Failure(detail: "Inactive or outdated input shortcut was accepted")
+        }
+        if mode == .desktop {
+            guard let token = remote.beginActions(at: .clipboard, generation: remote.inputGeneration),
+                  remote.actionPage == .clipboard, remote.prepareBatch(generation: remote.inputGeneration) == nil
+            else { throw Failure(detail: "Clipboard shortcut did not isolate the editor") }
+            remote.endActions(token: token)
+        } else if remote.beginActions(at: .clipboard) != nil {
+            throw Failure(detail: "Clipboard shortcut opened outside a desktop session")
+        }
+        if mode != .view {
+            guard let token = remote.beginActions(at: .voice, generation: remote.inputGeneration),
+                  remote.actionPage == .voice, remote.beginDirectTyping(generation: remote.inputGeneration) == false
+            else { throw Failure(detail: "Voice shortcut was not isolated") }
+            remote.endActions(token: token)
+        }
+        guard remote.actionPage == .recipes else { throw Failure(detail: "Stale editor page") }
         let initial = remote.inputGeneration
         let touch = remote.routedInput
         guard remote.beginDirectTyping(generation: initial) == (mode != .view) else {

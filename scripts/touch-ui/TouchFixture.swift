@@ -10,7 +10,8 @@ struct TouchFixture: App {
                 LocalFilePage()
             } else if CommandLine.arguments.contains("--rates") {
                 let mode: PCMode = CommandLine.arguments.contains("--controller") ? .control : .desktop
-                RateFixture(mode: CommandLine.arguments.contains("--text") ? .text : mode)
+                let display = CommandLine.arguments.contains("--view") ? PCMode.view : mode
+                RateFixture(mode: CommandLine.arguments.contains("--text") ? .text : display)
             } else if CommandLine.arguments.contains("--rotation") {
                 RotationFixture()
             } else {
@@ -120,9 +121,28 @@ private struct RateFixture: View {
     let mode: PCMode
     @StateObject private var remote = Remote()
     @StateObject private var sink = TouchInputRecorder()
+    private let resize = CommandLine.arguments.contains("--input-sizes")
+    @State private var narrow = true
+
+    private var desktop: some View {
+        Desktop(remote: remote)
+            .frame(width: resize && narrow ? 320 : nil, height: resize && narrow ? 216 : nil)
+            .frame(maxWidth: resize ? .infinity : nil, maxHeight: resize ? .infinity : nil)
+            .overlay(alignment: .top) {
+                if resize {
+                    // Keep the test switch outside the moving viewport and clear of iPad window controls.
+                    Button { narrow.toggle() } label: {
+                        Text("Resize").frame(minWidth: 90, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("fixture.resize")
+                    .accessibilityValue(narrow ? "narrow" : "wide")
+                    .padding(.top, 12)
+                }
+            }
+    }
 
     var body: some View {
-        Desktop(remote: remote).overlay(alignment: .bottomLeading) {
+        desktop.overlay(alignment: .bottomLeading) {
             if sink.pointerEvents > 0 {
                 Text(verbatim: "\(sink.pointerEvents)").accessibilityIdentifier("fixture.events").allowsHitTesting(false)
             } else if let requested = sink.requested {

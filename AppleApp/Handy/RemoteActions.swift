@@ -173,7 +173,7 @@ struct RemoteActions: View {
     let onClose: () -> Void
     @AppStorage("handy.recipes.v1") private var encoded = Data()
     @StateObject private var voice = ActionVoiceRecorder()
-    @State private var page = 0
+    @State var page = RemoteActionPage.recipes
     @State private var title = "保存"
     @State private var macro = "key CTRL+S"
     @State private var note = ""
@@ -200,17 +200,17 @@ struct RemoteActions: View {
                 Button("关闭") { stop(); onClose() }
             }
             Picker("操作类型", selection: $page) {
-                Text("组合").tag(0)
-                Text("离线语音").tag(1)
-                if remote.canExchangeClipboard { Text("剪贴板").tag(2) }
+                Text("组合").tag(RemoteActionPage.recipes)
+                Text("语音输入").tag(RemoteActionPage.voice)
+                if remote.canExchangeClipboard { Text("剪贴板").tag(RemoteActionPage.clipboard) }
             }
             .pickerStyle(.segmented)
             .onChange(of: page) { _ in
                 if playback != nil || voice.recording || voice.decoding { stop() }
                 note = ""
             }
-            if page == 0 { recipes }
-            else if page == 1 { dictation }
+            if page == .recipes { recipes }
+            else if page == .voice { dictation }
             else if remote.canExchangeClipboard {
                 ClipboardPanel(remote: remote, token: token)
             }
@@ -220,7 +220,7 @@ struct RemoteActions: View {
         }
         .buttonStyle(.bordered)
         .onChange(of: remote.canExchangeClipboard) { available in
-            if !available && page == 2 { page = 0 }
+            if !available && page == .clipboard { page = .recipes }
         }
         .onDisappear { stop(); voice.draft = "" }
         .onChange(of: valid) { active in if !active { stop(); voice.draft = "" } }

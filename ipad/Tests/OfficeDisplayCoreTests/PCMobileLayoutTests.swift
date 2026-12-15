@@ -17,6 +17,25 @@ final class PCMobileLayoutTests: XCTestCase {
         }
     }
 
+    func testCompactInputLauncherFitsBesideOrAboveTheTrackpad() throws {
+        for (width, height) in [(320, 480), (390, 763), (507, 730), (568, 276), (744, 320),
+                                (834, 1194), (1194, 834), (375, 224), (320, 216), (844, 188)] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            for pad in [false, true] {
+                let compact = PCMobileLayout(size: bounds.size, expanded: false, pad: pad)
+                let input = try XCTUnwrap(compact.inputButton)
+                XCTAssertTrue(bounds.contains(input))
+                XCTAssertGreaterThanOrEqual(min(input.width, input.height), 44)
+                XCTAssertEqual(input.maxX, bounds.maxX - 8)
+                XCTAssertFalse(compact.panel.intersects(input))
+                XCTAssertFalse(compact.pad?.intersects(input) ?? false)
+                if !pad { XCTAssertEqual(input.maxY, bounds.maxY - 8) }
+                XCTAssertNil(PCMobileLayout(size: bounds.size, expanded: true, pad: pad).inputButton)
+            }
+        }
+        XCTAssertNil(PCMobileLayout(size: CGSize(width: 80, height: 91), expanded: false, pad: false).inputButton)
+    }
+
     func testKeyboardAndCollapseYieldSpaceForEssentialActions() {
         let keyboard = CGSize(width: 375, height: 224)
         let expanded = PCMobileLayout(size: keyboard, expanded: true, pad: true)

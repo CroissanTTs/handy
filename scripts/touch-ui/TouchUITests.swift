@@ -99,6 +99,145 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testCompactInputIsUnavailableWhenViewing() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--view"]
+        app.launch()
+        let toolbar = app.buttons["工具栏"].firstMatch
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        toolbar.tap()
+        XCTAssertFalse(app.buttons["desktop.quickInput"].exists)
+        XCTAssertFalse(app.buttons["desktop.directStart"].exists)
+        XCTAssertFalse(app.buttons["desktop.actions"].exists)
+    }
+
+    @MainActor
+    func testCompactInputAvoidsThePadWhileResizing() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--controller", "--input-sizes"]
+        app.launch()
+        let toolbar = app.buttons["工具栏"].firstMatch
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        let resize = app.buttons["fixture.resize"].firstMatch
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        toolbar.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 3))
+        let left = app.buttons["左键"].firstMatch
+        let right = app.buttons["右键"].firstMatch
+        for (step, narrow) in [true, false, true].enumerated() {
+            if step > 0 {
+                XCTAssertTrue(resize.isHittable)
+                resize.tap()
+            }
+            let size = NSPredicate(format: "value == %@", narrow ? "narrow" : "wide")
+            let changed = XCTNSPredicateExpectation(predicate: size, object: resize)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 3), .completed, "Resize step \(step)")
+            XCTAssertTrue(quick.isHittable)
+            XCTAssertTrue(left.isHittable && right.isHittable)
+            XCTAssertEqual(quick.frame.width, narrow ? 48 : 92, accuracy: 1)
+            for item in [toolbar, left, right] { XCTAssertFalse(item.frame.intersects(quick.frame)) }
+        }
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+    }
+
+    @MainActor
+    func testCompactInputDraftAcrossOrientationChanges() throws {
+        continueAfterFailure = false
+        let rotates = UIDevice.current.userInterfaceIdiom == .phone ||
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1"
+        try XCTSkipUnless(rotates, "Use the full-screen fixture to exercise physical iPad rotation")
+        let device = XCUIDevice.shared
+        let initial = device.orientation
+        defer { device.orientation = initial == .unknown ? .portrait : initial }
+        device.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let toolbar = app.buttons["工具栏"].firstMatch
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        toolbar.tap()
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 4))
+        quick.tap()
+        let keyboard = app.buttons["虚拟键盘"].firstMatch
+        let batch = app.buttons["批量输出"].firstMatch
+        let voice = app.buttons["语音输入"].firstMatch
+        XCTAssertTrue(batch.waitForExistence(timeout: 4))
+        XCTAssertLessThanOrEqual(keyboard.frame.maxY, batch.frame.minY + 1)
+        XCTAssertLessThanOrEqual(batch.frame.maxY, voice.frame.minY + 1)
+        batch.tap()
+        let draft = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        let send = app.buttons["发送"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 4))
+        draft.typeText("Handy")
+        for landscape in [true, false] {
+            device.orientation = landscape ? .landscapeLeft : .portrait
+            let ready = NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == landscape && toolbar.isHittable &&
+                    send.isHittable && app.frame.contains(send.frame) && draft.isHittable
+            }
+            let settled = XCTNSPredicateExpectation(predicate: ready, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 7), .completed)
+            XCTAssertEqual(draft.value as? String, "Handy")
+            XCTAssertFalse(app.staticTexts["fixture.textAccepted"].exists)
+            if app.keyboards.firstMatch.exists {
+                XCTAssertFalse(app.keyboards.firstMatch.frame.intersects(send.frame))
+            }
+        }
+        send.tap()
+        XCTAssertTrue(app.staticTexts["fixture.textAccepted"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+    }
+
+    @MainActor
+    func testCompactInputShortcutsPreserveDraftAndDoNotStartRecording() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let toolbar = app.buttons["工具栏"].firstMatch
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        XCTAssertFalse(quick.exists)
+        toolbar.tap()
+        func select(_ title: String) {
+            XCTAssertTrue(quick.waitForExistence(timeout: 4))
+            XCTAssertTrue(quick.isHittable)
+            XCTAssertGreaterThanOrEqual(quick.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(quick.frame.width, 44)
+            XCTAssertFalse(quick.frame.intersects(toolbar.frame))
+            quick.tap()
+            let action = app.buttons[title].firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 3))
+            action.tap()
+        }
+        select("虚拟键盘")
+        let finish = app.buttons["desktop.directFinish"].firstMatch
+        XCTAssertTrue(finish.waitForExistence(timeout: 4))
+        finish.tap()
+        select("语音输入")
+        XCTAssertTrue(app.buttons["确认发送"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["确认发送"].firstMatch.isEnabled)
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        app.buttons["关闭"].firstMatch.tap()
+        select("批量输出")
+        let send = app.buttons["发送"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
+        let draft = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        draft.typeText("Handy")
+        toolbar.tap()
+        select("批量输出")
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertFalse(app.staticTexts["fixture.textAccepted"].exists)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["fixture.textAccepted"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+    }
+
+    @MainActor
     func testDirectTypingKeepsSeparateDraft() {
         continueAfterFailure = false
         let app = XCUIApplication()
