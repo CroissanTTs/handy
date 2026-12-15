@@ -79,6 +79,9 @@ actor MacFrameEncoder {
     /// first row is the top of the desktop, matching the wire coordinates.
     private struct Bitmap {
         let context: CGContext
+        // Owned by these pixels only. Never read a scratch bitmap's previous
+        // signatures after redraw, or those of a rejected speculative frame.
+        private var fingerprints: (columns: Range<Int>, keys: [UInt64])?
         var width: Int { context.width }
         var height: Int { context.height }
 
@@ -92,7 +95,8 @@ actor MacFrameEncoder {
             self.context = context
         }
 
-        func draw(_ image: CGImage) {
+        mutating func draw(_ image: CGImage) {
+            fingerprints = nil
             let rect = CGRect(x: 0, y: 0, width: width, height: height)
             switch image.alphaInfo {
             case .none, .noneSkipLast, .noneSkipFirst:
@@ -177,38 +181,86 @@ actor MacFrameEncoder {
         }
 
         // Fingerprints only nominate a vertical shift. Never use them as proof of equality.
-        func scroll(from base: Bitmap) -> Scroll? {
+        mutating func scroll(from base: Bitmap) -> Scroll? {
+            let height = self.height
             guard height >= 128 else { return nil }
             let columns = changedColumns(from: base)
             guard columns.count >= 64 else { return nil }
             let step = (columns.count + 95) / 96
-            func signature(_ pointer: UnsafeRawPointer, _ y: Int) -> UInt64 {
-                let row = pointer + y * width * 4
-                var key: UInt64 = 0
-                for x in stride(from: columns.lowerBound, to: columns.upperBound, by: step) {
-                    key = (key &* 16_777_619) ^ UInt64(row.load(fromByteOffset: x * 4, as: UInt32.self))
-                }
-                return key
-            }
             let old = base.context.data!, bytes = context.data!
-            let keys = (0..<height).map { signature(old, $0) }
-            var rows = [UInt64: [Int]]()
-            for (y, key) in keys.enumerated() { rows[key, default: []].append(y) }
-            var votes: [Int: (count: Int, first: Int, last: Int)] = [:]
-            for y in 0..<height {
-                let key = signature(bytes, y)
-                guard keys[y] != key, let matches = rows[key], matches.count <= 64 else { continue }
-                for source in matches where abs(source - y) <= 512 {
-                    let delta = source - y
-                    let vote = votes[delta] ?? (0, y, y)
-                    votes[delta] = (vote.count + 1, vote.first, y)
+            let pitch = width * 4
+            let minimumVotes = 8
+            if height >= 384 {
+                // Full-screen motion often shares no rows with the previous
+                // picture. Two columns from the signature below can rule out
+                // a match, never approve one. Even repeated rows count here.
+                let third = (columns.count - 1) / step / 3 * step
+                let left = (columns.lowerBound + third) * 4
+                let right = (columns.lowerBound + 2 * third) * 4
+                func sample(_ pointer: UnsafeRawPointer, _ y: Int) -> UInt64 {
+                    let row = pointer + y * pitch
+                    return UInt64(row.load(fromByteOffset: left, as: UInt32.self)) << 32 |
+                        UInt64(row.load(fromByteOffset: right, as: UInt32.self))
+                }
+                var prior = Set<UInt64>(minimumCapacity: height)
+                for y in 0..<height { prior.insert(sample(old, y)) }
+                var candidates = 0
+                for y in 0..<height where prior.contains(sample(bytes, y)) {
+                    // Unchanged title bars and letterboxing cannot vote for a move.
+                    let start = y * pitch + columns.lowerBound * 4
+                    if memcmp(bytes + start, old + start, columns.count * 4) == 0 { continue }
+                    candidates += 1
+                    if candidates >= minimumVotes { break }
+                }
+                guard candidates >= minimumVotes else { return nil }
+            }
+            typealias Vote = (count: Int, first: Int, last: Int)
+            func fingerprintsFor(_ pointer: UnsafeRawPointer, _ range: Range<Int>) -> [UInt64] {
+                (0..<height).map { y in
+                    let row = pointer + y * pitch
+                    var key: UInt64 = 0
+                    var x = range.lowerBound
+                    while x < range.upperBound {
+                        key = (key &* 16_777_619) ^ UInt64(row.load(fromByteOffset: x * 4, as: UInt32.self))
+                        x += step
+                    }
+                    return key
                 }
             }
-            guard let (offset, vote) = votes.max(by: {
-                if $0.value.count != $1.value.count { return $0.value.count < $1.value.count }
-                if abs($0.key) == abs($1.key) { return $0.key < $1.key }
-                return abs($0.key) > abs($1.key)
-            }), vote.count >= 8, vote.last - vote.first >= 63 else { return nil }
+            func estimate(_ prior: [UInt64], _ current: [UInt64]) -> (Int, Vote)? {
+                var rows = [UInt64: [Int]]()
+                for (y, key) in prior.enumerated() { rows[key, default: []].append(y) }
+                var votes: [Int: Vote] = [:]
+                for (y, key) in current.enumerated() {
+                    guard prior[y] != key, let matches = rows[key], matches.count <= 64 else { continue }
+                    for source in matches where abs(source - y) <= 512 {
+                        let delta = source - y
+                        let vote = votes[delta] ?? (0, y, y)
+                        votes[delta] = (vote.count + 1, vote.first, y)
+                    }
+                }
+                guard let (offset, vote) = votes.max(by: {
+                    if $0.value.count != $1.value.count { return $0.value.count < $1.value.count }
+                    if abs($0.key) == abs($1.key) { return $0.key < $1.key }
+                    return abs($0.key) > abs($1.key)
+                }), vote.count >= minimumVotes, vote.last - vote.first >= 63 else { return nil }
+                return (offset, vote)
+            }
+
+            let cache = base.fingerprints
+            let prior = cache.flatMap { $0.columns == columns ? $0.keys : nil } ?? fingerprintsFor(old, columns)
+            let current = fingerprintsFor(bytes, columns)
+            fingerprints = (columns, current)
+            var shift = estimate(prior, current)
+            if shift == nil, columns.count >= 256 {
+                // A changing sidebar or gutter can spoil every full-width
+                // fingerprint. Try the interior once, on the same sample grid.
+                // COPY and the byte-for-byte residual check still span both edges.
+                let trim = min(64, columns.count / 16) / step * step
+                let body = (columns.lowerBound + trim)..<(columns.upperBound - trim)
+                shift = estimate(fingerprintsFor(old, body), fingerprintsFor(bytes, body))
+            }
+            guard let (offset, vote) = shift else { return nil }
 
             // Repeated blank rows cannot vote but can still belong to the move.
             // Extend across exact matches, trimming unchanged outer margins.
@@ -499,7 +551,7 @@ actor MacFrameEncoder {
         // Only the temporary preview is filtered. Never feed it back into
         // comparisons, COPY, tile IDs or lossless repair. Bound both the number
         // of retries and the memory retained between independent encodes.
-        let full = try Bitmap(width: w, height: h)
+        var full = try Bitmap(width: w, height: h)
         var divisor = min(16, max(2, density / 4))
         for attempt in 0..<4 {
             try Task.checkCancellation()
@@ -509,7 +561,7 @@ actor MacFrameEncoder {
             let jpeg = try autoreleasepool {
                 let sw = scale.map { max(1, Int(Double(w) * $0)) } ?? ((w + divisor - 1) / divisor)
                 let sh = scale.map { max(1, Int(Double(h) * $0)) } ?? ((h + divisor - 1) / divisor)
-                let small = try Bitmap(width: sw, height: sh)
+                var small = try Bitmap(width: sw, height: sh)
                 small.context.interpolationQuality = .high
                 small.draw(image)
                 guard let reduced = small.context.makeImage() else { throw PCDecoder.Failure.image }
@@ -597,7 +649,7 @@ actor MacFrameEncoder {
             videoEncoder = nil
             motionWindow = nil
         }
-        let bitmap = try scratch ?? Bitmap(width: w, height: h)
+        var bitmap = try scratch ?? Bitmap(width: w, height: h)
         bitmap.draw(picture.image)
         let point = Cursor(picture.cursor, width: w, height: h)
 

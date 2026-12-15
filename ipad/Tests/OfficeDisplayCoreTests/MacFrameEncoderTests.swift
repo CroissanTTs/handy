@@ -496,6 +496,82 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual([m.patches, m.references], [3, 1])
     }
 
+    func testChangingSidebarDoesNotReuseSignaturesFromAnotherViewportOrAnUnsentFrame() async throws {
+        func page(_ offset: Int, _ left: Int) throws -> HostPicture {
+            try MacTestPicture.draw(512, 512) { canvas in
+                for y in 0..<512 {
+                    let source = (y + offset) % 512
+                    canvas.setFillColor(red: CGFloat(source % 256) / 255,
+                                        green: CGFloat(source / 256), blue: 0, alpha: 1)
+                    canvas.fill(CGRect(x: left, y: y, width: 501 - left, height: 1))
+                }
+            }
+        }
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let start = try page(0, 40)
+        let first = try await encode(encoder, 1, start)
+        var wire = first.wire
+        var last = try decode(first, decoder, .visual, 1)
+        _ = try await encoder.encode(start, sequence: 2, at: 0)
+        for tick in 1...8 {
+            guard let packet = try await encoder.encode(start, sequence: last.sequence + 1, at: Double(tick))
+            else { break }
+            wire.append(packet.wire)
+            last = try decode(packet, decoder, .tiles, last.sequence + 1)
+        }
+        for (offset, left) in [(12, 40), (26, 40), (51, 55), (42, 55), (24, 40), (2, 40)] {
+            let next = try page(offset, left)
+            let sequence = last.sequence + 1
+            do {
+                _ = try await encoder.encode(try page(99, left), sequence: sequence, deltaLimit: 36)
+                XCTFail("A copy without its exposed pixels cannot advance the reference")
+            } catch is MacFrameEncoder.NeedsDrain {}
+            let packet = try await encode(encoder, sequence, next)
+            XCTAssertTrue(packet.isScroll)
+            wire.append(packet.wire)
+            last = try decode(packet, decoder, .tiles, sequence)
+            XCTAssertEqual(try rgb(last.image), try rgb(next.image))
+        }
+        if let directory = ProcessInfo.processInfo.environment["HANDY_SCROLL_TEST_DIR"] {
+            let url = URL(fileURLWithPath: directory).appendingPathComponent("synthetic-scroll.bin")
+            try wire.write(to: url, options: .withoutOverwriting)
+        }
+    }
+
+    func testScrollWithIdenticalMiddleColumnsStillRepairsAnOffGridPixel() async throws {
+        // The moving columns span [31, 414). Both interior samples are blank
+        // throughout the picture. They cannot decide whether or where to COPY.
+        func page(_ shifted: Bool) throws -> HostPicture {
+            try MacTestPicture.draw(512, 512) { canvas in
+                for y in 0..<512 {
+                    let source = shifted && y < 477 ? y + 35 : y
+                    canvas.setFillColor(gray: CGFloat(1 + (source * 73 % 251)) / 255, alpha: 1)
+                    for x in [31, 350] { canvas.fill(CGRect(x: x, y: y, width: 64, height: 1)) }
+                }
+                if shifted {
+                    canvas.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+                    canvas.fill(CGRect(x: 32, y: 201, width: 1, height: 1))
+                }
+            }
+        }
+        let encoder = MacFrameEncoder(), decoder = PCDecoder()
+        let start = try page(false), moved = try page(true)
+        var frame = try decode(try await encode(encoder, 1, start), decoder, .visual, 1)
+        _ = try await encoder.encode(start, sequence: 2, at: 0)
+        for tick in 1...8 {
+            let seq = frame.sequence + 1
+            guard let update = try await encoder.encode(start, sequence: seq, at: Double(tick)) else { break }
+            frame = try decode(update, decoder, .tiles, seq)
+        }
+        XCTAssertEqual(try rgb(frame.image), try rgb(start.image))
+        let seq = frame.sequence + 1
+        let result = try await encode(encoder, seq, moved)
+        XCTAssertTrue(result.isScroll)
+        XCTAssertEqual(result.patches, 1)
+        let decoded = try decode(result, decoder, .tiles, seq)
+        XCTAssertEqual(try rgb(decoded.image), try rgb(moved.image))
+    }
+
     func testFullHDScrollReusesPixelsInBothDirections() async throws {
         let encoder = MacFrameEncoder(), decoder = PCDecoder()
         let original = try MacTestPicture.scrolling(0)

@@ -667,7 +667,13 @@ def mac_tile_packets(tmp_path_factory):
     tmp_path = tmp_path_factory.mktemp("mac-tiles")
     command = mac_test_command("MacFrameEncoderTests.testCacheWrapOverwritesOldSlotAndPreservesCurrentReference")
     subprocess.run(command, env=dict(os.environ, HANDY_CACHE_TEST_DIR=str(tmp_path)), cwd=ROOT, timeout=90, check=True)
-    wire = (tmp_path / "synthetic-cache.bin").read_bytes()
+    packets = read_mac_packets(tmp_path / "synthetic-cache.bin")
+    assert len(packets) == 262
+    return packets
+
+
+def read_mac_packets(path):
+    wire = path.read_bytes()
     packets = []
     offset = 0
     while offset < len(wire):
@@ -676,8 +682,39 @@ def mac_tile_packets(tmp_path_factory):
         assert 1 < length and end <= len(wire)
         packets.append((kind, wire[offset + 5:end]))
         offset = end
-    assert len(packets) == 262
     return packets
+
+
+def test_mac_scroll_replay(tmp_path):
+    """Check every pixel after a sidebar change and a speculative frame the Mac never sent."""
+    from PIL import Image, ImageChops
+    from windows.pc_desktop import Decoder
+
+    command = mac_test_command(
+        "MacFrameEncoderTests.testChangingSidebarDoesNotReuseSignaturesFromAnotherViewportOrAnUnsentFrame")
+    subprocess.run(command, env=dict(os.environ, HANDY_SCROLL_TEST_DIR=str(tmp_path)), cwd=ROOT,
+                   timeout=90, check=True)
+    packets = read_mac_packets(tmp_path / "synthetic-scroll.bin")
+    moves = [(12, 40), (26, 40), (51, 55), (42, 55), (24, 40), (2, 40)]
+    assert len(packets) > len(moves)
+    decoder = Decoder(source_platform="macos")
+    retained = []
+    for index, (kind, body) in enumerate(packets):
+        assert kind == (b"F" if index else b"V")
+        seq, image, _ = decoder.decode(kind, body)
+        assert seq == index + 1
+        if index < len(packets) - len(moves):
+            continue
+        assert body[15:17] == b"\x00\x01"  # One COPY before any patches.
+        offset, left = moves[len(retained)]
+        expected = Image.new("RGB", (512, 512))
+        for y in range(512):
+            source = (y + offset) % 512
+            expected.paste((source % 256, source // 256 * 255, 0), (left, y, 501, y + 1))
+        retained.append((image, expected))
+    # The partial-paint viewer may still be displaying any of these snapshots.
+    for index, (image, expected) in enumerate(retained):
+        assert ImageChops.difference(image, expected).getbbox() is None, index
 
 
 def test_mac_tile_cache_replay(mac_tile_packets):

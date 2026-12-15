@@ -96,6 +96,8 @@ def main():
                      "scripts/test_apple_loopback.py::test_windows_mac_live_video"]
         if args.rc or args.rc_rate or args.rc13:
             cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
+        if args.rc_media or args.rc13:
+            cases.append("scripts/test_apple_loopback.py::test_mac_scroll_replay")
         return pytest.main(["-q", "--import-mode=importlib", "--tb=short", *cases])
 
 
