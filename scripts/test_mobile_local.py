@@ -1,7 +1,8 @@
-"""Synthetic provisioning records only. No user keychain or device queries."""
+"""Synthetic provisioning and device records only. No keychain or live queries."""
 from copy import deepcopy
 import datetime as dt
 import importlib.util
+import json
 from pathlib import Path
 import plistlib
 
@@ -207,3 +208,94 @@ def test_export_checks_machine_readable_entitlements_and_exact_embedded_profile(
         mobile.verify_export(tmp_path, "38", (TEAM, LEAF), approved)
     with pytest.raises(ValueError):
         mobile.verify_export(tmp_path, "38", (TEAM, b"different certificate"), approved)
+
+
+def test_device_coverage_counts_only_visible_hardware_and_never_prints_identifiers():
+    phone = dict(modelCode="iPhone16,1", platform="com.apple.platform.iphoneos", simulator=False,
+                 available=True, operatingSystemVersion="15.0 (example)", identifier="TEST-ONE", name="Private")
+    pad = dict(phone, modelCode="iPad14,2", identifier="TEST-TWO")
+    devices = [phone, dict(phone, available=False), dict(phone, simulator=True, identifier="Simulator"),
+               dict(phone, modelCode="Watch7,1"), dict(phone, platform="com.apple.platform.macosx"),
+               pad, dict(pad, available=False, identifier="offline"),
+               dict(pad, identifier="old", operatingSystemVersion="14.8"), dict(pad, identifier="")]
+    summary = mobile.device_coverage(devices, ["test-one", "old", "offline"])
+    assert summary["iPhone"] == dict(ready=1, unavailable=0, old=0, missing=0, unknown=0)
+    assert summary["iPad"] == dict(ready=0, unavailable=1, old=1, missing=1, unknown=1)
+    assert all(sum(row.values()) == 0 for row in mobile.device_coverage([], ["test-one"]).values())
+    for bad in [None, {}, [None], ["TEST-ONE"]]:
+        with pytest.raises(ValueError):
+            mobile.device_coverage(bad, ["test-one"])
+
+
+def test_registered_offline_device_is_covered_but_not_ready():
+    device = dict(modelCode="iPhone17,1", platform="com.apple.platform.iphoneos", simulator=False,
+                  operatingSystemVersion="18.1", identifier="offline")
+    for extra in [dict(available=False), dict(available=True, error={"description": "private"}),
+                  dict(available=True, operatingSystemVersion=None)]:
+        record = dict(device, **extra)
+        result = mobile.device_coverage([record, record], ["offline"])
+        assert result["iPhone"] == dict(ready=0, unavailable=1, old=0, missing=0, unknown=0)
+        assert mobile.device_coverage([record], ["different"])["iPhone"]["missing"] == 1
+
+
+def test_device_check_reads_only_verified_embedded_profile_and_local_listing(tmp_path, monkeypatch, capsys):
+    bundle = tmp_path / "HandyMobile.app"
+    bundle.mkdir()
+    report = fixture(ProvisionedDevices=["only-here"])
+    verified = []
+    monkeypatch.setattr(mobile, "read_profile", lambda path: report)
+    monkeypatch.setattr(mobile, "verify_export", lambda *args: verified.append(args))
+    monkeypatch.setattr(mobile, "local_profiles", lambda: pytest.fail("do not substitute a local profile"))
+
+    def listing(cmd, **kwargs):
+        assert verified == [(bundle, "41", (TEAM, LEAF), report)]
+        assert cmd[:3] == ["xcrun", "xcdevice", "list"] and "install" not in cmd
+        assert kwargs["timeout"] <= 20 and kwargs["stderr"] == mobile.subprocess.DEVNULL
+        return json.dumps([dict(modelCode="iPad14,2", platform="com.apple.platform.iphoneos",
+                                available=True, simulator=False, operatingSystemVersion="18.2",
+                                name="Private", identifier="only-here")]).encode()
+
+    monkeypatch.setattr(mobile.subprocess, "check_output", listing)
+    mobile.check_devices(bundle, "41", (TEAM, LEAF))
+    output = capsys.readouterr().out
+    assert "iPad" in output and "已登记 1" in output
+    assert not any(v in output for v in ("Private", "only-here", TEAM, "iPad14,2"))
+
+
+def test_invalid_export_or_failed_discovery_never_reports_ready(tmp_path, monkeypatch, capsys):
+    bundle = tmp_path / "HandyMobile.app"
+    bundle.mkdir()
+    monkeypatch.setattr(mobile, "read_profile", lambda path: fixture())
+    monkeypatch.setattr(mobile, "verify_export", lambda *a: (_ for _ in ()).throw(ValueError("unverified")))
+    monkeypatch.setattr(mobile.subprocess, "check_output", lambda *a, **k: pytest.fail("cannot query yet"))
+    with pytest.raises(ValueError, match="unverified"):
+        mobile.check_devices(bundle, "41", (TEAM, LEAF))
+    monkeypatch.setattr(mobile, "verify_export", lambda *a: None)
+    monkeypatch.setattr(mobile.subprocess, "check_output", lambda *a, **k: b'Private-invalid')
+    with pytest.raises(ValueError, match="Xcode") as error:
+        mobile.check_devices(bundle, "41", (TEAM, LEAF))
+    assert "Private" not in str(error.value) and not capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("variant", "suffix"), [("standard", ""), ("voice", "-Voice")])
+def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, variant, suffix):
+    (tmp_path / "AppleApp").mkdir()
+    (tmp_path / "AppleApp/project.yml").write_text("  CURRENT_PROJECT_VERSION: 41\n")
+    folder = tmp_path / "build" / ("Apple-041" + suffix)
+    mac = folder / "HandyMac.app/Contents"
+    mac.mkdir(parents=True)
+    (mac / "Info.plist").write_bytes(plistlib.dumps(
+        dict(CFBundleIdentifier="org.lanremote.handy.mac", CFBundleVersion="41")))
+    seen = []
+    monkeypatch.setattr(mobile, "ROOT", tmp_path)
+    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", "--check-devices", variant])
+    monkeypatch.setattr(mobile.sys, "platform", "darwin")
+    monkeypatch.setattr(mobile.os, "nice", lambda n: None, raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mobile, "signer", lambda path: (TEAM, LEAF))
+    monkeypatch.setattr(mobile, "check_devices", lambda *args: seen.append(args))
+    monkeypatch.setattr(mobile, "local_profiles", lambda: pytest.fail("no account or signing change"))
+    monkeypatch.setattr(mobile.subprocess, "run", lambda *a, **k: pytest.fail("no build or registration"))
+    mobile.main()
+    assert seen == [(folder / "HandyMobile.app", "41", (TEAM, LEAF))]
+    assert not (tmp_path / ".tmp").exists()

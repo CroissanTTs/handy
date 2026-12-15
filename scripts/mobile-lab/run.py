@@ -18,6 +18,7 @@ RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
 DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
 # seconds after first frame, start (inclusive), end (exclusive)
 CASES = {'link': (2, None, None), 'coding': (66, 2, 65), 'echo': (41, 2, 40),
+         'source60': (18.5, 2, 18), 'trial60': (18.5, 2, 18),
          'window': (23.7, 9, 15), 'weak': (29.5, 9, 15), 'full': (19, 2, 18)}
 
 
@@ -139,6 +140,8 @@ def summary(kind, scene, host, app, link, art):
     if not link.up.delivered or not link.down.delivered or link.count != (5 if scene == 'link' else 3):
         raise ValueError('missing TLS channels')
     info = dict(scene=scene, device=kind, ms_rtt=link.rtt, kbps_down=link.kbps,
+                source_hz=host['source_hz'], fps_limit=host['fps_limit'],
+                experimental=scene == 'trial60',
                 kbps_media=1024 if scene == 'weak' else 4096,
                 viewport_pt=app['viewport_pt'], initial_ms=round(app['first_ms'], 2),
                 pair_to_first_ms=round(app['pair_to_first_ms'], 2),
@@ -176,8 +179,8 @@ def summary(kind, scene, host, app, link, art):
     for key in ['arrive_ms', 'echo_ms']:
         if app[key]:
             info[key] = [percentile(app[key], q) for q in (.5, .95, 1)]
-    if scene in ('window', 'weak', 'coding'):
-        reference = art['static' if scene == 'coding' else 'windowStatic']
+    if scene in ('window', 'weak', 'coding', 'source60', 'trial60'):
+        reference = art['windowStatic' if scene in ('window', 'weak') else 'static']
         info['static_exact'] = app['static'] == reference
     if scene in ('window', 'weak'):
         info['playing_outside_exact'] = live_background(packets, app, art['outside'])
@@ -191,13 +194,16 @@ async def measure(path, directory, kind, scene, device):
         raise RuntimeError('Unexpected simulator application directory')
     tmp = container/'tmp'/nonce
     seconds = CASES[scene][0]
-    host = await asyncio.create_subprocess_exec(path/'host', directory, scene, nonce)
+    binary = 'host60' if scene == 'trial60' else 'host'
+    host = await asyncio.create_subprocess_exec(path/binary, directory, scene, nonce)
     launched = False
     try:
         listener = await rendezvous(host, directory)
         rtt, cap = (180, 1600) if scene == 'weak' else (4, 10000)
         async with Bridge(listener['port'], rtt, cap) as link:
-            env = {**os.environ, 'SIMCTL_CHILD_LAB_NONCE': nonce, 'SIMCTL_CHILD_LAB_SCENE': scene,
+            # Keep the viewer and final static digest identical across coding runs.
+            viewer = 'coding' if scene in ('source60', 'trial60') else scene
+            env = {**os.environ, 'SIMCTL_CHILD_LAB_NONCE': nonce, 'SIMCTL_CHILD_LAB_SCENE': viewer,
                    'SIMCTL_CHILD_LAB_DURATION': str(seconds), 'SIMCTL_CHILD_LAB_PORT': str(link.local),
                    'SIMCTL_CHILD_LAB_LEAF': listener['leaf']}
             sim('launch', '--terminate-running-process', device, BUNDLE, env=env)

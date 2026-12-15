@@ -82,12 +82,16 @@ def live_background(packets, app, reference):
 
 
 def validate(scenario, device, host, client):
+    high = scenario in ('source60', 'trial60')
+    if (host.get('source_hz') != (60 if high else 30)
+            or host.get('fps_limit') != (60 if scenario == 'trial60' else 30)):
+        raise ValueError('source clock or measured host limit differs from selected case')
     count = 81 if scenario == 'echo' else 2 if scenario == 'link' else 0
     reconnect = scenario == 'link'
     samples = client['echo_ms']
     decoded = client['arrive_ms']
     sizes = client['viewport_pt']
-    if (scenario not in ('link', 'coding', 'echo', 'window', 'weak', 'full')
+    if (scenario not in ('link', 'coding', 'source60', 'trial60', 'echo', 'window', 'weak', 'full')
             or device not in ('phone', 'pad') or host['reviews'] != 1
             or len(sizes) != (2 if reconnect else 1) or sizes[-1][0] <= sizes[-1][1]
             or any(min(w, h) <= 0 for w, h in sizes)

@@ -1,6 +1,7 @@
 """Build HandyMobile for already registered devices. No account or device changes."""
 import argparse
 import datetime as dt
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -190,12 +191,68 @@ def utc_now():
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
 
+def device_coverage(devices, enrolled):
+    """Registration survives disconnection. Availability requires a live Xcode record."""
+    if not isinstance(devices, list) or not all(isinstance(d, dict) for d in devices):
+        raise ValueError("无法识别 Xcode 设备列表。")
+    allowed = {v.casefold() for v in enrolled if isinstance(v, str) and v}
+    records = {"iPhone": {}, "iPad": {}}
+    for index, device in enumerate(devices):
+        if device.get("simulator") is not False or device.get("platform") != "com.apple.platform.iphoneos":
+            continue
+        model = re.fullmatch(r"(iPhone|iPad)[0-9]+,[0-9]+", str(device.get("modelCode")))
+        if not model:
+            continue
+        family = records[model[1]]
+        value = device.get("identifier")
+        key = value.casefold() if isinstance(value, str) and value else None
+        version = re.match(r"^([0-9]{1,3})(?:\.|\s|$)", str(device.get("operatingSystemVersion")))
+        if not key:
+            state = "unknown"
+        elif key not in allowed:
+            state = "missing"
+        elif version and int(version[1]) < 15:
+            state = "old"
+        elif version and device.get("available") is True and not device.get("error"):
+            state = "ready"
+        else:
+            state = "unavailable"
+        # USB and wireless listings can describe the same hardware.
+        identity = key or index
+        if identity not in family or family[identity] == "unavailable":
+            family[identity] = state
+    states = ("ready", "unavailable", "old", "missing", "unknown")
+    return {name: {s: list(found.values()).count(s) for s in states} for name, found in records.items()}
+
+
+def check_devices(app, version, identity):
+    """Read the signed export and Xcode inventory. Never register, pair or install."""
+    if app.resolve() != app or not app.is_dir():
+        raise ValueError("缺少此版本的移动开发包。")
+    embedded = read_profile(app / "embedded.mobileprovision")
+    verify_export(app, version, identity, embedded)
+    raw = subprocess.check_output(["xcrun", "xcdevice", "list", "--timeout", "4"],
+                                  stderr=subprocess.DEVNULL, timeout=18)
+    try:
+        records = json.loads(raw)
+    except ValueError:
+        raise ValueError("无法读取 Xcode 设备列表。") from None
+    summary = device_coverage(records, embedded["ProvisionedDevices"])
+    for model, stats in summary.items():
+        covered = stats['ready'] + stats['unavailable'] + stats['old']
+        print(f"{model}　已登记 {covered}（可用 {stats['ready']}，暂不可用 {stats['unavailable']}，"
+              f"系统低于 15 版 {stats['old']}），未在此包登记 {stats['missing']}，待核实 {stats['unknown']}。")
+    print("仅核对当前开发包和 Xcode 可见的设备。未列出或待核实的设备请连接并解锁后复查。本次未执行配对、登记或安装。")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--check", action="store_true", help="verify existing Mac signature and local profiles only")
     checks.add_argument("--check-target", action="store_true",
                         help="build and check the unsigned iOS 15.0 device target without a Mac app or profiles")
+    checks.add_argument("--check-devices", choices=("standard", "voice"),
+                        help="compare a signed export to visible Xcode devices, reporting counts only")
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise ValueError("请在已安装 Xcode 的 Mac 上运行。")
@@ -207,13 +264,14 @@ def main():
         raise ValueError("无法读取构建号。")
     version = version[1]
     runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework"
-    if not args.check and runtime.is_dir():
+    if not args.check and not args.check_devices and runtime.is_dir():
         check_voice_runtime(runtime)
     if args.check_target:
         check_target(version)
         print("HandyMobile 未签名设备构建通过，已核对 iOS 15.0 和两个设备族。")
         return
-    directory = ROOT / "build" / f"Apple-{int(version):03d}"
+    suffix = "-Voice" if args.check_devices == "voice" else ""
+    directory = ROOT / "build" / f"Apple-{int(version):03d}{suffix}"
     mac = directory / "HandyMac.app"
     target = directory / "HandyMobile.app"
     if mac.resolve() != mac or not mac.is_dir():
@@ -222,6 +280,9 @@ def main():
     if meta.get("CFBundleVersion") != version or meta.get("CFBundleIdentifier") != "org.lanremote.handy.mac":
         raise ValueError("同目录的 HandyMac 版本或应用标识不符。")
     identity = signer(mac)
+    if args.check_devices:
+        check_devices(target, version, identity)
+        return
     profile = select(local_profiles(), *identity, utc_now())
     print("已匹配本机 iOS 开发描述文件，有效期至", profile["ExpirationDate"].strftime("%Y-%m-%d %H:%M UTC"))
     if args.check:

@@ -53,12 +53,15 @@ final class Pictures {
     private let sprites: [Pixels]
     private let film: SceneTable.Film?
     private var started: Double?
+    let sourceHz: Int
     private let color = CGColorSpace(name: CGColorSpace.sRGB)!
     var marker: UInt32 = 0xff0000ff
 
     init(_ dir: URL, _ scenario: String) throws {
         scene = scenario
+        sourceHz = ["source60", "trial60"].contains(scenario) ? 60 : 30
         let assets = try JSONDecoder().decode(SceneTable.self, from: Data(contentsOf: dir.appendingPathComponent("scene.json")))
+        guard sourceHz == 30 || assets.icons >= 19*sourceHz else { throw LabError.invalid }
         table = assets
         let window = scenario == "window" || scenario == "weak"
         let video = window || scenario == "full"
@@ -84,7 +87,7 @@ final class Pictures {
     func capture() throws -> HostPicture {
         let now = labClock()
         if started == nil { started = now }
-        let tick = max(0, Int((now - started!) * 30))
+        let tick = max(0, Int((now - started!) * Double(sourceHz)))
         let data = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
         guard let context = CGContext(data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 7680,
                                       space: color, bitmapInfo: data), let bytes = context.data else { throw LabError.invalid }
@@ -103,7 +106,7 @@ final class Pictures {
             }
         } else if let icons, let rows {
             icons.draw(pixels, x: 1864, y: 9, index: tick % table.icons)
-            rows.draw(pixels, x: table.x, y: table.y, index: (tick*8/30) % table.rows)
+            rows.draw(pixels, x: table.x, y: table.y, index: (tick*8/sourceHz) % table.rows)
         }
         if scene == "echo" || scene == "link" {
             for y in 0..<64 { (pixels + y*1920).update(repeating: marker, count: 64) }

@@ -5,6 +5,24 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_high_refresh_keeps_the_product_limit_distinct_from_the_experiment(self):
+        from run import CASES
+        host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=0, incorrect=0,
+                    source_hz=60, fps_limit=30)
+        client = dict(split=True, dictionary=True, echo_ms=[], arrive_ms=[], resumed=False,
+                      viewport_pt=[[844, 355]], device='phone')
+        for name, cap in [('source60', 30), ('trial60', 60)]:
+            self.assertEqual(CASES[name], (18.5, 2, 18))
+            measured = dict(host, fps_limit=cap)
+            validate(name, 'phone', measured, client)
+            missing = measured.copy()
+            del missing['fps_limit']
+            for stale in [dict(measured, source_hz=30), dict(measured, fps_limit=90-cap), missing, {}]:
+                with self.assertRaises(ValueError):
+                    validate(name, 'phone', stale, client)
+        with self.assertRaises(ValueError):
+            validate('coding', 'phone', host, client)
+
     def test_full_video_uses_the_published_two_to_ten_second_interval(self):
         from measures import full_video_window
         packets = [(100, 500, 'V'), (102, 800, 'H'), (109.5, 900, 'H'), (110, 1200, 'H'),
@@ -59,7 +77,7 @@ class Measurements(unittest.TestCase):
                 live_background(packets, {**app, **bad}, '1'*64)
 
     def test_link_requires_two_paints_and_both_orientations(self):
-        host = dict(pairs=1, reviews=1, streams=2, texts=2, clicks=2, incorrect=0)
+        host = dict(pairs=1, reviews=1, streams=2, texts=2, clicks=2, incorrect=0, source_hz=30, fps_limit=30)
         app = dict(split=True, dictionary=True, device='pad', echo_ms=[63.1, 70], arrive_ms=[51, 50],
                    resumed=True, recover_ms=1230, attempts=1, viewport_pt=[[834, 1150], [1150, 834]])
         validate('link', 'pad', host, app)
@@ -83,7 +101,7 @@ class Measurements(unittest.TestCase):
                 report(packets, [[11, 340]], [[11, 60]], times, 0, 2)
 
     def test_incomplete_or_misleading_evidence_is_rejected(self):
-        host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=81, incorrect=0)
+        host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=81, incorrect=0, source_hz=30, fps_limit=30)
         client = dict(split=True, dictionary=True, echo_ms=[15.0]*81, arrive_ms=[10.0]*81, resumed=False,
                       viewport_pt=[[844, 355]], device='phone')
         validate('echo', 'phone', host, client)
@@ -96,6 +114,22 @@ class Measurements(unittest.TestCase):
                 validate('echo', 'phone', host, dict(client, **{key: value}))
         with self.assertRaises(ValueError):
             validate('link', 'phone', host, client)
+
+
+class RegionComparison(unittest.TestCase):
+    def test_offline_probe_requires_each_mask_and_the_final_repair(self):
+        from region import verify
+        report = dict(base_errors=0, repaired_errors=0, standard_rejected=9, repair_packets=1,
+                      changed_inside=[230000] * 9,
+                      H3=[[80000, 0, 0] for _ in range(8)], V2=[81000, 0, 0])
+        verify(report)
+        for change in [dict(base_errors=1), dict(repaired_errors=1), dict(standard_rejected=8),
+                       dict(H3=report['H3'][:-1]), dict(H3=[[42, 1, 0]] * 8), dict(repair_packets=0),
+                       dict(changed_inside=[0] * 9), dict(changed_inside=[230401] * 9),
+                       dict(changed_inside=[1] * 8),
+                       dict(V2=[84993, 0, 0]), dict(V2=[0, 0, 1]), dict(V2=[0, 0])]:
+            with self.assertRaises(ValueError):
+                verify({**report, **change})
 
 
 class SimulatorSelection(unittest.TestCase):

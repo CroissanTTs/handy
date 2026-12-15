@@ -26,6 +26,7 @@ private final class HostProbe {
     var hardware: Bool?
 
     init(_ directory: URL, _ scenario: String, _ token: String) throws {
+        guard MacFrameWindow.fpsLimit == (scenario == "trial60" ? 60 : 30) else { throw LabError.invalid }
         path = directory
         nonce = token
         pictures = try Pictures(directory.deletingLastPathComponent(), scenario)
@@ -98,6 +99,7 @@ private final class HostProbe {
     func finish() throws {
         receiver?.stop()
         var data: [String: Any] = ["packets": PacketProbe.records, "ack": PacketProbe.acks,
+            "source_hz": pictures.sourceHz, "fps_limit": MacFrameWindow.fpsLimit,
             "times": PacketProbe.times,
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,
             "incorrect": incorrect, "peak": peak, "skipped": skipped, "repairs": repairs, "fallback": fallback]

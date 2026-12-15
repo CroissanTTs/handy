@@ -34,6 +34,19 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone dispose
 
 当前实验包要求两端协商 `handy-pc-tiles-v1` 并使用 `dict-v1`。若要逐项复现普通 PNG 路径的构建 39 基线，请使用提交 `57a87ed` 中同一目录的脚本及其对应业务代码。
 
+## 可选的 60 Hz 代码页对照
+
+先完成上方素材与两端探针构建。另在空闲时执行一次 `nice -n 15 "$py" -B "$lab/build.py" trial60 "$folder"`。它仅修改私有目录里的一份 `MacFrameWindow.swift`，另存为 `host60`。正式上限改变时构建会拒绝套用旧实验。不要把这个探针打入候选包。
+
+在已安装回环应用的唯一实验模拟器上，先后执行以下两项。等上一项完成，且负载恢复后再执行下一项。按正常步骤销毁设备。
+
+```sh
+nice -n 15 "$py" -B "$lab/run.py" "$folder" phone source60
+nice -n 15 "$py" -B "$lab/run.py" "$folder" phone trial60
+```
+
+两项都按 [Android 0.14 的 60 Hz 代码页](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md#加密链路实测)设置。代码页每秒 8 个字符、60 个图标相位，光标隐藏，首次接收后运行 18.5 秒，按首包发出后的 2–18 秒计。接收器按采集时刻选择当前内容，不排队补发旧相位。共用同一查看端和静态区摘要。前者使用正式 30 次/秒发送上限，后者临时改为 60。记录实际生成时钟 `source_hz`、运行时发送上限 `fps_limit` 和 `experimental`。主机和汇总脚本都检查上限。任何一处不符即拒绝结果。查看端的 `accepted_s` 不计入实际屏幕刷新率。
+
 ## 用同一台模拟器检查 Windows 接收端
 
 只验证 Windows 时，无需准备合成素材、测量程序或正式配对。需要仓库内已有 Windows 0.14 RC 1 的固定源码 `ef2c237` 和回环测试依赖。先确认没有其他模拟器、构建和测试正在运行。每条完成后再运行下一条。若中间步骤失败，仍用同一目录和机型执行最后一条，释放本次虚拟设备。
@@ -52,6 +65,14 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" pad dispose
 测试结束后，按[本机构建清理步骤](../../docs/apple-prototype.md#清理本机构建)预览 `.tmp/RecoveryTests-*` 下的 Xcode 缓存。只清理工作区与当前项目匹配的可再生产物。
 
 生产包最低系统为 15.0。独立性能探针需调用系统的窗口旋转接口，依然用 iOS 16 模拟器 SDK 部署目标和 iOS 26.5 运行时。正式设备包的系统兼容性请用 [设备构建检查](../../docs/apple-prototype.md) 单列。
+
+## 不开模拟器核对 Windows 局部视频
+
+使用前述 Apple 开发环境、PyAV 和本地已有的 [Windows 0.14 RC 1 源码对象](https://github.com/CroissanTTs/handy/tree/ef2c237)。在仓库根目录单独执行 `nice -n 15 .venv/apple/bin/python -B scripts/mobile-lab/region.py`。不需要 Xcode 设备、网络或系统授权。
+
+- 生成过程复用 [Windows 探针](https://github.com/CroissanTTs/handy/blob/1de03b6/tests/pc_region_probe.py) 的固定时刻和种子。在私有临时目录只读取固定提交中的素材、图块、策略、预算与 AVC 模块。为控制本机负载，把该副本的颜色转换和编码限制为一个工作线程。记录编码字节摘要、字体、Pillow、PyAV 与底图摘要。结束时清理临时目录。
+- 在一份临时 Swift 源码中追加同文件测试。未经协商的正式解码器须拒绝全部 9 份区域消息。仅在探针里核对固定 27 字节头、序号、右下界和载荷长度，保留压缩数据，将 H3 作为整幅 AVC、V2 作为局部 JPEG 交给原解码器。把声明区域贴回底图，核对缓存清空，继续用实际 F 包修复。此路径只适用于这份样例，没有为正式会话新增协商或解码分支。
+- 输出的 `H3` 每行和 `V2` 依次为原始素材框外、实际声明区外、假设发送端另提供精确边界时素材框外的 RGB 不一致像素数。右侧和下侧边界不含。精确边界取自编码前的实际变化并集。每份画面还要检查素材框内确实有变化，防止完全没贴图却得到窗外全对。最后核对 `repaired_errors` 覆盖整张画面。不同平台即使像素计数相同，颜色误差也可能不同。
 
 ## 链路与取样
 
