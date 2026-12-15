@@ -3,9 +3,11 @@ import SwiftUI
 
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import AVFoundation
+import UIKit
 import VisionKit
 
 /// The system scanner only exists in the explicitly opened sheet. Never follow a scanned URL.
+@available(iOS 16, *)
 private struct InvitationScanner: UIViewControllerRepresentable {
     let received: (PCInvitation) -> Void
     let unavailable: () -> Void
@@ -68,6 +70,126 @@ private struct InvitationScanner: UIViewControllerRepresentable {
         coordinator.stop(view)
     }
 }
+
+/// iOS 15 predates the VisionKit live scanner. Use only QR metadata,
+/// never saved pictures, microphone input or an automatic connection.
+private struct CameraInvitationScanner: UIViewRepresentable {
+    let completed: (PCInvitation?) -> Void
+
+    final class Preview: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var camera: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let orientation = window?.windowScene?.interfaceOrientation,
+                  let link = camera.connection, link.isVideoOrientationSupported else { return }
+            switch orientation {
+            case .portrait: link.videoOrientation = .portrait
+            case .portraitUpsideDown: link.videoOrientation = .portraitUpsideDown
+            case .landscapeLeft: link.videoOrientation = .landscapeLeft
+            case .landscapeRight: link.videoOrientation = .landscapeRight
+            default: break
+            }
+        }
+    }
+
+    // The preview binds once on the main actor, before the serial queue starts.
+    // All capture mutations and metadata callbacks run on that queue. The UI
+    // callback and cancellation token never leave the main actor.
+    final class Reader: NSObject, AVCaptureMetadataOutputObjectsDelegate, @unchecked Sendable {
+        private let session = AVCaptureSession()
+        private let queue = DispatchQueue(label: "Handy.invitation.camera")
+        @MainActor private var completion: ((PCInvitation?) -> Void)?
+        @MainActor private var pendingStart: DispatchWorkItem?
+
+        @MainActor func start(_ view: Preview, _ completed: @escaping (PCInvitation?) -> Void) {
+            completion = completed
+            view.camera.videoGravity = .resizeAspectFill
+            view.camera.session = session
+            let notices = NotificationCenter.default
+            for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
+                notices.addObserver(self, selector: #selector(interrupted(_:)), name: name, object: session)
+            }
+            queue.async { [weak self, weak view] in
+                guard let self else { return }
+                guard self.configure() else { self.finish(nil); return }
+                // A dismissal during configuration must not restart a retired reader.
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, self.completion != nil, let view else { return }
+                    view.setNeedsLayout()
+                    let start = DispatchWorkItem { [weak self] in
+                        guard let self else { return }
+                        self.session.startRunning()
+                        if !self.session.isRunning { self.finish(nil) }
+                    }
+                    self.pendingStart = start
+                    self.queue.async(execute: start)
+                }
+            }
+        }
+
+        private func configure() -> Bool {
+            dispatchPrecondition(condition: .onQueue(queue))
+            guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
+                  let camera = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: camera),
+                  session.canAddInput(input) else { return false }
+            session.addInput(input)
+            let output = AVCaptureMetadataOutput()
+            guard session.canAddOutput(output) else { return false }
+            session.addOutput(output)
+            guard output.availableMetadataObjectTypes.contains(.qr) else { return false }
+            output.setMetadataObjectsDelegate(self, queue: queue)
+            output.metadataObjectTypes = [.qr]
+            return true
+        }
+
+        @objc private func interrupted(_ notification: Notification) { finish(nil) }
+
+        func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
+                            from connection: AVCaptureConnection) {
+            dispatchPrecondition(condition: .onQueue(queue))
+            for case let qr as AVMetadataMachineReadableCodeObject in objects where qr.type == .qr {
+                if let payload = qr.stringValue, let invitation = PCInvitation(uri: payload) {
+                    finish(invitation)
+                    break
+                }
+            }
+        }
+
+        private func finish(_ invitation: PCInvitation?) {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let completed = self.completion else { return }
+                self.stop()
+                completed(invitation)
+            }
+        }
+
+        @MainActor func stop() {
+            guard completion != nil else { return }
+            completion = nil
+            pendingStart?.cancel()
+            pendingStart = nil
+            NotificationCenter.default.removeObserver(self)
+            queue.async { [self] in
+                if session.isRunning { session.stopRunning() }
+                for case let output as AVCaptureMetadataOutput in session.outputs {
+                    output.setMetadataObjectsDelegate(nil, queue: nil)
+                }
+            }
+        }
+    }
+
+    func makeCoordinator() -> Reader { Reader() }
+    func makeUIView(context: Context) -> Preview {
+        let preview = Preview()
+        context.coordinator.start(preview, completed)
+        return preview
+    }
+    func updateUIView(_ view: Preview, context: Context) {}
+    static func dismantleUIView(_ view: Preview, coordinator: Reader) { coordinator.stop() }
+}
 #endif
 
 struct DeviceSetup: View {
@@ -77,14 +199,14 @@ struct DeviceSetup: View {
     @State private var message = ""
     @State private var candidate: PCInvitation?
     #if os(iOS) && !targetEnvironment(macCatalyst)
-    @State private var scanning = false
+    @State private var scanID: UUID?
     @State private var requesting: UUID?
     #endif
     let use: (PCInvitation) -> Void
     let select: (String) -> Void
 
     var body: some View {
-        NavigationStack {
+        HandyNavigation {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let candidate {
@@ -100,17 +222,12 @@ struct DeviceSetup: View {
                         Button("重新选择") { self.candidate = nil }
                     } else {
                         #if os(iOS) && !targetEnvironment(macCatalyst)
-                        if scanning {
+                        if let id = scanID {
                             Text("对准 Handy 接收端的加设备二维码").font(.headline)
-                            InvitationScanner { value in
-                                scanning = false
-                                candidate = value
-                            } unavailable: {
-                                scanning = false
-                                message = "相机暂不可用，可以粘贴添加链接或手动填写地址。"
-                            }
-                            .frame(height: 275).clipShape(RoundedRectangle(cornerRadius: 18))
-                            Button("停止扫描") { scanning = false }
+                            scanner(id)
+                                .id(id)
+                                .frame(height: 275).clipShape(RoundedRectangle(cornerRadius: 18))
+                            Button("停止扫描") { scanID = nil }
                         } else {
                             Button { start() } label: {
                                 Label("扫描电脑上的二维码", systemImage: "qrcode.viewfinder")
@@ -121,7 +238,7 @@ struct DeviceSetup: View {
                         }
                         #endif
                         #if os(iOS) && !targetEnvironment(macCatalyst)
-                        if !scanning { manual }
+                        if scanID == nil { manual }
                         #else
                         manual
                         #endif
@@ -145,9 +262,9 @@ struct DeviceSetup: View {
         .frame(minWidth: 410, minHeight: 360)
         #elseif os(iOS) && !targetEnvironment(macCatalyst)
         .onChange(of: phase) { phase in
-            if phase == .background { scanning = false; requesting = nil; link = ""; candidate = nil }
+            if phase == .background { scanID = nil; requesting = nil; link = ""; candidate = nil }
         }
-        .onDisappear { scanning = false; requesting = nil }
+        .onDisappear { scanID = nil; requesting = nil }
         #endif
     }
 
@@ -162,6 +279,12 @@ struct DeviceSetup: View {
             SecureField("粘贴 Handy 二维码中的链接", text: $link)
                 .textFieldStyle(.roundedBorder).privacySensitive()
                 .accessibilityIdentifier("setup.link")
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.asciiCapable)
+                .submitLabel(.done)
+                #endif
                 .onSubmit(parse)
             Button("核对链接", action: parse).disabled(link.isEmpty)
             Text("可从 Windows 完整版或 Mac 共享窗口添加。也可返回直接填写主机名或 IP 地址。")
@@ -170,6 +293,9 @@ struct DeviceSetup: View {
     }
 
     private func parse() {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        requesting = nil
+        #endif
         guard let value = PCInvitation(uri: link) else {
             message = "添加链接无效，请使用带完整证书指纹的 Handy 二维码。"
             return
@@ -180,11 +306,26 @@ struct DeviceSetup: View {
     }
 
     #if os(iOS) && !targetEnvironment(macCatalyst)
-    private func start() {
-        guard DataScannerViewController.isSupported else {
-            message = "本机不支持扫码，可以粘贴添加链接或手动填写地址。"
-            return
+    @ViewBuilder private func scanner(_ id: UUID) -> some View {
+        if #available(iOS 16, *), DataScannerViewController.isSupported {
+            InvitationScanner { value in
+                finishScan(value, id: id)
+            } unavailable: {
+                finishScan(nil, id: id)
+            }
+        } else {
+            CameraInvitationScanner { value in finishScan(value, id: id) }
         }
+    }
+
+    private func finishScan(_ invitation: PCInvitation?, id: UUID) {
+        guard scanID == id, phase != .background else { return }
+        scanID = nil
+        candidate = invitation
+        if invitation == nil { message = "相机暂不可用，可以粘贴添加链接或手动填写地址。" }
+    }
+
+    private func start() {
         let id = UUID()
         requesting = id
         message = ""
@@ -192,12 +333,16 @@ struct DeviceSetup: View {
             let allowed = await AVCaptureDevice.requestAccess(for: .video)
             guard requesting == id else { return }
             requesting = nil
-            guard allowed, DataScannerViewController.isAvailable else {
+            guard allowed, phase != .background else {
                 message = "相机不可用。可在系统设置中允许相机，或用地址连接。"
                 return
             }
+            if #available(iOS 16, *), DataScannerViewController.isSupported, !DataScannerViewController.isAvailable {
+                message = "相机暂不可用，可以粘贴添加链接或手动填写地址。"
+                return
+            }
             link = ""
-            scanning = true
+            scanID = id
         }
     }
     #endif

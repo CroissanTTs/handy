@@ -1,7 +1,7 @@
 name: TouchChecks
 options:
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "15.0"
 packages:
   OfficeDisplayCore:
     path: ../../ipad

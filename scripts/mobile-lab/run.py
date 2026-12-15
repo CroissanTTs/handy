@@ -39,9 +39,8 @@ def new(folder, kind):
     if record.exists():
         raise ValueError('Finish the previous simulator first')
     current = json.loads(sim('list', 'devices', '--json'))['devices']
-    if any(item['name'].startswith('HandyLab-') and item['state'] != 'Shutdown'
-           for group in current.values() for item in group):
-        raise RuntimeError('Finish the running HandyLab device before starting another one')
+    if any(item['state'] != 'Shutdown' for group in current.values() for item in group):
+        raise RuntimeError('Another simulator is already active')
     value = sim('create', label(folder, kind), device_type(kind), RUNTIME, timeout=90)
     identifier = str(UUID(value)).upper()
     with record.open('x') as file:
@@ -51,17 +50,31 @@ def new(folder, kind):
     print(DEVICES[kind], 'ready')
 
 
-def existing(folder, kind):
+def existing(folder, kind, *, exclusive=False):
     record = json.loads((folder/'device').read_text())
     if record['kind'] != kind:
         raise ValueError('Wrong lab simulator')
     identifier = str(UUID(record['id'])).upper()
-    devices = json.loads(sim('list', 'devices', '--json'))['devices'][RUNTIME]
-    for item in devices:
+    devices = json.loads(sim('list', 'devices', '--json'))['devices']
+    for item in devices[RUNTIME]:
         if (item['udid'] == identifier and item['name'] == label(folder, kind)
                 and item['deviceTypeIdentifier'] == device_type(kind)):
+            if exclusive and any(other is not item and other['state'] != 'Shutdown'
+                                 for group in devices.values() for other in group):
+                raise RuntimeError('another simulator is already active')
             return identifier, item['state']
     raise ValueError('Only an existing disposable HandyLab simulator may be used')
+
+
+def active_peer(folder):
+    """Resolve the lab record against CoreSimulator and disallow ambiguous destinations."""
+    kind = load(folder/'device')['kind']
+    if kind not in DEVICES:
+        raise ValueError('Unknown mobile lab device')
+    identifier, state = existing(folder, kind, exclusive=True)
+    if state != 'Booted':
+        raise RuntimeError('Expected only the dedicated lab simulator to be running')
+    return identifier, kind
 
 
 def stop(folder, kind):
@@ -209,12 +222,9 @@ def run(path, kind, action):
         return new(path, kind)
     if action == 'dispose':
         return stop(path, kind)
-    device, state = existing(path, kind)
+    device, state = existing(path, kind, exclusive=True)
     if action == 'boot':
         if state == 'Shutdown':
-            current = json.loads(sim('list', 'devices', '--json'))['devices']
-            if any(d['state'] != 'Shutdown' for group in current.values() for d in group):
-                raise RuntimeError('another simulator is already active')
             sim('boot', device, timeout=90)
         sim('bootstatus', device, timeout=240)
         print(DEVICES[kind], 'ready')

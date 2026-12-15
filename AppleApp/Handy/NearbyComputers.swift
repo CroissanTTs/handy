@@ -34,7 +34,7 @@ final class NearbyComputerList: NSObject, ObservableObject, @preconcurrency NetS
         broadcast = WindowsDiscovery { [weak self] address in self?.offer(address) }
         #endif
         timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
             self?.stop()
         }
     }
@@ -57,7 +57,13 @@ final class NearbyComputerList: NSObject, ObservableObject, @preconcurrency NetS
         broadcast?.stop()
         broadcast = nil
         #endif
-        if addresses.isEmpty && message.isEmpty { message = "未发现电脑。可扫码添加，或直接填入固定地址。" }
+        if addresses.isEmpty && message.isEmpty {
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            message = "未发现电脑。连接 Windows 时，请扫描 Handy 首页二维码，或填写 Windows 的 IP 地址。"
+            #else
+            message = "未发现电脑。可扫码添加，或直接填入固定地址。"
+            #endif
+        }
     }
 
     private func offer(_ address: String) {

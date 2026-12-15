@@ -1,5 +1,6 @@
 """Serial Mac checks against reviewed Windows endpoints. No real devices."""
 import argparse
+from contextlib import contextmanager
 import io
 import os
 from pathlib import Path
@@ -27,6 +28,29 @@ CASES = (
 )
 
 
+@contextmanager
+def mobile_peer(folder):
+    """Only a dedicated, already booted mobile lab may replace the Mac test client."""
+    if folder is None:
+        yield
+        return
+    import fcntl
+    sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
+    try:
+        from run import active_peer, check_output_dir
+    finally:
+        sys.path.pop(0)
+    with (ROOT / ".tmp/mobile-lab.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        identifier, kind = active_peer(check_output_dir(folder))
+        print("Simulator client:", kind, flush=True)
+        os.environ["HANDY_TEST_SIMULATOR"] = identifier
+        try:
+            yield
+        finally:
+            os.environ.pop("HANDY_TEST_SIMULATOR", None)
+
+
 def main():
     if sys.platform != "darwin":
         raise SystemExit("Requires macOS with Xcode")
@@ -47,7 +71,11 @@ def main():
                         help="check 0.13 RC 4 including PC negotiation, display and fallback")
     checks.add_argument("--rc14", action="store_true",
                         help="check 0.14 RC 1 using the PC paths, without Android-only negotiation")
+    checks.add_argument("--rc14-mobile", type=Path, metavar="LAB",
+                        help="run the mobile PC client against the reviewed 0.14 receiver on loopback")
     args = parser.parse_args()
+    if args.rc14_mobile is not None:
+        args.rc14 = True
     pc_media = args.rc4 or args.rc14
     local_files = args.rc3 or pc_media
     styled = args.rc13 or args.rc2 or local_files
@@ -108,7 +136,8 @@ def main():
         for module in modules:
             if not Path(module.__file__).resolve().is_relative_to(peer):
                 raise RuntimeError("Unexpected receiver source")
-        print(f"Mac app model / Windows {reviewed[:7]} / local synthetic TLS only", flush=True)
+        client = "Mobile PC" if args.rc14_mobile else "Mac app model"
+        print(f"{client} / Windows {reviewed[:7]} / local synthetic TLS only", flush=True)
         cases = ["scripts/test_apple_diagnostics.py::" + name for name in CASES]
         if args.rc_media or args.rc_rate:
             from windows import pc_desktop
@@ -139,14 +168,24 @@ def main():
                 "test_swift_desktop", "test_swift_busy_display", "test_swift_live_rates", "test_swift_video",
                 "test_windows_rejects_pending_mac_video",
             ))
+        if args.rc14:
+            cases.extend(["scripts/test_apple_loopback.py::test_swift_reconnect[desktop]",
+                          "scripts/test_apple_loopback.py::test_swift_input_recovery"])
+        if args.rc14_mobile is not None:
+            # The reviewed Windows receiver runs here, never on a paired computer.
+            cases = ["scripts/test_apple_loopback.py::" + name for name in (
+                "test_swift_hello_only", "test_swift_desktop[view]", "test_swift_desktop[desktop]",
+                "test_swift_reconnect[desktop]", "test_swift_input_recovery", "test_swift_files",
+            )]
         # Keep the probe binary, synthetic credentials, receipts and media
         # under the same disposable parent as the reviewed sources. Pytest
         # normally retains the last three sessions in the shared temp root.
         scratch = peer / "test-data"
         if scratch.exists() or scratch.is_symlink():
             raise RuntimeError("Test data path must be fresh")
-        return pytest.main(["-q", "-p", "no:cacheprovider", "--basetemp", str(scratch),
-                            "--import-mode=importlib", "--tb=short", *cases])
+        with mobile_peer(args.rc14_mobile):
+            return pytest.main(["-q", "-p", "no:cacheprovider", "--basetemp", str(scratch),
+                                "--import-mode=importlib", "--tb=short", *cases])
 
 
 if __name__ == "__main__":

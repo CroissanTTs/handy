@@ -24,8 +24,90 @@ struct HandyApp: App {
     }
 }
 
+// Only the synthetic layout and touch fixtures can select an older UI on a newer OS.
+enum HandyLayout {
+    #if HANDY_ENTRY_CHECK && os(iOS)
+    static let exerciseIOS15 = CommandLine.arguments.contains("--ios15-layout")
+    #else
+    static let exerciseIOS15 = false
+    #endif
+}
+
+/// Shared session colours. Keep black letterboxing and system permission sheets intact.
+struct HandyPalette {
+    let scheme: ColorScheme
+
+    func color(_ dark: UInt32, _ light: UInt32) -> Color {
+        let value = scheme == .dark ? dark : light
+        return Color(.sRGB, red: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255,
+                     blue: Double(value & 255) / 255)
+    }
+
+    var canvas: Color { color(0x101820, 0xf4f7fb) }
+    var surface: Color { color(0x172631, 0xffffff) }
+    var accent: Color { color(0x63dfc1, 0x07685b) }
+    var onAccent: Color { color(0x0a2d29, 0xffffff) }
+    var muted: Color { color(0xa9bdd6, 0x415977) }
+    var warning: Color { color(0xffc5a2, 0xa23314) }
+}
+
+private struct HandyPanel: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    func body(content: Content) -> some View {
+        let colors = HandyPalette(scheme: scheme)
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content.background {
+            if !opaque { shape.fill(.regularMaterial) }
+            shape.fill(colors.surface.opacity(opaque ? 1 : (scheme == .dark ? 0.93 : 0.68)))
+        }
+        .overlay(shape.strokeBorder(colors.muted.opacity(0.26), lineWidth: 0.75).allowsHitTesting(false))
+    }
+}
+
+struct HandyNavigation<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    @ViewBuilder var body: some View {
+        #if os(macOS)
+        NavigationStack { content() }
+        #else
+        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+            NavigationStack { content() }
+        } else {
+            // Always show the form itself, including in a landscape iPad window.
+            NavigationView { content() }.navigationViewStyle(.stack)
+        }
+        #endif
+    }
+}
+
+extension View {
+    func handyPanel(_ radius: CGFloat) -> some View { modifier(HandyPanel(radius: radius)) }
+
+    @ViewBuilder func handyHelp(_ hint: String) -> some View {
+        if #available(iOS 16, macCatalyst 16, *) {
+            help(hint)
+        } else {
+            accessibilityHint(Text(verbatim: hint))
+        }
+    }
+
+    @ViewBuilder func handyForm() -> some View {
+        if #available(iOS 16, macCatalyst 16, *) {
+            formStyle(.grouped)
+        } else {
+            self
+        }
+    }
+}
+
 struct Home: View {
     @StateObject private var remote = Remote()
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.scenePhase) private var phase
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
@@ -105,7 +187,7 @@ struct Home: View {
     @ViewBuilder private var client: some View {
         if remote.ready { Desktop(remote: remote) }
         else {
-            NavigationStack {
+            HandyNavigation {
                 Form {
                     Section("被控电脑") {
                         if remote.busy {
@@ -113,7 +195,6 @@ struct Home: View {
                                 .privacySensitive()
                         } else {
                             destination
-                            #if os(macOS)
                             if remote.supportsDirect {
                                 Toggle("为此地址优先直连", isOn: $remote.preferDirect)
                                     .accessibilityIdentifier("connection.preferDirect")
@@ -122,7 +203,6 @@ struct Home: View {
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                             }
-                            #endif
                             Picker("工作模式", selection: $remote.mode) {
                                 ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
                             }
@@ -138,7 +218,7 @@ struct Home: View {
                                     }
                                 }
                                 .accessibilityIdentifier("connection.displayRate")
-                                .help("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
+                                .handyHelp("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
                             }
                             Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
                         }
@@ -223,7 +303,7 @@ struct Home: View {
                         }
                     }
                 }
-                .formStyle(.grouped)
+                .handyForm()
                 .navigationTitle(remote.busy ? "Handy · \(remote.address)" : "连接电脑")
                 .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
                     Button("移除", role: .destructive) { remote.forget() }
@@ -248,7 +328,7 @@ struct Home: View {
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("connection.add")
-            .help("添加电脑")
+            .handyHelp("添加电脑")
             Button { remote.togglePreferredHost() } label: {
                 Label(remote.isPreferred ? "取消固定" : "固定地址",
                       systemImage: remote.isPreferred ? "pin.fill" : "pin")
@@ -257,7 +337,7 @@ struct Home: View {
             .buttonStyle(.borderless)
             .accessibilityIdentifier("connection.pinHost")
             .disabled(remote.selectedHost == nil)
-            .help(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
+            .handyHelp(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
         }
         if remote.invitation != nil {
             HStack {
@@ -274,6 +354,7 @@ struct Home: View {
             }.disabled(remote.address.isEmpty)
             #else
             Button("连接") { remote.connect() }
+                .tint(palette.accent).foregroundStyle(palette.onAccent)
                 .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
                 .controlSize(.large)
                 .accessibilityIdentifier("connection.connect")
@@ -349,6 +430,7 @@ final class RemoteWindowLink: NSView {
     override func viewWillMove(toWindow next: NSWindow?) {
         if window !== next {
             let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                         NSWindow.willEnterFullScreenNotification, NSWindow.willExitFullScreenNotification,
                          NSWindow.willCloseNotification]
             Self.links.remove(self)
             if let previous = window {
@@ -374,7 +456,9 @@ final class RemoteWindowLink: NSView {
               owner === window, remote.controllerWindow === owner else { return }
         switch note.name {
         case NSWindow.didBecomeKeyNotification: remote.refreshSavedHosts()
-        case NSWindow.didResignKeyNotification: remote.releaseInputs()
+        case NSWindow.didResignKeyNotification, NSWindow.willEnterFullScreenNotification,
+             NSWindow.willExitFullScreenNotification:
+            remote.releaseInputs()
         case NSWindow.willCloseNotification:
             remote.controllerWindow = nil
             Self.links.remove(self)
@@ -427,7 +511,7 @@ private struct ControllerMenu: View {
                 tileHelp = !RemoteWindowLink.tile(from: remote)
             }
         } label: {
-            Label("连接与并排显示", systemImage: "rectangle.on.rectangle")
+            Label("电脑", systemImage: "rectangle.on.rectangle")
         }
         .help("在新窗口连接其他电脑，或并排显示各个远程桌面")
         .accessibilityIdentifier("desktop.connections")
@@ -436,6 +520,39 @@ private struct ControllerMenu: View {
         } message: {
             Text("请打开至少两个已连接的窗口，退出全屏并关闭弹窗。屏幕较小时可在「窗口」菜单切换电脑。")
         }
+    }
+}
+
+/// Keep navigation and window state local to the connected desktop.
+private struct SessionFullScreen: View {
+    let remote: Remote
+    @State private var active = false
+
+    var body: some View {
+        MacAction(title: active ? "退出全屏" : "全屏",
+                  symbol: active ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                  id: "desktop.fullScreen") {
+            guard let owner = remote.controllerWindow, owner.attachedSheet == nil else { return }
+            owner.toggleFullScreen(nil)
+        }
+        .id(active)
+        .help("仅切换当前窗口的全屏状态，受控电脑分辨率不变")
+        .onAppear { active = remote.controllerWindow?.styleMask.contains(.fullScreen) == true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            if let owner = note.object as? NSWindow, owner === remote.controllerWindow { active = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            if let owner = note.object as? NSWindow, owner === remote.controllerWindow { active = false }
+        }
+    }
+}
+
+// Keep the toolbar and its open controls alive when crossing the width threshold.
+private struct SessionToolLabel: LabelStyle {
+    let wide: Bool
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if wide { Label(configuration).labelStyle(.titleAndIcon) }
+        else { Label(configuration).labelStyle(.iconOnly) }
     }
 }
 #endif
@@ -547,7 +664,11 @@ struct TrialConfirmation: View {
         #if os(macOS)
         contents.frame(width: 450)
         #else
-        ScrollView { contents }.presentationDetents([.large])
+        if #available(iOS 16, macCatalyst 16, *) {
+            ScrollView { contents }.presentationDetents([.large])
+        } else {
+            ScrollView { contents }
+        }
         #endif
     }
 
@@ -677,6 +798,7 @@ struct Desktop: View {
     @State private var inputHint = ""
     @State private var rightTiming = ""
     @State private var typing = false
+    @State private var wideTools = false
     #endif
 
     #if HANDY_ENTRY_CHECK && (os(macOS) || targetEnvironment(macCatalyst))
@@ -775,14 +897,14 @@ struct Desktop: View {
                             .help("剪贴板 · 选择发送、粘贴或取回文字")
                         }
                         if remote.canInput && !remote.isTemporary {
-                            Button { remote.beginActions(generation: generation) } label: {
-                                Label("操作", systemImage: "waveform")
+                            MacAction(title: wideTools ? "组合与语音" : "操作", symbol: "waveform",
+                                      id: "desktop.actions") {
+                                remote.beginActions(generation: generation)
                             }
-                            .accessibilityIdentifier("desktop.actions")
                             .help("组合操作与语音输入")
                         }
                         if remote.canOpenFiles {
-                            Button { remote.openFiles() } label: { Label("文件传输", systemImage: "folder") }
+                            Button { remote.openFiles() } label: { Label("文件", systemImage: "folder") }
                                 .help("文件传输")
                         }
                         ControllerMenu(remote: remote)
@@ -790,12 +912,22 @@ struct Desktop: View {
                             Label("连接状态", systemImage: stats ? "chart.bar.fill" : "chart.bar")
                         }
                         .help("连接状态、流量与延迟")
+                        if remote.mode.displays {
+                            SessionFullScreen(remote: remote)
+                            Divider().frame(height: 16)
+                        }
                         Button("断开", role: .destructive) { remote.disconnect() }
                     }
                     Button { expanded.toggle() } label: {
-                        Label("工具栏", systemImage: expanded ? "chevron.right" : "ellipsis")
+                        if expanded {
+                            Image(systemName: "chevron.right").accessibilityLabel("收起工具栏")
+                        } else {
+                            Text("工具")
+                        }
                     }
-                }.labelStyle(.iconOnly)
+                    .help(expanded ? "收起工具栏" : "显示工具栏")
+                }.labelStyle(SessionToolLabel(wide: wideTools))
+                    .measuredForLayoutCheck("macSessionBar")
                 if remote.needsResume {
                     Button(remote.isTemporary ? "确认是测试图，启用操作" : "已重连，继续控制") { remote.resumeInput() }
                         .buttonStyle(.borderedProminent)
@@ -862,7 +994,7 @@ struct Desktop: View {
                 }
             }
             .buttonStyle(.bordered)
-            .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(8)
+            .padding(10).handyPanel(14).padding(8)
             #endif
         }
         .disabled(remote.actionToken != nil)
@@ -879,7 +1011,7 @@ struct Desktop: View {
                             .padding(16)
                     }
                     .frame(maxWidth: 530, maxHeight: 570)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    .handyPanel(18)
                     .padding(12)
                 }
                 .id(token)
@@ -887,11 +1019,40 @@ struct Desktop: View {
         }
         .onDisappear { remote.releaseInputs() }
         #if os(macOS)
+        .background {
+            GeometryReader { area in
+                let wide = area.size.width >= 800
+                Color.clear.onAppear { wideTools = wide }
+                    .onChange(of: wide) { wideTools = $0 }
+            }
+        }
         .onChange(of: remote.inputGeneration) { _ in
             typing = false
             inputHint = ""
         }
         #endif
+    }
+
+    @ViewBuilder private var draftEditor: some View {
+        let target = "发送至 \(remote.address)"
+        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+            TextField(target, text: $draft, axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(1...3)
+        } else {
+            // Keep multi-line composition separate from direct IME commits.
+            TextEditor(text: $draft)
+                .frame(height: 58)
+                .overlay(alignment: .topLeading) {
+                    if draft.isEmpty {
+                        Text(verbatim: target).lineLimit(1).foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.top, 8)
+                            .accessibilityHidden(true).allowsHitTesting(false)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                .accessibilityLabel(Text(verbatim: target))
+                .accessibilityIdentifier("desktop.legacyDraft")
+        }
     }
 
     private var textSender: some View {
@@ -910,8 +1071,7 @@ struct Desktop: View {
                 .accessibilityIdentifier("desktop.directStart")
                 .measuredForLayoutCheck("directStart")
                 #endif
-                TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
-                    .textFieldStyle(.roundedBorder).lineLimit(1...3)
+                draftEditor
                     .onChange(of: draft) { _ in draftHint = "" }
                     #if os(iOS)
                     .focused($draftFocused)
@@ -1011,7 +1171,7 @@ struct Desktop: View {
                         .fixedSize()
                         .accessibilityIdentifier("desktop.changeRate")
                         .measuredForLayoutCheck("rate")
-                        .help("在线调整画面流量，不改变分辨率或输入授权。")
+                        .handyHelp("在线调整画面流量，不改变分辨率或输入授权。")
                     } else if remote.features?.canReconfigure != true || remote.isTemporary {
                         Text("本次连接不支持在线调整，请在连接前更改。")
                             .font(.caption).foregroundStyle(.secondary)

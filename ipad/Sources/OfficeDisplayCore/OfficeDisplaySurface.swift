@@ -1,6 +1,27 @@
 #if canImport(SwiftUI)
 import SwiftUI
 
+/// Android uses this same rounded nose as the hot spot. Only the hot spot
+/// follows the video transform. Pointer size remains in local display points.
+enum DesktopPointer {
+    static func path(at tip: CGPoint) -> Path {
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: tip.x + x, y: tip.y + y) }
+        var path = Path()
+        path.move(to: tip)
+        path.addQuadCurve(to: at(3.2, 0.6), control: at(1.2, -1))
+        path.addLine(to: at(15.2, 10.4))
+        path.addQuadCurve(to: at(14.3, 14.3), control: at(18.8, 13.5))
+        path.addLine(to: at(10.3, 15))
+        path.addQuadCurve(to: at(8, 16.2), control: at(8.9, 15.2))
+        path.addLine(to: at(5, 19.2))
+        path.addQuadCurve(to: at(0.6, 17.9), control: at(1.1, 23))
+        path.addLine(to: at(-0.8, 2.9))
+        path.addQuadCurve(to: tip, control: at(-1, 0.8))
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// Displays a complete Windows frame and an optional cursor in the same fitted coordinate space.
 public struct OfficeDisplaySurface<Desktop: View>: View {
     private let width: Int
@@ -32,12 +53,15 @@ public struct OfficeDisplaySurface<Desktop: View>: View {
                         .clipped()
                         .position(x: viewport.rect.midX, y: viewport.rect.midY)
                     if let cursor, let point = viewport.position(x: cursor.x, y: cursor.y) {
-                        Circle()
-                            .strokeBorder(.white, lineWidth: 2)
-                            .background(Circle().fill(.black.opacity(0.85)))
-                            .frame(width: 14, height: 14)
-                            .position(point)
-                            .accessibilityHidden(true)
+                        let pointer = DesktopPointer.path(at: point)
+                        ZStack(alignment: .topLeading) {
+                            pointer.stroke(Color(red: 12 / 255, green: 25 / 255, blue: 36 / 255, opacity: 0.95),
+                                           style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+                            pointer.fill(.white)
+                        }
+                        .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
                 }
             }

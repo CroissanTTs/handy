@@ -7,7 +7,7 @@ swift test -j 1 --no-parallel --package-path ipad
 swift build -j 1 --package-path ipad --product HandyPreview
 
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-target="$(uname -m)-apple-ios16.0-simulator"
+target="$(uname -m)-apple-ios15.0-simulator"
 out="ipad/.build/handy-simulator"
 mkdir -p "$out"
 xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
@@ -16,4 +16,7 @@ xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
     ipad/Sources/OfficeDisplayCore/*.swift
 xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
     -I "$out" -typecheck ipad/Example/LANRemotePreviewApp.swift
-echo "Swift tests, macOS preview build and iOS simulator type check passed."
+# The preview alone cannot expose accidental use of newer SwiftUI or VisionKit APIs.
+xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
+    -I "$out" -typecheck AppleApp/Handy/*.swift
+echo "Swift tests, macOS preview and iOS 15 simulator type checks (core, preview, app) passed."

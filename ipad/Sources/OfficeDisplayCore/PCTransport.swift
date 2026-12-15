@@ -34,6 +34,7 @@ public enum PCPathPreference: Sendable {
 }
 
 /// A transparent Network.framework layer directly above TCP. It never reads or changes TLS bytes.
+@available(iOS 16, macCatalyst 16, *)
 private final class PCTransportMarker: NWProtocolFramerImplementation {
     static let label = "Handy TCP milestone"
     static let definition = NWProtocolFramer.Definition(implementation: PCTransportMarker.self)
@@ -148,8 +149,10 @@ enum PCTransport {
             }
         }, queue)
         let parameters = preference.parameters(host: host, tls: tls)
-        if let connected {
-            // Only the explicit hello check requests this milestone. TLS stays above the marker.
+        if #available(iOS 16, macCatalyst 16, *), let connected {
+            // Older systems lack the framer option API. PCHelloCheck also records
+            // this diagnostic milestone at certificate verification on that path.
+            // Neither the TLS options nor certificate policy depend on the marker.
             let marker = NWProtocolFramer.Options(definition: PCTransportMarker.definition)
             marker["connected"] = { queue.async { connected() } } as () -> Void
             parameters.defaultProtocolStack.applicationProtocols.append(marker)

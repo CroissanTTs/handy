@@ -18,7 +18,7 @@ def main():
     os.nice(15)
     sdk = Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
     support = sdk / "System/iOSSupport"
-    compiler = ["xcrun", "swiftc", "-j", "1", "-sdk", sdk, "-target", platform.machine() + "-apple-ios16.0-macabi",
+    compiler = ["xcrun", "swiftc", "-j", "1", "-sdk", sdk, "-target", platform.machine() + "-apple-ios15.0-macabi",
                 "-parse-as-library", "-whole-module-optimization", "-Fsystem", support / "System/Library/Frameworks",
                 "-I", support / "usr/include", "-L", support / "usr/lib"]
     core = sorted(Path("ipad/Sources/OfficeDisplayCore").glob("*.swift"))
@@ -40,6 +40,8 @@ def main():
                         *sources, "scripts/touch-ui/FileFixture.swift", "scripts/UIKitLayoutCheck.swift", "-o", binary], check=True)
         subprocess.run(["codesign", "--force", "--timestamp=none", "--sign", "-", app], check=True)
         subprocess.run([binary], check=True, timeout=30)
+        # Also exercise the iOS 15 control and file layouts on a newer Catalyst runtime.
+        subprocess.run([binary, "--ios15-layout"], check=True, timeout=30)
 
 
 if __name__ == "__main__":

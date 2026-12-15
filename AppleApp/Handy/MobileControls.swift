@@ -1,6 +1,13 @@
 import SwiftUI
 import OfficeDisplayCore
 
+private struct DetailsHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// The controller panel and floating pad share the same bounds so landscape,
 /// split view and keyboard resizes cannot put controls on top of one another.
 struct MobileControls<Stats: View, Sender: View>: View {
@@ -12,6 +19,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
     @State var expanded = true
     @State var showStatistics = false
     @State var showPad = false
+    @State var detailsHeight: CGFloat? = nil
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
 
     private var canSend: Bool {
         remote.canInput && remote.actionToken == nil && remote.fileTarget == nil
@@ -57,31 +67,72 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     .position(x: pad.midX, y: pad.midY)
             }
             VStack(alignment: .trailing, spacing: 4) {
-                toolbar.measuredForLayoutCheck("toolbar")
+                toolbar(width: layout.panel.width, hasPad: layout.pad != nil)
+                    .measuredForLayoutCheck("toolbar")
                 if expanded {
-                    ViewThatFits(in: .vertical) {
-                        details.fixedSize(horizontal: false, vertical: true)
-                        ScrollView { details }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
+                    fittedDetails
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
                 }
             }
             .frame(width: layout.panel.width, alignment: .trailing)
             .measuredForLayoutCheck("panel")
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .handyPanel(16)
             .frame(width: layout.panel.width, height: layout.panel.height, alignment: .topTrailing)
             .position(x: layout.panel.midX, y: layout.panel.midY)
         }
         .coordinateSpace(name: "mobileRoot")
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 0) {
+    @ViewBuilder private var fittedDetails: some View {
+        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+            ViewThatFits(in: .vertical) {
+                details.fixedSize(horizontal: false, vertical: true)
+                ScrollView { details }
+            }
+        } else {
+            // Keep menu space scrollable over a keyboard, without blocking the
+            // entire right side of a tall iPad when only one row is visible.
+            ScrollView {
+                details.fixedSize(horizontal: false, vertical: true)
+                    .background {
+                        GeometryReader { area in
+                            Color.clear.preference(key: DetailsHeight.self, value: area.size.height)
+                        }
+                    }
+            }
+            .frame(maxHeight: detailsHeight)
+            .onPreferenceChange(DetailsHeight.self) { height in
+                detailsHeight = height > 0 ? ceil(height) : nil
+            }
+        }
+    }
+
+    private func toolbar(width: CGFloat, hasPad: Bool) -> some View {
+        // Keep every action 44 pt, including at the split-view breakpoint.
+        // Count the actual buttons, never reserve space for unavailable actions.
+        let tools = 3 + (canSend && !remote.isTemporary ? 1 : 0)
+            + (canSend && remote.mode == .desktop ? 1 : 0) + (remote.canOpenFiles ? 1 : 0)
+        let room = width - 44 * CGFloat(tools)
+        return HStack(spacing: 0) {
             if expanded {
+                if canSend && remote.mode == .desktop && room >= 30 {
+                    let mode = hasPad ? "直接触摸和浮动触控板" : "直接触摸"
+                    let short = hasPad ? "触摸\n触控板" : "直接\n触摸"
+                    Text(verbatim: room >= 68 ? (hasPad ? "触摸＋触控板" : mode) : short)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
+                        .padding(.horizontal, 2)
+                        .frame(width: min(room, 88), height: 44)
+                        .accessibilityLabel(Text(verbatim: mode))
+                        .accessibilityIdentifier("desktop.pointingMode")
+                        .measuredForLayoutCheck("pointingMode")
+                }
                 if canSend && !remote.isTemporary {
                     tool(remote.canExchangeClipboard ? "组合、语音与剪贴板" : "组合与语音", icon: "waveform") { _ = remote.beginActions() }
                         .accessibilityIdentifier("desktop.actions")
+                        .measuredForLayoutCheck("actions")
                 }
                 if canSend && remote.mode == .desktop {
                     tool("触控板", icon: showPad ? "hand.draw.fill" : "hand.draw") { showPad.toggle() }
@@ -96,7 +147,20 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 }
                 .accessibilityLabel("断开")
             }
-            tool("工具栏", icon: expanded ? "chevron.right" : "ellipsis") { expanded.toggle() }
+            Button { expanded.toggle() } label: {
+                Group {
+                    if expanded {
+                        Image(systemName: "chevron.right")
+                    } else {
+                        Text("工具").font(.caption.weight(.semibold)).foregroundStyle(palette.accent)
+                            .lineLimit(1).minimumScaleFactor(0.65)
+                    }
+                }
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("工具栏")
+            .accessibilityLabel(expanded ? "工具栏" : "工具")
+            .accessibilityHint(expanded ? "收起工具栏，保留桌面" : "展开工具栏")
         }
         .buttonStyle(.plain)
         .font(.body)
@@ -156,7 +220,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                                                send: remote.routedInput)
                             .id(remote.inputGeneration)
                             .frame(width: 44, height: 44)
-                            .help("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
+                            .handyHelp("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
                         #endif
                         Menu("快捷键") { RemoteShortcutItems(remote: remote) }.fixedSize()
                     }
@@ -177,38 +241,75 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     #if os(iOS)
+    @State private var legacyInput: UUID?
+    @Environment(\.sizeCategory) private var textSize
+
     private func inputMenu(size: CGSize, generation: UUID) -> some View {
-        Menu {
-            Button { remote.beginDirectTyping(generation: generation) } label: {
-                Label("虚拟键盘", systemImage: "keyboard")
+        Group {
+            if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+                Menu {
+                    inputItems(generation: generation)
+                } label: {
+                    inputLabel(size)
+                }
+                .menuOrder(.fixed)
+            } else {
+                // iOS 15 has no fixed menu ordering. Preserve the order and
+                // keep the original authorization interval while the sheet is up.
+                Button { legacyInput = generation } label: { inputLabel(size) }
+                    .buttonStyle(.plain)
+                    .confirmationDialog("输入", isPresented: Binding(
+                        get: { legacyInput != nil },
+                        set: { if !$0 { legacyInput = nil } }
+                    ), titleVisibility: .hidden, presenting: legacyInput) { active in
+                        inputItems(generation: active)
+                        Button("取消", role: .cancel) {}
+                    }
             }
-            Button {
-                guard let key = remote.prepareBatch(generation: generation) else { return }
-                showStatistics = false
-                focusDraft(key)
-                expanded = true
-            } label: {
-                Label("批量输出", systemImage: "doc.text")
-            }
-            Button { remote.beginActions(at: .voice, generation: generation) } label: {
-                Label("语音输入", systemImage: "mic")
-            }
-        } label: {
-            ViewThatFits(in: .horizontal) {
-                Label("输入", systemImage: "keyboard").fixedSize()
-                Image(systemName: "keyboard")
-            }
-            .font(.callout.weight(.medium))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 8)
-            .frame(width: size.width, height: size.height)
-            .background(.regularMaterial, in: Capsule())
-            .contentShape(Rectangle())
         }
-        .menuOrder(.fixed)
         .accessibilityLabel("输入")
         .accessibilityHint("虚拟键盘、批量输出或语音输入")
         .accessibilityIdentifier("desktop.quickInput")
+        .onChange(of: generation) { _ in legacyInput = nil }
+        .onDisappear { legacyInput = nil }
+    }
+
+    private func inputLabel(_ size: CGSize) -> some View {
+        Group {
+            if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+                ViewThatFits(in: .horizontal) {
+                    Label("输入", systemImage: "keyboard").fixedSize()
+                    Image(systemName: "keyboard")
+                }
+            } else if size.width >= 92 && textSize <= .large {
+                Label("输入", systemImage: "keyboard").lineLimit(1)
+            } else {
+                Image(systemName: "keyboard")
+            }
+        }
+        .font(.callout.weight(.medium))
+        .foregroundStyle(palette.onAccent)
+        .padding(.horizontal, 8)
+        .frame(width: size.width, height: size.height)
+        .background(palette.accent, in: Capsule())
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func inputItems(generation: UUID) -> some View {
+        Button { remote.beginDirectTyping(generation: generation) } label: {
+            Label("虚拟键盘", systemImage: "keyboard")
+        }
+        Button {
+            guard let key = remote.prepareBatch(generation: generation) else { return }
+            showStatistics = false
+            focusDraft(key)
+            expanded = true
+        } label: {
+            Label("批量输出", systemImage: "doc.text")
+        }
+        Button { remote.beginActions(at: .voice, generation: generation) } label: {
+            Label("语音输入", systemImage: "mic")
+        }
     }
 
     private var fullPad: some View {
@@ -273,7 +374,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .handyPanel(16)
         .measuredForLayoutCheck("zoomPanel")
         .padding(6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -287,9 +388,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
         } label: {
             let title = stretch ? "恢复等比" : "铺满窗口"
             let icon = stretch ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-            ViewThatFits(in: .horizontal) {
-                Label(title, systemImage: icon).fixedSize()
-                Image(systemName: icon).accessibilityLabel(title)
+            if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+                ViewThatFits(in: .horizontal) {
+                    Label(title, systemImage: icon).fixedSize()
+                    Image(systemName: icon).accessibilityLabel(title)
+                }
+            } else {
+                Image(systemName: icon).accessibilityLabel(Text(verbatim: title))
             }
         }
         .accessibilityIdentifier("desktop.fit")
@@ -324,7 +429,7 @@ private struct FullPadControls: View {
             }
         }
         .padding(.horizontal, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .handyPanel(14)
     }
 }
 #endif

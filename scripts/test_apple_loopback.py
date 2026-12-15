@@ -10,6 +10,7 @@ import struct
 from pathlib import Path
 import subprocess
 import time
+from uuid import UUID
 
 import pytest
 
@@ -50,8 +51,15 @@ def swift_client_command(case, env):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
         build = hashlib.sha256(simulator.encode()).hexdigest()[:12]
+        try:
+            destination = "id=" + str(UUID(simulator)).upper()
+        except ValueError:
+            destination = "name=" + simulator
         command = ["xcodebuild", "test", "-jobs", "1", "-scheme", "OfficeDisplayCore-Package",
-                   "-destination", f"platform=iOS Simulator,name={simulator}",
+                   "-destination", f"platform=iOS Simulator,{destination}",
+                   "-maximum-concurrent-test-simulator-destinations", "1", "-collect-test-diagnostics", "never",
+                   "OTHER_SWIFT_FLAGS=$(inherited) -j1 -num-threads 1",
+                   "SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO", "SWIFT_USE_PARALLEL_WMO_TARGETS=NO",
                    "-derivedDataPath", f"../.tmp/RecoveryTests-{build}", "-parallel-testing-enabled", "NO",
                    "-only-testing:OfficeDisplayCoreTests/" + case.replace(".", "/")]
         return command, ROOT / "ipad"
@@ -544,6 +552,17 @@ def rotated_loopback_context(folder):
                                       "controller-stop", "controller-reauth", "controller-readonly"])
 def test_swift_reconnect(service, monkeypatch, scenario):
     """Drop a live test socket while fake inputs are held. Observe both sides of the next handshake."""
+    check_swift_reconnect(service, monkeypatch, scenario)
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_PC_SPLIT_FIXTURE") != "1",
+                    reason="Requires separate display and input channels")
+def test_swift_input_recovery(service, monkeypatch):
+    """Only the input socket fails. The new desktop must get a new input binding."""
+    check_swift_reconnect(service, monkeypatch, "desktop", drop_input=True)
+
+
+def check_swift_reconnect(service, monkeypatch, scenario, *, drop_input=False):
     from windows.office_server import _SessionError
 
     receiver, _, _, captures, inputs, _, folder = service
@@ -553,10 +572,15 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     controller_failure = scenario.startswith("controller-")
     scenario = scenario.removeprefix("controller-")
     controller = controller_failure or scenario == "controller"
+    split = scenario == "desktop" and os.environ.get("HANDY_PC_SPLIT_FIXTURE") == "1"
+    tiles = split and os.environ.get("HANDY_PC_REGIONS_FIXTURE") == "1"
+    assert not drop_input or split
     original_read, original_write = receiver._read, receiver._write
     viewers, proofs, configs, faults = [], [], [], []
+    input_writers = []
     live_changes = []
     commands = {}
+    side_commands = {}
     before_recovery = []
     hellos = 0
     replacement = rotated_loopback_context(folder) if scenario == "rotate" else None
@@ -565,8 +589,14 @@ def test_swift_reconnect(service, monkeypatch, scenario):
         nonlocal hellos
         if kind == b"J" and value["type"] == "hello":
             hellos += 1
+        if kind == b"J" and value["type"] == "input_ready":
+            input_writers.append(writer)
         if kind == b"J" and value["type"] == "ready":
-            if scenario == "desktop":
+            if split:
+                # Preserve the receiver's actual input grant. Removing input-v1
+                # from a v4 session would make this a read-only desktop.
+                assert {"input", "input-v1", "reconfigure"} <= set(value["capabilities"])
+            elif scenario == "desktop":
                 value = dict(value, capabilities=["input", "reconfigure"])
             if scenario == "readonly" and viewers:
                 # Same signed host on retry, but it no longer offers input.
@@ -579,7 +609,8 @@ def test_swift_reconnect(service, monkeypatch, scenario):
 
     async def interrupt():
         deadline = time.monotonic() + 2
-        while not any(e.get("text") == "before" for target in inputs for e in target.events):
+        while ((split and not live_changes) or
+               not any(e.get("text") == "before" for target in inputs for e in target.events)):
             assert time.monotonic() < deadline
             await asyncio.sleep(.01)
         writer, lock = viewers[0]
@@ -595,17 +626,21 @@ def test_swift_reconnect(service, monkeypatch, scenario):
             return
         if replacement is not None:
             receiver._context = replacement
-        writer.transport.abort()
+        lost = input_writers[0] if drop_input else writer
+        lost.transport.abort()
 
     async def read(reader):
         message = await original_read(reader)
         action = message["type"]
         if action == "pc_auth":
             proofs.append(message)
+            if split and message["codec"] == "input-v1":
+                side_commands[reader] = []
         elif action == "config" and reader in commands:
-            live_changes.append((len(configs), message))
+            live_changes.append((len(configs), message.copy()))
         elif action == "config":
-            configs.append(message)
+            # The receiver consumes tile_codec from the decoded object.
+            configs.append(message.copy())
             commands[reader] = []
             if scenario == "touch" and len(configs) == 2:
                 # The receiver shares one input target across connections.
@@ -616,7 +651,8 @@ def test_swift_reconnect(service, monkeypatch, scenario):
             viewers[-1][0].transport.abort()
         elif action in ("key", "button", "text", "stop", "pointer_button", "pointer_wheel",
                         "move_abs", "move", "wheel"):
-            commands[reader].append(message)
+            lane = side_commands if split and action != "stop" else commands
+            lane[reader].append(message)
             if message.get("text") == "before":
                 faults.append(asyncio.create_task(interrupt()))
             if action == "stop":
@@ -633,7 +669,8 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     faults[0].result()
     recovered = scenario in ("desktop", "controller", "busy", "heartbeat", "touch")
     attempts = {"busy": 3, "flap": 4, "stall": 2, "reauth": 2, "readonly": 2}.get(scenario, 2 if recovered else 1)
-    assert [p["codec"] for p in proofs] == ["pair"] + ["adaptive-v3"] * attempts
+    session = ["adaptive-v4", "input-v1"] if split else ["adaptive-v3"]
+    assert [p["codec"] for p in proofs] == ["pair"] + session * attempts
     assert len({p["key"] for p in proofs}) == 1
     assert len({p["signature"] for p in proofs}) == len(proofs)
     assert len(viewers) == (4 if scenario == "flap" else 2 if recovered or scenario == "readonly" else 1)
@@ -642,7 +679,15 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     if scenario == "desktop":
         revised = dict(configs[0], rate_kbps=512)
         assert configs[0]["rate_kbps"] == 256
-        assert live_changes == [(1, revised)]
+        if split:
+            assert len(input_writers) == attempts
+            assert len({p["session"] for p in proofs if p["codec"] == "input-v1"}) == attempts
+            assert configs[0]["input"] is True
+            if tiles:
+                assert configs[0]["tile_codec"] == "dict-v1"
+        # A live rate update cannot renegotiate input or the dictionary.
+        change = {k: v for k, v in revised.items() if k not in ("input", "tile_codec")}
+        assert live_changes == [(1, change)]
         assert configs[1] == revised
     else:
         assert not live_changes
@@ -692,7 +737,11 @@ def test_swift_reconnect(service, monkeypatch, scenario):
             dict(type="text", text="after"), dict(type="key", code=67, down=True),
             dict(type="key", code=67, down=False), dict(type="stop")
         ]
-    assert list(commands.values()) == expected
+    if split:
+        assert list(commands.values()) == [[], [dict(type="stop")]]
+        assert list(side_commands.values()) == [expected[0], expected[1][:-1]]
+    else:
+        assert list(commands.values()) == expected
 
 
 @pytest.fixture(scope="module")

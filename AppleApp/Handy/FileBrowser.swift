@@ -24,20 +24,15 @@ struct FileBrowser: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private func color(_ dark: UInt32, _ light: UInt32) -> Color {
-        let value = colorScheme == .dark ? dark : light
-        return Color(red: Double(value >> 16) / 255, green: Double(value >> 8 & 255) / 255,
-                     blue: Double(value & 255) / 255)
-    }
-
-    private var canvas: Color { color(0x0b1220, 0xf4f7fb) }
-    private var surface: Color { color(0x111d30, 0xffffff) }
-    private var accent: Color { color(0x81e2cc, 0x07685b) }
-    private var muted: Color { color(0xa9bdd6, 0x415977) }
-    private var warning: Color { color(0xffc5a2, 0xa23314) }
+    private var palette: HandyPalette { HandyPalette(scheme: colorScheme) }
+    private var canvas: Color { palette.canvas }
+    private var surface: Color { palette.surface }
+    private var accent: Color { palette.accent }
+    private var muted: Color { palette.muted }
+    private var warning: Color { palette.warning }
 
     var body: some View {
-        NavigationStack {
+        HandyNavigation {
             GeometryReader { viewport in
                 // A fixed header can consume an entire landscape or split-screen window.
                 let scrolling = viewport.size.height < 420 || typeSize.isAccessibilitySize
@@ -126,7 +121,7 @@ struct FileBrowser: View {
                     }
                     .accessibilityLabel("上次传输结果")
                     .accessibilityIdentifier("files.results")
-                    .help("上次传输结果")
+                    .handyHelp("上次传输结果")
                 }
                 if model.selecting || (model.hasFiles && model.unconfirmedName == nil) {
                     Button {
@@ -137,14 +132,7 @@ struct FileBrowser: View {
                 }
             }.disabled(model.busy)
             pathBar
-            ViewThatFits(in: .horizontal) {
-                HStack { actions; locationsButton }
-                VStack(alignment: .leading) {
-                    HStack { actions }
-                    locationsButton
-                }
-                VStack(alignment: .leading) { actions; locationsButton }
-            }.disabled(model.busy)
+            actionRows.disabled(model.busy)
             if let name = model.unconfirmedName {
                 HStack {
                     Label("待核对 · \(model.unconfirmedFolder) / \(name)", systemImage: "exclamationmark.triangle")
@@ -174,6 +162,26 @@ struct FileBrowser: View {
         .padding(.horizontal, 16).padding(.vertical, 10)
     }
 
+    @ViewBuilder private var actionRows: some View {
+        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+            ViewThatFits(in: .horizontal) {
+                HStack { actions; locationsButton }
+                VStack(alignment: .leading) {
+                    HStack { actions }
+                    locationsButton
+                }
+                VStack(alignment: .leading) { actions; locationsButton }
+            }
+        } else if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading) { actions; locationsButton }
+        } else {
+            VStack(alignment: .leading) {
+                HStack { actions }
+                locationsButton
+            }
+        }
+    }
+
     @ViewBuilder private var actions: some View {
         if model.selecting {
             let all = model.selection.includesPage(model.entries, at: model.location)
@@ -185,7 +193,7 @@ struct FileBrowser: View {
             Button {
                 review = FileReview(token: model.pickerToken, kind: .download)
             } label: {
-                Text("下载 (\(model.selection.items.count))").foregroundStyle(color(0x0b1220, 0xffffff))
+                Text("下载 (\(model.selection.items.count))").foregroundStyle(palette.onAccent)
             }
             .buttonStyle(.borderedProminent)
             .disabled(model.selection.items.isEmpty)
@@ -203,7 +211,7 @@ struct FileBrowser: View {
         } else if model.legacy || model.location != nil {
             Button { pick(nil) } label: {
                 Label("上传文件", systemImage: "arrow.up.doc")
-                    .foregroundStyle(color(0x0b1220, 0xffffff))
+                    .foregroundStyle(palette.onAccent)
             }
             .buttonStyle(.borderedProminent)
             .disabled(!model.canUpload)

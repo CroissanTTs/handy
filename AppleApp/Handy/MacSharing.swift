@@ -515,6 +515,7 @@ private extension CGPoint {
 @available(macOS 14, *)
 @MainActor
 struct MacHome<Client: View>: View {
+    @Environment(\.colorScheme) private var scheme
     let connected: Bool
     private let client: () -> Client
     @StateObject private var sharing: MacSharingSession
@@ -548,19 +549,23 @@ struct MacHome<Client: View>: View {
                         }
                     }
                     Spacer()
-                    MacAction(title: connected ? "返回桌面" : "连接电脑", symbol: "display", id: "home.client") {
+                    MacAction(title: connected ? "返回桌面" : "连接电脑", symbol: "display", id: "home.client",
+                              selected: page == .client) {
                         page = .client
                     }
-                    MacAction(title: "共享此 Mac", symbol: "rectangle.on.rectangle", id: "home.share") {
+                    MacAction(title: "共享此 Mac", symbol: "rectangle.on.rectangle", id: "home.share",
+                              selected: page == .share) {
                         page = .share
                     }
-                    MacAction(title: "合成联调", symbol: "rectangle.split.3x1.fill", id: "home.synthetic", prominent: true) {
+                    MacAction(title: "合成联调", symbol: "rectangle.split.3x1.fill", id: "home.synthetic",
+                              selected: page == .synthetic) {
                         page = .synthetic
                     }
                     .help("查看测试图和手动接收步骤，不会自动开启共享")
                 }
                 .controlSize(.large)
                 .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(HandyPalette(scheme: scheme).canvas)
                 Divider()
             }
             if page == .client || (connected && sharing.receiver == nil) {
@@ -596,6 +601,7 @@ struct MacAction: NSViewRepresentable {
     var symbol: String?
     let id: String
     var prominent = false
+    var selected: Bool?
     let action: () -> Void
 
     final class Coordinator: NSObject {
@@ -611,7 +617,6 @@ struct MacAction: NSViewRepresentable {
         button.setAccessibilityIdentifier(id)
         button.bezelStyle = .rounded
         button.controlSize = .large
-        if prominent { button.bezelColor = .controlAccentColor }
         if let symbol {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             button.imagePosition = .imageLeading
@@ -624,6 +629,9 @@ struct MacAction: NSViewRepresentable {
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.action = action
         button.title = title
+        let colors = HandyPalette(scheme: context.environment.colorScheme)
+        button.bezelColor = prominent || selected == true ? NSColor(colors.accent) : nil
+        if let selected { button.setAccessibilitySelected(selected) }
         button.isEnabled = context.environment.isEnabled
     }
 }

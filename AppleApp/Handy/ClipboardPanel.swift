@@ -80,9 +80,21 @@ struct ClipboardPanel: View {
                     catch { message = error.localizedDescription }
                 }
                 #else
-                PasteButton(payloadType: String.self) { values in
-                    guard available, !inProgress, let first = values.first else { return }
-                    replace(first)
+                if #available(iOS 16, macCatalyst 16, *) {
+                    PasteButton(payloadType: String.self) { values in
+                        guard available, !inProgress, let first = values.first else { return }
+                        replace(first)
+                    }
+                } else {
+                    // Read only on an explicit tap and only into the review draft.
+                    Button("粘贴本机文字") {
+                        guard available, !inProgress else { return }
+                        guard let value = UIPasteboard.general.string else {
+                            message = "本机剪贴板中没有文字"
+                            return
+                        }
+                        replace(value)
+                    }
                 }
                 #endif
                 Button("读远端文字") {

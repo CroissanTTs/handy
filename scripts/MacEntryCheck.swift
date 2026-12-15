@@ -52,6 +52,7 @@ struct MacEntryCheck {
         try checkKeyboard()
         try checkScroll()
         try checkPointer()
+        try checkPaintedPointer()
         try checkCanvasKeyboard()
         try checkWindowIsolation()
         try checkActionOwnership()
@@ -218,6 +219,39 @@ struct MacEntryCheck {
             }
             print("SwiftUI layout \(w) × \(h) \(mode.rawValue) passed")
         }
+    }
+
+    private static func checkPaintedPointer() throws {
+        for (w, h, scale) in [(320, 216, 1), (250, 320, 1), (600, 320, 2), (320, 216, 4)] {
+            let zoom = DesktopZoom(scale: CGFloat(scale))
+            let size = CGSize(width: w, height: h)
+            let rect = CGRect(origin: .zero, size: size)
+            guard let viewport = DesktopViewport(desktopWidth: 800, desktopHeight: 480, in: rect, zoom: zoom),
+                  let tip = viewport.position(x: 378, y: 211) else { throw Failure("Pointer viewport") }
+            let screen = OfficeDisplaySurface(width: 800, height: 480, cursor: (378, 211), zoom: zoom) {
+                Color(white: 0.45)
+            }.frame(width: size.width, height: size.height)
+            let render = ImageRenderer(content: screen)
+            render.scale = 1
+            guard let image = render.cgImage, image.width == w, image.height == h,
+                  let pixels = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                         space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |
+                                            CGBitmapInfo.byteOrder32Big.rawValue),
+                  let data = pixels.data?.assumingMemoryBound(to: UInt8.self) else {
+                throw Failure("Missing rendered pointer")
+            }
+            pixels.draw(image, in: rect)
+            let x = Int(tip.x), y = Int(tip.y)
+            func red(_ dx: Int, _ dy: Int) -> UInt8 { data[((y + dy) * w + x + dx) * 4] }
+            guard x > 4, y > 4, x + 21 < w, y + 24 < h,
+                  red(4, 8) > 235, red(6, 12) > 235,
+                  (-3...0).contains(where: { red($0, 6) < 70 }),
+                  red(-4, -4) < 180, red(20, 23) < 180 else {
+                throw Failure("Shifted pointer or missing outline at \(w) × \(h) @ \(scale)")
+            }
+        }
+        print("Pointer fill, outline and hot spot rendered at four zoomed or letterboxed viewports")
     }
 
     private static func checkClipboardItem() throws {
@@ -713,6 +747,8 @@ struct MacEntryCheck {
     private final class TestWindow: NSWindow {
         var focused = true
         override var isKeyWindow: Bool { focused }
+        var fullScreenActions = 0
+        override func toggleFullScreen(_ sender: Any?) { fullScreenActions += 1 }
     }
 
     private static func checkActionOwnership() throws {
@@ -791,6 +827,17 @@ struct MacEntryCheck {
         defer { a.contentView = nil; b.contentView = nil }
         guard !a.isVisible, !b.isVisible, left.controllerWindow === a, right.controllerWindow === b else {
             throw Failure("Remote window association")
+        }
+        let leftBeforeResize = left.inputGeneration
+        let rightBeforeResize = right.inputGeneration
+        NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: a)
+        guard left.inputGeneration != leftBeforeResize, right.inputGeneration == rightBeforeResize else {
+            throw Failure("A full-screen transition must release only this window's inputs")
+        }
+        let afterEnter = left.inputGeneration
+        NotificationCenter.default.post(name: NSWindow.willExitFullScreenNotification, object: a)
+        guard left.inputGeneration != afterEnter, right.inputGeneration == rightBeforeResize else {
+            throw Failure("Leaving full screen must not release another controller's inputs")
         }
         defaults.set(["left.invalid", "right.invalid"], forKey: "devices")
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: b)
@@ -1149,7 +1196,7 @@ struct MacEntryCheck {
 
     @available(macOS 14, *)
     private static func check(_ size: CGSize) throws {
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+        let window = TestWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         defer { window.contentView = nil }
         window.appearance = NSAppearance(named: size.width > 600 ? .darkAqua : .aqua)
@@ -1189,11 +1236,18 @@ struct MacEntryCheck {
         let home = show(Home().frame(minWidth: 600, minHeight: 490))
         settle(home)
         _ = try visible(home, "connection.connect", "连接")
+        let selected = try visible(home, "home.client", "连接电脑")
         let entry = try visible(home, "home.synthetic", "合成联调")
+        guard selected.bezelColor != nil, entry.bezelColor == nil else {
+            throw Failure("Diagnostics should not look like the selected tab")
+        }
         guard entry.convert(entry.bounds, to: home).maxY < 84,
               find(home, "synthetic.start") == nil else { throw Failure("Unexpected initial page") }
         entry.performClick(nil)
         settle(home)
+        guard entry.bezelColor != nil, selected.bezelColor == nil else {
+            throw Failure("The header must follow the selected page")
+        }
         _ = try visible(home, "synthetic.start", "开始接收")
         let secondary = show(Home(controllerOnly: true).frame(minWidth: 600, minHeight: 490))
         settle(secondary)
@@ -1205,10 +1259,14 @@ struct MacEntryCheck {
         // when state or capabilities change without recreating the desktop.
         let model = Remote()
         model.address = "example.invalid"
-        model.features = try PCFeatures(platform: "windows", capabilities: ["input"])
+        model.features = try PCFeatures(platform: "windows", capabilities: ["input", "clipboard-v1", "files-v1"])
         model.ready = true
         model.mode = .control
-        let desktop = show(Desktop(remote: model))
+        model.controllerWindow = window
+        var toolbar: CGRect?
+        let desktop = show(Desktop(remote: model)
+            .coordinateSpace(name: "mobileRoot")
+            .onPreferenceChange(MobileWidgetFrames.self) { toolbar = $0["macSessionBar"] })
         settle(desktop)
         let button = try visible(desktop, "desktop.keyboard", "转发键盘 · ⌘ 对应 Ctrl")
         guard button.intrinsicContentSize.width <= button.frame.width + 1 else {
@@ -1226,6 +1284,41 @@ struct MacEntryCheck {
         }
         let canvas = try SyntheticDesktop(compact: true).capture().image
         model.frame = PCFrame(sequence: 1, image: canvas, x: 7, y: 5, visible: true)
+        settle(desktop)
+        let actions = try visible(desktop, "desktop.actions", size.width >= 800 ? "组合与语音" : "操作")
+        let full = try visible(desktop, "desktop.fullScreen", "全屏")
+        let actionsFrame = actions.convert(actions.bounds, to: desktop)
+        let fullFrame = full.convert(full.bounds, to: desktop)
+        guard actionsFrame.maxX <= fullFrame.minX else { throw Failure("Full screen overlaps actions") }
+        full.performClick(nil)
+        guard window.fullScreenActions == 1, model.ready, !window.isVisible else {
+            throw Failure("Full screen must address only the current session window")
+        }
+        if size.width == 960 {
+            NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+            for width in [800, 799, 600, 960] {
+                window.setContentSize(CGSize(width: width, height: 490))
+                settle(desktop)
+                guard let bar = toolbar, bar.width > 0, desktop.bounds.insetBy(dx: -1, dy: -1).contains(bar),
+                      let menu = find(desktop, "desktop.actions"), menu.title == (width >= 800 ? "组合与语音" : "操作"),
+                      let exit = find(desktop, "desktop.fullScreen"), exit.title == "退出全屏",
+                      menu.convert(menu.bounds, to: desktop).maxX < exit.convert(exit.bounds, to: desktop).minX,
+                      desktop.bounds.width == CGFloat(width), !window.isVisible else {
+                    let state = [find(desktop, "desktop.actions")?.title, find(desktop, "desktop.fullScreen")?.title]
+                    throw Failure("Session toolbar at \(width) pt: \(String(describing: toolbar)) \(state)")
+                }
+            }
+            NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+            window.setContentSize(size)
+            settle(desktop)
+            _ = try visible(desktop, "desktop.fullScreen", "全屏")
+            print("Hidden Mac session resized across 800 / 799 / 600 / 960 pt in full-screen state")
+        }
+        model.mode = .view
+        settle(desktop)
+        guard find(desktop, "desktop.actions") == nil else { throw Failure("Actions visible in view only") }
+        _ = try visible(desktop, "desktop.fullScreen", "全屏")
+        model.mode = .desktop
         settle(desktop)
         func canvasView(_ view: NSView) -> MacPointerCanvas? {
             if let canvas = view as? MacPointerCanvas { return canvas }

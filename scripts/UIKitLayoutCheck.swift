@@ -55,6 +55,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private struct Failure: Error { let detail: String }
 
     private static func check() throws {
+        try checkInvitationAndRouting()
+        try checkInterruptedInputMenu()
         try directKeyboard()
         for (width, height) in [(320, 568), (390, 763), (507, 730), (744, 320), (834, 1194), (1194, 834)] {
             print("Checking UIKit file controls at \(width) × \(height)")
@@ -75,6 +77,85 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try measure(CGSize(width: 844, height: 390), mode, production: true)
             print("UIKit desktop input surface \(mode.rawValue) passed")
         }
+    }
+
+    private static func checkInvitationAndRouting() throws {
+        let suite = "HandyInvitationCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: defaults)
+        let hash = String(repeating: "ab", count: 32)
+        let url = "lanremote://add?host=127.0.0.1&port=47989&fp=" + hash
+        guard let invite = PCInvitation(uri: url), PCInvitation(uri: url + "&host=other.invalid") == nil else {
+            throw Failure(detail: "Unexpected invitation format")
+        }
+        remote.useInvitation(invite)
+        guard !remote.busy, !remote.ready, remote.supportsDirect, !remote.preferDirect,
+              remote.invitation?.host == "127.0.0.1", try remote.invitation?.checkedFingerprint(saved: hash) == hash,
+              remote.prepareTrial(.hello)?.preference == .system else {
+            throw Failure(detail: "Reading a code must only fill the reviewed destination")
+        }
+        remote.preferDirect = true
+        guard let choice = remote.prepareTrial(.hello), choice.preference == .preferDirect,
+              choice.host == "127.0.0.1", !remote.busy else {
+            throw Failure(detail: "Missing direct choice for this host")
+        }
+        remote.address = "other.invalid"
+        guard !remote.busy, !remote.supportsDirect, !remote.preferDirect, remote.invitation == nil,
+              choice.preference == .preferDirect, remote.prepareTrial(.hello)?.preference == .system else {
+            throw Failure(detail: "An invitation or direct choice crossed into another target")
+        }
+        print("UIKit synthetic Windows invitation and per-destination direct preference passed")
+    }
+
+    private static func checkInterruptedInputMenu() throws {
+        let suite = "HandyMenuCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: defaults)
+        let sink = LayoutInput()
+        sink.edits = []
+        remote.attachFixture(sink)
+        let granted = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1"],
+                                     splitMode: .desktop)
+        let revoked = try PCFeatures(platform: "windows", capabilities: ["input"], splitMode: .desktop)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        guard let cg = image.cgImage else { throw Failure(detail: "No test desktop") }
+        let frame = PCFrame(sequence: 1, image: cg, x: 0, y: 0, visible: false)
+        func blocked(_ menu: UUID) throws {
+            guard !remote.beginDirectTyping(generation: menu),
+                  remote.prepareBatch(generation: menu) == nil,
+                  remote.beginActions(at: .voice, generation: menu) == nil,
+                  try !remote.sendDraft("stale", generation: menu),
+                  sink.edits?.isEmpty == true else {
+                throw Failure(detail: "An old input menu crossed the authorization boundary")
+            }
+        }
+        remote.fixtureEvent(.features(granted))
+        remote.fixtureEvent(.frame(frame))
+        guard remote.canInput else { throw Failure(detail: "Missing initial input grant") }
+        let firstMenu = remote.inputGeneration
+        remote.fixtureEvent(.features(revoked))
+        try blocked(firstMenu)
+        remote.fixtureEvent(.features(granted))
+        try blocked(firstMenu)
+        let secondMenu = remote.inputGeneration
+        remote.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "synthetic interruption"))
+        try blocked(secondMenu)
+        remote.fixtureEvent(.features(granted))
+        remote.fixtureEvent(.frame(frame))
+        remote.fixtureEvent(.restored(PCRecoveryReport(interruptions: 1, attempts: 1, elapsedMS: 1001)))
+        guard remote.needsResume else { throw Failure(detail: "Recovered without confirmation") }
+        try blocked(remote.inputGeneration)
+        remote.resumeInput()
+        try blocked(secondMenu)
+        guard let fresh = remote.prepareBatch(generation: remote.inputGeneration),
+              try remote.sendDraft("fresh", generation: fresh), sink.edits == [.text("fresh")] else {
+            throw Failure(detail: "Expected exactly one confirmed edit after resuming")
+        }
+        print("UIKit inactive menu blocked across input revocation, reconnect and resume")
     }
 
     private static func fileControls(_ size: CGSize) throws {
@@ -436,11 +517,18 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               let bar = frames["toolbar"], bar.height >= 44, bar.width > 0,
               let panel = frames["panel"], tolerance.contains(panel), panel.insetBy(dx: -1, dy: -1).contains(bar),
               (frames["sender"] != nil) == (mode != .view),
+              (frames["pointingMode"] != nil) == (mode == .desktop),
               (frames["directStart"] != nil) == (mode != .view),
               (frames["rate"] != nil) == mode.displays,
               (frames["zoom"] != nil) == mode.displays,
               (frames["pad"] != nil) == wantsPad, (frames["keyboard"] != nil) == permitsKeys,
               frames["unexpectedFocus"] == nil else { throw error }
+        if let tag = frames["pointingMode"] {
+            guard tolerance.contains(tag), bar.insetBy(dx: -1, dy: -1).contains(tag),
+                  tag.width >= 24, tag.height >= 12,
+                  let actions = frames["actions"], actions.width >= 43, actions.height >= 43,
+                  !tag.insetBy(dx: 1, dy: 1).intersects(actions) else { throw error }
+        }
         if let pad = frames["pad"] {
             guard tolerance.contains(pad), pad.width >= 248, !panel.intersects(pad) else { throw error }
         }

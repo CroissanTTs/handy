@@ -6,7 +6,9 @@ import SwiftUI
 struct TouchFixture: App {
     var body: some Scene {
         WindowGroup {
-            if CommandLine.arguments.contains("--files") {
+            if CommandLine.arguments.contains("--setup") {
+                Home()
+            } else if CommandLine.arguments.contains("--files") {
                 LocalFilePage()
             } else if CommandLine.arguments.contains("--rates") {
                 let mode: PCMode = CommandLine.arguments.contains("--controller") ? .control : .desktop
@@ -43,7 +45,7 @@ private struct RotationFixture: View {
         VStack {
             if windowed {
                 Button("Resize test viewport") { landscape.toggle() }.accessibilityIdentifier("resizeViewport")
-            } else if UIDevice.current.userInterfaceIdiom == .pad {
+            } else if #available(iOS 16, *), UIDevice.current.userInterfaceIdiom == .pad {
                 Button("Rotate test window") {
                     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                         .first { $0.activationState == .foregroundActive }

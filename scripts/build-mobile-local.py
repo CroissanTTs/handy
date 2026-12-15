@@ -92,8 +92,65 @@ def check_info(app, version):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     if (info.get("CFBundleIdentifier") != APP or info.get("CFBundleVersion") != version
             or info.get("UIDeviceFamily") != [1, 2] or info.get("CFBundleExecutable") != "HandyMobile"
-            or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"] or info.get("MinimumOSVersion") != "16.0"):
+            or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"] or info.get("MinimumOSVersion") != "15.0"):
         raise ValueError("应用标识、构建号、系统版本或设备族不符。")
+    # Xcode writes both records. A newer minimum in the executable would still
+    # prevent launch on an original 15.0 device even with a correct plist.
+    commands = subprocess.check_output(
+        ["xcrun", "vtool", "-show-build", str(app / "HandyMobile")], text=True)
+    versions = re.findall(r"^\s*minos\s+(\S+)\s*$", commands, re.MULTILINE)
+    platforms = re.findall(r"^\s*platform\s+(\S+)\s*$", commands, re.MULTILINE)
+    if (not versions or any(v not in {"15.0", "15.0.0"} for v in versions)
+            or len(platforms) != len(versions) or any(v.upper() not in {"IOS", "2"} for v in platforms)):
+        raise ValueError("可执行文件最低系统版本与 iOS 15.0 不符。")
+
+
+def check_voice_objects(lines):
+    """Reject newer deployment targets in the optional static, device-only archive."""
+    count = 0
+    command = ""
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 2:
+            continue
+        name, value = fields[:2]
+        if name == "cmd":
+            command = value
+        elif command == "LC_BUILD_VERSION" and name == "platform" and value.upper() not in {"2", "IOS"}:
+            raise ValueError("离线语音库不是 iOS 真机版本。")
+        elif ((command == "LC_BUILD_VERSION" and name == "minos")
+              or (command == "LC_VERSION_MIN_IPHONEOS" and name == "version")):
+            if not re.fullmatch(r"\d+(?:\.\d+){0,2}", value) or tuple(map(int, value.split("."))) > (15, 0, 0):
+                raise ValueError("离线语音库要求较高的系统版本，请先用标准版验证 iOS 15.0。")
+            count += 1
+            command = ""
+    if not count:
+        raise ValueError("无法核对离线语音库的最低系统版本。")
+
+
+def check_voice_runtime(runtime):
+    # Inspect only the optional device library, leaving the Mac and simulator versions independent.
+    library = runtime / "ios-arm64/libHandyWhisperRuntime.a"
+    with subprocess.Popen(["xcrun", "otool", "-arch", "arm64", "-l", str(library)],
+                          stdout=subprocess.PIPE, text=True, errors="replace") as tool:
+        check_voice_objects(tool.stdout)
+        if tool.wait():
+            raise ValueError("无法核对离线语音库的真机版本。")
+
+
+def check_target(version):
+    """Compile the checked-in arm64 target, including any prepared speech runtime."""
+    with tempfile.TemporaryDirectory(prefix="handy-ios15-") as directory:
+        # Do not pass IPHONEOS_DEPLOYMENT_TARGET here. That would mask project drift.
+        subprocess.run(["/usr/bin/xcodebuild", "-quiet", "-project", "AppleApp/Handy.xcodeproj",
+                        "-scheme", "HandyMobile", "-configuration", "Release", "-sdk", "iphoneos",
+                        "-destination", "generic/platform=iOS", "-derivedDataPath", directory,
+                        "-jobs", "1", "-parallel-testing-enabled", "NO",
+                        "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES", "CODE_SIGNING_ALLOWED=NO",
+                        "SWIFT_USE_PARALLEL_WHOLE_MODULE_OPTIMIZATION=NO", "SWIFT_USE_PARALLEL_WMO_TARGETS=NO",
+                        "SWIFT_COMPILATION_MODE=wholemodule",
+                        "OTHER_SWIFT_FLAGS=$(inherited) -j1 -num-threads 1", "build"], check=True)
+        check_info(Path(directory) / "Build/Products/Release-iphoneos/HandyMobile.app", version)
 
 
 def build_args(team, profile, derived):
@@ -135,7 +192,10 @@ def utc_now():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="verify existing Mac signature and local profiles only")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check", action="store_true", help="verify existing Mac signature and local profiles only")
+    checks.add_argument("--check-target", action="store_true",
+                        help="build and check the unsigned iOS 15.0 device target without a Mac app or profiles")
     args = parser.parse_args()
     if sys.platform != "darwin":
         raise ValueError("请在已安装 Xcode 的 Mac 上运行。")
@@ -146,6 +206,13 @@ def main():
     if not version:
         raise ValueError("无法读取构建号。")
     version = version[1]
+    runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework"
+    if not args.check and runtime.is_dir():
+        check_voice_runtime(runtime)
+    if args.check_target:
+        check_target(version)
+        print("HandyMobile 未签名设备构建通过，已核对 iOS 15.0 和两个设备族。")
+        return
     directory = ROOT / "build" / f"Apple-{int(version):03d}"
     mac = directory / "HandyMac.app"
     target = directory / "HandyMobile.app"
@@ -160,7 +227,7 @@ def main():
     if args.check:
         return
     require_empty(target)
-    voice = (ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework").is_dir()
+    voice = runtime.is_dir()
     derived = ROOT / ".tmp" / ("MobileVoice" if voice else "AppleMobileShared")
     if derived.resolve() != derived:
         raise ValueError("构建缓存目录不能指向其他位置。")

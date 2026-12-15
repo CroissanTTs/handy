@@ -30,7 +30,7 @@ struct FileReviewSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        HandyNavigation {
             List {
                 switch review.kind {
                 case .upload(let files):

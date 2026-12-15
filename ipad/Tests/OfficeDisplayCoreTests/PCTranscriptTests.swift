@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 @testable import OfficeDisplayCore
 
 final class PCTranscriptTests: XCTestCase {
@@ -22,6 +25,39 @@ final class PCTranscriptTests: XCTestCase {
             XCTAssertEqual(viewport.pixel(at: p)?.y, y)
         }
     }
+
+    #if canImport(SwiftUI)
+    func testPointerNoseStaysOnTheInputPixelAtEveryScale() throws {
+        let origin = DesktopPointer.path(at: .zero).boundingRect
+        for area in [CGSize(width: 320, height: 568), CGSize(width: 1194, height: 834),
+                     CGSize(width: 960, height: 640)] {
+            for stretch in [false, true] {
+                for scale in [1.0, 2.0, 4.0] {
+                    let zoom = DesktopZoom(scale: scale, center: CGPoint(x: 0.5, y: 0.5))
+                    let viewport = try XCTUnwrap(DesktopViewport(desktopWidth: 1920, desktopHeight: 1080,
+                        in: CGRect(origin: .zero, size: area), stretch: stretch, zoom: zoom))
+                    for (x, y) in [(0, 0), (960, 540), (1919, 1079)] {
+                        let point = try XCTUnwrap(viewport.position(x: x, y: y))
+                        let path = DesktopPointer.path(at: point)
+                        var tip: CGPoint?
+                        path.forEach { if case .move(let start) = $0 { tip = start } }
+                        // Path enumerates floating-point vertices at drawing precision.
+                        let drawn = try XCTUnwrap(tip)
+                        XCTAssertEqual(drawn.x, point.x, accuracy: 0.001)
+                        XCTAssertEqual(drawn.y, point.y, accuracy: 0.001)
+                        if viewport.pixel(at: point) != nil {
+                            XCTAssertEqual(viewport.pixel(at: drawn)?.x, x)
+                            XCTAssertEqual(viewport.pixel(at: drawn)?.y, y)
+                        }
+                        XCTAssertEqual(path.boundingRect.width, origin.width, accuracy: 0.001)
+                        XCTAssertEqual(path.boundingRect.height, origin.height, accuracy: 0.001)
+                        XCTAssertTrue(path.contains(CGPoint(x: point.x + 5, y: point.y + 8)))
+                    }
+                }
+            }
+        }
+    }
+    #endif
 
     func testWindowsSessions() throws {
         typealias Object = [String: Any]

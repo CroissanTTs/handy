@@ -98,5 +98,65 @@ class Measurements(unittest.TestCase):
             validate('link', 'phone', host, client)
 
 
+class SimulatorSelection(unittest.TestCase):
+    def test_new_device_refuses_an_unrelated_active_simulator(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        import json, tempfile, run
+        with tempfile.TemporaryDirectory() as tmp:
+            unrelated = {"name": "Other project", "state": "Booted"}
+            reply = json.dumps({"devices": {"runtime": [unrelated]}})
+            with patch.object(run, "sim", return_value=reply) as child:
+                with self.assertRaises(RuntimeError):
+                    run.new(Path(tmp), "pad")
+                child.assert_called_once_with("list", "devices", "--json")
+
+    def test_windows_peer_can_only_use_the_single_running_owned_simulator(self):
+        from unittest.mock import patch
+        from pathlib import Path
+        from uuid import uuid4
+        import json, tempfile, run
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            identifier = str(uuid4()).upper()
+            (folder / "device").write_text(json.dumps({"id": identifier, "kind": "pad"}))
+            own = dict(name=run.label(folder, "pad"), udid=identifier, state="Booted",
+                       deviceTypeIdentifier=run.device_type("pad"))
+            for devices in [[dict(own, name="another device")], [dict(own, state="Shutdown")],
+                            [dict(own, deviceTypeIdentifier=run.device_type("phone"))],
+                            [own, dict(own, name="other", udid=str(uuid4()).upper())]]:
+                with patch.object(run, "sim", return_value=json.dumps({"devices": {run.RUNTIME: devices}})):
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        run.active_peer(folder)
+            with patch.object(run, "sim", return_value=json.dumps({"devices": {run.RUNTIME: [own]}})):
+                self.assertEqual(run.active_peer(folder), (identifier, "pad"))
+
+    def test_reused_lab_is_idle_while_another_simulator_is_starting(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        from uuid import uuid4
+        import json, tempfile, run
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            identifier = str(uuid4()).upper()
+            (folder / "device").write_text(json.dumps({"id": identifier, "kind": "pad"}))
+            own = dict(name=run.label(folder, "pad"), udid=identifier, state="Booted",
+                       deviceTypeIdentifier=run.device_type("pad"))
+            other = dict(udid=str(uuid4()).upper(), state="Booting")
+            reply = json.dumps({"devices": {run.RUNTIME: [own], "other runtime": [other]}})
+            for action in ("boot", "install", "link"):
+                with self.subTest(action=action), patch.object(run, "sim", return_value=reply) as child:
+                    with self.assertRaisesRegex(RuntimeError, "another simulator"):
+                        run.run(folder, "pad", action)
+                    self.assertTrue(all(call.args == ("list", "devices", "--json")
+                                        for call in child.call_args_list))
+            # Disposing the lab must stay possible without touching the other device.
+            with patch.object(run, "sim", return_value=reply) as child:
+                run.run(folder, "pad", "dispose")
+                self.assertEqual([call.args for call in child.call_args_list], [
+                    ("list", "devices", "--json"), ("shutdown", identifier), ("delete", identifier)])
+                self.assertFalse((folder / "device").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

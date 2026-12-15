@@ -242,6 +242,13 @@ final class Remote: ObservableObject {
         sceneActivity(true)
         #endif
     }
+
+    #if os(iOS)
+    func fixtureEvent(_ event: PCEvent) {
+        precondition(target == "simulator.invalid" && address == target && session != nil)
+        accept(event)
+    }
+    #endif
     #endif
     private var check: PCHelloCheck?
     private var pairingKey: Curve25519.Signing.PrivateKey?

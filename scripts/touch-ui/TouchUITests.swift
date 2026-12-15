@@ -99,6 +99,53 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testIOS15WindowsInvitationRequiresReviewAndOnlyPinsTheAddress() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--setup", "--ios15-layout"]
+        app.launch()
+        let add = app.buttons["connection.add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        add.tap()
+        let link = app.secureTextFields["setup.link"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["setup.scan"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["setup.nearby"].firstMatch.exists)
+        // Synthetic QR text only. Never tap Scan, Discover or Connect.
+        link.tap()
+        link.typeText("lanremote://add?host=127.0.0.1&port=47989&fp=" + String(repeating: "ab", count: 32))
+        let review = app.buttons["核对链接"].firstMatch
+        if !review.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        review.tap()
+        let use = app.buttons["setup.use"].firstMatch
+        XCTAssertTrue(use.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["127.0.0.1"].firstMatch.exists)
+        use.tap()
+        let host = app.textFields["connection.host"].firstMatch
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        XCTAssertEqual(host.value as? String, "127.0.0.1")
+        XCTAssertTrue(app.buttons["取消二维码"].firstMatch.exists)
+        let route = app.switches["connection.preferDirect"].firstMatch
+        let pin = app.buttons["connection.pinHost"].firstMatch
+        XCTAssertEqual(route.value as? String, "0")
+        route.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertEqual(route.value as? String, "1")
+        if pin.label == "固定地址" { pin.tap() }
+        XCTAssertEqual(pin.label, "取消固定")
+        XCTAssertTrue(app.buttons["connection.connect"].firstMatch.isEnabled)
+        app.terminate()
+        app.launchArguments = ["--setup"]
+        app.launch()
+        XCTAssertTrue(host.waitForExistence(timeout: 8))
+        XCTAssertEqual(host.value as? String, "127.0.0.1")
+        XCTAssertEqual(route.value as? String, "0")
+        XCTAssertFalse(app.buttons["取消二维码"].firstMatch.exists)
+        XCTAssertEqual(pin.label, "取消固定")
+        pin.tap()
+        XCTAssertEqual(pin.label, "固定地址")
+    }
+
+    @MainActor
     func testCompactInputIsUnavailableWhenViewing() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -106,7 +153,12 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let toolbar = app.buttons["工具栏"].firstMatch
         XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["desktop.pointingMode"].exists)
+        XCTAssertFalse(app.buttons["desktop.fullPad"].exists)
         toolbar.tap()
+        XCTAssertEqual(toolbar.label, "工具")
+        XCTAssertGreaterThanOrEqual(toolbar.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(toolbar.frame.height, 44)
         XCTAssertFalse(app.buttons["desktop.quickInput"].exists)
         XCTAssertFalse(app.buttons["desktop.directStart"].exists)
         XCTAssertFalse(app.buttons["desktop.actions"].exists)
@@ -144,6 +196,16 @@ final class TouchUITests: XCTestCase {
 
     @MainActor
     func testCompactInputDraftAcrossOrientationChanges() throws {
+        try checkDraftRotation(legacy: false)
+    }
+
+    @MainActor
+    func testIOS15MenuKeepsOrderAndDraftDuringRotation() throws {
+        try checkDraftRotation(legacy: true)
+    }
+
+    @MainActor
+    private func checkDraftRotation(legacy: Bool) throws {
         continueAfterFailure = false
         let rotates = UIDevice.current.userInterfaceIdiom == .phone ||
             ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1"
@@ -153,7 +215,7 @@ final class TouchUITests: XCTestCase {
         defer { device.orientation = initial == .unknown ? .portrait : initial }
         device.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = legacy ? ["--rates", "--ios15-layout"] : ["--rates"]
         app.launch()
         let toolbar = app.buttons["工具栏"].firstMatch
         XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
@@ -168,8 +230,12 @@ final class TouchUITests: XCTestCase {
         XCTAssertLessThanOrEqual(keyboard.frame.maxY, batch.frame.minY + 1)
         XCTAssertLessThanOrEqual(batch.frame.maxY, voice.frame.minY + 1)
         batch.tap()
-        let draft = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
         let send = app.buttons["发送"].firstMatch
+        // The confirmation dialog may still be dismissing when the tap returns.
+        // Wait for the sender before resolving the SwiftUI editor type.
+        XCTAssertTrue(send.waitForExistence(timeout: 4))
+        let draft = legacy ? app.textViews["desktop.legacyDraft"].firstMatch :
+            (app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch)
         XCTAssertTrue(draft.waitForExistence(timeout: 4))
         draft.typeText("Handy")
         for landscape in [true, false] {
@@ -239,12 +305,23 @@ final class TouchUITests: XCTestCase {
 
     @MainActor
     func testDirectTypingKeepsSeparateDraft() {
+        directTyping(ios15: false)
+    }
+
+    @MainActor
+    func testIOS15DraftSurvivesDirectTyping() {
+        directTyping(ios15: true)
+    }
+
+    @MainActor
+    private func directTyping(ios15: Bool) {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates", "--text"]
+        app.launchArguments = ["--rates", "--text"] + (ios15 ? ["--ios15-layout"] : [])
         app.launch()
         let start = app.buttons["desktop.directStart"].firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 8))
+        if ios15 { XCTAssertTrue(app.textViews["desktop.legacyDraft"].firstMatch.exists) }
         let draft = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
         draft.tap()
         draft.typeText("Handy")
@@ -314,9 +391,20 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let start = app.buttons["desktop.fullPad"].firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 8))
+        let mode = app.staticTexts["desktop.pointingMode"].firstMatch
+        XCTAssertTrue(mode.isHittable)
+        XCTAssertEqual(mode.label, "直接触摸")
+        XCTAssertFalse(mode.frame.intersects(start.frame))
+        let pad = app.buttons["触控板"].firstMatch
+        pad.tap()
+        XCTAssertEqual(mode.label, "直接触摸和浮动触控板")
+        pad.tap()
+        XCTAssertEqual(mode.label, "直接触摸")
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
         start.tap()
         let exit = app.buttons["desktop.fullPadDone"].firstMatch
         XCTAssertTrue(exit.waitForExistence(timeout: 3))
+        XCTAssertFalse(mode.exists)
         XCTAssertFalse(app.buttons["发送"].firstMatch.exists)
         XCTAssertFalse(app.buttons["左键"].firstMatch.exists)
         let finger = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.65))
@@ -328,6 +416,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Int(events.label) ?? 0, 5)
         exit.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 3))
+        XCTAssertEqual(mode.label, "直接触摸")
     }
 
     @MainActor
@@ -400,7 +489,7 @@ final class TouchUITests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(values.last), y, accuracy: 4)
         }
         let fullPad = !windowed && UIDevice.current.userInterfaceIdiom == .pad
-        if fullPad, app.frame.width > app.frame.height { app.buttons["rotateWindow"].tap() }
+        if #available(iOS 16, *), fullPad, app.frame.width > app.frame.height { app.buttons["rotateWindow"].tap() }
         waitFor { surface.frame.height > surface.frame.width && surface.isHittable }
         if !windowed { XCTAssertGreaterThan(app.frame.height, app.frame.width) }
         surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
@@ -410,7 +499,7 @@ final class TouchUITests: XCTestCase {
         try checkPixel(200, 300)
         if windowed { app.buttons["resizeViewport"].tap() }
         else { device.orientation = .landscapeLeft }
-        if fullPad, app.frame.width < app.frame.height { app.buttons["rotateWindow"].tap() }
+        if #available(iOS 16, *), fullPad, app.frame.width < app.frame.height { app.buttons["rotateWindow"].tap() }
         waitFor { surface.frame.width > surface.frame.height && surface.isHittable }
         if !windowed { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
         point(0.75, 0.25).tap()

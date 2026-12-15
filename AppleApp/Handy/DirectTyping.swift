@@ -15,7 +15,7 @@ struct DirectTypingPanel: View {
     var body: some View {
         VStack(spacing: 3) {
             HStack {
-                Label("直输", systemImage: "keyboard").fontWeight(.semibold)
+                Label("直输", systemImage: "keyboard").font(.caption.weight(.semibold))
                 Text(verbatim: remote.address).truncationMode(.middle).privacySensitive()
                 Spacer(minLength: 0)
                 Text(remote.mode == .text ? "纯文字，不能退格" : "选字后立即发送")
@@ -53,7 +53,7 @@ struct DirectTypingPanel: View {
         }
         .padding(10)
         .frame(maxWidth: 540)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .handyPanel(16)
         .measuredForLayoutCheck("directPanel")
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

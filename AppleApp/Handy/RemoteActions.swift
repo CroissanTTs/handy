@@ -179,6 +179,7 @@ struct RemoteActions: View {
     @State private var note = ""
     @State private var playback: Task<Void, Never>?
     @State private var confirmsDelete = false
+    @Environment(\.colorScheme) private var scheme
 
     private var valid: Bool { remote.canInput && remote.actionToken == token }
     private var saved: [ActionRecipe] {
@@ -232,7 +233,7 @@ struct RemoteActions: View {
                 HStack {
                     ForEach(saved) { item in
                         Button(item.label) { title = item.label; macro = item.macro; note = "" }
-                            .tint(item.label == title ? Color.mint : Color.secondary)
+                            .tint(item.label == title ? HandyPalette(scheme: scheme).accent : Color.secondary)
                     }
                     Button("新建") { title = ""; macro = ""; note = "" }
                 }
@@ -275,7 +276,7 @@ struct RemoteActions: View {
     private var dictation: some View {
         VStack(alignment: .leading, spacing: 10) {
             if OfflineSpeech.available {
-                Text("Whisper Base · 本机识别").font(.subheadline).bold()
+                Text("Whisper Base · 本机识别").font(.subheadline.bold())
                 Picker("中文输出", selection: $voice.script) {
                     ForEach(OfflineSpeech.ChineseScript.allCases, id: \.self) { choice in
                         Text(choice.rawValue).tag(choice)
