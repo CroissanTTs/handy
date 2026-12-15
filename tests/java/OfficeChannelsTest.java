@@ -500,6 +500,22 @@ public final class OfficeChannelsTest {
             public String encodeBase64String(byte[] data){throw new AssertionError();}
         };
         String host=OfficeAuth.fingerprint(pin);
+        OfficeChannel mobile=new OfficeChannel();
+        mobile.offerRegions=mobile.offerEdit=mobile.offerSpatial=mobile.offerHighRefresh=true;
+        check(Arrays.equals(mobile.protocols(),new String[]{"handy-mobile-60-v1","handy-mobile-regions-v1","handy-mobile-edit-v1","handy-spatial-v1"}),"prefer high refresh with exact older fallbacks");
+        mobile.selectMobile("handy-mobile-60-v1");
+        check(mobile.highRefresh&&mobile.regions&&mobile.edit&&mobile.spatial,"60 preserves all negotiated mobile features");
+        mobile.selectMobile("handy-mobile-regions-v1");
+        check(!mobile.highRefresh&&mobile.regions&&mobile.spatial,"older hosts keep region support");
+        mobile.offerEdit=false;mobile.selectMobile("handy-mobile-60-v1");
+        check(!mobile.edit&&mobile.highRefresh&&!Arrays.asList(mobile.protocols()).contains("handy-mobile-edit-v1"),"viewer must never gain edit access");
+        mobile.offerHighRefresh=false;mobile.selectMobile("handy-mobile-60-v1");
+        check(!mobile.highRefresh&&!mobile.regions&&mobile.protocols()[0].equals("handy-mobile-regions-v1"),"no upgrade without mutual agreement");
+        mobile.offerHighRefresh=true;mobile.offerPcSplit=true;
+        check(Arrays.equals(mobile.protocols(),new String[]{"handy-pc-v4"}),"PC split stays independent");
+        check(OfficeConnection.supportsHighRefresh(59.94f)&&OfficeConnection.supportsHighRefresh(120f)
+                &&!OfficeConnection.supportsHighRefresh(50f)&&!OfficeConnection.supportsHighRefresh(0f)
+                &&!OfficeConnection.supportsHighRefresh(Float.NaN)&&!OfficeConnection.supportsHighRefresh(Float.POSITIVE_INFINITY),"real screen cadence eligibility");
         split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
         String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
         Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));

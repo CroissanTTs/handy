@@ -160,7 +160,7 @@ class InputTotals:
         if any(min(row) > 0 for row in pad):
             return '测试区收到了按下和松开。请再用普通空白文档核对点击与直接输入。'
         if not any(item[0] for item in rows):
-            return '尚未收到键鼠操作。Mac 请用「显示与控制」。'
+            return '尚未收到键鼠操作。请在控制端选择「显示与控制」。'
         if not any(item[0] for item in rows[1:]):
             return '已收到移动。请从远端在上方测试区各点一次左键和右键。'
         located,plain = self.button_forms()

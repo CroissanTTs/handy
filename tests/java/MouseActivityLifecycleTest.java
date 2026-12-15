@@ -125,7 +125,6 @@ public final class MouseActivityLifecycleTest {
         sources.put("android/widget/Toast.java","package android.widget;public class Toast{public static final int LENGTH_LONG=1;public static Toast makeText(android.content.Context c,String s,int d){return new Toast();}public void show(){}}");
         sources.put("android/widget/LinearLayout.java","package android.widget;public class LinearLayout extends android.view.ViewGroup{public static final int VERTICAL=1,HORIZONTAL=0;public int orientation;public LinearLayout(android.content.Context c){super(c);}public void setOrientation(int n){orientation=n;}public void setGravity(int n){}public static class LayoutParams extends android.view.ViewGroup.LayoutParams{public float weight;public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,float p){super(w,h);weight=p;}public void setMargins(int a,int b,int c,int d){}}}");
         sources.put("android/content/pm/ActivityInfo.java","package android.content.pm;public class ActivityInfo{public static final int SCREEN_ORIENTATION_PORTRAIT=1,SCREEN_ORIENTATION_LANDSCAPE=0,SCREEN_ORIENTATION_UNSPECIFIED=-1;}");
-        sources.put("android/app/Activity.java",sources.get("android/app/Activity.java").replace("public void setRequestedOrientation(int n){}","public int orientation=-1;public void setRequestedOrientation(int n){orientation=n;}"));
         String connection=sources.get("com/limelight/control/OfficeConnection.java")
                 .replace("void onCapabilities(boolean v);","default void onCapabilities(boolean v){}")
                 .replace("public OfficeConnection(android.content.Context c,String h,java.security.cert.X509Certificate p,Listener l){}","public final Listener listener;public int starts;public OfficeConnection(android.content.Context c,String h,java.security.cert.X509Certificate p,Listener l){listener=l;}")
@@ -311,7 +310,7 @@ public final class MouseActivityLifecycleTest {
                     &&frame(pad).labels.contains("传感器不可用"),"absent sensors cannot offer a bogus calibration step");
                 check(sensor.text.equals("重试传感器"),"sensor registration failure offers a direct retry");
                 sensors.available=true;sensor.performClick();
-                check(a.orientation==1&&sensors.active,"remote enters portrait and starts the wizard");
+                check(a.requested==1&&sensors.active,"remote enters portrait and starts the wizard");
                 var clicks=(android.view.View)get(a,"clicks");
                 var scrolling=(android.view.View)get(a,"scrolling");
                 check(clicks.getVisibility()==android.view.View.GONE&&scrolling.getVisibility()==android.view.View.GONE,
@@ -373,7 +372,7 @@ public final class MouseActivityLifecycleTest {
                 fresh.listener.onFrame(new OfficeFrame(1,true,true));Handler.drain();check(fresh.closed&&!state.ready,"unexpected media fails closed instead of turning mouse into a display");
                 check(controls.getVisibility()!=android.view.View.VISIBLE&&loading.retryEnabled,"mouse failure hides controls and offers retry");
                 loading.retry.run();check(get(a,"connection")!=null&&get(a,"connection")!=fresh&&!loading.retryEnabled,"mouse retry owns a fresh attempt");
-                a.onPause();a.onDestroy();check(a.orientation==-1,"leaving restores free phone orientation");
+                a.onPause();a.onDestroy();check(a.requested==-1,"leaving restores free phone orientation");
               }
             }
             """);

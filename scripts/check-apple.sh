@@ -7,7 +7,7 @@ swift test --package-path ipad
 swift build --package-path ipad --product HandyPreview
 
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-target="$(uname -m)-apple-ios16.0-simulator"
+target="$(uname -m)-apple-ios15.0-simulator"
 out="ipad/.build/handy-simulator"
 mkdir -p "$out"
 xcrun swiftc -sdk "$sdk" -target "$target" -parse-as-library \

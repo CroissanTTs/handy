@@ -12,7 +12,7 @@ import time
 from PIL import Image, ImageChops
 
 from windows.office_delta import (FrameChange, TileEncoder, TileRepair, MAX_FRAME, TILE,
-                                  PATCH, HEADER as PNG_HEADER, snapshot)
+                                  PATCH, HEADER as PNG_HEADER, snapshot, unchanged_outside)
 from windows.office_budget import ALLOWED_RATES, DEFAULT_BURST_BYTES
 
 VIDEO_HEADER = struct.Struct('!BBIHHHHBI')
@@ -247,6 +247,7 @@ class AdaptivePolicy:
         self._last_ack_ms = 0
         self._warm_samples = 0
         self._consecutive_video = 0
+        self._video_budget_waits = 0
         self._route_samples = None
         self._next_delay_cut = 0.0
         self._video_delivery = _VideoDelivery()
@@ -282,6 +283,21 @@ class AdaptivePolicy:
     def video_limit(self):
         with self.lock:
             return self._video_delivery.limit
+
+    def video_budget_limited(self):
+        with self.lock:
+            return self._video_budget_waits >= 3
+
+    def high_refresh_ready(self, *, video=False):
+        """A fast local socket alone cannot justify a faster capture clock."""
+        with self.lock:
+            if (self._warm_samples < 3 or self._preview_sequence is not None or self._constrained
+                    or self.drain_ewma >= .012 or self.queue_ewma >= .04 or self.ack_ewma >= .12
+                    or self.outstanding_bytes >= 131072 or (video and self._video_delivery.limit < _VideoDelivery.MAX)):
+                return False
+            # Small PNG edits can accumulate many frames of presentation debt
+            # without approaching the byte limit. Never accelerate a stalled UI.
+            return sum(not entry[2] for entry in self.history.values()) < 4 + round(self.ack_ewma * self.fps)
 
     def _back_off(self):
         # The first large ACK can arrive long before the socket actually
@@ -346,6 +362,7 @@ class AdaptivePolicy:
             self.byte_ewma=self.bandwidth_ewma=0.0
             self.min_rtt=None
             self._warm_samples=0
+            self._video_budget_waits = 0
             self._route_samples = None
             self._next_delay_cut = 0.0
             self.good=0
@@ -372,6 +389,8 @@ class AdaptivePolicy:
             self._video_delivery.reset_preview()
             self._video_delivery.reset_samples()
             self._consecutive_video = 0
+            self._warm_samples = 0
+            self._video_budget_waits = 0
             self._route_samples = None
             self._next_delay_cut = 0.0
             for record in self.history.values():
@@ -416,8 +435,14 @@ class AdaptivePolicy:
             if preview and self.strategy is not None:
                 self._preview_sequence = sequence
 
-    def drained(self, size, elapsed):
+    def drained(self, size, elapsed, *, budget_wait=0.):
         with self.lock:
+            # Deliberate token waits count only toward the AVC cadence probe.
+            # They never enter socket pressure or delivery rate estimates.
+            if self._consecutive_video and budget_wait >= .01:
+                self._video_budget_waits = min(3, self._video_budget_waits + 1)
+            else:
+                self._video_budget_waits = 0
             if elapsed >= .08:
                 self._small_receipts.clear()
                 self._interactive_flight = 0
@@ -658,6 +683,8 @@ class AdaptiveEncoder:
         self.video_fps = None
         self._bounded_video = False
         self._picture_times = deque(maxlen=90)
+        self._fast_picture_at = None
+        self._lower_cadence_at = None
         self.video_parameter_time = 0.0
         self.image_cost_ewma = self.image_rate_ewma = 0.0
         self.image_cost_time = None
@@ -678,6 +705,7 @@ class AdaptiveEncoder:
         self._prime_sample = None
         self.mobile_tiles = False  # v4 accepts exact progressive repairs over a JPEG base.
         self.regions = False
+        self.mobile_60 = False
         self._window = None
         self.dict_tiles = False  # optional, explicitly negotiated by v4 viewers
         self._video_region = False
@@ -696,6 +724,9 @@ class AdaptiveEncoder:
             raise ValueError('Unsupported media rate')
         changed = strategy != self.strategy
         leaving_low_rate = self.limit_kbps <= 1024 < limit_kbps
+        if self.mobile_60 and (changed or self.limit_kbps != limit_kbps or self.compact_video != compact_video):
+            self._picture_times.clear()
+            self._fast_picture_at = self._lower_cadence_at = None
         self.strategy, self.limit_kbps = strategy, limit_kbps
         self.compact_video = compact_video
         self.policy.configure_strategy(strategy)
@@ -722,6 +753,7 @@ class AdaptiveEncoder:
         clone = TileEncoder()
         clone.previous, clone.cursor = source.previous, source.cursor
         clone.sequence = source.sequence
+        clone.last_scroll = source.last_scroll
         clone.cache = source.cache.copy()
         clone.dictionary = source.dictionary
         clone.sources = source.sources.copy()
@@ -762,6 +794,7 @@ class AdaptiveEncoder:
         self.video_parameters = None
         self.video_fps = None
         self._picture_times.clear()
+        self._fast_picture_at = self._lower_cadence_at = None
 
     def configure_video(self, enabled, decode_failed=False):
         """Configure capability, distinguishing a decoder error from user pause.
@@ -826,6 +859,11 @@ class AdaptiveEncoder:
             retained = self._repair.region
         if self.lossy and not retained:
             return None
+        # While the movie plays, its whole existing extent is already shown
+        # on the video layer. Only outside pixels can enlarge that extent.
+        if (change is None and self.mobile_60 and retained and not preview
+                and unchanged_outside(self.previous, image, retained)):
+            return retained
         # Fast motion classification samples pixels. It cannot prove that
         # another pixel (such as a caret) outside a movie is unchanged.
         box = (change or FrameChange(self.previous, image)).box
@@ -849,7 +887,46 @@ class AdaptiveEncoder:
             return None
         return left, top, right-left, bottom-top
 
-    def _h264(self, image, cursor, now, window=None):
+    def _picture_rate(self, now, changed):
+        # Sampling at 60 Hz doesn't make a 30 Hz movie a 60 Hz one. Changing
+        # the AVC cadence changes the SPS and may restart a hardware decoder.
+        times = self._picture_times
+        while times and now - times[0] > 1.25:
+            times.popleft()
+        if changed:
+            times.append(now)
+        duration = now - times[0] if times else 0
+        return (len(times) - 1) / duration if duration >= .85 else 0
+
+    def _mobile_video_fps(self, now, changed, sampling, full_rate):
+        rate = self._picture_rate(now, changed)
+        # A movie may speed up in an already warm 30 Hz stream. Five actual
+        # changes in 77 ms establish demand before the larger 30 Hz pictures
+        # use up the burst. Retain that evidence through the IDR cooldown.
+        if changed and len(self._picture_times) >= 5 and now - self._picture_times[-5] <= 4 / 52:
+            self._fast_picture_at = now
+        if not full_rate or sampling < 45 or not rate:
+            return 30
+        # Require clean receipts for every promotion. A single late ACK
+        # should not restart a working decoder. Sustained slower presentation
+        # is reflected in the picture rate and the independent bitrate cap.
+        ready = self.policy.high_refresh_ready(video=True)
+        if sampling >= 60 and (ready or self.video_fps == 60):
+            fast = now - self._fast_picture_at if self._fast_picture_at is not None else float('inf')
+            limited = self.video_fps in (30, 45) and fast <= 2 and self.policy.video_budget_limited()
+            # Coalesce a fast warm-up with the bitrate increase even while the
+            # 1.25 s average still includes the original 30 Hz samples.
+            if rate >= (47 if self.video_fps == 60 else 50) or (fast <= .4 and rate >= 39) or limited:
+                return 60
+        if self.video_fps in (45, 60):
+            # When a 60 Hz clip changes to 30 Hz the longer average passes
+            # through 45. Check the latest 400 ms before paying for two IDRs.
+            if self.video_fps == 60 and sum(now - t <= .4 for t in self._picture_times) <= 14:
+                return 30
+            return 45 if rate >= 34 else 30
+        return 45 if ready and rate >= 39 else 30
+
+    def _h264(self, image, cursor, now, window=None, *, changed=True):
         # Feedback maps to broad bands, sampled at most every two seconds.
         sampling, quality = self.policy.settings()
         constrained = self.strategy in ('auto', 'video') and self.policy.constrained()
@@ -881,21 +958,36 @@ class AdaptiveEncoder:
         # rate-control cadence only at the top feedback band. The token
         # bucket, lossless repair and actual desktop dimensions do not change.
         fps = 30
-        if (self.strategy in ('auto', 'video') and bitrate == 4000000
-                and sampling >= 45 and size[0] * size[1] <= 1920 * 1080):
-            fps = 60 if self.strategy == 'video' and sampling >= 60 else 45
-        if self.strategy == 'auto' and (self.pc_tiles or self.mobile_tiles):
-            # Capturing 60 times a second does not make a 30 Hz clip 60 Hz.
-            # Changing the declared AVC cadence changes the SPS, which can
-            # force an expensive decoder restart even at identical geometry.
-            times = self._picture_times
-            while times and now - times[0] > 1.25:
-                times.popleft()
-            times.append(now)
-            duration = now - times[0]
-            threshold = 34 if self.video_fps == 45 else 39
-            if duration < .85 or len(times)-1 < threshold * duration:
-                fps = 30
+        eligible = (self.strategy in ('auto', 'video') and size[0] * size[1] <= 1920 * 1080)
+        if eligible and self.mobile_tiles and self.mobile_60 and self.limit_kbps == 4096:
+            full_rate = 2000000 if scaled else 4000000
+            # Leave room for the first motion observations on a warm desktop.
+            # 30 Hz at the full bitrate could otherwise exhaust all the tokens.
+            if self.video_encoder is None and self.policy.max_fps >= 60 and self.policy.high_refresh_ready(video=True):
+                bitrate = min(bitrate, full_rate // 2)
+            fps = self._mobile_video_fps(now, changed, sampling, bitrate == full_rate)
+            if (self.video_fps == 30 and fps < 60 and bitrate == full_rate
+                    and self.video_parameters[2] < bitrate and self.policy.max_fps >= 60
+                    and sampling >= 39 and now - self.video_parameter_time < 2.75):
+                # One decoder reset instead of two while sampling climbs
+                # past the intermediate 45 Hz band after a cold first frame.
+                fps, bitrate = self.video_fps, self.video_parameters[2]
+            if (self.video_fps in (45, 60) and fps < self.video_fps
+                    and bitrate == full_rate and sampling >= 45):
+                # Never relax actual pacing, queue limits or rate caps. Wait
+                # only on changing the nominal AVC clock, which costs an IDR.
+                if self._lower_cadence_at is None:
+                    self._lower_cadence_at = now
+                if now - self._lower_cadence_at < .65:
+                    fps = self.video_fps
+            else:
+                self._lower_cadence_at = None
+        else:
+            if eligible and bitrate == 4000000 and sampling >= 45:
+                fps = 60 if self.strategy == 'video' and sampling >= 60 else 45
+            if self.strategy == 'auto' and (self.pc_tiles or self.mobile_tiles):
+                if self._picture_rate(now, True) < (34 if self.video_fps == 45 else 39):
+                    fps = 30
         if constrained and self.mobile_tiles:
             # The 12 Hz emergency cadence gets a full 1/12 s per picture,
             # instead of encoding at 30 Hz and discarding most of its budget.
@@ -1270,7 +1362,11 @@ class AdaptiveEncoder:
             # TileEncoder owns a complete immutable pixel snapshot already.
             # Avoid another whole-screen difference and two extra RGB copies.
             self.tiles.sequence=self.sequence
-            frames=[(b'F',body) for body in self.tiles.encode(image,cursor,trim_tiles=self.pc_tiles or self.mobile_tiles)]
+            change = None
+            if self.mobile_60 and self.tiles.last_scroll and image.mode == 'RGB':
+                change = FrameChange(self.previous, image, hint=self.tiles.last_scroll)
+            pixels = self.tiles.encode(image, cursor, change=change, trim_tiles=self.pc_tiles or self.mobile_tiles)
+            frames = [(b'F', body) for body in pixels]
             self.sequence=self.tiles.sequence
             self.previous,self.cursor=self.tiles.previous,cursor
             self._cost_tiles=self._copy_tiles(self.tiles)
@@ -1285,7 +1381,9 @@ class AdaptiveEncoder:
             # A repeated capture between two moving pictures is normal when
             # the video frame rate is lower than the desktop polling rate.
             self._quiet_since = None
-        change = None if resized or motion else FrameChange(self.previous, image)
+        hint = self.tiles.last_scroll if self.mobile_60 and not self.lossy else None
+        region = self._window if self.mobile_60 and self.video_encoder is not None else None
+        change = None if resized or motion else FrameChange(self.previous, image, hint=hint, window=region)
         changed = resized or motion or change.box is not None
         if changed:
             self.last_change = now
@@ -1462,7 +1560,7 @@ class AdaptiveEncoder:
         if use_video:
             if not changed and cursor == self.cursor:
                 return []
-            frames = self._h264(image, cursor, now, self._motion_window(image, change))
+            frames = self._h264(image, cursor, now, self._motion_window(image, change), changed=changed)
             if frames:
                 if broad and self._motion_probe is None:
                     self._motion_probe = now

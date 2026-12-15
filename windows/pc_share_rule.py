@@ -99,5 +99,5 @@ class TemporaryRule:
                 self.next_probe = now + 10
                 return False, '暂时无法核实规则状态，可随时停止测试。'
         if self.enforced:
-            return False, '已确认临时放行，仅限指定的 Mac。'
+            return False, '已确认临时放行，仅限指定设备。'
         return False, '等待管理员确认或核实临时规则…'

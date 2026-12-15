@@ -1,73 +1,54 @@
-# 在 Mac 上接续 Handy 开发
+# iPad 先连 Windows，安卓手机当遥控器
 
-> [Swift 包](../ipad/) 已包含本地预览、协议封包、坐标映射和测试。Mac、iPad、iPhone 的联网控制与文件传输还在开发计划中，详见[跨平台开发与验收清单](roadmap.md)。
+第一轮只用三台设备。iPad 和安卓手机分别向 Windows 建立加密连接，双方各自授权。Mac 用于编译、签名和调试 Apple 客户端，运行时可以关机。无需先打通 iPad 到 Mac，也无需新增服务器。
 
-第一阶段要在 iPad 上查看 Windows 桌面，同时用 Android 手机控制 Windows 光标。两台移动设备各自连接 Windows，分别获得授权。GitHub 用于同步开发，设备间通信走可信局域网或现有虚拟局域网。
-
-| 设备 | 第一阶段用途 | 会话角色 |
+| 设备 | 第一次选什么 | 在哪里看结果 |
 | --- | --- | --- |
-| Windows | 采集桌面、发画面、执行输入 | 接收端 |
-| iPad | 播放完整桌面画面、显示光标 | `display` |
-| 安卓 | 遥控器、触控鼠标 | `controller` |
+| Windows 完整版 | 打开 `LANRemote.exe`，在接收页点「开始接收」 | 地址、二维码和新设备授权 |
+| iPad | 「连接电脑」选「仅显示」 | 全屏桌面和 Windows 光标 |
+| 安卓手机 | 同一台 Windows 下选「鼠标 → 遥控器」 | 按提示对准 iPad 实际画面三点 |
 
-## Windows 侧交付
+## 在 Mac 准备 iOS 15.0 与 iPadOS 15.0 版本
 
-- [x] Office v3 支持同一台 Windows 上的一条显示连接和独立鼠标连接并存。双连接、角色约束和按键释放有 Python 回环测试。
-- [x] 安卓「鼠标 → 遥控器」可切换校准参照为 iPad。切换会释放按键，并从中心重新开始校准。
-- [x] [`ipad/`](../ipad/) 包含 Swift Package、协议封包、桌面比例和光标的坐标映射、SwiftUI 画面容器、合成画面示例与测试。
-- [ ] iPad 配对、真实网络画面和真机协同待在 Mac 完成。iPad 示例里的校准点是本地预览。
+本分支的 `ipad/` 是协议与布局预览。完整 App 在 Apple 分支。本次把构建 39 的工程、依赖、设备检查脚本、布局和扫码路径一起调整为最低 15.0。此前导出的 16.0 安装包不会自动兼容 15.0。
 
-## Mac 上的第一个构建
-
-需要 macOS 13+、Swift 5.9+ 及带有 iOS Simulator SDK 的 Xcode。首次运行 Xcode 时先完成组件安装。已克隆项目的开发者从仓库根目录的 `bash` 命令开始。
+- 已收到整合工程压缩包时，解压后进入包含 `AppleApp` 的目录，直接跳到「编译和安装」。包内已含补丁，不能重复打。
+- 通过 Git 接手时，在新目录执行以下命令。补丁对应 `codex/apple` 的 `afccd2c443587bb11c8e2747eebb33e7f4c807c7`。保留自己的开发分支，先验证这份基线。若未来将它移到更新的 Apple 提交，先核对差异。
 
 ```bash
-git clone https://github.com/CroissanTTs/handy.git
-cd handy
+git clone --branch codex/apple https://github.com/CroissanTTs/handy.git handy-ios15
+cd handy-ios15
+git switch -c local/ios15-build39 afccd2c443587bb11c8e2747eebb33e7f4c807c7
+git show origin/codex/windows:patches/apple-ios15-build39.patch > .git/handy-ios15.patch
+git apply --check .git/handy-ios15.patch && git apply .git/handy-ios15.patch
+git diff --check
+```
+
+### 编译和安装
+
+选择同时支持 **15.0 部署和真机调试** 的 Xcode，例如 Xcode 26.5。Xcode 27 系列仍能生成以 15.0 为目标的应用，但其设备调试支持从 17 开始。先根据本机 macOS 版本核对 [Apple 的 Xcode 兼容表](https://developer.apple.com/xcode/system-requirements)。
+
+```bash
 bash scripts/check-apple.sh
-swift run --package-path ipad HandyPreview
+python3 scripts/build-mobile-local.py --check-target
+python3 scripts/check-mobile-layout.py
+open AppleApp/Handy.xcodeproj
 ```
 
-检查脚本运行 Swift 测试、编译 Mac 预览并用 iOS 模拟器 SDK 检查 Swift 源码。预览窗口展示本地合成桌面，按「预览校准」循环切换中心、左上角和右下角。缩放窗口时确认三个点落在画面内。结束预览后，执行 `open ipad/Package.swift` 在 Xcode 中继续工作。
+1. 第一条运行 Swift 检查，第二条生成未签名的 arm64 设备构建并检查最低系统与设备族，第三条检查布局。先测标准版。附加的离线语音库也要兼容 15.0。
+2. 在 Xcode 选 `HandyMobile`，设置本机签名团队，选择接好的 iPad 并运行。此路径无需先打包或启动 HandyMac。开发证书、描述文件、配对信息和设备标识只留在本机。
+3. 允许 iPad 的局域网访问。扫码仅在需要时允许相机。15.0 和不支持新扫描器的设备使用 AVFoundation。无法扫码时直接填写 Windows 地址，默认端口为 TCP 47993。iOS 的附近发现依赖 Bonjour，Windows 没出现时不必一直等搜索。
 
-### 在 iPad 或 iPhone 模拟器中打开界面
+## 首次连接与协同
 
-1. 仓库中暂未包含 iOS App 工程。在 Xcode 建一个 iOS SwiftUI App，最低版本设为 iOS 16，把项目放在仓库根目录下的 `AppleApp/`。将 `ipad/` 作为本地 Swift Package 依赖并给 App target 加入 `OfficeDisplayCore`。把 [`LANRemotePreviewApp.swift`](../ipad/Example/LANRemotePreviewApp.swift) 加入 target，保留这一个 `@main`。
-2. 选 iPad 或 iPhone 模拟器启动示例。切换横竖屏，核对桌面比例、黑边和校准点。
-3. 加入真实网络功能时，为 target 设置 `NSLocalNetworkUsageDescription`。用实体设备核对局域网授权、Windows 配对和重连。模拟器适合先验证布局和解码，传感器操作、校园网和实时画面用真机验收。
+1. Windows 开启完整版接收。若使用 Tailscale，选择这台 Windows 的虚拟局域网地址。独立版 HandyPC 限定单台对端和临时接收时间，不适用于本次三设备组合。两版避免同时监听。
+2. iPad 扫码或输入 Windows IP，选择「仅显示」并连接。两端安全码一致后在 Windows 点「允许连接」，在 iPad 点「安全码一致，保存并连接」。指纹变化先在两端核验。若校园网代理影响握手，可在网络允许的前提下勾选「为此地址优先直连」。此选项只对当前地址生效。
+3. 先用静态文字、滚动、窗口视频测试 iPad 的持续刷新。保留 Windows 原分辨率，用双指缩放检查边缘。iPad 允许输入、文件或剪贴板之前，单独验证显示。
+4. 安卓在「鼠标」入口选择遥控器和 iPad 参照，依次对准画面中心、左上和右下。以 Windows 内容边缘为准，忽略留黑。移动 iPad、改变方向或更换站位后重做校准。无需在安卓再开一条桌面视频。
+5. 再切到「显示与控制」单独验证 iPad 的左键、右键、拖拽、中文输入和键盘弹出布局。按需验证文件授权、上传和多选下载。最后再扩展到 iPad 连接 Mac。
 
-[Xcode 模拟器与真机运行](https://developer.apple.com/documentation/Xcode/running-your-app-on-simulated-or-physical-devices) · [Xcode 本地 Swift Package](https://developer.apple.com/documentation/xcode/organizing-your-code-with-local-packages) · [Apple 局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
+## 验收边界
 
-## 原生连接实现顺序
-
-建议第一项任务是用同一个 Apple 设备身份打通首次授权、桌面和文件连接。先阅读 [Windows 电脑配对](../windows/pc_pairing.py)、[主控端](../windows/pc_client.py)和[文件传输](../windows/file_transfer.py)，验证是否可以共用现有 Ed25519 授权流程。当前 [OfficeWire](../ipad/Sources/OfficeDisplayCore/OfficeWire.swift) 仅实现下方 Android 兼容方案的部分封包，没有注册设备或建立 TLS 连接。两种认证消息不能混用。
-
-1. **设备身份。** iPad 创建独立 RSA 身份并将私钥保存在 Keychain。从 Windows 二维码取得主机指纹，要求 Windows 本机确认此设备，绑定当前请求及客户端证书。把已批准证书接入现有 Windows 授权与吊销流程。开发期使用合成身份做回环测试。
-2. **会话。** 使用 TLS 1.2+ 直连主机 TCP 47993。握手阶段核对实际叶证书，使用其 DER SHA-256 校验 `hello.host`。用 iPad 私钥以 RSA PKCS#1 v1.5 和 SHA-256 签名 `LRO1\n<host>\n<nonce>`。依次发送 `auth` 与 `config`，处理 `ready`、实际 `state` 尺寸、错误和掉线，收到 `ping` 后及时发送 `pong`。生产握手实现还须严格校验 JSON 键、报文类型和读写时限。
-3. **第一幅和后续画面。** 初版请求 `role=display, strategy=office, display=true, adapt=false, video=false`。先解首帧 `V` JPEG，再实现 `F` 的 PNG、缓存引用和滚动复制。按序验证序号与尺寸，完整批次到齐后提交到屏幕，并同步光标的位置和可见状态。保留 Windows 原分辨率，iPad 等比完整显示。H.264 留到办公链路通过验收后。
-4. **显示权限。** 当前 v3 的 `display` 角色还供安卓桌面控制使用，主机会接收其键鼠输入。iPad 第一版客户端只发连接与保活报文。若要求 Windows 强制 iPad 只能看，按已授权设备身份加服务端权限，并由 Windows 拒绝这类设备的输入报文。
-5. **三点配合。** 手机选择「参照：iPad」，启用传感器。等 iPad 上的 Windows 光标实际出现在目标位置，将手机顶端对准该点，再点手机上的确认。顺序为中心、画面左上、画面右下。以实际画面边缘为准，略过黑边。换站位、移动 iPad 或改变其窗口或方向后重新校准。实机联调再决定是否加入显示端校准标记及几何变化提醒。
-
-实现参照 [Windows 会话](../windows/office_server.py)、[图块编码](../windows/office_delta.py)、[媒体切换](../windows/office_adaptive.py)、[多连接与角色回环](../tests/test_office_session_v3.py)。安卓解析和配对流程随 [Android 补丁](../patches/android.patch) 一起提交。
-
-## 真机验收清单
-
-- [ ] iPad 首次需 Windows 批准，拒绝、证书不匹配、撤销后都无法继续看画面。
-- [ ] iPad 持续刷新办公页面，安卓同时操作。手机进入鼠标页时 Windows 保持当前分辨率。
-- [ ] 依次确认三点后，点中画面中心及四角附近的测试目标。按住左键拖拽、松手、右键和滚动都能在 iPad 画面上看到结果。
-- [ ] iPad 旋转或移动后能重新校准。iPad 短暂离线时手机仍可控制 Windows，手机断开时 Windows 释放其按键，iPad 继续显示。
-- [ ] 先在普通局域网通过，再使用三台设备各自加入的同一虚拟局域网复测。记录首屏、持续刷新、操作延迟和流量。
-
-## Windows 与 Mac 同步
-
-两台电脑各自克隆同一仓库。开始一项新工作前，在工作区干净时更新 `main`，再从它创建分支。下面以 Apple 配对为例。
-
-```bash
-git switch main
-git pull --ff-only
-git switch -c feature/apple-pairing
-```
-
-提交后用 `git push -u origin feature/apple-pairing` 共享分支，通过 PR 合并。另一台电脑可用 `git fetch origin` 和 `git switch --track origin/feature/apple-pairing` 首次接手。运行数据、配对证书、私钥、日志、安装包和签名文件都留在本地。
-
-Windows 端改动放在 `windows/`，Apple 共享代码和测试放在 `ipad/`。如需对照 Android 实现，安装 Python 3.10+ 后在仓库根目录运行 `python3 scripts/prepare.py --android-source-only`。生成的 `android/` 是独立的上游工作目录，外层 Git 忽略它。修改 Android 后须将新增源文件和已有改动一起导出至 `patches/android.patch`，核对文件清单，避免导出签名、依赖或生成物。提交前在干净副本验证还原。
+- [Windows 回环用例](../tests/test_ipad_windows_session.py) 使用合成身份、画面和输入，覆盖首次拒绝与批准、仅显示、安卓同时控制、三点校准、断开释放、重连和独立输入。Apple 使用 PC 身份与握手，安卓保持自己的授权，两条连接无需共享私钥。
+- Windows 侧测试无法代替 Swift 编译、签名、相机、局域网授权和 iPadOS 15.0 真机。上机时分别记录首屏耗时、持续显示、旋转和后台重连。测试一端断开时另一端是否如常工作，并确认撤销后无法重连。
+- Android 的 60 Hz 协商在 Windows 完整版与新版安卓间生效。Apple 首轮验收继续使用 PC 协议，不据此推断 iPad 已达 60 帧。

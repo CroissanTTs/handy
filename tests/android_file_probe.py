@@ -1,4 +1,4 @@
-"""One disposable HandyPure013 AVD, isolated provider and synthetic loopback file service."""
+"""One disposable HandyPure013 or HandyPerf014 AVD, isolated provider and synthetic loopback file service."""
 import argparse
 import base64
 import json
@@ -151,8 +151,8 @@ def verify(host, volume, info, *, render=False):
 
 
 def run(lab, *, render=False, preauthorized=False):
-    if lab.execute('shell', 'getprop', 'ro.boot.qemu.avd_name') != 'HandyPure013':
-        raise ValueError('Requires a disposable HandyPure013 emulator.')
+    if lab.execute('shell', 'getprop', 'ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
+        raise ValueError('Requires a disposable HandyPure013 or HandyPerf014 emulator.')
     with tempfile.TemporaryDirectory(prefix='handy-file-avd-') as folder:
         data, volume = Path(folder) / 'receiver', Path(folder) / 'volume'
         populate(volume)

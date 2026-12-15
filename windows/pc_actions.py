@@ -4,7 +4,8 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from windows import pc_combo, voice_input
-from windows.pc_ui import BG, CARD, MINT, MUTED, TEXT, button, line, panel, row
+from windows.host_ui import DARK, LINE, TINT
+from windows.pc_ui import BG, CARD, MINT, MUTED, TEXT, _section, _theme, button, panel, row, scroll_when_needed
 
 
 def open_actions(viewer):
@@ -19,12 +20,18 @@ def open_actions(viewer):
     return viewer.actions_panel
 
 
-def editor(parent, rows=6):
-    field = tk.Text(parent, height=rows, bg='#101e31', fg=TEXT, insertbackground=MINT,
-                    selectbackground='#22545f', relief='flat', font=('Microsoft YaHei UI',11),
-                    padx=12, pady=9, wrap='word', undo=True, maxundo=40, highlightthickness=1,
-                    highlightbackground='#273852', highlightcolor=MINT)
-    field.pack(fill='both',expand=True,pady=(6,9))
+def editor(parent):
+    """Give the draft the remaining space, never the space for Run or Stop."""
+    theme = _theme(parent)
+    area = tk.Frame(parent, bg=DARK, highlightthickness=1, highlightbackground=LINE)
+    area.pack(fill='both', expand=True, pady=(theme.u(8), theme.u(10)))
+    field = tk.Text(area, width=1, height=1, bg=DARK, fg=TEXT, insertbackground=MINT,
+                    selectbackground=TINT, selectforeground=TEXT, relief='flat', font=theme.font(15),
+                    padx=theme.u(14), pady=theme.u(10), wrap='char', undo=True, maxundo=40,
+                    spacing1=theme.u(2), spacing3=theme.u(2),
+                    highlightthickness=1, highlightbackground=DARK, highlightcolor=MINT)
+    scroll_when_needed(field)
+    field.pack(fill='both', expand=True)
     return field
 
 
@@ -33,24 +40,24 @@ class Actions:
         self.viewer = viewer
         self.closed = False
         self.recorder = None
-        self.window, box = panel(viewer.window, '组合与语音   ·   ' + viewer.address)
-        self.window.title('组合与语音   ·   ' + viewer.address + '   ·   Handy')
+        self.window, box = panel(viewer.window, '组合与语音  ·  ' + viewer.address, layout='actions')
+        theme = self.theme = _theme(self.window)
         self.window.transient(viewer.window)
-        self.window.geometry('850x560')
-        self.window.minsize(775,510)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.window.bind('<Escape>', self.escape)
         self.window.bind('<Destroy>', self.destroyed, add='+')
         self.window.bind('<FocusOut>', self.focus_out, add='+')
         header = row(box)
-        self.tabs = [button(header, label, lambda n=i:self.select_tab(n)) for i,label in
-                     enumerate(('组合操作','语音输入'))]
-        line(header, '当前设备    ' + viewer.address, 10, MINT).pack(side='right')
+        self.tabs = [button(header, label, lambda n=i: self.select_tab(n)) for i, label in
+                     enumerate(('组合操作', '批量输出与语音'))]
+        theme.label(header, '当前电脑   ' + viewer.address, 13, MINT, BG,
+                    wraplength=theme.u(350)).pack(side='right')
         self.note = tk.StringVar(self.window)
-        status = row(box, (8,0))
+        status = row(box, (theme.u(12), 0))
         status.pack_configure(side='bottom')
-        button(status,'完成',self.close,side='right')
-        line(status,'',10,MINT,textvariable=self.note,wraplength=615).pack(side='left')
+        button(status, '完成', self.close, side='right', style='Outline.TButton')
+        theme.label(status, color=MUTED, bg=BG, size=13, textvariable=self.note,
+                    wraplength=theme.u(500)).pack(side='left')
         self.pages = [tk.Frame(box, bg=BG) for _ in self.tabs]
         self.favorites = pc_combo.Favorites(viewer.hub.data)
         self.presets = {}
@@ -60,67 +67,73 @@ class Actions:
         self.select_tab(0)
         self.reload()
         self.window.focus_set()
-        self.window.after(80,self.poll)
+        self.window.after(80, self.poll)
 
     def combo_page(self, parent):
-        left = tk.Frame(parent,bg=CARD,padx=10,pady=10)
-        left.pack(side='left',fill='y',padx=(0,14))
+        t = self.theme
+        left = _section(parent, side='left', padding=(14, 14))
+        left.master.pack_configure(fill='y')
         head = row(left)
-        line(head,'本机收藏',11,MINT).pack(side='left')
-        button(head,'刷新',self.reload,side='right')
-        self.saved = tk.Listbox(left, bg=CARD,fg=TEXT,selectbackground='#285064',selectforeground=MINT,
-                               activestyle='none',exportselection=False,width=18,height=7,
-                               borderwidth=0,highlightthickness=0,font=('Microsoft YaHei UI',12))
-        self.saved.pack(fill='both',expand=True,pady=10)
-        self.saved.bind('<<ListboxSelect>>',lambda e:self.load())
-        self.saved.bind('<Double-Button-1>',lambda e:self.run_selected(e))
+        t.label(head, '本机收藏', 15, bold=True).pack(side='left')
+        button(head, '刷新', self.reload, side='right', style='Quiet.TButton')
+        self.saved = tk.Listbox(left, bg=CARD, fg=TEXT, selectbackground=TINT, selectforeground=MINT,
+                                activestyle='none', exportselection=False, width=16, height=1,
+                                borderwidth=0, highlightthickness=0, font=t.font(15))
+        self.saved.pack(fill='both', expand=True, pady=t.u(12))
+        self.saved.bind('<<ListboxSelect>>', lambda e: self.load())
+        self.saved.bind('<Double-Button-1>', lambda e: self.run_selected(e))
         edit = row(left)
-        button(edit,'新建',self.new)
-        button(edit,'删除',self.remove)
-        right=tk.Frame(parent,bg=BG)
-        right.pack(side='left',fill='both',expand=True)
-        head=row(right)
-        self.title=ttk.Entry(head)
-        self.title.pack(side='left',fill='x',expand=True,padx=(0,6))
-        button(head,'保存到本机',self.save)
+        button(edit, '新建', self.new)
+        button(edit, '删除', self.remove, side='right', style='Warning.TButton')
+        right = tk.Frame(parent, bg=BG)
+        right.pack(side='left', fill='both', expand=True, padx=(t.u(16), 0))
+        head = row(right)
+        t.label(head, '名称', 14, MUTED, BG).pack(side='left', padx=(0, t.u(10)))
+        self.title = ttk.Entry(head, width=8)
+        self.title.pack(side='left', fill='x', expand=True, padx=(0, 6))
+        button(head, '保存到本机', self.save, style='Outline.TButton')
         self.shortcut = tk.BooleanVar(parent, bool(self.viewer.controls.mac_shortcuts))
         if self.viewer.desktop.receiver.platform == 'macos':
-            tk.Checkbutton(right,text='将 CTRL 映射为 ⌘。CONTROL 始终发送 Control，CMD 始终发送 ⌘',variable=self.shortcut,
-                           selectcolor=BG, bg=BG, fg=TEXT, activebackground=BG, activeforeground=MINT).pack(anchor='w')
-        line(right,'每行一个步骤。可直接编辑，或从下方插入按键、文字和等待。').pack(fill='x',pady=(8,0))
+            tk.Checkbutton(right, text='将 CTRL 映射为 ⌘    CONTROL 和 CMD 保持原键',
+                           variable=self.shortcut, selectcolor=BG, bg=BG, fg=TEXT, font=t.font(13),
+                           activebackground=BG, activeforeground=MINT).pack(anchor='w', pady=(t.u(8), 0))
+        t.label(right, '每行一步。可直接编辑，也可在下方添加按键、文字和等待。',
+                13, MUTED, BG).pack(fill='x', pady=(t.u(8), 0))
         self.source = editor(right)
-        tools=row(right)
-        self.kind = ttk.Combobox(tools,values=['按键','文字','等待'],state='readonly',width=6)
-        self.kind.pack(side='left',padx=(0,6))
+        tools = row(right)
+        self.kind = ttk.Combobox(tools, values=['按键', '文字', '等待'], state='readonly', width=6)
+        self.kind.pack(side='left', padx=(0, 6))
         self.kind.current(0)
-        self.argument=ttk.Entry(tools)
-        self.argument.pack(side='left',fill='x',expand=True,padx=(0,6))
-        self.argument.insert(0,'CTRL+S')
-        self.kind.bind('<<ComboboxSelected>>', lambda e:self.suggest())
-        button(tools,'添加一步',self.append)
-        run=row(right,(10,0))
-        button(run,'运行组合',self.play,True)
-        button(run,'停止',self.stop)
-        line(run,'等待按毫秒填写，切换窗口会停止。').pack(side='left')
+        self.argument = ttk.Entry(tools, width=8)
+        self.argument.pack(side='left', fill='x', expand=True, padx=(0, 6))
+        self.argument.insert(0, 'CTRL+S')
+        self.kind.bind('<<ComboboxSelected>>', lambda e: self.suggest())
+        button(tools, '添加一步', self.append, style='Outline.TButton')
+        run = row(right, (t.u(12), 0))
+        button(run, '运行组合', self.play, style='Primary.TButton')
+        button(run, '停止', self.stop, style='Warning.TButton')
+        t.label(run, '等待单位为毫秒，切换窗口会停止。', 13, MUTED, BG).pack(side='left')
 
-    def voice_page(self,parent):
-        line(parent,'离线听写',16,TEXT).pack(fill='x')
-        line(parent,'在本机识别中英文，每段最长 25 秒。检查文字后再发到当前电脑。').pack(fill='x',pady=(4,12))
-        actions=row(parent)
-        self.listen_button=button(actions,'开始录音',self.listen,True)
-        self.finish_button=button(actions,'结束并识别',self.finish)
+    def voice_page(self, parent):
+        t = self.theme
+        t.label(parent, '先编辑，再发送', 19, TEXT, BG, True).pack(fill='x')
+        t.label(parent, '直接输入文字，或使用本机中英文听写。每段录音最长 25 秒。',
+                14, MUTED, BG).pack(fill='x', pady=(t.u(4), t.u(12)))
+        actions = row(parent)
+        self.listen_button = button(actions, '开始录音', self.listen, style='Outline.TButton')
+        self.finish_button = button(actions, '结束并识别', self.finish)
         self.finish_button.state(['disabled'])
-        button(actions,'取消',self.stop)
-        self.voice_label=line(actions,'  麦克风未开启',10,MINT)
+        button(actions, '取消录音', self.stop, style='Outline.TButton')
+        self.voice_label = t.label(actions, '  麦克风未开启', 13, MINT, BG)
         self.voice_label.pack(side='left')
         if not voice_input.available():
             self.listen_button.state(['disabled'])
-            self.voice_label.config(text='未安装本机语音组件，请使用语音版')
-        self.draft = editor(parent,7)
-        footer=row(parent)
-        button(footer,'确认发送文字',self.confirm,True)
-        button(footer,'清空',self.discard)
-        line(footer,'录音与识别结果不会自动发送或保存。').pack(side='left')
+            self.voice_label.config(text='  缺少本机语音组件，仍可手动输入')
+        self.draft = editor(parent)
+        footer = row(parent)
+        button(footer, '确认发送文字', self.confirm, style='Primary.TButton')
+        button(footer, '清空', self.discard, style='Outline.TButton')
+        t.label(footer, '录音和转写结果不会自动发送或保存。', 13, MUTED, BG).pack(side='left')
 
     def ready(self):
         return not self.closed and self.viewer.action_ready(self.window)
@@ -132,7 +145,7 @@ class Actions:
         self.stop()
         for i,page in enumerate(self.pages):
             page.pack_forget()
-            self.tabs[i].configure(style='Accent.TButton' if i==index else 'TButton')
+            self.tabs[i].configure(style='Selected.TButton' if i==index else 'Tab.TButton')
         self.pages[index].pack(fill='both',expand=True,pady=(18,0))
         self.note.set('双击收藏可运行。请勿保存密码等敏感文字。' if index==0 else '离开本窗口将取消尚未完成的录音及识别。')
 
@@ -306,7 +319,7 @@ class Actions:
     def confirm(self):
         value=self.draft.get('1.0','end-1c')
         if self.recorder or not value.strip():
-            self.note.set('请先结束录音并检查文字')
+            self.note.set('请先结束录音并检查文字' if self.recorder else '请先输入文字或使用听写')
             return
         try:
             command = pc_combo.text_event(value)

@@ -165,8 +165,8 @@ def check(host, info):
 
 
 def run(lab, *, rotate=False):
-    if lab.execute('shell','getprop','ro.boot.qemu.avd_name') != 'HandyPure013':
-        raise ValueError('Requires a disposable HandyPure013 emulator.')
+    if lab.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
+        raise ValueError('Requires a disposable HandyPure013 or HandyPerf014 emulator.')
     with tempfile.TemporaryDirectory(prefix='handy-input-avd-') as folder:
         root = Path(folder)
         key, cert = identity()
@@ -204,8 +204,8 @@ def run(lab, *, rotate=False):
 
 def check_layouts(lab):
     """Check reflow on the detached Android views, including very short split windows."""
-    if lab.execute('shell', 'getprop', 'ro.boot.qemu.avd_name') != 'HandyPure013':
-        raise ValueError('Requires a disposable HandyPure013 emulator.')
+    if lab.execute('shell', 'getprop', 'ro.boot.qemu.avd_name') not in ('HandyPure013', 'HandyPerf014'):
+        raise ValueError('Requires a disposable HandyPure013 or HandyPerf014 emulator.')
     sizes = ((480, 220), (482, 235), (488, 235), (480, 254), (530, 258),
              (568, 276), (602, 291), (885, 369), (320, 530), (360, 586))
     taps = 0

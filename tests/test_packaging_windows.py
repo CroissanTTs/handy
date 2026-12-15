@@ -143,9 +143,9 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.13.0-rc.4'
-    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.13.0-rc.4'
-    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.13.0-rc.4'
+    assert release.BUILD == '0.14.0-rc.1'
+    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.14.0-rc.1'
+    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.14.0-rc.1'
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
         assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
 
@@ -184,7 +184,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.13.0-rc.4.md', b'new release')
+    put(tmp_path/'docs/release-0.14.0-rc.1.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -200,7 +200,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.13.0-rc.4.md']}
+            'source/' + name for name in files + ['docs/release-0.14.0-rc.1.md']}
         if not pc:
             assert {'start.cmd', 'firewall.ps1'} <= entries
             assert z.read(prefix + 'README.md') == b'new release'

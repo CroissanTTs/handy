@@ -28,6 +28,7 @@ from windows.office_input_queue import LatestInputQueue
 
 MOBILE_EDIT_ALPN = 'handy-mobile-edit-v1'
 MOBILE_REGIONS_ALPN = 'handy-mobile-regions-v1'
+MOBILE_60_ALPN = 'handy-mobile-60-v1'
 MAX_JSON = 32768
 MAX_LOG = 262144
 IO_TIMEOUT = 5
@@ -348,6 +349,7 @@ class _ViewSession:
         self.pc_lease = None
         self.interaction = None
         self.spatial = False
+        self.mobile_60 = False
         self.claim = None
         self.worker = None
         self.mode = None
@@ -390,12 +392,14 @@ class _ViewSession:
 class _EncoderWorker:
     """Single-owner encoder and one pending request; never uses the TLS thread."""
     def __init__(self, adaptive=False, max_fps=60, *, pc_tiles=False, mobile_tiles=False, dict_tiles=False,
-                 regions=False):
+                 regions=False, mobile_60=False):
         self.adaptive = adaptive
         self.pc_tiles = pc_tiles
         self.mobile_tiles = mobile_tiles
         self.dict_tiles = dict_tiles
         self.regions = mobile_tiles and regions
+        self.mobile_60 = mobile_tiles and mobile_60
+        self._precise_wait = self.mobile_60 and os.name == 'nt'
         self.policy = AdaptivePolicy(max_fps) if adaptive else None
         self.queue = queue.Queue(maxsize=1)
         self._serial = asyncio.Lock()
@@ -419,6 +423,8 @@ class _EncoderWorker:
             encoder.mobile_tiles = self.mobile_tiles
             encoder.dict_tiles = self.dict_tiles
             encoder.regions = self.regions
+            encoder.mobile_60 = self.mobile_60
+        timer = None
         try:
             while not self.closed.is_set():
                 try:
@@ -437,9 +443,16 @@ class _EncoderWorker:
                             encoder.configure_strategy(*argument)
                         elif operation == 'reset':
                             encoder.request_reset()
+                        elif operation == 'pace':
+                            # Borrow the idle encoder worker. Its private one-shot
+                            # timer never blocks TLS input or changes system timers.
+                            if timer is None:
+                                from windows.office_pointer_wait import PointerWait
+                                timer = PointerWait()
+                            timer.wait(argument)
                         else:
                             result = encoder.encode(*argument)
-                        if hasattr(encoder, 'diagnostics'):
+                        if operation != 'pace' and hasattr(encoder, 'diagnostics'):
                             self.last_snapshot = dict(encoder.diagnostics())
                 except Exception as exc:
                     error = exc
@@ -448,6 +461,8 @@ class _EncoderWorker:
                 except RuntimeError:
                     pass
         finally:
+            if timer is not None:
+                timer.close()
             if hasattr(encoder, 'close'):
                 encoder.close()
 
@@ -462,6 +477,15 @@ class _EncoderWorker:
 
     async def encode(self, image, cursor):
         return await self._submit('encode',(image,cursor))
+
+    async def wait_until(self, deadline):
+        if self._precise_wait and deadline > time.perf_counter():
+            try:
+                return await self._submit('pace', deadline)
+            except (ImportError, AttributeError, OSError):
+                # Older Windows builds can reject high-resolution timers.
+                self._precise_wait = False
+        await asyncio.sleep(max(0, deadline - time.perf_counter()))
 
     async def configure_video(self, enabled, decode_failed=False):
         return await self._submit('video_error' if decode_failed else 'video',enabled)
@@ -479,6 +503,29 @@ class _EncoderWorker:
             loop.call_soon_threadsafe(future.cancel)
         except (queue.Empty, RuntimeError):
             pass
+
+
+class _MobileCadence:
+    """Track the next sample, never a queue of missed desktop pictures."""
+    def __init__(self):
+        self.last_active = self.due = None
+
+    def sample(self, started, fps, active):
+        if active or self.last_active is None:
+            self.last_active = started
+        # Still desktops need occasional change detection. Resume normal
+        # pacing on the first patch, cursor movement or pending repair.
+        if started - self.last_active >= .75:
+            return min(fps, 15)
+        return fps
+
+    def deadline(self, started, fps):
+        # Relative sleeps accumulate worker and OS wake-up latency on every
+        # frame. Carry small errors only, never catch up a blocked write.
+        if self.due is None or abs(started - self.due) > .004:
+            self.due = started
+        self.due += 1 / fps
+        return self.due
 
 
 class _InteractionPacer:
@@ -735,7 +782,7 @@ class OfficeReceiver:
             context.sni_callback = _note_client_hello
         if ssl.HAS_ALPN:
             protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN,
-                          MOBILE_REGIONS_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
+                          MOBILE_60_ALPN, MOBILE_REGIONS_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
                          if self.pc_split else [SPATIAL_ALPN])
             context.set_alpn_protocols(protocols)
         context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
@@ -1342,7 +1389,8 @@ class OfficeReceiver:
                 writer.close()
                 await _timed(writer.wait_closed(), 2)
                 return
-            regions = version4 and not pc and alpn == MOBILE_REGIONS_ALPN
+            mobile_60 = version4 and not pc and alpn == MOBILE_60_ALPN
+            regions = mobile_60 or (version4 and not pc and alpn == MOBILE_REGIONS_ALPN)
             spatial = version3 and (regions or alpn in (SPATIAL_ALPN, MOBILE_EDIT_ALPN))
             configuration = None
             timing = False
@@ -1417,6 +1465,7 @@ class OfficeReceiver:
                                 self._pc_clipboard_view = view
                     view.pc_ready = dict(platform='windows', capabilities=features)
                 view.spatial = spatial
+                view.mobile_60 = mobile_60
                 view.split_control = split_control
                 if timing:
                     view.round_trip = _RoundTrip(tls_elapsed, proof_elapsed)
@@ -1446,7 +1495,7 @@ class OfficeReceiver:
                 # PC and negotiated v4 mobile canvases track exact tile debt.
                 encoder = _EncoderWorker(adaptive=adaptive, max_fps=self.fps, pc_tiles=pc and version3,
                                          mobile_tiles=version4 and not pc, dict_tiles=version4 and dict_tiles,
-                                         regions=regions)
+                                         regions=regions, mobile_60=mobile_60)
             stage = 'session'
             media = (self._controller_frames(writer,lock,closing,ready,view) if controller else
                      self._frames_v2(writer, lock, encoder, closing, ready, view) if view else
@@ -1757,6 +1806,7 @@ class OfficeReceiver:
     async def _frames_v2(self, writer, lock, encoder, closing, ready, view):
         announced = False
         applied_stream = None
+        cadence = _MobileCadence() if view.mobile_60 else None
         view.feedback = encoder.policy
         last_sent = time.monotonic()
         while not closing.is_set():
@@ -1927,7 +1977,7 @@ class OfficeReceiver:
                     view.codec = {b'F':'png',b'V':'jpeg',b'H':'h264'}[kind]
             if frames:
                 # Deliberate rate-budget sleep is not network congestion.
-                encoder.policy.drained(total,send_timing['drain'])
+                encoder.policy.drained(total, send_timing['drain'], budget_wait=send_timing['budget_wait'])
                 view.frames += 1
                 view.frame_times.append(time.monotonic())
                 view.capture_ms = capture_ms
@@ -1946,16 +1996,21 @@ class OfficeReceiver:
             elif time.monotonic()-last_sent >= 1:
                 await self._write(writer,lock,b'J',{'type':'keepalive'})
                 last_sent = time.monotonic()
-            if view.version3:
-                reason = encoder.last_snapshot.get('reason')
-                view.reason = reason if reason in STATUS_REASONS else 'office'
-                await self._status(writer,lock,view)
             fps = encoder.policy.settings()[0]
             if frames and view.round_trip is not None and kind in (b'F', b'H'):
                 spacing = encoder.policy.startup_spacing(total, video=kind == b'H')
                 if spacing:
                     fps = min(fps, 1 / spacing)
-            if view.interaction is not None:
+            precise = cadence is not None and config['rate_kbps'] == 4096
+            if precise:
+                view.sampling_fps = fps = cadence.sample(started, fps, bool(frames))
+            if view.version3:
+                reason = encoder.last_snapshot.get('reason')
+                view.reason = reason if reason in STATUS_REASONS else 'office'
+                await self._status(writer,lock,view)
+            if precise and fps >= 30 and encoder.policy.high_refresh_ready(video=view.codec == 'h264'):
+                await encoder.wait_until(cadence.deadline(started, fps))
+            elif view.interaction is not None:
                 await view.interaction.wait(started, fps, self.fps, delivery=encoder.policy.delivery)
             else:
                 await asyncio.sleep(max(0, 1/fps - (time.perf_counter()-started)))

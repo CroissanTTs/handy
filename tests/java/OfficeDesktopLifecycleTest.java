@@ -28,7 +28,7 @@ public final class OfficeDesktopLifecycleTest {
                 public void setColor(int value) {} public void setStrokeWidth(float value) {}
             }
             """);
-        sources.put("android/graphics/Path.java", "package android.graphics; public class Path { public float x,y; public void reset() {} public void moveTo(float x,float y) {this.x=x;this.y=y;} public void lineTo(float x,float y) {} public void close() {} }");
+        sources.put("android/graphics/Path.java", "package android.graphics; public class Path { public float x,y; public int curves;public void reset() {curves=0;} public void quadTo(float a,float b,float c,float d){curves++;} public void moveTo(float x,float y) {this.x=x;this.y=y;} public void lineTo(float x,float y) {} public void close() {} }");
         sources.put("android/graphics/Rect.java", "package android.graphics; public class Rect { public final int left,top,right,bottom; public Rect(int l,int t,int r,int b) { left=l;top=t;right=r;bottom=b; } }");
         sources.put("android/graphics/Bitmap.java", """
             package android.graphics;
@@ -82,12 +82,23 @@ public final class OfficeDesktopLifecycleTest {
             package android.graphics;
             public class Canvas {
                 private final Bitmap target;
+                public boolean accelerated;
+                public boolean isHardwareAccelerated(){return accelerated;}
                 public Canvas(Bitmap bitmap) { target=bitmap; }
                 private Rect hole;
                 private float dx,dy,sx=1,sy=1;
                 public float openingLeft,openingTop,openingRight,openingBottom;
-                public int save() { return 1; }
-                public void restore() {hole=null;dx=dy=0;sx=sy=1;}
+                private final java.util.ArrayDeque<Rect> clips=new java.util.ArrayDeque<>();
+                private Rect clip;
+                public int save() {
+                    clips.push(clip==null?new Rect(0,0,Integer.MAX_VALUE,Integer.MAX_VALUE):clip);
+                    return clips.size();
+                }
+                public boolean clipRect(int left,int top,int right,int bottom){clip=new Rect(left,top,right,bottom);return true;}
+                public void restore() {
+                    clip=clips.isEmpty()?null:clips.pop();
+                    if(clips.isEmpty()){clip=null;hole=null;dx=dy=0;sx=sy=1;}
+                }
                 public void translate(float x,float y) {dx+=x*sx;dy+=y*sy;}
                 public void scale(float x,float y) {sx*=x;sy*=y;}
                 public boolean clipOutRect(Rect rect) {
@@ -98,15 +109,16 @@ public final class OfficeDesktopLifecycleTest {
                     return true;
                 }
                 private boolean visible(int x,int y) {
+                    if(clip!=null&&(x<clip.left||x>=clip.right||y<clip.top||y>=clip.bottom))return false;
                     return hole==null || x<hole.left || x>=hole.right || y<hole.top || y>=hole.bottom;
                 }
                 public void drawColor(int color) {
                     for(int y=0;y<target.getHeight();y++)for(int x=0;x<target.getWidth();x++)
                         if(visible(x,y)) target.pixels[y*target.getWidth()+x]=color;
                 }
-                public float cursorX,cursorY;
+                public float cursorX,cursorY;public int curves;
                 public boolean filtered;
-                public void drawPath(Path path,Paint paint) {cursorX=path.x;cursorY=path.y;}
+                public void drawPath(Path path,Paint paint) {cursorX=path.x;cursorY=path.y;curves=path.curves;}
                 public void drawCircle(float x,float y,float radius,Paint paint) {}
                 public void drawBitmap(Bitmap source,float x,float y,Paint paint) {
                     filtered=paint.filtered;
@@ -127,7 +139,7 @@ public final class OfficeDesktopLifecycleTest {
             import android.content.Context;
             import android.graphics.Canvas;
             public class View {
-                public static final int LAYER_TYPE_SOFTWARE=1,IMPORTANT_FOR_ACCESSIBILITY_NO=2;
+                public static final int LAYER_TYPE_NONE=0,LAYER_TYPE_SOFTWARE=1,IMPORTANT_FOR_ACCESSIBILITY_NO=2;
                 public int w=4,h=2;
                 public float sx=1,sy=1,tx,ty;
                 public void setClickable(boolean b) {} public void setFocusable(boolean b) {}
@@ -137,7 +149,7 @@ public final class OfficeDesktopLifecycleTest {
                 public void setPivotX(float v){} public void setPivotY(float v){}
                 public View(Context context) {}
                 public int background,invalidations;
-                public void setBackgroundColor(int color) {background=color;} public void setLayerType(int type,Object paint) {}
+                public void setBackgroundColor(int color) {background=color;} public int layer=-1;public void setLayerType(int type,Object paint){layer=type;}
                 public void setContentDescription(String value) {} public void invalidate() {invalidations++;}
                 public int getWidth() { return w; } public int getHeight() { return h; }
                 protected void onSizeChanged(int w,int h,int oldw,int oldh) {}
@@ -197,6 +209,15 @@ public final class OfficeDesktopLifecycleTest {
                     cursor.setVideoLayer(video);
                     cursor.setDesktop(1920,1080); // no bitmap needed for a video-first session
                     cursor.setPosition(600,440);cursor.setActive(true);
+                    int stable=cursor.invalidations;
+                    for(int i=0;i<120;i++){
+                        cursor.setActive(true);cursor.setShown(true);
+                        cursor.setPosition(600,440);cursor.setEdgeMarker(false);
+                    }
+                    check(cursor.invalidations==stable,"An unchanged cursor must not schedule a second traversal from frameReady");
+                    cursor.setPosition(601,440);cursor.setShown(false);cursor.setEdgeMarker(true);cursor.setActive(false);
+                    check(cursor.invalidations==stable+4,"Cursor changes must invalidate immediately");
+                    cursor.setPosition(600,440);cursor.setShown(true);cursor.setEdgeMarker(false);cursor.setActive(true);
                     near(screen.screenX(600),300);near(screen.screenY(440),250);
                     screen.pinch(300,250,325,278,2);
                     near(screen.screenX(600),325);near(screen.screenY(440),278);
@@ -204,6 +225,7 @@ public final class OfficeDesktopLifecycleTest {
                     near(video.tx+300*video.sx,325);near(video.ty+250*video.sy,278);
                     Canvas trace=new Canvas(null);
                     cursor.onDraw(trace);near(trace.cursorX,325);near(trace.cursorY,278);
+                    if(trace.curves<5)throw new AssertionError("arrow tip, shoulders and heel need rounded corners at the original hotspot");
                     cursor.reading(true);
                     cursor.onDraw(trace);
                     near(trace.cursorX,video.tx+300*video.sx);near(trace.cursorY,video.ty+250*video.sy);
@@ -553,7 +575,116 @@ public final class OfficeDesktopLifecycleTest {
                     Bitmap target=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
                     try { view.onDraw(new Canvas(target));return target.pixels.clone(); } finally { target.recycle(); }
                 }
+                private static void localizedComposition() throws Exception {
+                    // Exercise edges that are not a multiple of the cache size,
+                    // including the final pixel before and first pixel after a seam.
+                    int w=781,h=547;
+                    Bitmap source=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                    Bitmap target=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                    for(int i=0;i<w*h;i++)source.pixels[i]=0xff000000|i;
+                    Canvas sink=new Canvas(target);
+                    android.graphics.Paint paint=new android.graphics.Paint();
+                    OfficeDesktopView.DisplayGrid grid=new OfficeDesktopView.DisplayGrid(w,h);
+                    int all=grid.draw(sink,source,paint);
+                    check(all>2 && Arrays.equals(target.pixels,source.pixels),"unaligned dimensions must retain every pixel");
+                    check(grid.draw(sink,source,paint)==0,"an unchanged bitmap must not be uploaded a second time");
+                    for(int x:new int[]{0,1,19,OfficeDesktopView.DisplayGrid.SIDE-1,OfficeDesktopView.DisplayGrid.SIDE,w-1}){
+                        source.pixels[x]^=0x00ffffff;
+                        grid.mark(x,0,1,1);
+                        int count=grid.draw(sink,source,paint);
+                        check(count==1&&count<all&&Arrays.equals(target.pixels,source.pixels),"only the touched native tile changes");
+                    }
+                    source.eraseColor(0xff80aacf);grid.mark(0,0,w,h);
+                    check(grid.draw(sink,source,paint)==all && Arrays.equals(target.pixels,source.pixels),"full reset must invalidate the entire cache");
+                    source.recycle();target.recycle();
+                    // The hardware renderer owns submitted buffers until its
+                    // display list retires. Drop its references in the fake.
+                    for(Bitmap chunk:grid.chunks)chunk.recycle();
+                    check(Bitmap.live==0,"no leaked intermediate snapshots");
+                }
+                private static void directComposition() throws Exception {
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    check(view.layer==1,"older hosts must retain the compatibility layer");
+                    android.os.Build.VERSION.SDK_INT=28;
+                    view.setHighRefresh(true);view.setDesktopSize(4,2);
+                    check(view.layer==1,"Android 9 keeps the compatibility layer");
+                    android.os.Build.VERSION.SDK_INT=29;
+                    view.setHighRefresh(true);
+                    check(view.layer==0,"avoid rasterizing the whole 60 Hz viewport twice");
+                    check(OfficeDesktopView.tiledScale(1,0,0) && OfficeDesktopView.tiledScale(1,30,50),
+                            "pixel-aligned views benefit from sparse texture updates");
+                    check(!OfficeDesktopView.tiledScale(.8333333f,3.125f,0) && !OfficeDesktopView.tiledScale(.5f,0,0),
+                            "all filtered pixels use the original texture coordinates");
+                    check(!OfficeDesktopView.tiledScale(1.1851852f,32.22f,0)&&!OfficeDesktopView.tiledScale(1,0,.5f)
+                            && !OfficeDesktopView.tiledScale(3.125f,-114.5f,0),
+                            "keep one nearest-neighbor origin for unfiltered magnification");
+                    view.setDesktopSize(3840,2160);
+                    check(view.layer==1,"large desktops use the proven compatibility path");
+                    view.setDesktopSize(4,2);
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    apply(view,decoder,visual(1));
+                    Bitmap base=(Bitmap)field(view,"desktop");
+                    Bitmap target=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
+                    Canvas accelerated=new Canvas(target);accelerated.accelerated=true;
+                    view.onDraw(accelerated);
+                    check(Arrays.equals(target.pixels,base.pixels),"same full-resolution source on either canvas");
+                    apply(view,decoder,frame(2,3,0,4,0xff00ff00));
+                    check(!base.isRecycled(),"render thread may still reference the old JPEG on swap");
+                    view.onDraw(accelerated);
+                    Bitmap later=(Bitmap)field(view,"desktop");
+                    view.setHighRefresh(false);
+                    view.close();decoder.close();
+                    check(!later.isRecycled()&&view.layer==1,"do not recycle a submitted texture on detach");
+                    check(field(view,"desktop")==null,"drop our strong reference on close");
+                    base.recycle();later.recycle();target.recycle();
+                    check(Bitmap.live==0,"the fake render thread owns only actually submitted buffers");
+                }
+                private static OfficeFrame moves(int sequence,int width,int height,int... coords) throws Exception {
+                    ByteBuffer packet=ByteBuffer.allocate(19+coords.length*2).put((byte)1).put((byte)2).putInt(sequence)
+                        .putShort((short)width).putShort((short)height).putShort((short)0).putShort((short)0).put((byte)0)
+                        .putShort((short)(coords.length/6)).putShort((short)0);
+                    for(int n:coords)packet.putShort((short)n);
+                    return OfficeFrame.parse(packet.array());
+                }
+                private static void movingPane() throws Exception {
+                    int w=781,h=547;
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    view.setHighRefresh(true);view.setDesktopSize(w,h);
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    int tw=64,th=64;
+                    ByteBuffer payload=ByteBuffer.allocate(65536).put((byte)1).put((byte)3).putInt(1);
+                    for(int n:new int[]{w,h,0,0})payload.putShort((short)n);
+                    payload.put((byte)0).putShort((short)0).putShort((short)(((w+63)/64)*((h+63)/64)));
+                    int slot=1;
+                    for(int y=0;y<h;y+=64)for(int x=0;x<w;x+=64){
+                        int dw=Math.min(tw,w-x),dh=Math.min(th,h-y);
+                        byte[] png=image("PNG",dw,dh,0xff003300);
+                        for(int n:new int[]{x,y,dw,dh})payload.putShort((short)n);
+                        payload.putInt(slot++).putInt(png.length).put(png);
+                    }
+                    apply(view,decoder,OfficeFrame.parse(Arrays.copyOf(payload.array(),payload.position())));
+                    Bitmap desk=(Bitmap)field(view,"desktop");
+                    for(int i=0;i<w*h;i++)desk.pixels[i]=0xff000000|i;
+                    int[] old=desk.pixels.clone();
+                    apply(view,decoder,moves(2,w,h,133,21,133,19,274,460));
+                    Bitmap scratch=(Bitmap)field(view,"scrollSource");
+                    check(scratch!=null&&scratch.getWidth()<=338&&scratch.getHeight()<=524,
+                        "a scrolling pane must not allocate a whole desktop snapshot");
+                    for(int y=0;y<h;y++)for(int x=0;x<w;x++)
+                        check(desk.pixels[y*w+x]==old[(y+(x>=133&&x<407&&y>=19&&y<479?2:0))*w+x],
+                            "overlap must read old pixels including edges");
+                    apply(view,decoder,moves(3,w,h,130,20,130,24,275,459));
+                    check(field(view,"scrollSource")==scratch,"reuse the same pane for adjacent scrolls");
+                    old=desk.pixels.clone();
+                    apply(view,decoder,moves(4,w,h,10,10,80,10,70,20,80,10,10,10,70,20));
+                    check(desk.pixels[10*w+80]==old[10*w+10] && desk.pixels[10*w+10]==old[10*w+80],
+                        "multiple moves read the same pre-frame snapshot");
+                    check(scratch.isRecycled(),"drop small scroll buffer before a complete snapshot");
+                    view.close();decoder.close();check(Bitmap.live==0,"drop all scroll buffers at close");
+                }
                 public static void run() throws Exception {
+                    movingPane();localizedComposition();
+                    directComposition();
                     viewport();
                     progressiveRecovery();
                     regionalRecovery();

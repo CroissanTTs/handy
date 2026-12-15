@@ -146,6 +146,56 @@ def test_busy_coding_fixture_changes_actual_pixels_with_the_pointer_parked():
     assert ImageChops.difference(first, second).getbbox() is None
 
 
+def test_prepared_motion_excludes_picture_construction_and_never_duplicates_a_turn(monkeypatch):
+    from tests import office_emulator_benchmark as fixture
+    calls = []
+
+    class Source:
+        def __init__(self, spec, key):
+            assert key == "video-full"
+        def frame(self, index):
+            calls.append(index)
+            return index, (0, 0, True)
+
+    monkeypatch.setattr(fixture, "Workload", Source)
+    source = fixture.Capture("video-full", source_fps=60, fixed_pointer=True, prepared_motion=True)
+    assert len(calls) == 16
+    frames = [source.frame_at(i)[0] for i in range(92)]
+    assert len(calls) == 16
+    assert frames[:30] == list(range(16)) + list(range(14,0,-1))
+    assert all(abs(a-b) == 1 for a,b in zip(frames, frames[1:]))
+    source.close()
+    assert not source.prepared
+    for name in ("static", "coding", "mixed"):
+        with pytest.raises(ValueError):
+            fixture.Capture(name, fixed_pointer=True, prepared_motion=True)
+    with pytest.raises(ValueError):
+        fixture.Capture("video-full", prepared_motion=True)
+
+
+def test_sixty_hz_is_unique_pixel_work_and_keeps_transition_timestamps_in_seconds():
+    from tests.office_emulator_benchmark import Capture
+    from PIL import ImageChops
+    source = Capture('coding', source_fps=60, avatar_fps=60, fixed_pointer=True)
+    samples = [source.frame_at(i) for i in range(6)]
+    assert all(p == (0, 0, False) for _, p in samples)
+    assert all(ImageChops.difference(a[0], b[0]).getbbox() for a, b in zip(samples, samples[1:]))
+    # A real 30 Hz animation must not become a 60 Hz animation with 2x speed.
+    control = Capture('coding', source_fps=60, avatar_fps=30, fixed_pointer=True)
+    assert ImageChops.difference(control.frame_at(0)[0], control.frame_at(1)[0]).getbbox() is None
+    mixed = Capture('video-to-code', source_fps=60)
+    seconds, scene = mixed.segments[1]
+    assert mixed.scenes[scene].spec.fps == 60
+    assert mixed.frame_at(seconds * 60)[0] == mixed.scenes[scene].frame(0)[0]
+
+
+@pytest.mark.parametrize('rate', [0, 1, 24, 59.94, 61, True])
+def test_hfr_fixture_only_accepts_real_30_and_60_hz_clock_modes(rate):
+    from tests.office_emulator_benchmark import Capture
+    with pytest.raises(ValueError):
+        Capture('coding', source_fps=rate)
+
+
 @pytest.mark.parametrize('fps', [0, -1, 31, True, 2.5])
 def test_fixture_rejects_impossible_avatar_frequency(fps):
     from tests.office_emulator_benchmark import Capture

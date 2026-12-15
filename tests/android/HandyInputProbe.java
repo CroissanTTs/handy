@@ -170,6 +170,9 @@ final class HandyInputProbe {
     private void pinch(View surface,long t,boolean open) throws Exception {
         View desk=(View)get(activity,"desktop");
         float x=(float)call(desk,"screenX",new Class<?>[]{int.class},1080),y=desk.getHeight()*.5f;
+        int[] deskAt=new int[2],surfaceAt=new int[2];
+        desk.getLocationInWindow(deskAt);surface.getLocationInWindow(surfaceAt);
+        x+=deskAt[0]-surfaceAt[0];y+=deskAt[1]-surfaceAt[1];
         float r=desk.getWidth()*(open?.09f:.18f),end=r*(open?2:.75f);
         float dx=open?getDp(9):0;
         touch(surface,t,0,MotionEvent.ACTION_DOWN,0,x-r,y);
@@ -285,6 +288,7 @@ final class HandyInputProbe {
         SystemClock.sleep(450);
         boolean wide=activity.getResources().getConfiguration().orientation==
                 android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        if(!wide)throw new IllegalStateException("Remote desktop did not open in landscape");
         if(rotateScreen) {
             Object session=get(activity,"session");
             rotate(!wide,session);
@@ -300,6 +304,7 @@ final class HandyInputProbe {
                 Button edge=find(root,"工具"),entry=find(root,"展开输入菜单");
                 if(bar.isShown()||card.isShown()||tools.isShown()||!clickable(edge)||!clickable(entry)
                         ||edge.getHeight()<getDp(44))return false;
+                if(((View)get(activity,"desktop")).getTop()!=((View)get(activity,"chrome")).getTop())return false;
                 render("focus",root);
                 output.putBoolean("focusDesktop",true);
                 return true;
@@ -308,6 +313,58 @@ final class HandyInputProbe {
             SystemClock.sleep(480);
             onUi("restoredFocus",activity::hasWindowFocus);
         }
+        onUi("groupedTools",()->{
+            View bar=(View)get(activity,"toolbarScroll");
+            View desk=(View)get(activity,"desktop"), pad=(View)get(get(activity,"overlay"),"pad");
+            int[] barAt=new int[2],screenAt=new int[2],padAt=new int[2];
+            bar.getLocationInWindow(barAt);desk.getLocationInWindow(screenAt);pad.getLocationInWindow(padAt);
+            if(screenAt[1]<barAt[1]+bar.getHeight()||padAt[1]!=screenAt[1]||pad.getHeight()!=desk.getHeight())
+                throw new IllegalStateException("Toolbar covers the desktop or offsets the gesture plane");
+            if(wide&&bar.getWidth()>=getDp(625)) {
+                View meter=(View)get(get(activity,"overlay"),"stats");
+                Rect r=new Rect();
+                if(!meter.getGlobalVisibleRect(r)||r.width()!=meter.getWidth()||r.bottom>screenAt[1])
+                    throw new IllegalStateException("Meter should fit inside wide toolbar");
+            }
+            if(!clickable(find(bar,"更多")) || find(bar,"连接状态")!=null || find(bar,"显示＋控制")!=null)
+                throw new IllegalStateException("Secondary actions must stay grouped, including on a wide screen");
+            if(!wide && !rotateScreen) return true;
+            render("tools",root);
+            return true;
+        });
+        click("shortcutTray","展开快捷键和组合操作");
+        onUi("quickKeys",()->{
+            for(String key:new String[]{"常用","按键","组合","停止","复制\nCtrl+C","显示桌面\nWin+D"})
+                if(!clickable(find(root,key)))return false;
+            if(find(root,"编辑配置")!=null||find(root,"F1")!=null)
+                throw new IllegalStateException("Shortcut groups overlap");
+            if(root.getWidth()>=600*root.getResources().getDisplayMetrics().density) {
+                int width=find(root,"复制\nCtrl+C").getWidth();
+                for(String key:new String[]{"复制\nCtrl+C","显示桌面\nWin+D","批量输出"}) {
+                    ViewGroup strip=(ViewGroup)find(root,key).getParent();
+                    if(strip.getChildCount()!=3)continue;
+                    for(int i=0;i<3;i++)
+                        if(Math.abs(strip.getChildAt(i).getWidth()-width)>1)
+                            throw new IllegalStateException("Common shortcuts must align across rows");
+                }
+            }
+            render("shortcuts",root);
+            return true;
+        });
+        click("navigateKeys","按键");
+        onUi("keyboardKeys",()->{
+            if(!clickable(find(root,"控制 Ctrl"))||find(root,"F12")==null||find(root,"编辑配置")!=null)return false;
+            render("keys",root);
+            return true;
+        });
+        click("macroKeys","组合");
+        onUi("macroGroup",()->{
+            if(!clickable(find(root,"编辑收藏"))||!clickable(find(root,"编辑配置"))||find(root,"控制 Ctrl")!=null)return false;
+            render("combos",root);
+            return true;
+        });
+        click("closeShortcuts","收起快捷键");
+        output.putBoolean("shortcuts",true);
         onUi("toolbar",()->{
             View tools=(View)get(activity,"toolbarScroll");
             Rect bounds=new Rect();

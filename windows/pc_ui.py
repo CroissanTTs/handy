@@ -17,8 +17,9 @@ from windows.pc_client import (FILE_PERMISSION, AccessRevoked, AuthorizationRequ
                                address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
+from windows.host_ui import (DARK, FONT, INK as BG, LINE, MINT, PANEL as CARD, SOFT as MUTED,
+                             WHITE as TEXT, Theme)
 
-BG, CARD, TEXT, MUTED, MINT = '#0b1220', '#111d30', '#edf5ff', '#a9bdd6', '#81e2cc'
 STAGES = {
     'identity': '正在检查本机身份和保存的配对',
     'tcp': '正在连接电脑 · TCP 47993',
@@ -68,9 +69,54 @@ def size_text(size):
         size /= 1024
 
 
+def dialog_geometry(screen_width, screen_height, scale, *, files=False):
+    """Keep dialogs inside the work area, including at 125–150% Windows scale."""
+    width = min(round((1020 if files else 944) * scale), screen_width - 24)
+    height = min(round((728 if files else 668) * scale), screen_height - 88)
+    return (width, height, min(width, round((810 if files else 720) * scale)),
+            min(height, round((574 if files else 520) * scale)))
+
+
+def _theme(widget):
+    root = widget._root()
+    theme = getattr(root, 'handy_theme', None)
+    if theme is None:
+        # Small standalone windows do not necessarily have a receiver page.
+        scale = min(1.25, max(1, float(root.tk.call('tk', 'scaling')) * .75))
+        theme = Theme(root, scale)
+    return theme
+
+
 def line(parent, text, size=10, color=MUTED, **options):
     return tk.Label(parent, text=text, bg=parent['bg'], fg=color, anchor='w',
-                    justify='left', font=('Segoe UI', size), **options)
+                    justify='left', font=(FONT, size, 'bold' if size >= 16 else 'normal'), **options)
+
+
+def _section(parent, *, side='top', expand=False, gap=0, padding=(17, 13)):
+    u = _theme(parent).u
+    card = ttk.Frame(parent, style='Panel.TFrame', padding=tuple(u(v) for v in padding))
+    card.pack(side=side, fill='both' if expand else 'x', expand=expand, pady=gap)
+    area = tk.Frame(card, bg=CARD)
+    area.pack(fill='both', expand=True)
+    return area
+
+
+def _title(parent, text, icon, *, major=False):
+    t = _theme(parent)
+    tk.Label(parent, image=t.icon(icon, MINT, 24 if major else 18), bg=parent['bg'],
+             borderwidth=0).pack(side='left', padx=(0, t.u(9)))
+    label = t.label(parent, text, 23 if major else 16, bg=parent['bg'], bold=True)
+    label.pack(side='left')
+    return label
+
+
+def _note(parent, text, *, color=MINT):
+    """Keep the status line readable when the window narrows or text changes."""
+    t = _theme(parent)
+    label = t.label(parent, '', 14, color, bg=parent['bg'], textvariable=text, wraplength=t.u(625))
+    label.pack(side='bottom', fill='x', pady=(t.u(9), 0))
+    label.bind('<Configure>', lambda e: label.configure(wraplength=max(1, e.width-2)))
+    return label
 
 
 def row(parent, pady=0):
@@ -79,40 +125,65 @@ def row(parent, pady=0):
     return bar
 
 
-def button(parent, text, command, accent=False, side='left'):
-    widget = ttk.Button(parent, text=text, command=command,
-                        style='Accent.TButton' if accent else 'TButton')
+def button(parent, text, command, accent=False, side='left', *, style=None):
+    widget = ttk.Button(parent, text=text, command=command, cursor='hand2',
+                        style=style or ('Accent.TButton' if accent else 'TButton'))
     widget.pack(side=side, padx=(0, 6))
     return widget
 
 
+def scroll_when_needed(content):
+    """Use the same retractable scrollbar for tables and session editors."""
+    scroll = ttk.Scrollbar(content.master, orient='vertical', command=content.yview)
+
+    def viewport(first, last):
+        scroll.set(first, last)
+        if float(first) <= 0 and float(last) >= 1:
+            if scroll.winfo_manager():
+                scroll.pack_forget()
+        elif not scroll.winfo_manager() and content.winfo_manager():
+            scroll.pack(side='right', fill='y', before=content)
+
+    content.configure(yscrollcommand=viewport)
+
+
 def table(parent, names, headings):
-    style = ttk.Style(parent)
+    t = _theme(parent)
+    style = t.style
     style.configure('Peers.Treeview', fieldbackground=CARD, background=CARD, foreground=TEXT,
-                    rowheight=36, borderwidth=0, font=('Segoe UI', 11))
-    style.configure('Peers.Treeview.Heading', background='#1a2b42', foreground=MUTED,
-                    relief='flat', padding=7, font=('Segoe UI', 10))
-    style.map('Peers.Treeview', background=[('selected', '#25495c')], foreground=[('selected', MINT)])
+                    rowheight=t.u(39), borderwidth=0, font=t.font(14), bordercolor=CARD,
+                    lightcolor=CARD, darkcolor=CARD)
+    style.configure('Peers.Treeview.Heading', background=DARK, foreground=MUTED,
+                    bordercolor=LINE, relief='flat', padding=(t.u(7), t.u(6)), font=t.font(13))
+    style.map('Peers.Treeview.Heading', background=[('active', DARK)])
+    style.map('Peers.Treeview', background=[('selected', '#275458')], foreground=[('selected', TEXT)])
     frame = tk.Frame(parent, bg=CARD)
     frame.pack(fill='both', expand=True, pady=(0, 12))
     listing = ttk.Treeview(frame, columns=names, show='headings', style='Peers.Treeview', height=6)
-    scroll = ttk.Scrollbar(frame, command=listing.yview)
-    scroll.pack(side='right', fill='y')
-    listing.configure(yscrollcommand=scroll.set)
+    scroll_when_needed(listing)
     for index, (name, title) in enumerate(zip(names, headings)):
         listing.heading(name, text=title, anchor='w')
-        listing.column(name, width=150 if index else 280, stretch=index == 0, anchor='w')
+        listing.column(name, width=t.u(176 if index else 280), stretch=index == 0, anchor='w')
     listing.pack(fill='both', expand=True)
     return listing
 
 
-def panel(parent, title):
+def panel(parent, title, layout=None):
     window = tk.Toplevel(parent)
     window.configure(bg=BG)
     window.title(title + '  ·  Handy')
-    window.geometry('800x550')
-    window.minsize(720, 470)
-    body = tk.Frame(window, bg=BG, padx=24, pady=20)
+    if layout:
+        t = _theme(parent)
+        width, height, min_width, min_height = dialog_geometry(
+            window.winfo_screenwidth(), window.winfo_screenheight(), t.scale, files=layout == 'files')
+        window.geometry(f'{width}x{height}')
+        window.minsize(min_width, min_height)
+        pad = t.u(24), t.u(18)
+    else:
+        window.geometry('800x550')
+        window.minsize(720, 470)
+        pad = 24, 20
+    body = tk.Frame(window, bg=BG, padx=pad[0], pady=pad[1])
     body.pack(fill='both', expand=True)
     return window, body
 
@@ -166,17 +237,20 @@ def access_from(record):
 
 
 def trusted_pcs(root, data):
-    window, body = panel(root, '已授权的电脑')
-    line(body, '允许访问本机的电脑', 18, TEXT).pack(anchor='w')
-    line(body, '修改权限或撤销授权会断开该设备的现有连接，其他设备不受影响。').pack(anchor='w', pady=(6,14))
+    window, body = panel(root, '已授权的电脑', 'trusted')
+    t = _theme(window)
+    head = row(body)
+    _title(head, '允许访问本机的电脑', 'shield', major=True)
+    t.label(body, '修改权限或撤销授权会断开所选设备的现有连接，其他设备不受影响。',
+            14, MUTED, BG).pack(anchor='w', pady=(t.u(6), t.u(16)))
     pairs = pc_pairing.PcPairs(data)
-    bar = tk.Frame(body, bg=BG)
+    content = _section(body, expand=True)
+    bar = tk.Frame(content, bg=CARD)
     bar.pack(side='bottom', fill='x')
-    info = line(bar, '')
-    info.pack(side='left')
-    listing = table(body, ('name','identity','access'), ('授权时的名称','设备公钥前缀','允许的操作'))
-    listing.column('name', width=200)
-    listing.column('access', width=240)
+    info = t.label(bar, '', 14, MUTED)
+    listing = table(content, ('name','identity','access'), ('授权时的名称','设备公钥前缀','允许的操作'))
+    listing.column('identity', width=t.u(175))
+    listing.column('access', width=t.u(216))
     listing.configure(selectmode='browse')
 
     def refresh():
@@ -218,7 +292,8 @@ def trusted_pcs(root, data):
         dialog.title('修改权限')
         dialog.transient(window)
         dialog.resizable(False, False)
-        line(dialog, record['name'] + '    ·    ' + identity[:12].upper(), 13, TEXT).pack(anchor='w')
+        line(dialog, record['name'] + '    ·    ' + identity[:12].upper(), 13, TEXT,
+             wraplength=t.u(510)).pack(anchor='w')
         form = AccessForm(dialog, original)
         note = line(dialog, '保存更改后，请在该设备重新连接。')
         note.pack(anchor='w', pady=10)
@@ -232,14 +307,15 @@ def trusted_pcs(root, data):
             dialog.destroy()
             refresh()
         actions = row(dialog)
-        button(actions, '保存', save, accent=True, side='right')
-        button(actions, '取消', dialog.destroy, side='right')
+        button(actions, '保存', save, side='right', style='Primary.TButton')
+        button(actions, '取消', dialog.destroy, side='right', style='Outline.TButton')
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
         dialog.grab_set()
 
     button(bar, '修改权限', edit, accent=True, side='right')
-    button(bar, '撤销所选电脑', revoke, side='right')
-    button(bar, '刷新', refresh, side='right')
+    button(bar, '撤销所选电脑', revoke, side='right', style='Warning.TButton')
+    info.pack(side='left', fill='x', expand=True)
+    button(head, '刷新', refresh, side='right', style='Outline.TButton')
     refresh()
 
 
@@ -344,7 +420,7 @@ class Hub:
 
     def __init__(self, root, data, local, search=True):
         self.data, self.local = Path(data), local
-        self.window, body = panel(root, '连接电脑')
+        self.window, body = panel(root, '连接电脑', 'hub')
         self.window.protocol('WM_DELETE_WINDOW', self.dismiss)
         self.results = queue.SimpleQueue()
         self.book = self.data / 'pc-peers.json'
@@ -353,52 +429,63 @@ class Hub:
         self.renewal = self.changed = None
         self.transfers = {}
         self.searching = self.closed = self.show_search_note = False
-        top = row(body)
-        self.heading = line(top, '连接电脑', 19, TEXT)
-        self.heading.pack(side='left')
-        self.scan = button(top, '搜索局域网', self.search, side='right')
-        self.tile_button = button(top, '并排显示', self.tile, side='right')
-        line(body, '双击设备打开桌面，可同时连接多台。跨网络可填写对方的 Tailscale 地址。').pack(anchor='w', pady=(4, 12))
-        address = row(body, (0, 14))
-        self.address = tk.StringVar(self.window)
-        self.entry = ttk.Entry(address, textvariable=self.address)
-        self.entry.pack(side='left', fill='x', expand=True, padx=(0, 8))
-        self.entry.bind('<Return>', lambda e: self.start('desktop'))
-        self.connect_button = button(address, '远程桌面', lambda: self.start('desktop'), True)
-        button(address, '文件传输', lambda: self.start('files'))
-        picture = row(body, (0, 12))
-        self.rate = tk.IntVar(self.window, 4096)
-        line(picture, '画面上限', 10, TEXT).pack(side='left', padx=(0, 8))
-        style = ttk.Style(self.window)
-        style.map('PeerRate.TCombobox', fieldbackground=[('readonly', '#0c1628')],
-                  foreground=[('disabled', MUTED), ('readonly', TEXT)],
-                  selectbackground=[('readonly', '#0c1628')], selectforeground=[('readonly', TEXT)])
-        self.rate_box = ttk.Combobox(picture, textvariable=self.rate, values=ALLOWED_RATES,
-                                     state='readonly', width=6, style='PeerRate.TCombobox')
-        self.rate_box.pack(side='left')
-        line(picture, 'kbps', 10).pack(side='left', padx=(6, 0))
-        self.adapt = tk.BooleanVar(self.window, False)
-        self.adapt_box = ttk.Checkbutton(picture, text='远端临时切到 1080p', variable=self.adapt)
-        self.adapt_box.pack(side='right', padx=(12, 6))
+        t = _theme(self.window)
+        u = t.u
+        top = row(body, (0, u(14)))
+        self.heading = _title(top, '连接电脑', 'monitor', major=True)
+        self.tile_button = button(top, '并排显示', self.tile, side='right', style='Outline.TButton')
         self.note = tk.StringVar(self.window, '首次连接需要对方核对并允许。')
-        line(body, '', 11, MINT, textvariable=self.note, wraplength=660).pack(side='bottom', fill='x', pady=(14, 0))
-        actions = tk.Frame(body, bg=BG)
+        _note(body, self.note, color=MUTED)
+
+        target = _section(body, padding=(19, 15))
+        title = row(target)
+        _title(title, '电脑地址', 'out')
+        t.label(title, '输入对方的 IP 或 Tailscale 地址', 13, MUTED).pack(side='left', padx=u(15))
+        address = row(target, (u(11), u(12)))
+        self.address = tk.StringVar(self.window)
+        t.style.configure('Peer.TEntry', padding=(u(11), u(7)))
+        self.entry = ttk.Entry(address, textvariable=self.address, style='Peer.TEntry',
+                               font=t.font(19, True, 'Consolas'), width=12)
+        self.entry.bind('<Return>', lambda e: self.start('desktop'))
+        self.connect_button = button(address, '远程桌面', lambda: self.start('desktop'), True, side='right')
+        button(address, '文件传输', lambda: self.start('files'), side='right')
+        self.entry.pack(side='left', fill='x', expand=True, padx=(0, u(10)))
+        picture = row(target)
+        self.rate = tk.IntVar(self.window, 4096)
+        t.label(picture, '画面限速', 14, MUTED).pack(side='left', padx=(0, u(10)))
+        self.rate_box = ttk.Combobox(picture, textvariable=self.rate, values=ALLOWED_RATES,
+                                     state='readonly', width=6, font=t.font(14, False, 'Consolas'))
+        self.rate_box.pack(side='left')
+        t.label(picture, 'kbps', 13, MUTED).pack(side='left', padx=(u(7), 0))
+        self.adapt = tk.BooleanVar(self.window, False)
+        self.adapt_box = ttk.Checkbutton(picture, text='远端临时切到 1080p    ', variable=self.adapt,
+                                         style='Switch.TCheckbutton', cursor='hand2')
+        self.adapt_box.pack(side='right', padx=(u(12), 6))
+
+        peers = _section(body, expand=True, gap=(u(14), 0), padding=(19, 13))
+        caption = row(peers, (0, u(9)))
+        _title(caption, '设备列表', 'network')
+        self.scan = button(caption, '搜索局域网', self.search, side='right')
+        t.label(caption, '双击打开桌面，可同时连接多台', 13, MUTED).pack(side='left', padx=u(15))
+        actions = tk.Frame(peers, bg=CARD)
         actions.pack(side='bottom', fill='x')
         button(actions, '重新授权', lambda: self.start('renew'))
-        button(actions, '移除记录', self.forget)
+        button(actions, '移除记录', self.forget, style='Warning.TButton')
         self.recover_button = ttk.Button(actions, command=self.recover, style='Accent.TButton')
         self.address.trace_add('write', self._target_changed)
         self.cancel_button = button(actions, '取消连接', self.cancel, side='right')
         self.cancel_button.state(['disabled'])
-        self.devices = table(body, ('ip','record','network'), ('电脑地址','连接状态','局域网发现'))
+        self.devices = table(peers, ('ip','record','network'), ('电脑地址','连接状态','局域网发现'))
         self.devices.configure(selectmode='browse')
+        self.devices.tag_configure('active', foreground=MINT)
+        self.devices.tag_configure('waiting', foreground='#ffcd8b')
+        self.empty_hint = t.label(self.devices, '   还没有设备，可搜索局域网或直接输入地址', 14, MUTED,
+                                  image=t.icon('inbox', MUTED, 24), compound='left')
+        self.address.trace_add('write', self._clear_stale_row)
         self.devices.bind('<<TreeviewSelect>>', self.select)
         self.devices.bind('<Double-1>', self.open_row)
+        self.devices.bind('<Return>', self._open_selected)
         self.refresh()
-        # Keep room for the device list at large Windows text scales.
-        body.update_idletasks()
-        height = min(body.winfo_reqheight(), self.window.winfo_screenheight() - 90)
-        self.window.geometry(f'800x{max(550, height)}')
         self.entry.focus_set()
         if search:
             self.search()
@@ -488,7 +575,12 @@ class Hub:
         self.tile_button.state(['!disabled' if count >= 2 else 'disabled'])
         self._buttons()
         self.devices.delete(*self.devices.get_children())
-        for ip in dict.fromkeys([*self.viewers, *self.retries, *known, *self.nearby]):
+        addresses = dict.fromkeys([*self.viewers, *self.retries, *known, *self.nearby])
+        if addresses:
+            self.empty_hint.place_forget()
+        else:
+            self.empty_hint.place(relx=.5, rely=.60, anchor='center')
+        for ip in addresses:
             state = '已保存' if ip in known else '新设备'
             if ip in self.viewers:
                 view = self.viewers[ip]
@@ -497,7 +589,8 @@ class Hub:
             elif ip in self.retries:
                 plan = self.retries[ip].plan
                 state = f'重连中 {plan.attempts}/{len(plan.delays)}'
-            self.devices.insert('', 'end', values=(ip, state, '已发现' if ip in self.nearby else '—'))
+            tags = ('active',) if ip in self.viewers else ('waiting',) if ip in self.retries else ()
+            self.devices.insert('', 'end', values=(ip, state, '已发现' if ip in self.nearby else '—'), tags=tags)
 
     def search(self):
         if self.searching:
@@ -516,6 +609,23 @@ class Hub:
         items = self.devices.selection()
         if items:
             self.address.set(self.devices.set(items[0], 'ip'))
+
+    def _clear_stale_row(self, *_):
+        # Commands use the address field. Never leave a different device
+        # highlighted after the user edits the target manually.
+        if self.closed:
+            return
+        items = self.devices.selection()
+        if items and self.devices.set(items[0], 'ip') != self.address.get():
+            self.devices.selection_remove(*items)
+
+    def _open_selected(self, _event):
+        if self.closed:
+            return 'break'
+        items = self.devices.selection()
+        if items and self.devices.set(items[0], 'ip') == self.address.get():
+            self.start('desktop')
+        return 'break'
 
     def open_row(self, event):
         item = self.devices.identify_row(event.y)
@@ -849,9 +959,7 @@ class Transfers:
         self.expected_pin = expected_pin
         self.expected_public_id = expected_public_id
         self.registry_key = address
-        self.window, body = panel(hub.window, '文件传输  ·  ' + address)
-        self.window.geometry('910x650')
-        self.window.minsize(800,565)
+        self.window, body = panel(hub.window, '文件传输  ·  ' + address, 'files')
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.offset = offset
         self.previous_offsets = previous_offsets
@@ -860,45 +968,56 @@ class Transfers:
         self.closed = False
         self.drops = queue.SimpleQueue()
         self.entries = {}
-        heading = row(body)
-        line(heading, '被控端文件', 18, TEXT).pack(side='left')
-        button(heading, '新窗口', self.duplicate, side='right')
-        button(heading, '刷新位置', self.reload, True, side='right')
-        line(heading, '     ' + address).pack(side='left', fill='x', expand=True)
-        nav = row(body, 10)
-        self.volume = ttk.Combobox(nav, state='disabled', width=20)
+        t = _theme(self.window)
+        u = t.u
+        heading = row(body, (0, u(13)))
+        _title(heading, '被控端文件', 'folder', major=True)
+        button(heading, '新窗口', self.duplicate, side='right', style='Outline.TButton')
+        button(heading, '刷新位置', self.reload, side='right', style='Outline.TButton')
+        t.label(heading, address, 15, MUTED, BG).pack(side='left', padx=u(16), fill='x', expand=True)
+        self.note = tk.StringVar(self.window)
+        _note(body, self.note)
+        # Keep the original or confirmed name visible during a read-only refresh.
+        self.receipt = tk.StringVar(self.window)
+        staging = _section(body, side='bottom', gap=(u(12),0), padding=(16, 11))
+        send = row(staging)
+        button(send, '选择本地文件…', self.pick)
+        self.upload_btn = button(send, '上传到此目录…', self.confirm_upload, True, side='right')
+        self.clear_btn = button(send, '清空', lambda: self.stage_upload(()), side='right')
+        self.source = tk.StringVar(self.window)
+        t.label(send, '', 14, MUTED, textvariable=self.source).pack(side='left', fill='x', expand=True, padx=u(6))
+        self.stage_upload(())
+        status = row(staging, (u(9),0))
+        self.stop = button(status, '取消', self.cancel, side='right')
+        self.stop.state(['disabled'])
+        self.result_btn = button(status, '传输结果…', self.results, side='right')
+        self.result_btn.state(['disabled'])
+        activity = tk.Frame(status, bg=CARD)
+        activity.pack(side='left', fill='x', expand=True, padx=(0, u(12)))
+        progress_line = row(activity, (0, u(5)))
+        t.label(progress_line, '传输进度', 13, MUTED).pack(side='left', padx=(0, u(12)))
+        t.label(progress_line, '', 13, TEXT, textvariable=self.receipt).pack(side='left', fill='x', expand=True)
+        t.style.configure('Transfer.Horizontal.TProgressbar', troughcolor=DARK, background=MINT,
+                          bordercolor=LINE, lightcolor=MINT, darkcolor=MINT, thickness=u(8))
+        self.progress = ttk.Progressbar(activity, maximum=1, style='Transfer.Horizontal.TProgressbar',
+                                        takefocus=False)
+        self.progress.pack(fill='x')
+
+        browser = _section(body, expand=True, padding=(16, 13))
+        nav = row(browser)
+        self.volume = ttk.Combobox(nav, state='disabled', width=16, font=t.font(14))
         self.volume.pack(side='left', padx=(0,8))
         self.volume.bind('<<ComboboxSelected>>', self.choose_volume)
         self.up = button(nav, '上一级', self.parent)
         self.up.state(['disabled'])
         button(nav, '刷新', self.refresh, side='right')
         self.path = tk.StringVar(self.window, '读取位置中…')
-        self.breadcrumb = ttk.Entry(nav, state='readonly', textvariable=self.path)
+        self.breadcrumb = ttk.Entry(nav, state='readonly', textvariable=self.path,
+                                    font=t.font(14), width=12)
         self.breadcrumb.pack(side='left', fill='x', expand=True, padx=(0,6))
         self.tip = tk.StringVar(self.window)
-        line(body, '', textvariable=self.tip).pack(fill='x', pady=(0, 8))
-        self.note = tk.StringVar(self.window)
-        line(body, '', 10, MINT, textvariable=self.note, wraplength=730).pack(side='bottom', fill='x', pady=(4, 0))
-        # Keep the original or confirmed name visible during a read-only refresh.
-        self.receipt = tk.StringVar(self.window)
-        line(body, '', 10, TEXT, textvariable=self.receipt).pack(side='bottom', fill='x')
-        status = tk.Frame(body, bg=BG)
-        status.pack(side='bottom', fill='x', pady=(8, 2))
-        self.stop = button(status, '取消', self.cancel, side='right')
-        self.stop.state(['disabled'])
-        self.result_btn = button(status, '传输结果…', self.results, side='right')
-        self.result_btn.state(['disabled'])
-        self.progress = ttk.Progressbar(status, maximum=1)
-        self.progress.pack(side='left', fill='x', expand=True, padx=(0, 12))
-        send = tk.Frame(body, bg=BG)
-        send.pack(side='bottom', fill='x', pady=(8, 0))
-        button(send, '选择本地文件…', self.pick)
-        self.upload_btn = button(send, '上传到此目录…', self.confirm_upload, True, side='right')
-        self.clear_btn = button(send, '清空', lambda: self.stage_upload(()), side='right')
-        self.source = tk.StringVar(self.window)
-        line(send, '', 10, TEXT, textvariable=self.source).pack(side='left', fill='x', expand=True, padx=6)
-        self.stage_upload(())
-        bar = tk.Frame(body, bg=BG)
+        t.label(browser, '', 13, MUTED, textvariable=self.tip).pack(fill='x', pady=u(9))
+        bar = tk.Frame(browser, bg=CARD)
         bar.pack(side='bottom', fill='x')
         self.download_btn = button(bar, '下载所选…', self.download, True)
         self.all_btn = button(bar, '全选本页', self.select_all)
@@ -908,7 +1027,7 @@ class Transfers:
         self.prev = button(bar, '上一页', self.back, side='right')
         self.next.state(['disabled'])
         self.prev.state(['disabled'])
-        self.items = table(body, ('name','size'), ('名称','大小'))
+        self.items = table(browser, ('name','size'), ('名称','大小'))
         self.items.configure(selectmode='extended')
         self.items.tag_configure('folder', foreground=MINT)
         self.items.bind('<Return>', lambda e: self.download())

@@ -12,6 +12,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from windows import pc_fingerprint
+from windows.host_ui import (INK as BG, LINE, MINT as ACCENT, MUTED, PANEL, SOFT, TINT, VERSION as BUILD,
+                             WHITE as TEXT, WARN, ReceiverWindow)
 from windows.office_server import OfficeReceiver, ProtocolError
 from windows.pc_pairing import Access, PcPairs
 from windows.pc_input_status import InputTotals, ObservedInput
@@ -19,8 +21,6 @@ from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
-BUILD = 'RC 3'
-BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
 
 
 def pad_bounds(widget):
@@ -140,7 +140,7 @@ class SelectedPairs(ViewPairs):
     def __init__(self, data, selected):
         super().__init__(data)
         if type(selected) is not str or len(selected) != 64:
-            raise ValueError('请先选择已配对的电脑')
+            raise ValueError('请先选择已配对的设备')
         self.selected = super().lease(bytes.fromhex(selected))
 
     async def request(self, auth, address, reader):
@@ -148,7 +148,7 @@ class SelectedPairs(ViewPairs):
 
     def lease(self, public):
         if public != self.selected.public:
-            raise PermissionError('本次未选择该电脑')
+            raise PermissionError('本次未选择该设备')
         self.selected.check(refresh=True)
         return self.selected
 
@@ -207,6 +207,187 @@ class OneSessionReceiver(ViewReceiver):
         super().stop()
 
 
+class ShareHome(ReceiverWindow):
+    """PC-only session controls. Nothing here requests access or starts a server."""
+    def __init__(self, app):
+        super().__init__(app)
+        t, root = self.theme, self.root
+        u = t.u
+        self._shown = None
+        header = self._brand('Handy PC')
+        app.outbound = t.button(header, '连接其他电脑', app.connect, 'Primary.TButton', 'out', BG)
+        app.outbound.pack(side='right')
+        app.check_btn = t.button(header, '本机鼠标自检', app.mouse_check, 'Outline.TButton')
+        app.check_btn.pack(side='right', padx=(0, u(10)))
+        tk.Frame(root, bg=LINE, height=1).pack(fill='x')
+
+        # Keep the time limit and Stop above the scrolling region.
+        bar = self.bar = tk.Frame(root, bg=BG, padx=u(32))
+        bar.pack(fill='x', pady=(u(18), u(16)))
+        t.label(bar, '共享主屏幕', 25, TEXT, BG, True).pack(side='left')
+        self.badge = ttk.Frame(bar, style='Idle.TFrame', padding=(u(10), u(3)))
+        self.badge.pack(side='left', padx=u(12))
+        self.state = t.label(self.badge, '●  未接收', 13, SOFT, '#24343f')
+        self.state.pack()
+        app.start_btn = t.button(bar, '开始接收  ·  7 分钟', app.start, 'Primary.TButton')
+        app.stop_btn = t.button(bar, '停止共享', app.stop, 'Outline.TButton', 'stop', WARN)
+        app.compare_btn = t.button(bar, '核对指纹', app.compare, 'Outline.TButton')
+        app.timer = t.label(bar, '', 18, ACCENT, BG, True)
+
+        footer = tk.Frame(root, bg=BG, padx=u(32), pady=u(12))
+        footer.pack(side='bottom', fill='x')
+        tk.Frame(root, bg=LINE, height=1).pack(side='bottom', fill='x')
+        t.label(footer, 'Windows   /   ' + BUILD, 12, MUTED, BG).pack(side='right', padx=(u(10), 0))
+        t.label(footer, image=t.icon('info', MUTED, 16), bg=BG).pack(side='left', padx=(0, u(8)))
+        app.summary = self._line(footer, '首次连接请核对安全码。可在完整版「已授权的电脑」中撤销配对。', bg=BG)
+
+        self._viewport()
+        self.page = tk.Frame(self.content, bg=BG, padx=u(32))
+        self.page.grid(row=0, column=0, sticky='nsew', pady=(0, u(20)))
+        self._setup()
+        self._session()
+
+    def _line(self, parent, text, size=13, color=SOFT, bg=PANEL, bold=False, gap=0):
+        label = self.theme.label(parent, text, size, color, bg, bold)
+        label.pack(fill='x', pady=(gap, 0))
+        label.bind('<Configure>', lambda event: label.configure(wraplength=max(1, event.width)))
+        return label
+
+    def _setup(self):
+        app, t = self.app, self.theme
+        u = t.u
+        panel = self.setup = ttk.Frame(self.page, style='Panel.TFrame', padding=(u(24), u(18)))
+        panel.pack(fill='both', expand=True)
+        top = tk.Frame(panel, bg=PANEL)
+        top.pack(fill='x', expand=True)
+        self.address_title = t.label(top, '  Tailscale IPv4 地址', 17, TEXT, bold=True,
+                                     image=t.icon('network', ACCENT, 21), compound='left')
+        self.address_title.pack(anchor='w')
+        fields = self.fields = tk.Frame(top, bg=PANEL)
+        fields.pack(fill='x', pady=(u(10), 0))
+        app.inputs = []
+        for col, (title, var) in enumerate(zip(('本机 Windows 地址，填到控制端', '对方设备地址，只接收此设备'), app.addresses)):
+            fields.columnconfigure(col, weight=1, uniform='ip')
+            field = tk.Frame(fields, bg=PANEL)
+            field.grid(row=0, column=col, sticky='ew', padx=(u(10), 0) if col else (0, u(10)))
+            t.label(field, title, 13, SOFT).pack(anchor='w')
+            entry = ttk.Entry(field, width=12, textvariable=var, font=t.font(21, True, 'Consolas'))
+            entry.pack(fill='x', pady=(u(7), 0))
+            app.inputs.append(entry)
+
+        self.separators = []
+        def section():
+            line = tk.Frame(panel, height=1, bg=LINE)
+            line.pack(fill='x', pady=u(15))
+            self.separators.append(line)
+            bar = tk.Frame(panel, bg=PANEL)
+            bar.pack(fill='x', expand=True)
+            return bar
+
+        permissions = section()
+        app.scope_btn = t.button(permissions, '本次权限', app.options)
+        app.scope_btn.pack(side='right', padx=(u(12), 0))
+        app.scope_info = self._line(permissions, '仅显示    ·    新设备先核对安全码', 15, ACCENT, bold=True)
+        app.action_hint = self._line(permissions, '可在「本次权限」里为已配对的设备开放键鼠或文件。', gap=u(4))
+        rule = section()
+        app.check = ttk.Checkbutton(rule, style='Switch.TCheckbutton', variable=app.opt, cursor='hand2')
+        app.check.pack(side='right', padx=(u(12), 0))
+        def changed(*_):
+            app.check.config(text='已开启   ' if app.opt.get() else '已关闭   ')
+        app.opt.trace_add('write', changed)
+        changed()
+        self.rule_title = t.label(rule, '仅本次放行此设备', 15, TEXT, bold=True)
+        self.rule_title.pack(anchor='w')
+        app.rule_info = self._line(rule, '可选。需管理员确认临时防火墙规则，不更改系统代理。', gap=u(4))
+
+    def _session(self):
+        app, t = self.app, self.theme
+        u = t.u
+        panel = self.session = ttk.Frame(self.page, style='Panel.TFrame', padding=(u(24), u(16)))
+        panel.pack(fill='both', expand=True, pady=(u(16), 0))
+        body = tk.Frame(panel, bg=PANEL)
+        body.pack(fill='x', expand=True)
+        app.head = self._line(body, '接收前请关闭敏感窗口', 17, TEXT, bold=True)
+        app.hint = self._line(body, '对方将看到你的真实桌面。请在控制端选择「仅显示」后连接。', 14, SOFT, gap=u(6))
+        app.totals = self._line(body, '键鼠、文件、剪贴板和分辨率切换均已关闭。', 13, MUTED, gap=u(5))
+        bottom = tk.Frame(panel, bg=PANEL)
+        bottom.pack(fill='x')
+        app.code = t.label(bottom, size=22, color=ACCENT, bold=True)
+        app.review_area = tk.Frame(bottom, bg=PANEL)
+        app.review_area.pack(side='right')
+        app.review_area.bind('<Configure>', self._show_review)
+        app.yes = t.button(app.review_area, '安全码一致，允许仅显示', lambda: app.decide(True), 'Accent.TButton')
+        app.no = t.button(app.review_area, '拒绝', lambda: app.decide(False))
+        app.test_pad = tk.Label(bottom, bg=ACCENT, fg=BG, justify='center', font=t.font(14, True),
+                                cursor='hand2', relief='flat', borderwidth=0, height=3, takefocus=False)
+
+    def _density(self, compact):
+        self.compact = compact
+        u = self.theme.u
+        self.bar.configure(padx=22 if compact else u(32))
+        self.bar.pack_configure(pady=(10, 10) if compact else (u(18), u(16)))
+        self.page.configure(padx=22 if compact else u(32))
+        self.page.grid_configure(pady=(0, 12 if compact else u(20)))
+        self.setup.configure(padding=(18, 12) if compact else (u(24), u(18)))
+        self.session.configure(padding=(18, 10) if compact else (u(24), u(16)))
+        self.session.pack_configure(pady=(12 if compact else u(16), 0))
+        for line in self.separators:
+            line.pack_configure(pady=8 if compact else u(15))
+        self._fit_addresses()
+
+    def _fit_addresses(self):
+        # Keep both IPs and all consent controls on screen in the compact view.
+        if self.compact and (self.app.review or self.app.test_pad.winfo_manager()):
+            self.address_title.pack_forget()
+            self.fields.pack_configure(pady=0)
+        else:
+            self.address_title.pack(before=self.fields, anchor='w')
+            self.fields.pack_configure(pady=(self.theme.u(10), 0))
+
+    def sync(self):
+        app, t = self.app, self.theme
+        active = app.server is not None
+        review = bool(active and app.review)
+        idle = not app.outbound.instate(['disabled'])
+        state = active, review, app.preparing, app.rule is not None, idle
+        if self._shown == state:
+            return
+        self._shown = state
+        self._fit_addresses()
+        app.outbound.config(text='  连接其他电脑' if idle else '连接其他电脑',
+                            image=t.icon('out', BG, 17) if idle else '')
+        self.rule_title.config(text='临时网络授权' if active or app.rule else '仅本次放行此设备')
+        label = ('正在准备' if app.preparing else '接收中' if active else
+                 '正在清理' if app.rule is not None else '未接收')
+        self.badge.configure(style='Ready.TFrame' if active else 'Idle.TFrame')
+        self.state.configure(text='●  ' + label, bg=TINT if active else '#24343f', fg=ACCENT if active else SOFT)
+        if active:
+            app.start_btn.pack_forget()
+            app.stop_btn.pack(side='right')
+            app.compare_btn.pack(side='right', padx=t.u(10))
+            app.timer.pack(side='right', padx=(0, t.u(8)))
+            app.check.pack_forget()
+        else:
+            for widget in (app.stop_btn, app.compare_btn, app.timer):
+                widget.pack_forget()
+            app.start_btn.pack(side='right')
+            if not app.check.winfo_manager():
+                app.check.pack(side='right', before=self.rule_title, padx=(t.u(12), 0))
+        if review:
+            app.action_hint.pack_forget()
+            app.code.pack(side='left', pady=(8, 0))
+            app.yes.pack(side='left', pady=(8, 0))
+            app.no.pack(side='left', padx=(t.u(10), 0), pady=(8, 0))
+        else:
+            app.action_hint.pack(fill='x', pady=(t.u(4), 0))
+            for widget in (app.code, app.yes, app.no):
+                widget.pack_forget()
+
+    def _show_review(self, _event):
+        if self.app.review:
+            self.canvas.yview_moveto(1)
+
+
 class Share:
     def __init__(self, root, folder, data):
         self.root, self.data = root, data
@@ -221,78 +402,13 @@ class Share:
         self.addresses = [tk.StringVar(root, value=v) for v in defaults(folder)]
         self.opt = tk.BooleanVar(root, False)
         root.title(f'Handy PC {BUILD}  /  仅显示  ·  未启动')
-        root.configure(bg=BG)
-        root.resizable(False, False)
         root.protocol('WM_DELETE_WINDOW', self.close)
-        area = tk.Frame(root, bg=BG, padx=22, pady=9)
-        area.pack(fill='both', expand=True)
-
-        def line(parent, value, size=14, color=TEXT, bold=False):
-            label = tk.Label(parent, bg=parent['bg'], fg=color, text=value,
-                             font=('Microsoft YaHei UI', -size, 'bold' if bold else 'normal'), anchor='w')
-            label.pack(fill='x', pady=1)
-            return label
-
-        def button(parent, value, command, accent=False):
-            btn = tk.Button(parent, text=value, command=command, font=('Microsoft YaHei UI', -15, 'bold'),
-                            bg=ACCENT if accent else '#29405d', fg=BG if accent else TEXT, relief='flat',
-                            disabledforeground='#71859d', padx=14, pady=5, cursor='hand2')
-            btn.pack(side='left', padx=(0,10))
-            return btn
-
-        def row(parent):
-            panel = tk.Frame(parent, bg=parent['bg'])
-            panel.pack(fill='x', pady=4)
-            return panel
-
-        line(area, 'HANDY    /    电脑互控                                         0.13.0    ' + BUILD, 14, ACCENT, True)
-        header = row(area)
-        self.outbound = button(header, '连接其他电脑', self.connect)
-        self.check_btn = button(header, '本机鼠标自检', self.mouse_check)
-        line(header, '  共享 Windows 主屏幕', 21, TEXT, True)
-        line(area, '对方将看到真实桌面。默认仅显示，始终禁用剪贴板和分辨率切换。', 14, WARN)
-        addresses = row(area)
-        self.inputs = []
-        for title, var in zip(('Windows 地址    ·    在 Mac 上填这个','只接收此 Mac 的连接'), self.addresses):
-            field = tk.Frame(addresses, bg=PANEL, padx=14, pady=6)
-            field.pack(side='left', padx=(0,8), fill='x', expand=True)
-            line(field, title, 13, MUTED)
-            inp = tk.Entry(field, width=21, textvariable=var, font=('Consolas', -19), relief='flat',
-                           bg=BG, fg=TEXT, disabledbackground=BG, disabledforeground=ACCENT, insertbackground=TEXT)
-            inp.pack(fill='x', ipady=5)
-            self.inputs.append(inp)
-        permissions = row(area)
-        self.scope_btn = button(permissions, '本次权限…', self.options)
-        self.scope_info = line(permissions, '仅显示    ·    新设备先核对安全码', 14, ACCENT)
-        self.check = tk.Checkbutton(area, text='仅本次放行这台 Mac（需 Windows 管理员确认）', variable=self.opt,
-                                    font=('Microsoft YaHei UI',-14), selectcolor=PANEL, fg=TEXT, bg=BG,
-                                    activebackground=BG, activeforeground=ACCENT, disabledforeground=MUTED)
-        self.check.pack(anchor='w')
-        self.rule_info = line(area, '不更改系统代理，临时放行默认关闭。', 13, MUTED)
-        controls = row(area)
-        self.start_btn = button(controls, '开始接收  ·  7 分钟', self.start, True)
-        self.stop_btn = button(controls, '停止共享', self.stop)
-        self.compare_btn = button(controls, '核对指纹', self.compare)
-        self.timer = line(controls, '', 16, ACCENT)
-        panel = tk.Frame(area, bg=PANEL, padx=15, pady=7)
-        panel.pack(fill='x')
-        self.head = line(panel, '尚未监听', 18, TEXT, True)
-        self.hint = line(panel, '关闭敏感窗口后再开始。Mac 请选择「仅显示」，点普通「连接」。', 14, MUTED)
-        self.code = line(panel, '等待本机核对', 22, ACCENT, True)
-        self.review_area = review = row(panel)
-        self.yes = button(review, '安全码一致，允许仅显示', lambda: self.decide(True), True)
-        self.no = button(review, '拒绝', lambda: self.decide(False))
-        self.test_pad = tk.Label(panel, bg=ACCENT, fg=BG, justify='center',
-                                 font=('Microsoft YaHei UI', -15, 'bold'), cursor='hand2',
-                                 relief='flat', borderwidth=0, height=3, takefocus=False)
+        self.home = ShareHome(self)
         for number in (1,3):
             for action,down in (('ButtonPress',True),('ButtonRelease',False)):
                 self.test_pad.bind(f'<{action}-{number}>',
                                    lambda _, b=number, d=down: self.pad_event(b,d))
         self.test_pad.bind('<KeyPress>',lambda _: self.pad_key())
-        self.summary = line(area, '请在两端核对安全码。授权保存在「已授权的电脑」，可随时撤销。', 13, MUTED)
-        self.totals = line(area, '已关闭键鼠和文件通道', 13, ACCENT)
-        self.action_hint = line(area, '在「本次权限」中选择文件传输，再选择「本机磁盘」，可浏览各盘文件。', 13, MUTED)
         self.controls()
         root.after(200, self.tick)
 
@@ -350,10 +466,11 @@ class Share:
                 self.code.pack_forget()
                 self.review_area.pack_forget()
                 self.test_pad.pack(fill='x', pady=4, ipady=6)
+                self.home._fit_addresses()
         elif self.test_pad.winfo_manager():
             self.test_pad.pack_forget()
-            self.code.pack(fill='x', pady=1)
-            self.review_area.pack(fill='x', pady=4)
+            self.review_area.pack(side='right')
+            self.home._fit_addresses()
 
     def controls(self):
         idle = not self.server and not self.rule and not self.closing and self.diagnostic is None
@@ -361,8 +478,9 @@ class Share:
             widget.configure(state='normal' if idle else 'disabled')
         self.stop_btn.configure(state='normal' if self.server else 'disabled')
         self.compare_btn.configure(state='normal' if self.server else 'disabled')
-        self.yes.configure(state='disabled', bg='#29405d')
+        self.yes.configure(state='disabled')
         self.no.configure(state='disabled')
+        self.home.sync()
 
     def compare(self):
         if self.server:
@@ -388,8 +506,8 @@ class Share:
             detail = {'read':'  ·  本机磁盘只读','write':'  ·  本机磁盘可上传',
                       'transfer':'  ·  仅传输目录'}.get(self.file_scope,'') if self.scope.files else ''
             self.scope_info.config(text=f'仅本轮    ·    {key[:12].upper()}    ·    {self.scope.summary()}{detail}')
-        self.start_btn.config(text='接收 7 分钟' if not self.selected else
-                             ('允许键鼠和文件' if self.scope.files and self.scope.control else
+        self.start_btn.config(text='开始接收  ·  7 分钟' if not self.selected else
+                             ('允许键鼠和文件  ·  7 分钟' if self.scope.files and self.scope.control else
                               '允许键鼠  ·  7 分钟' if self.scope.control else
                               '允许文件  ·  7 分钟' if self.scope.files else '仅显示  ·  7 分钟'))
         self.totals.config(text=('键鼠已选' if self.scope.control else '键鼠关闭') +
@@ -401,7 +519,7 @@ class Share:
     def wait_for_pad(self):
         self.pad_visible(bool(self.selected and self.scope.control))
         if self.selected and self.scope.control:
-            self.test_pad.config(bg=ACCENT, text='远程点击测试区    ·    等待连接\n连上后，在 Mac 画面里点这里，分别检查左右键。')
+            self.test_pad.config(bg=ACCENT, text='远程点击测试区    ·    等待连接\n连上后，在控制端的远程画面里点击此处，分别检查左右键。')
 
     def options(self):
         if self.server or self.rule or self.closing or self.diagnostic is not None:
@@ -415,32 +533,33 @@ class Share:
         choices = [(key, record['name']) for key, record in devices.items() if record['view']]
         if not choices:
             self.head.config(text='请先完成一次仅显示配对')
-            self.hint.config(text='停止共享后，再打开「本次权限」选择已核对的电脑。')
+            self.hint.config(text='停止共享后，再打开「本次权限」选择已核对的设备。')
             self.set_scope()
             return
-        box = tk.Toplevel(self.root, bg=PANEL, padx=22, pady=18)
+        box = tk.Toplevel(self.root, bg=PANEL, padx=22, pady=16)
         box.title('本次权限')
         box.transient(self.root)
         box.resizable(False, False)
 
         def text(value, color=TEXT, size=14):
             tk.Label(box, text=value, fg=color, bg=PANEL, anchor='w', justify='left',
-                     font=('Microsoft YaHei UI', -size)).pack(fill='x', pady=5)
+                     font=('Microsoft YaHei UI', -size, 'bold' if size > 16 else 'normal')).pack(fill='x', pady=3)
 
-        text('选择一台已核对的电脑', ACCENT, 18)
-        text('授权仅限本次接收和所选公钥。停止后恢复原权限。', MUTED)
-        picker = ttk.Combobox(box, state='readonly', width=45,
+        text('选择一台已核对的设备', TEXT, 20)
+        text('授权仅限本次接收和所选公钥。停止后恢复原权限。', SOFT)
+        picker = ttk.Combobox(box, state='readonly', width=45, font=('Microsoft YaHei UI', -14),
                               values=[f'{name[:22]}    ·    {key[:12].upper()}' for key, name in choices])
-        picker.pack(fill='x', pady=8)
+        picker.set('选择已配对的设备…')
+        picker.pack(fill='x', pady=(8, 6))
         permission = tk.StringVar(box, 'view')
         for choice, name in (('view','仅显示'), ('control','显示与控制    ·    文件关闭'),
                              ('files','显示与文件传输    ·    键鼠关闭'), ('both','显示、控制与文件传输')):
             tk.Radiobutton(box, text=name, variable=permission, value=choice,
                            font=('Microsoft YaHei UI', -15), fg=TEXT, bg=PANEL, selectcolor=BG,
-                           activebackground=PANEL, activeforeground=ACCENT).pack(anchor='w', pady=4)
+                           activebackground=PANEL, activeforeground=ACCENT).pack(anchor='w', pady=1)
         text('键鼠可操作真实桌面，包括打开其他程序。只允许你信任的设备。', WARN)
         text('文件范围    ·    浏览各盘文件需选择「本机磁盘」', ACCENT)
-        files = ttk.Combobox(box, state='disabled', values=[
+        files = ttk.Combobox(box, state='disabled', font=('Microsoft YaHei UI', -14), values=[
             '仅传输目录    ·    可上传和下载', '本机磁盘    ·    只读，可浏览和下载',
             '本机磁盘    ·    可浏览、下载并上传到可写目录'])
         files.current(0)
@@ -453,12 +572,13 @@ class Share:
         permission.trace_add('write', toggle_files)
         text('包含本机及可移动磁盘上的私人文件，受 Windows 权限限制。停止接收即收回。', WARN, 13)
         text('控制时仅统计操作次数，无键值、文字和坐标。不写入日志。', MUTED, 13)
-        note = tk.Label(box, text='请选择设备名称和公钥前缀。', fg=ACCENT, bg=PANEL)
-        note.pack(anchor='w', pady=6)
+        note = tk.Label(box, text='请核对设备名称和公钥前缀。', fg=ACCENT, bg=PANEL,
+                        font=('Microsoft YaHei UI', -14))
+        note.pack(anchor='w', pady=(4, 8))
         def apply():
             index = picker.current()
             if not 0 <= index < len(choices):
-                note.config(text='请先选择已配对的电脑。')
+                note.config(text='请先选择已配对的设备。')
                 return
             mode = permission.get()
             self.set_scope(choices[index][0], Access(control=mode in ('control','both'), files=mode in ('files','both')),
@@ -470,7 +590,8 @@ class Share:
         buttons = tk.Frame(box, bg=PANEL)
         buttons.pack(fill='x')
         for label, action in [('仅本次使用所选权限', apply), ('恢复仅显示', clear), ('取消', box.destroy)]:
-            ttk.Button(buttons, text=label, command=action).pack(side='left', padx=(0,8))
+            style = 'Accent.TButton' if action is apply else 'TButton'
+            self.home.theme.button(buttons, label, action, style).pack(side='left', padx=(0,8))
         box.bind('<Escape>', lambda _: box.destroy())
         box.grab_set()
 
@@ -571,7 +692,7 @@ class Share:
                 self.pad_visible(True)
                 bounds = None if ended else pad_bounds(self.test_pad)
                 meter.pad(bounds)
-                caption = ('本次测试已结束' if ended else '请在 Mac 画面里点这里    ·    左键和右键各一次')
+                caption = ('本次测试已结束' if ended else '请在控制端的远程画面里点击此处    ·    左键和右键各一次')
                 if not ended and bounds is None:
                     caption = '等待此区域显示在主屏幕上'
                 status = caption + '\n' + meter.pad_result() + f'       按键响应  {self.pad_keys}'
@@ -623,7 +744,7 @@ class Share:
             if key != self.review:
                 self.review, self.delay = key, now + .8
             can = key and now >= self.delay
-            self.yes.config(state='normal' if can else 'disabled', bg=ACCENT if can else '#29405d')
+            self.yes.config(state='normal' if can else 'disabled')
             self.no.config(state='normal' if key else 'disabled')
             self.code.config(text=row['check'] if row else
                              ('输入统计   收到 / 已提交' if self.scope.control else '—'))
@@ -633,21 +754,22 @@ class Share:
             if key:
                 title, hint = '请核对两端安全码', '确认是本人发起的请求且安全码一致，再允许此设备查看桌面。'
             elif counts['shown']:
-                title, hint = '正在共享真实桌面', 'Mac 已确认画面。当前允许 ' + mode + '。点「停止共享」可结束。'
+                title, hint = '正在共享真实桌面', '控制端已确认画面。当前允许 ' + mode + '。点「停止共享」可结束。'
             elif counts['ready']:
-                title, hint = '等待画面确认', '请查看 Mac 的画面和解码提示。'
+                title, hint = '等待画面确认', '请查看控制端的画面和解码提示。'
             elif counts['paired']:
-                title, hint = '已允许仅显示', '在 Mac 完成确认并连接。'
+                title, hint = '已允许仅显示', '请在对方设备完成确认并连接。'
             elif self.preparing:
                 title, hint = '正在核实临时放行', '请确认一次管理员提示。放行前不会接收连接。'
             elif self.rule and not self.rule.enforced:
                 title, hint = '正在核实临时放行', '正在核对本次规则是否仍有效。'
             elif self.selected:
-                title, hint = '仅等待所选电脑', '使用已配对设备的普通「连接」。本轮不会接受新的配对。'
+                title, hint = '仅等待所选设备', '请在已配对的设备上连接。本轮不接受新的配对。'
             else:
-                title, hint = '正在监听', 'Mac 勾选「为此地址优先直连」，选择「仅显示」，点普通「连接」。'
+                title, hint = '正在监听', '在控制端填写本机地址，选择「仅显示」后连接。'
             self.head.config(text=title)
             self.hint.config(text=hint)
+        self.home.sync()
         self.root.after(200, self.tick)
 
 

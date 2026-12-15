@@ -16,6 +16,7 @@ from tkinter import ttk, messagebox
 
 from windows.host_core import host_uri, load_connection_address, save_connection_address
 from windows.host_runtime import HostRuntime
+from windows.host_ui import FONT, PANEL, SOFT, WHITE, Home, VERSION
 from windows import network_access
 from windows.file_transfer import transfer_folder, TransferError
 from windows.tray import TrayIcon
@@ -49,6 +50,8 @@ def local_addresses():
 
 
 class Companion:
+    READY_HINT = '接收已就绪。关闭主窗口后，Handy 会在系统托盘继续运行。'
+
     def __init__(self, root, runtime):
         self.root, self.runtime = root, runtime
         self.events = queue.Queue()
@@ -63,122 +66,30 @@ class Companion:
         self.closing = False
         self.closed = False
         self.operation_id = 0
-        self.qr_image = None
+        self.qr_image = self.qr_source = None
         self.logs_window = None
         self.pc_hub = None
-        title = 'Handy  ·  Windows 0.13.0 RC 3'
+        self.transition = ''
+        title = f'Handy  ·  Windows {VERSION}'
         if runtime.connection_timeout_ms != 10000:
             title += f' · {runtime.connection_timeout_ms // 1000} 秒连接对照'
         root.title(title)
-        root.geometry('940x720')
-        root.minsize(800, 650)
-        root.configure(bg='#0b1220')
         root.protocol('WM_DELETE_WINDOW', self.hide)
-        style = ttk.Style(root)
-        style.theme_use('clam')
-        style.configure('.', font=('Segoe UI', 11), background='#111d30', foreground='#e5edf8')
-        style.configure('TButton', padding=(14, 9), background='#203653', borderwidth=0)
-        style.map('TButton', background=[('active', '#304c70')])
-        style.configure('Accent.TButton', background='#81e2cc', foreground='#0c1721')
-        style.map('Accent.TButton', background=[('active', '#a2eddd')])
-        style.configure('TEntry', fieldbackground='#0c1628', foreground='#edf5ff', padding=7)
-        style.configure('TCombobox', fieldbackground='#0c1628', foreground='#edf5ff', padding=7)
-        outer = tk.Frame(root, bg='#0b1220', padx=28, pady=24)
-        outer.pack(fill='both', expand=True)
-        heading = tk.Frame(outer, bg='#0b1220')
-        heading.pack(fill='x')
-        self.label(heading, 'Handy', 24).pack(side='left')
-        self.label(heading, '  Windows   /   0.13.0 RC 3', 10, '#96a9c4').pack(side='left', pady=(8,0))
-        ttk.Button(heading, text='连接电脑', style='Accent.TButton', command=self.connect_pc).pack(side='right', padx=(10, 0))
-        ttk.Button(heading, text='传输目录', command=self.open_transfers).pack(side='right')
-        self.grant_button = ttk.Button(heading, text='文件访问', command=self.manage_files)
-        self.grant_button.pack(side='right', padx=8)
-        root.after(1000, self.update_files)
-        self.pc_banner = self.label(outer, '本机接收  /  电脑与移动设备', 11, '#b3c5d4')
-        self.pc_banner.pack(anchor='w', pady=(4, 0))
-        self.status = tk.StringVar(value='准备启动接收端…')
-        tk.Label(outer, textvariable=self.status, bg='#112b33', fg='#7de6d3',
-                 anchor='w', padx=14, pady=10, font=('Segoe UI', 11)).pack(fill='x', pady=(20, 16))
-        body = tk.Frame(outer, bg='#0b1220')
-        body.pack(fill='both', expand=True)
-        left = tk.Frame(body, bg='#111d30', padx=20, pady=18)
-        left.pack(side='left', fill='both', expand=True, padx=(0, 14))
-        right_shell = tk.Frame(body, bg='#111d30')
-        right_shell.pack(side='right', fill='y')
-        right_scroll = ttk.Scrollbar(right_shell, orient='vertical')
-        right_scroll.pack(side='right', fill='y')
-        self.details_canvas = tk.Canvas(right_shell, width=280, bg='#111d30', highlightthickness=0,
-                                        yscrollcommand=right_scroll.set)
-        self.details_canvas.pack(side='left', fill='both', expand=True)
-        right_scroll.configure(command=self.details_canvas.yview)
-        right = tk.Frame(self.details_canvas, bg='#111d30', padx=18, pady=18)
-        right_window = self.details_canvas.create_window((0, 0), window=right, anchor='nw')
-        right.bind('<Configure>', lambda event: self.details_canvas.configure(scrollregion=self.details_canvas.bbox('all')))
-        self.details_canvas.bind('<Configure>', lambda event: self.details_canvas.itemconfigure(right_window, width=event.width))
-        self._details_wheel = 0
-        root.bind('<MouseWheel>', self.scroll_details, add='+')
-        self.label(left, '电脑地址', 15, bg='#111d30').pack(anchor='w')
         addresses = local_addresses()
-        self.address = tk.StringVar(value=load_connection_address(runtime.data, addresses))
-        address = ttk.Combobox(left, textvariable=self.address, values=addresses)
-        address.pack(fill='x', pady=(10, 4))
-        address.bind('<<ComboboxSelected>>', lambda event: self.update_qr())
-        address.bind('<Return>', lambda event: self.update_qr())
-        self.address.trace_add('write', self.address_edited)
-        address_actions = tk.Frame(left, bg='#111d30')
-        address_actions.pack(anchor='w', pady=(4, 12))
-        ttk.Button(address_actions, text='更新二维码', command=self.update_qr).pack(side='left')
-        ttk.Button(address_actions, text='复制地址', command=self.copy_address).pack(side='left', padx=(8, 0))
-        self.label(left, 'Mac 与电脑直接填此地址。Android 可扫码或手动添加。', 10, '#b3c5d4', '#111d30').pack(anchor='w')
-        self.label(left, '设备授权', 15, bg='#111d30').pack(anchor='w', pady=(24, 8))
-        self.request_summary = tk.StringVar(value='暂无待处理请求')
-        request_label = self.label(left, '', 11, '#b3c5d4', '#111d30')
-        request_label.configure(textvariable=self.request_summary)
-        request_label.pack(anchor='w')
-        self.selection = tk.StringVar(value='等待设备发起连接')
-        self.requests = ttk.Combobox(left, textvariable=self.selection, state='readonly')
-        self.requests.pack(fill='x', pady=(8, 6))
-        request_actions = tk.Frame(left, bg='#111d30')
-        request_actions.pack(anchor='w')
-        self.allow_button = ttk.Button(request_actions, text='允许连接', style='Accent.TButton',
-                                       command=self.pair, state='disabled')
-        self.allow_button.pack(side='left')
-        self.reject_button = ttk.Button(request_actions, text='拒绝连接', command=self.cancel_pairing, state='disabled')
-        self.reject_button.pack(side='left', padx=(8, 0))
-        ttk.Button(request_actions, text='刷新', command=self.refresh).pack(side='left', padx=(8, 0))
-        self.label(right, '扫码添加电脑', 15, bg='#111d30').pack()
-        self.qr_label = tk.Label(right, bg='#f2f7fb', fg='#142634', wraplength=224,
-                                 padx=6, pady=6, font=('Segoe UI', 10))
-        self.qr_label.pack(pady=(14, 10))
-        self.label(right, '在安卓 App 扫码，再在此处允许。', 10, '#b3c5d4', '#111d30').pack()
-        self.clipboard_button = ttk.Button(right, text='手机剪贴板', command=self.manage_clipboard)
-        self.clipboard_button.pack(fill='x', pady=(12, 0))
-        ttk.Button(right, text='已授权的电脑', command=self.trusted_pcs).pack(fill='x', pady=(14, 0))
-        self.desktop_mode = tk.BooleanVar(value=runtime.stream_mode == 'desktop')
+        self.address = tk.StringVar(root, load_connection_address(runtime.data, addresses))
+        self.status = tk.StringVar(root, '准备启动接收端…')
+        self.request_summary = tk.StringVar(root, '暂无连接请求')
+        self.selection = tk.StringVar(root, '等待设备发起连接')
+        self.desktop_mode = tk.BooleanVar(root, runtime.stream_mode == 'desktop')
         self.saved_stream_mode = runtime.stream_mode
-        ttk.Checkbutton(right, text='视频模式空闲省流', variable=self.desktop_mode,
-                        command=self.change_stream_mode).pack(anchor='w', pady=(16, 4))
-        self.label(right, '静止时减少重复画面，不改画质设置。\n切换后下次启动接收端生效。',
-                   10, '#96a9c4', '#111d30').pack(anchor='w')
-        actions = tk.Frame(outer, bg='#0b1220')
-        actions.pack(fill='x', pady=(16, 0))
-        ttk.Button(actions, text='启动', command=self.start).pack(side='left')
-        ttk.Button(actions, text='停止接收', command=self.stop).pack(side='left', padx=8)
-        ttk.Button(actions, text='撤销全部设备', command=self.revoke).pack(side='left')
-        if self.network:
-            ttk.Button(actions, text='网络授权', command=self.network_options).pack(side='left', padx=(8, 0))
-        ttk.Button(actions, text='打开日志目录', command=lambda: os.startfile(runtime.data)).pack(side='right')
-        ttk.Button(actions, text='连接日志', command=self.open_logs).pack(side='right', padx=8)
+        self.home = Home(self, addresses)
+        root.after(1000, self.update_files)
         self.update_qr()
         self.tray = TrayIcon(self.tray_actions.put)
         self.tray.start()
         root.after(100, self.pump)
         root.after(120, self.auto_start)
         root.after(1500, self.poll_requests)
-
-    @staticmethod
-    def label(parent, text, size=11, fg='#edf5ff', bg='#0b1220'):
-        return tk.Label(parent, text=text, bg=bg, fg=fg, justify='left', font=('Segoe UI', size))
 
     def background(self, work, complete, force=False):
         if self.closed or (self.closing and not force):
@@ -205,10 +116,13 @@ class Companion:
             if operation != self.operation_id or self.closed:
                 continue
             self.working = False
-            if error:
-                self.status.set(error)
+            if error is not None:
+                self.transition = ''
+                self.status.set(error or '操作未完成，请查看连接日志')
             elif complete:
                 complete(result)
+            if not self.closed and hasattr(self, 'home'):
+                self.home.sync()
         if not self.closed:
             self.root.after(100, self.pump)
 
@@ -226,7 +140,6 @@ class Companion:
     def update_qr(self):
         try:
             import qrcode
-            from PIL import ImageTk
             address = self.address.get().strip()
             certificate = self.runtime.data / 'credentials/cert.pem'
             if not certificate.exists():
@@ -234,9 +147,8 @@ class Companion:
                 self.clear_qr('接收端就绪后显示二维码')
                 return
             fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(certificate.read_text(encoding='utf-8'))).hexdigest()
-            image = qrcode.make(host_uri(address, fingerprint=fingerprint)).resize((224, 224))
-            self.qr_image = ImageTk.PhotoImage(image)
-            self.qr_label.configure(image=self.qr_image, text='')
+            self.qr_source = qrcode.make(host_uri(address, fingerprint=fingerprint)).get_image()
+            self.home.paint_qr()
             try:
                 save_connection_address(self.runtime.data, address)
             except OSError:
@@ -246,8 +158,10 @@ class Companion:
             self.status.set('无法生成二维码：' + str(error))
 
     def clear_qr(self, message):
-        self.qr_image = None
+        self.qr_image = self.qr_source = None
         self.qr_label.configure(image='', text=message)
+        if hasattr(self, 'home'):
+            self.home.empty_qr(message)
 
     def address_edited(self, *_):
         self.clear_qr('地址已更改，请更新二维码')
@@ -261,13 +175,13 @@ class Companion:
         except (ValueError, tk.TclError):
             self.status.set('无法复制，请核对电脑地址')
         else:
-            self.status.set('地址已复制，可在安卓 App 手动添加')
+            self.status.set('地址已复制，可在另一台设备上粘贴')
 
     def auto_start(self):
         if self.working or self.closing or self.closed or self.operation_id:
             return
         if self.network and self.network.paused():
-            self.status.set('自动接收已暂停 · 点「启动」重新授权，或在「网络授权」中使用已有规则')
+            self.status.set('接收已暂停。点「开始接收」重新授权，或前往「设置与诊断」检查网络授权。')
             return
         self.start()
 
@@ -282,13 +196,12 @@ class Companion:
         window.title('Handy  ·  网络授权')
         window.transient(self.root)
         window.resizable(False, False)
-        body = tk.Frame(window, padx=22, pady=22, bg='#111d30')
+        body = tk.Frame(window, padx=22, pady=22, bg=PANEL)
         body.pack(fill='both', expand=True)
-        def note(text, size=11, color='#b3c5d4'):
-            label = self.label(body, text, size, color, '#111d30')
-            label.configure(wraplength=446)
-            label.pack(anchor='w', pady=(0, 10))
-        note('这份 Windows 接收端的网络权限', 15, '#edf5ff')
+        def note(text, size=14, color=SOFT):
+            tk.Label(body, text=text, fg=color, bg=PANEL, justify='left', wraplength=462,
+                     font=(FONT, -size, 'bold' if size > 14 else 'normal')).pack(anchor='w', pady=(0, 10))
+        note('接收端的网络授权', 20, WHITE)
         note('仅在首次使用、移动程序或缺少规则时，HandyNetwork 会请求一次管理员确认。'
              '主程序和文件服务保留当前用户权限。')
         note('只对专用网络的本地子网开放本目录的接收端口。检测到 Tailscale 时，也匹配它的本机 IPv4 和对端网段。'
@@ -299,12 +212,12 @@ class Companion:
             window.grab_release()
             window.destroy()
             action()
-        def action(title, callback, accent=False):
+        def action(title, callback, style='TButton'):
             ttk.Button(body, text=title, command=lambda: run(callback),
-                       style='Accent.TButton' if accent else 'TButton').pack(fill='x', pady=(6, 0))
-        action('检查授权并启动接收', self.start, True)
+                       style=style).pack(fill='x', pady=(6, 0))
+        action('检查授权并启动接收', self.start, 'Accent.TButton')
         action('仅本次使用已有规则', lambda: self.start(existing=True))
-        action('撤销本目录的接收规则', self.withdraw_network)
+        action('撤销本目录的接收规则', self.withdraw_network, 'Warning.TButton')
         def dismiss():
             window.grab_release()
             window.destroy()
@@ -323,7 +236,7 @@ class Companion:
             return
         self.status.set('正在撤销本目录的网络授权 · 不更改其他程序')
         def complete(_):
-            self.status.set('本目录的自动接收规则已撤销 · 点「启动」可重新授权')
+            self.status.set('本目录的自动接收规则已撤销 · 点「开始接收」可重新授权')
         self.background(self.network.withdraw, complete)
 
     def start(self, *, existing=False):
@@ -336,7 +249,11 @@ class Companion:
             return
         self.runtime.stream_mode = selected_mode
         token = self.runtime.reserve_start()
+        self.transition = 'starting'
+        if hasattr(self, 'home'):
+            self.home.sync()
         def complete(_):
+            self.transition = ''
             self.update_qr()
             if self.runtime.office_error:
                 self.status.set('视频已就绪 · 自动桌面通道未启动，请点“连接日志”查看原因')
@@ -345,9 +262,10 @@ class Companion:
             elif self.runtime.discovery_error:
                 self.status.set('接收已就绪 · 局域网搜索端口不可用，可扫码或复制地址手动添加')
             else:
-                self.status.set('已就绪 · 可连接其他电脑，也可在这里允许设备接入。关闭主窗口会进入托盘')
+                self.status.set(self.READY_HINT)
         def launch(authorized):
             if not authorized or self.closing:
+                self.transition = ''
                 return
             self.status.set('正在检测显示器和硬件编码器…')
             self.background(lambda: self.runtime.start(token), complete)
@@ -357,18 +275,6 @@ class Companion:
         else:
             self.status.set('检查专用网络授权 · 缺少规则时，请确认一次 HandyNetwork 管理员提示')
             self.background(lambda: network.ensure(lambda: self.runtime._is_current(token)), launch)
-
-    def scroll_details(self, event):
-        canvas = self.details_canvas
-        x, y = self.root.winfo_pointerx(), self.root.winfo_pointery()
-        if (canvas.winfo_rootx() <= x < canvas.winfo_rootx()+canvas.winfo_width() and
-                canvas.winfo_rooty() <= y < canvas.winfo_rooty()+canvas.winfo_height()):
-            self._details_wheel += event.delta / 120
-            units = int(self._details_wheel)
-            if units:
-                canvas.yview_scroll(-units, 'units')
-                self._details_wheel -= units
-            return 'break'
 
     def change_stream_mode(self):
         if self.closed or self.closing:
@@ -414,7 +320,10 @@ class Companion:
         warning = grants.pending_revoke()
         text = ('文件访问 · 重试' if warning else '文件访问 · 检查' if grants.unavailable else
                 f'文件访问 · {count}' if count else '文件访问')
-        self.grant_button.config(text=text, style='Accent.TButton' if count or warning or grants.unavailable else 'TButton')
+        file_status = text if count or warning or grants.unavailable else None
+        self.grant_button.config(text=text, style='Accent.TButton' if file_status else 'TButton')
+        if hasattr(self, 'home'):
+            self.home.notice(caption if active else None, file_status)
         self.root.after(1000, self.update_files)
 
     def open_transfers(self):
@@ -423,6 +332,12 @@ class Companion:
             self.status.set('这是快捷传输目录。在「文件访问」中可向指定设备开放所有本机磁盘')
         except (OSError, TransferError):
             self.status.set('无法打开传输文件夹，请检查目录和访问权限')
+
+    def open_logs_folder(self):
+        try:
+            os.startfile(self.runtime.data)
+        except OSError:
+            self.status.set('无法打开日志目录，请检查目录和访问权限')
 
     def open_logs(self):
         if self.closed or self.closing:
@@ -437,7 +352,16 @@ class Companion:
     def stop(self):
         self.runtime.request_stop()
         self.status.set('正在停止接收与控制…')
-        self.background(self.runtime.stop, lambda _: self.status.set('已停止 · 现有控制连接已断开'), force=True)
+        self.transition = 'stopping'
+        self.dismiss_approval_prompt()
+        if hasattr(self, 'home'):
+            self.update_requests([])
+            self.home.show_viewer(None)
+            self.home.sync()
+        def complete(_):
+            self.transition = ''
+            self.status.set('已停止接收，现有控制连接已断开。')
+        self.background(self.runtime.stop, complete, force=True)
 
     def refresh(self):
         self.background(self.runtime.approval_requests, self.update_requests)
@@ -446,10 +370,8 @@ class Companion:
         if self.closed or self.closing:
             return
         viewer = getattr(self.runtime.office, 'pc_viewer', None)
-        if viewer:
-            self.pc_banner.config(text=f'远程桌面连接中    {viewer[2]}    ·    可在“已授权的电脑”中撤销', fg='#81e2cc')
-        else:
-            self.pc_banner.config(text='本机接收  /  电脑与移动设备', fg='#b3c5d4')
+        self.home.sync()
+        self.home.show_viewer(viewer if not self.transition else None)
         if not self.working and not self.approval_prompt and self.runtime.client is not None:
             self.background(self.runtime.approval_requests, self.update_requests)
         self.root.after(1500, self.poll_requests)
@@ -458,7 +380,7 @@ class Companion:
         previous = self.requests.current()
         selected_id = self.pending[previous]['id'] if 0 <= previous < len(self.pending) else None
         self.pending = items
-        self.request_summary.set(f'等待处理 {len(items)} 台设备 · 请核对名称和地址' if items else '暂无待处理请求')
+        self.request_summary.set(f'等待处理 {len(items)} 台设备 · 请核对名称和地址' if items else '暂无连接请求')
         for button in (self.allow_button, self.reject_button):
             button.state(['!disabled' if items else 'disabled'])
         self.requests['values'] = [f"{item.get('name', 'Android')} · {item.get('address', '')}" for item in items]
@@ -466,7 +388,9 @@ class Companion:
             self.requests.current(next((i for i, item in enumerate(items) if item['id'] == selected_id), 0))
         else:
             self.selection.set('等待设备发起连接')
-        if self.runtime.file_grants.reviewing.is_set():
+        if hasattr(self, 'home'):
+            self.home.request_state()
+        if self.approval_prompt or self.runtime.file_grants.reviewing.is_set():
             return
         for item in items:
             if item.get('legacy') or item['id'] in self.seen_requests:
@@ -480,28 +404,15 @@ class Companion:
             break
 
     def show_approval_prompt(self, item):
+        self.approval_id = item['id']
+        self.approval_expires = item['expires']
         window = self.approval_window = tk.Toplevel(self.root)
         window.title('是否允许设备连接？')
         window.transient(self.root)
         window.resizable(False, False)
-        body = tk.Frame(window, padx=24, pady=20)
-        body.pack(fill='both', expand=True)
-        check = f"\n请核对两边的安全码  {item['check']}" if item.get('check') else ''
-        note = ('默认仅显示。请只选择需要的权限，稍后可在「已授权的电脑」中更改。' if check else
-                '允许后可查看和控制电脑、收发传输目录的文件。要开放磁盘，请在本机「文件访问」里授权。')
-        tk.Label(body, text=f"设备：{item['name']}\n来源：{item['address']}{check}\n\n{note}\n请只允许您刚刚发起连接的设备。",
-                 justify='left', wraplength=420, font=('Segoe UI', 11)).pack(anchor='w')
-        self.pc_access = None
-        if check:
-            from windows.pc_ui import AccessForm
-            self.pc_access = AccessForm(body)
-        buttons = tk.Frame(body)
-        buttons.pack(anchor='e', pady=(20, 0))
-        respond = lambda allow: self.respond_to_request(item['id'], allow)
-        ttk.Button(buttons, text='允许连接', command=lambda: respond(True)).pack(side='left', padx=(0, 12))
-        deny = ttk.Button(buttons, text='拒绝', command=lambda: respond(False))
-        deny.pack(side='left')
-        deny.focus_set()
+        def respond(allow):
+            self.respond_to_request(item['id'], allow)
+        self.pc_access = self.home.approval(window, item, respond)
         window.protocol('WM_DELETE_WINDOW', lambda: respond(False))
         window.bind('<Escape>', lambda _: respond(False))
         # Local grab keeps the main window from scheduling another operation;
@@ -522,8 +433,9 @@ class Companion:
             self.approval_window = None
 
     def respond_to_request(self, pairing_id, allow):
-        if not self.approval_prompt:
+        if not self.approval_prompt or pairing_id != self.approval_id:
             return
+        allow = allow and time.time() < self.approval_expires
         access = None
         if allow and pairing_id.startswith('pc-'):
             if not self.pc_access:
@@ -545,15 +457,18 @@ class Companion:
             self.reject_request(pairing_id)
 
     def pair(self):
+        if self.working or self.closed or self.closing or self.approval_prompt:
+            return
         index = self.requests.current()
         if index < 0 or index >= len(self.pending):
             self.status.set('请先选择设备的连接请求')
             return
-        if self.pending[index].get('check'):
-            self.approval_prompt = True
-            self.show_approval_prompt(self.pending[index])
+        item = self.pending[index]
+        if item.get('legacy'):
+            self.status.set('此请求无效，只能拒绝。请在对方设备更新应用后重试。')
             return
-        self.allow_request(self.pending[index]['id'])
+        self.approval_prompt = True
+        self.show_approval_prompt(item)
 
     def allow_request(self, pairing_id, *, access=None):
         self.status.set('正在允许连接并验证设备身份…')
@@ -567,7 +482,8 @@ class Companion:
                         lambda ok: self.status.set('已拒绝连接' if ok else '该请求已结束'))
 
     def revoke(self):
-        if messagebox.askyesno('撤销设备', '撤销本验证版的全部配对设备，并断开正在运行的会话？'):
+        if messagebox.askyesno('撤销全部设备', '撤销所有配对设备的授权并断开正在运行的会话？\n下次连接需要重新授权。',
+                               parent=self.root, default='no'):
             self.background(self.runtime.revoke_all, lambda ok: self.status.set('已撤销全部设备' if ok else '撤销未成功'))
 
     def cancel_pairing(self):

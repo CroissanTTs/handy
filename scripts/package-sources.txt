@@ -13,6 +13,7 @@ docs/collaboration/apple-local-files.patch
 docs/collaboration/mac-native-input.md
 docs/collaboration/mac-native-input.patch
 docs/collaboration/windows-status.json
+docs/collaboration/windows-ui-014.md
 docs/combo-012.md
 docs/desktop-input-check.html
 docs/files-v2.md
@@ -48,6 +49,7 @@ docs/release-0.13.0-rc.1.md
 docs/release-0.13.0-rc.2.md
 docs/release-0.13.0-rc.3.md
 docs/release-0.13.0-rc.4.md
+docs/release-0.14.0-rc.1.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -82,6 +84,7 @@ native/include/jni_md.h
 native/include/stdio.h
 native/utf8_bridge.c
 patches/android.patch
+patches/apple-ios15-build39.patch
 requirements-build.txt
 scripts/build-android.ps1
 scripts/build-mac-input.sh
@@ -116,6 +119,7 @@ tests/android_file_probe.py
 tests/build_android_app_probe.py
 tests/build_android_video_probe.py
 tests/file_request_window_smoke.py
+tests/host_home_smoke.py
 tests/java/AbsoluteRemotePointerTest.java
 tests/java/ApprovalRequestTest.java
 tests/java/ClipboardReturnTest.java
@@ -188,7 +192,9 @@ tests/pc_check_firewall.py
 tests/pc_check_window.py
 tests/pc_click_continuity.py
 tests/pc_continuity_smoke.py
+tests/pc_hub_smoke.py
 tests/pc_performance_smoke.py
+tests/pc_region_probe.py
 tests/pc_share_window_smoke.py
 tests/pc_synthetic_host.py
 tests/pc_window_smoke.py
@@ -201,6 +207,7 @@ tests/test_android_mobile_sync.py
 tests/test_android_output_receipts.py
 tests/test_android_pc.py
 tests/test_android_voice_cancel.py
+tests/test_apple15_handoff.py
 tests/test_approval_interop.py
 tests/test_channels_review.py
 tests/test_chinese_resources.py
@@ -215,8 +222,10 @@ tests/test_file_requests.py
 tests/test_file_transfer.py
 tests/test_h264_interop.py
 tests/test_host_core.py
+tests/test_host_home.py
 tests/test_host_runtime.py
 tests/test_host_ui_lifecycle.py
+tests/test_ipad_windows_session.py
 tests/test_lan_discovery.py
 tests/test_live_ime.py
 tests/test_mobile_clipboard.py
@@ -234,6 +243,7 @@ tests/test_office_delta.py
 tests/test_office_display.py
 tests/test_office_dxgi.py
 tests/test_office_first_preview.py
+tests/test_office_hfr.py
 tests/test_office_input.py
 tests/test_office_input_queue.py
 tests/test_office_media_heartbeat.py
@@ -266,6 +276,7 @@ tests/test_pc_file_locations.py
 tests/test_pc_file_pause.py
 tests/test_pc_files_resilience.py
 tests/test_pc_frame_comparison.py
+tests/test_pc_hub_ui.py
 tests/test_pc_identity_continuity.py
 tests/test_pc_ime.py
 tests/test_pc_input_status.py
@@ -328,6 +339,7 @@ windows/firewall.ps1
 windows/host.py
 windows/host_core.py
 windows/host_runtime.py
+windows/host_ui.py
 windows/lan_discovery.py
 windows/log_viewer.py
 windows/mobile_clipboard.py

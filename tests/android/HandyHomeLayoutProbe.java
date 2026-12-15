@@ -6,14 +6,8 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
-import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.RelativeSizeSpan;
-import android.text.style.StyleSpan;
 import android.view.ContextThemeWrapper;
 import android.view.InputDevice;
 import android.view.LayoutInflater;
@@ -24,7 +18,6 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.GridView;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -89,7 +82,7 @@ final class HandyHomeLayoutProbe {
         check(!root.isAttachedToWindow() && root.getParent()==null,"detached");
         // The first layout can change row direction or column count. Complete the extra layout
         // passes synchronously here since our fixture has deliberately never had a ViewRootImpl.
-        for (int pass=0;pass<3;pass++) {
+        for (int pass=0;pass<5;pass++) {
             remeasure(root);
             root.measure(View.MeasureSpec.makeMeasureSpec(px(w),View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(px(h),View.MeasureSpec.EXACTLY));
@@ -117,7 +110,7 @@ final class HandyHomeLayoutProbe {
     private void touch(ViewGroup root,View target,Rect rect,String name,int position) {
         int size=dp(Math.min(rect.width(),rect.height()));
         minTouch=Math.min(minTouch,size);
-        check(target.isEnabled() && size>=44,name+"-target");
+        check(target.isEnabled() && size>=48,name+"-target");
         boolean[] hit={false};
         target.setOnTouchListener((v,event)->{
             if (event.getActionMasked()==MotionEvent.ACTION_UP) {
@@ -163,90 +156,92 @@ final class HandyHomeLayoutProbe {
         renders++;
     }
 
-    // Real row resources, static in-memory labels only. In particular, never construct the
-    // production artwork loader or a ComputerManagerService, even when rendering app cards.
-    private final class Cards extends BaseAdapter {
-        private final boolean apps;
-        private final int row;
-        private int count;
+    // The PC adapter only formats the supplied in-memory ComputerDetails. Do not instantiate
+    // a computer service or the app adapter (which would construct the artwork loader).
+    private BaseAdapter computersAdapter() throws Exception {
+        Class<?> prefs=Class.forName("com.limelight.preferences.PreferenceConfiguration");
+        return (BaseAdapter)Class.forName("com.limelight.grid.PcGridAdapter")
+                .getConstructor(Context.class,prefs).newInstance(context,prefs.getConstructor().newInstance());
+    }
 
-        Cards(boolean apps,boolean small) {
-            this.apps=apps;
-            this.row=resource("layout",apps?(small?"app_grid_item_small":"app_grid_item"):"pc_grid_item");
-            this.count=apps?2:0;
+    private void populate(BaseAdapter adapter) throws Exception {
+        Class<?> details=Class.forName("com.limelight.nvstream.http.ComputerDetails");
+        Class<?> item=Class.forName("com.limelight.PcView$ComputerObject");
+        var state=details.getField("state");
+        var pair=details.getField("pairState");
+        for (int i=0;i<30;i++) {
+            Object pc=details.getConstructor().newInstance();
+            details.getField("name").set(pc,switch (i) {
+                case 0 -> "Mac mini";
+                case 1 -> "书房电脑";
+                case 2 -> "工作室 · 演示工作站 02";
+                case 3 -> "客厅电脑";
+                default -> "测试电脑 "+(i+1);
+            });
+            state.set(pc,state.getType().getField(i==2?"OFFLINE":i==3?"UNKNOWN":"ONLINE").get(null));
+            pair.set(pc,pair.getType().getField(i==1?"NOT_PAIRED":"PAIRED").get(null));
+            call(adapter,"addComputer",new Class<?>[]{item},item.getConstructor(details).newInstance(pc));
         }
+        adapter.notifyDataSetChanged();
+    }
 
-        @Override public int getCount() {return count;}
+    private final class Entries extends BaseAdapter {
+        private final boolean small;
+        private boolean mixed;
+        Entries(boolean small) {this.small=small;}
+        @Override public int getCount() {return mixed?6:2;}
+        @Override public int getViewTypeCount() {return 2;}
+        @Override public int getItemViewType(int position) {return position<2?1:0;}
         @Override public Integer getItem(int position) {return position;}
         @Override public long getItemId(int position) {return position;}
         @Override public View getView(int position,View recycled,ViewGroup parent) {
-            View card=recycled!=null?recycled:LayoutInflater.from(context).inflate(row,parent,false);
-            ImageView image=child(card,"grid_image"),badge=child(card,"grid_overlay");
-            TextView label=child(card,"grid_text");
-            image.setImageResource(resource("drawable",apps?"remote_entry_card":"ic_computer"));
-            if (apps) {
-                try {call(layout,"entryCard",new Class<?>[]{View.class},card);}
+            String row=position<2?"home_entry":small?"app_grid_item_small":"app_grid_item";
+            View card=recycled!=null?recycled:LayoutInflater.from(context)
+                    .inflate(resource("layout",row),parent,false);
+            if (position<2) {
+                try {call(layout,"entryCard",new Class<?>[]{View.class,boolean.class,boolean.class},
+                        card,position==1,small);}
                 catch (Exception failure) {throw new IllegalStateException("entry-card",failure);}
-                SpannableString title=new SpannableString(position==0?"桌面\n画面与控制":"鼠标\n独立控制");
-                int flags=Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
-                title.setSpan(new StyleSpan(Typeface.BOLD),0,2,flags);
-                title.setSpan(new RelativeSizeSpan(.77f),3,title.length(),flags);
-                title.setSpan(new ForegroundColorSpan(0xffb3c5d4),3,title.length(),flags);
-                label.setText(title);
-                badge.setImageResource(resource("drawable",position==0?"ic_computer":"mouse_controller"));
-                badge.setColorFilter(0xff81e2cc);
-            } else {
-                label.setText(switch (position) {
-                    case 0 -> "书房电脑";
-                    case 1 -> "设计工作室 · 演示工作站 02";
-                    case 2 -> "Mac mini";
-                    default -> "测试电脑 "+(position+1);
-                });
-                image.setAlpha(position==2?.4f:1f);
-                label.setAlpha(image.getAlpha());
-                badge.setVisibility(position==2?View.VISIBLE:View.GONE);
-                badge.setImageResource(resource("drawable","ic_pc_offline"));
-                child(card,"grid_spinner").setVisibility(View.INVISIBLE);
             }
             return card;
         }
     }
 
-    private GridView grid(ViewGroup root,Cards cards,boolean small) throws Exception {
-        String xml=cards.apps?(small?"app_grid_view_small":"app_grid_view"):"pc_grid_view";
-        ViewGroup holder=child(root,cards.apps?"appFragmentContainer":"pcFragmentContainer");
+    private GridView grid(ViewGroup root,BaseAdapter cards,boolean small) throws Exception {
+        boolean apps=cards instanceof Entries;
+        String xml=apps?(small?"app_grid_view_small":"app_grid_view"):"pc_grid_view";
+        ViewGroup holder=child(root,apps?"appFragmentContainer":"pcFragmentContainer");
         GridView view=(GridView)LayoutInflater.from(context).inflate(resource("layout",xml),holder,false);
         holder.addView(view);
         view.setAdapter(cards);
-        call(layout,"grid",new Class<?>[]{GridView.class,boolean.class,boolean.class},view,cards.apps,small);
+        call(layout,"grid",new Class<?>[]{GridView.class,boolean.class,boolean.class},view,apps,small);
         return view;
     }
 
     private void actions(ViewGroup root) {
-        button(root,"offlineVoicePack");
-        Rect previous=null;
-        for (String id:new String[]{"searchPcButton","manuallyAddPc","settingsButton","helpButton"}) {
-            Rect next=button(root,id);
-            if (previous!=null) check(previous.right<next.left,id+"-gap");
-            previous=next;
-        }
+        Rect voice=button(root,"offlineVoicePack"),settings=button(root,"settingsButton"),
+                help=button(root,"helpButton"),search=button(root,"searchPcButton"),add=button(root,"manuallyAddPc");
+        check(voice.right<settings.left && settings.right<help.left,"tools-gap");
+        check(search.right<add.left && (help.right<search.left || help.bottom<search.top),"actions-gap");
         TextView heading=child(root,"pcHeading");
         check(heading.getLineCount()==1 && heading.getLayout().getEllipsisCount(0)==0,"heading");
     }
 
     private void computers() throws Exception {
         ViewGroup root=page("activity_pc_view","computers");
-        Cards cards=new Cards(false,false);
+        BaseAdapter cards=computersAdapter();
         GridView grid=grid(root,cards,false);
         TextView status=child(root,"discoveryStatus");
-        status.setText("未发现可连接的电脑。可重新搜索，或点「添加」扫码和输入地址。");
+        resize(root,width,height);
+        visible(root,child(root,"pcs_loading"),"searching");
+        status.setText(resource("string","home_no_pc"));
         child(root,"pcs_loading").setVisibility(View.GONE);
         resize(root,width,height);
         visible(root,status,"empty");
+        visible(root,child(root,"discoveryHint"),"empty-hint");
         render("empty",root);
         child(root,"no_pc_found_layout").setVisibility(View.INVISIBLE);
-        cards.count=30;
-        cards.notifyDataSetChanged();
+        populate(cards);
         resize(root,width,height);
         actions(root);
         int columns=grid.getNumColumns();
@@ -258,6 +253,10 @@ final class HandyHomeLayoutProbe {
             View card=grid.getChildAt(i);
             Rect row=visible(root,card,"pc-row");
             visible(root,child(card,"grid_text"),"pc-name");
+            TextView state=child(card,"pcState");
+            visible(root,state,"pc-state");
+            check(state.length()>0 && state.getLineCount()==1 &&
+                    card.getContentDescription().toString().contains(state.getText()),"pc-state-label");
             touch(root,grid,row,"pc-"+i,i);
         }
         render("computers",root);
@@ -281,11 +280,17 @@ final class HandyHomeLayoutProbe {
         output.putString("stage",small?"apps-small":"apps");
         TextView title=child(root,"appListText");
         title.setText("设计工作室 · 书房演示电脑与远程桌面工作站 02");
+        check(!child(root,"openFiles").isEnabled(),"files-await-host");
         child(root,"openFiles").setEnabled(true);
-        GridView grid=grid(root,new Cards(true,small),small);
+        Entries entries=new Entries(small);
+        GridView grid=grid(root,entries,small);
         resize(root,width,height);
         Rect files=button(root,"openFiles");
-        check(visible(root,title,"host").right<files.left,"host-files-gap");
+        View back=child(root,"appBack");
+        Rect nav=visible(root,back,"back"),host=visible(root,title,"host");
+        check(back.isClickable() && back.getContentDescription()!=null,"back-action");
+        touch(root,back,nav,"back",-1);
+        check(nav.right<=host.left && host.right<files.left,"host-files-gap");
         check(grid.getChildCount()==2 && grid.getNumColumns()==2,"two-entries");
         Rect first=null;
         for (int i=0;i<2;i++) {
@@ -293,7 +298,13 @@ final class HandyHomeLayoutProbe {
             TextView label=child(card,"grid_text");
             Rect face=visible(root,child(card,"grid_image"),"entry-image-"+i+
                     "-grid"+grid.getHeight()+"-card"+card.getHeight()+"-want"+card.getLayoutParams().height);
-            check(label.getLineCount()==2 && label.getLayout().getHeight()<=label.getHeight(),"entry-label");
+            TextView note=child(card,"entryHint");
+            Rect symbol=visible(root,child(card,"grid_overlay"),"entry-symbol"),
+                    name=visible(root,label,"entry-name"),hint=visible(root,note,"entry-note");
+            check(label.getLineCount()==1 && note.getLineCount()==1 && note.length()>0 &&
+                    label.getText().toString().equals(i==0?"桌面":"鼠标"),"entry-label");
+            check(face.contains(symbol) && symbol.bottom<name.top && name.bottom<hint.top &&
+                    face.contains(hint),"entry-spacing");
             if (first!=null) {
                 check(first.right<face.left,"entry-gap");
                 int delta=Math.abs(first.left+face.right-root.getWidth());
@@ -305,6 +316,17 @@ final class HandyHomeLayoutProbe {
         resize(root,width>height?339:602,width>height?554:291);
         button(root,"openFiles");
         check(grid.getChildCount()==2 && grid.getNumColumns()==2,"entries-kept");
+        entries.mixed=true;
+        entries.notifyDataSetChanged();
+        resize(root,602,409);
+        View cover=grid.getChildAt(2);
+        check(cover!=null && dp(cover.getWidth())==(small?100:150) &&
+                dp(cover.getHeight())==(small?133:200),"mixed-native-cover");
+        check(child(root,"appHint").getVisibility()==View.GONE,"mixed-no-prompt");
+        entries.mixed=false;
+        entries.notifyDataSetChanged();
+        resize(root,width,height);
+        check(grid.getChildCount()==2 && grid.getNumColumns()==2,"entries-restored");
     }
 
     private void manual() throws Exception {

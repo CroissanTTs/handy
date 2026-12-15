@@ -24,7 +24,7 @@ public final class OfficeActivityLifecycleTest {
                 public Intent(){}public Intent(Context c,Class<?> target){this.target=target;}
                 public Intent putExtra(String k,Object value){extras.put(k,value);return this;}
                 public boolean hasExtra(String key){return extras.containsKey(key);}
-                public boolean getBooleanExtra(String k,boolean d){return d;}
+                public boolean getBooleanExtra(String k,boolean d){return (Boolean)extras.getOrDefault(k,d);}
                 public String getStringExtra(String s){return (String)extras.get(s);}
                 public byte[] getByteArrayExtra(String s){return (byte[])extras.get(s);}
             }
@@ -32,10 +32,10 @@ public final class OfficeActivityLifecycleTest {
         sources.put("android/content/DialogInterface.java","package android.content;public interface DialogInterface {void dismiss();interface OnClickListener{void onClick(DialogInterface d,int n);}interface OnCancelListener{void onCancel(DialogInterface d);}}");
         sources.put("android/content/res/Resources.java","package android.content.res;public class Resources {public String[] getStringArray(int id){return new String[]{\"current\",\"1080p\"};}public static android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();public android.util.DisplayMetrics getDisplayMetrics(){return metrics;}public Configuration getConfiguration(){return new Configuration();}}");
         sources.put("android/content/res/Configuration.java","package android.content.res;public class Configuration {public static final int ORIENTATION_LANDSCAPE=2;public int orientation=2;}");
-        sources.put("android/content/pm/ActivityInfo.java","package android.content.pm;public class ActivityInfo {public static final int SCREEN_ORIENTATION_PORTRAIT=1,SCREEN_ORIENTATION_LANDSCAPE=0;}");
+        sources.put("android/content/pm/ActivityInfo.java","package android.content.pm;public class ActivityInfo {public static final int SCREEN_ORIENTATION_PORTRAIT=1,SCREEN_ORIENTATION_LANDSCAPE=0,SCREEN_ORIENTATION_SENSOR_LANDSCAPE=6;}");
         sources.put("android/util/DisplayMetrics.java","package android.util;public class DisplayMetrics {public float density=1;public int widthPixels=800,heightPixels=400;}");
         sources.put("android/graphics/Color.java","package android.graphics;public class Color {public static final int BLACK=0xff000000;}");
-        sources.put("android/os/Bundle.java","package android.os;public class Bundle {}");
+        sources.put("android/os/Bundle.java","package android.os;public class Bundle {java.util.Map<String,Integer> m=new java.util.HashMap<>();public void putInt(String k,int v){m.put(k,v);}public int getInt(String k,int d){return m.getOrDefault(k,d);}}");
         sources.put("android/os/Looper.java","package android.os;public class Looper {public static Looper getMainLooper(){return new Looper();}}");
         sources.put("android/os/SystemClock.java","package android.os;public class SystemClock {public static long now=1000;public static long uptimeMillis(){return now;}}");
         sources.put("android/os/Handler.java","""
@@ -57,6 +57,11 @@ public final class OfficeActivityLifecycleTest {
                 public interface OnTouchListener {boolean onTouch(View v,Object e);}
                 public int visibility;public Object layout;public View parent;public boolean enabled=true;public OnClickListener click;
                 public View(android.content.Context c){}
+                public float requestedHz;
+                public void setRequestedFrameRate(float value){
+                    if(android.os.Build.VERSION.SDK_INT<35)throw new AssertionError("old Android frame-rate API");
+                    requestedHz=value;
+                }
                 public android.graphics.RenderEffect effect;
                 public void setRenderEffect(android.graphics.RenderEffect value){effect=value;}
                 public void invalidate(){}
@@ -72,11 +77,11 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.put("android/view/ViewGroup.java","package android.view;public class ViewGroup extends View {public ViewGroup(android.content.Context c){super(c);}public void addView(View v){v.parent=this;}public void addView(View v,Object p){v.parent=this;v.layout=p;}public void removeAllViews(){}public static class LayoutParams {public int width,height;public LayoutParams(int w,int h){width=w;height=h;}}}");
         sources.put("android/view/Gravity.java","package android.view;public class Gravity {public static final int TOP=1,START=2;}");
-        sources.put("android/view/WindowManager.java","package android.view;public class WindowManager {public Display getDefaultDisplay(){return new Display();}public static class Display{public int getRotation(){return 0;}}public static class LayoutParams {public static final int FLAG_KEEP_SCREEN_ON=1;}}");
+        sources.put("android/view/WindowManager.java","package android.view;public class WindowManager {public Display getDefaultDisplay(){return new Display();}public static class Display{public float getRefreshRate(){return 59.94f;}public int getRotation(){return 0;}}public static class LayoutParams {public static final int FLAG_KEEP_SCREEN_ON=1;}}");
         sources.put("android/view/Window.java","package android.view;public class Window {public void addFlags(int f){}public void clearFlags(int f){}}");
         sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin,bottomMargin,end;public int getMarginEnd(){return end;}public void setMarginEnd(int margin){end=margin;}public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
         sources.put("android/widget/LinearLayout.java","package android.widget;public class LinearLayout extends android.view.ViewGroup {public LinearLayout(android.content.Context c){super(c);}}");
-        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row){super(a);addView(row);}public void bind(android.widget.FrameLayout h,SessionOverlay o,ControlPanel p,boolean v,boolean c,android.view.View... media){}public void enter(){}public void leave(){}public void typing(boolean v){}public void refresh(){}}");
+        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row,android.widget.Button secondary){super(a);addView(row);}public void bind(android.widget.FrameLayout h,SessionOverlay o,ControlPanel p,boolean v,boolean c,android.view.View... media){}public void enter(){}public void leave(){}public void typing(boolean v){}public void refresh(){}}");
         sources.put("android/widget/HorizontalScrollView.java","package android.widget;public class HorizontalScrollView extends FrameLayout {public HorizontalScrollView(android.content.Context c){super(c);}public void setHorizontalScrollBarEnabled(boolean v){}}");
         sources.put("android/widget/Button.java","package android.widget;public class Button extends android.view.View {public String text;public Button(android.content.Context c){super(c);}public void setText(String s){text=s;}public void setTextSize(int s){}public void setMinWidth(int w){}public void setMinimumWidth(int w){}public void setAllCaps(boolean b){}}");
         sources.put("android/app/Activity.java","""
@@ -88,7 +93,7 @@ public final class OfficeActivityLifecycleTest {
                 public android.content.Intent intent=new android.content.Intent(),launched;
                 public void startActivity(android.content.Intent value){launched=value;}
                 public android.view.WindowManager getWindowManager(){return new android.view.WindowManager();}public android.view.Window getWindow(){return new android.view.Window();}public android.content.Intent getIntent(){return intent;}
-                public void setContentView(android.view.View v){}public void finish(){}public boolean isFinishing(){return false;}public boolean isDestroyed(){return false;}public void setRequestedOrientation(int n){}
+                public void setContentView(android.view.View v){}public void finish(){}public boolean isFinishing(){return false;}public boolean isDestroyed(){return false;}public int requested=-1;public void setRequestedOrientation(int n){requested=n;}protected void onSaveInstanceState(android.os.Bundle out){}
             }
             """);
         sources.put("android/app/AlertDialog.java","""
@@ -148,9 +153,9 @@ public final class OfficeActivityLifecycleTest {
                 public final java.util.List<Long> acks=new java.util.ArrayList<>();
                 public final java.util.List<String> configs=new java.util.ArrayList<>(),inputs=new java.util.ArrayList<>();
                 public OfficeConnection(android.content.Context c,String h,java.security.cert.X509Certificate p,Listener l){}
-                public void setControllerOnly(boolean v){controllerOnly=v;}public void configurePolicy(String s,int r,boolean compact){strategy=s;rateKbps=r;}public boolean supportsCompact(){return true;}public boolean isVersion3(){return true;}public void start(){}public void close(){closed=true;}public boolean isVersion2(){return version2;}
+                public boolean highRefreshEnabled(){return screenHz>=59;}public float screenHz;public void setScreenRefreshRate(float hz){screenHz=hz;}public void setControllerOnly(boolean v){controllerOnly=v;}public void configurePolicy(String s,int r,boolean compact){strategy=s;rateKbps=r;}public boolean supportsCompact(){return true;}public boolean isVersion3(){return true;}public void start(){}public void close(){closed=true;}public boolean isVersion2(){return version2;}
                 public void configureDesktop(int w,int h,boolean d,boolean a,boolean v){configs.add(w+","+h+","+d+","+a+","+v);}
-                public void acknowledgeFrame(long s){acks.add(s);}public void reportVideoError(){videoErrors++;}
+                public int presented;public void acknowledgeFrame(long s){acknowledgeFrame(s,true);}public void acknowledgeFrame(long s,boolean shown){if(shown)presented++;acks.add(s);}public void reportVideoError(){videoErrors++;}
                 public int actionX,actionY;
                 void positionForAction(int x,int y){actionX=x;actionY=y;}
                 public void sendMouseAbsolute(int x,int y){inputs.add("absolute:"+x+","+y);}public void sendMouseMove(short x,short y){inputs.add("relative");}
@@ -195,7 +200,7 @@ public final class OfficeActivityLifecycleTest {
             package com.limelight.control;
             public class OfficeDesktopView extends android.view.View {
                 public boolean content=true;public final java.util.List<Runnable> completions=new java.util.ArrayList<>();
-                public OfficeDesktopView(android.content.Context c){super(c);}public void fitToScreen(){}
+                public OfficeDesktopView(android.content.Context c){super(c);}public void fitToScreen(){}boolean direct;void setHighRefresh(boolean v){direct=v;}
                 float zoom=1; int revealX,revealY,rx,ry,rw,rh;
                 public void videoWindow(int x,int y,int w,int h){rx=x;ry=y;rw=w;rh=h;}
                 void pinch(float x,float y,float u,float v,float factor){zoom*=factor;}
@@ -467,6 +472,18 @@ public final class OfficeActivityLifecycleTest {
                 static void reader(Runnable r)throws Exception{Thread t=new Thread(r,"fake-reader");t.setDaemon(true);t.start();t.join(1000);check(!t.isAlive(),"media reader stuck on rendering permit");}
                 public static void run(java.security.cert.X509Certificate pin)throws Exception{
                     android.content.res.Resources.metrics.widthPixels=1080;android.content.res.Resources.metrics.heightPixels=2400;
+                    OfficeActivity landscape=new OfficeActivity();landscape.onCreate(null);
+                    check(landscape.requested==6,"new desktop must allow either landscape orientation");
+                    call(landscape,"rotate");check(landscape.requested==1,"manual portrait must remain available");
+                    android.os.Bundle saved=new android.os.Bundle();landscape.onSaveInstanceState(saved);
+                    OfficeActivity recreated=new OfficeActivity();recreated.onCreate(saved);
+                    check(recreated.requested==1,"restore portrait only in this session");
+                    OfficeActivity viewOnly=new OfficeActivity();
+                    viewOnly.intent.putExtra(OfficeActivity.EXTRA_DISPLAY_ONLY,true);viewOnly.onCreate(null);
+                    check(viewOnly.requested==6,"viewer must default to landscape");
+                    OfficeActivity inputOnly=new OfficeActivity();
+                    inputOnly.intent.putExtra(OfficeActivity.EXTRA_CONTROLLER,true);inputOnly.onCreate(null);
+                    check(inputOnly.requested==-1,"input-only activity must keep natural orientation");
                     OfficeActivity a=new OfficeActivity();set(a,"root",new android.widget.FrameLayout(a));
                     SpatialVideoLayer layer=new SpatialVideoLayer(a);
                     OfficeVideoFrame compact=new OfficeVideoFrame(1);
@@ -855,13 +872,18 @@ public final class OfficeActivityLifecycleTest {
                     Object viewing=ctor.newInstance(viewer,"fake",null);set(viewer,"session",viewing);build.invoke(viewer,viewing);
                     OfficeConnection.Listener viewEvents=(OfficeConnection.Listener)viewing;
                     OfficeConnection viewConnection=(OfficeConnection)get(viewing,"connection");
+                    check(viewConnection.screenHz>59 && viewConnection.screenHz<=60,"viewer should advertise actual screen cadence");
                     OfficeDesktopView viewPng=(OfficeDesktopView)get(viewer,"desktop");
                     OfficeCursorOverlay viewCursor=(OfficeCursorOverlay)get(viewer,"cursor");
                     SessionOverlay viewOverlay=(SessionOverlay)get(viewer,"overlay");
                     check(viewConnection.configs.equals(java.util.List.of("1920,1080,true,false,true"))&&!viewConnection.controllerOnly,"view-only starts with display role and no host mode change");
                     check(viewConnection.displayOnly,"transport must know view-only before it can request a secondary input connection");
                     check(get(viewer,"panel")==null&&viewOverlay.padHidden,"view-only has no mouse or keyboard UI");
+                    android.os.Build.VERSION.SDK_INT=35;
                     viewEvents.onCapabilities(true);viewEvents.onReady(800,400);viewEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                    check(viewPng.requestedHz==60&&((OfficeVideoSurface)get(viewer,"video")).requestedHz==60,"vote 60 for both drawing views when active");
+                    check(viewCursor.requestedHz==0,"the pointer must follow local display cadence");
+                    android.os.Build.VERSION.SDK_INT=33;
                     OfficeFrame upper=new OfficeFrame(70,true,true);upper.cursorX=0;upper.cursorY=0;
                     reader(()->viewEvents.onFrame(upper));Handler.drain();viewPng.paint();
                     check(viewOverlay.summary.contains("键鼠 关闭"),"view-only card must not imply input permission");
@@ -983,7 +1005,9 @@ public final class OfficeActivityLifecycleTest {
                             check(third.getState()==Thread.State.WAITING,"third PNG must block until draw releases a permit");
                             pd.paint();third.join(1000);check(!third.isAlive(),"paint must unblock third PNG");
                             check(pc.acks.equals(java.util.List.of(101L,102L)),"one paint must ACK both PNG callbacks without overwrite");
+                            check(pc.presented==1,"one paint counts only once in the live display meter");
                             Handler.drain();pd.paint();check(pc.acks.equals(java.util.List.of(101L,102L,103L)),"third PNG needs its own actual paint");
+                            check(pc.presented==2,"a distinct later paint contributes one new presentation");
                         } else if(ending.equals("cancel")) {
                             call(ps,"cancelRender");pd.paint();check(pc.acks.isEmpty(),"cancelled PNG callbacks must never ACK later");
                         } else if(ending.equals("fail")) pe.onError("fake",-1,"fake failure");

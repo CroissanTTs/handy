@@ -68,9 +68,31 @@ python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --scene codi
 - 验证可选 Whisper 时，制作测试副本的步骤需另加 `--samples <英语.wav> <中文.wav> --whisper-pack dist\Handy-Whisper-base-int8.zip`。两段素材均为 16 kHz、单声道、16 位 PCM，每段不超过 25 秒。测试副本中运行 `& $adb @guest shell am instrument -w -e fixture speech org.handy.fixture/.HandyAppProbe`。会导入、识别和移除测试模型，输出包含转写文字。仅使用可公开的测试语句。
 - 一次性签名不能跨批覆盖安装。再次从头生成测试包时使用新的空白模拟器。测试产物、签名、转写和原始记录留在本地。
 
+## 高刷新、缩放与快捷键
+
+同样的命令可在单独创建的空白 `HandyPerf014` 中运行，先核对 AVD 名称、串号及独立 ADB 端口。下面的例子沿用上文 `$adb`、`@guest` 和 `@lab`，以 1920 × 1080、360 dpi 为例。仅使用本项目的测试签名和回环数据，不要指向日常使用的设备。每次为 `--output` 选择新文件名。
+
+```powershell
+& $adb @guest shell wm size 1920x1080
+& $adb @guest shell wm density 360
+python -m tests.office_input_probe @lab --layouts --rotate
+python -m tests.office_emulator_benchmark @lab --scene coding --fixed-pointer --source-fps 60 --avatar-fps 60 --ms 20000 --output .cache/coding60.json
+python -m tests.office_emulator_benchmark @lab --scene coding --fixed-pointer --source-fps 60 --avatar-fps 60 --echo-clicks --ms 20000 --output .cache/echo60.json
+python -m tests.office_emulator_benchmark @lab --scene scroll --fixed-pointer --source-fps 60 --ms 18000 --output .cache/scroll60.json
+python -m tests.office_emulator_benchmark @lab --scene static --fixed-pointer --view-only --compare-editor --ms 8000 --output .cache/compare-editor.json
+python -m tests.office_emulator_benchmark @lab --scene video-full --fixed-pointer --source-fps 60 --prepared-motion --ms 18000 --output .cache/avc60.json
+python -m tests.office_emulator_benchmark @lab --scene video-to-code --fixed-pointer --source-fps 60 --avatar-fps 60 --verify-editor --ms 27500 --output .cache/restore60.json
+```
+
+- `--source-fps` 控制合成时钟，默认 30。另用 `--avatar-fps` 控制图标实际变化频率，上限与时钟相同。按相同分辨率分别测试默认桌面、`--view-only` 和 `--immersive`。最后一项在显示与控制下收起工具栏。
+- `--prepared-motion` 仅用于固定指针、单一视频场景。它缓存 16 帧来隔离图片生成成本，帧图案往返循环。仍走完整的抓取接口、分类、编码、加密、解码和提交路径。与真实视频、动态生成的合成视频分开报告。
+- `bitmap_draws_s` 从显示后第 2 秒开始计算有待绘制内容的位图绘制次数，一次合并多份增量也只计一次。`bitmapFrames`、`largestBatch` 和 `allDraws` 可区分合并提交和其他界面重绘。H.264 使用独立显示层，应看 `steady` 中的确认速率和视频计数。不能把确认或绘制数说成物理屏扫描帧率。
+- `--software-bitmap` 在测试程序内强制使用软件绘制，作为同机对照。`--compare-editor` 只在固定指针的静态仅显示窗口上用 PixelCopy 对照硬件绘制路径，比较中央区域和分区边界，像素不传回测试机。先用原尺寸，再测缩小、放大和不规则宽高比。
+- 组合探针同时检查首页、鼠标布局、快捷键分组、控制栏所占区域、输入法和手势。普通连接不会启用测试操作。
+
 ## 输入、授权和语音设置
 
-仅使用本节指定的空白 HandyPure013 和测试签名。已有的 HandyPure012 可继续运行普通画面基准，不能运行新的整机输入探针。先安装上一步生成的两份测试 APK，再使用相同的显式目标。
+仅使用本节指定的空白 HandyPure013 或 HandyPerf014 和测试签名。已有的 HandyPure012 可继续运行普通画面基准，不能运行新的整机输入探针。先安装上一步生成的两份测试 APK，再使用相同的显式目标。
 
 ```powershell
 & $adb @guest shell wm size 1080x1920

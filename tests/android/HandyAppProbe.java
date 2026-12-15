@@ -299,6 +299,108 @@ public final class HandyAppProbe extends Instrumentation {
         call(pointer,"button",new Class<?>[]{int.class,boolean.class},index,false);
     }
 
+    // The test Activity is connected to its own generated loopback desktop.
+    // Compare both hardware presentation paths inside that window only. No image
+    // is kept, sent back to the test runner or taken from another window.
+    private android.graphics.Bitmap sampleEditor(android.view.View area, Field gridDisabled, boolean direct)
+            throws Exception {
+        java.util.concurrent.CountDownLatch committed=new java.util.concurrent.CountDownLatch(1);
+        android.graphics.Rect bounds=new android.graphics.Rect();
+        runOnMainSync(()->{
+            try {gridDisabled.setBoolean(area,direct);}
+            catch(IllegalAccessException e) {throw new IllegalStateException(e);}
+            int[] xy=new int[2];
+            area.getLocationInWindow(xy);
+            int w=area.getWidth(),h=area.getHeight();
+            bounds.set(xy[0]+w/10,xy[1]+h/8,xy[0]+w*9/10,xy[1]+h*7/8);
+            area.getViewTreeObserver().registerFrameCommitCallback(committed::countDown);
+            area.invalidate();
+        });
+        if(!committed.await(4,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("No committed editor");
+        android.graphics.Bitmap sample=android.graphics.Bitmap.createBitmap(bounds.width(),bounds.height(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+        java.util.concurrent.CountDownLatch copied=new java.util.concurrent.CountDownLatch(1);
+        int[] code={-1};
+        runOnMainSync(()->android.view.PixelCopy.request(view.getWindow(),bounds,sample,
+                value->{code[0]=value;copied.countDown();},new android.os.Handler(android.os.Looper.getMainLooper())));
+        if(!copied.await(4,java.util.concurrent.TimeUnit.SECONDS)||code[0]!=android.view.PixelCopy.SUCCESS)
+            throw new IllegalStateException("Test window unavailable");
+        return sample;
+    }
+
+    private void compareEditor() throws Exception {
+        if(!TARGET.equals(view.getPackageName()) || !LOOPBACK.equals(view.getIntent().getStringExtra("Host"))
+                || !view.getIntent().getBooleanExtra("DisplayOnly",false))
+            throw new IllegalStateException("Need a dedicated synthetic viewer");
+        android.view.View area=(android.view.View)get(view,"desktop");
+        Field disabled=area.getClass().getDeclaredField("gridUnavailable");
+        disabled.setAccessible(true);
+        android.graphics.Bitmap source=(android.graphics.Bitmap)get(area,"desktop");
+        if(disabled.getBoolean(area)||source==null||!area.isHardwareAccelerated())
+            throw new IllegalStateException("No accelerated editor to compare");
+        Object viewport=call(area,"viewport");
+        float factor=(float)call(viewport,"scale");
+        float originX=(float)call(viewport,"left")-area.getWidth()/10;
+        float originY=(float)call(viewport,"top")-area.getHeight()/8;
+        boolean tiledScale=(boolean)call(area.getClass(),"tiledScale",
+                new Class<?>[]{float.class,float.class,float.class},factor,call(viewport,"left"),call(viewport,"top"));
+        boolean grid=tiledScale&&get(area,"grid")!=null;
+        if(!grid&&tiledScale)throw new IllegalStateException("Expected a tiled editor");
+        output.putBoolean("usedGrid",grid);
+        output.putBoolean("filtered",factor<1f);
+        int generation=source.getGenerationId();
+        android.graphics.Bitmap tiled=null,whole=null;
+        try {
+            tiled=sampleEditor(area,disabled,false);
+            whole=sampleEditor(area,disabled,true);
+            int w=tiled.getWidth(),h=tiled.getHeight();
+            if(source!=get(area,"desktop") || source.getGenerationId()!=generation ||
+                    whole.getWidth()!=w || whole.getHeight()!=h)
+                throw new IllegalStateException("Editor changed during comparison");
+            int[] x=new int[w],y=new int[w];
+            boolean[] vertical=new boolean[w],horizontal=new boolean[h];
+            for(int i=384;i<source.getWidth();i+=384) {
+                int pos=Math.round(originX+factor*i);
+                for(int col=Math.max(0,pos-2);col<Math.min(w,pos+2);col++)vertical[col]=true;
+            }
+            for(int i=384;i<source.getHeight();i+=384) {
+                int pos=Math.round(originY+factor*i);
+                for(int row=Math.max(0,pos-2);row<Math.min(h,pos+2);row++)horizontal[row]=true;
+            }
+            int bad=0,max=0,bright=0,edgeCount=0,edgeBad=0,edgeMax=0;
+            for(int row=0;row<h;row++) {
+                tiled.getPixels(x,0,w,0,row,w,1);whole.getPixels(y,0,w,0,row,w,1);
+                for(int col=0;col<w;col++) {
+                    boolean edge=horizontal[row]||vertical[col];
+                    if(edge)edgeCount++;
+                    if((y[col]&255)>120)bright++;
+                    int a=x[col],b=y[col];
+                    if(a==b)continue;
+                    int diff=Math.max(Math.abs((a&255)-(b&255)),Math.max(
+                            Math.abs(((a>>>8)&255)-((b>>>8)&255)),
+                            Math.abs(((a>>>16)&255)-((b>>>16)&255))));
+                    if(diff!=0)bad++;
+                    if(edge) {if(diff!=0)edgeBad++;edgeMax=Math.max(edgeMax,diff);}
+                    max=Math.max(diff,max);
+                }
+            }
+            if(bright<100)throw new IllegalStateException("Editor has no foreground pixels");
+            output.putInt("comparedPixels",w*h);
+            output.putInt("differentPixels",bad);
+            output.putInt("maxChannelError",max);
+            output.putInt("edgePixels",edgeCount);
+            output.putInt("edgeDifferent",edgeBad);
+            output.putInt("edgeMax",edgeMax);
+        } finally {
+            if(tiled!=null)tiled.recycle();
+            if(whole!=null)whole.recycle();
+            runOnMainSync(()->{
+                try {disabled.setBoolean(area,false);area.invalidate();}
+                catch(IllegalAccessException e) {throw new IllegalStateException(e);}
+            });
+        }
+    }
+
     /** Final check only: compare a synthetic reference without exporting any pixels.
      * Ignore the animated top bar and the live text insertion line. */
     private void verifyEditor(String reference,boolean sawVideo,boolean inWindow) throws Exception {
@@ -394,6 +496,12 @@ public final class HandyAppProbe extends Instrumentation {
         long[] inputAt={0};
         StringBuilder displays=new StringBuilder();
         long[] tick={0};
+        // Several delta packets can be retired in one draw. Count each Android
+        // draw traversal with pending pixel work once, even if two ACKs follow.
+        long[] drawn={0,0,0};
+        long[] cadence=new long[6];
+        android.view.View[] observed={null};
+        android.view.ViewTreeObserver.OnDrawListener[] draws={null};
         while(SystemClock.elapsedRealtime()-before<window+20000) {
             runOnMainSync(()->{
                 try {
@@ -407,6 +515,44 @@ public final class HandyAppProbe extends Instrumentation {
                         state[0]=true;
                         long shownAt=SystemClock.elapsedRealtime();
                         output.putLong("firstMs",shownAt-before);
+                        Object firstLink=get(session,"connection");
+                        output.putBoolean("highRefresh",(boolean)get(firstLink,"highRefresh"));
+                        output.putInt("screenHz",Math.round(view.getWindowManager().getDefaultDisplay().getRefreshRate()));
+                        android.view.View bitmap=(android.view.View)get(view,"desktop");
+                        java.util.List<?> pending=(java.util.List<?>)get(bitmap,"drawComplete");
+                        if("true".equals(options.getString("softwareBitmap","false")))
+                            call(bitmap,"setHighRefresh",new Class<?>[]{boolean.class},false);
+                        if("true".equals(options.getString("wholeBitmap","false"))) {
+                            Field disabled=bitmap.getClass().getDeclaredField("gridUnavailable");
+                            disabled.setAccessible(true);
+                            disabled.setBoolean(bitmap,true);
+                            bitmap.invalidate();
+                        }
+                        output.putBoolean("directBitmap",bitmap.isHardwareAccelerated() &&
+                                bitmap.getLayerType()==android.view.View.LAYER_TYPE_NONE);
+                        if("true".equals(options.getString("immersive","false"))) {
+                            android.widget.Button focus=(android.widget.Button)get(get(view,"toolbarScroll"),"focus");
+                            if(!focus.isShown()||!"全屏".contentEquals(focus.getText())||!focus.performClick())
+                                throw new IllegalStateException("Unable to switch synthetic viewer to full screen");
+                        }
+                        observed[0]=bitmap;
+                        draws[0]=()->{
+                            long now=SystemClock.elapsedRealtime();
+                            if(now<shownAt+2000||now>=shownAt+window||!bitmap.isShown())return;
+                            cadence[0]++;
+                            if(pending.isEmpty())return;
+                            long frameTime=System.nanoTime();
+                            if(cadence[1]!=0) {
+                                long gap=frameTime-cadence[1];
+                                cadence[gap<24000000L?2:gap<42000000L?3:4]++;
+                                cadence[5]=Math.max(cadence[5],gap);
+                            }
+                            cadence[1]=frameTime;
+                            drawn[0]++;
+                            drawn[1]+=pending.size();
+                            drawn[2]=Math.max(drawn[2],pending.size());
+                        };
+                        bitmap.getViewTreeObserver().addOnDrawListener(draws[0]);
                         if(feedback) {
                             // The split input link may finish binding seconds after the picture.
                             // Stop initiating clicks relative to the same epoch as the test clock.
@@ -423,6 +569,12 @@ public final class HandyAppProbe extends Instrumentation {
                     long now=SystemClock.elapsedRealtime();
                     if(now>=tick[0]){
                         tick[0]=now+950;
+                        if(get(observed[0],"grid")!=null && !(boolean)get(observed[0],"gridUnavailable")) {
+                            Object vp=call(observed[0],"viewport");
+                            if((boolean)call(observed[0].getClass(),"tiledScale",
+                                    new Class<?>[]{float.class,float.class,float.class},call(vp,"scale"),call(vp,"left"),call(vp,"top")))
+                                output.putBoolean("tiledBitmap",true);
+                        }
                         if(displays.length()!=0)displays.append(" | ");
                         displays.append((String)call(link,"deliverySummary"));
                     }
@@ -469,6 +621,18 @@ public final class HandyAppProbe extends Instrumentation {
             }
             SystemClock.sleep(feedback?45:130);
         }
+        runOnMainSync(()->{
+            if(observed[0]!=null && draws[0]!=null && observed[0].getViewTreeObserver().isAlive())
+                observed[0].getViewTreeObserver().removeOnDrawListener(draws[0]);
+            output.putLong("bitmapDraws",drawn[0]);
+            output.putLong("bitmapFrames",drawn[1]);
+            output.putLong("largestBatch",drawn[2]);
+            output.putLong("allDraws",cadence[0]);
+            output.putLong("fastIntervals",cadence[2]);
+            output.putLong("midIntervals",cadence[3]);
+            output.putLong("slowIntervals",cadence[4]);
+            output.putLong("maxIntervalMs",cadence[5]/1000000L);
+        });
         if(feedback)runOnMainSync(()->{
             output.putString("echoUs",echoUs.toString());
             output.putBoolean("echoPending",clickAtNs!=0);
@@ -484,6 +648,10 @@ public final class HandyAppProbe extends Instrumentation {
                 catch(Exception failure){problem.set(failure);}
             });
             if(problem.get()!=null)throw problem.get();
+        }
+        if("true".equals(options.getString("compareEditor","false"))) {
+            output.putString("stage","compareEditor");
+            compareEditor();
         }
         output.putString("meter",displays.toString());
         output.putBoolean("shown",state[0]);

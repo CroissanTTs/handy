@@ -1,7 +1,7 @@
 """Measure an installed Handy lab build. See tests/android/README.md.
 
 No device discovery, installation, system input, real desktop or shared folders.
-All host state is local and disposable. Only target an empty HandyPure012 or HandyPure013 AVD.
+All host state is local and disposable. Only target an empty HandyPure012, HandyPure013 or HandyPerf014 AVD.
 """
 import argparse
 import asyncio
@@ -60,8 +60,8 @@ class Lab:
         self.adb = [str(Path(os.environ['ANDROID_HOME'])/'platform-tools/adb'),
                     '-H', '127.0.0.1', '-P', str(port), '-s', serial]
         if (self.execute('shell','getprop','ro.kernel.qemu') != '1'
-                or self.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure012','HandyPure013')):
-            raise RuntimeError('Only a HandyPure012 or HandyPure013 test AVD is accepted.')
+                or self.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure012','HandyPure013','HandyPerf014')):
+            raise RuntimeError('Only a HandyPure012, HandyPure013 or HandyPerf014 test AVD is accepted.')
 
     def execute(self, *args):
         result = subprocess.run(self.adb + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -265,18 +265,32 @@ def verify_echo(info, events):
 
 
 class Capture:
-    def __init__(self, scene, *, avatar_fps=12, fixed_pointer=False, echo=None):
+    def __init__(self, scene, *, source_fps=30, avatar_fps=12, fixed_pointer=False, prepared_motion=False, echo=None):
         self.echo = echo
-        if type(avatar_fps) is not int or not 1 <= avatar_fps <= 30:
-            raise ValueError("Avatar updates must be between 1 and 30 Hz.")
+        if type(source_fps) is not int or source_fps not in (30,60):
+            raise ValueError("Choose the 30 Hz or 60 Hz fixture clock.")
+        self.fps = source_fps
+        if type(avatar_fps) is not int or not 1 <= avatar_fps <= source_fps:
+            raise ValueError("Avatar updates must not exceed the source clock.")
+        if prepared_motion and (scene not in ("video-full","video-window") or echo or not fixed_pointer):
+            raise ValueError("Prepared motion requires one fixed-pointer video and no click injection.")
         self.fixed_pointer = fixed_pointer
         self.segments = sections_for(scene)
-        self.scenes = {key: Workload(Settings(avatar_fps=avatar_fps),key) for _, key in self.segments}
+        self.scenes = {key: Workload(Settings(fps=source_fps, avatar_fps=avatar_fps),key) for _, key in self.segments}
+        # Bounded isolation run. Prepare at most 16 immutable 1080p images
+        # (about 127 MiB) once. A ping-pong traversal never repeats an end frame.
+        self.prepared = ()
+        if prepared_motion:
+            self.prepared = tuple(self.frame_at(i) for i in range(16))
         self.started = time.perf_counter()
 
     def frame_at(self, index):
-        start, scene = max(pair for pair in self.segments if pair[0]*30 <= index)
-        picture, pointer = self.scenes[scene].frame(index-30*start)
+        cache = self.prepared
+        if cache:
+            step = index % 30
+            return cache[min(step, 30-step)]
+        start, scene = max(pair for pair in self.segments if pair[0]*self.fps <= index)
+        picture, pointer = self.scenes[scene].frame(index-self.fps*start)
         if self.echo is not None:
             # A still source reuses its bitmap. Never write into an already submitted frame.
             if picture is self.scenes[scene].base:
@@ -286,17 +300,19 @@ class Capture:
         return picture, (0,0,False) if self.fixed_pointer else pointer
 
     async def read(self):
-        index = int((time.perf_counter()-self.started)*30)
+        index = int((time.perf_counter()-self.started)*self.fps)
+        if self.prepared:
+            return self.frame_at(index)
         return await asyncio.to_thread(self.frame_at, index)
 
     def close(self):
-        pass
+        self.prepared = ()
 
 
 class Loopback(OfficeReceiver):
     fixture_codecs = ('adaptive-v3','adaptive-v4','input-v1')
 
-    def __init__(self, path, scene, link=None, *, avatar_fps=12, fixed_pointer=False, echo=False):
+    def __init__(self, path, scene, link=None, *, source_fps=30, avatar_fps=12, fixed_pointer=False, prepared_motion=False, echo=False):
         self.link = link
         self.packets, self.feedback, self.events = [], [], []
         self.caps, self.modes = [], []
@@ -306,8 +322,8 @@ class Loopback(OfficeReceiver):
         self.keys = EchoInput() if echo else FakeInput()
         self.first = None
         super().__init__(path, host='127.0.0.1', port=0,
-                         capture_factory=lambda: Capture(scene, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer,
-                                                         echo=self.keys if echo else None),
+                         capture_factory=lambda: Capture(scene, source_fps=source_fps, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer,
+                                                         prepared_motion=prepared_motion, echo=self.keys if echo else None),
                          input_factory=lambda: self.keys, display_factory=lambda _: Desktop(),
                          readonly_display_factory=lambda _: Desktop())
 
@@ -445,6 +461,22 @@ def run(lab, args):
         (folder/'key.pem').write_bytes(key.private_bytes(encoding.PEM, serialization.PrivateFormat.PKCS8,
                                                         serialization.NoEncryption()))
         options = dict(hostTestPublic=base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii'))
+        if getattr(args,"immersive",False):
+            if args.view_only or switching:
+                raise ValueError("The viewer already uses full screen. Do not combine immersive and role testing.")
+            options.update(immersive="true")
+        if getattr(args, "software_bitmap", False):
+            options.update(softwareBitmap="true")
+        if getattr(args, "whole_bitmap", False):
+            if options.get("softwareBitmap") or getattr(args, "compare_editor", False):
+                raise ValueError("Use only one presentation comparison at a time.")
+            options.update(wholeBitmap="true")
+        compare = getattr(args, "compare_editor", False)
+        if compare:
+            if (args.scene != "static" or not args.view_only or args.pc or args.mode != 0
+                    or not args.fixed_pointer or args.ms < 6000 or options.get("softwareBitmap")):
+                raise ValueError("Compare a fixed, static, native mobile viewer for at least 6 seconds.")
+            options.update(compareEditor="true")
         windowed = args.scene in ('window-on-editor', 'window-fallback')
         if windowed:
             if args.ms < 23000 or args.pc or switching:
@@ -463,7 +495,14 @@ def run(lab, args):
         link = SyntheticLink(rtt, capacity) if rtt or capacity else None
         avatar_fps = getattr(args, "avatar_fps", 12)
         fixed_pointer = getattr(args, "fixed_pointer", False)
-        host = Loopback(root, args.scene, link, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer, echo=echo)
+        source_fps = getattr(args, "source_fps", 30)
+        if source_fps not in (30, 60) or avatar_fps > source_fps:
+            raise ValueError('Choose a valid source clock and avatar cadence.')
+        prepared = getattr(args,"prepared_motion",False)
+        if prepared and (args.scene not in ("video-full","video-window") or not fixed_pointer or switching or echo):
+            raise ValueError("Use one fixed-pointer video with no role switches or click injection.")
+        host = Loopback(root, args.scene, link, source_fps=source_fps, avatar_fps=avatar_fps, prepared_motion=prepared,
+                        fixed_pointer=fixed_pointer, echo=echo)
         try:
             if args.pc:
                 public = lab.instrument('pcIdentity', **options)['testPcPublic']
@@ -510,6 +549,11 @@ def run(lab, args):
             raise RuntimeError('AVC after synthetic failure')
     elif windowed and (host.versions['V2'] < 1 or host.versions['H3']+host.versions['H4'] < 3):
         raise RuntimeError('Incomplete regional codec transition: '+repr(host.versions))
+    if compare:
+        checked = {k: int(info[k]) for k in ('comparedPixels','differentPixels','maxChannelError','edgePixels','edgeDifferent','edgeMax')}
+        if (checked['comparedPixels'] < 100000 or checked['edgePixels'] < 1000 or
+                checked['differentPixels'] or checked['maxChannelError'] or checked['edgeMax']):
+            raise RuntimeError('Tiled and whole-image rendering disagree: '+repr(checked))
     if exact and info.get('matchedPixels') != str(1920*(1080-68-64)):
         raise RuntimeError('No confirmation of an exact editor bitmap.')
     if 'testPublic' in info or 'testPcPublic' in info:
@@ -539,7 +583,8 @@ def run(lab, args):
             steady.append(stats)
     times = [int(item) for item in re.findall(r'([0-9]+) ms',info.get('meter',''))]
     return dict(scene=args.scene, rate=args.rate, mode=args.mode, pc=args.pc, view=args.view_only,
-                avatar_fps=avatar_fps, fixed_pointer=fixed_pointer, click_to_draw=draw_times,
+                source_fps=source_fps, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer, prepared_motion=prepared, click_to_draw=draw_times,
+                bitmap_draws_s=round(int(info.get('bitmapDraws',0))/(args.ms/1000-2),2),
                 instrument=info, events=host.events[:16], counts=host.commands, versions=host.versions, seconds=args.ms/1000,
                 rtt_ms=rtt, down_kbps=capacity, tls_down_bytes=link.down.total if link else None,
                 tls_up_bytes=link.up.total if link else None,
@@ -553,7 +598,16 @@ def main():
     parser.add_argument('--serial',required=True)
     parser.add_argument('--server-port',type=int,required=True)
     parser.add_argument('--scene',choices=(*SCENES,'mixed','video-to-code','window-on-editor','window-fallback'), default='mixed')
-    parser.add_argument('--avatar-fps',type=int, choices=range(1,31), default=12, metavar='1..30')
+    parser.add_argument('--whole-bitmap', action='store_true', help='use the GPU without the tile cache')
+    parser.add_argument('--compare-editor', action='store_true',
+                        help='check both GPU bitmap paths inside a static synthetic viewer')
+    parser.add_argument('--source-fps', type=int, choices=(30,60), default=30)
+    parser.add_argument('--immersive', action='store_true',help='press the desktop full-screen button once')
+    parser.add_argument('--software-bitmap', action='store_true',
+                        help='force compatible software bitmap composition inside this synthetic fixture only')
+    parser.add_argument('--prepared-motion', action='store_true',
+                        help='isolation only, cycle 16 precomputed video frames with --fixed-pointer')
+    parser.add_argument('--avatar-fps',type=int, choices=range(1,61), default=12, metavar='1..60')
     parser.add_argument('--verify-editor',action='store_true',help='verify all unchanging rows of the final editor in Android')
     parser.add_argument('--fixed-pointer',action='store_true',help='hide and park the cursor to exclude cursor-only updates')
     parser.add_argument('--echo-clicks', action='store_true', help='measure synthetic button enqueue to Android draw')
@@ -567,6 +621,8 @@ def main():
     parser.add_argument('--down-kbps', type=int, default=0, help='simulated shared downlink, 0 disables shaping')
     parser.add_argument('--output',type=Path,required=True)
     args = parser.parse_args()
+    if args.avatar_fps > args.source_fps:
+        parser.error('Avatar cadence must not exceed source fps.')
     if args.output.exists() or not 4000 <= args.ms <= 120000 or (args.pc and args.mode != 0):
         parser.error('Use a new output path, 4–120 s per trial and mode 0 for the PC path.')
     if not 0 <= args.rtt_ms <= 1500 or (args.down_kbps and not 128 <= args.down_kbps <= 50000):
@@ -576,6 +632,12 @@ def main():
     with args.output.open('x', encoding='utf8') as dest:
         json.dump(result,dest,ensure_ascii=False)
     print(json.dumps(result['steady'], ensure_ascii=False, indent=2))
+    print("Screen Hz / high refresh negotiated / bitmap draws/s (video excluded):",
+          result['instrument'].get('screenHz'), result['instrument'].get('highRefresh'), result['bitmap_draws_s'])
+    print("Direct / tiled composition:",result['instrument'].get('directBitmap'),
+          result['instrument'].get('tiledBitmap','false'))
+    if args.compare_editor:
+        print("Hardware comparison:",{k:result['instrument'][k] for k in ('comparedPixels','differentPixels','maxChannelError','edgePixels','edgeDifferent','edgeMax')})
     if args.verify_editor:
         print('Verified static 1080p editor pixels:',result['instrument']['matchedPixels'])
     if result['click_to_draw']:

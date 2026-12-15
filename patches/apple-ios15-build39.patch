@@ -1,0 +1,1134 @@
+diff --git a/AppleApp/Handy.xcodeproj/project.pbxproj b/AppleApp/Handy.xcodeproj/project.pbxproj
+index 911d1a57cc8554a6596cf9a6eeaa2f827eeddd94..e06ce7057ee62cc9ddff371af463cd27797765ca 100644
+--- a/AppleApp/Handy.xcodeproj/project.pbxproj
++++ b/AppleApp/Handy.xcodeproj/project.pbxproj
+@@ -377,7 +377,7 @@
+ 				INFOPLIST_KEY_CFBundleDisplayName = Handy;
+ 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "按你的选择查找或显示局域网中的 Handy 电脑，传输桌面画面和操作。";
+ 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点按录音时在本机识别语音，核对后仅发送文字。";
+-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
++				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+ 				MACOSX_DEPLOYMENT_TARGET = 13.0;
+ 				MARKETING_VERSION = 0.1;
+ 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+@@ -441,7 +441,7 @@
+ 				INFOPLIST_KEY_CFBundleDisplayName = Handy;
+ 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "按你的选择查找或显示局域网中的 Handy 电脑，传输桌面画面和操作。";
+ 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点按录音时在本机识别语音，核对后仅发送文字。";
+-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
++				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+ 				MACOSX_DEPLOYMENT_TARGET = 13.0;
+ 				MARKETING_VERSION = 0.1;
+ 				MTL_ENABLE_DEBUG_INFO = NO;
+diff --git a/AppleApp/Handy/ClipboardPanel.swift b/AppleApp/Handy/ClipboardPanel.swift
+index a6aa897716c9bfd2fd39dd7da8a00096926f0605..7b88c01e03bbf0ceaa562aec21a20f04c668fac4 100644
+--- a/AppleApp/Handy/ClipboardPanel.swift
++++ b/AppleApp/Handy/ClipboardPanel.swift
+@@ -80,9 +80,21 @@ struct ClipboardPanel: View {
+                     catch { message = error.localizedDescription }
+                 }
+                 #else
+-                PasteButton(payloadType: String.self) { values in
+-                    guard available, !inProgress, let first = values.first else { return }
+-                    replace(first)
++                if #available(iOS 16, macCatalyst 16, *) {
++                    PasteButton(payloadType: String.self) { values in
++                        guard available, !inProgress, let first = values.first else { return }
++                        replace(first)
++                    }
++                } else {
++                    // Read only on an explicit tap and only into the review draft.
++                    Button("粘贴本机文字") {
++                        guard available, !inProgress else { return }
++                        guard let value = UIPasteboard.general.string else {
++                            message = "本机剪贴板中没有文字"
++                            return
++                        }
++                        replace(value)
++                    }
+                 }
+                 #endif
+                 Button("读远端文字") {
+diff --git a/AppleApp/Handy/DeviceSetup.swift b/AppleApp/Handy/DeviceSetup.swift
+index f4f4989c045c95fd3142629cd849a14659ec8db5..3981acefbc521f53ed5d776f5103ebc722fec40e 100644
+--- a/AppleApp/Handy/DeviceSetup.swift
++++ b/AppleApp/Handy/DeviceSetup.swift
+@@ -3,9 +3,11 @@ import SwiftUI
+ 
+ #if os(iOS) && !targetEnvironment(macCatalyst)
+ import AVFoundation
++import UIKit
+ import VisionKit
+ 
+ /// The system scanner only exists in the explicitly opened sheet. Never follow a scanned URL.
++@available(iOS 16, *)
+ private struct InvitationScanner: UIViewControllerRepresentable {
+     let received: (PCInvitation) -> Void
+     let unavailable: () -> Void
+@@ -68,6 +70,116 @@ private struct InvitationScanner: UIViewControllerRepresentable {
+         coordinator.stop(view)
+     }
+ }
++
++/// iOS 15 predates the VisionKit live scanner. Use only QR metadata,
++/// never saved pictures, microphone input or an automatic connection.
++private struct CameraInvitationScanner: UIViewRepresentable {
++    let completed: (PCInvitation?) -> Void
++
++    final class Preview: UIView {
++        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
++        var camera: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
++
++        override func layoutSubviews() {
++            super.layoutSubviews()
++            guard let orientation = window?.windowScene?.interfaceOrientation,
++                  let link = camera.connection, link.isVideoOrientationSupported else { return }
++            switch orientation {
++            case .portrait: link.videoOrientation = .portrait
++            case .portraitUpsideDown: link.videoOrientation = .portraitUpsideDown
++            case .landscapeLeft: link.videoOrientation = .landscapeLeft
++            case .landscapeRight: link.videoOrientation = .landscapeRight
++            default: break
++            }
++        }
++    }
++
++    final class Reader: NSObject, AVCaptureMetadataOutputObjectsDelegate {
++        private let session = AVCaptureSession()
++        private let queue = DispatchQueue(label: "Handy.invitation.camera")
++        @MainActor private var completion: ((PCInvitation?) -> Void)?
++
++        @MainActor func start(_ view: Preview, _ completed: @escaping (PCInvitation?) -> Void) {
++            completion = completed
++            view.camera.videoGravity = .resizeAspectFill
++            view.camera.session = session
++            let notices = NotificationCenter.default
++            for name in [AVCaptureSession.runtimeErrorNotification, AVCaptureSession.wasInterruptedNotification] {
++                notices.addObserver(self, selector: #selector(interrupted(_:)), name: name, object: session)
++            }
++            queue.async { [weak self, weak view] in
++                guard let self else { return }
++                guard self.configure() else { self.finish(nil); return }
++                // A dismissal during configuration must not restart a retired reader.
++                DispatchQueue.main.async { [weak self, weak view] in
++                    guard let self, self.completion != nil, let view else { return }
++                    view.setNeedsLayout()
++                    self.queue.async { [weak self] in
++                        guard let self else { return }
++                        self.session.startRunning()
++                        if !self.session.isRunning { self.finish(nil) }
++                    }
++                }
++            }
++        }
++
++        private func configure() -> Bool {
++            guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
++                  let camera = AVCaptureDevice.default(for: .video),
++                  let input = try? AVCaptureDeviceInput(device: camera),
++                  session.canAddInput(input) else { return false }
++            session.addInput(input)
++            let output = AVCaptureMetadataOutput()
++            guard session.canAddOutput(output) else { return false }
++            session.addOutput(output)
++            guard output.availableMetadataObjectTypes.contains(.qr) else { return false }
++            output.setMetadataObjectsDelegate(self, queue: queue)
++            output.metadataObjectTypes = [.qr]
++            return true
++        }
++
++        @objc private func interrupted(_ notification: Notification) { finish(nil) }
++
++        func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput objects: [AVMetadataObject],
++                            from connection: AVCaptureConnection) {
++            for case let qr as AVMetadataMachineReadableCodeObject in objects where qr.type == .qr {
++                if let payload = qr.stringValue, let invitation = PCInvitation(uri: payload) {
++                    finish(invitation)
++                    break
++                }
++            }
++        }
++
++        private func finish(_ invitation: PCInvitation?) {
++            DispatchQueue.main.async { [weak self] in
++                guard let self, let completed = self.completion else { return }
++                self.stop()
++                completed(invitation)
++            }
++        }
++
++        @MainActor func stop() {
++            guard completion != nil else { return }
++            completion = nil
++            NotificationCenter.default.removeObserver(self)
++            queue.async { [self] in
++                if session.isRunning { session.stopRunning() }
++                for case let output as AVCaptureMetadataOutput in session.outputs {
++                    output.setMetadataObjectsDelegate(nil, queue: nil)
++                }
++            }
++        }
++    }
++
++    func makeCoordinator() -> Reader { Reader() }
++    func makeUIView(context: Context) -> Preview {
++        let preview = Preview()
++        context.coordinator.start(preview, completed)
++        return preview
++    }
++    func updateUIView(_ view: Preview, context: Context) {}
++    static func dismantleUIView(_ view: Preview, coordinator: Reader) { coordinator.stop() }
++}
+ #endif
+ 
+ struct DeviceSetup: View {
+@@ -77,14 +189,14 @@ struct DeviceSetup: View {
+     @State private var message = ""
+     @State private var candidate: PCInvitation?
+     #if os(iOS) && !targetEnvironment(macCatalyst)
+-    @State private var scanning = false
++    @State private var scanID: UUID?
+     @State private var requesting: UUID?
+     #endif
+     let use: (PCInvitation) -> Void
+     let select: (String) -> Void
+ 
+     var body: some View {
+-        NavigationStack {
++        HandyNavigation {
+             ScrollView {
+                 VStack(alignment: .leading, spacing: 16) {
+                     if let candidate {
+@@ -100,17 +212,12 @@ struct DeviceSetup: View {
+                         Button("重新选择") { self.candidate = nil }
+                     } else {
+                         #if os(iOS) && !targetEnvironment(macCatalyst)
+-                        if scanning {
++                        if let id = scanID {
+                             Text("对准 Handy 接收端的加设备二维码").font(.headline)
+-                            InvitationScanner { value in
+-                                scanning = false
+-                                candidate = value
+-                            } unavailable: {
+-                                scanning = false
+-                                message = "相机暂不可用，可以粘贴添加链接或手动填写地址。"
+-                            }
+-                            .frame(height: 275).clipShape(RoundedRectangle(cornerRadius: 18))
+-                            Button("停止扫描") { scanning = false }
++                            scanner(id)
++                                .id(id)
++                                .frame(height: 275).clipShape(RoundedRectangle(cornerRadius: 18))
++                            Button("停止扫描") { scanID = nil }
+                         } else {
+                             Button { start() } label: {
+                                 Label("扫描电脑上的二维码", systemImage: "qrcode.viewfinder")
+@@ -121,7 +228,7 @@ struct DeviceSetup: View {
+                         }
+                         #endif
+                         #if os(iOS) && !targetEnvironment(macCatalyst)
+-                        if !scanning { manual }
++                        if scanID == nil { manual }
+                         #else
+                         manual
+                         #endif
+@@ -145,9 +252,9 @@ struct DeviceSetup: View {
+         .frame(minWidth: 410, minHeight: 360)
+         #elseif os(iOS) && !targetEnvironment(macCatalyst)
+         .onChange(of: phase) { phase in
+-            if phase == .background { scanning = false; requesting = nil; link = ""; candidate = nil }
++            if phase == .background { scanID = nil; requesting = nil; link = ""; candidate = nil }
+         }
+-        .onDisappear { scanning = false; requesting = nil }
++        .onDisappear { scanID = nil; requesting = nil }
+         #endif
+     }
+ 
+@@ -170,6 +277,9 @@ struct DeviceSetup: View {
+     }
+ 
+     private func parse() {
++        #if os(iOS) && !targetEnvironment(macCatalyst)
++        requesting = nil
++        #endif
+         guard let value = PCInvitation(uri: link) else {
+             message = "添加链接无效，请使用带完整证书指纹的 Handy 二维码。"
+             return
+@@ -180,11 +290,26 @@ struct DeviceSetup: View {
+     }
+ 
+     #if os(iOS) && !targetEnvironment(macCatalyst)
+-    private func start() {
+-        guard DataScannerViewController.isSupported else {
+-            message = "本机不支持扫码，可以粘贴添加链接或手动填写地址。"
+-            return
++    @ViewBuilder private func scanner(_ id: UUID) -> some View {
++        if #available(iOS 16, *), DataScannerViewController.isSupported {
++            InvitationScanner { value in
++                finishScan(value, id: id)
++            } unavailable: {
++                finishScan(nil, id: id)
++            }
++        } else {
++            CameraInvitationScanner { value in finishScan(value, id: id) }
+         }
++    }
++
++    private func finishScan(_ invitation: PCInvitation?, id: UUID) {
++        guard scanID == id, phase != .background else { return }
++        scanID = nil
++        candidate = invitation
++        if invitation == nil { message = "相机暂不可用，可以粘贴添加链接或手动填写地址。" }
++    }
++
++    private func start() {
+         let id = UUID()
+         requesting = id
+         message = ""
+@@ -192,12 +317,16 @@ struct DeviceSetup: View {
+             let allowed = await AVCaptureDevice.requestAccess(for: .video)
+             guard requesting == id else { return }
+             requesting = nil
+-            guard allowed, DataScannerViewController.isAvailable else {
++            guard allowed, phase != .background else {
+                 message = "相机不可用。可在系统设置中允许相机，或用地址连接。"
+                 return
+             }
++            if #available(iOS 16, *), DataScannerViewController.isSupported, !DataScannerViewController.isAvailable {
++                message = "相机暂不可用，可以粘贴添加链接或手动填写地址。"
++                return
++            }
+             link = ""
+-            scanning = true
++            scanID = id
+         }
+     }
+     #endif
+diff --git a/AppleApp/Handy/DirectTyping.swift b/AppleApp/Handy/DirectTyping.swift
+index 0393fa9ffe675fd2ca03a1e7e3e3c1af0ca8d081..25746d55928872bb97c78234732f41fcab9c3e2a 100644
+--- a/AppleApp/Handy/DirectTyping.swift
++++ b/AppleApp/Handy/DirectTyping.swift
+@@ -15,7 +15,7 @@ struct DirectTypingPanel: View {
+     var body: some View {
+         VStack(spacing: 3) {
+             HStack {
+-                Label("直输", systemImage: "keyboard").fontWeight(.semibold)
++                Label("直输", systemImage: "keyboard").font(.caption.weight(.semibold))
+                 Text(verbatim: remote.address).truncationMode(.middle).privacySensitive()
+                 Spacer(minLength: 0)
+                 Text(remote.mode == .text ? "纯文字，不能退格" : "选字后立即发送")
+diff --git a/AppleApp/Handy/FileBrowser.swift b/AppleApp/Handy/FileBrowser.swift
+index f6a58de166d12540327038c6ab42d250b886bfdb..104052e1431ed031f523828476bf2044db098328 100644
+--- a/AppleApp/Handy/FileBrowser.swift
++++ b/AppleApp/Handy/FileBrowser.swift
+@@ -37,7 +37,7 @@ struct FileBrowser: View {
+     private var warning: Color { color(0xffc5a2, 0xa23314) }
+ 
+     var body: some View {
+-        NavigationStack {
++        HandyNavigation {
+             GeometryReader { viewport in
+                 // A fixed header can consume an entire landscape or split-screen window.
+                 let scrolling = viewport.size.height < 420 || typeSize.isAccessibilitySize
+@@ -126,7 +126,7 @@ struct FileBrowser: View {
+                     }
+                     .accessibilityLabel("上次传输结果")
+                     .accessibilityIdentifier("files.results")
+-                    .help("上次传输结果")
++                    .handyHelp("上次传输结果")
+                 }
+                 if model.selecting || (model.hasFiles && model.unconfirmedName == nil) {
+                     Button {
+@@ -137,14 +137,7 @@ struct FileBrowser: View {
+                 }
+             }.disabled(model.busy)
+             pathBar
+-            ViewThatFits(in: .horizontal) {
+-                HStack { actions; locationsButton }
+-                VStack(alignment: .leading) {
+-                    HStack { actions }
+-                    locationsButton
+-                }
+-                VStack(alignment: .leading) { actions; locationsButton }
+-            }.disabled(model.busy)
++            actionRows.disabled(model.busy)
+             if let name = model.unconfirmedName {
+                 HStack {
+                     Label("待核对 · \(model.unconfirmedFolder) / \(name)", systemImage: "exclamationmark.triangle")
+@@ -174,6 +167,26 @@ struct FileBrowser: View {
+         .padding(.horizontal, 16).padding(.vertical, 10)
+     }
+ 
++    @ViewBuilder private var actionRows: some View {
++        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
++            ViewThatFits(in: .horizontal) {
++                HStack { actions; locationsButton }
++                VStack(alignment: .leading) {
++                    HStack { actions }
++                    locationsButton
++                }
++                VStack(alignment: .leading) { actions; locationsButton }
++            }
++        } else if typeSize.isAccessibilitySize {
++            VStack(alignment: .leading) { actions; locationsButton }
++        } else {
++            VStack(alignment: .leading) {
++                HStack { actions }
++                locationsButton
++            }
++        }
++    }
++
+     @ViewBuilder private var actions: some View {
+         if model.selecting {
+             let all = model.selection.includesPage(model.entries, at: model.location)
+diff --git a/AppleApp/Handy/FileReview.swift b/AppleApp/Handy/FileReview.swift
+index 90d795873dee89bf1bed7d90523aea9a49b18a5a..31a6fbbd0634c5e15ea0e0afb01510dadc996e46 100644
+--- a/AppleApp/Handy/FileReview.swift
++++ b/AppleApp/Handy/FileReview.swift
+@@ -30,7 +30,7 @@ struct FileReviewSheet: View {
+     }
+ 
+     var body: some View {
+-        NavigationStack {
++        HandyNavigation {
+             List {
+                 switch review.kind {
+                 case .upload(let files):
+diff --git a/AppleApp/Handy/HandyApp.swift b/AppleApp/Handy/HandyApp.swift
+index b9b1129326da088d3fad9706cfa8c07817c62c1f..8e378b6d18083b6fbb4411057772fa4e90bde835 100644
+--- a/AppleApp/Handy/HandyApp.swift
++++ b/AppleApp/Handy/HandyApp.swift
+@@ -24,6 +24,50 @@ struct HandyApp: App {
+     }
+ }
+ 
++// Only the synthetic layout and touch fixtures can select an older UI on a newer OS.
++enum HandyLayout {
++    #if HANDY_ENTRY_CHECK && os(iOS)
++    static let exerciseIOS15 = CommandLine.arguments.contains("--ios15-layout")
++    #else
++    static let exerciseIOS15 = false
++    #endif
++}
++
++struct HandyNavigation<Content: View>: View {
++    @ViewBuilder var content: () -> Content
++
++    @ViewBuilder var body: some View {
++        #if os(macOS)
++        NavigationStack { content() }
++        #else
++        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
++            NavigationStack { content() }
++        } else {
++            // Always show the form itself, including in a landscape iPad window.
++            NavigationView { content() }.navigationViewStyle(.stack)
++        }
++        #endif
++    }
++}
++
++extension View {
++    @ViewBuilder func handyHelp(_ hint: String) -> some View {
++        if #available(iOS 16, macCatalyst 16, *) {
++            help(hint)
++        } else {
++            accessibilityHint(Text(verbatim: hint))
++        }
++    }
++
++    @ViewBuilder func handyForm() -> some View {
++        if #available(iOS 16, macCatalyst 16, *) {
++            formStyle(.grouped)
++        } else {
++            self
++        }
++    }
++}
++
+ struct Home: View {
+     @StateObject private var remote = Remote()
+     @Environment(\.scenePhase) private var phase
+@@ -105,7 +149,7 @@ struct Home: View {
+     @ViewBuilder private var client: some View {
+         if remote.ready { Desktop(remote: remote) }
+         else {
+-            NavigationStack {
++            HandyNavigation {
+                 Form {
+                     Section("被控电脑") {
+                         if remote.busy {
+@@ -113,7 +157,6 @@ struct Home: View {
+                                 .privacySensitive()
+                         } else {
+                             destination
+-                            #if os(macOS)
+                             if remote.supportsDirect {
+                                 Toggle("为此地址优先直连", isOn: $remote.preferDirect)
+                                     .accessibilityIdentifier("connection.preferDirect")
+@@ -122,7 +165,6 @@ struct Home: View {
+                                         .font(.caption).foregroundStyle(.secondary)
+                                 }
+                             }
+-                            #endif
+                             Picker("工作模式", selection: $remote.mode) {
+                                 ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
+                             }
+@@ -138,7 +180,7 @@ struct Home: View {
+                                     }
+                                 }
+                                 .accessibilityIdentifier("connection.displayRate")
+-                                .help("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
++                                .handyHelp("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
+                             }
+                             Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
+                         }
+@@ -223,7 +265,7 @@ struct Home: View {
+                         }
+                     }
+                 }
+-                .formStyle(.grouped)
++                .handyForm()
+                 .navigationTitle(remote.busy ? "Handy · \(remote.address)" : "连接电脑")
+                 .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
+                     Button("移除", role: .destructive) { remote.forget() }
+@@ -248,7 +290,7 @@ struct Home: View {
+             }
+             .buttonStyle(.borderless)
+             .accessibilityIdentifier("connection.add")
+-            .help("添加电脑")
++            .handyHelp("添加电脑")
+             Button { remote.togglePreferredHost() } label: {
+                 Label(remote.isPreferred ? "取消固定" : "固定地址",
+                       systemImage: remote.isPreferred ? "pin.fill" : "pin")
+@@ -257,7 +299,7 @@ struct Home: View {
+             .buttonStyle(.borderless)
+             .accessibilityIdentifier("connection.pinHost")
+             .disabled(remote.selectedHost == nil)
+-            .help(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
++            .handyHelp(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
+         }
+         if remote.invitation != nil {
+             HStack {
+@@ -547,7 +589,11 @@ struct TrialConfirmation: View {
+         #if os(macOS)
+         contents.frame(width: 450)
+         #else
+-        ScrollView { contents }.presentationDetents([.large])
++        if #available(iOS 16, macCatalyst 16, *) {
++            ScrollView { contents }.presentationDetents([.large])
++        } else {
++            ScrollView { contents }
++        }
+         #endif
+     }
+ 
+@@ -872,6 +918,28 @@ struct Desktop: View {
+         #endif
+     }
+ 
++    @ViewBuilder private var draftEditor: some View {
++        let target = "发送至 \(remote.address)"
++        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
++            TextField(target, text: $draft, axis: .vertical)
++                .textFieldStyle(.roundedBorder).lineLimit(1...3)
++        } else {
++            // Keep multi-line composition separate from direct IME commits.
++            TextEditor(text: $draft)
++                .frame(height: 58)
++                .overlay(alignment: .topLeading) {
++                    if draft.isEmpty {
++                        Text(verbatim: target).lineLimit(1).foregroundStyle(.secondary)
++                            .padding(.horizontal, 5).padding(.top, 8)
++                            .accessibilityHidden(true).allowsHitTesting(false)
++                    }
++                }
++                .clipShape(RoundedRectangle(cornerRadius: 7))
++                .accessibilityLabel(Text(verbatim: target))
++                .accessibilityIdentifier("desktop.legacyDraft")
++        }
++    }
++
+     private var textSender: some View {
+         let generation = remote.inputGeneration
+         return VStack(alignment: .leading, spacing: 4) {
+@@ -888,9 +956,7 @@ struct Desktop: View {
+                 .accessibilityIdentifier("desktop.directStart")
+                 .measuredForLayoutCheck("directStart")
+                 #endif
+-                TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
+-                    .textFieldStyle(.roundedBorder).lineLimit(1...3)
+-                    .onChange(of: draft) { _ in draftHint = "" }
++                draftEditor.onChange(of: draft) { _ in draftHint = "" }
+                 Button("发送") {
+                     do {
+                         if try remote.sendDraft(draft, generation: generation) {
+@@ -975,7 +1041,7 @@ struct Desktop: View {
+                         .fixedSize()
+                         .accessibilityIdentifier("desktop.changeRate")
+                         .measuredForLayoutCheck("rate")
+-                        .help("在线调整画面流量，不改变分辨率或输入授权。")
++                        .handyHelp("在线调整画面流量，不改变分辨率或输入授权。")
+                     } else if remote.features?.canReconfigure != true || remote.isTemporary {
+                         Text("本次连接不支持在线调整，请在连接前更改。")
+                             .font(.caption).foregroundStyle(.secondary)
+diff --git a/AppleApp/Handy/MobileControls.swift b/AppleApp/Handy/MobileControls.swift
+index 42e792d867804ee0313361db0559170d4908e374..ac617b4a47042cbfa9b4cde594ff0e7b375211bf 100644
+--- a/AppleApp/Handy/MobileControls.swift
++++ b/AppleApp/Handy/MobileControls.swift
+@@ -1,6 +1,13 @@
+ import SwiftUI
+ import OfficeDisplayCore
+ 
++private struct DetailsHeight: PreferenceKey {
++    static let defaultValue: CGFloat = 0
++    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
++        value = max(value, nextValue())
++    }
++}
++
+ /// The controller panel and floating pad share the same bounds so landscape,
+ /// split view and keyboard resizes cannot put controls on top of one another.
+ struct MobileControls<Stats: View, Sender: View>: View {
+@@ -11,6 +18,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+     @State var expanded = true
+     @State var showStatistics = false
+     @State var showPad = false
++    @State var detailsHeight: CGFloat? = nil
+ 
+     private var canSend: Bool {
+         remote.canInput && remote.actionToken == nil && remote.fileTarget == nil
+@@ -51,12 +59,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
+             VStack(alignment: .trailing, spacing: 4) {
+                 toolbar.measuredForLayoutCheck("toolbar")
+                 if expanded {
+-                    ViewThatFits(in: .vertical) {
+-                        details.fixedSize(horizontal: false, vertical: true)
+-                        ScrollView { details }
+-                    }
+-                    .padding(.horizontal, 8)
+-                    .padding(.bottom, 8)
++                    fittedDetails
++                        .padding(.horizontal, 8)
++                        .padding(.bottom, 8)
+                 }
+             }
+             .frame(width: layout.panel.width, alignment: .trailing)
+@@ -68,6 +73,30 @@ struct MobileControls<Stats: View, Sender: View>: View {
+         .coordinateSpace(name: "mobileRoot")
+     }
+ 
++    @ViewBuilder private var fittedDetails: some View {
++        if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
++            ViewThatFits(in: .vertical) {
++                details.fixedSize(horizontal: false, vertical: true)
++                ScrollView { details }
++            }
++        } else {
++            // Keep menu space scrollable over a keyboard, without blocking the
++            // entire right side of a tall iPad when only one row is visible.
++            ScrollView {
++                details.fixedSize(horizontal: false, vertical: true)
++                    .background {
++                        GeometryReader { area in
++                            Color.clear.preference(key: DetailsHeight.self, value: area.size.height)
++                        }
++                    }
++            }
++            .frame(maxHeight: detailsHeight)
++            .onPreferenceChange(DetailsHeight.self) { height in
++                detailsHeight = height > 0 ? ceil(height) : nil
++            }
++        }
++    }
++
+     private var toolbar: some View {
+         HStack(spacing: 0) {
+             if expanded {
+@@ -148,7 +177,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
+                                                send: remote.routedInput)
+                             .id(remote.inputGeneration)
+                             .frame(width: 44, height: 44)
+-                            .help("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
++                            .handyHelp("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
+                         #endif
+                         Menu("快捷键") { RemoteShortcutItems(remote: remote) }.fixedSize()
+                     }
+@@ -245,9 +274,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
+         } label: {
+             let title = stretch ? "恢复等比" : "铺满窗口"
+             let icon = stretch ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+-            ViewThatFits(in: .horizontal) {
+-                Label(title, systemImage: icon).fixedSize()
+-                Image(systemName: icon).accessibilityLabel(title)
++            if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
++                ViewThatFits(in: .horizontal) {
++                    Label(title, systemImage: icon).fixedSize()
++                    Image(systemName: icon).accessibilityLabel(title)
++                }
++            } else {
++                Image(systemName: icon).accessibilityLabel(Text(verbatim: title))
+             }
+         }
+         .accessibilityIdentifier("desktop.fit")
+diff --git a/AppleApp/Handy/NearbyComputers.swift b/AppleApp/Handy/NearbyComputers.swift
+index 233b000d8aa320ec24cebd825e4a24419f81b7da..352e58b1acc1f07998c02743261dac33d5fff628 100644
+--- a/AppleApp/Handy/NearbyComputers.swift
++++ b/AppleApp/Handy/NearbyComputers.swift
+@@ -34,7 +34,7 @@ final class NearbyComputerList: NSObject, ObservableObject, @preconcurrency NetS
+         broadcast = WindowsDiscovery { [weak self] address in self?.offer(address) }
+         #endif
+         timeout = Task { [weak self] in
+-            do { try await Task.sleep(for: .seconds(6)) } catch { return }
++            do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
+             self?.stop()
+         }
+     }
+@@ -57,7 +57,13 @@ final class NearbyComputerList: NSObject, ObservableObject, @preconcurrency NetS
+         broadcast?.stop()
+         broadcast = nil
+         #endif
+-        if addresses.isEmpty && message.isEmpty { message = "未发现电脑。可扫码添加，或直接填入固定地址。" }
++        if addresses.isEmpty && message.isEmpty {
++            #if os(iOS) && !targetEnvironment(macCatalyst)
++            message = "未发现电脑。连接 Windows 时，请扫描 Handy 首页二维码，或填写 Windows 的 IP 地址。"
++            #else
++            message = "未发现电脑。可扫码添加，或直接填入固定地址。"
++            #endif
++        }
+     }
+ 
+     private func offer(_ address: String) {
+diff --git a/AppleApp/Handy/RemoteActions.swift b/AppleApp/Handy/RemoteActions.swift
+index 6213bf54479b631e345ec997186eee7a625bdc61..cea488e8c09acddec7ef254db8678a6e442a1fe5 100644
+--- a/AppleApp/Handy/RemoteActions.swift
++++ b/AppleApp/Handy/RemoteActions.swift
+@@ -275,7 +275,7 @@ struct RemoteActions: View {
+     private var dictation: some View {
+         VStack(alignment: .leading, spacing: 10) {
+             if OfflineSpeech.available {
+-                Text("Whisper Base · 本机识别").font(.subheadline).bold()
++                Text("Whisper Base · 本机识别").font(.subheadline.bold())
+                 Picker("中文输出", selection: $voice.script) {
+                     ForEach(OfflineSpeech.ChineseScript.allCases, id: \.self) { choice in
+                         Text(choice.rawValue).tag(choice)
+diff --git a/AppleApp/project.yml b/AppleApp/project.yml
+index 8c335f03b9134df55f28da122e8ed49eae122d8b..e7376b8dbcfc85ac657b38fb4123704ffff1269f 100644
+--- a/AppleApp/project.yml
++++ b/AppleApp/project.yml
+@@ -1,7 +1,7 @@
+ name: Handy
+ options:
+   deploymentTarget:
+-    iOS: "16.0"
++    iOS: "15.0"
+     macOS: "13.0"
+ packages:
+   OfficeDisplayCore:
+diff --git a/docs/apple-prototype.md b/docs/apple-prototype.md
+index 5a6890768c71343873d880bee172bc737f6ab3a1..e11bf1a680da6b3e5e799898d8e63ba0c4b96b3a 100644
+--- a/docs/apple-prototype.md
++++ b/docs/apple-prototype.md
+@@ -2,6 +2,21 @@
+ 
+ 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
+ 
++## iOS 15.0 和 iPadOS 15.0
++
++当前源码将 iPhone 和 iPad 的最低部署目标设为 15.0。之前已导出的构建 39 安装包仍要求 16.0。首次验证请在 Mac 用新目录检出源码，选用标准版运行以下检查，已有的签名包保持原样。
++
++```bash
++bash scripts/check-apple.sh
++python3 scripts/build-mobile-local.py --check-target
++python3 scripts/check-mobile-layout.py
++```
++
++- 第一条包含完整移动 App 的模拟器 SDK 类型检查。第二条直接构建未签名的 arm64 设备目标，核对应用清单和 Mach-O 记录，再清理临时产物。它无需配对、开发证书或 HandyMac 应用。若本地准备了离线语音库，还会检查 iOS 真机库的最低系统要求。
++- 第三条在 Mac Catalyst 上分别检查默认布局和 15.0 回退布局。触控测试中的 `testIOS15DraftSurvivesDirectTyping` 也可在较新模拟器上运行。这些检查完成后仍需在 15.0 设备上验证。
++- 真机调试可直接在 Xcode 中给 HandyMobile 选择开发团队与设备。iPad 能独立连接 Windows，无需先配对 Mac。使用 Windows 正式接收端的 IP，默认 TCP 47993。首次连接选择「仅显示」，在两端核对安全码再授权。仅使用 Handy PC 临时共享时，Windows 的对方地址应填写这台 iPad 的 Tailscale IPv4。
++- 在 15.0 上验证横竖屏、窄屏、局域网授权、扫码或手动添加、文件选择、文字草稿与直输。扫码只解析 Handy 邀请，收起页面或进入后台时停止。相机不可用时仍可手动填写地址。初次连通后再按需测试控制、剪贴板和文件权限。
++
+ ## 清理本机构建
+ 
+ 在仓库根目录运行 `python3 scripts/clean-apple-local.py --sizes` 预览旧版目录和项目内构建缓存。等构建、调试和测试都结束，再运行 `python3 scripts/clean-apple-local.py --apply` 删除预览所列的可重建产物。分配大小可能包含写时复制的共享块，实际空间变化以磁盘为准。
+@@ -23,7 +38,7 @@ python3 scripts/build-mobile-local.py
+ 
+ - 移动端脚本只使用本机已安装且未过期的 iOS 开发描述文件。要求对应 Mac 包的开发证书、团队和 HandyMobile 标识均匹配。优先使用精确匹配，通配符按匹配范围由窄到宽选择。同等匹配有歧义时停止。
+ - Xcode 管理的描述文件由 Xcode 本机选择。脚本不启用账户更新和设备注册。导出前检查内嵌描述文件、应用标识、签名团队、证书、构建号和设备族，已有同名包时停止。两种构建都不自动安装。
+-- 同目录的 `HandyMobile.app` 是 iOS 16 及以上版本的通用开发包，只能用于其描述文件覆盖的设备。可在 Xcode 的设备窗口安装，或直接用 HandyMobile 目标在本机选择团队和设备运行。请勿公开含设备描述文件的包。
++- 同目录的 `HandyMobile.app` 是 iPhone 和 iPad 通用开发包，只能用于其描述文件覆盖的设备。可在 Xcode 的设备窗口安装，或直接用 HandyMobile 目标在本机选择团队和设备运行。请勿公开含设备描述文件的包。
+ 
+ ## 构建 39 的日常连接
+ 
+diff --git a/ipad/Package.swift b/ipad/Package.swift
+index 7cbee5cc9d2f2a3e067b342d418a18ab6784c324..b68fa23a007597d50e447acffbfb554a35779439 100644
+--- a/ipad/Package.swift
++++ b/ipad/Package.swift
+@@ -16,7 +16,7 @@ let voiceLibraries: [LinkerSetting] = voice ? [
+ 
+ let package = Package(
+     name: "OfficeDisplayCore",
+-    platforms: [.iOS(.v16), .macOS(voice ? "13.4" : "13.0")],
++    platforms: [.iOS(.v15), .macOS(voice ? "13.4" : "13.0")],
+     products: [
+         .library(name: "OfficeDisplayCore", targets: ["OfficeDisplayCore"]),
+         .executable(name: "HandyPreview", targets: ["HandyPreview"])
+diff --git a/ipad/Sources/OfficeDisplayCore/PCTransport.swift b/ipad/Sources/OfficeDisplayCore/PCTransport.swift
+index 084f09b52709e3bb0b28e4ae0f7157d9ea8b8cc1..18bef3eeed990bab3b375fe1b896fb9036721d35 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCTransport.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCTransport.swift
+@@ -34,6 +34,7 @@ public enum PCPathPreference: Sendable {
+ }
+ 
+ /// A transparent Network.framework layer directly above TCP. It never reads or changes TLS bytes.
++@available(iOS 16, macCatalyst 16, *)
+ private final class PCTransportMarker: NWProtocolFramerImplementation {
+     static let label = "Handy TCP milestone"
+     static let definition = NWProtocolFramer.Definition(implementation: PCTransportMarker.self)
+@@ -141,8 +142,10 @@ enum PCTransport {
+             }
+         }, queue)
+         let parameters = preference.parameters(host: host, tls: tls)
+-        if let connected {
+-            // Only the explicit hello check requests this milestone. TLS stays above the marker.
++        if #available(iOS 16, macCatalyst 16, *), let connected {
++            // Older systems lack the framer option API. PCHelloCheck also records
++            // this diagnostic milestone at certificate verification on that path.
++            // Neither the TLS options nor certificate policy depend on the marker.
+             let marker = NWProtocolFramer.Options(definition: PCTransportMarker.definition)
+             marker["connected"] = { queue.async { connected() } } as () -> Void
+             parameters.defaultProtocolStack.applicationProtocols.append(marker)
+diff --git a/scripts/build-mobile-local.py b/scripts/build-mobile-local.py
+index 761d046f51c628af80d94ff981f2440d181a2609..a33bd4b18eff5eefc8ce2dfb54d00918bfbe2f62 100644
+--- a/scripts/build-mobile-local.py
++++ b/scripts/build-mobile-local.py
+@@ -92,8 +92,62 @@ def check_info(app, version):
+     info = plistlib.loads((app / "Info.plist").read_bytes())
+     if (info.get("CFBundleIdentifier") != APP or info.get("CFBundleVersion") != version
+             or info.get("UIDeviceFamily") != [1, 2] or info.get("CFBundleExecutable") != "HandyMobile"
+-            or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"] or info.get("MinimumOSVersion") != "16.0"):
++            or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"] or info.get("MinimumOSVersion") != "15.0"):
+         raise ValueError("应用标识、构建号、系统版本或设备族不符。")
++    # Xcode writes both records. A newer minimum in the executable would still
++    # prevent launch on an original 15.0 device even with a correct plist.
++    commands = subprocess.check_output(
++        ["xcrun", "vtool", "-show-build", str(app / "HandyMobile")], text=True)
++    versions = re.findall(r"^\s*minos\s+(\S+)\s*$", commands, re.MULTILINE)
++    platforms = re.findall(r"^\s*platform\s+(\S+)\s*$", commands, re.MULTILINE)
++    if (not versions or any(v not in {"15.0", "15.0.0"} for v in versions)
++            or len(platforms) != len(versions) or any(v.upper() not in {"IOS", "2"} for v in platforms)):
++        raise ValueError("可执行文件最低系统版本与 iOS 15.0 不符。")
++
++
++def check_voice_objects(lines):
++    """Reject newer deployment targets in the optional static, device-only archive."""
++    count = 0
++    command = ""
++    for line in lines:
++        fields = line.split()
++        if len(fields) < 2:
++            continue
++        name, value = fields[:2]
++        if name == "cmd":
++            command = value
++        elif command == "LC_BUILD_VERSION" and name == "platform" and value.upper() not in {"2", "IOS"}:
++            raise ValueError("离线语音库不是 iOS 真机版本。")
++        elif ((command == "LC_BUILD_VERSION" and name == "minos")
++              or (command == "LC_VERSION_MIN_IPHONEOS" and name == "version")):
++            if not re.fullmatch(r"\d+(?:\.\d+){0,2}", value) or tuple(map(int, value.split("."))) > (15, 0, 0):
++                raise ValueError("离线语音库要求较高的系统版本，请先用标准版验证 iOS 15.0。")
++            count += 1
++            command = ""
++    if not count:
++        raise ValueError("无法核对离线语音库的最低系统版本。")
++
++
++def check_voice_runtime(runtime):
++    # Inspect only the optional device library, leaving the Mac and simulator versions independent.
++    library = runtime / "ios-arm64/libHandyWhisperRuntime.a"
++    with subprocess.Popen(["xcrun", "otool", "-arch", "arm64", "-l", str(library)],
++                          stdout=subprocess.PIPE, text=True, errors="replace") as tool:
++        check_voice_objects(tool.stdout)
++        if tool.wait():
++            raise ValueError("无法核对离线语音库的真机版本。")
++
++
++def check_target(version):
++    """Compile the checked-in arm64 target, including any prepared speech runtime."""
++    with tempfile.TemporaryDirectory(prefix="handy-ios15-") as directory:
++        # Do not pass IPHONEOS_DEPLOYMENT_TARGET here. That would mask project drift.
++        subprocess.run(["/usr/bin/xcodebuild", "-quiet", "-project", "AppleApp/Handy.xcodeproj",
++                        "-scheme", "HandyMobile", "-configuration", "Release", "-sdk", "iphoneos",
++                        "-destination", "generic/platform=iOS", "-derivedDataPath", directory,
++                        "-jobs", "1", "ARCHS=arm64", "ONLY_ACTIVE_ARCH=YES", "CODE_SIGNING_ALLOWED=NO",
++                        "build"], check=True)
++        check_info(Path(directory) / "Build/Products/Release-iphoneos/HandyMobile.app", version)
+ 
+ 
+ def build_args(team, profile, derived):
+@@ -135,7 +189,10 @@ def utc_now():
+ 
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+-    parser.add_argument("--check", action="store_true", help="verify existing Mac signature and local profiles only")
++    checks = parser.add_mutually_exclusive_group()
++    checks.add_argument("--check", action="store_true", help="verify existing Mac signature and local profiles only")
++    checks.add_argument("--check-target", action="store_true",
++                        help="build and check the unsigned iOS 15.0 device target without a Mac app or profiles")
+     args = parser.parse_args()
+     if sys.platform != "darwin":
+         raise ValueError("请在已安装 Xcode 的 Mac 上运行。")
+@@ -146,6 +203,13 @@ def main():
+     if not version:
+         raise ValueError("无法读取构建号。")
+     version = version[1]
++    runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework"
++    if not args.check and runtime.is_dir():
++        check_voice_runtime(runtime)
++    if args.check_target:
++        check_target(version)
++        print("HandyMobile 未签名设备构建通过，已核对 iOS 15.0 和两个设备族。")
++        return
+     directory = ROOT / "build" / f"Apple-{int(version):03d}"
+     mac = directory / "HandyMac.app"
+     target = directory / "HandyMobile.app"
+@@ -160,7 +224,7 @@ def main():
+     if args.check:
+         return
+     require_empty(target)
+-    voice = (ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework").is_dir()
++    voice = runtime.is_dir()
+     derived = ROOT / ".tmp" / ("MobileVoice" if voice else "AppleMobileShared")
+     if derived.resolve() != derived:
+         raise ValueError("构建缓存目录不能指向其他位置。")
+diff --git a/scripts/check-apple.sh b/scripts/check-apple.sh
+index 80a5c57c88dfacfcdd3693b954369d85f2ee282a..d604e67d28d12d8d9ad57c7886daa47834977038 100755
+--- a/scripts/check-apple.sh
++++ b/scripts/check-apple.sh
+@@ -7,7 +7,7 @@ swift test -j 1 --no-parallel --package-path ipad
+ swift build -j 1 --package-path ipad --product HandyPreview
+ 
+ sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+-target="$(uname -m)-apple-ios16.0-simulator"
++target="$(uname -m)-apple-ios15.0-simulator"
+ out="ipad/.build/handy-simulator"
+ mkdir -p "$out"
+ xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
+@@ -16,4 +16,7 @@ xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
+     ipad/Sources/OfficeDisplayCore/*.swift
+ xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
+     -I "$out" -typecheck ipad/Example/LANRemotePreviewApp.swift
+-echo "Swift tests, macOS preview build and iOS simulator type check passed."
++# The preview alone cannot expose accidental use of newer SwiftUI or VisionKit APIs.
++xcrun swiftc -j 1 -sdk "$sdk" -target "$target" -parse-as-library \
++    -I "$out" -typecheck AppleApp/Handy/*.swift
++echo "Swift tests, macOS preview and iOS 15 simulator type checks (core, preview, app) passed."
+diff --git a/scripts/check-mobile-layout.py b/scripts/check-mobile-layout.py
+index 3c6d3625dc9dffd8625d84cfcdf9474e998e1c2b..cf6bc21e347d9ecb045ee77e861cd8d50de1c140 100644
+--- a/scripts/check-mobile-layout.py
++++ b/scripts/check-mobile-layout.py
+@@ -18,7 +18,7 @@ def main():
+     os.nice(15)
+     sdk = Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
+     support = sdk / "System/iOSSupport"
+-    compiler = ["xcrun", "swiftc", "-j", "1", "-sdk", sdk, "-target", platform.machine() + "-apple-ios16.0-macabi",
++    compiler = ["xcrun", "swiftc", "-j", "1", "-sdk", sdk, "-target", platform.machine() + "-apple-ios15.0-macabi",
+                 "-parse-as-library", "-whole-module-optimization", "-Fsystem", support / "System/Library/Frameworks",
+                 "-I", support / "usr/include", "-L", support / "usr/lib"]
+     core = sorted(Path("ipad/Sources/OfficeDisplayCore").glob("*.swift"))
+@@ -40,6 +40,8 @@ def main():
+                         *sources, "scripts/touch-ui/FileFixture.swift", "scripts/UIKitLayoutCheck.swift", "-o", binary], check=True)
+         subprocess.run(["codesign", "--force", "--timestamp=none", "--sign", "-", app], check=True)
+         subprocess.run([binary], check=True, timeout=30)
++        # Also exercise the iOS 15 control and file layouts on a newer Catalyst runtime.
++        subprocess.run([binary, "--ios15-layout"], check=True, timeout=30)
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/scripts/test_mobile_local.py b/scripts/test_mobile_local.py
+index e6904f83a89ca5f01ba7e152409cf6ef5ab079b2..534594da1e91f89bd91622655e9593de96ee87b1 100644
+--- a/scripts/test_mobile_local.py
++++ b/scripts/test_mobile_local.py
+@@ -81,7 +81,7 @@ def test_managed_profile_uses_local_xcode_selection_and_no_enrollment():
+     assert not any("PROVISIONING_PROFILE" in arg or "allowProvisioning" in arg for arg in args)
+ 
+ 
+-def test_mismatched_export_or_existing_destination_is_never_published(tmp_path):
++def test_existing_destination_is_never_published(tmp_path):
+     target = tmp_path / "HandyMobile.app"
+     mobile.require_empty(target)
+     target.mkdir()
+@@ -94,17 +94,90 @@ def test_mismatched_export_or_existing_destination_is_never_published(tmp_path):
+     link.symlink_to(tmp_path / "missing", target_is_directory=True)
+     with pytest.raises(ValueError):
+         mobile.require_empty(link)
+-    info = {"CFBundleIdentifier": APP, "CFBundleExecutable": "HandyMobile", "CFBundleVersion": "38",
+-            "UIDeviceFamily": [1, 2], "MinimumOSVersion": "16.0", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
+-    (target / "Info.plist").write_bytes(plistlib.dumps(info))
+-    mobile.check_info(target, "38")
+-    for key, value in [("CFBundleVersion", "37"), ("UIDeviceFamily", [1]),
+-                       ("CFBundleSupportedPlatforms", ["iPhoneSimulator"]), ("CFBundleIdentifier", "wrong")]:
+-        other = deepcopy(info)
+-        other[key] = value
+-        (target / "Info.plist").write_bytes(plistlib.dumps(other))
++
++
++def test_ios_15_deployment_agrees_across_app_core_and_fixtures():
++    root = mobile.ROOT
++    for file in ["AppleApp/project.yml", "scripts/touch-ui/project.yml"]:
++        assert 'iOS: "15.0"' in (root / file).read_text(encoding="utf-8")
++    project = (root / "AppleApp/Handy.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
++    values = [line.split("=")[-1].strip() for line in project.splitlines() if "IPHONEOS_DEPLOYMENT_TARGET =" in line]
++    assert values == ["15.0;", "15.0;"]
++    assert ".iOS(.v15)" in (root / "ipad/Package.swift").read_text(encoding="utf-8")
++    assert "-apple-ios15.0-macabi" in (root / "scripts/check-mobile-layout.py").read_text(encoding="utf-8")
++    smoke = (root / "scripts/check-apple.sh").read_text(encoding="utf-8")
++    assert "-apple-ios15.0-simulator" in smoke and "-typecheck AppleApp/Handy/*.swift" in smoke
++
++
++def test_address_scoped_route_control_is_available_on_ipad():
++    source = (mobile.ROOT / "AppleApp/Handy/HandyApp.swift").read_text("utf8")
++    before = source.index("destination\n", source.index('Section("被控电脑")'))
++    route = source.index('connection.preferDirect', before)
++    assert '#if os(macOS)' not in source[before:route]
++    assert 'if remote.supportsDirect' in source[before:route]
++    remote = (mobile.ROOT / "AppleApp/Handy/Remote.swift").read_text("utf8")
++    assert '@Published var preferDirect = false' in remote
++    assert 'preferDirect && supportsDirect ? .preferDirect : .system' in remote
++
++
++def test_camera_metadata_scanner_for_hardware_without_visionkit():
++    setup = (mobile.ROOT / "AppleApp/Handy/DeviceSetup.swift").read_text("utf8")
++    assert "if #available(iOS 16, *), DataScannerViewController.isSupported {" in setup
++    assert "!DataScannerViewController.isSupported" not in setup
++    assert "CameraInvitationScanner { value in finishScan(value, id: id) }" in setup
++    assert "AVCaptureDevice.requestAccess(for: .video)" in setup
++
++
++def test_mobile_validation_can_run_without_signing_or_devices(monkeypatch):
++    builds = []
++    monkeypatch.setattr(mobile.subprocess, "run", lambda args, check: builds.append(args))
++    monkeypatch.setattr(mobile, "signer", lambda *_: pytest.fail("no certificate access"))
++    results = []
++    monkeypatch.setattr(mobile, "check_info", lambda app, version: results.append((app, version)))
++    mobile.check_target("39")
++    assert len(builds) == 1
++    args = builds[0]
++    assert args[args.index("-scheme") + 1] == "HandyMobile"
++    assert "generic/platform=iOS" in args and "CODE_SIGNING_ALLOWED=NO" in args
++    assert not any("allowProvisioning" in a or "install" in a or "DEPLOYMENT_TARGET" in a for a in args)
++    assert results[0][0].name == "HandyMobile.app" and results[0][1] == "39"
++
++
++def test_ios15_universal_info_and_binary_must_agree(tmp_path, monkeypatch):
++    app = tmp_path / "HandyMobile.app"
++    app.mkdir()
++    plist = app / "Info.plist"
++    info = {"CFBundleIdentifier": APP, "CFBundleExecutable": "HandyMobile", "CFBundleVersion": "39",
++            "UIDeviceFamily": [1, 2], "MinimumOSVersion": "15.0", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
++
++    def check_binary(args, **kwargs):
++        assert args[-1] == str(app / "HandyMobile")
++        return "Load command 8\n     cmd LC_BUILD_VERSION\n  platform IOS\n     minos 15.0\n       sdk 26.2\n"
++    monkeypatch.setattr(mobile.subprocess, "check_output", check_binary)
++    plist.write_bytes(plistlib.dumps(info))
++    mobile.check_info(app, "39")
++    for key, value in [("CFBundleVersion", "38"), ("UIDeviceFamily", [1]), ("MinimumOSVersion", "16.0"),
++                       ("MinimumOSVersion", "15.1"), ("CFBundleSupportedPlatforms", ["iPhoneSimulator"]),
++                       ("CFBundleIdentifier", "wrong")]:
++        plist.write_bytes(plistlib.dumps(dict(info, **{key: value})))
++        with pytest.raises(ValueError):
++            mobile.check_info(app, "39")
++    plist.write_bytes(plistlib.dumps(info))
++    for version in ("", "platform IOSSIMULATOR\nminos 15.0", "platform IOS\nminos 16.0",
++                    "platform IOS\nminos 15.1", "platform IOS\nminos 15.0\nplatform IOS\nminos 16.0"):
++        monkeypatch.setattr(mobile.subprocess, "check_output", lambda *a, **kw: version)
++        with pytest.raises(ValueError):
++            mobile.check_info(app, "39")
++
++
++def test_device_speech_archive_must_not_raise_the_os_floor():
++    old = "cmd LC_VERSION_MIN_IPHONEOS\ncmdsize 16\nversion 12.2\nsdk 16.2\n"
++    active = "cmd LC_BUILD_VERSION\ncmdsize 32\nplatform 2\nminos 15.0\nsdk 26.2\n"
++    mobile.check_voice_objects((old + active).splitlines())
++    for newer in ["", old.replace("12.2", "15.0.1"), active.replace("15.0", "15.4"),
++                  active.replace("platform 2", "platform 7"), old + active.replace("15.0", "16.0")]:
+         with pytest.raises(ValueError):
+-            mobile.check_info(target, "38")
++            mobile.check_voice_objects(newer.splitlines())
+ 
+ 
+ def test_export_checks_machine_readable_entitlements_and_exact_embedded_profile(tmp_path, monkeypatch):
+diff --git a/scripts/touch-ui/TouchFixture.swift b/scripts/touch-ui/TouchFixture.swift
+index 424ae831b6c9cbb4c48e017632380b6b707e5929..192ba6156fb24e8590c5c0e3e8fabeb1d4167326 100644
+--- a/scripts/touch-ui/TouchFixture.swift
++++ b/scripts/touch-ui/TouchFixture.swift
+@@ -42,7 +42,7 @@ private struct RotationFixture: View {
+         VStack {
+             if windowed {
+                 Button("Resize test viewport") { landscape.toggle() }.accessibilityIdentifier("resizeViewport")
+-            } else if UIDevice.current.userInterfaceIdiom == .pad {
++            } else if #available(iOS 16, *), UIDevice.current.userInterfaceIdiom == .pad {
+                 Button("Rotate test window") {
+                     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                         .first { $0.activationState == .foregroundActive }
+diff --git a/scripts/touch-ui/TouchUITests.swift b/scripts/touch-ui/TouchUITests.swift
+index e3d8aeb8d5d51659ab119af6640a01979048659f..5bcf98cfbca4f12d4aabd2628104d3b222c8fca3 100644
+--- a/scripts/touch-ui/TouchUITests.swift
++++ b/scripts/touch-ui/TouchUITests.swift
+@@ -100,12 +100,23 @@ final class TouchUITests: XCTestCase {
+ 
+     @MainActor
+     func testDirectTypingKeepsSeparateDraft() {
++        directTyping(ios15: false)
++    }
++
++    @MainActor
++    func testIOS15DraftSurvivesDirectTyping() {
++        directTyping(ios15: true)
++    }
++
++    @MainActor
++    private func directTyping(ios15: Bool) {
+         continueAfterFailure = false
+         let app = XCUIApplication()
+-        app.launchArguments = ["--rates", "--text"]
++        app.launchArguments = ["--rates", "--text"] + (ios15 ? ["--ios15-layout"] : [])
+         app.launch()
+         let start = app.buttons["desktop.directStart"].firstMatch
+         XCTAssertTrue(start.waitForExistence(timeout: 8))
++        if ios15 { XCTAssertTrue(app.textViews["desktop.legacyDraft"].firstMatch.exists) }
+         let draft = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+         draft.tap()
+         draft.typeText("Handy")
+@@ -261,7 +272,7 @@ final class TouchUITests: XCTestCase {
+             XCTAssertEqual(try XCTUnwrap(values.last), y, accuracy: 4)
+         }
+         let fullPad = !windowed && UIDevice.current.userInterfaceIdiom == .pad
+-        if fullPad, app.frame.width > app.frame.height { app.buttons["rotateWindow"].tap() }
++        if #available(iOS 16, *), fullPad, app.frame.width > app.frame.height { app.buttons["rotateWindow"].tap() }
+         waitFor { surface.frame.height > surface.frame.width && surface.isHittable }
+         if !windowed { XCTAssertGreaterThan(app.frame.height, app.frame.width) }
+         surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+@@ -271,7 +282,7 @@ final class TouchUITests: XCTestCase {
+         try checkPixel(200, 300)
+         if windowed { app.buttons["resizeViewport"].tap() }
+         else { device.orientation = .landscapeLeft }
+-        if fullPad, app.frame.width < app.frame.height { app.buttons["rotateWindow"].tap() }
++        if #available(iOS 16, *), fullPad, app.frame.width < app.frame.height { app.buttons["rotateWindow"].tap() }
+         waitFor { surface.frame.width > surface.frame.height && surface.isHittable }
+         if !windowed { XCTAssertGreaterThan(app.frame.width, app.frame.height) }
+         point(0.75, 0.25).tap()
+diff --git a/scripts/touch-ui/project.yml b/scripts/touch-ui/project.yml
+index 1a39309b07c08ad5590cffe6dd20dd2461698f0a..5f4acab81b589a732bcb97a269e0a541e2c36173 100644
+--- a/scripts/touch-ui/project.yml
++++ b/scripts/touch-ui/project.yml
+@@ -1,7 +1,7 @@
+ name: TouchChecks
+ options:
+   deploymentTarget:
+-    iOS: "16.0"
++    iOS: "15.0"
+ packages:
+   OfficeDisplayCore:
+     path: ../../ipad

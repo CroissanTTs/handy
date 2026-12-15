@@ -73,24 +73,92 @@ def _changed_bands(old, new):
     return bands
 
 
+def _same_rgb(old, new, source, dest_y):
+    """Prove a rectangle unchanged or vertically translated, with bounded scratch."""
+    x, y, r, b = source
+    if old.size != new.size or old.mode != 'RGB' or new.mode != 'RGB':
+        return False
+    height = b - y
+    if not (0 <= x < r <= old.width and 0 <= y < b <= old.height and
+            0 <= dest_y <= old.height - height):
+        return False
+    # Compare every byte. A difference in RGBX padding may cause a fallback,
+    # never a false match. Read no more than 128 KiB at a time per image.
+    stride = (r - x) * 4
+    rows = max(1, 131072 // stride)
+    try:
+        a = Image.core.raw_encoder('RGB', 'RGBX', 0, 1)
+        b = Image.core.raw_encoder('RGB', 'RGBX', 0, 1)
+        a.setimage(old.im, source)
+        b.setimage(new.im, (x, dest_y, r, dest_y + height))
+        for top in range(0, height, rows):
+            end = min(height, top + rows)
+            n, status, left = a.encode(rows * stride)
+            m, other, right = b.encode(rows * stride)
+            expected = (end - top) * stride
+            if (not isinstance(left, bytes) or not isinstance(right, bytes)
+                    or not n == m == len(left) == len(right) == expected
+                    or not status == other == int(end == height) or left != right):
+                return False
+        return True
+    except (AttributeError, BufferError, TypeError, ValueError, RuntimeError, OverflowError, OSError):
+        return False
+
+
+def unchanged_outside(old, new, window):
+    """Verify every pixel outside an existing AVC region, skipping only its interior."""
+    x, y, width, height = window
+    w, h = old.size
+    right, bottom = x + width, y + height
+    if (old.mode != 'RGB' or new.mode != 'RGB' or old.size != new.size
+            or not (0 <= x < right <= w and 0 <= y < bottom <= h)):
+        return False
+    return ((y == 0 or _same_rgb(old, new, (0, 0, w, y), 0)) and
+            (bottom == h or _same_rgb(old, new, (0, bottom, w, h), bottom)) and
+            (x == 0 or _same_rgb(old, new, (0, y, x, bottom), y)) and
+            (right == w or _same_rgb(old, new, (right, y, w, bottom), y)))
+
+
+def _scroll_column(old, new, hint):
+    """Limit arithmetic to a moving pane only after proving both margins static."""
+    w, h = old.size
+    x, _, _, _, width, height = hint
+    left, right = max(x-16, 0), min(x+width+16, w)
+    if (w*h >= 1024*512 and height*3 >= h and 0 < right-left <= w//2
+            and (left == 0 or _same_rgb(old, new, (0, 0, left, h), 0))
+            and (right == w or _same_rgb(old, new, (right, 0, w, h), 0))):
+        return left, right
+    return 0, w
+
+
 class FrameChange:
     """Reuse a pixel comparison only for the same pair of source objects."""
-    def __init__(self, old, new):
+    def __init__(self, old, new, *, hint=None, window=None):
         self.old, self.new = old, new
+        self._left = self._step = 0
         self._bands, self.box = [], None
         self._dirty_height = 0
         if old is new:
             return
-        for top, end in _changed_bands(old, new):
-            if top == 0 and end == old.height:
+        if window and unchanged_outside(old, new, window):
+            self._left, top, width, height = window
+            right, bands = self._left + width, [(top, top + height)]
+        else:
+            bands, right = _changed_bands(old, new), old.width
+            if hint and bands == [(0, old.height)]:
+                self._left, right = _scroll_column(old, new, hint)
+                self._step = hint[1] - hint[3]
+        for top, end in bands:
+            if top == 0 and end == old.height and not self._left and right == old.width:
                 delta = ImageChops.difference(old, new)
             else:
-                band = (0, top, old.width, end)
+                band = (self._left, top, right, end)
                 delta = ImageChops.difference(old.crop(band), new.crop(band))
             bounds = delta.getbbox()
             if bounds:
                 self._bands.append((top, delta))
                 x, y, r, b = bounds
+                x, r = self._left + x, self._left + r
                 self._dirty_height += b - y
                 if self.box:
                     # Bands are disjoint and ordered from top to bottom.
@@ -104,11 +172,11 @@ class FrameChange:
         x, y, r, b = box
         if len(self._bands) == 1:
             top, delta = self._bands[0]
-            return delta.crop((x, y - top, r, b - top))
+            return delta.crop((x - self._left, y - top, r - self._left, b - top))
         out = Image.new(self.old.mode, (r - x, b - y))
         for top, delta in self._bands:
             if top < b and top + delta.height > y:
-                out.paste(delta, (-x, top - y))
+                out.paste(delta, (self._left - x, top - y))
         return out
 
     def has_changes(self, box):
@@ -116,7 +184,7 @@ class FrameChange:
         x, y, r, b = box
         for top, delta in self._bands:
             if top < b and top + delta.height > y:
-                if delta.crop((x, y - top, r, b - top)).getbbox() is not None:
+                if delta.crop((x - self._left, y - top, r - self._left, b - top)).getbbox() is not None:
                     return True
         return False
 
@@ -129,7 +197,7 @@ class FrameChange:
                 break
             if top + delta.height <= y:
                 continue
-            dirty = delta.crop((x, y - top, r, b - top)).getbbox()
+            dirty = delta.crop((x - self._left, y - top, r - self._left, b - top)).getbbox()
             if dirty is not None:
                 # Bands are disjoint and ordered. Keep the untouched gaps
                 # out of the search, including gaps between distant edits.
@@ -155,6 +223,15 @@ class FrameChange:
         # _scroll requires at least 64 differing rows. Exclude proven gaps.
         if self._dirty_height < 64:
             return None
+        # Try the previous shift before searching again. The hint only
+        # selects a candidate. Every destination pixel must compare equal.
+        if 0 < abs(self._step) < TILE:
+            x, y, r, b = self.box
+            h = b - y - abs(self._step)
+            sy = y + max(self._step, 0)
+            dy = y + max(-self._step, 0)
+            if h >= TILE and _same_rgb(self.old, self.new, (x, sy, r, sy+h), dy):
+                return x, sy, x, dy, r-x, h
         copy = TileEncoder._scroll(self.old, self.new, self.box)
         if copy is not None:
             # Repeated lines between an animated icon and new text can match
@@ -197,6 +274,7 @@ class FrameChange:
 class TileEncoder:
     def __init__(self):
         self.previous = None
+        self.last_scroll = None
         self.cursor = None
         self.sequence = 0
         self.cache = OrderedDict()
@@ -301,6 +379,7 @@ class TileEncoder:
             if copy:
                 copies.append(COPY.pack(*copy))
                 dy, ch = copy[3], copy[5]
+        self.last_scroll = copy
         patches = []
         region = (0, 0, w, h) if reset else box or (0, 0, 0, 0)
         for y in range(region[1] // TILE * TILE, region[3], TILE):

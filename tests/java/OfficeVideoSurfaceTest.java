@@ -31,7 +31,8 @@ public final class OfficeVideoSurfaceTest {
                 public TextureView(android.content.Context c,android.util.AttributeSet a) {}
                 public void setOpaque(boolean b) {} public void setSurfaceTextureListener(SurfaceTextureListener l) {}
                 public int getWidth() {return 640;}public int getHeight() {return 480;}
-                public void setTransform(android.graphics.Matrix m) {}
+                public int transforms;
+                public void setTransform(android.graphics.Matrix m) {transforms++;}
                 protected void onSizeChanged(int w,int h,int ow,int oh) {}
                 public boolean post(Runnable r) {r.run();return true;}
                 public final java.util.concurrent.ConcurrentLinkedQueue<Runnable> delayed=new java.util.concurrent.ConcurrentLinkedQueue<>();
@@ -162,6 +163,15 @@ public final class OfficeVideoSurfaceTest {
                     check(MediaCodec.created==0,"submit without texture must be nonblocking and wait");
                     SurfaceTexture texture=new SurfaceTexture();view.onSurfaceTextureAvailable(texture,640,480);
                     waitFor(()->MediaCodec.renders==1);check(cb.rendered==0,"release-output must not ACK before latch");
+                    // The display owner announces the same geometry for each
+                    // incoming AU, including every frame of a 60 Hz stream.
+                    for(int i=0;i<120;i++)view.fit(321,181,321,181);
+                    check(view.transforms==1,"stable video geometry must not invalidate TextureView every frame");
+                    view.fit(321,181,214,120);view.fit(321,181,214,120);
+                    check(view.transforms==2,"a changed AVC raster needs a fresh transform");
+                    view.fit(321,181);
+                    view.onSurfaceTextureSizeChanged(texture,640,480);
+                    check(view.transforms==4,"native geometry and a new texture size must reapply the transform");
                     // TextureView may call once with zero, then latch on RenderThread
                     // without a second listener invocation. This must not deadlock.
                     view.onSurfaceTextureUpdated(texture);view.tick();
@@ -187,6 +197,7 @@ public final class OfficeVideoSurfaceTest {
                     check(cb.cancelled==1,"surface destruction completes active ticket as cancellation");
                     check(cb.lost==1,"surface loss must be distinguished from an intentional pause");
                     SurfaceTexture replacement=new SurfaceTexture();view.onSurfaceTextureAvailable(replacement,640,480);
+                    check(view.transforms==5,"a recreated texture needs its transform even at the old size");
                     view.submit(frame(5,true),cb);waitFor(()->MediaCodec.renders==5);latch(view,replacement);
                     waitFor(()->cb.rendered==4);check(cb.sequence==5,"cancelled ticket permits recreated segment to progress");
                     view.submit(frame(6,false),cb);waitFor(()->MediaCodec.renders==6);

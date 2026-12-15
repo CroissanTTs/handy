@@ -3,14 +3,15 @@ import queue
 import time
 import tkinter as tk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from windows import pc_clipboard
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fit, map_point
 from windows.pc_desktop import update_box
-from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, line
+from windows.host_ui import FONT, LINE, SOFT, TINT
+from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
 
 SHORTCUTS = (
     ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
@@ -64,21 +65,78 @@ def performance_text(status, stats, rate):
     return '\n'.join((speed, totals, f'{frames}    请求上限 {rate} kbps{channel}', timing))
 
 
-def menu(parent, title):
-    widget = tk.Menubutton(parent, text=title + ' ▾', bg='#203653', fg=TEXT, activebackground='#304c70',
-                           activeforeground=MINT, relief='flat', padx=6, pady=6, font=('Microsoft YaHei UI', -14))
-    widget.pack(side='left', padx=(0, 4))
-    dropdown = tk.Menu(widget, tearoff=False, font=('Segoe UI', 10))
-    widget.config(menu=dropdown)
-    return dropdown
+def pointer_image(scale):
+    """Same outline as OfficeDesktopView, rendered once per viewer, hotspot at (0,0)."""
+    origin = round(4 * scale)
+    size = (round(25 * scale), round(29 * scale))
+    texture = Image.new('RGBA', tuple(v*4 for v in size))
+    points = []
+
+    def point(x, y):
+        points.append((round((origin+x*scale)*4), round((origin+y*scale)*4)))
+
+    def curve(x, y, a, b, end_x, end_y):
+        for i in range(13):
+            t = i / 12
+            u = 1 - t
+            point(u*u*x + 2*u*t*a + t*t*end_x, u*u*y + 2*u*t*b + t*t*end_y)
+
+    curve(0, 0, 1.2, -1, 3.2, .6)
+    curve(15.2, 10.4, 18.8, 13.5, 14.3, 14.3)
+    curve(10.3, 15, 8.9, 15.2, 8, 16.2)
+    curve(5, 19.2, 1.1, 23, .6, 17.9)
+    curve(-.8, 2.9, -1, .8, 0, 0)
+    pen = ImageDraw.Draw(texture)
+    pen.line(points, '#0c1924', width=round(3.2*scale*4), joint='curve')
+    pen.polygon(points, fill='white')
+    return texture.resize(size, Image.Resampling.LANCZOS), origin
 
 
-def toolbar_button(parent, title, command, side='left'):
-    control = tk.Button(parent, text=title, command=command, bg='#203653', fg=TEXT,
-                        activebackground='#304c70', activeforeground=MINT, disabledforeground='#8192a7',
-                        relief='flat', padx=7, pady=6, font=('Microsoft YaHei UI', -14))
-    control.pack(side=side, padx=(0, 4))
-    return control
+class SessionBar(tk.Frame):
+    """Keep the commands, their keyboard bindings and menu state across resizes."""
+    def __init__(self, window, close, fullscreen):
+        super().__init__(window, bg=CARD, padx=6, pady=5)
+        self.theme = theme = _theme(window)
+        self.buttons = []
+        self.density = None
+        for style in ('Warning.TButton', 'TButton', 'Quiet.TButton'):
+            theme.style.configure('Dense.' + style, font=(FONT, -14))
+        self.button('断开', close, style='Warning.TButton', side='right', gap=10)
+        self.full = self.button('全屏', fullscreen, style='TButton', side='right')
+        self.bind('<Configure>', self._fit)
+
+    def menu(self, title):
+        widget = tk.Menubutton(self, text=title + ' ▾', bg=CARD, fg=TEXT, activebackground=LINE,
+                               activeforeground=MINT, disabledforeground='#839aa6', borderwidth=0,
+                               relief='flat', cursor='hand2', takefocus=True, highlightthickness=1,
+                               highlightbackground=CARD, highlightcolor=MINT, pady=6)
+        widget.pack(side='left', padx=1)
+        self.buttons.append((widget, title, '', None))
+        dropdown = tk.Menu(widget, tearoff=False, font=(FONT, 10))
+        widget.configure(menu=dropdown)
+        return dropdown
+
+    def button(self, title, command, *, short=None, style='Quiet.TButton', side='left', gap=1):
+        widget = self.theme.button(self, title, command, style)
+        widget.pack(side=side, padx=(gap, 1))
+        self.buttons.append((widget, title, short, style))
+        return widget
+
+    def _fit(self, event):
+        # 480 px windows still fit all actions, even when the desktop UI is at 125%.
+        size = 2 if event.width >= self.theme.u(750) else int(event.width >= self.theme.u(595))
+        if size == self.density:
+            return
+        self.density = size
+        font = self.theme.font(14) if size else (FONT, -14)
+        pad = (4, self.theme.u(6), self.theme.u(10))[size]
+        for widget, title, short, style in self.buttons:
+            if style is None:
+                widget.configure(padx=pad, font=font, text=title + (' ▾' if size else '▾'))
+            else:
+                widget.configure(style=style if size else 'Dense.'+style, padding=(pad+1, 6))
+                if short:
+                    widget.configure(text=title if size == 2 else short)
 
 
 class Viewer:
@@ -124,11 +182,10 @@ class Viewer:
         self.paint_ack = None
         self.active_until = self.last_move = 0
         self.frame = self.photo = self.rendered = self.pending_move = None
-        header = tk.Frame(self.window, bg=CARD, padx=6, pady=6)
+        self.toolbar = header = SessionBar(self.window, self.close, self.fullscreen)
         header.pack(fill='x')
-        toolbar_button(header, '断开', self.close, side='right')
-        self.full_button = toolbar_button(header, '全屏', self.fullscreen, side='right')
-        picture = menu(header, '画面')
+        self.full_button = header.full
+        picture = header.menu('画面')
         if features.supports('reconfigure'):
             for title, value in (('自动平衡', 'auto'), ('办公清晰', 'office'), ('视频优先', 'video')):
                 if value != 'video' or features.supports('h264'):
@@ -144,7 +201,7 @@ class Viewer:
             picture.add_separator()
         picture.add_checkbutton(label='显示流量与性能详情', variable=self.diagnostics)
         picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
-        keys = menu(header, '键盘')
+        keys = header.menu('键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
         keys.add_checkbutton(label='控制 Mac 时将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
                              command=self.change_keys)
@@ -155,7 +212,7 @@ class Viewer:
             keys.add_cascade(label=platform, menu=group)
             for title, codes in shortcuts:
                 group.add_command(label=title, command=lambda seq=codes: self.chord(seq))
-        clip = menu(header, '剪贴板')
+        clip = header.menu('剪贴板')
         clip.add_checkbutton(label='跨机 Ctrl+C / Ctrl+V', variable=self.clip_option, command=self.toggle_clipboard)
         clip.add_separator()
         clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
@@ -165,10 +222,9 @@ class Viewer:
         clip.add_separator()
         clip.add_command(label='取消传输', command=self.cancel_clip)
         if self.interactive:
-            actions = menu(header, '操作')
-            actions.add_command(label='组合操作与语音输入…', command=self.open_actions)
-        file_button = toolbar_button(header, '文件', self.open_files)
-        self.computers = menu(header, '电脑')
+            header.button('组合与语音', self.open_actions, short='操作')
+        file_button = header.button('文件传输', self.open_files, short='文件')
+        self.computers = header.menu('电脑')
         self.computers.configure(postcommand=self.computer_menu)
         if not self.interactive:
             keys.master.configure(state='disabled')
@@ -177,24 +233,36 @@ class Viewer:
             clip.master.configure(state='disabled')
         if not (features.supports('files-v1') or features.supports('files-v2')):
             file_button.configure(state='disabled')
-        footer = tk.Frame(self.window, bg=CARD, padx=12, pady=6)
+        footer = tk.Frame(self.window, bg=CARD, padx=10, pady=5)
         footer.pack(side='bottom', fill='x')
-        details = line(footer, '', 10, MINT, textvariable=self.info)
-        details.pack(side='right')
-        notice = line(footer, '', textvariable=self.note)
+        summary = tk.Checkbutton(footer, textvariable=self.info, variable=self.diagnostics, indicatoron=False,
+                                 highlightcolor=MINT, highlightbackground=CARD, highlightthickness=1,
+                                 relief='flat', offrelief='flat', borderwidth=0, fg=MINT, bg=CARD, cursor='hand2',
+                                 activebackground=LINE, activeforeground=MINT, selectcolor=TINT, padx=6, pady=3)
+        summary.pack(side='right')
+        notice = header.theme.label(footer, color=SOFT, textvariable=self.note)
         notice.pack(side='left', fill='x', expand=True)
+        self.canvas = tk.Canvas(self.window, bg='#080f15', highlightthickness=0, takefocus=True)
+        self.canvas.pack(fill='both', expand=True)
+        # Details sit over the picture. Text reflow must not resize the desktop
+        # or change the mapping between local and remote pointer coordinates.
+        self.metrics = tk.Label(self.canvas, bg=CARD, fg=TEXT, justify='left', anchor='w', padx=12, pady=8,
+                                highlightbackground=LINE, highlightthickness=1, cursor='hand2')
+        self.metrics.bind('<Button-1>', lambda event: self.diagnostics.set(False))
 
         def fit_footer(event):
-            # Long performance details must not displace the control state.
-            width = max(300, event.width - 34)
-            details.configure(wraplength=2 * width // 3)
-            notice.configure(wraplength=width // 3)
+            width = max(300, event.width - 40)
+            font = header.theme.font(13) if width >= header.theme.u(600) else (FONT, -12)
+            summary.configure(wraplength=width // 2, font=font)
+            notice.configure(wraplength=width // 2, font=font)
+            self.metrics.configure(wraplength=min(header.theme.u(640), width-18), font=font)
 
         footer.bind('<Configure>', fit_footer)
-        self.canvas = tk.Canvas(self.window, bg='#030710', highlightthickness=0, takefocus=True)
-        self.canvas.pack(fill='both', expand=True)
+        self.diagnostics.trace_add('write', self.show_metrics)
         self.background = self.canvas.create_image(0, 0, anchor='nw')
-        self.marker = self.canvas.create_polygon(0,0,0,0,0,0, fill=MINT, outline=BG, width=2, state='hidden')
+        pointer, self.tip = pointer_image(header.theme.scale)
+        self.pointer = ImageTk.PhotoImage(pointer, master=self.canvas)
+        self.marker = self.canvas.create_image(0, 0, image=self.pointer, anchor='nw', state='hidden')
         self.window.update_idletasks()
         self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit)
         self.canvas.bind('<FocusIn>', lambda e: self.focused())
@@ -211,6 +279,13 @@ class Viewer:
         if not resume:
             self.canvas.focus_set()
         self.timer = self.window.after(1, self.poll)
+
+    def show_metrics(self, *_):
+        if not self.diagnostics.get():
+            self.metrics.place_forget()
+            return
+        self.metrics.configure(text=performance_text(self.desktop.status, self.desktop.metrics(), self.rate.get()))
+        self.metrics.place(relx=1, rely=1, x=-8, y=-8, anchor='se')
 
     def computer_menu(self):
         menu = self.computers
@@ -531,7 +606,7 @@ class Viewer:
             return
         left, top, w, h = fit(image.size, self.bounds())
         x, y = left + x*w/image.width, top + y*h/image.height
-        self.canvas.coords(self.marker, x,y, x+2,y+19, x+7,y+14, x+11,y+21, x+15,y+19, x+11,y+12, x+18,y+11)
+        self.canvas.coords(self.marker, x - self.tip, y - self.tip)
         self.canvas.itemconfigure(self.marker, state='normal')
 
     def paint(self):
@@ -642,10 +717,9 @@ class Viewer:
             if limit and limit < 30:
                 detail += f'  ·  对端上限 {limit} fps'
             stats = self.desktop.metrics()
+            self.info.set(f"{width} × {height}    {self.desktop.codec.upper()}    显示 {stats['fps']} fps{detail}  ▴")
             if self.diagnostics.get():
-                self.info.set(performance_text(status, stats, self.rate.get()))
-            else:
-                self.info.set(f"{width} × {height}    {self.desktop.codec.upper()}    显示 {stats['fps']} fps{detail}")
+                self.metrics.configure(text=performance_text(status, stats, self.rate.get()))
             self.last_status = time.monotonic()
         # On Windows a short multi-ms wait commonly rounds up to 15.6 ms.
         # Poll quickly only during activity; an idle desktop uses a longer wait.

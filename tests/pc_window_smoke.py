@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import threading
 import tkinter as tk
+from tkinter import ttk
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -29,7 +30,6 @@ class Hidden(tk.Toplevel):
 
 def check_file_grants(app):
     """Exercise local device selection, saved permissions, expiry and stale rows."""
-    from tkinter import ttk
     from cryptography.hazmat.primitives.serialization import Encoding
     from tests.test_office_server import identity
     from windows import file_grants as grants, pc_pairing
@@ -119,7 +119,6 @@ def check_file_grants(app):
 
 def check_file_picker(win, data):
     """Only hidden widgets. No native picker, network, clipboard or disk enumeration."""
-    from tkinter import ttk
     from windows.pc_client import FilePage, FileRoot, Location
 
     def children(window, kind):
@@ -396,9 +395,15 @@ def main():
             hub.tile()
         assert viewer.window.state() == first.window.state() == 'withdrawn'
         assert 'Mac' in viewer.window.title() and peer.address in first.window.title()
-        assert '操作 ▾' in [item['text'] for item in menus]
-        assert not any(isinstance(item, tk.Menubutton) and item['text'] == '操作 ▾'
-                       for bar in viewer.window.winfo_children() for item in bar.winfo_children())
+        def action_buttons(session):
+            return [item for item in session.toolbar.winfo_children()
+                    if isinstance(item, ttk.Button) and item['text'] in ('组合与语音', '操作')]
+
+        action_button, = action_buttons(first)
+        assert action_button.instate(['!disabled'])
+        assert not action_buttons(viewer)
+        viewer.open_actions()
+        assert getattr(viewer, 'actions_panel', None) is None
         assert not first.closed and not peer.cancelled.is_set()
         viewer.close()
         assert hub.viewers == {peer.address: first}
@@ -434,8 +439,9 @@ def main():
             assert [restored.commands.get(timeout=1)['down'] for _ in range(2)] == [False, False]
             assert not desk.commands.qsize() and not restored.commands.qsize()
         assert all(window.state() == 'withdrawn' for window in (first.window, viewer.window, hub.window))
-        from windows.pc_actions import open_actions
-        action = open_actions(first)
+        action_button.invoke()
+        action = first.actions_panel
+        assert action is not None
         assert action.window.state() == 'withdrawn'
         with patch.object(first.window,'focus_get',return_value=action.source):
             assert first.action_ready(action.window)

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "OfficeDisplayCore",
-    platforms: [.iOS(.v16), .macOS(.v13)],
+    platforms: [.iOS(.v15), .macOS(.v13)],
     products: [
         .library(name: "OfficeDisplayCore", targets: ["OfficeDisplayCore"]),
         .executable(name: "HandyPreview", targets: ["HandyPreview"])
