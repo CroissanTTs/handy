@@ -26,6 +26,7 @@ final class TouchUITests: XCTestCase {
         for title in ["左键", "右键", "上滚", "下滚", "快捷键"] {
             XCTAssertTrue(app.buttons[title].firstMatch.isHittable)
         }
+        XCTAssertFalse(app.buttons["desktop.changeRate"].firstMatch.exists)
         XCTAssertFalse(app.buttons["文件传输"].firstMatch.exists)
         XCTAssertTrue(app.buttons["发送"].firstMatch.exists)
     }
@@ -65,6 +66,17 @@ final class TouchUITests: XCTestCase {
         let presentation = app.staticTexts["desktop.presentation"].firstMatch
         XCTAssertTrue(presentation.label.contains("合并 3 帧"))
         XCTAssertTrue(presentation.label.contains("界面接收 2 帧"))
+        let ratePicker = app.buttons["desktop.changeRate"].firstMatch
+        XCTAssertTrue(ratePicker.waitForExistence(timeout: 3))
+        if !ratePicker.isHittable && app.scrollViews.firstMatch.exists { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(ratePicker.isHittable)
+        ratePicker.tap()
+        let newRate = app.buttons["512 kbps"].firstMatch
+        XCTAssertTrue(newRate.waitForExistence(timeout: 3))
+        newRate.tap()
+        let request = app.staticTexts["fixture.rate"].firstMatch
+        XCTAssertTrue(request.waitForExistence(timeout: 3))
+        XCTAssertEqual(request.label, "512")
         if phone {
             XCUIDevice.shared.orientation = .landscapeLeft
             let landscape = NSPredicate { _, _ in

@@ -23,6 +23,11 @@ private final class LayoutInput: DesktopInputLink {
     func input(_ value: PCInput) { assertionFailure("No input expected in a layout test") }
     func stop() {}
     func releaseInputs() {}
+    var changes: [PCDisplayRate] = []
+    func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
+        changes.append(value)
+        return true
+    }
     func resumeInput() {}
 }
 
@@ -62,9 +67,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let remote = Remote()
-        remote.attachFixture(LayoutInput())
+        let sink = LayoutInput()
+        remote.attachFixture(sink)
         remote.mode = mode
-        remote.features = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1", "files-v1", "clipboard-v1"],
+        remote.features = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1", "files-v1",
+                                                                                    "clipboard-v1", "reconfigure"],
                                          splitMode: mode.displays ? mode : nil)
         if mode.displays {
             let image = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 64)).image { context in
@@ -75,7 +82,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             remote.frame = PCFrame(sequence: 1, image: cg, x: 0, y: 0, visible: false)
         }
         var metrics = PCMetrics()
-        if mode.displays { metrics.requestedRate = .kbps2048 }
+        if mode.displays {
+            metrics.requestedRate = .kbps2048
+            metrics.reportedRate = .kbps2048
+            remote.displayRate = .kbps2048
+        }
         metrics.transport.record(seconds: 0.035, input: false)
         if mode == .desktop {
             metrics.transport.record(seconds: 0.021, input: true)
@@ -129,6 +140,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard container.isHidden, canvases.count == expected else {
                 throw Failure(detail: "Expected \(expected) input surfaces for \(mode.rawValue), got \(canvases.count)")
             }
+            let changed = remote.changeDisplayRate(.kbps512, generation: remote.inputGeneration)
+            guard mode.displays == changed, sink.changes == (mode.displays ? [.kbps512] : []) else {
+                throw Failure(detail: "Incorrect rate request for this mode")
+            }
             guard let canvas = canvases.first else { return }
             let recognizers = canvas.gestureRecognizers ?? []
             let hover = recognizers.compactMap { $0 as? UIHoverGestureRecognizer }
@@ -142,10 +157,17 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                       scroll.allSatisfy({ $0.allowedTouchTypes.isEmpty && !$0.cancelsTouchesInView })
                 else { throw Failure(detail: "Desktop pointer routing \(canvas.frame), \(hover.count) hover, \(scroll.count) wheels") }
                 let oldInput = remote.routedInput
+                let prior = remote.inputGeneration
                 remote.sceneActivity(false)
+                guard !remote.changeDisplayRate(.kbps256, generation: remote.inputGeneration) else {
+                    throw Failure(detail: "Background rate change")
+                }
                 oldInput(.move(2, 3))
                 remote.sceneActivity(true)
                 oldInput(.click(4, 5, 1, true))
+                guard !remote.changeDisplayRate(.kbps256, generation: prior) else {
+                    throw Failure(detail: "Stale rate action")
+                }
 
                 func verifyCanvases(_ count: Int, after action: String) throws {
                     RunLoop.current.run(until: Date().addingTimeInterval(0.08))
@@ -165,6 +187,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 try verifyCanvases(1, after: "new frame")
                 remote.features = try PCFeatures(platform: "windows", capabilities: [])
                 try verifyCanvases(0, after: "input revocation")
+                guard !remote.canChangeDisplayRate, sink.changes == [.kbps512] else {
+                    throw Failure(detail: "Revoked rate control remained accessible")
+                }
             } else if !hover.isEmpty || !scroll.isEmpty {
                 throw Failure(detail: "Relative trackpad acquired desktop pointer gestures")
             }
@@ -178,6 +203,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               let bar = frames["toolbar"], bar.height >= 44, bar.width > 0,
               let panel = frames["panel"], tolerance.contains(panel), panel.insetBy(dx: -1, dy: -1).contains(bar),
               (frames["sender"] != nil) == (mode != .view),
+              (frames["rate"] != nil) == mode.displays,
               (frames["pad"] != nil) == wantsPad, (frames["keyboard"] != nil) == permitsKeys,
               frames["unexpectedFocus"] == nil else { throw error }
         if let pad = frames["pad"] {

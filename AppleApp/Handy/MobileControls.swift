@@ -176,7 +176,7 @@ struct MobileWidgetFrames: PreferenceKey {
 }
 #endif
 
-private extension View {
+extension View {
     @ViewBuilder func measuredForLayoutCheck(_ id: String) -> some View {
         #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
         background(MobileLayoutMarker(name: id))

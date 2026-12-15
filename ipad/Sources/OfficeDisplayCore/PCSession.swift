@@ -6,7 +6,7 @@ public enum PCStrategy: String, CaseIterable {
     case office, auto, video
 }
 
-/// Initial display-only media budget, independent of the host's codec policy.
+/// Requested display-only media budget, independent of the host's codec policy.
 public enum PCDisplayRate: Int, CaseIterable, Sendable {
     case kbps256 = 256, kbps512 = 512, kbps1024 = 1024, kbps2048 = 2048, kbps4096 = 4096
 }
@@ -113,6 +113,8 @@ public enum PCInput: Equatable {
 public struct PCMetrics {
     /// The request sent in this connection's config, not a measurement or a host guarantee.
     public internal(set) var requestedRate: PCDisplayRate?
+    /// Last supported setting explicitly reported in status. Never inferred from incoming bytes.
+    public internal(set) var reportedRate: PCDisplayRate?
     public internal(set) var presentation = PCPresentationStats()
     public internal(set) var transport = PCTransportTiming()
     /// Time between submission and UI acceptance of a subsequent pixel update.
@@ -173,6 +175,7 @@ public final class PCSession {
     private var geometry: (Int, Int)?
     private var interactive = false
     private var inputAvailable = false
+    private var supportsRateChanges = false
     private var held = PCHeldInputs()
     private var presentation = PCPresentation()
     private var meter = PCSessionRateMeter()
@@ -311,6 +314,24 @@ public final class PCSession {
                 self.write(data, lane: self.inputLane)
             }
             catch { self.finish("输入格式或长度无效") }
+        }
+    }
+
+    /// Reuse the display stream. Omit the immutable v4 input grant even when
+    /// the original request asked for more control than the host approved.
+    func requestDisplayRate(_ value: PCDisplayRate) {
+        queue.async {
+            guard self.stage == .streaming, self.supportsRateChanges,
+                  value != self.metrics.requestedRate else { return }
+            do {
+                let strategy = self.metrics.videoFallback ? PCStrategy.office : self.strategy
+                let config = try self.mode.configuration(strategy, rate: value)
+                self.write(config)
+                guard self.stage == .streaming else { return }
+                self.metrics.requestedRate = value
+                self.metrics.reportedRate = nil
+                self.report()
+            } catch { self.finish("画面流量设置无效") }
         }
     }
 
@@ -533,12 +554,13 @@ public final class PCSession {
         let type: String
         let host, nonce, codec, role, platform: String?
         let capabilities: [String]?
-        let width, height, tile, code, encode_ms: Int?
+        let width, height, tile, code, encode_ms, rate_kbps: Int?
         let display: Bool?
     }
 
     private func accept(_ features: PCFeatures) {
         inputAvailable = features.input
+        supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
         event(.features(features))
         stage = .state
         reached(mode.displays ? .firstFrame : .controls)
@@ -700,6 +722,7 @@ public final class PCSession {
             guard value.role == (mode.displays ? "display" : "controller"),
                   let geometry, try size() == geometry else { throw invalid }
             metrics.reportedEncodeMS = value.encode_ms.flatMap { $0 >= 0 ? $0 : nil }
+            if mode.displays { metrics.reportedRate = value.rate_kbps.flatMap(PCDisplayRate.init(rawValue:)) }
             report()
         case (.streaming, "stop"), (.streaming, "disconnect"): finish("对方已断开")
         default: throw invalid

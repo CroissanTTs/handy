@@ -409,7 +409,12 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     if split:
         parents = [p["session"] for p in proofs if p["codec"] == "input-v1"]
         assert len(set(parents)) == 2
-        assert len(configs) == 2 and all(c.get("input") is True for c in configs)
+        assert len(configs) == 3 and configs[0]["input"] is configs[-1]["input"] is True
+        # Updating a budget on the same TLS stream cannot request control, alter
+        # display geometry or change the original rendering strategy.
+        initial, change, _ = configs
+        assert change == dict({k: v for k, v in initial.items() if k != "input"}, rate_kbps=512)
+        assert change["adapt"] is False
     if len(expected) >= 2:
         assert len({p["key"] for p in proofs}) == 1
         assert len({p["signature"] for p in proofs}) == len(proofs)
@@ -418,6 +423,8 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     if case in ("success", "default_port", "permanent", "drop", "first_frame"):
         rates = {"success": 256, "default_port": 512, "permanent": 1024, "drop": 2048}
         requested = [(rates.get(case, 4096), "office", "display")]
+        if split:
+            requested.append((512, "office", "display"))
         if case == "permanent":
             requested.append((4096, "office", "display"))
         assert [(v["rate_kbps"], v["strategy"], v["role"]) for v in configs] == requested

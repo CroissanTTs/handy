@@ -931,11 +931,30 @@ struct Desktop: View {
                     Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")
                         .font(.caption.monospacedDigit())
                         .accessibilityIdentifier("desktop.requestedRate")
-                    if remote.features?.canReconfigure == false {
-                        Text("对方不支持在线调整，请断开后更改上限。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        Text("更改上限请断开后重新连接。")
+                    if let reported = m.reportedRate {
+                        Text(verbatim: "主机报告上限 \(reported.rawValue) kbps")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("desktop.reportedRate")
+                    }
+                    if remote.canChangeDisplayRate {
+                        let generation = remote.inputGeneration
+                        Menu {
+                            Picker("画面流量上限", selection: Binding(get: { remote.displayRate }, set: { value in
+                                remote.changeDisplayRate(value, generation: generation)
+                            })) {
+                                ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                                    Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                                }
+                            }
+                        } label: {
+                            Label("调整画面上限", systemImage: "speedometer")
+                        }
+                        .fixedSize()
+                        .accessibilityIdentifier("desktop.changeRate")
+                        .measuredForLayoutCheck("rate")
+                        .help("在线调整画面流量，不改变分辨率或输入授权。")
+                    } else if remote.features?.canReconfigure != true || remote.isTemporary {
+                        Text("本次连接不支持在线调整，请在连接前更改。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

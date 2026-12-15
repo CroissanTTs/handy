@@ -93,6 +93,11 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
         if case .text(let draft) = value { accepted = draft == "Handy" }
     }
     func releaseInputs() {}
+    @Published var requested: PCDisplayRate?
+    func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
+        requested = value
+        return true
+    }
     func resumeInput() {}
     func stop() {}
 }
@@ -105,7 +110,9 @@ private struct RateFixture: View {
 
     var body: some View {
         Desktop(remote: remote).overlay(alignment: .bottomLeading) {
-            if sink.accepted {
+            if let requested = sink.requested {
+                Text(verbatim: "\(requested.rawValue)").accessibilityIdentifier("fixture.rate").allowsHitTesting(false)
+            } else if sink.accepted {
                 Text("OK").accessibilityIdentifier("fixture.textAccepted").allowsHitTesting(false)
             }
         }.onAppear {
@@ -113,7 +120,7 @@ private struct RateFixture: View {
             let controller = !mode.displays
             remote.mode = mode
             remote.features = try? PCFeatures(platform: controller ? "macos" : "windows",
-                                              capabilities: controller ? ["input"] : ["input", "files-v1"])
+                                              capabilities: controller ? ["input"] : ["input", "files-v1", "reconfigure"])
             var m = PCMetrics()
             m.received = 260000
             m.sent = 400
@@ -122,6 +129,7 @@ private struct RateFixture: View {
                                      acceptedFrames: controller ? 0 : 2)
             if !controller {
                 m.requestedRate = .kbps2048
+                remote.displayRate = .kbps2048
                 m.codec = "JPEG"
                 m.frames = 5
                 var p = PCPresentation()

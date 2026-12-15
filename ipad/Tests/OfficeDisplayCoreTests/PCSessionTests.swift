@@ -743,7 +743,11 @@ final class PCSessionTests: XCTestCase {
                 outcome.fulfill()
             case .check, .paired: XCTFail("No automatic pairing during reconnect")
             case .metrics(let metrics):
-                XCTAssertEqual(metrics.requestedRate, mode.displays ? rate : nil)
+                if scenario != "desktop" || sample != nil {
+                    XCTAssertEqual(metrics.requestedRate, mode.displays ? rate : nil)
+                } else if readyCount == 2 {
+                    XCTAssertEqual(metrics.requestedRate, .kbps512)
+                }
                 if readyCount == 1, let r = metrics.rates, r.sentBytes > 0, sample != nil {
                     if !mode.displays {
                         XCTAssertEqual(r.mediaBytes, 0)
@@ -782,6 +786,9 @@ final class PCSessionTests: XCTestCase {
             }
         }
         if let beforeLoss { await fulfillment(of: [beforeLoss], timeout: 4) }
+        // A controller and a legacy host must never receive a live display config.
+        XCTAssertEqual(connection.requestDisplayRate(.kbps512), scenario == "desktop")
+        XCTAssertFalse(connection.requestDisplayRate(.kbps512))
         connection.input(.text("before"))
         await fulfillment(of: [outcome], timeout: scenario == "stall" ? 27 : 14)
         if let afterLoss { await fulfillment(of: [afterLoss], timeout: 4) }

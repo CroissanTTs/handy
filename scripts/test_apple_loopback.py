@@ -522,6 +522,7 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     controller = controller_failure or scenario == "controller"
     original_read, original_write = receiver._read, receiver._write
     viewers, proofs, configs, faults = [], [], [], []
+    live_changes = []
     commands = {}
     before_recovery = []
     hellos = 0
@@ -532,6 +533,8 @@ def test_swift_reconnect(service, monkeypatch, scenario):
         if kind == b"J" and value["type"] == "hello":
             hellos += 1
         if kind == b"J" and value["type"] == "ready":
+            if scenario == "desktop":
+                value = dict(value, capabilities=["input", "reconfigure"])
             if scenario == "readonly" and viewers:
                 # Same signed host on retry, but it no longer offers input.
                 value = dict(value, capabilities=["files-v1"])
@@ -566,6 +569,8 @@ def test_swift_reconnect(service, monkeypatch, scenario):
         action = message["type"]
         if action == "pc_auth":
             proofs.append(message)
+        elif action == "config" and reader in commands:
+            live_changes.append((len(configs), message))
         elif action == "config":
             configs.append(message)
             commands[reader] = []
@@ -600,9 +605,16 @@ def test_swift_reconnect(service, monkeypatch, scenario):
     assert len({p["signature"] for p in proofs}) == len(proofs)
     assert len(viewers) == (4 if scenario == "flap" else 2 if recovered or scenario == "readonly" else 1)
     assert len(configs) == (attempts if scenario != "reauth" else 1)
-    assert all(c == configs[0] and not c["adapt"] for c in configs)
-    requested = {"desktop": 256, "busy": 512, "flap": 1024, "heartbeat": 2048}.get(scenario, 4096)
-    assert [c["rate_kbps"] for c in configs] == [requested] * len(configs)
+    assert not configs[0]["adapt"]
+    if scenario == "desktop":
+        revised = dict(configs[0], rate_kbps=512)
+        assert configs[0]["rate_kbps"] == 256
+        assert live_changes == [(1, revised)]
+        assert configs[1] == revised
+    else:
+        assert not live_changes
+        requested = {"busy": 512, "flap": 1024, "heartbeat": 2048}.get(scenario, 4096)
+        assert all(c == configs[0] and c["rate_kbps"] == requested for c in configs)
     assert (not captures) == controller
     if controller:
         assert hellos == 1 + attempts  # Initial synthetic pairing, then one hello per login.

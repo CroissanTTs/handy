@@ -12,7 +12,8 @@ public final class PCConnection {
     private let mode: PCMode
     private let pair: Bool
     private let strategy: PCStrategy
-    private let rate: PCDisplayRate
+    private var rate: PCDisplayRate
+    private var supportsRateChanges = false
     private let preference: PCPathPreference
     private let split: Bool
     private let limits: PCStartLimits
@@ -76,6 +77,17 @@ public final class PCConnection {
         inputPaused = false
     }
 
+    /// Changes only the current desktop's requested media budget. A later
+    /// recovery uses the newest user selection on a new, fully verified link.
+    @discardableResult
+    public func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
+        guard ready, !stopped, !pair, mode.displays, mode == .view || !inputPaused,
+              supportsRateChanges, value != rate, let session else { return false }
+        rate = value
+        session.requestDisplayRate(value)
+        return true
+    }
+
     public func releaseInputs() { session?.releaseInputs() }
 
     /// Invalidate callbacks before releasing the socket, including when the app goes into the background.
@@ -97,6 +109,7 @@ public final class PCConnection {
     private func clearAttempt() {
         generation = UUID()
         ready = false
+        supportsRateChanges = false
         display?.close()
         display = nil
         session?.stop()
@@ -146,6 +159,9 @@ public final class PCConnection {
     private func accept(_ value: PCEvent, token: UUID) {
         guard generation == token else { return }
         switch value {
+        case .features(let features):
+            supportsRateChanges = features.canReconfigure == true
+            event(value)
         case .displayPending:
             ready = false
             event(value)

@@ -285,6 +285,7 @@ struct MacConnectionCheck {
             try require(remote.frame?.image.width == (pattern ? 1920 : 80) &&
                         remote.frame?.image.height == (pattern ? 1080 : 80), "Incorrect frame")
             if temporary {
+                try require(!remote.canChangeDisplayRate, "Temporary test offered live changes")
                 remote.openFiles()
                 try require(!remote.canOpenFiles && remote.fileTarget == nil, "Unexpected file access")
                 try require(remote.needsResume && !remote.canInput, "Input allowed before pattern check")
@@ -294,6 +295,14 @@ struct MacConnectionCheck {
             }
             try require(remote.canInput, "Input unavailable after confirmation")
             if split {
+                let initialGeneration = remote.inputGeneration
+                let reads = MemoryStore.reads
+                try require(remote.canChangeDisplayRate &&
+                            remote.changeDisplayRate(.kbps512, generation: initialGeneration), "Live change unavailable")
+                try require(!remote.changeDisplayRate(.kbps512, generation: initialGeneration), "Duplicate config")
+                try await waitFor { remote.metrics?.reportedRate == .kbps512 && remote.metrics?.requestedRate == .kbps512 }
+                try require(remote.ready && remote.canInput && remote.inputGeneration == initialGeneration &&
+                            remote.displayRate == .kbps512 && MemoryStore.reads == reads, "Reopened a working connection")
                 try require(remote.canExchangeClipboard && remote.features?.styledClipboard == false,
                             "Wrong Windows clipboard negotiation")
                 guard let token = remote.beginActions() else { throw Failure(reason: "Unable to open actions") }
@@ -302,6 +311,7 @@ struct MacConnectionCheck {
                 try require(received == "LOOPBACK", "Did not read the in-memory Windows clipboard")
                 try await clipboard.send(PCClipboardValue(text: "SYNTHETIC-CLIP"))
                 remote.endActions(token: token)
+                try require(!remote.changeDisplayRate(.kbps256, generation: initialGeneration), "Stale menu action")
                 do {
                     _ = try await clipboard.fetchText()
                     throw Failure(reason: "Expired clipboard action retained access")

@@ -18,6 +18,7 @@ extension Devices: ClientDeviceStore {}
 @MainActor
 protocol DesktopInputLink: AnyObject {
     func input(_ value: PCInput)
+    func requestDisplayRate(_ value: PCDisplayRate) -> Bool
     func releaseInputs()
     func resumeInput()
     func stop()
@@ -618,6 +619,19 @@ final class Remote: ObservableObject {
         inputPaused = false
         features = nil
         status = reason
+    }
+
+    var canChangeDisplayRate: Bool {
+        ready && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
+            && features?.canReconfigure == true && actionToken == nil && fileTarget == nil
+    }
+
+    @discardableResult
+    func changeDisplayRate(_ value: PCDisplayRate, generation: UUID) -> Bool {
+        guard generation == inputGeneration, canChangeDisplayRate, foreground, target == address,
+              session?.requestDisplayRate(value) == true else { return false }
+        displayRate = value
+        return true
     }
 
     var canExchangeClipboard: Bool {
