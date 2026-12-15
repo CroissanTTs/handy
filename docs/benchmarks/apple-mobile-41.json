@@ -1,0 +1,154 @@
+{
+  "source": "ad897810f28056d409b5d4649ed2cd2ebcebff25",
+  "comparison": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
+  "measurement": "synthetic-loopback",
+  "platform": "iOS Simulator 26.5",
+  "screen": [
+    1920,
+    1080
+  ],
+  "scope": "Connection only. For 30 Hz performance use apple-mobile-40.json. No physical devices or live desktop.",
+  "observations": [
+    {
+      "scene": "link",
+      "device": "phone",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          402,
+          778
+        ],
+        [
+          750,
+          382
+        ]
+      ],
+      "initial_ms": 189.31,
+      "pair_to_first_ms": 292.89,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 5,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 2,
+      "texts": 2,
+      "clicks": 2,
+      "errors": 0,
+      "peak": 6,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 1,
+      "recover_ms": 1145,
+      "attempts": 1,
+      "resumed": true,
+      "arrive_ms": [
+        41.17,
+        46.6,
+        46.6
+      ],
+      "echo_ms": [
+        65.75,
+        67.68,
+        67.68
+      ]
+    },
+    {
+      "scene": "link",
+      "device": "pad",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          834,
+          1153
+        ],
+        [
+          1210,
+          777
+        ]
+      ],
+      "initial_ms": 179.45,
+      "pair_to_first_ms": 265.9,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 5,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 2,
+      "texts": 2,
+      "clicks": 2,
+      "errors": 0,
+      "peak": 5,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 1,
+      "recover_ms": 1153,
+      "attempts": 1,
+      "resumed": true,
+      "arrive_ms": [
+        19.21,
+        43.42,
+        43.42
+      ],
+      "echo_ms": [
+        41.46,
+        68.66,
+        68.66
+      ]
+    }
+  ],
+  "windows_on_mac": {
+    "receiver": "0.14 RC 1",
+    "devices": [
+      "phone",
+      "pad"
+    ],
+    "passed_per_device": 6,
+    "cases": [
+      "hello_only",
+      "view",
+      "desktop",
+      "reconnect_display",
+      "reconnect_input",
+      "transfer"
+    ]
+  },
+  "native_ui": {
+    "devices": [
+      "phone",
+      "pad"
+    ],
+    "passed_per_device": 16,
+    "checks": [
+      "testFileLocationsRefreshWithoutRequestsOrStaleUploads",
+      "testControllerShowsOnlyChannelRates",
+      "testTextModeOnlyOffersTextInput",
+      "testIOS15WindowsInvitationRequiresReviewAndOnlyPinsTheAddress",
+      "testCompactInputIsUnavailableWhenViewing",
+      "testCompactInputAvoidsThePadWhileResizing",
+      "testCompactInputDraftAcrossOrientationChanges",
+      "testIOS15MenuKeepsOrderAndDraftDuringRotation",
+      "testCompactInputShortcutsPreserveDraftAndDoNotStartRecording",
+      "testDirectTypingKeepsSeparateDraft",
+      "testIOS15DraftSurvivesDirectTyping",
+      "testDesktopRatesAndToolbarRemainReachable",
+      "testFullPadClicksWithoutShowingTheEditorOrFloatingPad",
+      "testLocalZoomSuspendsInputUntilDone",
+      "testRotatedViewportAndRemoteResizeDuringDrag",
+      "testContactsReachTheDesktopAndTrackpad"
+    ],
+    "ipad_first_attempt_failed": [
+      "testIOS15MenuKeepsOrderAndDraftDuringRotation"
+    ],
+    "retry": "Wait for the sender and resolve the legacy editor by its accessibility identifier. Both rotation menu tests passed."
+  }
+}

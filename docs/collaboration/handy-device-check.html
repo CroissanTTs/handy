@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Handy · 真机验收记录</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f7fb;--panel:#fff;--ink:#112332;--muted:#425d72;--line:#d1dfe8;--active:#07685b;--on:#fff;--warn:#a4310e;--pale:#fff2e9;--chip:#e1f2ef}
+@media(prefers-color-scheme:dark){:root{--bg:#101820;--panel:#172631;--ink:#edf5ff;--muted:#b2c8d9;--line:#365263;--active:#63dfc1;--on:#0a2d29;--warn:#ffbe9c;--pale:#482b22;--chip:#123d38}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;max-width:1110px;margin:auto;padding:0 clamp(12px,3vw,36px) 36px}
+h1,h2,p{margin:0} h1{font-size:clamp(1.5rem,4vw,2rem);line-height:1.3;letter-spacing:-.04em}
+h2{font-size:1.12rem}p{font-size:.89rem;color:var(--muted)}
+button,input,textarea,select{font:inherit;border:1px solid var(--line);background:var(--panel);color:inherit;border-radius:10px;min-height:44px;max-width:100%}
+button,select,summary{cursor:pointer}
+button{padding:6px 12px}
+:focus-visible{outline:3px solid var(--active);outline-offset:3px}
+header,.title,.results{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line);padding:18px 0 14px}
+header b{font-size:1.25rem;letter-spacing:-.03em}
+header span{color:var(--active);border-radius:6px;background:var(--chip);padding:5px 9px;font-size:.79rem;margin-left:10px;font-weight:600}
+a,summary{color:var(--active);text-underline-offset:4px;font-size:.9rem}
+.title{margin:23px 0 12px}
+select{padding:6px 9px;min-width:min(235px,100%);font-weight:600}
+.tip{margin-top:9px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 306px;align-items:start;gap:18px;margin-top:17px}
+section,details,.results{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:16px}
+section+section,aside details{margin-top:14px}
+section h2{padding-bottom:9px}
+.results{align-items:flex-start;flex-direction:column;gap:8px}
+.track{width:100%;height:7px;border-radius:8px;overflow:hidden;background:var(--bg)}
+#bar{width:0;height:100%;background:var(--active)}
+#count{font-variant-numeric:tabular-nums}
+#stop{margin:14px 0 0;padding:12px 15px;border-left:4px solid var(--warn);border-radius:8px;color:var(--warn);background:var(--pale)}
+[data-id]{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:center;border-top:1px solid var(--line);padding:16px 0}
+[data-id]:last-child{padding-bottom:0}
+[data-id] b{font-size:.97rem;display:block;margin-bottom:3px}
+[data-id] span{font-size:.78rem;color:var(--active);font-variant-numeric:tabular-nums;margin-right:9px}
+[data-id] p{line-height:1.6;max-width:51ch}
+.options{display:flex;gap:4px;align-items:center}
+.options button{font-size:.86rem;padding:6px 10px;min-width:53px}
+[aria-pressed=true]{font-weight:600;background:var(--bg);border-color:var(--muted)}
+[data-status=pass][aria-pressed=true]{background:var(--active);color:var(--on);border-color:var(--active)}
+[data-status=issue][aria-pressed=true]{background:var(--pale);color:var(--warn);border-color:var(--warn)}
+aside{min-width:0}aside section{margin:14px 0 0}
+aside label{font-size:.82rem;color:var(--muted);display:grid;gap:4px}
+input{padding:7px 10px;min-width:0;width:100%;font-variant-numeric:tabular-nums}
+input:invalid{border-color:var(--warn)}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+textarea{display:block;width:100%;height:210px;resize:vertical;margin-top:9px;padding:10px;font-size:.84rem}
+summary{font-weight:600;min-height:44px;line-height:44px}
+details{padding:6px 16px}
+details[open]{padding-bottom:14px}
+#storage{margin-top:12px}
+#reference p+p{margin-top:7px}
+#reference-detail{font-weight:600;color:var(--ink)}
+footer{padding:20px 2px}
+@media(max-width:950px){main{grid-template-columns:minmax(0,1fr) 268px;gap:12px}[data-id]{grid-template-columns:1fr;gap:9px}.options button{flex:1}}
+@media(max-width:710px){main{display:flex;flex-direction:column}main>*{width:100%}aside{display:contents}.results{order:-1}aside section,aside details{margin-top:0}.title select{width:100%}section{padding:13px}.options button{padding:5px 7px}}
+@media print{body{background:white;color:black}a,#storage,aside details,button[aria-pressed=false]{display:none}main{display:block}[data-id]{break-inside:avoid}section,.results{break-inside:auto}button[aria-pressed=true]{color:black;background:white}}
+</style>
+</head>
+<body>
+<header>
+<div><b>Handy</b><span>Apple 41</span></div>
+<a href="handy-ui-preview.html">对照交互稿 ↗</a>
+</header>
+<div class="title"><h1>真机功能验收</h1><select id="route" aria-label="连接方向"></select></div>
+<p id="guide"></p>
+<p class="tip">一次只测一台。先收起私密窗口，打开空白测试文档。只有机主可以批准新设备。首次授权、控制和撤权都要在现场核对。</p>
+<div id="stop" role="alert" hidden>关键步骤出现问题。先由机主停止共享，确认按键已经释放，再核对设备和授权。请保留对应项目的问题标记。</div>
+<main>
+<div id="list"></div>
+<aside>
+<div class="results" aria-live="polite">
+<h2 id="count"></h2><div class="track"><div id="bar"></div></div>
+<p id="result"></p>
+</div>
+<section>
+<h2>本次测量</h2>
+<p>选填。没有测量的项目留空。首帧从确认指纹后开始计时。</p>
+<div class="metrics">
+<label>首帧（ms）<input type="number" min="0" max="600000" step="0.01" id="first"></label>
+<label>恢复（ms）<input type="number" min="0" max="600000" step="0.01" id="recover"></label>
+<label>发送宽（px）<input type="number" min="1" max="32768" id="width"></label>
+<label>发送高（px）<input type="number" min="1" max="32768" id="height"></label>
+</div>
+<p>界面接收率、屏幕实显和物理点击延迟要另行测量。功能通过不能代替性能验收。</p>
+</section>
+<details id="reference" hidden>
+<summary>模拟器参考 · 构建 41</summary>
+<p id="reference-detail"></p>
+<p id="conditions"></p>
+<p>仅供对照，未设通过线。不会填入真机结果。</p>
+</details>
+<details><summary id="summary">查看本组记录</summary>
+<p>可手动复制纯文字。仅包含连接方向、参考版本、步骤结果和有效数值。</p>
+<textarea id="note" readonly aria-label="本组记录"></textarea>
+</details>
+</aside>
+</main>
+<footer><p id="storage"></p><p>此页不操作设备，不读取系统剪贴板，不发送数据。实际版本不同请单独记录。</p></footer>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows',phonepc:'iPhone → Windows',macpc:'Mac → Windows',pcmac:'Windows → Mac'}
+const statuses={pending:'未测',pass:'通过',issue:'有问题'}
+const metrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
+const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
+const key='handy-check-41'
+for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
+function steps(id) {
+ const mobile=['phone','pad','padpc','phonepc'].includes(id)
+ const macHost=['phone','pad','pcmac'].includes(id)
+ const required=[
+  ['approve','确认两端身份','核对目标电脑与安全码后，双方再批准。确认前不能读到桌面、操作键鼠或传文件。',true],
+  ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
+  ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(mobile?'试直接触摸、浮动触控板和全屏触控板。':'进入和退出全屏后，检查指针位置与按键释放。')],
+  ['text','中文与按键','在空白文档里选词、回车、退格。确认中文只出现一次，候选词不提前发出。切换窗口后不再向原目标发送按键。',true],
+  mobile?['orientation','横屏、竖屏与草稿','收起工具栏，点右下「输入」。依次核对虚拟键盘、批量输出和语音输入。编辑草稿并旋转两次。收起再打开，未点发送前，远端文档不变。',true]:
+   ['resize','缩放窗口与操作入口','宽窗找「组合与语音」，窄窗找「操作」。查看统计不移动画面。全屏与断开互相独立，切换电脑不带走草稿。'],
+  ...(id.startsWith('pad')?[['split','iPad 分屏与键盘','从全屏缩到窄窗再恢复，软键盘不能挡住发送和退出。触控板与输入入口不能重叠。']]:[]),
+  ['rejoin','同次共享重连','仅断开控制端，保持接收。重选刚才的设备，不用重填地址。在原授权有效时可重连。'],
+  ['restore','短时掉线与恢复','短时断网后恢复，按键和拖动已释放。暂停期间不发送文字或指令。确认目标后再继续控制。',true],
+  ['view','仅显示','只查看时不能转发键鼠、执行组合或发送草稿。切换回控制前重新核对权限。',true],
+  ['revoke','停止与撤权',macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
+ ]
+ const extra=[
+  ['video','播放与恢复','依次试静止文字、代码动效、小窗视频和全屏。核对小窗外文字、停播后的清晰度、卡顿、流量与温升。'],
+  ['files','双向文件','仅开放测试目录。试下载、取消与重名上传。核实最终文件内容，撤权后不能再访问。'],
+  ['clipboard','手动剪贴板','使用测试内容，分别验证发送、取回和拒绝后的提示。仅在授权后主动操作。'],
+  ['voice','语音与组合','语音版必须点开始才录音，确认草稿后才发送。试一个无副作用的组合，再切换窗口确认中止。'],
+  ...(mobile?[['keyboard','外接键盘与后台切换','用实体键盘试组合键。拖动时切到后台，检查远端没有卡住的鼠标键。']]:[])
+ ]
+ return {required,extra}
+}
+let local=true
+let raw
+try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
+const rows={}
+for (const id of Object.keys(routes)){
+ const {required,extra}=steps(id)
+ rows[id]={}
+ for(const [step] of [...required,...extra]){
+  const val=raw?.[id]?.[step]
+  rows[id][step]=typeof val==='string'&&Object.prototype.hasOwnProperty.call(statuses,val)?val:'pending'
+ }
+ for(const m of Object.keys(metrics)){
+  const value=raw?.[id]?.[m]
+  $(m).value=typeof value==='number'?String(value):''
+  rows[id][m]=$(m).checkValidity()&&$(m).value!==''?$(m).valueAsNumber:null
+ }
+}
+function report(){
+ const id=$('route').value,data=rows[id],{required,extra}=steps(id)
+ const all=[...required,...extra]
+ const done=required.filter(([k])=>data[k]==='pass').length
+ const issues=required.filter(([k])=>data[k]==='issue').length
+ const pending=required.length-done-issues
+ const optional=extra.filter(([k])=>data[k]==='pass').length
+ const more=extra.filter(([k])=>data[k]==='issue').length
+ $('count').textContent='核心通过 '+done+' / '+required.length
+ $('bar').style.width=100*done/required.length+'%'
+ $('result').textContent=(pending||issues?'待测 '+pending+' 项，有问题 '+issues+' 项。':'核心操作已逐项确认。')+
+  '扩展通过 '+optional+' / '+extra.length+'，有问题 '+more+' 项。'
+ $('stop').hidden=!required.some(([k,,,critical])=>critical&&data[k]==='issue')
+ const note=['Handy 真机手动记录 · '+routes[id],'参考构建 Apple 41'+(['phone','pad'].includes(id)?'':' · Windows 0.14 RC 1'),
+  $('count').textContent,$('result').textContent,...all.map(([k,title])=>title+'　'+statuses[data[k]]),
+  ...Object.entries(metrics).map(([k,label])=>label+'　'+(data[k]??'未测')),'性能另行验收']
+ $('note').value=note.join('\n')
+ try{localStorage.setItem(key,JSON.stringify(rows))}catch{local=false}
+ $('storage').textContent=local?'已在当前浏览器按连接方向分别保存。可点「未测」撤回单项结果。':'浏览器未允许本地保存。记录只在本页有效，关闭前请手动保留需要的结果。'
+}
+function render(){
+ const id=$('route').value,data=rows[id]
+ const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
+ $('reference').hidden=!trial&&!mobilePC
+ $('reference-detail').textContent=trial?
+  routes[id]+'，首帧 '+trial[0]+' ms，恢复 '+trial[1]+' ms。':
+  mobilePC?routes[id]+'，6 项功能检查通过。':''
+ $('conditions').textContent=trial?
+  'iOS 26.5 模拟器连接 Mac 合成桌面。附加往返 4 ms，下行 10 Mbps。单次配对，两次会话。':
+  mobilePC?'Windows 0.14 RC 1 接收代码运行在 Mac。含握手、仅显示、显示与控制、画面或输入分别掉线和文件收发。未测真机耗时。':''
+ $('guide').textContent=id.endsWith('pc')?
+ '在 Windows 0.14 RC 1 完整版点「开始接收」。'+(id==='macpc'?'在 Mac 使用已保存的地址或手动输入。':'在移动端使用已保存的地址或扫码。')+'选择「自动」，先保留主机分辨率。':
+ '在 Mac 的「共享此 Mac」中按需开启主屏幕与键鼠，点「开始接收」。'+(id==='pcmac'?'使用 Windows 0.14 RC 1 正式查看端。':'在移动端选中 Mac，使用「显示与控制」和「自动」。')
+ for(const m of Object.keys(metrics))$(m).value=data[m]??''
+ const groups=steps(id)
+ $('list').replaceChildren()
+ for (const [name,title] of [['required','核心功能'],['extra','扩展试用']]){
+  const section=document.createElement('section')
+  const head=document.createElement('h2')
+  head.textContent=title
+  section.append(head)
+  for(const [idx,[k,label,text]] of groups[name].entries()){
+   const row=document.createElement('div')
+   row.dataset.id=k
+   const desc=document.createElement('div')
+   const heading=document.createElement('b')
+   const number=document.createElement('span')
+   number.textContent=String(idx+1).padStart(2,'0')
+   heading.append(number,label)
+   const detail=document.createElement('p')
+   detail.textContent=text
+   desc.append(heading,detail)
+   const buttons=document.createElement('div')
+   buttons.className='options'
+   buttons.setAttribute('role','group')
+   buttons.setAttribute('aria-label',label)
+   for (const [status,text] of Object.entries(statuses)){
+    const b=document.createElement('button')
+    b.dataset.status=status
+    b.textContent=text
+    b.setAttribute('aria-pressed',data[k]===status)
+    b.onclick=()=>{
+     data[k]=status
+     for(const sibling of buttons.children)sibling.setAttribute('aria-pressed',b===sibling)
+     report()
+     if(!$('stop').hidden)$('stop').scrollIntoView({block:'nearest'})
+    }
+    buttons.append(b)
+   }
+   row.append(desc,buttons)
+   section.append(row)
+  }
+  $('list').append(section)
+ }
+ report()
+}
+for(const name of Object.keys(metrics))$(name).oninput=()=>{
+ const el=$(name)
+ rows[$('route').value][name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
+ report()
+}
+$('route').onchange=render
+render()
+</script>
+</body>
+</html>

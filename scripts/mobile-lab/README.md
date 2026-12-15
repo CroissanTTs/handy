@@ -16,7 +16,7 @@ nice -n 15 "$py" -B "$lab/build.py" mac "$folder"
 nice -n 15 "$py" -B "$lab/build.py" mobile "$folder"
 ```
 
-以下以 iPhone 为例。新建后等待冷启动完成、负载恢复，再逐条执行。每次仅一个场景。使用同一份素材测 iPad 时，先销毁本轮 iPhone，再把下方的 `phone` 换成 `pad`。退出、测试中断或安装失败时也要执行对应的 `dispose`。该指令校验本轮临时目录记录的设备标识、名字、机型和运行时，不处理已有的其他模拟器。如果本轮专用模拟器已关机，可将下方的 `new` 换成 `boot` 恢复这台设备。
+以下以 iPhone 为例。新建后等待冷启动完成、负载恢复，再逐条执行。每次仅一个场景。其他模拟器正在启动或使用时，新建、恢复、安装和测量都会停止。仍可单独清理本轮专用设备。使用同一份素材测 iPad 时，先销毁本轮 iPhone，再把下方的 `phone` 换成 `pad`。退出、测试中断或安装失败时也要执行对应的 `dispose`。该指令校验本轮临时目录记录的设备标识、名字、机型和运行时，不处理已有的其他模拟器。如果本轮专用模拟器已关机，可将下方的 `new` 换成 `boot` 恢复这台设备。
 
 ```sh
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone new
@@ -33,6 +33,25 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone dispose
 在本轮私有目录查看 `summaries.jsonl`，只保留经审核的聚合数字。销毁设备后清理本轮生成的编译产物与合成素材。不可签发该包给真机使用。仅更改模拟器 UI 探针时，可用 `build.py ui` 复用本轮核心对象，再执行 `install`。
 
 当前实验包要求两端协商 `handy-pc-tiles-v1` 并使用 `dict-v1`。若要逐项复现普通 PNG 路径的构建 39 基线，请使用提交 `57a87ed` 中同一目录的脚本及其对应业务代码。
+
+## 用同一台模拟器检查 Windows 接收端
+
+只验证 Windows 时，无需准备合成素材、测量程序或正式配对。需要仓库内已有 Windows 0.14 RC 1 的固定源码 `ef2c237` 和回环测试依赖。先确认没有其他模拟器、构建和测试正在运行。每条完成后再运行下一条。若中间步骤失败，仍用同一目录和机型执行最后一条，释放本次虚拟设备。
+
+```sh
+py=.venv/apple/bin/python
+lab=scripts/mobile-lab
+folder=$(nice -n 15 "$py" -B "$lab/build.py" new)
+nice -n 15 "$py" -B "$lab/run.py" "$folder" pad new
+nice -n 15 "$py" -B scripts/check-apple-windows.py --rc14-mobile "$folder"
+nice -n 15 "$py" -B "$lab/run.py" "$folder" pad dispose
+```
+
+将上面两处 `pad` 同时替换为 `phone` 可复测 iPhone。脚本核对本次记录、设备名称、机型、运行时和唯一活动设备，并通过标识选择这一台模拟器。测试覆盖不配对的握手检查、仅显示、显示与控制、只切断画面、只切断输入和合成文件传输。两次断线都在合成键鼠按住时触发，核对重新鉴权、旧按键释放、继续前不发输入和新会话的流量设置。Swift 客户端运行在模拟器内，Windows 接收逻辑在 Mac 上用 Python 加载，只在回环地址接受连接。不能据此判断实际 Windows 桌面、局域网、真实权限或 Android 同时控制已经通过。
+
+测试结束后，按[本机构建清理步骤](../../docs/apple-prototype.md#清理本机构建)预览 `.tmp/RecoveryTests-*` 下的 Xcode 缓存。只清理工作区与当前项目匹配的可再生产物。
+
+生产包最低系统为 15.0。独立性能探针需调用系统的窗口旋转接口，依然用 iOS 16 模拟器 SDK 部署目标和 iOS 26.5 运行时。正式设备包的系统兼容性请用 [设备构建检查](../../docs/apple-prototype.md) 单列。
 
 ## 链路与取样
 
