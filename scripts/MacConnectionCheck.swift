@@ -303,13 +303,30 @@ struct MacConnectionCheck {
                 try await waitFor { remote.metrics?.reportedRate == .kbps512 && remote.metrics?.requestedRate == .kbps512 }
                 try require(remote.ready && remote.canInput && remote.inputGeneration == initialGeneration &&
                             remote.displayRate == .kbps512 && MemoryStore.reads == reads, "Reopened a working connection")
-                try require(remote.canExchangeClipboard && remote.features?.styledClipboard == false,
+                let styled = ProcessInfo.processInfo.environment["HANDY_PC_STYLED_FIXTURE"] == "1"
+                try require(remote.canExchangeClipboard && remote.features?.styledClipboard == styled,
                             "Wrong Windows clipboard negotiation")
                 guard let token = remote.beginActions() else { throw Failure(reason: "Unable to open actions") }
                 let clipboard = try remote.clipboard(token: token)
                 let received = try await clipboard.fetchText()
                 try require(received == "LOOPBACK", "Did not read the in-memory Windows clipboard")
                 try await clipboard.send(PCClipboardValue(text: "SYNTHETIC-CLIP"))
+                let sample = try PCClipboardValue(text: "A中🙂<&>\n混排Z", runs: [
+                    .init(start: 1, length: 3, style: 1), .init(start: 4, length: 3, style: 6),
+                    .init(start: 8, length: 2, style: 7)
+                ])
+                if styled {
+                    try await clipboard.send(sample)
+                    do {
+                        try await clipboard.send(sample)
+                        throw Failure(reason: "Ignored styled publication denial")
+                    } catch PCClipboardError.denied {}
+                } else {
+                    do {
+                        try await clipboard.send(sample)
+                        throw Failure(reason: "Sent styled text without support")
+                    } catch PCClipboardError.unsupported {}
+                }
                 remote.endActions(token: token)
                 try require(!remote.changeDisplayRate(.kbps256, generation: initialGeneration), "Stale menu action")
                 do {

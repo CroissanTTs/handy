@@ -1313,6 +1313,7 @@ def test_windows_split_mac(monkeypatch):
 
     with TemporaryDirectory(prefix="handy-split-") as directory:
         folder = Path(directory)
+        styled = os.environ.get("HANDY_PC_STYLED_FIXTURE") == "1"
         env = dict(os.environ, HANDY_RC_HOST_DIR=directory)
         command = mac_test_command("MacReceiverTests.testWindowsSplitClient")
         with subprocess.Popen(command, env=env, cwd=ROOT) as child:
@@ -1367,7 +1368,7 @@ def test_windows_split_mac(monkeypatch):
                     features = ReceiverFeatures(ready, request_control=control)
                     assert features.supports("files-v2") and features.supports("reconfigure")
                     assert not features.supports("display-mode")
-                    for name in ("input", "input-v1", "clipboard-v1"):
+                    for name in ("input", "input-v1", "clipboard-v1", "clipboard-runs-v1"):
                         assert features.supports(name) is control
                         assert (name in ready["capabilities"]) is control
 
@@ -1386,6 +1387,19 @@ def test_windows_split_mac(monkeypatch):
                         with secondary().connect("clipboard-v1") as board:
                             board.send(dict(type="text", text="本机回环🙂"))
                             assert board.receive("done") == {"type": "done"}
+                        if styled:
+                            # Exercise the wire contract with the PC client transport. No native clipboard.
+                            text = "A中🙂<&>\n混排Z"
+                            runs = [dict(start=1, length=3, style=1), dict(start=4, length=3, style=6),
+                                    dict(start=8, length=2, style=7)]
+                            with secondary().connect("clipboard-v1") as board:
+                                board.send(dict(type="styled", text=text, runs=runs))
+                                assert board.receive("done") == {"type": "done"}
+                            with secondary().connect("clipboard-v1") as board:
+                                # The start falls inside a surrogate pair.
+                                board.send(dict(type="styled", text=text, runs=[dict(start=3, length=1, style=1)]))
+                                with pytest.raises(PeerError, match="剪贴板忙或内容不支持"):
+                                    board.receive("done")
 
                         browser = secondary()
                         root = browser.browse()

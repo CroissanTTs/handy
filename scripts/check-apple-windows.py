@@ -12,6 +12,7 @@ import tempfile
 # or select executable code from a collaboration status file.
 REVIEWED = "7005afeb370452cc33db9f0c0e2f87faba6dc3bd"
 REVIEWED_RC = "952fc753356ca8de511b7d409ec1c69b74e61d17"
+REVIEWED_013 = "caefa1212249f0fbf26a2b0aa4bfe7356bf12e16"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "test_no_listener[shortcuts]",
@@ -32,10 +33,16 @@ def main():
                         help="only run the reviewed 0.12 viewer against synthetic Mac frames")
     checks.add_argument("--rc-rate", action="store_true",
                         help="only check live display budgets with the 0.12 client and receiver")
+    checks.add_argument("--rc13", action="store_true",
+                        help="check Windows 0.13 RC 1, including authorized styled clipboard writes in memory")
     args = parser.parse_args()
     reviewed = REVIEWED_RC if args.rc or args.rc_media or args.rc_rate else REVIEWED
-    os.environ.pop("HANDY_PC_SPLIT_FIXTURE", None)
-    if args.rc or args.rc_rate:
+    for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE"):
+        os.environ.pop(flag, None)
+    if args.rc13:
+        reviewed = REVIEWED_013
+        os.environ["HANDY_PC_STYLED_FIXTURE"] = "1"
+    if args.rc or args.rc_rate or args.rc13:
         os.environ["HANDY_PC_SPLIT_FIXTURE"] = "1"
     os.chdir(ROOT)
     os.nice(15)
@@ -64,7 +71,11 @@ def main():
         from tests import pc_synthetic_host, test_office_server, test_office_session_v3
         from windows import office_server
 
-        for module in (pc_synthetic_host, test_office_server, test_office_session_v3, office_server):
+        modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
+        if args.rc13:
+            from windows import mobile_clipboard, pc_clipboard
+            modules.extend([mobile_clipboard, pc_clipboard])
+        for module in modules:
             if not Path(module.__file__).resolve().is_relative_to(peer):
                 raise RuntimeError("Unexpected receiver source")
         print(f"Mac app model / Windows {reviewed[:7]} / local synthetic TLS only", flush=True)
@@ -83,7 +94,7 @@ def main():
         if args.rc_rate:
             cases = ["scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[permanent]",
                      "scripts/test_apple_loopback.py::test_windows_mac_live_video"]
-        if args.rc or args.rc_rate:
+        if args.rc or args.rc_rate or args.rc13:
             cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
         return pytest.main(["-q", "--import-mode=importlib", "--tb=short", *cases])
 

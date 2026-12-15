@@ -335,7 +335,9 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
     split = case == "permanent" and os.environ.get("HANDY_PC_SPLIT_FIXTURE") == "1"
+    styled = split and os.environ.get("HANDY_PC_STYLED_FIXTURE") == "1"
     synthetic_clipboard = ["LOOPBACK"]
+    style_attempts = []
     if split:
         # Only an in-memory implementation, and only in this loopback receiver.
         assert receiver.host == "127.0.0.1"
@@ -346,6 +348,30 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             assert isinstance(value, str)
             synthetic_clipboard.append(value)
         monkeypatch.setattr(pc_clipboard, "clipboard", exchange)
+        if styled:
+            from windows import mobile_clipboard
+
+            def publish(value, check):
+                check()
+                text = "A中🙂<&>\n混排Z"
+                assert value.unicode == text.encode("utf-16-le") + bytes(2)
+                header = dict(line.split(b":", 1) for line in value.html.split(b"\r\n")[:5])
+                fragment = value.html[int(header[b"StartFragment"]):int(header[b"EndFragment"])]
+                assert fragment.decode() == ('<span style="white-space:pre-wrap">A<b>中🙂</b>'
+                                             '<i><u>&lt;&amp;&gt;</u></i>\n<b><i><u>混排</u></i></b>Z</span>')
+                assert int(header[b"EndHTML"]) == len(value.html) - 1
+                style_attempts.append(True)
+                if len(style_attempts) == 2:
+                    raise PermissionError("synthetic rejected publication")
+                check()
+                synthetic_clipboard.append(text)
+
+            def forbidden():
+                raise AssertionError("No system clipboard in a loopback")
+
+            assert receiver.mobile_clipboard is None
+            monkeypatch.setattr(mobile_clipboard, "_local", forbidden)
+            monkeypatch.setattr(pc_clipboard, "_write_styled", publish)
         transfer = folder / "Transfers"
         transfer.mkdir(exist_ok=True)
         (transfer / "example.txt").write_text("Sample", encoding="utf-8")
@@ -401,8 +427,9 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         expected.extend(session)
     if case == "permanent":
         if split:
-            expected.extend(["clipboard-v1", "clipboard-v1", "files-v2"])
-            assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"]
+            expected.extend(["clipboard-v1"] * (4 if styled else 2) + ["files-v2"])
+            assert style_attempts == ([True, True] if styled else [])
+            assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n混排Z"] if styled else [])
         expected.extend(session)
         assert len(captures) == 2 and not receiver.pc_pairs.reviews()
     assert [p["codec"] for p in proofs] == expected

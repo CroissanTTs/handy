@@ -385,7 +385,14 @@ final class MacReceiverTests: XCTestCase {
         XCTAssertEqual(acknowledgments, [1, 2])
         XCTAssertEqual(inputs, [.click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂"), .key(65, true)])
         XCTAssertEqual(reads, 1)
-        XCTAssertEqual(copied, [try PCClipboardValue(text: "本机回环🙂")])
+        var expected = [try PCClipboardValue(text: "本机回环🙂")]
+        if ProcessInfo.processInfo.environment["HANDY_PC_STYLED_FIXTURE"] == "1" {
+            expected.append(try PCClipboardValue(text: "A中🙂<&>\n混排Z", runs: [
+                .init(start: 1, length: 3, style: 1), .init(start: 4, length: 3, style: 6),
+                .init(start: 8, length: 2, style: 7)
+            ]))
+        }
+        XCTAssertEqual(copied, expected)
     }
 
     @MainActor
