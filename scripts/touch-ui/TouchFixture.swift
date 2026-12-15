@@ -6,7 +6,9 @@ import SwiftUI
 struct TouchFixture: App {
     var body: some Scene {
         WindowGroup {
-            if CommandLine.arguments.contains("--rates") {
+            if CommandLine.arguments.contains("--files") {
+                LocalFilePage()
+            } else if CommandLine.arguments.contains("--rates") {
                 let mode: PCMode = CommandLine.arguments.contains("--controller") ? .control : .desktop
                 RateFixture(mode: CommandLine.arguments.contains("--text") ? .text : mode)
             } else if CommandLine.arguments.contains("--rotation") {
@@ -16,6 +18,12 @@ struct TouchFixture: App {
             }
         }
     }
+}
+
+private struct LocalFilePage: View {
+    @State private var target = FileTarget(address: "合成测试电脑", client: FileFixture())
+
+    var body: some View { FileBrowser(target: target) }
 }
 
 /// A synthetic frame change while a finger is down exercises the actual UIView adapter.

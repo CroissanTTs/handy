@@ -17,6 +17,7 @@ targets:
     type: application
     sources:
       - TouchFixture.swift
+      - FileFixture.swift
       - ../../AppleApp/Handy
     dependencies:
       - package: OfficeDisplayCore

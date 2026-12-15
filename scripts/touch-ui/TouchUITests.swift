@@ -18,6 +18,49 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testFileLocationsRefreshWithoutRequestsOrStaleUploads() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--files"]
+        app.launch()
+        func action(_ name: String) -> XCUIElement {
+            let button = app.buttons["files." + name].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5), name)
+            XCTAssertTrue(button.isHittable, name)
+            return button
+        }
+        let status = app.staticTexts["files.status"].firstMatch
+        func message(_ part: String) {
+            let check = NSPredicate(format: "label CONTAINS %@", part)
+            let match = XCTNSPredicateExpectation(predicate: check, object: status)
+            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 5), .completed, part)
+        }
+        message("仅传输目录")
+        XCTAssertFalse(app.buttons["files.askAccess"].exists)
+        XCTAssertTrue(action("upload").isEnabled)
+        action("select").tap()
+        action("selectPage").tap()
+        let selected = action("downloadSelection")
+        XCTAssertTrue(selected.isEnabled)
+        XCTAssertTrue(selected.label.contains("2"))
+        action("select").tap()
+        action("locations").tap()
+        message("当前只读")
+        XCTAssertFalse(app.buttons["files.upload"].exists)
+        let disk = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "只读合成磁盘")).firstMatch
+        XCTAssertTrue(disk.waitForExistence(timeout: 4))
+        disk.tap()
+        XCTAssertFalse(action("upload").isEnabled)
+        action("refresh").tap()
+        message("未获文件授权")
+        XCTAssertFalse(app.buttons["files.upload"].exists)
+        XCTAssertFalse(app.buttons["files.legacy"].exists)
+        action("locations").tap()
+        message("仅传输目录")
+        XCTAssertTrue(action("upload").isEnabled)
+    }
+
+    @MainActor
     func testControllerShowsOnlyChannelRates() {
         let app = openStatistics(controller: true)
         for id in ["desktop.frameRates", "desktop.presentation", "desktop.requestedRate"] {

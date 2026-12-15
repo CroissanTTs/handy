@@ -37,7 +37,7 @@ def main():
                         "-emit-module", "-emit-module-path", out / "OfficeDisplayCore.swiftmodule",
                         "-emit-object", *core, "-o", out / "OfficeDisplayCore.o"], check=True)
         subprocess.run([*compiler, "-D", "HANDY_ENTRY_CHECK", "-I", out, out / "OfficeDisplayCore.o",
-                        *sources, "scripts/UIKitLayoutCheck.swift", "-o", binary], check=True)
+                        *sources, "scripts/touch-ui/FileFixture.swift", "scripts/UIKitLayoutCheck.swift", "-o", binary], check=True)
         subprocess.run(["codesign", "--force", "--timestamp=none", "--sign", "-", app], check=True)
         subprocess.run([binary], check=True, timeout=30)
 
