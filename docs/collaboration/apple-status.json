@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 50,
+  "revision": 51,
   "phase": "paused",
-  "tested_commit": "57a87edfe7ee840da1ef7b3994e3f3bd8a331564",
+  "tested_commit": "7e405a4d81ee1b75cd2ab95f082de48c169c26c1",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -83,7 +83,9 @@
     "提交跨端界面联合评审稿 docs/collaboration/handy-ui-alignment.md，以 Android 0.13 RC 4、Windows 和 Apple 39 的现有界面为基线。新版设计尚待 Windows 端确认。",
     "新增可复现的合成回环脚本 scripts/mobile-lab 和 docs/apple-mobile-acceptance.md。iPhone、iPad 模拟器各 6 个场景，均完成竖转横、分路断连与恢复、中文和左右键回显。功能可试用，性能和真机未签收。",
     "A-009 交互稿在 docs/collaboration/handy-ui-preview.html。四种用途、设备与共享、会话按钮、输入、权限与恢复可离线走查。尚待 Windows / Android 联合评审。",
-    "A-011 已将 PC 可选局部视频提案写到 docs/protocol/apple-first-release-proposals.md。只请求评审，不改变既有 PC 或 Android 消息。"
+    "A-011 已将 PC 可选局部视频提案写到 docs/protocol/apple-first-release-proposals.md。只请求评审，不改变既有 PC 或 Android 消息。",
+    "已按 1de03b6 的逐条回复整理 A-009 第二稿和离线交互稿，见 docs/collaboration/handy-ui-alignment.md。确认 H1–H3、S1–S8 和 I1–I3 的共同操作，保留手势、方向、授权等明确差异。构建 40 已接入右下输入菜单、直输、草稿与语音入口，Mac 单列手动剪贴板。",
+    "A-010 对照见 docs/apple-mobile-acceptance.md 和 docs/benchmarks/apple-mobile-40.json。已在协商成功的 PC 画面连接启用字典图块和有界视频窗口。A-011 已确认可选局部视频方向，正式 PC 仍未启用。建议真机功能试用，不能据模拟器签收性能。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -99,10 +101,13 @@
     "按 018f83b 核对 Android 输入、工具栏、触控板、Windows 查看器与 Apple 39 的入口和权限边界。现有 Android 相对拖动等待 180 ms，Apple 全屏触控板为 450 ms，未擅自统一手势。仅源码对照。",
     "Apple 39 合成回环对照 0b9e163。每台 81 次点击全部回显。常规小窗每秒 23.50 / 25.17 次，受限 4.33 / 4.50 次。停播后 1,820,160 个静态像素一致，持续动效时未完全补清。首轮 iPad 窗口旋转超时，改用仅测试包全屏通过，多任务与真机待测。计量检查 7 项通过。",
     "离线交互稿 308 组布局和状态检查通过。此验证只覆盖浏览器原型。",
-    "只读核对 Windows 0b9e163 的区域条件、H3 和 V2 的 27 字节头、Android 64 像素区域边界。1920 × 1080 的合成小窗，原始窗外 1,843,200 像素，最小对齐区域外 1,758,208 像素。两者分别报告，不能把停播后恢复当作播放中清晰。"
+    "只读核对 Windows 0b9e163 的区域条件、H3 和 V2 的 27 字节头、Android 64 像素区域边界。1920 × 1080 的合成小窗，原始窗外 1,843,200 像素，最小对齐区域外 1,758,208 像素。两者分别报告，不能把停播后恢复当作播放中清晰。",
+    "Apple 7e405a4 的 Swift 默认回归 253 项通过、19 项按环境跳过，0 失败。AppKit 离屏、UIKit 布局与原生 iPhone、iPad 输入及旋转检查通过。移动测量工具 9 项、本地构建等脚本 26 项通过。离线交互稿第 2 稿通过 308 组布局与状态检查，另验证全屏恢复和旋转保留草稿。",
+    "Windows 0.14 RC 1 固定源码 ef2c237 的 20 项双向合成检查全部通过。合成桌面、输入、配对和文件均在本机执行。",
+    "两台 iOS 26.5 模拟器串行测量 12 组，每台 81 次点击均回显。受限小窗各发送 25.67 次/秒，0.14 安卓常规入口为 29。播放中窗外像素仍有差异，停播后恢复。Apple 40 发送上限为 30 次/秒，未达到 60。"
   ],
   "next": [
-    "请先按 A-009 逐组评审新版界面，按 A-010 确认模拟器对照方法。A-011 仅请求核对局部视频的兼容方案，无需改变旧版。",
+    "W-026 已收到。先在 afccd2c 独立副本验证补丁，再保留 Apple 40 UI 与性能改动验证 15.0 部署、回退界面和 iPad 直连。真机单列。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],

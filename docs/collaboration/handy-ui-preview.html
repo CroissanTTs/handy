@@ -6,7 +6,7 @@
 <title>Handy · 跨端界面评审</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--base:#0b1220;--face:#111d30;--lift:#1b2b43;--line:#2b405b;--ink:#edf5ff;--sub:#a9bdd6;--accent:#81e2cc;--on:#092932;--warn:#ffc5a2}
+:root{color-scheme:dark;--base:#101820;--face:#172631;--lift:#223846;--line:#365263;--ink:#edf5ff;--sub:#a9bdd6;--accent:#63dfc1;--on:#0a2d29;--warn:#ffc5a2}
 body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0a101c;color:var(--ink)}
 h1,h2,h3,p,pre{margin:0}button,input,textarea,select{font:inherit;color:inherit}
 button,select,input,textarea{border:1px solid var(--line);background:var(--face);border-radius:10px;padding:9px 12px}
@@ -82,6 +82,8 @@ code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 .control-pad span{text-align:center;color:#acc4db;font-size:.9em}
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
 .pin:before{content:"";width:7px;height:7px;border-radius:10px;background:#81e2cc}
+#screen button.restore{position:absolute;right:14px;top:12px;min-height:48px;background:var(--face);border:1px solid var(--line)}
+#screen[data-edge=true] button.restore{right:46px}
 #screen button.fab{position:absolute;right:14px;bottom:12px;min-height:52px;padding:10px 20px;border-radius:18px;box-shadow:0 4px 18px #0005}
 .sheet{display:flex;flex-direction:column;gap:12px;background:var(--face);color:var(--ink);position:absolute;z-index:2;right:10px;top:10px;max-height:calc(100% - 20px);width:min(360px,calc(100% - 20px));padding:14px;box-shadow:0 12px 34px #0006;border-radius:18px;border:1px solid var(--line);overflow:auto}
 .sheet.bottom{top:auto;bottom:10px;width:min(484px,calc(100% - 20px))}
@@ -139,7 +141,7 @@ footer span:last-child{color:#8ba7c2}
 }
 </style>
 <header><div class="brand"><svg viewBox="0 0 24 24"><path d="M4 15V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4M7 21h10a3 3 0 0 0 3-3v-5h-8l4 4m-4-4 4-4M9 8H4"/></svg> Handy</div>
-<h1>跨端界面评审</h1><small>提案 · 待确认</small></header>
+<h1>跨端界面评审</h1><small>跨端评审 · 第 2 稿</small></header>
 <main>
 <aside>
  <section><label for="platform">设备与窗口</label><select id="platform">
@@ -202,12 +204,12 @@ const cases={
  H1:['连接电脑','固定设备在前，明确当前目标和用途。保留最近选择，只有点「连接」才发起会话。'],
  H2:['添加与固定','没有发现设备也可以手动添加。固定地址省掉重复输入，配对和授权仍单独核对。'],
  H3:['共享此电脑','只在电脑端展示。画面、键鼠、文件、剪贴板分别授权。停止共享需要明确确认。'],
- S1:['画面','显示方式、缩放和画质归到同一处。本机查看不应移动远端指针。'],
- S2:['鼠标与键盘','手机显示当前触控模式。电脑保留实体键盘映射、输入法、右键和释放入口。'],
+ S1:['画面','本地缩放不移动远端指针。手机点全屏隐藏顶栏，右上工具恢复。安卓桌面默认横屏，Apple 跟随可用窗口。'],
+ S2:['鼠标与键盘','苹果默认直接触摸，安卓默认相对触控板。全屏相对移动的拖动等待分别为 450 ms、180 ms。此处只切换模式。'],
  S3:['输入','手机和窄分屏从右下展开。桌面实时输入从键盘进入，草稿和语音放在操作菜单。'],
  S4:['剪贴板','手动发送、取回和持续同步分开。没有相应授权就说明原因，不读取内容。'],
  S5:['文件传输','设备页与会话均可进入。标明范围和写入权限。刷新失败仍保留保存回执。'],
- S6:['连接状态','状态至少有文字。区分应用接收、实际绘制与加密下行，缺少测量就显示未测。'],
+ S6:['连接状态','安卓在宽屏时靠近顶栏，Windows 在底部展开详情，Apple 在工具栏。应用接收、绘制和实显分开标注。'],
  S7:['组合操作与电脑','先核对目标，再发组合。切换电脑时停下输入，不跨设备发送旧草稿。'],
  S8:['断开','收起键盘、面板或子页优先。仅结束本次控制，与主机上的停止共享分别确认。'],
  I1:['虚拟键盘','中文组词本地完成，再发送确认文字。横屏可用高度不足时把键盘模拟区移到侧边。'],
@@ -301,10 +303,10 @@ let folded=[]
 function toolbar(){
   const [w]=size(),desk=desktop(),go=controlled()
   const pool=desk?
-    [['view','画面','pc'],...(go?[['pointer','键盘与鼠标','keyboard'],['clip','剪贴板','clipboard'],['actions','操作','action']]:[]),
+    [['view','画面','pc'],...(go?[['pointer','键盘与鼠标','keyboard'],['clip','剪贴板','clipboard'],['actions',w>=1000?'组合与语音':'操作','action']]:[]),
      ['files','文件传输','folder'],['machine','电脑','pc'],['stats','连接状态','status']]:
     [...(go?[['pointer',s.mode,'pointer']]:[]),['view','画面','pc'],...(go?[['clip','剪贴板','clipboard']]:[]),
-     ['files','文件传输','folder'],['stats','连接状态','status']]
+     ...(displays()?[['full','全屏','full']]:[]),['files','文件传输','folder'],['stats','连接状态','status']]
   const tools=pool.filter(([id])=>!(id==='view'&&!displays())&&!(id==='pointer'&&!desk&&textOnly()))
   const end=desk?btn('full',s.full?'退出全屏':'全屏','full','plain')+btn('disconnect','断开','close','warn'):''
   const first=desk?'':iconBtn('back','返回','back')
@@ -379,10 +381,12 @@ function session(){
   const demo=displays()?'<canvas aria-label="合成代码编辑器" id="display" width="1280" height="720" class="'+(s.zoom?'zoom':'')+'"></canvas>':
     '<div class="control-pad">'+ico(textOnly()?'keyboard':'pointer')+'<b>'+s.selected+'</b><span>'+
     (textOnly()?'从输入菜单开始，确认目标后再发送文字。':'单指移动 · 双指滚动 · 双指轻点右键')+'</span></div>'
-  return (viewable()?toolbar():'')+'<div class="remote-area'+(side?' side':'')+'"><div class="desk">'+
+  const immersive=!desktop()&&s.full&&viewable()&&displays()
+  const restore=immersive&&!s.panel?btn('restore','工具','more','restore'):''
+  return (viewable()&&!immersive?toolbar():'')+'<div class="remote-area'+(side?' side':'')+'"><div class="desk">'+
     (viewable()?demo+
       '<span class="pin">'+s.host+(s.state==='view'?' · 仅显示':'')+'</span>':'')+
-    ((!desktop()&&controlled()&&!s.panel)?btn('input','输入','keyboard','fab main'):'')+overlay()+
+    ((!desktop()&&controlled()&&!s.panel)?btn('input','输入','keyboard','fab main'):'')+restore+overlay()+
     '</div>'+(s.panel==='key'&&controlled()?keyboard():'')+'</div>'
 }
 function draw(){
@@ -418,7 +422,7 @@ function draw(){
     }
   })
   box(680,349,2,25,'#8be4cf');box(0,694,1280,26,'#205064');label(21,713,'✓   main                                                  Swift     UTF-8     Ln 9','#d0e8f1','15px monospace')
-  c.translate(854,292);c.lineWidth=2;c.strokeStyle='#0b1220';c.fillStyle='#fff'
+  c.translate(854,292);c.lineWidth=2;c.lineJoin='round';c.lineCap='round';c.strokeStyle='#101820';c.fillStyle='#fff'
   c.beginPath();c.moveTo(0,0);for(const [x,y] of [[3,34],[11,24],[19,39],[25,36],[18,22],[31,21]])c.lineTo(x,y)
   c.closePath();c.fill();c.stroke()
 }
@@ -444,6 +448,7 @@ function notice(str){
   timer=setTimeout(()=>$('toast').textContent='',2100)
 }
 function openCase(id){
+  s.full=false
   if(id==='H3'&&!desktop()){s.kind='desktop';s.wide=true}
   s.page=id==='H3'?'share':id[0]==='H'?'home':'session'
   s.state='ready';s.selected='显示与控制';s.id=id
@@ -469,14 +474,14 @@ function act(id){
   else if(id==='home'||id==='share'||id==='session'){
     resetPanel()
     if(s.page==='session'&&id!=='session')s.draft=''
-    s.page=id;s.id=id==='session'?'S3':ids[id];s.state='ready';s.selected='显示与控制'
+    s.full=false;s.page=id;s.id=id==='session'?'S3':ids[id];s.state='ready';s.selected='显示与控制'
   }
   else if(id==='back'||id==='close'){
     if(id==='back'&&!s.panel){s.panel='disconnect';s.id='S8'}
     else resetPanel()
   }
   else if(id==='connect'){
-    s.page='session';s.state=displays()?'waiting':'ready';s.id='H1';resetPanel()
+    s.full=false;s.page='session';s.state=displays()?'waiting':'ready';s.id='H1';resetPanel()
   }
   else if(id==='ready'||id==='rejoin'){
     s.state=id==='rejoin'?'resume':s.selected==='仅显示'?'view':'ready';resetPanel()
@@ -490,7 +495,10 @@ function act(id){
   else if(id==='apply'){s.draft+=(s.draft?'\n':'')+'下一步请打开项目文件。';s.panel='draft';s.id='I2';s.voice='idle'}
   else if(id.startsWith('mode')){s.mode=['直接触摸','触控板','本机查看'][Number(id.slice(4))];resetPanel();msg=s.mode}
   else if(id==='fit'||id==='zoom'){s.zoom=id==='zoom';resetPanel()}
-  else if(id==='full'){s.full=!s.full;resetPanel();msg=s.full?'全屏入口演示 · 再点退出':'已退出全屏演示'}
+  else if(id==='full'||id==='restore'){
+    s.full=id==='full'&&!s.full;resetPanel()
+    msg=s.full?(desktop()?'全屏入口演示 · 再点退出':'轻点右上「工具」恢复顶栏'):'已退出全屏演示'
+  }
   else if(id==='pin'){s.fixed=!s.fixed;s.id='H2';msg=s.fixed?'已固定示例设备':'已取消固定'}
   else if(id==='choose')s.panel='pair'
   else if(id==='confirm'){s.host=otherHost();s.draft='';s.fixed=false;s.page='home';s.id='H1';s.saved=false;resetPanel()}
@@ -552,7 +560,7 @@ document.addEventListener('change',event=>{
     render()
   }
   if(id==='situation'){
-    s.state=value;s.selected=value==='view'?'仅显示':'显示与控制';s.page='session'
+    s.full=false;s.state=value;s.selected=value==='view'?'仅显示':'显示与控制';s.page='session'
     s.id='S6';resetPanel();render()
   }
   if(id==='use'){s.selected=value;resetPanel();render()}
