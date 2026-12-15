@@ -56,12 +56,35 @@ final class MacReceiverTests: XCTestCase {
         }
     }
 
+    /// Publish to external peers as before. Native peers in this test use
+    /// the listener's actual port directly, without trusting a marker file.
+    @MainActor
+    private final class LocalListener {
+        let folder: URL
+        let listening = XCTestExpectation(description: "Loopback listener ready")
+        private var port: UInt16?
+        init(_ folder: URL) { self.folder = folder }
+
+        func publish(_ port: UInt16) {
+            self.port = port
+            do { try String(port).write(to: folder.appendingPathComponent("port"), atomically: true, encoding: .utf8) }
+            catch { XCTFail("Cannot signal loopback port") }
+            listening.fulfill()
+        }
+
+        func peer(_ test: XCTestCase) async throws -> AppleLoopbackPeer {
+            await test.fulfillment(of: [listening], timeout: 5)
+            return AppleLoopbackPeer(test: test, folder: folder, port: try XCTUnwrap(port))
+        }
+    }
+
     @MainActor
     func testVideoHost() async throws {
         guard let path = ProcessInfo.processInfo.environment["HANDY_VIDEO_HOST_DIR"] else {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
         }
         let folder = URL(fileURLWithPath: path)
+        let listener = LocalListener(folder)
         let finished = expectation(description: "Video viewer disconnected")
         let preview = ProcessInfo.processInfo.environment["HANDY_TEST_LARGE_PREVIEW"] == "1"
         let base = preview ? try MacTestPicture.texture(4095, 2159) : nil
@@ -82,9 +105,7 @@ final class MacReceiverTests: XCTestCase {
             return try MacTestPicture.motion(min(5, step))
         }, input: { XCTAssertNil($0) }, event: { event in
             switch event {
-            case .listening(let port):
-                do { try String(port).write(to: folder.appendingPathComponent("port"), atomically: true, encoding: .utf8) }
-                catch { XCTFail("Cannot signal loopback port") }
+            case .listening(let port): listener.publish(port)
             case .review(let id, _, let check): self.checkLoopback(check, folder: folder, id: id, host: host)
             case .sharing: sharing = true
             case .metrics(let metrics) where preview && metrics.earlyCursorFrames > 0:
@@ -104,6 +125,11 @@ final class MacReceiverTests: XCTestCase {
         host = server
         server.start()
         defer { server.stop() }
+        if ProcessInfo.processInfo.environment["HANDY_LOCAL_VIEWER"] == "1" {
+            let viewer = try await listener.peer(self)
+            if preview { try await viewer.preview() }
+            else { try await viewer.video() }
+        }
         await fulfillment(of: [finished], timeout: 105)
         if preview {
             XCTAssertTrue(earlyCursor)
@@ -119,6 +145,7 @@ final class MacReceiverTests: XCTestCase {
         let folder = URL(fileURLWithPath: path)
         let base = try MacTestPicture.texture(1920, 1080)
         let edit = try MacTestPicture.texture(1920, 1080, edited: true)
+        let listener = LocalListener(folder)
         let done = expectation(description: "Editing viewer disconnected")
         var point = base.cursor, inputs = [PCInput](), active = false
         var captures = 0, metrics: MacHostMetrics?
@@ -134,9 +161,7 @@ final class MacReceiverTests: XCTestCase {
             if case .click(let x, let y, _, _) = input { point = CGPoint(x: x, y: y) }
         }, event: { event in
             switch event {
-            case .listening(let port):
-                do { try String(port).write(to: folder.appendingPathComponent("port"), atomically: true, encoding: .utf8) }
-                catch { XCTFail("Cannot signal test server") }
+            case .listening(let port): listener.publish(port)
             case .review(let id, _, let code): self.checkLoopback(code, folder: folder, id: id, host: host)
             case .sharing: active = true
             case .metrics(let value): metrics = value
@@ -148,6 +173,9 @@ final class MacReceiverTests: XCTestCase {
         host = server
         server.start()
         defer { server.stop() }
+        if ProcessInfo.processInfo.environment["HANDY_LOCAL_VIEWER"] == "1" {
+            try await listener.peer(self).earlyEdit()
+        }
         await fulfillment(of: [done], timeout: 105)
         XCTAssertEqual(inputs, [.click(350, 350, 1, true), .click(350, 350, 1, false), .text("更新🙂")])
         let sent = try XCTUnwrap(metrics)
@@ -233,6 +261,7 @@ final class MacReceiverTests: XCTestCase {
             throw XCTSkip("Run scripts/test_apple_loopback.py via pytest")
         }
         let folder = URL(fileURLWithPath: path)
+        let listener = LocalListener(folder)
         let dual = ProcessInfo.processInfo.environment["HANDY_COMPANION_DISPLAY"] == "1"
         let pattern = SyntheticDesktop(compact: true)
         var invited = false
@@ -275,7 +304,7 @@ final class MacReceiverTests: XCTestCase {
                 } else if !dual { released() }
             }, event: { event in
                 switch event {
-                case .listening(let port): mark("port", String(port))
+                case .listening(let port): listener.publish(port)
                 case .review(let id, _, let check), .companion(.review(let id, _, let check)):
                     reviews += 1
                     self.checkLoopback(check, folder: folder, id: id, host: host)
@@ -317,6 +346,13 @@ final class MacReceiverTests: XCTestCase {
         host = server
         server.start()
         defer { server.stop() }
+        let localDisplay = dual && ProcessInfo.processInfo.environment["HANDY_LOCAL_VIEWER"] == "1"
+        let localController = ProcessInfo.processInfo.environment["HANDY_LOCAL_CONTROLLER"] == "1"
+        if localDisplay {
+            try await listener.peer(self).display(includingController: localController)
+        } else if localController {
+            try await listener.peer(self).controller()
+        }
         await fulfillment(of: [finished], timeout: dual ? 195 : 100)
         XCTAssertEqual(reviews, dual ? 2 : 1)
         XCTAssertEqual(sessions, 2)

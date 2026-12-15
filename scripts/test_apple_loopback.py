@@ -1,7 +1,7 @@
 """Run with python -m pytest scripts/test_apple_loopback.py on macOS."""
 import asyncio
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from functools import cache
 import hashlib
 import json
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @cache
 def mac_test_bundle():
-    """Build once per test run. Each synthetic peer still gets its own process and identity."""
+    """Build once per run. Native Apple peers share a test process, never a TLS identity."""
     build = ["swift", "build", "-j", "1", "--package-path", "ipad"]
     subprocess.run(build + ["--build-tests"], cwd=ROOT, check=True, timeout=180)
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
@@ -759,8 +759,8 @@ def test_mac_tile_viewer_snapshots(mac_tile_packets):
     assert bottom.getpixel((1023, 1023)) == (1, 0, 255)
 
 
-def run_mac_media_host(tmp_path, preview=False, edit=False):
-    env = dict(os.environ, HANDY_TEST_LARGE_PREVIEW=str(int(preview)))
+def run_mac_media_host(tmp_path, preview=False, edit=False, local_viewer=False):
+    env = dict(os.environ, HANDY_TEST_LARGE_PREVIEW=str(int(preview)), HANDY_LOCAL_VIEWER=str(int(local_viewer)))
     env["HANDY_EDIT_HOST_DIR" if edit else "HANDY_VIDEO_HOST_DIR"] = str(tmp_path)
     case = "testEditHost" if edit else "testVideoHost"
     command = mac_test_command("MacReceiverTests." + case)
@@ -771,8 +771,17 @@ def run_mac_media_host(tmp_path, preview=False, edit=False):
             while not port.exists() and child.poll() is None and time.monotonic() < deadline:
                 time.sleep(.02)
             assert port.exists()
-            yield int(port.read_text())
-            assert child.wait(timeout=10) == 0
+            if local_viewer:
+                # A missing or older test bundle cannot silently pass without a viewer.
+                deadline = time.monotonic() + 6
+                while not (tmp_path / "synthetic-check").exists() and child.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.02)
+                assert (tmp_path / "synthetic-check").exists()
+                assert child.wait(timeout=40) == 0
+                yield None
+            else:
+                yield int(port.read_text())
+                assert child.wait(timeout=10) == 0
         finally:
             if child.poll() is None:
                 child.terminate()
@@ -793,22 +802,25 @@ def mac_edit_host(tmp_path):
     yield from run_mac_media_host(tmp_path, edit=True)
 
 
-def test_swift_mac_edit(mac_edit_host, tmp_path):
-    env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_edit_host))
-    command, root = swift_client_command("PCSessionTests.testAppleEarlyEdit", env)
-    subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
+def apple_media_viewer(case, tmp_path, **options):
+    local = not os.getenv("HANDY_TEST_SIMULATOR")
+    with contextmanager(run_mac_media_host)(tmp_path, **options, local_viewer=local) as port:
+        if not local:
+            env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(port))
+            command, root = swift_client_command("PCSessionTests." + case, env)
+            subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
 
 
-def test_swift_mac_preview(mac_preview_host, tmp_path):
-    env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_preview_host))
-    command, root = swift_client_command("PCSessionTests.testAppleLargePreview", env)
-    subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
+def test_swift_mac_edit(tmp_path):
+    apple_media_viewer("testAppleEarlyEdit", tmp_path, edit=True)
 
 
-def test_swift_mac_video(mac_video_host, tmp_path):
-    env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_video_host))
-    command, root = swift_client_command("PCSessionTests.testAppleVideoDisplay", env)
-    subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
+def test_swift_mac_preview(tmp_path):
+    apple_media_viewer("testAppleLargePreview", tmp_path, preview=True)
+
+
+def test_swift_mac_video(tmp_path):
+    apple_media_viewer("testAppleVideoDisplay", tmp_path)
 
 
 def synthetic_viewer(port, tmp_path, monkeypatch):
@@ -995,8 +1007,19 @@ def test_windows_mac_live_video(mac_video_host, tmp_path, monkeypatch):
 @pytest.fixture(params=["standalone", "companion"])
 def mac_controller_host(tmp_path, request):
     dual = request.param == "companion"
-    env = dict(os.environ, HANDY_CONTROLLER_HOST_DIR=str(tmp_path), HANDY_COMPANION_DISPLAY=str(int(dual)))
+    display_simulator = os.getenv("HANDY_TEST_DISPLAY_SIMULATOR") if dual else None
+    local = request.function is test_swift_mac_controller and not (os.getenv("HANDY_TEST_SIMULATOR") or display_simulator)
+    env = dict(os.environ, HANDY_CONTROLLER_HOST_DIR=str(tmp_path), HANDY_COMPANION_DISPLAY=str(int(dual)),
+               HANDY_LOCAL_VIEWER=str(int(dual and not display_simulator)), HANDY_LOCAL_CONTROLLER=str(int(local)))
     command = mac_test_command("MacReceiverTests.testControllerHost")
+    if local:
+        subprocess.run(command, env=env, cwd=ROOT, check=True, timeout=55)
+        assert (tmp_path / "released-1").exists()
+        assert (tmp_path / "released-2").exists()
+        if dual:
+            assert (tmp_path / "invited").exists()
+        yield None
+        return
     with ExitStack() as stack:
         child = stack.enter_context(subprocess.Popen(command, env=env, cwd=ROOT))
         display = None
@@ -1007,20 +1030,15 @@ def mac_controller_host(tmp_path, request):
                 time.sleep(.02)
             assert port.exists()
             if dual:
-                # Run the viewer independently so the controller has its own identity and TLS session.
-                viewer = dict(os.environ, HANDY_TEST_PORT=port.read_text(), HANDY_TEST_DIR=str(tmp_path))
-                simulator = viewer.get("HANDY_TEST_DISPLAY_SIMULATOR")
-                if simulator:
-                    assert simulator != viewer.get("HANDY_TEST_SIMULATOR")
-                    viewer["HANDY_TEST_SIMULATOR"] = simulator
+                if display_simulator:
+                    assert display_simulator != os.getenv("HANDY_TEST_SIMULATOR")
+                    viewer = dict(os.environ, HANDY_TEST_PORT=port.read_text(), HANDY_TEST_DIR=str(tmp_path),
+                                  HANDY_TEST_SIMULATOR=display_simulator)
                     cmd, cwd = swift_client_command("PCSessionTests.testAppleCompanionDisplay", viewer)
-                else:
-                    cmd = mac_test_command("PCSessionTests.testAppleCompanionDisplay")
-                    cwd = ROOT
-                display = stack.enter_context(subprocess.Popen(cmd, env=viewer, cwd=cwd))
+                    display = stack.enter_context(subprocess.Popen(cmd, env=viewer, cwd=cwd))
                 deadline = time.monotonic() + 90
                 while not (tmp_path / "invited").exists():
-                    assert child.poll() is None and display.poll() is None and time.monotonic() < deadline
+                    assert child.poll() is None and (not display or display.poll() is None) and time.monotonic() < deadline
                     time.sleep(.02)
             yield int(port.read_text())
             assert (tmp_path / "released-2").exists()
@@ -1034,6 +1052,8 @@ def mac_controller_host(tmp_path, request):
 
 
 def test_swift_mac_controller(mac_controller_host, tmp_path):
+    if mac_controller_host is None:
+        return  # Both native clients already ran within the host test.
     env = dict(os.environ, HANDY_TEST_DIR=str(tmp_path), HANDY_TEST_PORT=str(mac_controller_host))
     command, root = swift_client_command("PCSessionTests.testAppleControllerClient", env)
     subprocess.run(command, env=env, cwd=root, check=True, timeout=90)
@@ -1088,7 +1108,7 @@ def test_windows_mac_controller(mac_controller_host, tmp_path, monkeypatch):
 
 def test_mac_receiver(tmp_path, monkeypatch):
     from PIL import Image
-    from tests.test_apple_interop_fixture import verify_apple_sessions
+    from tests.test_apple_interop_fixture import CURRENT_DESKTOP_CAPABILITIES, verify_apple_sessions
     from windows import pc_client, pc_pairing
     from windows.pc_client import Peer, PeerError
     from windows.pc_desktop import Decoder, configuration
@@ -1178,7 +1198,7 @@ def test_mac_receiver(tmp_path, monkeypatch):
                 channel.send(configuration("office"))
                 ready = channel.receive("ready")
                 assert ready["codec"] == "adaptive-v3" and ready["platform"] == "macos"
-                assert ready["capabilities"] == ["input", "files-v1", "files-v2", "reconfigure"]
+                assert ready["capabilities"] == CURRENT_DESKTOP_CAPABILITIES
                 assert ready["fps_limit"] == 30
                 assert channel.receive("state")["display"]
                 decoder = Decoder()

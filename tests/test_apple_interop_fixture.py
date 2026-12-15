@@ -12,10 +12,13 @@ from windows.pc_desktop import Decoder, configuration
 FIXTURE = Path(__file__).resolve().parents[1] / "docs/protocol/apple-pc-v3-sessions.json"
 
 
+# This synthetic desktop grants files and input, with clipboard and video off.
+CURRENT_DESKTOP_CAPABILITIES = ["input", "files-v1", "files-v2", "reconfigure"]
+
+
 def verify_apple_sessions(sessions, *, current_host=False):
-    # The original public trace predates files-v2 and 30 fps. Keep both capability
-    # lists exact, including the absence of clipboard permission.
-    expected = ["input", "files-v1"] + (["files-v2"] if current_host else [])
+    # Preserve the exact legacy trace while checking the current live receiver.
+    expected = CURRENT_DESKTOP_CAPABILITIES if current_host else ["input", "files-v1"]
     assert [s["scenario"] for s in sessions] == [
         "pair_denied", "pair_allowed", "files_list", "display_stop"]
     hosts, identities, nonces = set(), set(), set()
@@ -90,6 +93,8 @@ def verify_apple_sessions(sessions, *, current_host=False):
             assert actions == ["hello", "pc_auth", "files", "list", "end"]
         else:
             assert case["codec"] == "adaptive-v3"
+            if current_host:
+                assert capabilities
             assert actions[:5] == ["hello", "pc_auth", "config", "ready", "state"]
             extra = ["config", "video_error"] if capabilities else []
             cursor_update = ["F", "ack"] if capabilities else []

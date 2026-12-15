@@ -374,7 +374,7 @@ Apple 查看器只在本机计算，沿用现有消息和确认时机。累计�
 
 - `swift test --package-path ipad --filter 'MacInputOwnershipTests|TransferPermissionTests.testCompanion'` 检查键位别名、拖拽互斥、异常断线、拒绝跨角色、撤销、授权过期和主桌面断开。超时用例将邀请期限缩短到 1 秒，同时验证待确认的请求不会延长期限。
 - `python -m pytest -q scripts/test_apple_loopback.py::test_swift_mac_controller scripts/test_apple_loopback.py::test_windows_mac_controller` 分别执行单控制器和双设备两组。双设备测试中，独立 Swift 查看器收到 128 × 64 合成图并确认首帧后，测试主机才邀请另一台设备。控制端移动光标、滚动、按键、按住鼠标按钮、发送文字并断开，之后以同一身份重连发送含换行和 emoji 的文字。初始光标为 (17, 6)，控制端将其移至 (29, 0)。从构建 22 起，两次连接之间还会切换到 64 × 128 测试图。查看器在第二次断开后仍须收到光标位于 (63, 29) 的纵向画面。
-- [双模拟器命令](../apple-prototype.md#验证和限制)使用 `HANDY_TEST_DISPLAY_SIMULATOR` 指定显示端、`HANDY_TEST_SIMULATOR` 指定控制端。省略两者时使用独立 Mac 测试进程。iPad 和 iPhone 模拟器互换角色均已通过。检查的是本机 TLS、解码和合成输入。未测移动真机、物理显示刷新或 Windows 跨机控制。
+- [低负载回环](../apple-prototype.md#验证和限制)默认在一个 Mac XCTest 进程中保留独立的临时身份与 TLS 会话。指定模拟器时，`HANDY_TEST_DISPLAY_SIMULATOR` 选择显示端，`HANDY_TEST_SIMULATOR` 选择控制端。低负载验证时一次最多指定一台。此前的 iPad 和 iPhone 模拟器互换角色均已通过。检查的是本机 TLS、解码和合成输入。未测移动真机、物理显示刷新或 Windows 跨机控制。
 
 ## 构建 22 的画面尺寸变化
 
