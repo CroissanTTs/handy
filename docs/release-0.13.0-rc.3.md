@@ -27,4 +27,4 @@
 - 若主窗口提示「文件访问 · 检查」或「文件访问 · 重试」，请检查本机授权记录或写入权限。收回写入失败时，退出前务必重试，避免下次启动重新加载旧授权。
 - 此版本沿用上一版的画面、手势与网络设置。验证使用临时身份、回环连接、模拟磁盘、隐藏的 Windows 测试窗口和专用 Android 模拟器。真实设备、系统文件选择器和不同磁盘的访问权限仍需在目标环境核对。
 
-详见[文件协议、边界和测试](files-v2.md)及[Android 调试说明](../tests/android/README.md)。
+详见[文件协议、边界和测试](files-v2.md)、[Android 调试说明](../tests/android/README.md)和[Apple 控制端兼容补丁](collaboration/apple-local-files.md)。

@@ -8,6 +8,8 @@ docs/benchmarks/handy-012.html
 docs/benchmarks/handy-comparison.html
 docs/benchmarks/office-cadence-v0.8.0.json
 docs/collaboration/README.md
+docs/collaboration/apple-local-files.md
+docs/collaboration/apple-local-files.patch
 docs/collaboration/mac-native-input.md
 docs/collaboration/mac-native-input.patch
 docs/collaboration/windows-status.json

@@ -1,0 +1,920 @@
+diff --git a/AppleApp/Handy/FileBrowser.swift b/AppleApp/Handy/FileBrowser.swift
+--- a/AppleApp/Handy/FileBrowser.swift
++++ b/AppleApp/Handy/FileBrowser.swift
+@@ -11,7 +11,6 @@
+ protocol DeviceFileBrowserClient: FileBrowserClient {
+     var browser: Bool { get }
+     func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing
+-    func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess
+     func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String
+     func download(_ name: String, from location: PCFileLocation, to folder: URL,
+                   progress: @escaping FileProgress) async throws -> String
+@@ -24,15 +23,15 @@
+     let address: String
+     let model: FileBrowserModel
+ 
+-    @MainActor init(address: String, client: any FileBrowserClient, allowDiskRequests: Bool = true) {
++    @MainActor init(address: String, client: any FileBrowserClient) {
+         self.address = address
+-        model = FileBrowserModel(client, allowDiskRequests: allowDiskRequests)
++        model = FileBrowserModel(client)
+     }
+ }
+ 
+ @MainActor
+ final class FileBrowserModel: ObservableObject {
+-    private enum Phase { case idle, listing, uploading, downloading, refreshingAfterSave, requesting, verifying }
++    private enum Phase { case idle, listing, uploading, downloading, refreshingAfterSave }
+     private let client: any FileBrowserClient
+     private let browser: (any DeviceFileBrowserClient)?
+     @Published private(set) var location: PCFileLocation?
+@@ -52,13 +51,10 @@
+     private var operation: Task<Void, Never>?
+     private var token = UUID()
+     private var closed = false
+-    private var allowDiskRequests: Bool
+-    private var hasFileGrant = false
+     private var deviceWritable = false
+     private var usedBrowser = false
+ 
+-    init(_ client: any FileBrowserClient, allowDiskRequests: Bool = true) {
+-        self.allowDiskRequests = allowDiskRequests
++    init(_ client: any FileBrowserClient) {
+         self.client = client
+         browser = client as? any DeviceFileBrowserClient
+         legacy = browser?.browser != true
+@@ -67,10 +63,6 @@
+ 
+     var busy: Bool { phase != .idle }
+     var canUpload: Bool { !busy && !closed && writable && (legacy || location != nil) }
+-    var canRequestDisk: Bool {
+-        guard allowDiskRequests, !busy, !closed, hasFileGrant, !legacy, unconfirmedName == nil else { return false }
+-        return !deviceWritable
+-    }
+     var hasParent: Bool { location != nil && (device || location?.path.isEmpty == false) }
+     var trail: [String] {
+         guard let location else { return [legacy ? "传输目录" : "所有位置"] }
+@@ -81,8 +73,6 @@
+         return progress.completed == progress.total
+     }
+     var cancelTitle: String {
+-        if phase == .requesting { return "取消申请" }
+-        if phase == .verifying { return "停止核对" }
+         if phase == .refreshingAfterSave { return "停止刷新" }
+         return awaitingReceipt ? "停止等待" : "取消"
+     }
+@@ -119,7 +109,6 @@
+     }
+ 
+     private func discardLocations() {
+-        hasFileGrant = false
+         deviceWritable = false
+         writable = false
+         device = false
+@@ -130,51 +119,17 @@
+         offerLegacy = false
+     }
+ 
+-    /// A receipt can never unlock an existing directory or repeat a transfer.
+-    /// Only explicitly opening a root from the new listing permits a file action.
+-    func requestDiskAccess(writable: Bool) {
+-        guard canRequestDisk, let browser, !device || writable else { return }
+-        let choice = writable ? "上传和下载" : "只读浏览"
+-        run(.requesting, "申请\(choice)，等待对方在电脑上确认，最长 60 秒…") { model, _ in
+-            let answer = try await browser.requestDiskAccess(writable: writable)
+-            try Task.checkCancellation()
+-            switch answer {
+-            case .granted(let canWrite):
+-                model.discardLocations()
+-                model.phase = .verifying
+-                model.status = "对方已回复，正在重新核对磁盘权限…"
+-                try await model.update(nil, offset: 0, reviewedWrite: canWrite)
+-                let writableRoot = model.entries.contains { $0.root?.writable == true }
+-                if !writableRoot { return "当前磁盘只读，请选择位置下载文件" }
+-                return "已获临时磁盘访问，请选择位置，上传以各目录权限为准"
+-            case .denied:
+-                model.hasError = true
+-                return "对方未同意磁盘申请，原有文件权限不变"
+-            case .expired:
+-                model.hasError = true
+-                return "申请已过期。请先确认对方能在电脑上审批"
+-            case .busy:
+-                model.hasError = true
+-                return "对方正在处理其他申请，稍后可手动申请"
+-            case .unsupported:
+-                model.hasError = true
+-                model.allowDiskRequests = false
+-                return "此版本不支持在线申请，请在对方电脑本机开放磁盘，再刷新位置"
+-            }
+-        }
+-    }
+-
+-    private func update(_ target: PCFileLocation?, offset: Int, reviewedWrite: Bool? = nil) async throws {
++    /// Never reinterpret an upload receipt or stale folder as a new destination.
++    func refreshPermissions() {
++        if legacy || unconfirmedName != nil { load(0) }
++        else { show(nil) }
++    }
++
++    private func update(_ target: PCFileLocation?, offset: Int) async throws {
+         let page: PCFilePage
+         if let browser, !legacy {
+-            let listing = try await browser.browse(target, offset: offset, requiringDevice: reviewedWrite != nil)
++            let listing = try await browser.browse(target, offset: offset, requiringDevice: target != nil && device)
+             try Task.checkCancellation()
+-            if let reviewedWrite {
+-                guard listing.device, listing.location == nil,
+-                      reviewedWrite || !listing.deviceWritable
+-                else { throw TransferError.permission }
+-            }
+-            hasFileGrant = true
+             usedBrowser = true
+             location = listing.location
+             device = listing.device
+@@ -209,11 +164,16 @@
+             if model.unconfirmedName != nil {
+                 return "请核对文件名、大小和带编号的副本。刷新列表不会重新上传。"
+             }
+-            if model.device && model.location == nil { return "请选择要浏览的位置" }
++            if model.device && model.location == nil {
++                return model.deviceWritable ? "请选择要浏览的位置，上传以目录权限为准" : "已开放磁盘，只读，可浏览和下载"
++            }
+             if model.legacy { return "旧版传输目录 · 仅显示普通文件" }
++            if !model.device {
++                let scope = model.writable ? "仅传输目录" : "传输目录只读"
++                return scope + " · 请在被控电脑的「文件访问」或「共享此 Mac」中授权，再刷新位置"
++            }
+             if !model.writable { return model.entries.isEmpty ? "当前只读，本页没有可用文件" : "当前只读，可下载文件" }
+             if model.entries.isEmpty { return "本页没有可用文件" }
+-            if !model.device { return "仅传输目录 · 其他位置需在被控端临时开放" }
+             return "选择文件下载，上传同名文件时自动编号"
+         }
+     }
+@@ -303,8 +263,6 @@
+                 self.status = try await action(self) { sent, total in sender.yield((sent, total)) }
+             } catch is CancellationError {
+                 switch self.phase {
+-                case .requesting: self.status = "已取消申请。若对方已确认，请刷新核对位置"
+-                case .verifying: self.status = "已停止核对，请刷新位置确认权限"
+                 case .uploading: self.status = "已取消上传"
+                 case .downloading: self.status = "已取消下载，未保存新文件"
+                 default: self.status = "已取消刷新"
+@@ -316,16 +274,8 @@
+                 if (self.usedBrowser && transfer == .permission) || self.certificateChange != nil || transfer == .identity {
+                     self.discardLocations()
+                 }
+-                if self.certificateChange == nil, transfer != .identity, self.phase == .verifying {
+-                    self.status = "磁盘权限已变化或位置核对失败，请刷新。未开始传输"
+-                } else if self.phase == .requesting && transfer == .timeout {
+-                    self.status = "磁盘申请超时，请刷新位置核对结果"
+-                } else if self.phase == .requesting && transfer == .peer {
+-                    self.status = "申请未完成，请在对方电脑本机核对文件权限"
+-                } else {
+-                    self.status = self.certificateChange?.description ?? transfer?.errorDescription
+-                        ?? "文件不可用或连接失败，请刷新重试"
+-                }
++                self.status = self.certificateChange?.description ?? transfer?.errorDescription
++                    ?? "文件不可用或连接失败，请刷新重试"
+             }
+         }
+     }
+@@ -358,7 +308,6 @@
+     @State private var pickedLegacy = false
+     @State private var appeared = false
+     @State private var failedSelection = false
+-    @State private var requestingDisk = false
+ 
+     init(target: FileTarget) {
+         address = target.address
+@@ -440,17 +389,6 @@
+             }
+         }
+         .alert("无法读取所选文件或文件夹", isPresented: $failedSelection) { Button("好") {} }
+-        .confirmationDialog("申请临时磁盘访问", isPresented: $requestingDisk, titleVisibility: .visible) {
+-            if !model.device {
+-                Button("只读浏览") { model.requestDiskAccess(writable: false) }
+-                    .accessibilityIdentifier("files.askRead")
+-            }
+-            Button("申请上传和下载") { model.requestDiskAccess(writable: true) }
+-                .accessibilityIdentifier("files.askWrite")
+-            Button("取消", role: .cancel) {}
+-        } message: {
+-            Text("由对方在电脑上选择范围和时间，审批期间远程操作会暂停。上传需要单独批准。")
+-        }
+     }
+ 
+     private var controls: some View {
+@@ -504,16 +442,16 @@
+             .disabled(!model.canUpload)
+             .accessibilityIdentifier("files.upload")
+         }
+-        Button(model.unconfirmedName == nil ? "刷新" : "刷新核对") { model.load(0) }
+-            .buttonStyle(.bordered)
+-            .accessibilityIdentifier("files.refresh")
+-        if model.canRequestDisk {
+-            Button { requestingDisk = true } label: {
+-                Text(model.device ? "申请上传" : "申请磁盘访问").fixedSize()
+-            }
+-            .buttonStyle(.bordered)
+-            .accessibilityIdentifier("files.askAccess")
+-            .accessibilityHint("申请对方临时开放本地磁盘，等待对方在电脑上确认")
++        if model.legacy || model.location != nil || model.unconfirmedName != nil {
++            Button(model.unconfirmedName == nil ? "刷新目录" : "刷新核对") { model.load(0) }
++                .buttonStyle(.bordered)
++                .accessibilityIdentifier("files.refresh")
++        }
++        if !model.legacy && model.unconfirmedName == nil {
++            Button("刷新位置") { model.refreshPermissions() }
++                .buttonStyle(.bordered)
++                .accessibilityIdentifier("files.locations")
++                .accessibilityHint("读取被控端为当前配对设备开放的位置，不会重新上传文件")
+         }
+     }
+ 
+diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
+--- a/AppleApp/Handy/Remote.swift
++++ b/AppleApp/Handy/Remote.swift
+@@ -721,8 +721,7 @@
+                                     client: PCFiles(host: address, pin: pin, identity: identity,
+                                                     port: port, preference: activePreference,
+                                                     browser: features?.fileBrowser ?? false,
+-                                                    reportCertificateChanges: true),
+-                                    allowDiskRequests: features?.macOS != true)
++                                                    reportCertificateChanges: true))
+         } catch { status = "无法访问钥匙串，请检查设备权限" }
+     }
+ 
+diff --git a/ipad/Sources/OfficeDisplayCore/PCDiskAccess.swift b/ipad/Sources/OfficeDisplayCore/PCDiskAccess.swift
+deleted file mode 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCDiskAccess.swift
++++ /dev/null
+@@ -1,65 +0,0 @@
+-import Foundation
+-
+-/// Result of a single local review. It cannot authorize a file operation.
+-/// Only a new signed files-v2 connection supplies the effective scope.
+-public enum PCDiskAccess: Equatable, Sendable {
+-    case granted(writable: Bool)
+-    case denied, busy, expired, unsupported
+-}
+-
+-struct PCDiskReview {
+-    private struct Reply: Decodable {
+-        let type: String
+-        let result, message: String?
+-        let writable: Bool?
+-        let code: Int?
+-    }
+-
+-    let deadline: DispatchTime
+-    private let mayWrite: Bool
+-    private var remaining = 120
+-
+-    init(writable: Bool, alreadyWritable: Bool, now: DispatchTime = .now()) {
+-        // The Windows host allows 60 seconds for a local decision. Include
+-        // five seconds for delivery. Heartbeats never renew this deadline.
+-        deadline = now + .seconds(65)
+-        mayWrite = writable || alreadyWritable
+-    }
+-
+-    static func request(writable: Bool) throws -> Data {
+-        try OfficeWire.message(["type": "request_access", "writable": writable])
+-    }
+-
+-    mutating func accept(_ data: Data, at now: DispatchTime = .now()) throws -> PCDiskAccess? {
+-        guard remaining > 0 else { throw TransferError.protocolViolation }
+-        let budget = remaining - 1
+-        remaining = 0
+-        guard now < deadline else { throw TransferError.timeout }
+-        guard let reply = try? JSONDecoder().decode(Reply.self, from: data),
+-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+-        else { throw TransferError.protocolViolation }
+-        let keys = Set(object.keys)
+-        switch reply.type {
+-        case "waiting" where keys == ["type"]:
+-            guard budget > 0 else { throw TransferError.timeout }
+-            remaining = budget
+-            return nil
+-        case "error" where keys == ["type", "code"] || keys == ["type", "code", "message"]:
+-            guard let code = reply.code, code < 0 else { throw TransferError.protocolViolation }
+-            if code == -2 || code == -4 { throw TransferError.permission }
+-            if code == -7 && reply.message == "invalid_request" { return .unsupported }
+-            throw TransferError.peer
+-        case "access" where keys == ["type", "result", "writable"]:
+-            guard let writable = reply.writable, !writable || (mayWrite && reply.result == "granted")
+-            else { throw TransferError.protocolViolation }
+-            switch reply.result {
+-            case "granted": return .granted(writable: writable)
+-            case "denied": return .denied
+-            case "expired": return .expired
+-            case "busy": return .busy
+-            default: throw TransferError.protocolViolation
+-            }
+-        default: throw TransferError.protocolViolation
+-        }
+-    }
+-}
+diff --git a/ipad/Sources/OfficeDisplayCore/PCFiles.swift b/ipad/Sources/OfficeDisplayCore/PCFiles.swift
+--- a/ipad/Sources/OfficeDisplayCore/PCFiles.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCFiles.swift
+@@ -201,21 +201,6 @@
+         return try await withChannel { channel, _ in
+             try await channel.message(["type": "list", "offset": offset])
+             return try await channel.page(tree: false)
+-        }
+-    }
+-
+-    /// Never reuse a review channel for browsing. A cancelled or denied request
+-    /// must not start another operation, including a legacy probe.
+-    public func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess {
+-        try await withChannel(.fileBrowser) { channel, grant in
+-            var review = PCDiskReview(writable: writable,
+-                                      alreadyWritable: grant.scope == "device" && grant.writable == true)
+-            try await channel.send(PCDiskReview.request(writable: writable), timeout: 10)
+-            while true {
+-                let data = try await channel.json(deadline: review.deadline)
+-                try Task.checkCancellation()
+-                if let result = try review.accept(data) { return result }
+-            }
+         }
+     }
+ 
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/PCDiskAccessTests.swift b/ipad/Tests/OfficeDisplayCoreTests/PCDiskAccessTests.swift
+deleted file mode 100644
+--- a/ipad/Tests/OfficeDisplayCoreTests/PCDiskAccessTests.swift
++++ /dev/null
+@@ -1,89 +0,0 @@
+-import CryptoKit
+-import XCTest
+-@testable import OfficeDisplayCore
+-
+-final class PCDiskAccessTests: XCTestCase {
+-    private func packet(_ result: String, _ write: Bool) throws -> Data {
+-        try JSONSerialization.data(withJSONObject: ["type": "access", "result": result, "writable": write])
+-    }
+-
+-    func testCanOnlyAskForAReviewWithoutChoosingScopeDurationOrTarget() throws {
+-        for write in [false, true] {
+-            let request = try PCDiskReview.request(writable: write)
+-            let header = try OfficeWire.header(request.prefix(5))
+-            XCTAssertEqual(header.kind, .json)
+-            XCTAssertEqual(header.payloadBytes, request.count - 5)
+-            let body = try JSONSerialization.jsonObject(with: request.dropFirst(5)) as? NSDictionary
+-            XCTAssertEqual(body, ["type": "request_access", "writable": write])
+-        }
+-    }
+-
+-    func testWaitingAndImmediateAccessHaveTheSameTerminalRules() throws {
+-        for (value, expected) in [("busy", PCDiskAccess.busy), ("expired", .expired), ("denied", .denied),
+-                                  ("granted", .granted(writable: false))] {
+-            var request = PCDiskReview(writable: true, alreadyWritable: false)
+-            XCTAssertNil(try request.accept(Data(#"{"type":"waiting"}"#.utf8)))
+-            XCTAssertEqual(try request.accept(packet(value, false)), expected)
+-            XCTAssertThrowsError(try request.accept(packet("granted", true)))
+-        }
+-        for (ask, existing) in [(false, true), (true, false), (true, true)] {
+-            var request = PCDiskReview(writable: ask, alreadyWritable: existing)
+-            XCTAssertEqual(try request.accept(packet("granted", true)), .granted(writable: true))
+-        }
+-    }
+-
+-    func testInvalidResponsesCannotIncreasePrivileges() throws {
+-        for value in [
+-            #"{"type":"access","result":"granted","writable":true}"#,
+-            #"{"type":"access","result":"granted","writable":0}"#,
+-            #"{"type":"access","result":"granted","writable":"false"}"#,
+-            #"{"type":"access","result":"granted","writable":false,"seconds":120}"#,
+-            #"{"type":"access","result":"granted"}"#,
+-            #"{"type":"access","result":"auto","writable":false}"#,
+-            #"{"type":"waiting","writable":true}"#,
+-            #"{"type":"root","id":"C"}"#,
+-            #"{"type":"error","code":-7,"message":"invalid_request","result":"granted"}"#
+-        ] {
+-            var review = PCDiskReview(writable: false, alreadyWritable: false)
+-            XCTAssertThrowsError(try review.accept(Data(value.utf8))) {
+-                XCTAssertEqual($0 as? TransferError, .protocolViolation)
+-            }
+-        }
+-        for result in ["denied", "busy", "expired"] {
+-            var review = PCDiskReview(writable: true, alreadyWritable: false)
+-            XCTAssertThrowsError(try review.accept(packet(result, true)))
+-        }
+-    }
+-
+-    func testUnknownOperationIsDistinctFromRevocationAndWaitingCannotExtendTheDeadline() throws {
+-        var unsupported = PCDiskReview(writable: false, alreadyWritable: false)
+-        XCTAssertEqual(try unsupported.accept(Data(#"{"type":"error","code":-7,"message":"invalid_request"}"#.utf8)),
+-                       .unsupported)
+-        for code in [-2, -4] {
+-            let failure = try JSONSerialization.data(withJSONObject: ["type": "error", "code": code])
+-            var denied = PCDiskReview(writable: true, alreadyWritable: false)
+-            XCTAssertThrowsError(try denied.accept(failure)) { XCTAssertEqual($0 as? TransferError, .permission) }
+-        }
+-        let start = DispatchTime.now()
+-        var pending = PCDiskReview(writable: true, alreadyWritable: false, now: start)
+-        let waiting = Data(#"{"type":"waiting"}"#.utf8)
+-        for t in stride(from: 0, through: 60, by: 2) {
+-            XCTAssertNil(try pending.accept(waiting, at: start + .seconds(t)))
+-        }
+-        XCTAssertEqual(pending.deadline, start + .seconds(65))
+-        XCTAssertThrowsError(try pending.accept(packet("granted", true), at: start + .seconds(65))) {
+-            XCTAssertEqual($0 as? TransferError, .timeout)
+-        }
+-        var flood = PCDiskReview(writable: false, alreadyWritable: false)
+-        for _ in 1..<120 { XCTAssertNil(try flood.accept(waiting)) }
+-        XCTAssertThrowsError(try flood.accept(waiting)) { XCTAssertEqual($0 as? TransferError, .timeout) }
+-    }
+-
+-    func testLegacyCannotRequestDeviceAccess() async throws {
+-        let legacy = PCFiles(host: "127.0.0.1", pin: "", identity: .init(), port: 0, browser: false)
+-        do {
+-            _ = try await legacy.requestDiskAccess(writable: true)
+-            XCTFail("Legacy file browser may not request a volume")
+-        } catch { XCTAssertEqual(error as? TransferError, .permission) }
+-    }
+-}
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift b/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift
+@@ -41,8 +41,6 @@
+         do { _ = try await client.list(); XCTFail("Missing explicit folder permission") }
+         catch TransferError.permission {}
+         do { _ = try await client.browse(nil); XCTFail("Missing browser permission") }
+-        catch TransferError.permission {}
+-        do { _ = try await client.requestDiskAccess(writable: false); XCTFail("Missing file permission") }
+         catch TransferError.permission {}
+     }
+ 
+@@ -59,11 +57,9 @@
+         for writable in [true, false] {
+             let (receiver, files, _, _, _) = try await fixture(folder: root, display: false, fileWrite: writable)
+             defer { receiver.stop() }
+-            let review = try await files.requestDiskAccess(writable: true)
+-            XCTAssertEqual(review, .unsupported)
+             do {
+                 _ = try await files.browse(nil, requiringDevice: true)
+-                XCTFail("Local-only Mac share must not return a different root after an access request")
++                XCTFail("Transfer-only permission must not satisfy a device listing")
+             } catch TransferError.permission {}
+             let listing = try await files.browse(nil)
+             XCTAssertFalse(listing.device)
+diff --git a/scripts/MacConnectionCheck.swift b/scripts/MacConnectionCheck.swift
+--- a/scripts/MacConnectionCheck.swift
++++ b/scripts/MacConnectionCheck.swift
+@@ -37,7 +37,7 @@
+     }
+ 
+     // This process runs in a temporary directory with a synthetic, paired receiver.
+-    static func exerciseDiskReview(_ model: FileBrowserModel) async throws {
++    static func exerciseLocalFiles(_ model: FileBrowserModel) async throws {
+         func idle() async throws { try await waitFor { !model.busy } }
+         func open(root: String? = nil, name: String = "") async throws {
+             guard let row = model.entries.first(where: { root != nil ? $0.root?.root == root : $0.name == name }) else {
+@@ -47,23 +47,8 @@
+             try await idle()
+             try require(!model.hasError && model.device, "Cannot open approved location")
+         }
+-        for (writable, hint) in [(false, "未同意"), (true, "处理其他"), (false, "过期")] {
+-            try require(model.canRequestDisk, "Disk request not available")
+-            model.requestDiskAccess(writable: writable)
+-            try await idle()
+-            try require(model.hasError && model.status.contains(hint) && !model.device &&
+-                        model.entries.contains { $0.name == "example.txt" }, "Incorrect unsuccessful review")
+-        }
+-        model.requestDiskAccess(writable: true)
+-        try await waitFor { FileManager.default.fileExists(atPath: "review-ready") }
+-        model.cancel()
+-        try await waitFor { !model.busy && FileManager.default.fileExists(atPath: "review-ended") }
+-        try require(model.status.contains("取消申请") && !model.device, "Review remained active after cancel")
+-
+-        model.requestDiskAccess(writable: true)
+-        try await idle()
+-        try require(model.device && !model.canUpload && model.canRequestDisk &&
+-                    !model.entries.contains { $0.root?.writable == true }, "Read-only decision was widened")
++        try require(!model.hasError && !model.legacy && model.device && !model.canUpload &&
++                    !model.entries.contains { $0.root?.writable == true }, "Initial saved read-only permission")
+         try await open(root: "V")
+         try await open(name: "项目")
+         let upload = URL(fileURLWithPath: "upload.bin")
+@@ -78,17 +63,17 @@
+         let bytes = try Data(contentsOf: output.appendingPathComponent(sample.name))
+         try require(!model.hasError && bytes == Data("read-me".utf8), "Download failed")
+ 
+-        model.requestDiskAccess(writable: true)
++        model.refreshPermissions()
+         try await idle()
+         try require(!model.hasError && model.device && model.location == nil && !model.canUpload,
+-                    "Write request did not return to the root chooser")
++                    "Host-side change did not return to the root chooser")
+         try await open(root: "R")
+-        try require(!model.canUpload && !model.canRequestDisk, "Read-only volume offered write escalation")
++        try require(!model.canUpload, "Read-only volume offered upload")
+         model.goUp()
+         try await idle()
+         try await open(root: "V")
+         try await open(name: "项目")
+-        try require(model.canUpload, "Fresh write approval unavailable")
++        try require(model.canUpload, "Missing local write permission")
+         model.transfer(selected: upload, download: nil)
+         try await idle()
+         try require(model.hasError && model.status.contains("已校验并保存") && model.entries.isEmpty &&
+@@ -400,17 +385,12 @@
+                 guard let model = remote.fileTarget?.model else { throw Failure(reason: "Missing file browser") }
+                 model.load(0)
+                 try await waitFor { !model.busy }
+-                try require(!model.hasError && !model.legacy && !model.device &&
+-                            model.entries.contains(where: { $0.name == "example.txt" }),
+-                            "Windows v2 transfer directory unavailable")
+-                if ProcessInfo.processInfo.environment["HANDY_PC_REVIEW_FIXTURE"] == "1" {
+-                    try await exerciseDiskReview(model)
+-                } else if ProcessInfo.processInfo.environment["HANDY_PC_STYLED_FIXTURE"] == "1" {
+-                    model.requestDiskAccess(writable: false)
+-                    try await waitFor { !model.busy }
+-                    try require(model.hasError && !model.canRequestDisk && !model.offerLegacy &&
+-                                model.status.contains("本机") && model.entries.first?.name == "example.txt",
+-                                "Unsupported receiver did not preserve transfer-only scope")
++                if ProcessInfo.processInfo.environment["HANDY_PC_LOCAL_FILES_FIXTURE"] == "1" {
++                    try await exerciseLocalFiles(model)
++                } else {
++                    try require(!model.hasError && !model.legacy && !model.device &&
++                                model.entries.contains(where: { $0.name == "example.txt" }),
++                                "Windows v2 transfer directory unavailable")
+                 }
+                 remote.fileTarget = nil
+             }
+diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
+--- a/scripts/MacEntryCheck.swift
++++ b/scripts/MacEntryCheck.swift
+@@ -301,15 +301,7 @@
+             var revoked = false
+             var device = true
+             var allowWrite = true
+-            var waits = false
+-            var receipt = PCDiskAccess.denied
+-            var requests = [Bool]()
+             var probes = [Bool]()
+-            func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess {
+-                requests.append(writable)
+-                if waits { try? await Task.sleep(nanoseconds: 4_000_000_000) }
+-                return receipt
+-            }
+             func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing {
+                 probes.append(requiringDevice)
+                 guard !revoked, !requiringDevice || device else { throw TransferError.permission }
+@@ -353,84 +345,41 @@
+             guard ready() else { throw Failure("File state did not settle") }
+         }
+         let selection = FileManager.default.temporaryDirectory.appendingPathComponent("测试.bin")
+-        let request = BrowserProbe()
+-        request.device = false
+-        let requesting = FileBrowserModel(request)
+-        guard !requesting.canRequestDisk else { throw Failure("Offered access before a signed file listing") }
+-        requesting.load(0)
+-        try waitUntil { !requesting.busy }
+-        guard requesting.canRequestDisk, requesting.canUpload else { throw Failure("Transfer grant missing") }
+-        for decision in [PCDiskAccess.denied, .expired, .busy] {
+-            request.receipt = decision
+-            requesting.requestDiskAccess(writable: false)
+-            requesting.requestDiskAccess(writable: true)
+-            try waitUntil { !requesting.busy }
+-            guard requesting.hasError, requesting.canUpload, requesting.canRequestDisk, request.probes == [false],
+-                  request.requests.last == false, requesting.location?.root == "transfer", !requesting.offerLegacy
+-            else { throw Failure("Denied review changed the original folder or retried") }
+-        }
+-        request.receipt = .granted(writable: true)
+-        request.waits = true
+-        requesting.requestDiskAccess(writable: true)
+-        try waitUntil { request.requests.count == 4 }
+-        guard !requesting.canUpload, requesting.cancelTitle == "取消申请" else { throw Failure("Review not isolated") }
+-        requesting.cancel()
+-        try waitUntil { !requesting.busy }
+-        guard request.probes == [false], !requesting.device, requesting.status.contains("已取消申请") else {
+-            throw Failure("Delayed grant was accepted after cancellation")
+-        }
+-        request.waits = false
+-        requesting.requestDiskAccess(writable: true)
+-        try waitUntil { !requesting.busy }
+-        guard request.probes == [false, true], requesting.entries.isEmpty, !requesting.canUpload,
+-              !requesting.offerLegacy, requesting.hasError, !requesting.device else {
+-            throw Failure("Grant receipt bypassed fresh device authentication")
+-        }
+-        requesting.load(0)
+-        try waitUntil { !requesting.busy }
+-        request.receipt = .granted(writable: false)
+-        request.device = true
+-        request.allowWrite = false
+-        requesting.requestDiskAccess(writable: true)
+-        try waitUntil { !requesting.busy }
+-        guard requesting.device, requesting.canRequestDisk, requesting.entries.count == 2,
+-              !requesting.entries.contains(where: { $0.root?.writable == true }),
+-              requesting.status.contains("只读"), request.probes.last == true else {
+-            throw Failure("Read-only response to a write request must stay read-only")
+-        }
+-        requesting.open(requesting.entries[1])
+-        try waitUntil { !requesting.busy }
+-        requesting.transfer(selected: selection, download: nil)
+-        guard request.writes.isEmpty, !requesting.canUpload else { throw Failure("Read-only write") }
+-        request.receipt = .granted(writable: true)
+-        request.allowWrite = true
+-        requesting.requestDiskAccess(writable: true)
+-        try waitUntil { !requesting.busy }
+-        guard requesting.location == nil, requesting.entries.last?.root?.writable == true,
+-              !requesting.canRequestDisk, request.writes.isEmpty else { throw Failure("Changed grant reused folder") }
+-        requesting.open(requesting.entries[1])
+-        try waitUntil { !requesting.busy }
+-        guard requesting.canUpload else { throw Failure("Fresh writable root missing") }
+-        request.revoked = true
+-        requesting.load(0)
+-        try waitUntil { !requesting.busy }
+-        guard requesting.location == nil, requesting.entries.isEmpty, !requesting.canUpload, !requesting.offerLegacy,
+-              requesting.hasError, request.legacyRequests == 0 else { throw Failure("Revoked disk still actionable") }
+-        request.revoked = false
+-        request.device = false
+-        requesting.load(0)
+-        try waitUntil { !requesting.busy }
+-        request.receipt = .unsupported
+-        requesting.requestDiskAccess(writable: false)
+-        try waitUntil { !requesting.busy }
+-        guard !requesting.canRequestDisk, !requesting.offerLegacy, requesting.status.contains("本机"),
+-              request.legacyRequests == 0 else { throw Failure("Unsupported request downgraded to files-v1") }
+-        let mac = FileBrowserModel(request, allowDiskRequests: false)
+-        mac.load(0)
+-        try waitUntil { !mac.busy }
+-        guard !mac.canRequestDisk, !FileBrowserModel(FileProbe.interrupted).canRequestDisk
+-        else { throw Failure("Review on a known manual-only receiver") }
+-        print("Disk request denial, cancellation, fresh permission, upgrade and withdrawal passed")
++        let local = BrowserProbe()
++        local.device = false
++        let saved = FileBrowserModel(local)
++        saved.load(0)
++        try waitUntil { !saved.busy }
++        guard !saved.device, saved.status.contains("文件访问") else { throw Failure("Missing local grant hint") }
++        local.device = true
++        local.allowWrite = false
++        saved.refreshPermissions()
++        try waitUntil { !saved.busy }
++        guard saved.device, !saved.canUpload, saved.entries.count == 2,
++              saved.status.contains("只读"), !saved.entries.contains(where: { $0.root?.writable == true })
++        else { throw Failure("Local read grant widened") }
++        saved.open(saved.entries[1])
++        try waitUntil { !saved.busy }
++        saved.transfer(selected: selection, download: nil)
++        guard !saved.canUpload, local.writes.isEmpty else { throw Failure("Read-only upload") }
++        local.allowWrite = true
++        saved.refreshPermissions()
++        try waitUntil { !saved.busy }
++        guard saved.location == nil, saved.entries.count == 2 else { throw Failure("No refreshed root chooser") }
++        saved.open(saved.entries[1])
++        try waitUntil { !saved.busy }
++        guard saved.canUpload else { throw Failure("Local write grant not discovered") }
++        local.device = false
++        saved.load(0)
++        try waitUntil { !saved.busy }
++        guard saved.hasError, !saved.canUpload, saved.location == nil, saved.entries.isEmpty,
++              !saved.offerLegacy, local.legacyRequests == 0, local.writes.isEmpty, local.probes.last == true
++        else { throw Failure("Revoked directory not discarded") }
++        saved.refreshPermissions()
++        try waitUntil { !saved.busy }
++        guard !saved.device, !saved.hasError, saved.location?.root == "transfer" else {
++            throw Failure("Explicit refresh did not recover the transfer location")
++        }
+ 
+         let probe = BrowserProbe()
+         let browser = FileBrowserModel(probe)
+diff --git a/scripts/check-apple-windows.py b/scripts/check-apple-windows.py
+--- a/scripts/check-apple-windows.py
++++ b/scripts/check-apple-windows.py
+@@ -14,6 +14,7 @@
+ REVIEWED_RC = "952fc753356ca8de511b7d409ec1c69b74e61d17"
+ REVIEWED_013 = "caefa1212249f0fbf26a2b0aa4bfe7356bf12e16"
+ REVIEWED_013_RC2 = "3999bd4a3d9fe4a3b8acb66dbb30d1b2bbdca997"
++REVIEWED_013_RC3 = "2f49fcce4cca65daa1054bfb5d0e9b89c82b3eeb"
+ ROOT = Path(__file__).resolve().parents[1]
+ CASES = (
+     "test_no_listener[shortcuts]",
+@@ -37,16 +38,18 @@
+     checks.add_argument("--rc13", action="store_true",
+                         help="check Windows 0.13 RC 1, including authorized styled clipboard writes in memory")
+     checks.add_argument("--rc13-2", dest="rc2", action="store_true",
+-                        help="check 0.13 RC 2 with a temporary disk review and synthetic roots")
++                        help="check Windows 0.13 RC 2 in transfer-only mode")
++    checks.add_argument("--rc13-3", dest="rc3", action="store_true",
++                        help="check Windows 0.13 RC 3 with local saved grants and synthetic roots")
+     args = parser.parse_args()
+-    styled = args.rc13 or args.rc2
++    styled = args.rc13 or args.rc2 or args.rc3
+     reviewed = REVIEWED_RC if args.rc or args.rc_media or args.rc_rate else REVIEWED
+-    for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_REVIEW_FIXTURE"):
++    for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_LOCAL_FILES_FIXTURE"):
+         os.environ.pop(flag, None)
+-    if args.rc2:
+-        os.environ["HANDY_PC_REVIEW_FIXTURE"] = "1"
++    if args.rc3:
++        os.environ["HANDY_PC_LOCAL_FILES_FIXTURE"] = "1"
+     if styled:
+-        reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
++        reviewed = REVIEWED_013_RC3 if args.rc3 else REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
+         os.environ["HANDY_PC_STYLED_FIXTURE"] = "1"
+     if args.rc or args.rc_rate or styled:
+         os.environ["HANDY_PC_SPLIT_FIXTURE"] = "1"
+@@ -78,9 +81,9 @@
+         from windows import office_server
+ 
+         modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
+-        if args.rc2:
+-            from windows import file_requests, file_grants, file_transfer
+-            modules.extend([file_requests, file_grants, file_transfer])
++        if args.rc3:
++            from windows import file_permissions, file_grants, file_transfer
++            modules.extend([file_permissions, file_grants, file_transfer])
+         if styled:
+             from windows import mobile_clipboard, pc_clipboard
+             modules.extend([mobile_clipboard, pc_clipboard])
+diff --git a/scripts/test_apple_diagnostics.py b/scripts/test_apple_diagnostics.py
+--- a/scripts/test_apple_diagnostics.py
++++ b/scripts/test_apple_diagnostics.py
+@@ -43,7 +43,7 @@
+     return program
+ 
+ 
+-def drive(program, case, folder, port, receiver=None, seen=None, closed=None, clipboard=False, review=None):
++def drive(program, case, folder, port, receiver=None, seen=None, closed=None, clipboard=False):
+     if receiver:
+         assert receiver.host == "127.0.0.1" and receiver.port == port
+     with subprocess.Popen([program, case, str(port)], cwd=folder) as child:
+@@ -57,8 +57,6 @@
+                             assert receiver.pc_pairs.decide(request["id"], case != "denied", clipboard)
+                             marker.unlink()
+                             break
+-                if review:
+-                    review.poll()
+                 if seen and seen():
+                     (folder / "input-seen").touch()
+                     seen = None
+@@ -331,21 +329,14 @@
+         receiver.stop()
+ 
+ 
+-class SyntheticDiskReview:
+-    """Run the reviewed Windows inbox unchanged, with only disposable test roots."""
+-    choices = ("deny", "busy", "expired", "cancel", "read", "write")
+-
++class SyntheticLocalFiles:
++    """The scratch host chooses the sole pre-paired test peer. No client grants."""
+     def __init__(self, receiver, folder, monkeypatch):
+-        from windows import file_requests, file_transfer
+-        assert receiver.host == "127.0.0.1"
+-        self.folder = folder
+-        self.now = 100
+-        self.inbox = file_requests.Inbox(clock=lambda: self.now)
+-        monkeypatch.setattr(receiver, "file_requests", self.inbox)
+-        self.grants = receiver.file_grants
+-        self.requests, self.answers, self.files = [], [], []
+-        self.cancelled = None
+-        self.saved = False
++        from windows import file_grants, file_transfer
++        assert receiver.host == "127.0.0.1" and receiver.data == folder
++        self.receiver, self.folder = receiver, folder
++        self.phase, self.files = "initial", []
++        monkeypatch.setattr(receiver, "file_grants", file_grants.RememberedGrants(folder))
+         volume, readonly = folder / "scratch", folder / "readonly"
+         self.documents = volume / "项目"
+         self.documents.mkdir(parents=True)
+@@ -356,52 +347,36 @@
+         monkeypatch.setattr(file_transfer, "_device_roots", lambda: {"V": (volume, True), "R": (readonly, False)})
+ 
+     def received(self, value):
++        from windows import file_grants
+         kind = value["type"]
+-        if kind == "request_access":
+-            n = len(self.requests)
+-            assert value == {"type": "request_access", "writable": n not in (0, 2)}
+-            self.choice = self.choices[n]
+-            if self.choice != "busy":
+-                self.now += 6
+-            self.requests.append(self.choice)
+-        elif kind == "pc_auth" and value["codec"] == "files-v2" and self.saved:
+-            # A valid save receipt remains valid if the disk is withdrawn before
+-            # the first refresh. The sender must not upload a second time.
+-            self.grants.revoke()
+-            self.saved = False
++        assert kind != "request_access"
++        if kind == "pc_auth" and value["codec"] == "files-v2":
++            # Only the fixture changes the local permission, before the
++            # next fresh channel. Never use a peer-supplied name or key.
++            if self.phase in ("initial", "downloaded"):
++                peer, = [p for p in file_grants.paired_devices(self.receiver) if isinstance(p.cert, bytes)]
++                write = self.phase == "downloaded"
++                file_grants.authorize_device(self.receiver, peer, writable=write, seconds=None)
++                self.receiver.file_grants.disconnect()
++                self.receiver.file_grants = file_grants.RememberedGrants(self.folder)
++                self.phase = "write" if write else "read"
++            elif self.phase == "saved":
++                self.receiver.file_grants.revoke()
++                self.phase = "withdrawn"
+         elif kind in ("roots", "list", "download", "upload"):
+             self.files.append((kind, value.get("root")))
+ 
+     def sending(self, value):
+-        if value["type"] == "waiting":
+-            item = self.inbox.current()
+-            assert item and self.inbox.blocked.is_set()
+-            if self.choice == "expired":
+-                self.now += 61
+-                assert not self.inbox.decide(item, "read", 900)
+-            elif self.choice == "cancel":
+-                self.cancelled = item
+-                (self.folder / "review-ready").touch()
+-            else:
+-                assert self.inbox.decide(item, self.choice, 900)
+-        elif value["type"] == "access":
+-            self.answers.append((value["result"], value["writable"]))
++        if value["type"] == "finish" and self.phase == "read":
++            self.phase = "downloaded"
+         elif value["type"] == "saved":
+-            self.saved = True
+-
+-    def poll(self):
+-        if self.cancelled and not self.inbox.blocked.is_set():
+-            assert not self.inbox.decide(self.cancelled, "write", 900) and not self.grants.entries()
+-            self.cancelled = None
+-            (self.folder / "review-ended").touch()
++            assert self.phase == "write"
++            self.phase = "saved"
+ 
+     def verify(self):
+-        assert self.requests == list(self.choices)
+-        assert self.answers == [("denied", False), ("busy", False), ("expired", False),
+-                                ("granted", False), ("granted", True)]
+-        assert not self.grants.entries() and not self.inbox.blocked.is_set()
++        assert self.phase == "withdrawn" and not self.receiver.file_grants.entries()
+         assert self.files == [
+-            ("list", "transfer"), ("roots", None), ("list", "V"), ("list", "V"), ("download", "V"),
++            ("roots", None), ("list", "V"), ("list", "V"), ("download", "V"),
+             ("roots", None), ("list", "R"), ("roots", None), ("list", "V"), ("list", "V"),
+             ("upload", "V"), ("list", "transfer"),
+         ]
+@@ -409,8 +384,8 @@
+         assert (self.documents / "upload.bin").read_bytes() == b"from-apple"
+         assert not list((self.folder / "readonly").iterdir())
+         assert sorted(p.name for p in (self.folder / "Transfers").iterdir()) == ["example.txt"]
+-        # One additional authentication fails closed before sending any file operation.
+-        return len(self.requests) + len(self.files) + 1
++        # The old location is refused after authentication, before a new list.
++        return len(self.files) + 1
+ 
+ 
+ @pytest.mark.parametrize("case", ["pin", "pin_port", "pin_preferred", "hello", "approval", "denied", "address_change", "rotated",
+@@ -420,9 +395,9 @@
+     setup(receiver)
+     split = case == "permanent" and os.environ.get("HANDY_PC_SPLIT_FIXTURE") == "1"
+     styled = split and os.environ.get("HANDY_PC_STYLED_FIXTURE") == "1"
+-    review = None
+-    if styled and os.environ.get("HANDY_PC_REVIEW_FIXTURE") == "1":
+-        review = SyntheticDiskReview(receiver, folder, monkeypatch)
++    local_files = None
++    if styled and os.environ.get("HANDY_PC_LOCAL_FILES_FIXTURE") == "1":
++        local_files = SyntheticLocalFiles(receiver, folder, monkeypatch)
+     synthetic_clipboard = ["LOOPBACK"]
+     style_attempts = []
+     if split:
+@@ -468,8 +443,8 @@
+ 
+     async def receive(reader):
+         value = await read(reader)
+-        if review:
+-            review.received(value)
++        if local_files:
++            local_files.received(value)
+         if value["type"] == "pc_auth":
+             proofs.append(value)
+             if case == "unauthorized" and value["codec"] == "adaptive-v3":
+@@ -484,8 +459,8 @@
+ 
+     async def send(writer, lock, kind, value, *args, **kwargs):
+         if kind == b"J":
+-            if review:
+-                review.sending(value)
++            if local_files:
++                local_files.sending(value)
+             if case == "hello" and value["type"] == "hello":
+                 value = dict(value, host="0" * 64)
+             if replacement and value["type"] == "paired":
+@@ -511,7 +486,7 @@
+ 
+     drive(app_probe, case, folder, receiver.port, receiver,
+           lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events),
+-          closed=first_session_closed if case == "permanent" else None, clipboard=split, review=review)
++          closed=first_session_closed if case == "permanent" else None, clipboard=split)
+     expected = [] if case in ("pin", "pin_port", "pin_preferred", "hello") else ["pair"]
+     session = ["adaptive-v4", "input-v1"] if split else ["adaptive-v3"]
+     if case in ("first_frame", "success", "default_port", "permanent", "drop", "unauthorized"):
+@@ -519,7 +494,7 @@
+     if case == "permanent":
+         if split:
+             expected.extend(["clipboard-v1"] * (4 if styled else 2))
+-            expected.extend(["files-v2"] * (review.verify() if review else (2 if styled else 1)))
++            expected.extend(["files-v2"] * (local_files.verify() if local_files else 1))
+             assert style_attempts == ([True, True] if styled else [])
+             assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n混排Z"] if styled else [])
+         expected.extend(session)
