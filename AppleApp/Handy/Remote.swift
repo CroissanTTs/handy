@@ -32,11 +32,18 @@ struct RemoteInputContext {
     private(set) var generation = UUID()
     private(set) var actionToken: UUID?
     private(set) var directMode: PCMode?
+    private(set) var fullPad = false
+
+    mutating func beginFullPad() {
+        reset()
+        fullPad = true
+    }
 
     mutating func reset(directMode: PCMode? = nil) {
         generation = UUID()
         actionToken = nil
         self.directMode = directMode
+        fullPad = false
     }
 
     mutating func beginActions() -> UUID {
@@ -163,11 +170,12 @@ final class Remote: ObservableObject {
     private var supportsInput: Bool { ready && !waitingForDisplay && mode != .view && features?.input == true }
     var typingDirectly: Bool { routing.directMode != nil }
     private var interactive: Bool { supportsInput && !inputPaused && !adjustingZoom }
-    var canInput: Bool { interactive && !typingDirectly }
+    var usingFullPad: Bool { routing.fullPad }
+    var canInput: Bool { interactive && !typingDirectly && !usingFullPad }
     private var currentTarget: Bool { foreground && fileTarget == nil && target == address && session != nil }
     private var acceptsInput: Bool { canInput && currentTarget }
     var needsResume: Bool { supportsInput && inputPaused }
-    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom && !typingDirectly }
+    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom && !typingDirectly && !usingFullPad }
     @Published private(set) var isTemporary = false
     @Published private(set) var diagnostics: [Milestone] = []
     @Published private(set) var comparison: [PCCheckAttempt] = []
@@ -202,7 +210,7 @@ final class Remote: ObservableObject {
     @Published private(set) var adjustingZoom = false
     @Published var frame: PCFrame? {
         didSet {
-            if (adjustingZoom || desktopZoom.scale > 1 || typingDirectly),
+            if (adjustingZoom || desktopZoom.scale > 1 || typingDirectly || usingFullPad),
                oldValue?.image.width != frame?.image.width || oldValue?.image.height != frame?.image.height {
                 adjustingZoom = false
                 desktopZoom = DesktopZoom()
@@ -640,7 +648,7 @@ final class Remote: ObservableObject {
     @discardableResult
     func beginZoom(generation: UUID) -> Bool {
         guard generation == inputGeneration, ready, foreground, session != nil, target == address,
-              mode.displays, frame != nil, !adjustingZoom, !needsResume, !typingDirectly,
+              mode.displays, frame != nil, !adjustingZoom, !needsResume, !typingDirectly, !usingFullPad,
               actionToken == nil, fileTarget == nil else { return false }
         releaseInputs()
         adjustingZoom = true
@@ -669,7 +677,7 @@ final class Remote: ObservableObject {
     }
 
     var canChangeDisplayRate: Bool {
-        ready && !adjustingZoom && !typingDirectly && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
+        ready && !adjustingZoom && !typingDirectly && !usingFullPad && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
             && features?.canReconfigure == true && actionToken == nil && fileTarget == nil
     }
 
@@ -718,6 +726,36 @@ final class Remote: ObservableObject {
     }
 
     #if os(iOS)
+    @discardableResult
+    func beginFullPad(generation: UUID) -> Bool {
+        guard generation == inputGeneration, acceptsInput, actionToken == nil,
+              mode == .desktop || mode == .control else { return false }
+        session?.releaseInputs()
+        routing.beginFullPad()
+        return true
+    }
+
+    func endFullPad(generation: UUID) {
+        guard usingFullPad, generation == inputGeneration else { return }
+        releaseInputs()
+    }
+
+    /// Only this canvas can route pointer events during a full-screen gesture.
+    /// A hardware mouse still targets the visible desktop at absolute coordinates.
+    var routedPadInput: (PCInput) -> Void {
+        let generation = inputGeneration
+        return { [weak self] event in
+            guard let self, self.usingFullPad, generation == self.inputGeneration,
+                  self.interactive, self.currentTarget, self.mode == .desktop || self.mode == .control else { return }
+            switch event {
+            case .key, .text: return
+            case .move, .click, .scrollAt: guard self.mode == .desktop else { return }
+            case .button, .relative, .scroll: break
+            }
+            self.session?.input(event)
+        }
+    }
+
     /// A short-lived keyboard target. Old touches, draft callbacks and IME
     /// operations must not cross either edge of a direct typing interval.
     @discardableResult

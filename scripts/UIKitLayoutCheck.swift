@@ -368,6 +368,58 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard tolerance.contains(keyboard), keyboard.width >= 43, !bar.intersects(keyboard),
                   !(frames["sender"]?.intersects(keyboard) ?? true) else { throw error }
         }
+        let old = remote.inputGeneration
+        let previous = remote.routedInput
+        guard (frames["fullPadStart"] != nil) == permitsKeys,
+              remote.beginFullPad(generation: old) == permitsKeys else { throw error }
+        if permitsKeys {
+            guard let start = frames["fullPadStart"], tolerance.contains(start), start.height >= 43, start.width >= 43,
+                  ["zoom", "keyboard", "sender", "toolbar"].allSatisfy({ frames[$0]?.intersects(start) != true })
+            else { throw error }
+            let key = remote.inputGeneration
+            let send = remote.routedPadInput
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            root.layoutIfNeeded()
+            canvases.removeAll()
+            frames.removeAll()
+            collect(root)
+            guard key != old, remote.usingFullPad, !remote.canInput, !remote.canOpenFiles,
+                  remote.beginActions() == nil, !remote.beginDirectTyping(generation: key),
+                  !remote.beginZoom(generation: key), !remote.beginFullPad(generation: key),
+                  !remote.canChangeDisplayRate, !remote.canExchangeClipboard,
+                  let exit = frames["fullPadEnd"], tolerance.contains(exit), exit.width >= 43, exit.height >= 43,
+                  let canvas = canvases.first, canvases.count == 1, canvas.relativeTouches,
+                  canvas.convert(canvas.bounds, to: root) == bounds,
+                  (canvas.gestureRecognizers?.count ?? 0) == (mode == .desktop ? 3 : 0),
+                  root.hitTest(CGPoint(x: 24, y: size.height - 26), with: nil) === canvas,
+                  frames["pad"] == nil, frames["keyboard"] == nil, frames["sender"] == nil
+            else { throw Failure(detail: "Full-screen trackpad layout \(size) \(frames)") }
+            sink.edits = []
+            previous(.button(1, true))
+            remote.routedInput(.button(3, true))
+            send(.key(65, true))
+            send(.text("blocked"))
+            send(.relative(3, 7))
+            send(.button(3, true))
+            send(.button(3, false))
+            send(.scroll(-120, 0))
+            send(.move(21, 31))
+            remote.endFullPad(generation: old)
+            guard remote.usingFullPad else { throw Failure(detail: "Stale pad exit") }
+            remote.endFullPad(generation: key)
+            send(.button(1, true))
+            guard !remote.usingFullPad, !remote.beginFullPad(generation: old),
+                  remote.beginFullPad(generation: remote.inputGeneration) else { throw error }
+            let active = remote.routedPadInput
+            remote.sceneActivity(false)
+            remote.sceneActivity(true)
+            active(.relative(2, 4))
+            let moves: [PCInput] = mode == .desktop ? [.move(21, 31)] : []
+            guard !remote.usingFullPad, remote.canInput,
+                  sink.edits == [.relative(3, 7), .button(3, true), .button(3, false), .scroll(-120, 0)] + moves
+            else { throw Failure(detail: "Full-screen trackpad routing") }
+            sink.edits = nil
+        }
         let initial = remote.inputGeneration
         let touch = remote.routedInput
         guard remote.beginDirectTyping(generation: initial) == (mode != .view) else {

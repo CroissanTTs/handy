@@ -180,12 +180,13 @@ final class LocalZoomCanvas: UIView {
 struct MobileTouchSurface: UIViewRepresentable {
     let surface: PCTouchGesture.Surface
     var zoom = DesktopZoom()
+    var relativeTouches = false
     let send: (PCInput) -> Void
 
-    func makeUIView(context: Context) -> TouchCanvas { TouchCanvas(surface: surface, zoom: zoom, send: send) }
+    func makeUIView(context: Context) -> TouchCanvas { TouchCanvas(surface: surface, zoom: zoom, relativeTouches: relativeTouches, send: send) }
 
     func updateUIView(_ view: TouchCanvas, context: Context) {
-        view.configure(surface, zoom: zoom, send: send)
+        view.configure(surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
     }
 
     static func dismantleUIView(_ view: TouchCanvas, coordinator: ()) { view.cancel() }
@@ -196,6 +197,8 @@ final class TouchCanvas: UIView {
     private(set) var zoom: DesktopZoom
     private var send: (PCInput) -> Void
     private var gesture: PCTouchGesture?
+    private(set) var relativeTouches: Bool
+    private var pad: PCFullScreenPad?
     private var initialBounds = CGRect.zero
     private var contacts = Set<UITouch>()
     private var mouse: PCHardwarePointer?
@@ -203,7 +206,8 @@ final class TouchCanvas: UIView {
     private var pointerRecognizers: [UIGestureRecognizer] = []
     private weak var scrolling: UIPanGestureRecognizer?
 
-    init(surface: PCTouchGesture.Surface, zoom: DesktopZoom, send: @escaping (PCInput) -> Void) {
+    init(surface: PCTouchGesture.Surface, zoom: DesktopZoom, relativeTouches: Bool, send: @escaping (PCInput) -> Void) {
+        self.relativeTouches = relativeTouches
         self.zoom = zoom
         self.surface = surface
         self.send = send
@@ -221,9 +225,11 @@ final class TouchCanvas: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ next: PCTouchGesture.Surface, zoom: DesktopZoom, send: @escaping (PCInput) -> Void) {
-        if next != surface || zoom != self.zoom {
+    func configure(_ next: PCTouchGesture.Surface, zoom: DesktopZoom, relativeTouches: Bool,
+                   send: @escaping (PCInput) -> Void) {
+        if next != surface || zoom != self.zoom || relativeTouches != self.relativeTouches {
             cancel()
+            self.relativeTouches = relativeTouches
             self.zoom = zoom
             surface = next
             configureRecognizers()
@@ -319,7 +325,8 @@ final class TouchCanvas: UIView {
     }
 
     func cancel() {
-        let events = (gesture?.cancel() ?? []) + (mouse?.cancel() ?? [])
+        let events = (gesture?.cancel() ?? []) + (mouse?.cancel() ?? []) + (pad?.cancel() ?? [])
+        pad = nil
         gesture = nil
         indirect = nil
         scrolling = nil
@@ -327,11 +334,17 @@ final class TouchCanvas: UIView {
     }
 
     private func sample(ending: Bool = false) {
-        guard gesture != nil else { return }
+        guard gesture != nil || pad != nil else { return }
         guard initialBounds == bounds else { return cancel() }
         let points = contacts.map { $0.location(in: self) }
-        let events = gesture?.sample(points, ending: ending) ?? []
-        if ending { gesture = nil }
+        let events: [PCInput]
+        if relativeTouches {
+            guard pointerActive, let time = contacts.map(\.timestamp).max() else { return cancel() }
+            events = pad?.sample(points, at: time, ending: ending) ?? []
+        } else {
+            events = gesture?.sample(points, ending: ending) ?? []
+        }
+        if ending { gesture = nil; pad = nil }
         events.forEach(send)
     }
 
@@ -348,9 +361,11 @@ final class TouchCanvas: UIView {
             events.forEach(send)
             return
         }
+        if relativeTouches && contacts.contains(where: { $0.type == .indirectPointer }) { return cancel() }
         if first {
             cancel()
-            gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom)
+            if relativeTouches { pad = PCFullScreenPad(bounds: bounds) }
+            else { gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom) }
         }
         sample()
     }

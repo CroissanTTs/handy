@@ -18,7 +18,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     var body: some View {
         #if os(iOS)
-        if remote.typingDirectly {
+        if remote.usingFullPad {
+            fullPad
+        } else if remote.typingDirectly {
             DirectTypingPanel(remote: remote, generation: remote.inputGeneration)
                 .id(remote.inputGeneration)
         } else { normal }
@@ -128,6 +130,18 @@ struct MobileControls<Stats: View, Sender: View>: View {
                             .measuredForLayoutCheck("zoom")
                         }
                     }
+                    #if os(iOS)
+                    if canSend && (remote.mode == .desktop || remote.mode == .control) {
+                        let generation = remote.inputGeneration
+                        tool("全屏触控板", icon: "hand.tap") {
+                            remote.beginFullPad(generation: generation)
+                        }
+                        .accessibilityIdentifier("desktop.fullPad")
+                        .accessibilityHint("在整个窗口滑动光标，轻点左键，双指轻点右键")
+                        .buttonStyle(.plain)
+                        .measuredForLayoutCheck("fullPadStart")
+                    }
+                    #endif
                     if canSend && !remote.isTemporary && remote.mode != .text {
                         #if os(iOS)
                         HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
@@ -153,6 +167,25 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
+
+    #if os(iOS)
+    private var fullPad: some View {
+        let generation = remote.inputGeneration
+        let surface: PCTouchGesture.Surface
+        if remote.mode == .desktop, let frame = remote.frame {
+            surface = .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch)
+        } else { surface = .trackpad }
+        return ZStack(alignment: .topTrailing) {
+            MobileTouchSurface(surface: surface, zoom: remote.desktopZoom,
+                               relativeTouches: true, send: remote.routedPadInput)
+                .id(generation)
+                .accessibilityLabel("全屏触控板，轻点左键，双指轻点右键，按住后滑动拖拽，双指滑动滚动")
+            FullPadControls { remote.endFullPad(generation: generation) }
+                .id(generation)
+                .padding(6)
+        }
+    }
+    #endif
 
     private var zoomPanel: some View {
         let generation = remote.inputGeneration
@@ -221,6 +254,38 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .accessibilityHint("仅在当前窗口拉伸画面，受控电脑分辨率不变")
     }
 }
+
+#if os(iOS)
+private struct FullPadControls: View {
+    let finish: () -> Void
+    @State private var hints = true
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            HStack(spacing: 4) {
+                Button { hints.toggle() } label: {
+                    Image(systemName: hints ? "hand.tap.fill" : "hand.tap")
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(hints ? "收起手势提示" : "显示手势提示")
+                Button(action: finish) {
+                    Text("退出全屏触控板").font(.callout).frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("desktop.fullPadDone")
+                .measuredForLayoutCheck("fullPadEnd")
+            }
+            if hints {
+                Text("轻点左键 · 双指轻点右键\n长按后滑动拖拽 · 双指滚动")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .padding(.bottom, 8)
+            }
+        }
+        .padding(.horizontal, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+#endif
 
 struct RemoteShortcutItems: View {
     @ObservedObject var remote: Remote

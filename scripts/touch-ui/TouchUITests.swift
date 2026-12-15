@@ -41,7 +41,7 @@ final class TouchUITests: XCTestCase {
         let send = app.buttons["发送"].firstMatch
         XCTAssertTrue(send.waitForExistence(timeout: 8))
         XCTAssertFalse(send.isEnabled)
-        for title in ["触控板", "左键", "右键", "上滚", "下滚", "快捷键", "文件传输"] {
+        for title in ["触控板", "desktop.fullPad", "左键", "右键", "上滚", "下滚", "快捷键", "文件传输"] {
             XCTAssertFalse(app.buttons[title].firstMatch.exists)
         }
         let input = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
@@ -122,6 +122,30 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(presentation.isHittable)
         app.buttons["统计"].firstMatch.tap()
         XCTAssertFalse(rates.exists)
+    }
+
+    @MainActor
+    func testFullPadClicksWithoutShowingTheEditorOrFloatingPad() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let start = app.buttons["desktop.fullPad"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.tap()
+        let exit = app.buttons["desktop.fullPadDone"].firstMatch
+        XCTAssertTrue(exit.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["发送"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["左键"].firstMatch.exists)
+        let finger = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.65))
+        finger.tap()
+        let events = app.staticTexts["fixture.events"].firstMatch
+        XCTAssertTrue(events.waitForExistence(timeout: 3))
+        XCTAssertEqual(events.label, "2")
+        finger.press(forDuration: 0.55, thenDragTo: finger.withOffset(CGVector(dx: 90, dy: 0)))
+        XCTAssertGreaterThanOrEqual(Int(events.label) ?? 0, 5)
+        exit.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 3))
     }
 
     @MainActor
