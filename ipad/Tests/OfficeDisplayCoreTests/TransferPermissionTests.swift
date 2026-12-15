@@ -198,8 +198,19 @@ final class TransferPermissionTests: XCTestCase {
         try await side.send(PCInput.key(17, true).packet(.desktop))
         try await waitForHost { inputs == [.key(17, true)] }
         var stale = UUID().uuidString
-        for sequence in 2...3 {
-            picture = sequence == 2 ? try MacTestPicture.draw(64, 128) : try MacTestPicture.draw(128, 64)
+        for sequence in 2...4 {
+            if sequence == 2 {
+                picture = try MacTestPicture.draw(64, 128)
+            } else {
+                // The final transition changes only the display coordinate space.
+                // Both the transmitted dimensions and the pixels are identical.
+                let bounds = sequence == 3 ? CGRect(x: 0, y: 0, width: 128, height: 64)
+                                           : CGRect(x: 0, y: 0, width: 64, height: 32)
+                let mapping = try XCTUnwrap(MacCaptureGeometry(displayID: 1, bounds: bounds,
+                                                              pixelWidth: 128, pixelHeight: 64, limit: .native))
+                let sample = try MacTestPicture.draw(128, 64)
+                picture = HostPicture(image: sample.image, cursor: nil, captureGeometry: mapping)
+            }
             try await acknowledge(sequence)
             let data = try await side.json(timeout: 3)
             let ping = try JSONDecoder().decode([String: String].self, from: data)
@@ -218,8 +229,8 @@ final class TransferPermissionTests: XCTestCase {
             XCTAssertEqual(changes.last, false)
             stale = fresh
         }
-        XCTAssertEqual(inputs, [.key(17, true), .key(17, false), .move(2, 12), .move(3, 12)])
-        XCTAssertEqual(changes, [true, false, true, false])
+        XCTAssertEqual(inputs, [.key(17, true), .key(17, false), .move(2, 12), .move(3, 12), .move(4, 12)])
+        XCTAssertEqual(changes, [true, false, true, false, true, false])
         try await display.message(["type": "stop"])
     }
 

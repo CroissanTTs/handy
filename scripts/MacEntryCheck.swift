@@ -58,9 +58,50 @@ struct MacEntryCheck {
         try checkFileResults()
         try checkRateLabels()
         try checkControllerAccess()
+        try checkCaptureFilters()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
+    }
+
+    private static func checkCaptureFilters() throws {
+        let session = UUID()
+        func key(_ session: UUID, _ processes: Set<pid_t>, id: CGDirectDisplayID = 1) throws -> MacCaptureScope {
+            guard let geometry = MacCaptureGeometry(displayID: id, bounds: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+                                                    pixelWidth: 5120, pixelHeight: 2880, limit: .native)
+            else { throw Failure("Missing synthetic geometry") }
+            return MacCaptureScope(session: session, geometry: geometry, processes: processes)
+        }
+        let one = try key(session, [7])
+        let more = try key(session, [7, 9])
+        var filters = MacCaptureFilters<Int>()
+        var queries = 0
+        for tick in 0..<60 {
+            let now = Double(tick) / 30
+            if filters.lookup(one, at: now) == nil {
+                queries += 1
+                guard filters.store(queries, for: one, excluding: [7], at: now) else {
+                    throw Failure("Stable scope incorrectly refused")
+                }
+            }
+        }
+        guard queries == 4, filters.lookup(one, at: 1.99) == 4,
+              filters.lookup(more, at: 1.99) == nil,
+              !filters.store(5, for: more, excluding: [7], at: 2),
+              filters.lookup(one, at: 2) == nil,
+              filters.store(6, for: more, excluding: [7, 9], at: 2),
+              filters.lookup(more, at: 2.01) == nil else {
+            throw Failure("Application changed or was omitted from exclusions")
+        }
+        for changed in [try key(UUID(), [7]), try key(session, [7], id: 2), try key(session, [8])] {
+            guard filters.store(7, for: one, excluding: [7], at: 3), filters.lookup(changed, at: 3.01) == nil,
+                  filters.lookup(one, at: 3.02) == nil else { throw Failure("Stale filter") }
+        }
+        guard filters.store(8, for: one, excluding: [7], at: 4), filters.lookup(one, at: 3.999) == nil,
+              filters.store(9, for: one, excluding: [7], at: 5) else { throw Failure("Clock changed") }
+        filters.clear()
+        guard filters.lookup(one, at: 5.01) == nil else { throw Failure("Filter outlived its sharing session") }
+        print("Synthetic capture filter lifetime, display changes and exclusions passed")
     }
 
     private static func checkControllerAccess() throws {

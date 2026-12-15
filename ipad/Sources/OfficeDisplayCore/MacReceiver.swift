@@ -379,6 +379,7 @@ private final class MacPeer {
     private var pendingQuality: (rate: PCDisplayRate, strategy: PCStrategy)?
     private var lastInput: TimeInterval?
     private var geometry: (Int, Int)?
+    private var capturedSource: MacCaptureGeometry?
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
     private var resize = Resize.idle {
         didSet {
@@ -510,6 +511,7 @@ private final class MacPeer {
         watchdog?.cancel()
         pending = nil
         geometry = nil
+        capturedSource = nil
         resize = .idle
         awaitingControllerPong = false
         lastInput = nil
@@ -910,7 +912,13 @@ private final class MacPeer {
         try Task.checkCancellation()
         guard active === current, stage == .stream else { return }
         let w = picture.image.width, h = picture.image.height
-        if let geometry, geometry != (w, h), resize == .idle {
+        if let source = picture.captureGeometry, source.output != CGSize(width: w, height: h) {
+            throw PCDecoder.Failure.header
+        }
+        // A native display mode change can keep every output pixel identical.
+        // Still drain stale inputs and obtain a fresh full-frame acknowledgment.
+        let sourceChanged = capturedSource != picture.captureGeometry
+        if let geometry, geometry != (w, h) || sourceChanged, resize == .idle {
             resize = .resampling
             event(.resizing(true))
         }
@@ -950,7 +958,8 @@ private final class MacPeer {
         if geometry == nil {
             ready(width: w, height: h)
         }
-        if geometry?.0 != w || geometry?.1 != h {
+        if geometry?.0 != w || geometry?.1 != h || sourceChanged {
+            capturedSource = picture.captureGeometry
             geometry = (w, h)
             send(["type": "state", "width": w, "height": h, "display": true,
                   "adapted": false, "reason": "disabled"])

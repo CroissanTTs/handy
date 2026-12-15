@@ -41,6 +41,40 @@ struct MacInputBoundary {
     var blocksKeyboard: Bool { blocksPointer || keyWindow }
 }
 
+/// A screen filter belongs to one approved viewer and one display mode.
+/// It excludes every window of the selected applications, including new windows.
+struct MacCaptureScope: Equatable {
+    let session: UUID
+    let geometry: MacCaptureGeometry
+    let processes: Set<pid_t>
+}
+
+struct MacCaptureFilters<Value> {
+    private var entry: (scope: MacCaptureScope, filter: Value, created: TimeInterval)?
+
+    mutating func clear() { entry = nil }
+
+    mutating func lookup(_ scope: MacCaptureScope, at now: TimeInterval) -> Value? {
+        guard let entry, entry.scope == scope, (0..<0.5).contains(now - entry.created) else {
+            clear()
+            return nil
+        }
+        return entry.filter
+    }
+
+    /// Require every known instance to be excluded. Multiple running copies
+    /// or inconsistent process lists require a new inventory on the next frame.
+    mutating func store(_ filter: Value, for scope: MacCaptureScope, excluding: Set<pid_t>,
+                        at now: TimeInterval) -> Bool {
+        clear()
+        guard !scope.processes.isEmpty, scope.processes.isSubset(of: excluding) else { return false }
+        if scope.processes.count == 1 && scope.processes == excluding {
+            entry = (scope, filter, now)
+        }
+        return true
+    }
+}
+
 struct MacSharingAccess {
     let display, control: Bool
     let folder: URL?
@@ -123,7 +157,10 @@ private final class Sharing: ObservableObject {
     @Published var note = "接收已关闭"
     private var approved = false
     private var dimensions = CGSize.zero
-    private var capturedBounds = CGRect.zero
+    @Published var captureLimit = MacCaptureLimit.native
+    @Published private(set) var captured: MacCaptureGeometry?
+    private var filters = MacCaptureFilters<SCContentFilter>()
+    private var captureSession: UUID? { didSet { filters.clear() } }
     private var displayID: CGDirectDisplayID?
     private var controllerOnly = false
     private var keys = MacKeyState()
@@ -230,9 +267,15 @@ private final class Sharing: ObservableObject {
                 case .resizing(let pending): self.resizing = pending
                 case .authorized: self.approved = true; self.review = nil
                 case .sharing:
+                    if !synthetic {
+                        self.captureSession = UUID()
+                        self.displayID = CGMainDisplayID()
+                    }
                     self.note = synthetic ? "正在发送测试图" : (self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
                 case .controlling(let width, let height):
                     if !synthetic {
+                        self.captureSession = nil
+                        self.captured = nil
                         self.controllerOnly = true
                         self.displayID = CGMainDisplayID()
                         self.dimensions = CGSize(width: width, height: height)
@@ -241,6 +284,8 @@ private final class Sharing: ObservableObject {
                 case .metrics(let metrics): self.metrics = metrics
                 case .fileSessions(let active): self.transfers = active
                 case .disconnected:
+                    self.captureSession = nil
+                    self.captured = nil
                     self.companion = .closed
                     self.resizing = false
                     self.metrics = nil
@@ -260,6 +305,8 @@ private final class Sharing: ObservableObject {
     }
 
     func stop() {
+        captureSession = nil
+        captured = nil
         announcement.stop()
         listening = false
         receiver?.stop()
@@ -282,48 +329,76 @@ private final class Sharing: ObservableObject {
     private func readCursor() -> HostCursor? {
         guard approved, !controllerOnly, !resizing, metrics?.firstAckMS != nil else { return nil }
         if synthetic { return pattern.cursorSample }
-        guard display, CGPreflightScreenCaptureAccess(), let id = displayID, id == CGMainDisplayID(),
-              CGDisplayBounds(id) == capturedBounds, let mode = CGDisplayCopyDisplayMode(id),
-              dimensions == CGSize(width: mode.pixelWidth, height: mode.pixelHeight),
+        guard let captured, let session = captureSession, currentGeometry(session) == captured,
               let location = CGEvent(source: nil)?.location else { return nil }
-        return HostCursor(width: mode.pixelWidth, height: mode.pixelHeight,
-                          position: location.mapToPixels(in: capturedBounds, size: dimensions))
+        return HostCursor(width: Int(captured.output.width), height: Int(captured.output.height),
+                          position: captured.imagePoint(location))
+    }
+
+    private func currentGeometry(_ session: UUID) -> MacCaptureGeometry? {
+        guard captureSession == session, approved, display, !synthetic, !controllerOnly,
+              let id = displayID, id == CGMainDisplayID(), CGPreflightScreenCaptureAccess(),
+              let mode = CGDisplayCopyDisplayMode(id) else { return nil }
+        return MacCaptureGeometry(displayID: id, bounds: CGDisplayBounds(id), pixelWidth: mode.pixelWidth,
+                                  pixelHeight: mode.pixelHeight, limit: captureLimit)
+    }
+
+    private func captureScope(_ session: UUID) -> MacCaptureScope? {
+        guard let geometry = currentGeometry(session),
+              let bundle = Bundle.main.bundleIdentifier, !bundle.isEmpty else { return nil }
+        var processes = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+            .map(\.processIdentifier))
+        processes.insert(ProcessInfo.processInfo.processIdentifier)
+        return MacCaptureScope(session: session, geometry: geometry, processes: processes)
     }
 
     private func capture() async throws -> HostPicture {
-        guard approved, display, !controllerOnly, CGPreflightScreenCaptureAccess() else { throw CancellationError() }
-        // Keep the process filter available even when all Handy windows are minimized.
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        let current = CGMainDisplayID()
-        guard displayID == nil || displayID == current,
-              let display = content.displays.first(where: { $0.displayID == current }),
-              let mode = CGDisplayCopyDisplayMode(display.displayID) else { throw CancellationError() }
-        let bounds = CGDisplayBounds(current)
-        let config = SCStreamConfiguration()
-        config.width = mode.pixelWidth
-        config.height = mode.pixelHeight
-        guard max(config.width, config.height) <= 4096, config.width * config.height <= 8_847_360 else {
-            throw PCDecoder.Failure.header
+        guard let session = captureSession else { throw CancellationError() }
+        for _ in 0..<2 {
+            try Task.checkCancellation()
+            guard let scope = captureScope(session) else { throw CancellationError() }
+            let geometry = scope.geometry
+            let filter: SCContentFilter
+            if let saved = filters.lookup(scope, at: ProcessInfo.processInfo.systemUptime) {
+                filter = saved
+            } else {
+                // Include minimized instances so restored windows stay local.
+                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                try Task.checkCancellation()
+                guard let before = captureScope(session) else { throw CancellationError() }
+                if before != scope { continue }
+                guard let screen = content.displays.first(where: { $0.displayID == geometry.displayID }) else {
+                    throw CancellationError()
+                }
+                let handy = content.applications.filter {
+                    scope.processes.contains($0.processID) ||
+                        ($0.bundleIdentifier == Bundle.main.bundleIdentifier && !$0.bundleIdentifier.isEmpty)
+                }
+                filter = SCContentFilter(display: screen, excludingApplications: handy, exceptingWindows: [])
+                guard filters.store(filter, for: scope, excluding: Set(handy.map(\.processID)),
+                                    at: ProcessInfo.processInfo.systemUptime) else { continue }
+            }
+            let config = SCStreamConfiguration()
+            config.width = Int(geometry.output.width)
+            config.height = Int(geometry.output.height)
+            config.showsCursor = false
+            config.preservesAspectRatio = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            try Task.checkCancellation()
+            guard let after = captureScope(session) else { throw CancellationError() }
+            // A changed display or new local process invalidates the image,
+            // even when the transmitted dimensions are unchanged.
+            if after != scope {
+                filters.clear()
+                continue
+            }
+            guard image.width == config.width, image.height == config.height else { throw PCDecoder.Failure.header }
+            if captured != geometry { captured = geometry }
+            dimensions = geometry.output
+            let cursor = CGEvent(source: nil).map { geometry.imagePoint($0.location) }
+            return HostPicture(image: image, cursor: cursor, captureGeometry: geometry)
         }
-        config.showsCursor = false
-        // Local approvals, invitation codes, credentials and other Handy sessions
-        // must not be copied into a remote desktop frame.
-        let handy = content.applications.filter {
-            $0.processID == ProcessInfo.processInfo.processIdentifier ||
-                ($0.bundleIdentifier == Bundle.main.bundleIdentifier && !$0.bundleIdentifier.isEmpty)
-        }
-        guard handy.contains(where: { $0.processID == ProcessInfo.processInfo.processIdentifier })
-        else { throw CancellationError() }
-        let filter = SCContentFilter(display: display, excludingApplications: handy, exceptingWindows: [])
-        try Task.checkCancellation()
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        try Task.checkCancellation()
-        guard current == CGMainDisplayID() else { throw CancellationError() }
-        displayID = display.displayID
-        capturedBounds = bounds
-        dimensions = CGSize(width: image.width, height: image.height)
-        let cursor = CGEvent(source: nil)?.location.mapToPixels(in: bounds, size: dimensions)
-        return HostPicture(image: image, cursor: cursor)
+        throw CancellationError()
     }
 
     private func releaseHeldInputs() {
@@ -335,7 +410,8 @@ private final class Sharing: ObservableObject {
         guard let input else {
             releaseHeldInputs()
             dimensions = .zero
-            capturedBounds = .zero
+            captureSession = nil
+            captured = nil
             displayID = nil
             controllerOnly = false
             return
@@ -345,18 +421,16 @@ private final class Sharing: ObservableObject {
                                         keyWindow: NSApp.isActive && NSApp.keyWindow != nil)
         guard !boundary.blocksPointer else { return releaseHeldInputs() }
         let current = CGMainDisplayID()
-        guard controllerOnly || (display && CGPreflightScreenCaptureAccess()),
-              displayID == current, dimensions.width > 0, dimensions.height > 0 else { return releaseHeldInputs() }
+        guard displayID == current, dimensions.width > 0, dimensions.height > 0 else { return releaseHeldInputs() }
         let bounds = CGDisplayBounds(current)
-        // Equal logical bounds can conceal a changed Retina pixel mode before the next capture.
         if !controllerOnly {
-            guard bounds == capturedBounds, let mode = CGDisplayCopyDisplayMode(current),
-                  dimensions == CGSize(width: mode.pixelWidth, height: mode.pixelHeight)
+            guard let session = captureSession, let captured, currentGeometry(session) == captured
             else { return releaseHeldInputs() }
         }
         func point(_ x: Int, _ y: Int) -> CGPoint {
-            CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / dimensions.width,
-                    y: bounds.minY + CGFloat(y) * bounds.height / dimensions.height)
+            if let captured { return captured.displayPoint(x: x, y: y) }
+            return CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / dimensions.width,
+                           y: bounds.minY + CGFloat(y) * bounds.height / dimensions.height)
         }
         func overHandy(_ location: CGPoint) -> Bool {
             let position = CGPoint(x: location.x, y: CGDisplayBounds(CGMainDisplayID()).height - location.y)
@@ -399,7 +473,8 @@ private final class Sharing: ObservableObject {
                 }
             }
         case .relative(let dx, let dy):
-            guard let current = CGEvent(source: nil)?.location.mapToPixels(in: bounds, size: dimensions) else { return }
+            guard let cursor = CGEvent(source: nil)?.location else { return }
+            let current = captured?.imagePoint(cursor) ?? cursor.mapToPixels(in: bounds, size: dimensions)
             apply(.move(max(0, min(Int(dimensions.width) - 1, Int(current.x) + dx)),
                         max(0, min(Int(dimensions.height) - 1, Int(current.y) + dy))))
         }
@@ -622,6 +697,16 @@ private struct ActiveSharing: View {
                         .foregroundStyle(.orange)
                 }
                 Text(sharing.permissions).font(.headline)
+                if sharing.display && !sharing.synthetic {
+                    if let geometry = sharing.captured {
+                        let original = "\(Int(geometry.native.width)) × \(Int(geometry.native.height))"
+                        let output = "\(Int(geometry.output.width)) × \(Int(geometry.output.height))"
+                        LabeledContent("发送画面", value: geometry.scaled ? "\(original) → \(output)" : "原始 \(output)")
+                            .monospacedDigit()
+                    } else {
+                        LabeledContent("画面上限", value: sharing.captureLimit.rawValue)
+                    }
+                }
                 Text((sharing.resizing ? sharing.indicator : sharing.note) + " · TCP 47993")
                 if let folder = sharing.folder, !sharing.synthetic {
                     Label("传输目录  \(folder.path)", systemImage: "folder")
@@ -803,6 +888,14 @@ private struct HostPermissions: View {
                 Toggle("共享主屏幕", isOn: $sharing.display)
                     .onChange(of: sharing.display) { _ in sharing.control = false }
                 if sharing.display {
+                    Picker("发送画面", selection: $sharing.captureLimit) {
+                        ForEach(MacCaptureLimit.allCases, id: \.self) { limit in
+                            Text(limit.rawValue).tag(limit)
+                        }
+                    }
+                    .accessibilityIdentifier("share.captureLimit")
+                    Text("只调整发送的画面。原始像素超过上限时会等比缩小，弱网可选较低尺寸。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button(screen ? "屏幕录制已授权" : "请求屏幕录制权限") {
                         screen = CGRequestScreenCaptureAccess()
                     }.disabled(screen)

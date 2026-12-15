@@ -347,7 +347,13 @@ final class MacReceiverTests: XCTestCase {
         let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
                                      fileWrite: true, allowInput: true, clipboard: board, capture: {
             sample = min(2, sample + 1)
-            return try MacTestPicture.sample(sample, cursor: CGPoint(x: 17, y: 6))
+            let image = try MacTestPicture.sample(sample, cursor: CGPoint(x: 17, y: 6))
+            let changed = sessions == 1 && FileManager.default.fileExists(atPath: folder.appendingPathComponent("remap").path)
+            let bounds = changed ? CGRect(x: 0, y: 0, width: 129.5, height: 65.5)
+                                 : CGRect(x: 0, y: 0, width: 259, height: 131)
+            let mapping = try XCTUnwrap(MacCaptureGeometry(displayID: 1, bounds: bounds,
+                                                          pixelWidth: 259, pixelHeight: 131, limit: .native))
+            return HostPicture(image: image.image, cursor: image.cursor, captureGeometry: mapping)
         }, input: { event in
             guard active else { return }
             guard let event else { releases += 1; return }
@@ -365,6 +371,9 @@ final class MacReceiverTests: XCTestCase {
                 active = true
                 sample = 0
                 sessions += 1
+            case .resizing(let paused):
+                XCTAssertEqual(sessions, 1)
+                signal(paused ? "source-paused" : "source-confirmed")
             case .metrics(let value) where value.firstAckMS != nil:
                 if acknowledgments.insert(sessions).inserted { signal("ack-\(sessions)") }
             case .disconnected where active:

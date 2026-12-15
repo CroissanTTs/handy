@@ -1374,7 +1374,7 @@ def test_windows_split_mac(monkeypatch):
                 def display(peer):
                     return peer.connect("adaptive-v3", split=True, dict_tiles=True)
 
-                def first_frame(channel, number):
+                def first_frame(channel, number, keys=None):
                     assert channel.receive("state")["display"] is True
                     kind, body = channel.packet()
                     decoder = Decoder(source_platform="macos")
@@ -1393,7 +1393,26 @@ def test_windows_split_mac(monkeypatch):
                     seq, changed, _ = decoder.decode(kind, body)
                     assert kind == b"F" and seq == 2 and changed.size == image.size
                     assert changed.getpixel((258, 130)) == (0, 0, 255)
+                    if keys is not None:
+                        (folder / "remap").touch()
                     channel.send(dict(type="ack", sequence=2))
+                    if keys is not None:
+                        # Same transmitted size, new logical display. The host must
+                        # ignore input on both sides of the display acknowledgment
+                        # until the independent input channel confirms its marker.
+                        wait("source-paused")
+                        state = channel.receive("state")
+                        assert (state["width"], state["height"]) == changed.size
+                        kind, body = channel.packet()
+                        seq, refreshed, _ = decoder.decode(kind, body)
+                        assert kind == b"V" and seq == 3 and refreshed.size == changed.size
+                        keys.send(dict(type="text", text="before-ack"))
+                        channel.send(dict(type="ack", sequence=seq))
+                        ping = keys.receive("ping")
+                        assert ping["fence"] and not (folder / "source-confirmed").exists()
+                        keys.send(dict(type="text", text="before-fence"))
+                        keys.send(dict(ping, type="pong"))
+                        wait("source-confirmed")
 
                 def configure(channel, control):
                     assert channel.codec == "adaptive-v4"
@@ -1413,7 +1432,7 @@ def test_windows_split_mac(monkeypatch):
                     configure(main, True)
                     nonce = main.nonce
                     with first.connect_input(nonce) as keys:
-                        first_frame(main, 1)
+                        first_frame(main, 1, keys)
                         for down in (True, False):
                             keys.send(dict(type="pointer_button", x=37, y=12, button=1, down=down))
                         keys.send(dict(type="text", text="更新🙂"))

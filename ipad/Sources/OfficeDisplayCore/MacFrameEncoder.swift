@@ -6,9 +6,12 @@ import UniformTypeIdentifiers
 public struct HostPicture: Sendable {
     public let image: CGImage
     public let cursor: CGPoint?
-    public init(image: CGImage, cursor: CGPoint?) {
+    // Local only. Different displays or Retina modes can have the same output size.
+    let captureGeometry: MacCaptureGeometry?
+    public init(image: CGImage, cursor: CGPoint?, captureGeometry: MacCaptureGeometry? = nil) {
         self.image = image
         self.cursor = cursor
+        self.captureGeometry = captureGeometry
     }
 }
 
