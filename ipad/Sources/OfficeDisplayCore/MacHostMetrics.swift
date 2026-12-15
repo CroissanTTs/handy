@@ -4,6 +4,7 @@ import Foundation
 /// Local sender measurements, scoped to one display connection. Media bytes include framing,
 /// but exclude TLS, JSON and independent file transfers. ACK delay includes the viewer's work.
 public struct MacHostMetrics {
+    public internal(set) var feedback = MacInputFeedback()
     public private(set) var captureMS = 0.0, encodeMS = 0.0
     public private(set) var firstAckMS: Double?
     public private(set) var ackMS: Double?
@@ -90,7 +91,10 @@ public struct MacHostMetrics {
         return true
     }
 
-    mutating func videoRejected() { videoFallback = true }
+    mutating func videoRejected() {
+        videoFallback = true
+        feedback.discardPending()
+    }
 
     mutating func observe(_ window: MacFrameWindow) {
         pendingFrames = window.count
@@ -98,9 +102,11 @@ public struct MacHostMetrics {
         peakPendingFrames = max(peakPendingFrames, pendingFrames)
     }
 
-    mutating func acknowledge(sent: TimeInterval, at now: TimeInterval) -> Bool {
+    mutating func acknowledge(sent: TimeInterval, at now: TimeInterval, through sequence: UInt32? = nil) -> Bool {
         ackMS = (now - sent) * 1000
-        guard firstAckMS == nil else { return false }
+        var report = false
+        if let sequence { report = feedback.acknowledge(sequence, at: now) }
+        guard firstAckMS == nil else { return report }
         firstAckMS = (now - start) * 1000
         return true
     }

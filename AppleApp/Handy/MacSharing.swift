@@ -750,6 +750,15 @@ private struct SenderMetrics: View {
             LabeledContent("首帧确认 / 最近确认", value: "\(number(value.firstAckMS)) / \(number(value.ackMS)) ms")
             LabeledContent("待确认 / 峰值", value: "\(value.pendingFrames) / \(value.peakPendingFrames) 帧 · 当前 \(number(Double(value.pendingBytes) / 1024)) KiB")
             LabeledContent("整帧 / 增量 / 光标", value: "\(value.fullFrames) / \(value.tileFrames) / \(value.cursorFrames)")
+            if value.feedback.count > 0 {
+                let feedback = value.feedback
+                LabeledContent("左键 / 右键松开至画面确认",
+                               value: "\(number(feedback[.left])) / \(number(feedback[.right])) ms")
+                LabeledContent("键盘输入 / 滚动至画面确认",
+                               value: "\(number(feedback[.typing])) / \(number(feedback[.scroll])) ms")
+                Text("从 Mac 收到操作到对端确认下一幅新采集的画面。排除光标和静止修复，其他内容变化也可能触发。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if value.earlyCursorFrames > 0 {
                 LabeledContent("其中提前更新光标", value: "\(value.earlyCursorFrames) 帧")
             }

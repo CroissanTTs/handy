@@ -245,6 +245,66 @@ final class MacFrameWindowTests: XCTestCase {
         }
     }
 
+    func testAnAcknowledgedCursorCannotStarveAnEditDuringContinuousMotion() throws {
+        var w = try opened(rate: 256)
+        try w.sent(start: 1, now: 1, bytes: 32_000, delta: false)
+        XCTAssertFalse(w.written(2))
+        _ = try w.acknowledge(2, at: 1.004)
+        w.noteInput(.click(3, 8, 3, false), at: 1.005)
+        XCTAssertNil(w.beginEditAfterCursor(at: 1.055), "Let the first moving cursor through")
+        try w.sent(start: 1.055, now: 1.056, bytes: 24, delta: true, early: .cursor)
+        XCTAssertNil(w.beginEditAfterCursor(at: 1.10))
+        XCTAssertFalse(w.written(3))
+        XCTAssertNil(w.beginEditAfterCursor(at: 1.10), "Do not sample past an unacknowledged cursor")
+        _ = try w.acknowledge(3, at: 1.061)
+        XCTAssertNil(w.beginEditAfterCursor(at: 1.08), "Respect the media rate ceiling")
+        w.noteInput(.move(4, 8), at: 1.08)
+        XCTAssertNil(w.beginEditAfterCursor(at: 1.09), "A short cursor burst should not trigger a capture")
+        XCTAssertEqual(w.cursorDelay(at: 1.09), 0, "A stationary cursor leaves this slot for typing")
+        try w.sent(start: 1.09, now: 1.091, bytes: 24, delta: true, early: .cursor)
+        XCTAssertFalse(w.written(4))
+        _ = try w.acknowledge(4, at: 1.10)
+        w.noteInput(.move(8, 8), at: 1.11)
+        XCTAssertEqual(w.beginEditAfterCursor(at: 1.13), 3200)
+        try w.sent(start: 1.13, now: 1.134, bytes: 800, delta: true, early: .edit)
+        XCTAssertFalse(w.written(5))
+        _ = try w.acknowledge(5, at: 1.14)
+        XCTAssertNil(w.beginEditAfterCursor(at: 1.25))
+        XCTAssertEqual(w.remaining(at: 2), 848 / 32000.0, accuracy: 0.0001)
+    }
+
+    func testInputDuringAnUnchangedCaptureKeepsAnEarlierCheck() throws {
+        var w = try opened()
+        XCTAssertFalse(w.noteInput(.text("During capture"), at: 1.013))
+        XCTAssertFalse(try w.skipped(start: 1, now: 1.016))
+        XCTAssertLessThan(w.remaining(at: 1.016), 0.04)
+        XCTAssertGreaterThanOrEqual(w.remaining(at: 1.016), 0.017)
+        XCTAssertFalse(try w.skipped(start: 1.04, now: 1.042))
+        XCTAssertEqual(w.remaining(at: 1.042), 0.123, accuracy: 0.0001)
+    }
+
+    func testIdleInputShortensOneWaitWithoutExtraCreditOrMotionPolling() throws {
+        var w = try opened(rate: 256)
+        XCTAssertFalse(try w.skipped(start: 1, now: 1.003))
+        XCTAssertFalse(w.noteInput(.move(5, 5), at: 1.005))
+        XCTAssertFalse(w.noteInput(.scroll(-120, 0), at: 1.006))
+        XCTAssertEqual(w.remaining(at: 1.006), 0.119, accuracy: 0.0001)
+        XCTAssertTrue(w.noteInput(.key(65, true), at: 1.007))
+        let wait = w.remaining(at: 1)
+        XCTAssertGreaterThanOrEqual(wait, 1 / Double(MacFrameWindow.fpsLimit) - 0.00001)
+        XCTAssertLessThan(wait, 0.05)
+        XCTAssertFalse(w.noteInput(.key(65, false), at: 1.01))
+        XCTAssertEqual(w.remaining(at: 1), wait)
+        XCTAssertFalse(try w.skipped(start: 1.04, now: 1.043))
+        XCTAssertFalse(w.noteInput(.text("Held"), at: 1.05), "At most one early idle check per 125 ms")
+        XCTAssertFalse(try w.skipped(start: 1.17, now: 1.172))
+        XCTAssertTrue(w.noteInput(.button(3, false), at: 1.23))
+        XCTAssertEqual(w.remaining(at: 1.23), 0.02, accuracy: 0.0001)
+        try w.sent(start: 1.25, now: 1.25, bytes: 32_000, delta: false)
+        XCTAssertFalse(w.noteInput(.text("Wait"), at: 1.27))
+        XCTAssertEqual(w.remaining(at: 1.27), 0.98, accuracy: 0.0001)
+    }
+
     func testEditTriggerCoalescingRetriesAndScrollCancellation() throws {
         var w = try opened(rate: 256)
         try w.sent(start: 1, now: 1, bytes: 48_000, delta: false)

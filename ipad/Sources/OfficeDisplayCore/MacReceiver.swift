@@ -369,6 +369,7 @@ private final class MacPeer {
     private var stage = Stage.closing
     private var watchdog: Task<Void, Never>?
     private var work: Task<Void, Never>?
+    private var idleTimer: Task<Void, Never>?
     private var frames = MacFrameWindow()
     private var encoder = MacFrameEncoder()
     private var strategy = PCStrategy.office
@@ -377,7 +378,11 @@ private final class MacPeer {
     private var lastInput: TimeInterval?
     private var geometry: (Int, Int)?
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
-    private var resize = Resize.idle
+    private var resize = Resize.idle {
+        didSet {
+            if resize == .resampling { metrics.feedback.discardPending() }
+        }
+    }
     private var waitingForInput: Bool {
         if case .awaitingInput = resize { return true }
         return false
@@ -473,7 +478,10 @@ private final class MacPeer {
     func noteInput(_ input: PCInput) {
         let now = ProcessInfo.processInfo.systemUptime
         lastInput = now
-        if stage == .stream, resize == .idle { frames.noteInput(input, at: now) }
+        if stage == .stream, resize == .idle {
+            if frames.noteInput(input, at: now) { idleTimer?.cancel() }
+            if metrics.firstAckMS != nil { metrics.feedback.note(input, at: now) }
+        }
     }
 
     func endForResize() {
@@ -493,6 +501,8 @@ private final class MacPeer {
         awaitingInputPong = false
         oldInput?.cancel()
         link.cancel()
+        idleTimer?.cancel()
+        idleTimer = nil
         work?.cancel()
         work = nil
         watchdog?.cancel()
@@ -675,7 +685,7 @@ private final class MacPeer {
                 if let deadline = frames.ackDeadline { timeout(deadline - now) }
                 else { timeout(15 + frames.remaining(at: now)) }
                 metrics.observe(frames)
-                if metrics.acknowledge(sent: sent, at: now) { event(.metrics(metrics)) }
+                if metrics.acknowledge(sent: sent, at: now, through: r.sequence) { event(.metrics(metrics)) }
                 nextFrame()
                 return
             }
@@ -812,7 +822,16 @@ private final class MacPeer {
                             }
                             wait = min(wait, delay)
                         }
-                        try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                        let nanos = UInt64(wait * 1_000_000_000)
+                        if self.frames.idleWait && self.allowInput {
+                            // Only the timer is interruptible. Keep the single capture owner,
+                            // including while new input races a disconnect or reconnect.
+                            let timer = Task<Void, Never> { try? await Task.sleep(nanoseconds: nanos) }
+                            self.idleTimer = timer
+                            await timer.value
+                            guard self.active === current else { return }
+                            self.idleTimer = nil
+                        } else { try await Task.sleep(nanoseconds: nanos) }
                         continue
                     }
                     try await self.sample(current)
@@ -835,6 +854,9 @@ private final class MacPeer {
                 event(.resizing(true))
                 return frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
             }
+            if allowInput, let limit = frames.beginEditAfterCursor(at: started) {
+                return try await sample(current, started: started, editLimit: limit)
+            }
             let number = frames.sequence &+ 1
             let packet = try await encoder.encodeCursor(pointer, sequence: number)
             guard !Task.isCancelled, active === current, stage == .stream else { return }
@@ -845,7 +867,7 @@ private final class MacPeer {
                                  report: report || metrics.earlyCursorFrames == 1)
             }
         }
-        // A moving pointer wins the slot without paying for a new screen capture.
+        // A stationary cursor leaves room for a pending edit or its one permitted retry.
         if allowInput, let limit = frames.beginEdit(at: started) {
             try await sample(current, started: started, editLimit: limit)
         } else { frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime) }
@@ -912,6 +934,7 @@ private final class MacPeer {
         if encoded.videoFailed { strategy = .office }
         try frames.sent(start: started, now: now, bytes: encoded.wire.count, delta: encoded.isDelta,
                         video: encoded.isVideo, early: encoded.early)
+        metrics.feedback.frame(number, began: started, cursorOnly: encoded.cursorOnly, repair: encoded.isRepair)
         if resize == .resampling { resize = .awaiting(number) }
         // A full window stops sampling, so publish a new peak even before the next one-second sample.
         let newPeak = frames.count > metrics.peakPendingFrames

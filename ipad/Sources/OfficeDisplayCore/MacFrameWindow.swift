@@ -24,6 +24,9 @@ struct MacFrameWindow {
     private var videoPending = false
     private var earliest: TimeInterval = 0
     private var lastStart: TimeInterval = 0
+    private var idleStart: TimeInterval?
+    private var lastIdleWake: TimeInterval?
+    var idleWait: Bool { idleStart != nil }
     private var spacing: TimeInterval = 0
     private var nextCursor: TimeInterval?
     private var lastPresentationDelay: TimeInterval = 0
@@ -35,6 +38,7 @@ struct MacFrameWindow {
         var started: TimeInterval?
         var next: TimeInterval = 0
         var retry = false
+        var cursorsWhileWaiting = 0
     }
     private var edit = EditPlan()
     private var lastEdit: TimeInterval?
@@ -78,17 +82,41 @@ struct MacFrameWindow {
 
     /// Retain a time only. Coalesce successive keys without pushing the deadline
     /// back forever. Wheel motion supersedes a pending small-edit check.
-    mutating func noteInput(_ input: PCInput, at now: TimeInterval) {
+    @discardableResult
+    mutating func noteInput(_ input: PCInput, at now: TimeInterval) -> Bool {
         switch input {
         case .button, .click, .key, .text:
             lastEdit = now
             if edit.requested == nil { edit.requested = now }
+            return shortenIdleWait(after: now)
         case .scroll, .scrollAt:
             lastEdit = nil
             edit.requested = nil
             edit.retry = false
+            edit.cursorsWhileWaiting = 0
         case .move, .relative: break
         }
+        return false
+    }
+
+    /// Only shorten an idle wait, never a bandwidth charge. Give the
+    /// application time to repaint and coalesce key repeats.
+    private mutating func shortenIdleWait(after input: TimeInterval) -> Bool {
+        guard let idleStart, pending.isEmpty, canSample,
+              lastIdleWake.map({ input - $0 >= 0.125 }) ?? true else { return false }
+        let sooner = max(idleStart + 1 / Double(Self.fpsLimit), input + 0.02)
+        guard sooner < earliest else { return false }
+        earliest = sooner
+        self.idleStart = nil
+        lastIdleWake = input
+        return true
+    }
+
+    /// After a brief burst of two cursors, a pending click or typed edit takes
+    /// priority at the next eligible slot, even if the mouse keeps moving.
+    mutating func beginEditAfterCursor(at now: TimeInterval) -> Int? {
+        guard edit.cursorsWhileWaiting >= 2 else { return nil }
+        return beginEdit(at: now)
     }
 
     /// Consume a request before suspending capture so new input cannot be lost.
@@ -97,6 +125,7 @@ struct MacFrameWindow {
         guard edit.bytes >= 40, edit.attempts > 0, edit.started == nil,
               cursorDelay(at: now) == 0, earliest - now >= 0.125, now >= edit.next,
               edit.requested.map({ now - $0 >= 0.04 }) ?? edit.retry else { return nil }
+        edit.cursorsWhileWaiting = 0
         edit.attempts -= 1
         edit.started = now
         edit.next = now + 0.125
@@ -126,6 +155,7 @@ struct MacFrameWindow {
         lastActivity = now
         waitingForIdlePong = false
         lastStart = start
+        idleStart = nil
         // Sending feedback during a long wait adds to the outstanding charge.
         // Never replace the still-unpaid bytes of the previous desktop image.
         let charge = Double(bytes) / Double(bytesPerSecond)
@@ -133,6 +163,10 @@ struct MacFrameWindow {
         earliest = max(start + 1 / Double(Self.fpsLimit), base + charge)
         let allowCursor = early != nil || (!video && draining && charge >= 0.125)
         nextCursor = allowCursor ? now + Self.cursorInterval : nil
+        if early == .cursor, edit.requested != nil, edit.bytes >= 40, edit.attempts > 0 {
+            edit.cursorsWhileWaiting = min(2, edit.cursorsWhileWaiting + 1)
+            nextCursor = min(now + Self.cursorInterval, max(now + 1 / Double(Self.fpsLimit), edit.next))
+        }
         if early == .edit {
             edit.started = nil
             edit.bytes -= bytes
@@ -157,7 +191,12 @@ struct MacFrameWindow {
         guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
         nextCursor = nil
         edit = EditPlan()
+        idleStart = pending.isEmpty ? start : nil
         earliest = start + 0.125
+        // Capture and encode suspend. Preserve an input received after the
+        // sampled image was taken even if that image turned out unchanged.
+        if let lastEdit, lastEdit >= start { _ = shortenIdleWait(after: lastEdit) }
+        lastEdit = nil
         guard pending.isEmpty, now - lastActivity >= 3 else { return false }
         self.lastActivity = now
         waitingForIdlePong = true

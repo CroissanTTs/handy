@@ -153,6 +153,13 @@ final class MacReceiverTests: XCTestCase {
         let sent = try XCTUnwrap(metrics)
         XCTAssertEqual(captures, 2)
         XCTAssertEqual([sent.fullFrames, sent.earlyCursorFrames, sent.earlyEditFrames, sent.tileFrames], [1, 1, 1, 1])
+        let click = try XCTUnwrap(sent.feedback[.left])
+        let typing = try XCTUnwrap(sent.feedback[.typing])
+        XCTAssertGreaterThanOrEqual(click, typing)
+        XCTAssertGreaterThan(typing, 0)
+        XCTAssertNil(sent.feedback[.right])
+        XCTAssertEqual(sent.feedback.count, 2)
+        print("Synthetic edit host input to pixel ACK (ms)", Int(click), Int(typing))
         XCTAssertEqual(sent.mediaBytes, sent.lastJPEGBytes + 24 + sent.earlyEditBytes)
         XCTAssertEqual(sent.peakPendingFrames, 1)
     }
