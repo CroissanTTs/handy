@@ -52,9 +52,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try measure(size, mode)
             print("UIKit layout \(width) × \(height) \(mode.rawValue) passed")
         }
+        for mode in [PCMode.desktop, .view, .control, .text] {
+            try measure(CGSize(width: 844, height: 390), mode, production: true)
+            print("UIKit desktop input surface \(mode.rawValue) passed")
+        }
     }
 
-    private static func measure(_ size: CGSize, _ mode: PCMode) throws {
+    private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let remote = Remote()
@@ -73,7 +77,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         if mode.displays { metrics.requestedRate = .kbps2048 }
         remote.metrics = metrics
         remote.ready = true
-        let overlay = Desktop(remote: remote, checkMobileLayout: true)
+        let overlay = Desktop(remote: remote, checkMobileLayout: !production)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
             .environment(\.locale, Locale(identifier: "zh-Hans"))
@@ -97,7 +101,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         RunLoop.current.run(until: Date().addingTimeInterval(0.09))
         root.layoutIfNeeded()
         var frames: [String: CGRect] = [:]
+        var canvases: [TouchCanvas] = []
         func collect(_ node: UIView) {
+            if let canvas = node as? TouchCanvas { canvases.append(canvas) }
             if let name = node.accessibilityIdentifier, name.hasPrefix("fixture.") {
                 frames[String(name.dropFirst("fixture.".count))] = node.convert(node.bounds, to: root)
             }
@@ -110,6 +116,52 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             node.subviews.forEach(collect)
         }
         collect(root)
+        if production {
+            let expected = mode == .desktop || mode == .control ? 1 : 0
+            guard container.isHidden, canvases.count == expected else {
+                throw Failure(detail: "Expected \(expected) input surfaces for \(mode.rawValue), got \(canvases.count)")
+            }
+            guard let canvas = canvases.first else { return }
+            let recognizers = canvas.gestureRecognizers ?? []
+            let hover = recognizers.compactMap { $0 as? UIHoverGestureRecognizer }
+            let scroll = recognizers.compactMap { $0 as? UIPanGestureRecognizer }
+            if mode == .desktop {
+                let point = CGPoint(x: 12, y: size.height / 2)
+                guard canvas.convert(canvas.bounds, to: root) == bounds, root.hitTest(point, with: nil) === canvas,
+                      hover.count == 1, hover[0].allowedTouchTypes == [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)],
+                      scroll.count == 2, scroll.contains(where: { $0.allowedScrollTypesMask == .discrete }),
+                      scroll.contains(where: { $0.allowedScrollTypesMask == .continuous }),
+                      scroll.allSatisfy({ $0.allowedTouchTypes.isEmpty && !$0.cancelsTouchesInView })
+                else { throw Failure(detail: "Desktop pointer routing \(canvas.frame), \(hover.count) hover, \(scroll.count) wheels") }
+                let oldInput = remote.routedInput
+                remote.sceneActivity(false)
+                oldInput(.move(2, 3))
+                remote.sceneActivity(true)
+                oldInput(.click(4, 5, 1, true))
+
+                func verifyCanvases(_ count: Int, after action: String) throws {
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+                    root.layoutIfNeeded()
+                    canvases.removeAll()
+                    collect(root)
+                    guard canvases.count == count, canvases.first !== canvas else {
+                        throw Failure(detail: "Unexpected desktop surface after " + action)
+                    }
+                }
+
+                try verifyCanvases(1, after: "focus change")
+                let image = remote.frame
+                remote.frame = nil
+                try verifyCanvases(0, after: "display invalidation")
+                remote.frame = image
+                try verifyCanvases(1, after: "new frame")
+                remote.features = try PCFeatures(platform: "windows", capabilities: [])
+                try verifyCanvases(0, after: "input revocation")
+            } else if !hover.isEmpty || !scroll.isEmpty {
+                throw Failure(detail: "Relative trackpad acquired desktop pointer gestures")
+            }
+            return
+        }
         let tolerance = bounds.insetBy(dx: -1, dy: -1)
         let permitsKeys = mode == .desktop || mode == .control
         let wantsPad = permitsKeys && size.height > 340 || permitsKeys && size.width > 540

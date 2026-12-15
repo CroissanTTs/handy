@@ -30,7 +30,8 @@ def main():
         binary.parent.mkdir(parents=True)
         info = dict(CFBundleName=binary.name, CFBundleExecutable=binary.name, CFBundleVersion="1",
                     CFBundleIdentifier="org.lanremote.handy.tests.layout", CFBundleShortVersionString="1",
-                    CFBundlePackageType="APPL", LSUIElement=True, UIDeviceFamily=[2], LSMinimumSystemVersion="13.0")
+                    CFBundlePackageType="APPL", LSUIElement=True, UIApplicationSupportsIndirectInputEvents=True,
+                    UIDeviceFamily=[2], LSMinimumSystemVersion="13.0")
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         subprocess.run([*compiler, "-enable-testing", "-module-name", "OfficeDisplayCore",
                         "-emit-module", "-emit-module-path", out / "OfficeDisplayCore.swiftmodule",

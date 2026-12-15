@@ -115,6 +115,10 @@ final class TouchCanvas: UIView {
     private var gesture: PCTouchGesture?
     private var initialBounds = CGRect.zero
     private var contacts = Set<UITouch>()
+    private var mouse: PCHardwarePointer?
+    private weak var indirect: UITouch?
+    private var pointerRecognizers: [UIGestureRecognizer] = []
+    private weak var scrolling: UIPanGestureRecognizer?
 
     init(surface: PCTouchGesture.Surface, send: @escaping (PCInput) -> Void) {
         self.surface = surface
@@ -123,6 +127,9 @@ final class TouchCanvas: UIView {
         isMultipleTouchEnabled = true
         backgroundColor = .clear
         isOpaque = false
+        configureRecognizers()
+        NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
+                                               name: UIWindow.didResignKeyNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
                                                name: UIScene.willDeactivateNotification, object: nil)
     }
@@ -131,13 +138,80 @@ final class TouchCanvas: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(_ next: PCTouchGesture.Surface, send: @escaping (PCInput) -> Void) {
-        if next != surface { cancel() }
-        surface = next
+        if next != surface {
+            cancel()
+            surface = next
+            configureRecognizers()
+            resetMapping()
+        }
         self.send = send
     }
 
+    private var pointerActive: Bool {
+        window?.isKeyWindow == true && window?.windowScene?.activationState == .foregroundActive
+    }
+
+    private func configureRecognizers() {
+        pointerRecognizers.forEach(removeGestureRecognizer)
+        pointerRecognizers.removeAll()
+        guard case .desktop = surface else { return }
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:)))
+        hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        pointerRecognizers.append(hover)
+        for kind in [UIScrollTypeMask.continuous, .discrete] {
+            let wheel = UIPanGestureRecognizer(target: self, action: #selector(wheel(_:)))
+            // Wheel events have no touches. Finger and mouse drags use touchesMoved.
+            wheel.allowedTouchTypes = []
+            wheel.allowedScrollTypesMask = kind
+            pointerRecognizers.append(wheel)
+        }
+        for recognizer in pointerRecognizers {
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesEnded = false
+            addGestureRecognizer(recognizer)
+        }
+    }
+
+    @objc private func hover(_ recognizer: UIHoverGestureRecognizer) {
+        guard contacts.isEmpty, pointerActive, initialBounds == bounds,
+              recognizer.state == .began || recognizer.state == .changed else {
+            mouse?.leave()
+            return
+        }
+        let events = mouse?.hover(at: recognizer.location(in: self)) ?? []
+        events.forEach(send)
+    }
+
+    @objc private func wheel(_ recognizer: UIPanGestureRecognizer) {
+        guard contacts.isEmpty, pointerActive, initialBounds == bounds else {
+            scrolling = nil
+            mouse?.endScroll()
+            return
+        }
+        if recognizer.state == .began {
+            scrolling = recognizer
+            mouse?.beginScroll(at: recognizer.location(in: self), continuous: recognizer.allowedScrollTypesMask == .continuous)
+        }
+        guard scrolling === recognizer else { return }
+        if [.began, .changed, .ended].contains(recognizer.state) {
+            let delta = recognizer.translation(in: self)
+            recognizer.setTranslation(.zero, in: self)
+            let events = mouse?.scroll(dx: delta.x, dy: delta.y) ?? []
+            events.forEach(send)
+        }
+        if [.ended, .cancelled, .failed].contains(recognizer.state) {
+            scrolling = nil
+            mouse?.endScroll()
+        }
+    }
+
     @objc private func deactivate(_ note: Notification) {
-        if let scene = note.object as? UIScene, scene === window?.windowScene { cancel() }
+        let lost = note.object as? UIWindow
+        let scene = note.object as? UIScene
+        if (lost != nil && lost === window) || (scene != nil && scene === window?.windowScene) {
+            cancel()
+            contacts.removeAll()
+        }
     }
 
     override func willMove(toWindow newWindow: UIWindow?) {
@@ -150,12 +224,20 @@ final class TouchCanvas: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if initialBounds != bounds { cancel() }
+        if initialBounds != bounds { resetMapping() }
+    }
+
+    private func resetMapping() {
+        cancel()
+        initialBounds = bounds
+        mouse = PCHardwarePointer(surface: surface, bounds: bounds)
     }
 
     func cancel() {
-        let events = gesture?.cancel() ?? []
+        let events = (gesture?.cancel() ?? []) + (mouse?.cancel() ?? [])
         gesture = nil
+        indirect = nil
+        scrolling = nil
         events.forEach(send)
     }
 
@@ -169,23 +251,50 @@ final class TouchCanvas: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if contacts.isEmpty {
-            initialBounds = bounds
+        if initialBounds != bounds { resetMapping() }
+        let first = contacts.isEmpty
+        contacts.formUnion(touches)
+        if case .desktop = surface, let touch = contacts.first(where: { $0.type == .indirectPointer }) {
+            // Never reinterpret a rejected pointer press or mixed contacts as a finger tap.
+            guard first, contacts.count == 1, let event, pointerActive else { return cancel() }
+            indirect = touch
+            scrolling = nil
+            let events = mouse?.press(mask: event.buttonMask.rawValue, at: touch.location(in: self)) ?? []
+            events.forEach(send)
+            return
+        }
+        if first {
+            cancel()
             gesture = PCTouchGesture(surface: surface, bounds: bounds)
         }
-        contacts.formUnion(touches)
         sample()
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { sample() }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !contacts.isDisjoint(with: touches) else { return }
+        if let indirect {
+            guard pointerActive, initialBounds == bounds else { return cancel() }
+            let events = mouse?.drag(to: indirect.location(in: self)) ?? []
+            events.forEach(send)
+        } else { sample() }
+    }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !contacts.isDisjoint(with: touches) else { return }
+        defer { contacts.subtract(touches) }
+        if let indirect {
+            guard pointerActive, initialBounds == bounds else { return cancel() }
+            self.indirect = nil
+            let events = mouse?.release(at: indirect.location(in: self)) ?? []
+            events.forEach(send)
+            return
+        }
         // Keep the ending positions for this sample. Remaining fingers cannot begin a new drag.
         sample(ending: true)
-        contacts.subtract(touches)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard !contacts.isDisjoint(with: touches) else { return }
         cancel()
         contacts.subtract(touches)
     }

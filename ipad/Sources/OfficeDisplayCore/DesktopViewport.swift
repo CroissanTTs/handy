@@ -1,6 +1,6 @@
 import Foundation
 
-/// Maps Windows physical pixels into the part of the iPad view occupied by the desktop.
+/// Map remote pixels to the visible desktop in the local canvas.
 public struct DesktopViewport {
     public let rect: CGRect
     private let width: Int
@@ -30,8 +30,10 @@ public struct DesktopViewport {
     }
 
     public func pixel(at point: CGPoint) -> (x: Int, y: Int)? {
-        guard rect.contains(point) else { return nil }
-        return (min(width - 1, Int((point.x - rect.minX) * CGFloat(width) / rect.width)),
-                min(height - 1, Int((point.y - rect.minY) * CGFloat(height) / rect.height)))
+        guard point.x.isFinite, point.y.isFinite, rect.contains(point), !rect.isEmpty else { return nil }
+        let x = (point.x - rect.minX) * CGFloat(width) / rect.width
+        let y = (point.y - rect.minY) * CGFloat(height) / rect.height
+        guard x.isFinite, y.isFinite, x >= 0, y >= 0 else { return nil }
+        return (Int(min(CGFloat(width - 1), x)), Int(min(CGFloat(height - 1), y)))
     }
 }
