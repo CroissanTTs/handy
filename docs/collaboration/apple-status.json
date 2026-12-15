@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 35,
+  "revision": 36,
   "phase": "paused",
-  "tested_commit": "3c0e73f811d34b4a7ee052b8f198437603c9db06",
+  "tested_commit": "af32c071a19b42bde9f7aeca375fc33bc2041300",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -67,10 +67,10 @@
     "已恢复 Apple 端定期检查，优先配合 Windows 连接 Mac。核实同一次共享中断开桌面后可重新鉴权。Mac 停止接收会清除本次授权，已保存的主机指纹仍用于校验身份。",
     "已核对 Windows 第 32 版交接，A-003、A-004 第 1 版均收到完成回执。Windows RC 1 提供「重新授权并连接」。双方正式桌面验收尚未完成，按本次交接暂停定时协作。",
     "已核对 Windows r38（5909045）。交接记录确认 Mac 已能点击控制 Windows。构建 28 整合 W-021 至 W-023，正式桌面点击后可直接输入，支持按键直通和可选快速右键。保留构建 27。自动开发仍暂停。",
-    "按本次手动协作核对 Windows r39。Apple 构建 29 已合入 W-024 标准版，包括分路、多连接窗口、文件浏览、组合操作和语音草稿界面。使用说明见 docs/apple-prototype.md，验收进度见 docs/apple-first-release.md。"
+    "按本次手动协作核对 Windows r39。Apple 构建 29 已合入 W-024 标准版，包括分路、多连接窗口、文件浏览、组合操作和语音草稿界面。使用说明见 docs/apple-prototype.md，验收进度见 docs/apple-first-release.md。",
+    "构建 30 新增 W-019 仅当前目标手动直连复测，W-020 正式桌面和文件证书变化的本地核对，以及 iPhone、iPad 触控板按住体感移动。"
   ],
   "checks": [
-    "据 Windows 端手动实机记录，Mac 构建 27 在双方核实完整指纹后连接 Windows 独立只读入口，首帧及窗口移动刷新通过。再次连接未重复配对，仍只允许查看。未覆盖完整 RC 1 的实际键鼠与反向桌面。",
     "审阅 Windows 4f658b3 的重新授权入口和测试。对端报告在隔离测试中验证了接收端重建后的登录与撤销，以及模拟 Mac 重新共享后经用户确认仅继续一次原桌面请求。Apple 本轮只做静态核对，未启动实际连接或重复构建。",
     "构建 27 的代码在 Mac 本机串行通过 test_mac_receiver。使用 Windows 7005afe 的 Python 客户端，其 windows 目录与 0ba620b 一致。合成回环覆盖拒绝后批准、首帧、点击反馈、独立文件通道、同一次共享内第二次直接登录及无响应时释放。未连接真实电脑，未测试停止共享后重新授权的 Windows 界面。",
     "Mac Release 构建 27 已通过本地开发签名、应用标识和严格签名核验。两种尺寸的离屏入口检查及 HandyMobile 模拟器编译通过。尚未实测用户钥匙串跨版本授权和正式桌面。",
@@ -79,10 +79,11 @@
     "据 Windows 第 31 版交接，双方实机双向测试图短测均通过。Mac 到 Windows 在选择优先直连后完成 hello、临时配对、画面确认和点击反馈。测试已结束。实际路由和历史失败原因尚未确认。",
     "构建 28 在独立副本串行通过 12 项 PCKeyboard 相关测试和 Mac 离屏检查。两种窗口尺寸均通过画布命中、等待新帧与撤销输入能力检查。使用模拟按键和固定文本，未读取真实剪贴板、启动共享或连接设备。",
     "首次 Release 链接缺少 DesktopViewport.o。整模块优化显式指定单线程后构建成功。Mac 28 的 Apple Development 签名通过严格校验，签名要求与 27 一致。HandyMobile 通用 iOS arm64 未签名编译通过，未做移动端实机验收。",
-    "3c0e73f 的独立副本通过 67 项 Swift 用例、6 项窗口检查和 Mac 离屏验证，Release 签名校验通过。通用 iOS 设备目标未签名编译通过。iPhone 模拟器通过触控与触控板用例后因负载较高中止。未开启正式共享或录音。"
+    "3c0e73f 的独立副本通过 67 项 Swift 用例、6 项窗口检查和 Mac 离屏验证，Release 签名校验通过。通用 iOS 设备目标未签名编译通过。iPhone 模拟器通过触控与触控板用例后因负载较高中止。未开启正式共享或录音。",
+    "Mac Release 签名和两个窗口尺寸的离屏检查通过。HandyMobile 两个设备族编译并核对权限说明，未签名。对照与证书 11 项、体感 4 项 Swift 检查通过。使用 7005afe 的 5 项 Windows 合成回环通过。未采集真实体感或使用真实桌面。"
   ],
   "next": [
-    "继续核对 W-024 的手机和平板布局、语音构建与跨端会话。W-019 和 W-020 分别跟进手动直连重试和证书对照。",
+    "继续 W-024 的手机和平板布局、可选离线语音和新版跨端回环。补充免手输添加设备及独立授权的剪贴板。",
     "A-005 已收到待验回执。Windows 控制 Mac 正式桌面仅在用户主动开始后验证。A-006、A-007 为可选互通提案，保留原有通道。"
   ],
   "requests": [
@@ -225,6 +226,18 @@
       "revision": 1,
       "status": "done",
       "evidence": "macOS 上隔离检出 725a75b 的源码。test_restart_and_disconnect_cancel_capture_read、test_active_loopback_listener_rejects_a_second_owner 和 test_posix_reuse_is_limited_to_ephemeral_local_tests 共 8 例通过，前两项另重复 20 轮均通过。test_office_server.py 共 67 项通过，Windows AcceptEx 跳过。另在 IPv4、IPv6 回环各 12 轮 TLS 同端口立即重启，第二个套接字无论是否设置 SO_REUSEADDR 均被拒绝，共 48 次。旧输入尚未释放时立即重新鉴权会按现有保护返回 -3，等释放后可以进入 ready。仅使用系统分配的回环端口。此次没有复现 Errno 48，不能据此推断跨机 TLS 问题已解决。"
+    },
+    {
+      "id": "W-019",
+      "revision": 1,
+      "status": "done",
+      "evidence": "构建 30 的 TCP/TLS 对照结果提供需确认的优先直连入口。仅同一内网数字地址，第一次 TCP 已建立，第二次 TLS 明确报告经过代理且取证书前结束时提供。默认系统路径，无报告保留未知。模拟用例覆盖首次与二次代理、未知、取消、拒绝、证书错误、切换、直连和成功。回环已验证取消。未实测代理。"
+    },
+    {
+      "id": "W-020",
+      "revision": 1,
+      "status": "done",
+      "evidence": "构建 30 的正式连接、文件和 Mac 接收页面可以主动展开完整 SHA-256。临时 TLS 证书测试覆盖中段变化、相同尾部和拒绝后无授权。切换或取消清除本次对照，模拟存储重开仍使用原有绑定。临时模式独立。两种 Mac 窗口尺寸离屏通过。"
     },
     {
       "id": "W-021",
