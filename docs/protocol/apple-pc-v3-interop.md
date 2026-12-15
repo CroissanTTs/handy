@@ -166,26 +166,41 @@ Apple 端连续滑动累计 24 点发送一格，每格为 120。按第一格确
 
 ## W-003 会话能力与兼容性
 
-Mac 在原有 ready 中追加可选字段 `platform` 和 `capabilities`。以下是带模拟输入和临时传输目录的**回环样例**。旧接收端可以不发这两个字段。查看器遇到空数组时应保留查看，关闭对应操作。
+Mac 在原有 ready 中追加可选字段 platform 和 capabilities。以下是构建 34 使用模拟输入和临时传输目录的回环样例。旧接收端可以不发这两个字段。查看器遇到空数组时应保留查看，关闭对应操作。即使是旧接收端，也须明确声明 reconfigure 才能在线调速。
 
 ```json
-{"type":"ready","width":128,"height":64,"tile":64,"codec":"adaptive-v3","fps_limit":24,"platform":"macos","capabilities":["input","files-v1"]}
+{"type":"ready","width":128,"height":64,"tile":64,"codec":"adaptive-v3","fps_limit":30,"platform":"macos","capabilities":["input","files-v1","files-v2","reconfigure"]}
 ```
 
-| Mac 上的本次授权 | capabilities |
+| Mac 上的本次授权 | v3 办公画面或仅控制的典型 capabilities |
 | --- | --- |
-| 仅查看 | `[]` |
-| 查看和键鼠 | `["input"]` |
-| 合成联调 | `["input"]`，输入只送入合成图 |
-| 查看和文件 | `["files-v1"]` |
-| 查看、键鼠和文件 | `["input","files-v1"]` |
-| 仅键鼠和文字 | `["input"]`，仅接受 controller |
-| 键鼠、文字和文件，不共享画面 | `["input","files-v1"]`，仅接受 controller 和独立文件通道 |
+| 仅查看 | ["reconfigure"] |
+| 查看和键鼠 | ["input","reconfigure"] |
+| 合成联调 | ["input","reconfigure"]，输入只送入合成图 |
+| 查看和共享目录 | ["files-v1","files-v2","reconfigure"] |
+| 查看、键鼠和共享目录 | ["input","files-v1","files-v2","reconfigure"] |
+| 仅键鼠和文字 | ["input"]，仅接受 controller |
+| 键鼠、文字和共享目录，不共享画面 | ["input","files-v1","files-v2"]，仅接受 controller 和独立文件通道 |
 | 仅文件 | 拒绝桌面通道，没有 ready |
 
-需要画面的连接使用 `role=display`。构建 20 起，无画面输入使用 `role=controller`。Mac 在分发前检查是否允许输入，真实注入还检查本机授权和系统权限。每个文件通道都要重新签名。已批准设备另开 `clipboard-v1` 会收到 `-8`，不影响已有桌面。
+需要画面的连接使用 role=display。无画面输入使用 role=controller。Mac 在分发前检查是否允许输入，真实注入还检查本机授权和系统权限。每个文件通道都要重新签名。只开放设备目录浏览但没有传统共享目录时只声明 files-v2。键鼠授权独立于文件权限。只有共享画面、本次获准输入且单独开启剪贴板时才会附带 clipboard-v1 和 clipboard-runs-v1，否则独立剪贴板请求返回 -8。
 
-上表列出办公模式和无画面连接的能力。构建 23 起，符合视频条件的显示连接在数组末尾追加 `h264`，表示可尝试视频，硬件状态另计。Mac 暂不声明 `reconfigure`、`display-mode` 或 `clipboard-v1`。旧版 Windows 重发合法的 display 配置时，Mac 保留初始策略、码率与原始分辨率，拒绝切换角色。客户端应以 state 的实际尺寸和 adapted 为准。仅在有待确认 H 帧时处理 `video_error`。
+v4 分路控制在获批输入时增加 input-v1。只读查看不得附带输入或剪贴板权限。符合初始视频条件的显示连接会追加 h264，表示可尝试视频，硬件状态另计。Mac 不声明 display-mode，客户端应以 state 的实际尺寸和 adapted 为准。
+
+### 构建 34 在线调速
+
+- 沿用 Windows 的 reconfigure 和已有 config、status 格式。仅显示和显示与控制能在原画面通道重发 config，角色、输入授权、认证及文件与剪贴板权限保持原样。Apple 查看端省略 v4 的 input，使用原策略与新 rate_kbps，保持 adapt=false。不会借机重新打开已失败的视频通道。
+- Mac 先校验消息格式与角色。主动修改分路输入权限会中断会话。兼容旧查看器的 adapt=true 请求，但不执行分辨率修改或夹带的调速。仅控制模式不声明也不执行调速。
+- 已发送画面收到累计确认、写入完成且原发送等待时间到期后，单个采样任务采用最新配置。保留序号、旧确认记录、画布和图块缓存，原有静止修复预算不会重置。应用后回传 status，带 role、width、height、rate_kbps、实际 strategy 及最近一次编码耗时 encode_ms。Apple 界面将请求值、最近主机回报和实测速率分别显示。
+- 仅初始声明 h264 且视频未失败时可按新策略启用视频。低于 1024 kbps 回退办公画面。视频参数更改后首次 H 必须是独立解码的 IDR。只在有待确认 H 帧时处理 video_error。被拒绝的视频帧不会记为已呈现，在拒绝之前排队的调速也不能重新启用视频。
+
+### 本机快速复测
+
+在已有 Python 测试依赖的 Mac 仓库根目录，运行下列命令。固定使用经过审阅的 Windows 952fc75 和本机合成接收端。只运行三项，分别验证 Apple 调整 Windows 上限、Windows 解码 Mac 切换策略前后的画面，以及分路控制和仅查看在调整后的权限。无需两台机器在线或输入设备地址。若要复测图块、预览和视频回退，另行使用 --rc-media。
+
+```sh
+nice -n 15 python3 scripts/check-apple-windows.py --rc-rate
+```
 
 ## 帧确认与复测
 
@@ -241,9 +256,9 @@ Mac 在原有 ready 中追加可选字段 `platform` 和 `capabilities`。以下
 
 ## W-014 显示连接的画面流量上限
 
-构建 15 只设置已有的 config.rate_kbps。显示连接支持 256、512、1024、2048、4096 kbps，默认 4096。每次 PCConnection 创建时固定本次选择，各次重拨建立新的 PCSession 并发送相同的显示配置。纯控制和文字连接保留原有 controller 配置，配对、文件和只读连接诊断均不附加显示配置。低层 OfficeWire 示例的默认参数仍为 2048，应用会话显式传入所选档位。
+构建 15 只设置已有的 config.rate_kbps。显示连接支持 256、512、1024、2048、4096 kbps，默认 4096。构建 34 起，各次重拨建立新的 PCSession 并沿用会话内最新选择。纯控制和文字连接保留原有 controller 配置，配对、文件和只读连接诊断均不附加显示配置。低层 OfficeWire 示例的默认参数仍为 2048，应用会话显式传入所选档位。
 
-统计区取值来自本次会话发出的配置，不能据此推断实际吞吐量或接收端是否按该值限速。已声明能力但未声明 reconfigure 时，明确提示对方不支持在线调整。构建 15 只在连接前选择，连接中不重发配置、不切换显示模式。
+统计区取值来自本次会话发出的配置，不能据此推断实际吞吐量或接收端是否按该值限速。已声明能力但未声明 reconfigure 时，明确提示对方不支持在线调整。构建 15 至 33 只在连接前选择。在线调速详见上方构建 34 说明。
 
 - `swift test --package-path ipad --filter PCSessionTests.testDisplay` 核对五档、三种策略和四种模式的 60 种组合，检查只有带画面的请求才会随选择改变 rate_kbps，非法档位仍被拒绝。
 - `python -m pytest -q scripts/test_apple_loopback.py::test_swift_desktop scripts/test_apple_loopback.py::test_swift_reconnect` 在 TLS 回环核对服务端实际收到的配置。仅显示时选择自动策略和 512 kbps，即便对方允许输入，模拟键鼠与文字也不得发出。重连覆盖 256、512、1024、2048 kbps 和默认档，纯控制仍使用 4096。
