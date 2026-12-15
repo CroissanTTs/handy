@@ -2,6 +2,14 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机需在本地选择自己的签名团队。
 
+## 清理本机构建
+
+在仓库根目录运行 `python3 scripts/clean-apple-local.py --sizes` 预览旧版目录和项目内构建缓存。等构建、调试和测试都结束，再运行 `python3 scripts/clean-apple-local.py --apply` 删除预览所列的可重建产物。分配大小可能包含写时复制的共享块，实际空间变化以磁盘为准。
+
+- 标准版、语音版各保留最近两代。可重复添加 `--keep-build 版本号` 保留指定构建，预览和执行时都要加。已清理的历史版本路径仅作验收记录。
+- 默认保留现用的增量构建缓存。一次工作完成后可在预览和执行时加 `--include-current-caches` 释放这部分空间。下一次编译需要重新构建。
+- 不清理系统级 Xcode 目录、模拟器、依赖原件、源码、密钥或配对记录。带额外文件的应用目录、非本项目的工作区和有依赖检出的缓存会被跳过。
+
 ## 构建 36 的日常连接
 
 Windows 启动正式接收端后，打开 `build/Apple-036/HandyMac.app` 或 `build/Apple-036-Voice/HandyMac.app`。首页优先显示手动固定的地址，其次显示最近使用的已配对设备。核对目标后点「连接」。用地址旁的图钉固定或取消固定某个目标，用「切换设备」选择其他目标。地址仅保存在本机。启动、固定和切换目标都不发起网络连接，也不读取钥匙串。
