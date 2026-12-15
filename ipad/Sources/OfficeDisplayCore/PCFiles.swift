@@ -26,7 +26,8 @@ private extension PCStream {
             guard let code = value.code, code < 0 else { throw TransferError.protocolViolation }
             switch code {
             case -2, -4: throw TransferError.permission
-            case -7 where value.message == "read_only": throw TransferError.permission
+            case -7 where value.message == "read_only" || value.message == "root_unavailable":
+                throw TransferError.permission
             default: throw TransferError.peer
             }
         }
@@ -204,28 +205,13 @@ public struct PCFiles {
         }
     }
 
-    /// Never reuse a review channel for browsing. A cancelled or denied request
-    /// must not start another operation, including a legacy probe.
-    public func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess {
-        try await withChannel(.fileBrowser) { channel, grant in
-            var review = PCDiskReview(writable: writable,
-                                      alreadyWritable: grant.scope == "device" && grant.writable == true)
-            try await channel.send(PCDiskReview.request(writable: writable), timeout: 10)
-            while true {
-                let data = try await channel.json(deadline: review.deadline)
-                try Task.checkCancellation()
-                if let result = try review.accept(data) { return result }
-            }
-        }
-    }
-
     /// Nil requests the root chooser, or the transfer directory when that is the sole grant.
     public func browse(_ location: PCFileLocation?, offset: Int = 0,
                        requiringDevice: Bool = false) async throws -> PCFileListing {
         guard (0...Int(Int32.max)).contains(offset) else { throw TransferError.protocolViolation }
         return try await withChannel(.fileBrowser) { channel, grant in
             let device = grant.scope == "device"
-            if requiringDevice && !device { throw TransferError.permission }
+            if !device && (requiringDevice || location?.requiresDevice == true) { throw TransferError.permission }
             let write = grant.writable == true
             if location == nil && device {
                 guard offset == 0 else { throw TransferError.protocolViolation }
@@ -243,7 +229,8 @@ public struct PCFiles {
                           entries.count < PCFilePage.limit, ids.insert(id).inserted else {
                         throw TransferError.protocolViolation
                     }
-                    let root = try PCFileLocation(root: id, label: label, writable: write && writable)
+                    let root = try PCFileLocation(root: id, label: label, writable: write && writable,
+                                                  requiresDevice: true)
                     entries.append(PCFileEntry(root: root))
                 }
             }
@@ -252,9 +239,8 @@ public struct PCFiles {
                 // A device grant may include individual read-only roots.
                 folder = location
             } else {
-                guard location == nil || location?.root == "transfer" else { throw TransferError.permission }
-                // After temporary device access ends, the fresh transfer-only grant
-                // describes this entire root, including the current subdirectory.
+                // A location originally opened under a transfer-only grant can
+                // refresh its write permission, including in a subdirectory.
                 folder = try PCFileLocation(root: "transfer", label: location?.label ?? "传输目录",
                                             writable: write, path: location?.path ?? [])
             }
@@ -284,7 +270,7 @@ public struct PCFiles {
         let source = try TransferSource(selected: url)
         return try await withChannel(location == nil ? .files : .fileBrowser) { channel, grant in
             if let location {
-                guard grant.writable == true, grant.scope == "device" || location.root == "transfer" else {
+                guard grant.writable == true, grant.scope == "device" || !location.requiresDevice else {
                     throw TransferError.permission
                 }
             }
@@ -320,7 +306,7 @@ public struct PCFiles {
         guard PCFileEntry.valid(name) else { throw TransferError.invalidName }
         let directory = try TransferDirectory(folder)
         return try await withChannel(location == nil ? .files : .fileBrowser) { channel, grant in
-            if let location, grant.scope != "device", location.root != "transfer" { throw TransferError.permission }
+            if let location, grant.scope != "device", location.requiresDevice { throw TransferError.permission }
             var fields = location?.request("download") ?? ["type": "download"]
             fields["name"] = name
             try await channel.message(fields)

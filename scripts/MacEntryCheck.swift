@@ -128,6 +128,43 @@ struct MacEntryCheck {
               abs(large.0 * 9 - large.1 * 16) < 16,
               MacSharingAccess.inputSize(.zero) == nil else { throw Failure("Controller coordinate space") }
         print("Independent controller permission and input coordinate checks passed")
+        if #available(macOS 14, *) { try checkLocalFileScope() }
+    }
+
+    @available(macOS 14, *)
+    private static func checkLocalFileScope() throws {
+        // No real listener, volume enumeration, file handles, security prompts or decisions.
+        let listener = TestListener()
+        let host = MacSharingSession { setup in
+            listener.setup = setup
+            return listener
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        host.display = false
+        host.folder = folder
+        host.deviceFiles = true
+        host.fileWrite = true
+        host.start(synthetic: false)
+        guard listener.starts == 1, let first = listener.setup, first.sharedFolder == folder,
+              first.deviceFiles, first.fileWrite, !first.allowInput, !first.allowDisplay, first.clipboard == nil
+        else { throw Failure("Mac file-only scope did not match local setup") }
+        first.event(.disconnected)
+        guard host.folder == folder, host.deviceFiles, host.fileWrite, listener.stops == 0
+        else { throw Failure("A reconnect changed the same active share") }
+        host.stop()
+        guard host.folder == nil, !host.deviceFiles, !host.fileWrite, listener.stops == 1
+        else { throw Failure("File access survived stop") }
+        host.start(synthetic: false)
+        guard listener.starts == 1 else { throw Failure("Restart without explicit access") }
+        host.folder = folder
+        host.start(synthetic: false)
+        guard listener.starts == 2, let second = listener.setup, second.sharedFolder == folder,
+              !second.deviceFiles, !second.fileWrite, listener.decisions == 0
+        else { throw Failure("The next share inherited volumes or write access") }
+        second.event(.failed)
+        guard host.folder == nil, !host.fileWrite, !host.deviceFiles, listener.stops == 2
+        else { throw Failure("File scope survived a failed listener") }
+        print("Local Mac file scope survives reconnect only and resets on stop or failure")
     }
 
     /// Exercise the shared SwiftUI layout at phone, split-view and tablet dimensions.
@@ -303,15 +340,7 @@ struct MacEntryCheck {
             var revoked = false
             var device = true
             var allowWrite = true
-            var waits = false
-            var receipt = PCDiskAccess.denied
-            var requests = [Bool]()
             var probes = [Bool]()
-            func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess {
-                requests.append(writable)
-                if waits { try? await Task.sleep(nanoseconds: 4_000_000_000) }
-                return receipt
-            }
             func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing {
                 probes.append(requiringDevice)
                 guard !revoked, !requiringDevice || device else { throw TransferError.permission }
@@ -380,94 +409,54 @@ struct MacEntryCheck {
                     }
                 }
             }
-            try checkFrames(["fileAccess", "fileSelect", "fileRefresh", "fileUpload"])
+            try checkFrames(["fileLocations", "fileSelect", "fileRefresh", "fileUpload"])
             page.model.beginSelection()
             page.model.togglePage()
             try checkFrames(["fileSelect", "fileSelectPage", "fileDownloadSelection"])
-            guard page.model.selection.items.count == 1, !page.model.canRequestDisk, peer.requests.isEmpty,
+            guard page.model.selection.items.count == 1, peer.probes == [false],
                   peer.writes.isEmpty else { throw Failure("File selection performed a network operation") }
         }
         print("Hidden Mac file controls passed at minimum and regular window sizes")
 
         let selection = FileManager.default.temporaryDirectory.appendingPathComponent("测试.bin")
-        let request = BrowserProbe()
-        request.device = false
-        let requesting = FileBrowserModel(request)
-        guard !requesting.canRequestDisk else { throw Failure("Offered access before a signed file listing") }
-        requesting.load(0)
-        try waitUntil { !requesting.busy }
-        guard requesting.canRequestDisk, requesting.canUpload else { throw Failure("Transfer grant missing") }
-        for decision in [PCDiskAccess.denied, .expired, .busy] {
-            request.receipt = decision
-            requesting.requestDiskAccess(writable: false)
-            requesting.requestDiskAccess(writable: true)
-            try waitUntil { !requesting.busy }
-            guard requesting.hasError, requesting.canUpload, requesting.canRequestDisk, request.probes == [false],
-                  request.requests.last == false, requesting.location?.root == "transfer", !requesting.offerLegacy
-            else { throw Failure("Denied review changed the original folder or retried") }
+        let local = BrowserProbe()
+        local.device = false
+        let saved = FileBrowserModel(local)
+        saved.load(0)
+        try waitUntil { !saved.busy }
+        guard !saved.device, saved.status.contains("文件访问") else { throw Failure("Missing local grant hint") }
+        saved.beginSelection()
+        saved.togglePage()
+        guard saved.selection.items.count == 1 else { throw Failure("Selection missing before grant change") }
+        local.device = true
+        local.allowWrite = false
+        saved.refreshPermissions()
+        try waitUntil { !saved.busy }
+        guard saved.device, saved.selection.items.isEmpty, !saved.selecting, !saved.canUpload, saved.entries.count == 2,
+              saved.status.contains("只读"), !saved.entries.contains(where: { $0.root?.writable == true })
+        else { throw Failure("Local read grant widened") }
+        saved.open(saved.entries[1])
+        try waitUntil { !saved.busy }
+        saved.transfer(selected: selection, download: nil)
+        guard !saved.canUpload, local.writes.isEmpty else { throw Failure("Read-only upload") }
+        local.allowWrite = true
+        saved.refreshPermissions()
+        try waitUntil { !saved.busy }
+        guard saved.location == nil, saved.entries.count == 2 else { throw Failure("No refreshed root chooser") }
+        saved.open(saved.entries[1])
+        try waitUntil { !saved.busy }
+        guard saved.canUpload else { throw Failure("Local write grant not discovered") }
+        local.device = false
+        saved.load(0)
+        try waitUntil { !saved.busy }
+        guard saved.hasError, !saved.canUpload, saved.location == nil, saved.entries.isEmpty,
+              !saved.offerLegacy, local.legacyRequests == 0, local.writes.isEmpty, local.probes.last == true
+        else { throw Failure("Revoked directory not discarded") }
+        saved.refreshPermissions()
+        try waitUntil { !saved.busy }
+        guard !saved.device, !saved.hasError, saved.location?.root == "transfer" else {
+            throw Failure("Explicit refresh did not recover the transfer location")
         }
-        request.receipt = .granted(writable: true)
-        request.waits = true
-        requesting.requestDiskAccess(writable: true)
-        try waitUntil { request.requests.count == 4 }
-        guard !requesting.canUpload, requesting.cancelTitle == "取消申请" else { throw Failure("Review not isolated") }
-        requesting.cancel()
-        try waitUntil { !requesting.busy }
-        guard request.probes == [false], !requesting.device, requesting.status.contains("已取消申请") else {
-            throw Failure("Delayed grant was accepted after cancellation")
-        }
-        request.waits = false
-        requesting.requestDiskAccess(writable: true)
-        try waitUntil { !requesting.busy }
-        guard request.probes == [false, true], requesting.entries.isEmpty, !requesting.canUpload,
-              !requesting.offerLegacy, requesting.hasError, !requesting.device else {
-            throw Failure("Grant receipt bypassed fresh device authentication")
-        }
-        requesting.load(0)
-        try waitUntil { !requesting.busy }
-        request.receipt = .granted(writable: false)
-        request.device = true
-        request.allowWrite = false
-        requesting.requestDiskAccess(writable: true)
-        try waitUntil { !requesting.busy }
-        guard requesting.device, requesting.canRequestDisk, requesting.entries.count == 2,
-              !requesting.entries.contains(where: { $0.root?.writable == true }),
-              requesting.status.contains("只读"), request.probes.last == true else {
-            throw Failure("Read-only response to a write request must stay read-only")
-        }
-        requesting.open(requesting.entries[1])
-        try waitUntil { !requesting.busy }
-        requesting.transfer(selected: selection, download: nil)
-        guard request.writes.isEmpty, !requesting.canUpload else { throw Failure("Read-only write") }
-        request.receipt = .granted(writable: true)
-        request.allowWrite = true
-        requesting.requestDiskAccess(writable: true)
-        try waitUntil { !requesting.busy }
-        guard requesting.location == nil, requesting.entries.last?.root?.writable == true,
-              !requesting.canRequestDisk, request.writes.isEmpty else { throw Failure("Changed grant reused folder") }
-        requesting.open(requesting.entries[1])
-        try waitUntil { !requesting.busy }
-        guard requesting.canUpload else { throw Failure("Fresh writable root missing") }
-        request.revoked = true
-        requesting.load(0)
-        try waitUntil { !requesting.busy }
-        guard requesting.location == nil, requesting.entries.isEmpty, !requesting.canUpload, !requesting.offerLegacy,
-              requesting.hasError, request.legacyRequests == 0 else { throw Failure("Revoked disk still actionable") }
-        request.revoked = false
-        request.device = false
-        requesting.load(0)
-        try waitUntil { !requesting.busy }
-        request.receipt = .unsupported
-        requesting.requestDiskAccess(writable: false)
-        try waitUntil { !requesting.busy }
-        guard !requesting.canRequestDisk, !requesting.offerLegacy, requesting.status.contains("本机"),
-              request.legacyRequests == 0 else { throw Failure("Unsupported request downgraded to files-v1") }
-        let mac = FileBrowserModel(request, allowDiskRequests: false)
-        mac.load(0)
-        try waitUntil { !mac.busy }
-        guard !mac.canRequestDisk, !FileBrowserModel(FileProbe.interrupted).canRequestDisk
-        else { throw Failure("Review on a known manual-only receiver") }
-        print("Disk request denial, cancellation, fresh permission, upgrade and withdrawal passed")
 
         let probe = BrowserProbe()
         let browser = FileBrowserModel(probe)
@@ -497,6 +486,11 @@ struct MacEntryCheck {
         probe.lostReceipt = true
         browser.upload([selection, selection])
         try waitUntil { !browser.busy }
+        let pending = browser.location
+        browser.refreshPermissions()
+        try waitUntil { !browser.busy }
+        guard browser.location == pending, !browser.canUpload, probe.writes.count == 2,
+              browser.unconfirmedName == "测试.bin" else { throw Failure("Refresh replaced a pending target") }
         browser.goUp()
         try waitUntil { !browser.busy }
         guard browser.unconfirmedName == "测试.bin", !browser.canUpload, probe.writes.count == 2,

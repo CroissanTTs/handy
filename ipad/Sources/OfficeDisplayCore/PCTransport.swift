@@ -199,11 +199,10 @@ final class PCStream: @unchecked Sendable {
         try await send(OfficeWire.message(fields))
     }
 
-    func read(_ count: Int, timeout: Int = 30, deadline: DispatchTime? = nil) async throws -> Data {
+    func read(_ count: Int, timeout: Int = 30) async throws -> Data {
         try Task.checkCancellation()
         guard (1...65536).contains(count) else { throw TransferError.size }
-        if let deadline, deadline <= .now() { throw TransferError.timeout }
-        timer.schedule(deadline: deadline ?? (.now() + .seconds(timeout)))
+        timer.schedule(deadline: .now() + .seconds(timeout))
         defer { timer.schedule(deadline: .distantFuture) }
         return try await withCheckedThrowingContinuation { continuation in
             link.receive(minimumIncompleteLength: count, maximumLength: count) { [self] data, _, _, error in
@@ -215,9 +214,9 @@ final class PCStream: @unchecked Sendable {
         }
     }
 
-    func json(timeout: Int = 30, deadline: DispatchTime? = nil) async throws -> Data {
-        let header = try OfficeWire.header(await read(5, timeout: timeout, deadline: deadline))
+    func json(timeout: Int = 30) async throws -> Data {
+        let header = try OfficeWire.header(await read(5, timeout: timeout))
         guard header.kind == .json else { throw TransferError.protocolViolation }
-        return try await read(header.payloadBytes, timeout: timeout, deadline: deadline)
+        return try await read(header.payloadBytes, timeout: timeout)
     }
 }

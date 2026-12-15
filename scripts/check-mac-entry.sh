@@ -16,7 +16,11 @@ if [[ -d "$runtime" ]]; then
     set -- -I "$runtime/Headers" "$runtime/libHandyWhisperRuntime.a" -lc++ -lz \
         -framework Accelerate -framework CoreML -framework AudioToolbox -framework CoreAudio
 fi
+# Deleted source files can leave linkable .swift.o files in an incremental build.
+objects="$(nice -n 15 python3 -B scripts/apple_build_objects.py "$bin")"
+core=()
+while IFS= read -r file; do core+=("$file"); done <<< "$objects"
 nice -n 15 xcrun swiftc -j 1 -target "$(uname -m)-apple-macosx$minimum" -parse-as-library -whole-module-optimization \
-    -D HANDY_ENTRY_CHECK -I "$bin/Modules" "$bin"/OfficeDisplayCore.build/*.swift.o \
+    -D HANDY_ENTRY_CHECK -I "$bin/Modules" "${core[@]}" \
     "$@" AppleApp/Handy/*.swift scripts/MacEntryCheck.swift -o "$probe"
 "$probe"

@@ -1,5 +1,6 @@
 """All cleanup fixtures live in pytest's temporary directory."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -124,6 +125,15 @@ def test_short_lived_mac_checks_only_remove_their_own_output(tmp_path, script, b
     tools.mkdir(parents=True)
     source = Path(__file__).with_name(script)
     shutil.copyfile(source, tools / script)
+    if script == "check-mac-entry.sh":
+        helper = source.with_name("apple_build_objects.py")
+        shutil.copyfile(helper, tools / helper.name)
+        data = root / "fake-products/OfficeDisplayCore.build"
+        data.mkdir(parents=True)
+        obj = data / "current.swift.o"
+        obj.touch()
+        (data / "deleted.swift.o").touch()
+        (data / "output-file-map.json").write_text(json.dumps({"current.swift": {"object": str(obj)}}))
     folder = root / ".tmp"
     folder.mkdir()
     original = folder / binary
@@ -136,6 +146,16 @@ echo fake-products
     compiler = tools / "xcrun"
     compiler.write_text("""#!/bin/sh
 test "$1 $2 $3" = "swiftc -j 1" || exit 4
+if test "$ENTRY" = "check-mac-entry.sh"; then
+    found=0
+    for arg do
+        case "$arg" in
+            */current.swift.o) test -f "$arg" || exit 10; found=1 ;;
+            */deleted.swift.o) exit 11 ;;
+        esac
+    done
+    test "$found" = 1 || exit 12
+fi
 while test "$#" -gt 0 && test "$1" != "-o"; do shift; done
 test "$#" = 2 || exit 5
 printf '#!/bin/sh\\nexit %s\\n' "$RUN_EXIT" > "$2" || exit 6
@@ -144,7 +164,8 @@ exit "$COMPILE_EXIT"
 """)
     for tool in (swift, compiler):
         tool.chmod(0o700)
-    environment = dict(os.environ, PATH=f"{tools}:/usr/bin:/bin", COMPILE_EXIT=str(compile_exit), RUN_EXIT=str(run_exit))
+    environment = dict(os.environ, PATH=f"{tools}:/usr/bin:/bin", ENTRY=script,
+                       COMPILE_EXIT=str(compile_exit), RUN_EXIT=str(run_exit))
     result = subprocess.run(["/bin/bash", tools / script], cwd=root, env=environment, timeout=10)
     assert result.returncode == (compile_exit or run_exit)
     assert original.read_text() == "unrelated"

@@ -37,7 +37,7 @@ struct MacConnectionCheck {
     }
 
     // This process runs in a temporary directory with a synthetic, paired receiver.
-    static func exerciseDiskReview(_ model: FileBrowserModel) async throws {
+    static func exerciseLocalFiles(_ model: FileBrowserModel, batch: Bool = false) async throws {
         func idle() async throws { try await waitFor { !model.busy } }
         func open(root: String? = nil, name: String = "") async throws {
             guard let row = model.entries.first(where: { root != nil ? $0.root?.root == root : $0.name == name }) else {
@@ -47,77 +47,88 @@ struct MacConnectionCheck {
             try await idle()
             try require(!model.hasError && model.device, "Cannot open approved location")
         }
-        for (writable, hint) in [(false, "未同意"), (true, "处理其他"), (false, "过期")] {
-            try require(model.canRequestDisk, "Disk request not available")
-            model.requestDiskAccess(writable: writable)
-            try await idle()
-            try require(model.hasError && model.status.contains(hint) && !model.device &&
-                        model.entries.contains { $0.name == "example.txt" }, "Incorrect unsuccessful review")
-        }
-        model.requestDiskAccess(writable: true)
-        try await waitFor { FileManager.default.fileExists(atPath: "review-ready") }
-        model.cancel()
-        try await waitFor { !model.busy && FileManager.default.fileExists(atPath: "review-ended") }
-        try require(model.status.contains("取消申请") && !model.device, "Review remained active after cancel")
-
-        model.requestDiskAccess(writable: true)
-        try await idle()
-        try require(model.device && !model.canUpload && model.canRequestDisk &&
-                    !model.entries.contains { $0.root?.writable == true }, "Read-only decision was widened")
+        try require(!model.hasError && !model.legacy && model.device && !model.canUpload &&
+                    model.entries.contains { $0.root?.writable == true } == batch, "Initial saved file permission")
         try await open(root: "V")
         try await open(name: "项目")
         let upload = URL(fileURLWithPath: "upload.bin")
-        model.transfer(selected: upload, download: nil)
-        try require(!model.busy && !model.canUpload, "Read-only upload attempted")
         guard let sample = model.entries.first(where: { $0.name == "样本.bin" }) else {
             throw Failure(reason: "Missing synthetic download")
         }
         let output = URL(fileURLWithPath: "received", isDirectory: true)
-        model.transfer(selected: output, download: sample)
-        try await idle()
-        let bytes = try Data(contentsOf: output.appendingPathComponent(sample.name))
-        try require(!model.hasError && bytes == Data("read-me".utf8), "Download failed")
+        if batch {
+            model.beginSelection()
+            model.toggleFile(sample)
+            model.goUp()
+            try await idle()
+            guard let other = model.entries.first(where: { $0.name == sample.name }),
+                  let changed = model.entries.first(where: { $0.name == "changed.bin" }) else {
+                throw Failure(reason: "Missing second folder")
+            }
+            model.toggleFile(other)
+            try require(model.selection.items.count == 2, "Cross-folder selection lost")
+            model.downloadSelected(model.selection.items, to: output)
+            try await idle()
+            try require(!model.hasError && model.report?.completed == 2 &&
+                        model.report?.rows.last?.outcome == .saved("样本 (1).bin"), "Collision replaced a download")
+            model.transfer(selected: output, download: changed)
+            try await idle()
+            try require(model.hasError && model.status.contains("文件已改变") && !model.busy,
+                        "Changed file size went unnoticed")
 
-        model.beginSelection()
-        model.toggleFile(sample)
-        model.goUp()
-        try await idle()
-        guard let other = model.entries.first(where: { $0.name == sample.name }),
-              let changed = model.entries.first(where: { $0.name == "changed.bin" }) else {
-            throw Failure(reason: "Missing second folder")
+            try await open(name: "项目")
+            try require(model.canUpload, "Write permission lost")
+            model.upload([upload, URL(fileURLWithPath: "other/upload.bin")])
+            try await idle()
+            try require(model.report?.completed == 2 && model.report?.rows.last?.outcome == .saved("upload (1).bin"),
+                        "Lost the Windows batch receipts")
+        } else {
+            model.transfer(selected: upload, download: nil)
+            try require(!model.busy && !model.canUpload, "Read-only upload attempted")
+            model.transfer(selected: output, download: sample)
+            try await idle()
+            let bytes = try Data(contentsOf: output.appendingPathComponent(sample.name))
+            try require(!model.hasError && bytes == Data("read-me".utf8), "Download failed")
+
+            model.refreshPermissions()
+            try await idle()
+            try require(!model.hasError && model.device && model.location == nil && !model.canUpload,
+                        "Host-side change did not return to the root chooser")
+            try await open(root: "R")
+            try require(!model.canUpload, "Read-only volume offered upload")
+            model.goUp()
+            try await idle()
+            try await open(root: "V")
+            try await open(name: "项目")
+            try require(model.canUpload, "Missing local write permission")
+            model.transfer(selected: upload, download: nil)
+            try await idle()
         }
-        model.toggleFile(other)
-        try require(model.selection.items.count == 2 && !model.canRequestDisk, "Cross-folder selection lost")
-        model.downloadSelected(model.selection.items, to: output)
-        try await idle()
-        try require(!model.hasError && model.report?.completed == 2 &&
-                    model.report?.rows.last?.outcome == .saved("样本 (2).bin"), "Collision replaced a download")
-        model.transfer(selected: output, download: changed)
-        try await idle()
-        try require(model.hasError && model.status.contains("文件已改变") && !model.busy,
-                    "Changed file size went unnoticed")
-
-        model.requestDiskAccess(writable: true)
-        try await idle()
-        try require(!model.hasError && model.device && model.location == nil && !model.canUpload,
-                    "Write request did not return to the root chooser")
-        try await open(root: "R")
-        try require(!model.canUpload && !model.canRequestDisk, "Read-only volume offered write escalation")
-        model.goUp()
-        try await idle()
-        try await open(root: "V")
-        try await open(name: "项目")
-        try require(model.canUpload, "Fresh write approval unavailable")
-        model.upload([upload, URL(fileURLWithPath: "other/upload.bin")])
-        try await idle()
-        try require(model.report?.completed == 2 && model.report?.rows.last?.outcome == .saved("upload (1).bin"),
-                    "Lost the Windows batch receipts")
         try require(model.hasError && model.status.contains("已校验并保存") && model.entries.isEmpty &&
                     !model.canUpload && !model.offerLegacy, "Withdrawal lost the receipt or retained access")
-        model.load(0)
+        model.refreshPermissions()
         try await idle()
         try require(!model.hasError && !model.device && model.entries.map(\.name) == ["example.txt"],
                     "Explicit refresh did not recover transfer access")
+    }
+
+    static func exerciseWithdrawal(_ model: FileBrowserModel) async throws {
+        guard model.device, let root = model.entries.first(where: { $0.root?.root == "transfer" }) else {
+            throw Failure(reason: "No transfer root under the initial device grant")
+        }
+        model.open(root)
+        try await waitFor { !model.busy }
+        try require(model.canUpload && model.device, "No initial write access")
+        model.upload(["upload.bin", "second.bin", "third.bin"].map { URL(fileURLWithPath: $0) })
+        try await waitFor { !model.busy }
+        try require(model.hasError && !model.canUpload && !model.offerLegacy && model.entries.isEmpty &&
+                    model.location == nil && model.report?.rows.map(\.outcome) ==
+                        [.saved("upload.bin"), .failed, .notStarted], "Narrower grant did not stop the batch")
+        model.refreshPermissions()
+        try await waitFor { !model.busy }
+        try require(!model.hasError && !model.device && model.report?.completed == 1 &&
+                    model.entries.map(\.name).sorted() == ["example.txt", "upload.bin"],
+                    "Manual refresh retried a file or lost the receipt")
     }
 
     static func waitFor(seconds: TimeInterval = 15, _ condition: () -> Bool) async throws {
@@ -216,7 +227,7 @@ struct MacConnectionCheck {
         guard let preferences = UserDefaults(suiteName: suite) else { throw Failure(reason: "Missing fixture") }
         defer { preferences.removePersistentDomain(forName: suite) }
         if test == "shortcuts" { try checkShortcuts(preferences); return }
-        let filesOnly = test == "file_pair" || test == "file_identity_changed"
+        let filesOnly = ["file_pair", "file_identity_changed", "file_batch", "file_withdrawn"].contains(test)
         let prior = test == "permanent" || filesOnly ? ["example.invalid"] : ["example.invalid", "127.0.0.1"]
         preferences.register(defaults: ["devices": prior])
         let remote = Remote(store: MemoryStore.self, preferences: preferences, port: port,
@@ -369,16 +380,24 @@ struct MacConnectionCheck {
                             "First file approval repeated identity or pin lookup")
                 model.load(0)
                 try await waitFor { !model.busy }
-                try require(!model.hasError && model.entries.map(\.name) == ["example.txt"] &&
-                            MemoryStore.reads == 3, "Opening the approved folder re-read the key")
-                remote.fileTarget = nil
-                remote.connect(files: true)
-                guard let second = remote.fileTarget?.model else { throw Failure(reason: "Missing saved file page") }
-                try require(MemoryStore.reads == 5 && MemoryStore.writes == 1 && remote.code == nil,
-                            "A new file session must recheck both bindings exactly once")
-                second.load(0)
-                try await waitFor { !second.busy }
-                try require(!second.hasError && second.entries.map(\.name) == ["example.txt"], "File reopen failed")
+                if test == "file_withdrawn" {
+                    try await exerciseWithdrawal(model)
+                    try require(MemoryStore.reads == 3, "Revocation triggered an identity lookup")
+                } else if test == "file_batch" {
+                    try await exerciseLocalFiles(model, batch: true)
+                    try require(MemoryStore.reads == 3, "Batch re-read the identity")
+                } else {
+                    try require(!model.hasError && model.entries.map(\.name) == ["example.txt"] &&
+                                MemoryStore.reads == 3, "Opening the approved folder re-read the key")
+                    remote.fileTarget = nil
+                    remote.connect(files: true)
+                    guard let second = remote.fileTarget?.model else { throw Failure(reason: "Missing saved file page") }
+                    try require(MemoryStore.reads == 5 && MemoryStore.writes == 1 && remote.code == nil,
+                                "A new file session must recheck both bindings exactly once")
+                    second.load(0)
+                    try await waitFor { !second.busy }
+                    try require(!second.hasError && second.entries.map(\.name) == ["example.txt"], "File reopen failed")
+                }
                 remote.fileTarget = nil
             }
         } else if pattern || ["success", "default_port", "permanent", "drop"].contains(test) {
@@ -446,17 +465,12 @@ struct MacConnectionCheck {
                 guard let model = remote.fileTarget?.model else { throw Failure(reason: "Missing file browser") }
                 model.load(0)
                 try await waitFor { !model.busy }
-                try require(!model.hasError && !model.legacy && !model.device &&
-                            model.entries.contains(where: { $0.name == "example.txt" }),
-                            "Windows v2 transfer directory unavailable")
-                if ProcessInfo.processInfo.environment["HANDY_PC_REVIEW_FIXTURE"] == "1" {
-                    try await exerciseDiskReview(model)
-                } else if ProcessInfo.processInfo.environment["HANDY_PC_STYLED_FIXTURE"] == "1" {
-                    model.requestDiskAccess(writable: false)
-                    try await waitFor { !model.busy }
-                    try require(model.hasError && !model.canRequestDisk && !model.offerLegacy &&
-                                model.status.contains("本机") && model.entries.first?.name == "example.txt",
-                                "Unsupported receiver did not preserve transfer-only scope")
+                if ProcessInfo.processInfo.environment["HANDY_PC_LOCAL_FILES_FIXTURE"] == "1" {
+                    try await exerciseLocalFiles(model)
+                } else {
+                    try require(!model.hasError && !model.legacy && !model.device &&
+                                model.entries.contains(where: { $0.name == "example.txt" }),
+                                "Windows v2 transfer directory unavailable")
                 }
                 remote.fileTarget = nil
             }
@@ -517,7 +531,7 @@ struct MacConnectionCheck {
                         "Production credentials touched")
             try require(remote.devices == prior && preferences.persistentDomain(forName: suite)?["devices"] == nil,
                         "Device preferences changed")
-        } else if test == "file_pair" {
+        } else if filesOnly && test != "file_identity_changed" {
             try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "File pairing was not persisted")
         } else if test == "permanent" {
             try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "Normal pin not saved")

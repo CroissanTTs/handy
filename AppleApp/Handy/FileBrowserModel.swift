@@ -11,7 +11,6 @@ protocol FileBrowserClient {
 protocol DeviceFileBrowserClient: FileBrowserClient {
     var browser: Bool { get }
     func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing
-    func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess
     func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String
 }
 
@@ -22,15 +21,15 @@ struct FileTarget: Identifiable {
     let address: String
     let model: FileBrowserModel
 
-    @MainActor init(address: String, client: any FileBrowserClient, allowDiskRequests: Bool = true) {
+    @MainActor init(address: String, client: any FileBrowserClient) {
         self.address = address
-        model = FileBrowserModel(client, allowDiskRequests: allowDiskRequests)
+        model = FileBrowserModel(client)
     }
 }
 
 @MainActor
 final class FileBrowserModel: ObservableObject {
-    private enum Phase { case idle, listing, uploading, downloading, refreshingAfterSave, requesting, verifying }
+    private enum Phase { case idle, listing, uploading, downloading, refreshingAfterSave }
     private let client: any FileBrowserClient
     private let browser: (any DeviceFileBrowserClient)?
     @Published private(set) var location: PCFileLocation?
@@ -55,13 +54,10 @@ final class FileBrowserModel: ObservableObject {
     private var operation: Task<Void, Never>?
     private var token = UUID()
     private var closed = false
-    private var allowDiskRequests: Bool
-    private var hasFileGrant = false
     private var deviceWritable = false
     private var usedBrowser = false
 
-    init(_ client: any FileBrowserClient, allowDiskRequests: Bool = true) {
-        self.allowDiskRequests = allowDiskRequests
+    init(_ client: any FileBrowserClient) {
         self.client = client
         browser = client as? any DeviceFileBrowserClient
         legacy = browser?.browser != true
@@ -74,10 +70,6 @@ final class FileBrowserModel: ObservableObject {
     var canUpload: Bool {
         !busy && !closed && !selecting && unconfirmedName == nil && writable && (legacy || location != nil)
     }
-    var canRequestDisk: Bool {
-        guard allowDiskRequests, !busy, !closed, !selecting, hasFileGrant, !legacy, unconfirmedName == nil else { return false }
-        return !deviceWritable
-    }
     var hasParent: Bool { location != nil && (device || location?.path.isEmpty == false) }
     var trail: [String] {
         guard let location else { return [legacy ? "传输目录" : "所有位置"] }
@@ -88,8 +80,6 @@ final class FileBrowserModel: ObservableObject {
         return progress.completed == progress.total
     }
     var cancelTitle: String {
-        if phase == .requesting { return "取消申请" }
-        if phase == .verifying { return "停止核对" }
         if phase == .refreshingAfterSave { return "停止刷新" }
         return awaitingReceipt ? "停止等待" : "取消"
     }
@@ -128,7 +118,6 @@ final class FileBrowserModel: ObservableObject {
 
     private func discardLocations() {
         clearSelection()
-        hasFileGrant = false
         deviceWritable = false
         writable = false
         device = false
@@ -139,52 +128,20 @@ final class FileBrowserModel: ObservableObject {
         offerLegacy = false
     }
 
-    /// A receipt can never unlock an existing directory or repeat a transfer.
-    /// Only explicitly opening a root from the new listing permits a file action.
-    func requestDiskAccess(writable: Bool) {
-        guard canRequestDisk, let browser, !device || writable else { return }
-        let choice = writable ? "上传和下载" : "只读浏览"
-        run(.requesting, "申请\(choice)，等待对方在电脑上确认，最长 60 秒…") { model, _ in
-            let answer = try await browser.requestDiskAccess(writable: writable)
-            try Task.checkCancellation()
-            switch answer {
-            case .granted(let canWrite):
-                model.discardLocations()
-                model.phase = .verifying
-                model.status = "对方已回复，正在重新核对磁盘权限…"
-                try await model.update(nil, offset: 0, reviewedWrite: canWrite)
-                let writableRoot = model.entries.contains { $0.root?.writable == true }
-                if !writableRoot { return "当前磁盘只读，请选择位置下载文件" }
-                return "已获临时磁盘访问，请选择位置，上传以各目录权限为准"
-            case .denied:
-                model.hasError = true
-                return "对方未同意磁盘申请，原有文件权限不变"
-            case .expired:
-                model.hasError = true
-                return "申请已过期。请先确认对方能在电脑上审批"
-            case .busy:
-                model.hasError = true
-                return "对方正在处理其他申请，稍后可手动申请"
-            case .unsupported:
-                model.hasError = true
-                model.allowDiskRequests = false
-                return "此版本不支持在线申请，请在对方电脑本机开放磁盘，再刷新位置"
-            }
-        }
+    /// Reload only the locations the host already grants. An unconfirmed
+    /// upload stays in its current folder so a refresh cannot change its target.
+    func refreshPermissions() {
+        guard !busy, !closed else { return }
+        if legacy || unconfirmedName != nil { load(0) }
+        else { show(nil) }
     }
 
-    private func update(_ target: PCFileLocation?, offset: Int, reviewedWrite: Bool? = nil) async throws {
+    private func update(_ target: PCFileLocation?, offset: Int) async throws {
         let page: PCFilePage
         if let browser, !legacy {
-            let listing = try await browser.browse(target, offset: offset, requiringDevice: reviewedWrite != nil)
+            let listing = try await browser.browse(target, offset: offset, requiringDevice: target != nil && device)
             try Task.checkCancellation()
-            if let reviewedWrite {
-                guard listing.device, listing.location == nil,
-                      reviewedWrite || !listing.deviceWritable
-                else { throw TransferError.permission }
-            }
             if device != listing.device || deviceWritable != listing.deviceWritable { clearSelection() }
-            hasFileGrant = true
             usedBrowser = true
             location = listing.location
             device = listing.device
@@ -217,11 +174,17 @@ final class FileBrowserModel: ObservableObject {
             if model.unconfirmedName != nil {
                 return "请核对文件名、大小和带编号的副本。刷新列表不会重新上传。"
             }
-            if model.device && model.location == nil { return "请选择要浏览的位置" }
+            if model.device && model.location == nil {
+                return model.entries.contains { $0.root?.writable == true }
+                    ? "请选择位置，上传以各目录权限为准" : "当前只读，可浏览和下载文件"
+            }
             if model.legacy { return "旧版传输目录 · 仅显示普通文件" }
+            if !model.device {
+                let scope = model.writable ? "仅传输目录" : "传输目录只读"
+                return scope + " · 其他位置请在被控电脑的「文件访问」或「共享此 Mac」中授权，再刷新位置"
+            }
             if !model.writable { return model.entries.isEmpty ? "当前只读，本页没有可用文件" : "当前只读，可下载文件" }
             if model.entries.isEmpty { return "本页没有可用文件" }
-            if !model.device { return "仅传输目录 · 其他位置需在被控端临时开放" }
             return "选择文件下载，上传同名文件时自动编号"
         }
     }
@@ -395,8 +358,6 @@ final class FileBrowserModel: ObservableObject {
                 }
             } catch is CancellationError {
                 switch self.phase {
-                case .requesting: self.status = "已取消申请。若对方已确认，请刷新核对位置"
-                case .verifying: self.status = "已停止核对，请刷新位置确认权限"
                 case .uploading: self.status = "已取消上传"
                 case .downloading:
                     self.status = (self.report?.completed ?? 0) > 0 ? "其余下载已取消" : "已取消下载，未保存新文件"
@@ -409,16 +370,8 @@ final class FileBrowserModel: ObservableObject {
                 if (self.usedBrowser && transfer == .permission) || self.certificateChange != nil || transfer == .identity {
                     self.discardLocations()
                 }
-                if self.certificateChange == nil, transfer != .identity, self.phase == .verifying {
-                    self.status = "磁盘权限已变化或位置核对失败，请刷新。未开始传输"
-                } else if self.phase == .requesting && transfer == .timeout {
-                    self.status = "磁盘申请超时，请刷新位置核对结果"
-                } else if self.phase == .requesting && transfer == .peer {
-                    self.status = "申请未完成，请在对方电脑本机核对文件权限"
-                } else {
-                    self.status = self.certificateChange?.description ?? transfer?.errorDescription
-                        ?? "文件不可用或连接失败，请刷新重试"
-                }
+                self.status = self.certificateChange?.description ?? transfer?.errorDescription
+                    ?? "文件不可用或连接失败，请刷新重试"
             }
         }
     }

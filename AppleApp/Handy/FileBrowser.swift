@@ -15,7 +15,6 @@ struct FileBrowser: View {
     private var pickingUploads: Bool { download == nil && approvedDownloads == nil }
     @State private var appeared = false
     @State private var failedSelection = false
-    @State private var requestingDisk = false
 
     init(target: FileTarget) {
         address = target.address
@@ -113,17 +112,6 @@ struct FileBrowser: View {
             }
         }
         .alert("无法读取所选文件或文件夹", isPresented: $failedSelection) { Button("好") {} }
-        .confirmationDialog("申请临时磁盘访问", isPresented: $requestingDisk, titleVisibility: .visible) {
-            if !model.device {
-                Button("只读浏览") { model.requestDiskAccess(writable: false) }
-                    .accessibilityIdentifier("files.askRead")
-            }
-            Button("申请上传和下载") { model.requestDiskAccess(writable: true) }
-                .accessibilityIdentifier("files.askWrite")
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("由对方在电脑上选择范围和时间，审批期间远程操作会暂停。上传需要单独批准。")
-        }
     }
 
     private var controls: some View {
@@ -150,12 +138,12 @@ struct FileBrowser: View {
             }.disabled(model.busy)
             pathBar
             ViewThatFits(in: .horizontal) {
-                HStack { actions; requestButton }
+                HStack { actions; locationsButton }
                 VStack(alignment: .leading) {
                     HStack { actions }
-                    requestButton
+                    locationsButton
                 }
-                VStack(alignment: .leading) { actions; requestButton }
+                VStack(alignment: .leading) { actions; locationsButton }
             }.disabled(model.busy)
             if let name = model.unconfirmedName {
                 HStack {
@@ -222,21 +210,21 @@ struct FileBrowser: View {
             .accessibilityIdentifier("files.upload")
             .measuredForLayoutCheck("fileUpload")
         }
-        Button(model.unconfirmedName == nil ? "刷新" : "刷新核对") { model.load(0) }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("files.refresh")
-            .measuredForLayoutCheck("fileRefresh")
+        if model.legacy || model.location != nil || model.unconfirmedName != nil {
+            Button(model.unconfirmedName == nil ? "刷新目录" : "刷新核对") { model.load(0) }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("files.refresh")
+                .measuredForLayoutCheck("fileRefresh")
+        }
     }
 
-    @ViewBuilder private var requestButton: some View {
-        if model.canRequestDisk {
-            Button { requestingDisk = true } label: {
-                Text(model.device ? "申请上传" : "申请磁盘访问")
-            }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("files.askAccess")
-            .measuredForLayoutCheck("fileAccess")
-            .accessibilityHint("申请对方临时开放本地磁盘，等待对方在电脑上确认")
+    @ViewBuilder private var locationsButton: some View {
+        if !model.legacy && !model.selecting && model.unconfirmedName == nil {
+            Button("刷新位置") { model.refreshPermissions() }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("files.locations")
+                .measuredForLayoutCheck("fileLocations")
+                .accessibilityHint("重新读取被控电脑为这台设备开放的位置，不会重新上传文件")
         }
     }
 

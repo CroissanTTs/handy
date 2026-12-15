@@ -137,7 +137,7 @@ struct MacHostSetup {
 
 @available(macOS 14, *)
 @MainActor
-private final class Sharing: ObservableObject {
+final class MacSharingSession: ObservableObject {
     @Published private(set) var receiver: (any MacListener)?
     @Published private(set) var listening = false
     let announcement = NearbyAnnouncement()
@@ -517,7 +517,7 @@ private extension CGPoint {
 struct MacHome<Client: View>: View {
     let connected: Bool
     private let client: () -> Client
-    @StateObject private var sharing: Sharing
+    @StateObject private var sharing: MacSharingSession
     @Environment(\.scenePhase) private var phase
     @State private var page = Page.client
     private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -528,7 +528,7 @@ struct MacHome<Client: View>: View {
          @ViewBuilder client: @escaping () -> Client) {
         self.connected = connected
         self.client = client
-        _sharing = StateObject(wrappedValue: Sharing(open: open))
+        _sharing = StateObject(wrappedValue: MacSharingSession(open: open))
     }
 
     var body: some View {
@@ -685,7 +685,7 @@ private struct DiscoveryToggle: View {
 
 @available(macOS 14, *)
 private struct ActiveSharing: View {
-    @ObservedObject var sharing: Sharing
+    @ObservedObject var sharing: MacSharingSession
     let requestedSynthetic: Bool
     @State private var showInvitation = false
 
@@ -789,7 +789,7 @@ private struct ActiveSharing: View {
 
 @available(macOS 14, *)
 private struct CompanionControls: View {
-    @ObservedObject var sharing: Sharing
+    @ObservedObject var sharing: MacSharingSession
 
     var body: some View {
         Section("第二台控制设备") {
@@ -877,7 +877,7 @@ private struct SenderMetrics: View {
 
 @available(macOS 14, *)
 private struct HostPermissions: View {
-    @ObservedObject var sharing: Sharing
+    @ObservedObject var sharing: MacSharingSession
     @State private var screen = CGPreflightScreenCaptureAccess()
     @State private var input = AXIsProcessTrusted()
     @Environment(\.scenePhase) private var phase

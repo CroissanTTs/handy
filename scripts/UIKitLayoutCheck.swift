@@ -60,7 +60,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             print("Checking UIKit file controls at \(width) × \(height)")
             try fileControls(CGSize(width: width, height: height))
         }
-        print("UIKit file listing, access and multi-select controls passed at 6 sizes")
+        print("UIKit transfer, selection, read-only roots, withdrawal and recovery passed at 6 sizes")
         let cases: [(Int, Int, PCMode)] = [
             (320, 480, .desktop), (390, 763, .control), (568, 276, .desktop),
             (744, 320, .control), (507, 730, .desktop), (834, 1194, .desktop),
@@ -77,10 +77,27 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
-    private struct FileFixture: DeviceFileBrowserClient {
+    private final class FileFixture: DeviceFileBrowserClient {
         let browser = true
+        var visits = 0
         func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing {
-            guard location == nil, offset == 0, !requiringDevice else { throw TransferError.permission }
+            visits += 1
+            guard offset == 0 else { throw TransferError.protocolViolation }
+            let root = try PCFileLocation(root: "V", label: "只读合成磁盘", writable: false)
+            switch visits {
+            case 2 where location == nil && !requiringDevice:
+                return PCFileListing(location: nil, page: PCFilePage(entries: [PCFileEntry(root: root)], more: false),
+                                     device: true, deviceWritable: false, writable: false)
+            case 3 where location == root && requiringDevice:
+                let sample = try PCFileEntry("样本.bin", size: 7)
+                return PCFileListing(location: root, page: PCFilePage(entries: [sample], more: false),
+                                     device: true, deviceWritable: false, writable: false)
+            case 4 where location == root && requiringDevice:
+                throw TransferError.permission
+            case 1, 5:
+                guard location == nil && !requiringDevice else { throw TransferError.protocolViolation }
+            default: throw TransferError.protocolViolation
+            }
             let folder = try PCFileLocation(root: "transfer", label: "传输目录", writable: true)
             let files = try ["合成目录", "很长的文件名称-中英文混合-001.bin", "样本.bin"].enumerated().map {
                 try PCFileEntry($0.element, size: 0, directory: $0.offset == 0)
@@ -89,7 +106,6 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                  device: false, deviceWritable: false, writable: true)
         }
         func list(offset: Int) async throws -> PCFilePage { throw TransferError.permission }
-        func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess { throw TransferError.permission }
         func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String {
             throw TransferError.permission
         }
@@ -102,7 +118,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private static func fileControls(_ size: CGSize) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
-        let target = FileTarget(address: "测试电脑 · 合成的长设备名称", client: FileFixture())
+        let peer = FileFixture()
+        let target = FileTarget(address: "测试电脑 · 合成的长设备名称", client: peer)
         let overlay = FileBrowser(target: target)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
@@ -152,11 +169,29 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 }
             }
         }
-        try check(["fileSelect", "fileUpload", "fileRefresh", "fileAccess"])
+        try check(["fileSelect", "fileUpload", "fileRefresh", "fileLocations"])
         target.model.beginSelection()
         target.model.togglePage()
         guard target.model.selection.items.count == 2 else { throw Failure(detail: "File listing failed") }
         try check(["fileSelect", "fileSelectPage", "fileDownloadSelection"])
+        guard peer.visits == 1 else { throw Failure(detail: "Selection opened another channel") }
+        target.model.endSelection()
+        target.model.refreshPermissions()
+        try check(["fileLocations"])
+        guard target.model.device, let root = target.model.entries.first, root.root?.root == "V"
+        else { throw Failure(detail: "Missing read-only root") }
+        target.model.open(root)
+        try check(["fileSelect", "fileUpload", "fileRefresh", "fileLocations"])
+        guard !target.model.canUpload, target.model.hasParent else { throw Failure(detail: "Read-only access changed") }
+        target.model.load(0)
+        try check(["fileLocations"])
+        guard target.model.hasError, target.model.entries.isEmpty, !target.model.offerLegacy else {
+            throw Failure(detail: "Withdrawn folder still actionable")
+        }
+        target.model.refreshPermissions()
+        try check(["fileSelect", "fileUpload", "fileRefresh", "fileLocations"])
+        guard !target.model.hasError, peer.visits == 5, target.model.location?.root == "transfer"
+        else { throw Failure(detail: "Manual refresh did not recover the transfer directory") }
     }
 
     private static func directKeyboard() throws {

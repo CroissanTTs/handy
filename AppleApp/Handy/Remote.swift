@@ -732,8 +732,7 @@ final class Remote: ObservableObject {
                                     client: PCFiles(host: address, pin: pin, identity: identity,
                                                     port: port, preference: activePreference,
                                                     browser: features?.fileBrowser ?? false,
-                                                    reportCertificateChanges: true),
-                                    allowDiskRequests: features?.macOS != true)
+                                                    reportCertificateChanges: true))
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 

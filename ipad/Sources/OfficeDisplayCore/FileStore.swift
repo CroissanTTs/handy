@@ -85,7 +85,11 @@ public struct PCFileLocation: Equatable, Sendable {
     public let writable: Bool
     public let path: [String]
 
-    init(root: String, label: String, writable: Bool, path: [String] = []) throws {
+    /// A root named "transfer" can also be offered inside a device grant.
+    /// Never treat a narrower, later grant as permission for that old selection.
+    let requiresDevice: Bool
+
+    init(root: String, label: String, writable: Bool, path: [String] = [], requiresDevice: Bool = false) throws {
         guard (1...48).contains(root.utf8.count), root.utf8.allSatisfy({
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
         }), (1...255).contains(label.utf16.count), !label.unicodeScalars.contains(where: {
@@ -96,15 +100,18 @@ public struct PCFileLocation: Equatable, Sendable {
         self.label = label
         self.writable = writable
         self.path = path
+        self.requiresDevice = requiresDevice || root != "transfer"
     }
 
     public func child(_ name: String) throws -> PCFileLocation {
-        try PCFileLocation(root: root, label: label, writable: writable, path: path + [name])
+        try PCFileLocation(root: root, label: label, writable: writable, path: path + [name],
+                           requiresDevice: requiresDevice)
     }
 
     public func ancestor(_ count: Int) throws -> PCFileLocation {
         guard (0...path.count).contains(count) else { throw TransferError.invalidName }
-        return try PCFileLocation(root: root, label: label, writable: writable, path: Array(path.prefix(count)))
+        return try PCFileLocation(root: root, label: label, writable: writable, path: Array(path.prefix(count)),
+                                  requiresDevice: requiresDevice)
     }
 
     func request(_ type: String) -> [String: Any] {
@@ -256,7 +263,7 @@ final class MacFileShare: @unchecked Sendable {
             let directory = try TransferDirectory(folder)
             let access = try directory.volumeAccess()
             let location = try PCFileLocation(root: "transfer", label: "传输目录",
-                                              writable: writable && access.writable)
+                                              writable: writable && access.writable, requiresDevice: device)
             transfer = Root(location: location, directory: directory)
         } else { transfer = nil }
         // A transfer-only client lists the directory immediately and relies on the greeting.

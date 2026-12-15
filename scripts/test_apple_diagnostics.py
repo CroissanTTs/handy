@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+from scripts.apple_build_objects import core_objects
 from scripts.test_apple_loopback import rotated_loopback_context
 from tests.test_office_server import service
 from tests.test_office_session_v3 import setup
@@ -38,13 +39,13 @@ def app_probe(tmp_path_factory, request):
     target = platform.machine() + ("-apple-macosx13.4" if libraries else "-apple-macosx13.0")
     subprocess.run(["xcrun", "swiftc", "-j", "1", "-target", target,
                     "-parse-as-library", "-whole-module-optimization", "-D", "HANDY_ENTRY_CHECK",
-                    "-I", products / "Modules", *sorted((products / "OfficeDisplayCore.build").glob("*.swift.o")),
+                    "-I", products / "Modules", *core_objects(products),
                     *libraries, *sorted((ROOT / "AppleApp" / "Handy").glob("*.swift")),
                     "scripts/MacConnectionCheck.swift", "-o", program], cwd=ROOT, check=True)
     return program
 
 
-def drive(program, case, folder, port, receiver=None, seen=None, closed=None, clipboard=False, review=None):
+def drive(program, case, folder, port, receiver=None, seen=None, closed=None, clipboard=False):
     if receiver:
         assert receiver.host == "127.0.0.1" and receiver.port == port
     with subprocess.Popen([program, case, str(port)], cwd=folder) as child:
@@ -55,15 +56,13 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None, cl
                 if receiver and marker.exists() and case != "approval":
                     for request in receiver.pc_pairs.reviews():
                         if request["address"] == "127.0.0.1" and request["check"] == marker.read_text():
-                            if case in ("file_pair", "file_identity_changed"):
+                            if case.startswith("file_"):
                                 from windows.pc_pairing import Access
                                 assert receiver.pc_pairs.decide(request["id"], True, access=Access(view=False, files=True))
                             else:
                                 assert receiver.pc_pairs.decide(request["id"], case != "denied", clipboard)
                             marker.unlink()
                             break
-                if review:
-                    review.poll()
                 if seen and seen():
                     (folder / "input-seen").touch()
                     seen = None
@@ -336,102 +335,96 @@ def test_handycheck_retries_accept_between_plain_and_secure(app_probe, tmp_path)
         receiver.stop()
 
 
-class SyntheticDiskReview:
-    """Run the reviewed Windows inbox unchanged, with only disposable test roots."""
-    choices = ("deny", "busy", "expired", "cancel", "read", "write")
-
-    def __init__(self, receiver, folder, monkeypatch):
-        from windows import file_requests, file_transfer
-        assert receiver.host == "127.0.0.1"
-        self.folder = folder
-        self.now = 100
-        self.inbox = file_requests.Inbox(clock=lambda: self.now)
-        monkeypatch.setattr(receiver, "file_requests", self.inbox)
-        self.grants = receiver.file_grants
-        self.requests, self.answers, self.files = [], [], []
-        self.cancelled = None
-        self.saved = []
+class SyntheticLocalFiles:
+    """The scratch host chooses the sole pre-paired test peer. No client grants."""
+    def __init__(self, receiver, folder, monkeypatch, case):
+        from windows import file_grants, file_transfer
+        assert receiver.host == "127.0.0.1" and receiver.data == folder
+        self.receiver, self.folder = receiver, folder
+        self.phase, self.files = "initial", []
+        self.case, self.saved = case, []
+        monkeypatch.setattr(receiver, "file_grants", file_grants.RememberedGrants(folder))
         volume, readonly = folder / "scratch", folder / "readonly"
         self.documents = volume / "项目"
         self.documents.mkdir(parents=True)
         readonly.mkdir()
         (self.documents / "样本.bin").write_bytes(b"read-me")
-        (volume / "样本.bin").write_bytes(b"another")
-        (volume / "changed.bin").write_bytes(b"listed")
+        if case == "file_withdrawn":
+            (folder / "second.bin").write_bytes(b"second")
+            (folder / "third.bin").write_bytes(b"third")
+        if case == "file_batch":
+            (volume / "样本.bin").write_bytes(b"another")
+            (volume / "changed.bin").write_bytes(b"listed")
+            (folder / "other").mkdir()
+            (folder / "other/upload.bin").write_bytes(bytes(65537))
         (folder / "received").mkdir()
         (folder / "upload.bin").write_bytes(b"from-apple")
-        (folder / "other").mkdir()
-        (folder / "other/upload.bin").write_bytes(bytes(65537))
         monkeypatch.setattr(file_transfer, "_device_roots", lambda: {"V": (volume, True), "R": (readonly, False)})
 
     def received(self, value):
+        from windows import file_grants
         kind = value["type"]
-        if kind == "request_access":
-            n = len(self.requests)
-            assert value == {"type": "request_access", "writable": n not in (0, 2)}
-            self.choice = self.choices[n]
-            if self.choice != "busy":
-                self.now += 6
-            self.requests.append(self.choice)
-        elif kind == "pc_auth" and value["codec"] == "files-v2" and len(self.saved) == 2 and self.grants.entries():
-            # A valid save receipt remains valid if the disk is withdrawn before
-            # the first refresh. The sender must not upload a second time.
-            self.grants.revoke()
+        if kind == "pc_auth" and value["codec"] == "files-v2":
+            # Only the fixture changes the local permission, before the
+            # next fresh channel. Never use a peer-supplied name or key.
+            if self.phase in ("initial", "downloaded"):
+                peer, = [p for p in file_grants.paired_devices(self.receiver) if isinstance(p.cert, bytes)]
+                write = self.case != "permanent" or self.phase == "downloaded"
+                file_grants.authorize_device(self.receiver, peer, writable=write, seconds=None)
+                self.receiver.file_grants.disconnect()
+                self.receiver.file_grants = file_grants.RememberedGrants(self.folder)
+                self.phase = "write" if write else "read"
+            elif self.phase == "saved":
+                self.receiver.file_grants.revoke()
+                self.phase = "withdrawn"
         elif kind in ("roots", "list", "download", "upload"):
             self.files.append((kind, value.get("root")))
             if kind == "download" and value["name"] == "changed.bin":
                 (self.folder / "scratch/changed.bin").write_bytes(b"changed after the listing")
 
     def sending(self, value):
-        if value["type"] == "waiting":
-            item = self.inbox.current()
-            assert item and self.inbox.blocked.is_set()
-            if self.choice == "expired":
-                self.now += 61
-                assert not self.inbox.decide(item, "read", 900)
-            elif self.choice == "cancel":
-                self.cancelled = item
-                (self.folder / "review-ready").touch()
-            else:
-                assert self.inbox.decide(item, self.choice, 900)
-        elif value["type"] == "access":
-            self.answers.append((value["result"], value["writable"]))
+        if value["type"] == "finish" and self.phase == "read":
+            self.phase = "downloaded"
         elif value["type"] == "saved":
+            assert self.phase == "write"
             self.saved.append(value["name"])
-
-    def poll(self):
-        if self.cancelled and not self.inbox.blocked.is_set():
-            assert not self.inbox.decide(self.cancelled, "write", 900) and not self.grants.entries()
-            self.cancelled = None
-            (self.folder / "review-ended").touch()
+            if self.case != "file_batch" or len(self.saved) == 2:
+                self.phase = "saved"
 
     def verify(self):
-        assert self.requests == list(self.choices)
-        assert self.answers == [("denied", False), ("busy", False), ("expired", False),
-                                ("granted", False), ("granted", True)]
-        assert not self.grants.entries() and not self.inbox.blocked.is_set()
-        assert self.files == [
-            ("list", "transfer"), ("roots", None), ("list", "V"), ("list", "V"), ("download", "V"),
-            ("list", "V"), ("download", "V"), ("download", "V"), ("download", "V"),
-            ("roots", None), ("list", "R"), ("roots", None), ("list", "V"), ("list", "V"),
-            ("upload", "V"), ("upload", "V"), ("list", "transfer"),
-        ]
+        assert self.phase == "withdrawn" and not self.receiver.file_grants.entries()
+        if self.case == "file_withdrawn":
+            assert self.saved == ["upload.bin"]
+            assert self.files == [("roots", None), ("list", "transfer"),
+                                  ("upload", "transfer"), ("list", "transfer")]
+            assert sorted(p.name for p in (self.folder / "Transfers").iterdir()) == ["example.txt", "upload.bin"]
+            assert (self.folder / "Transfers/upload.bin").read_bytes() == b"from-apple"
+            # The second authentication sees a narrower scope and sends no upload.
+            return len(self.files) + 1
+        expected = [("roots", None), ("list", "V"), ("list", "V")]
+        if self.case == "file_batch":
+            expected += [("list", "V"), ("download", "V"), ("download", "V"), ("download", "V"),
+                         ("list", "V"), ("upload", "V")]
+            assert self.saved == ["upload.bin", "upload (1).bin"]
+            assert (self.documents / "upload (1).bin").read_bytes() == bytes(65537)
+            assert (self.folder / "received/样本 (1).bin").read_bytes() == b"another"
+        else:
+            expected += [("download", "V"), ("roots", None), ("list", "R"),
+                         ("roots", None), ("list", "V"), ("list", "V")]
+            assert self.saved == ["upload.bin"]
+        assert self.files == expected + [("upload", "V"), ("list", "transfer")]
+        assert len(list((self.folder / "received").iterdir())) == (2 if self.case == "file_batch" else 1)
         assert (self.folder / "received/样本.bin").read_bytes() == b"read-me"
-        assert (self.folder / "received/样本 (1).bin").read_bytes() == b"read-me"
-        assert (self.folder / "received/样本 (2).bin").read_bytes() == b"another"
-        assert len(list((self.folder / "received").iterdir())) == 3
-        assert self.saved == ["upload.bin", "upload (1).bin"]
         assert (self.documents / "upload.bin").read_bytes() == b"from-apple"
-        assert (self.documents / "upload (1).bin").read_bytes() == bytes(65537)
         assert not list((self.folder / "readonly").iterdir())
         assert sorted(p.name for p in (self.folder / "Transfers").iterdir()) == ["example.txt"]
-        # One additional authentication fails closed before sending any file operation.
-        return len(self.requests) + len(self.files) + 1
+        # The old location is refused after authentication, before a new list.
+        return len(self.files) + 1
 
 
 @pytest.mark.parametrize("case", ["pin", "pin_port", "pin_preferred", "hello", "approval", "denied", "address_change", "rotated",
                                   "unauthorized", "first_frame", "success", "default_port", "permanent", "drop",
-                                  "file_pair", "file_identity_changed"])
+                                  "file_pair", "file_identity_changed", "file_batch", "file_withdrawn"])
 def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
@@ -439,9 +432,12 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         pytest.skip("Use the reviewed Windows files-v2 receiver")
     split = case == "permanent" and os.environ.get("HANDY_PC_SPLIT_FIXTURE") == "1"
     styled = split and os.environ.get("HANDY_PC_STYLED_FIXTURE") == "1"
-    review = None
-    if styled and os.environ.get("HANDY_PC_REVIEW_FIXTURE") == "1":
-        review = SyntheticDiskReview(receiver, folder, monkeypatch)
+    local_files = None
+    needs_grant = case in ("file_batch", "file_withdrawn")
+    if needs_grant and os.environ.get("HANDY_PC_LOCAL_FILES_FIXTURE") != "1":
+        pytest.skip("Use the reviewed host-side grant fixture")
+    if (styled or needs_grant) and os.environ.get("HANDY_PC_LOCAL_FILES_FIXTURE") == "1":
+        local_files = SyntheticLocalFiles(receiver, folder, monkeypatch, case)
     synthetic_clipboard = ["LOOPBACK"]
     style_attempts = []
     if split:
@@ -478,7 +474,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             assert receiver.mobile_clipboard is None
             monkeypatch.setattr(mobile_clipboard, "_local", forbidden)
             monkeypatch.setattr(pc_clipboard, "_write_styled", publish)
-    if split or case == "file_pair":
+    if split or case == "file_pair" or needs_grant:
         transfer = folder / "Transfers"
         transfer.mkdir(exist_ok=True)
         (transfer / "example.txt").write_text("Sample", encoding="utf-8")
@@ -488,8 +484,9 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
     async def receive(reader):
         value = await read(reader)
-        if review:
-            review.received(value)
+        assert value["type"] != "request_access"
+        if local_files:
+            local_files.received(value)
         if value["type"] == "pc_auth":
             proofs.append(value)
             if case == "unauthorized" and value["codec"] == "adaptive-v3":
@@ -504,8 +501,8 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
     async def send(writer, lock, kind, value, *args, **kwargs):
         if kind == b"J":
-            if review:
-                review.sending(value)
+            if local_files:
+                local_files.sending(value)
             if case == "hello" and value["type"] == "hello":
                 value = dict(value, host="0" * 64)
             if replacement and value["type"] == "paired":
@@ -531,7 +528,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
 
     drive(app_probe, case, folder, receiver.port, receiver,
           lambda: any(e.get("text") == "SYNTHETIC" for target in inputs for e in target.events),
-          closed=first_session_closed if case == "permanent" else None, clipboard=split, review=review)
+          closed=first_session_closed if case == "permanent" else None, clipboard=split)
     expected = [] if case in ("pin", "pin_port", "pin_preferred", "hello") else ["pair"]
     session = ["adaptive-v4", "input-v1"] if split else ["adaptive-v3"]
     if case in ("first_frame", "success", "default_port", "permanent", "drop", "unauthorized"):
@@ -540,10 +537,12 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert not captures and not configs and not inputs
         if case == "file_pair":
             expected.extend(["files-v2", "files-v2"])
+        if needs_grant:
+            expected.extend(["files-v2"] * local_files.verify())
     if case == "permanent":
         if split:
             expected.extend(["clipboard-v1"] * (4 if styled else 2))
-            expected.extend(["files-v2"] * (review.verify() if review else (2 if styled else 1)))
+            expected.extend(["files-v2"] * (local_files.verify() if local_files else 1))
             assert style_attempts == ([True, True] if styled else [])
             assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n混排Z"] if styled else [])
         expected.extend(session)

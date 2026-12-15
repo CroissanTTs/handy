@@ -42,8 +42,62 @@ final class TransferPermissionTests: XCTestCase {
         catch TransferError.permission {}
         do { _ = try await client.browse(nil); XCTFail("Missing browser permission") }
         catch TransferError.permission {}
-        do { _ = try await client.requestDiskAccess(writable: false); XCTFail("Missing file permission") }
+    }
+
+    func testMacRejectsLegacyDiskRequestsWithoutChangingLocalScope() async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let (receiver, client, key, port, pin) = try await fixture(folder: folder, display: false, fileWrite: false)
+        defer { receiver.stop() }
+        for writable in [true, false] {
+            let old = try await channel(.fileBrowser, key: key, port: port, pin: pin)
+            defer { old.link.cancel() }
+            let initial = try await controllerReply(old, "files")
+            XCTAssertEqual(initial["scope"] as? String, "transfer")
+            XCTAssertEqual(initial["writable"] as? Bool, false)
+            // The old operation exists only in this synthetic peer, never in the app.
+            try await old.message(["type": "request_access", "writable": writable])
+            let refused = try await controllerReply(old, "error")
+            XCTAssertEqual(refused["code"] as? Int, -7)
+            XCTAssertEqual(refused["message"] as? String, "invalid_request")
+            let check = try await client.browse(nil)
+            XCTAssertFalse(check.device)
+            XCTAssertFalse(check.writable)
+            XCTAssertTrue(check.page.entries.isEmpty)
+        }
+    }
+
+    func testStaleTransferRootFromDeviceChooserCannotUseNarrowerGrant() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let old = base.appendingPathComponent("old")
+        let new = base.appendingPathComponent("new")
+        for folder in [old, new] {
+            try fm.createDirectory(at: folder.appendingPathComponent("nested"), withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: base) }
+        try Data("private".utf8).write(to: new.appendingPathComponent("nested/read.bin"))
+        let source = base.appendingPathComponent("upload.bin")
+        try Data("test".utf8).write(to: source)
+        // Only the two disposable directories are visible. Both grants call their first root "transfer".
+        let share = try MacFileShare(folder: old, device: true, writable: true, volumes: { [] })
+        let root = try XCTUnwrap(share.roots().first)
+        let child = try root.child("nested")
+        let (receiver, files, _, _, _) = try await fixture(folder: new, display: false, fileWrite: true)
+        defer { receiver.stop() }
+        do { _ = try await files.browse(child.ancestor(0)); XCTFail("Listed a substituted root") }
         catch TransferError.permission {}
+        do { _ = try await files.download("read.bin", from: child, to: base); XCTFail("Downloaded a substituted file") }
+        catch TransferError.permission {}
+        do { _ = try await files.upload(source, in: child); XCTFail("Saved to a substituted directory") }
+        catch TransferError.permission {}
+        XCTAssertFalse(fm.fileExists(atPath: base.appendingPathComponent("read.bin").path))
+        XCTAssertFalse(fm.fileExists(atPath: new.appendingPathComponent("nested/upload.bin").path))
+        let current = try await files.browse(nil)
+        XCTAssertFalse(current.device)
+        XCTAssertEqual(current.page.entries.map(\.name), ["nested"])
     }
 
     func testBrowserTreeRoundTripAndReadOnlyLegacyDenied() async throws {
@@ -59,18 +113,16 @@ final class TransferPermissionTests: XCTestCase {
         for writable in [true, false] {
             let (receiver, files, _, _, _) = try await fixture(folder: root, display: false, fileWrite: writable)
             defer { receiver.stop() }
-            let review = try await files.requestDiskAccess(writable: true)
-            XCTAssertEqual(review, .unsupported)
             do {
                 _ = try await files.browse(nil, requiringDevice: true)
-                XCTFail("Local-only Mac share must not return a different root after an access request")
+                XCTFail("A transfer-only grant cannot satisfy a device-only refresh")
             } catch TransferError.permission {}
             let listing = try await files.browse(nil)
             XCTAssertFalse(listing.device)
             XCTAssertEqual(listing.writable, writable)
             XCTAssertEqual(listing.page.entries.map(\.name), ["nested"])
             XCTAssertTrue(try XCTUnwrap(listing.page.entries.first).isDirectory)
-            // Refresh the location cached under an earlier device grant. The transfer-only
+            // Refresh a location opened with transfer-only access. The current
             // greeting now carries the authoritative permission, including for descendants.
             let cached = try PCFileLocation(root: "transfer", label: "传输目录", writable: !writable)
             let refreshed = try await files.browse(cached)
