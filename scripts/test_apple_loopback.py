@@ -280,8 +280,36 @@ async def wait_until(condition):
     assert condition()
 
 
-def test_swift_live_rates(service, monkeypatch):
+@pytest.fixture
+def archived_pc_v3(monkeypatch, request):
+    """A v3 wire archive must negotiate v3 before we send its recorded ready and media.
+
+    Only the disposable replay listener omits v4. Real encoder, input and
+    file tests keep the reviewed receiver's normal protocol selection.
+    """
+    from windows.office_server import OfficeReceiver
+
+    if hasattr(OfficeReceiver, "pc_split"):
+        monkeypatch.setattr(OfficeReceiver, "pc_split", False)
+    service = request.getfixturevalue("service")
+    receiver = service[0]
+    assert receiver.host == "127.0.0.1"
+    original = receiver._read
+    codecs = []
+
+    async def read(reader):
+        value = await original(reader)
+        if value["type"] == "pc_auth":
+            codecs.append(value["codec"])
+        return value
+
+    monkeypatch.setattr(receiver, "_read", read)
+    return service, codecs
+
+
+def test_swift_live_rates(archived_pc_v3, monkeypatch):
     """Stop inside a valid JPEG until the client reports partial bytes without a second frame."""
+    service, codecs = archived_pc_v3
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
     fixture = Path(__file__).resolve().parents[1] / "docs/protocol/pc-v3-fixture.json"
@@ -333,13 +361,15 @@ def test_swift_live_rates(service, monkeypatch):
     monkeypatch.setattr(receiver, "_frames_v2", replay)
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder))
     run_swift_client(service, "PCSessionTests.testPythonLiveRates", env)
+    assert codecs == ["pair", "adaptive-v3", "files-v1", "files-v1"]
     assert not captures and not any(target.events for target in inputs)
     assert replies == [dict(type="ack", sequence=1), dict(type="ack", sequence=2), dict(type="pong")]
 
 
 @pytest.mark.parametrize("scenario", ["burst", "resize", "repair"])
-def test_swift_busy_display(service, monkeypatch, scenario):
+def test_swift_busy_display(archived_pc_v3, monkeypatch, scenario):
     """Block only the test UI while the TLS receiver decodes a dependent tile burst."""
+    service, codecs = archived_pc_v3
     receiver, _, _, captures, _, _, folder = service
     setup(receiver)
     resize = scenario == "resize"
@@ -408,6 +438,7 @@ def test_swift_busy_display(service, monkeypatch, scenario):
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
                HANDY_TEST_BUSY_DISPLAY=scenario)
     run_swift_client(service, "PCSessionTests.testPythonBusyDisplay", env)
+    assert codecs == ["pair", "adaptive-v3"]
     assert not captures
     down = [dict(type="key", code=65, down=True),
             dict(type="pointer_button", x=7, y=5, button=1, down=True)]
@@ -426,8 +457,9 @@ def test_swift_busy_display(service, monkeypatch, scenario):
 
 
 @pytest.mark.parametrize("damage", [False, True])
-def test_swift_video(service, monkeypatch, damage):
+def test_swift_video(archived_pc_v3, monkeypatch, damage):
     """Replay Windows encoder output over a real PC TLS socket. Never start a capture."""
+    service, codecs = archived_pc_v3
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
     path = Path(__file__).resolve().parents[1] / "docs/protocol/pc-v3-video.json"
@@ -475,6 +507,7 @@ def test_swift_video(service, monkeypatch, damage):
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
                HANDY_TEST_AVC_DAMAGE=str(int(damage)))
     run_swift_client(service, "PCSessionTests.testPythonVideo", env)
+    assert codecs == ["pair", "adaptive-v3"]
     expected = [dict(type="ack", sequence=i) for i in range(1, 7)]
     if damage:
         expected[1:5] = [dict(type="video_error")]

@@ -15,6 +15,7 @@ REVIEWED_RC = "952fc753356ca8de511b7d409ec1c69b74e61d17"
 REVIEWED_013 = "caefa1212249f0fbf26a2b0aa4bfe7356bf12e16"
 REVIEWED_013_RC2 = "3999bd4a3d9fe4a3b8acb66dbb30d1b2bbdca997"
 REVIEWED_013_RC3 = "2f49fcce4cca65daa1054bfb5d0e9b89c82b3eeb"
+REVIEWED_013_RC4 = "0b9e163def0acc5adbe627c3407b4451da9f7cb3"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "test_no_listener[shortcuts]",
@@ -41,16 +42,23 @@ def main():
                         help="check 0.13 RC 2 with transfer-only access")
     checks.add_argument("--rc13-3", dest="rc3", action="store_true",
                         help="check 0.13 RC 3 host-authorized files with synthetic roots")
+    checks.add_argument("--rc13-4", dest="rc4", action="store_true",
+                        help="check 0.13 RC 4 including PC negotiation, display and fallback")
     args = parser.parse_args()
-    styled = args.rc13 or args.rc2 or args.rc3
+    local_files = args.rc3 or args.rc4
+    styled = args.rc13 or args.rc2 or local_files
     reviewed = REVIEWED_RC if args.rc or args.rc_media or args.rc_rate else REVIEWED
-    for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_LOCAL_FILES_FIXTURE"):
+    for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_LOCAL_FILES_FIXTURE",
+                 "HANDY_PC_REGIONS_FIXTURE"):
         os.environ.pop(flag, None)
-    if args.rc3:
-        os.environ["HANDY_PC_LOCAL_FILES_FIXTURE"] = "1"
     if styled:
-        reviewed = REVIEWED_013_RC3 if args.rc3 else REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
+        reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
         os.environ["HANDY_PC_STYLED_FIXTURE"] = "1"
+    if local_files:
+        reviewed = REVIEWED_013_RC4 if args.rc4 else REVIEWED_013_RC3
+        os.environ["HANDY_PC_LOCAL_FILES_FIXTURE"] = "1"
+    if args.rc4:
+        os.environ["HANDY_PC_REGIONS_FIXTURE"] = "1"
     if args.rc or args.rc_rate or styled:
         os.environ["HANDY_PC_SPLIT_FIXTURE"] = "1"
     os.chdir(ROOT)
@@ -82,9 +90,12 @@ def main():
         from windows import office_server
 
         modules = [pc_synthetic_host, test_office_server, test_office_session_v3, office_server]
-        if args.rc3:
+        if local_files:
             from windows import file_permissions, file_grants, file_transfer
             modules.extend([file_permissions, file_grants, file_transfer])
+        if args.rc4:
+            from windows import office_adaptive, office_delta
+            modules.extend([office_adaptive, office_delta])
         if styled:
             from windows import mobile_clipboard, pc_clipboard, pc_pairing
             modules.extend([mobile_clipboard, pc_clipboard, pc_pairing])
@@ -112,11 +123,15 @@ def main():
         if styled:
             cases.extend(f"scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[{name}]"
                          for name in ("file_pair", "file_identity_changed"))
-        if args.rc3:
+        if local_files:
             cases.extend(f"scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[{name}]"
                          for name in ("file_batch", "file_withdrawn"))
         if args.rc_media or styled:
             cases.append("scripts/test_apple_loopback.py::test_mac_scroll_replay")
+        if args.rc4:
+            cases.extend("scripts/test_apple_loopback.py::" + name for name in (
+                "test_swift_desktop", "test_swift_busy_display", "test_swift_live_rates", "test_swift_video",
+            ))
         # Keep the probe binary, synthetic credentials, receipts and media
         # under the same disposable parent as the reviewed sources. Pytest
         # normally retains the last three sessions in the shared temp root.

@@ -480,6 +480,8 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         (transfer / "example.txt").write_text("Sample", encoding="utf-8")
     read, write = receiver._read, receiver._write
     proofs, pongs, viewers, configs = [], [], [], []
+    check_pc_media = split and os.environ.get("HANDY_PC_REGIONS_FIXTURE") == "1"
+    wire = []
     replacement = rotated_loopback_context(folder) if case == "rotated" else None
 
     async def receive(reader):
@@ -500,6 +502,10 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         return value
 
     async def send(writer, lock, kind, value, *args, **kwargs):
+        if check_pc_media and kind in (b"V", b"H", b"F"):
+            # Inspect the real Windows encoder's output before it reaches the Swift decoder.
+            tls = writer.get_extra_info("ssl_object")
+            wire.append((writer, tls.selected_alpn_protocol(), kind, value[0]))
         if kind == b"J":
             if local_files:
                 local_files.sending(value)
@@ -548,6 +554,14 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         expected.extend(session)
         assert len(captures) == 2 and not receiver.pc_pairs.reviews()
     assert [p["codec"] for p in proofs] == expected
+    if check_pc_media:
+        assert len(viewers) == 2 and {entry[0] for entry in wire} == set(viewers)
+        for _, alpn, kind, version in wire:
+            assert alpn == "handy-pc-v4"
+            if kind == b"V":
+                assert version == 1  # No mobile JPEG region.
+            if kind == b"H":
+                assert version in (1, 2)  # No mobile H3/H4 packet.
     if split:
         parents = [p["session"] for p in proofs if p["codec"] == "input-v1"]
         assert len(set(parents)) == 2
