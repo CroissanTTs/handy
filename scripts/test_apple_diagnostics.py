@@ -459,7 +459,15 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert not captures
     if case in ("success", "default_port", "permanent"):
         events = [e for target in inputs for e in target.events]
-        assert [e["down"] for e in events if e["type"] == "button"] == [True, False]
+        buttons = [(e["button"], e["down"]) for e in events if e["type"] == "button"]
+        assert buttons == [(1, True), (1, False)] + ([(3, True), (3, False), (1, True), (1, False)] if split else [])
+        if split:
+            right = events.index(dict(type="button", button=3, down=True))
+            assert events[right:right+6] == [
+                dict(type="button", button=3, down=True), dict(type="button", button=3, down=False),
+                dict(type="button", button=1, down=True), dict(type="move", dx=14, dy=-7),
+                dict(type="button", button=1, down=False), dict(type="wheel", vertical=-120, horizontal=0),
+            ]
         assert [e["text"] for e in events if e["type"] == "text"] == ["SYNTHETIC"]
 
 

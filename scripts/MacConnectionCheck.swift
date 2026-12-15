@@ -344,6 +344,7 @@ struct MacConnectionCheck {
             }
             remote.input(.click(73, 75, 1, true))
             remote.input(.click(73, 75, 1, false))
+            if split { exerciseFullPad(remote.routedInput) }
             if pattern {
                 remote.input(.scrollAt(x: 73, y: 75, vertical: -120, horizontal: 0))
                 remote.input(.scroll(0, 120))
@@ -431,6 +432,23 @@ struct MacConnectionCheck {
             }
         }
         print("Verified", test, "stages", steps.count)
+    }
+
+    /// Exercise the same finger interpreter used by the iPhone and iPad UI.
+    /// The Python receiver checks the complete event sequence after authentication.
+    private static func exerciseFullPad(_ send: (PCInput) -> Void) {
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 510)
+        let a = CGPoint(x: 110, y: 200), b = CGPoint(x: 140, y: 200)
+        var tap = PCFullScreenPad(bounds: bounds)
+        tap.sample([a, b], at: 1).forEach(send)
+        tap.sample([b, a], at: 1.1, ending: true).forEach(send)
+        var drag = PCFullScreenPad(bounds: bounds)
+        drag.sample([a], at: 2).forEach(send)
+        drag.sample([CGPoint(x: 124, y: 193)], at: 2.5).forEach(send)
+        drag.cancel().forEach(send)
+        var scroll = PCFullScreenPad(bounds: bounds)
+        scroll.sample([a, b], at: 3).forEach(send)
+        scroll.sample([CGPoint(x: 110, y: 176), CGPoint(x: 140, y: 176)], at: 3.1, ending: true).forEach(send)
     }
 
     private static func checkComparison(_ test: String, _ remote: Remote, steps: [PCStep]) throws {
