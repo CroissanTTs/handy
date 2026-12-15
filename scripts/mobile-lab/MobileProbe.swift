@@ -1,0 +1,309 @@
+#if targetEnvironment(simulator)
+import Combine
+import CryptoKit
+import OfficeDisplayCore
+import SwiftUI
+import UIKit
+
+private enum MemoryStore: ClientDeviceStore {
+    static let key = Curve25519.Signing.PrivateKey()
+    static var saved: String?
+    static func read(_ account: String) -> Data? { account == "ed25519" ? key.rawRepresentation : nil }
+    static func identity() -> Curve25519.Signing.PrivateKey { key }
+    static func pin(_ address: String) -> String? { saved }
+    static func remember(_ address: String, fingerprint: String) throws {
+        guard address == "127.0.0.1", saved == nil else { throw LabError.invalid }
+        saved = fingerprint
+    }
+    static func forget(_ address: String) { saved = nil }
+}
+
+private struct ProbeAnchor: UIViewRepresentable {
+    let measure: (UIView) -> Void
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        measure(view)
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
+private func matches(_ image: CGImage, channel: Int) -> Bool {
+    guard let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+        let data = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    return data[channel] > 155 && data[(channel+1)%3] < 95 && data[(channel+2)%3] < 95
+}
+
+// Hash a synthetic decoded frame in wire order. Never snapshot other windows,
+// save screenshots or export pixels. See the editor-reference exclusions in RC4.
+private func digest(_ image: CGImage) throws -> String {
+    guard image.width == 1920, image.height == 1080,
+          let ctx = CGContext(data: nil, width: 1920, height: 1080, bitsPerComponent: 8, bytesPerRow: 7680,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+          let bytes = ctx.data?.assumingMemoryBound(to: UInt8.self) else { throw LabError.invalid }
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    var rgb = Data(count: 1820160*3)
+    rgb.withUnsafeMutableBytes { storage in
+        let pixels = storage.baseAddress!.assumingMemoryBound(to: UInt8.self)
+        var dest = 0
+        for y in 68..<1080 where !(544..<608).contains(y) {
+            for x in 0..<1920 {
+                let src = y*7680 + x*4
+                pixels[dest] = bytes[src]
+                pixels[dest+1] = bytes[src+1]
+                pixels[dest+2] = bytes[src+2]
+                dest += 3
+            }
+        }
+    }
+    return SHA256.hash(data: rgb).map { String(format: "%02x", $0) }.joined()
+}
+
+@MainActor
+private final class Probe: ObservableObject {
+    let remote: Remote
+    let name: String
+    let token: String
+    let directory: URL
+    let expected: String
+    let seconds: Double
+    let device: String
+    weak var anchor: UIView?
+    var started = false
+    var errorStep = "setup"
+    var delivered: [Double] = []
+    var sequences: [UInt32] = []
+    var arrivals: [Double] = []
+    var verified: [Double] = []
+    var watch: AnyCancellable?
+    var color: Int?
+    var sawAt: Double?
+    var badFrame = false
+    var split = false
+    var sizes: [[Int]] = []
+    var rotationError: Int?
+
+    init() {
+        let env = ProcessInfo.processInfo.environment
+        guard let name = env["LAB_SCENE"], let nonce = env["LAB_NONCE"], UUID(uuidString: nonce) != nil,
+              let expected = env["LAB_LEAF"], let port = UInt16(env["LAB_PORT"] ?? ""), port > 1024,
+              let seconds = Double(env["LAB_DURATION"] ?? ""), (1...75).contains(seconds),
+              let prefs = UserDefaults(suiteName: "HandyMobileLab."+nonce) else {
+            fatalError("The private simulator runner is required.")
+        }
+        self.name = name
+        self.expected = expected
+        self.token = nonce
+        self.seconds = seconds
+        self.device = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(nonce)
+        remote = Remote(store: MemoryStore.self, preferences: prefs, port: port)
+        remote.address = "127.0.0.1"
+        remote.strategy = .auto
+        remote.preferDirect = true
+        remote.displayRate = name == "weak" ? .kbps1024 : .kbps4096
+    }
+
+    func wait(_ step: String, limit: Double, ms: UInt64 = 15, until: () -> Bool) async throws {
+        errorStep = step
+        let end = labClock()+limit
+        while !until() {
+            guard labClock() < end, !badFrame else { throw LabError.invalid }
+            try await Task.sleep(nanoseconds: ms*1_000_000)
+        }
+    }
+
+    func receive(_ frame: PCFrame) {
+        let t = labClock()
+        guard frame.image.width == 1920, frame.image.height == 1080 else { badFrame = true; return }
+        if frame.includesPixels {
+            delivered.append(t)
+            sequences.append(frame.sequence)
+        }
+        if let color, sawAt == nil,
+           let tile = frame.image.cropping(to: CGRect(x: 32, y: 32, width: 1, height: 1)),
+           matches(tile, channel: color) { sawAt = t }
+    }
+
+    // Sample one point in the visible, synthetic app window. No forced layout
+    // or afterScreenUpdates wait. This is an upper bound on app paint latency.
+    func visible(_ channel: Int) -> Bool {
+        guard let anchor, let window = anchor.window, window.isKeyWindow,
+              let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: anchor.bounds),
+              let spot = viewport.position(x: 32, y: 32) else { return false }
+        let point = anchor.convert(spot, to: window)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        var ok = false
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { ctx in
+            ctx.cgContext.translateBy(x: -point.x, y: -point.y)
+            ok = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        return ok && sample.cgImage.map { matches($0, channel: channel) } == true
+    }
+
+    func orientation(_ target: UIInterfaceOrientationMask) async throws {
+        guard let scene = anchor?.window?.windowScene else { throw LabError.invalid }
+        let portrait = target == .portrait
+        rotationError = nil
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { [weak self] error in
+            self?.rotationError = (error as NSError).code
+        }
+        try await wait("orientation", limit: 4, ms: 50) {
+            guard let size = anchor?.bounds.size, size.width > 0 else { return false }
+            return (size.height > size.width) == portrait
+        }
+        try await Task.sleep(nanoseconds: 420_000_000)
+        guard let size = anchor?.bounds.size else { throw LabError.invalid }
+        sizes.append([Int(size.width), Int(size.height)])
+    }
+
+    func text() throws {
+        errorStep = "text"
+        guard remote.features?.macOS == true, remote.features?.splitInput == true,
+              remote.features?.splitDesktop == true, remote.canInput,
+              try remote.sendDraft("Handy 端侧合成校验", generation: remote.inputGeneration) else {
+            throw LabError.invalid
+        }
+        split = true
+    }
+
+    func click(_ index: Int) async throws -> Double {
+        let channel = index % 2
+        let button = channel == 0 ? 1 : 3
+        errorStep = "pointer"
+        guard remote.canInput else { throw LabError.invalid }
+        color = channel
+        sawAt = nil
+        let sent = labClock()
+        remote.input(.click(32, 32, button, true))
+        remote.input(.click(32, 32, button, false))
+        try await wait("marker decode", limit: 3, ms: 2) { sawAt != nil }
+        arrivals.append(1000*(sawAt!-sent))
+        color = nil
+        try await wait("marker paint", limit: 2, ms: 6) { visible(channel) }
+        verified.append(1000*(labClock()-sent))
+        return sent
+    }
+
+    func run() async {
+        guard !started else { return }
+        started = true
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try await wait("window", limit: 12) { anchor?.window?.isKeyWindow == true }
+            try await orientation(name == "link" ? .portrait : .landscapeRight)
+            watch = remote.$frame.compactMap { $0 }.sink { [weak self] in self?.receive($0) }
+            let began = labClock()
+            remote.connect()
+            try await wait("pairing", limit: 12) { remote.code != nil }
+            try proof(remote.code!, nonce: token).write(to: directory.appendingPathComponent("proof"), options: .atomic)
+            try await wait("approval", limit: 10) { remote.pending != nil }
+            guard remote.pending == expected else { throw LabError.invalid }
+            let confirmed = labClock()
+            remote.confirm()
+            try await wait("desktop", limit: 25) { remote.ready && remote.frame != nil }
+            guard let first = delivered.first else { throw LabError.invalid }
+            // Wait for presentation ACK and first paint before enabling probe input.
+            try await Task.sleep(nanoseconds: 250_000_000)
+            try text()
+            var payload: [String: Any] = ["device": device, "first_ms": 1000*(first-confirmed),
+                                          "pair_to_first_ms": 1000*(first-began)]
+            if name == "echo" || name == "link" {
+                try await wait("initial blue", limit: 4, ms: 50) { visible(2) }
+            }
+            if name == "link" {
+                _ = try await click(0)
+                try await orientation(.landscapeRight)
+                try await wait("retained", limit: 3, ms: 50) { visible(0) }
+                let old = remote.inputGeneration
+                try Data().write(to: directory.appendingPathComponent("interrupt"), options: .atomic)
+                try await wait("recover", limit: 20) { remote.recovery != nil && remote.ready }
+                guard remote.needsResume, !remote.canInput, remote.inputGeneration != old,
+                      remote.recovery?.interruptions == 1 else { throw LabError.invalid }
+                remote.input(.text("must not be delivered"))
+                remote.resumeInput()
+                try await Task.sleep(nanoseconds: 150_000_000)
+                try text()
+                _ = try await click(1)
+                payload["recover_ms"] = remote.recovery!.elapsedMS
+                payload["attempts"] = remote.recovery!.attempts
+            } else if name == "echo" {
+                var next = first + 2
+                for i in 0..<81 {
+                    try await wait("pace", limit: 3, ms: 5) { labClock() >= next }
+                    let sent = try await click(i)
+                    next = sent + Double(334 + (i * 37) % 177)/1000
+                }
+            }
+            if name != "link" {
+                try await wait("duration", limit: seconds + 3, ms: 50) { labClock() >= first + seconds }
+            }
+            errorStep = "final frame"
+            guard !badFrame, let image = remote.frame?.image, remote.ready, remote.canInput else {
+                throw LabError.invalid
+            }
+            payload["finished"] = labClock()
+            payload["resumed"] = remote.recovery != nil
+            payload["split"] = split
+            payload["accepted"] = delivered
+            payload["sequences"] = sequences
+            payload["decode"] = DecodeProbe.shared.snapshot()
+            payload["viewport_pt"] = sizes
+            payload["arrive_ms"] = arrivals
+            payload["echo_ms"] = verified
+            if let m = remote.metrics {
+                payload["coalesced"] = m.presentation.coalesced
+                payload["peak_waiting"] = m.presentation.peak
+                payload["fallback"] = m.videoFallback
+            }
+            if ["window", "weak", "coding"].contains(name) {
+                payload["static"] = try digest(image)
+            }
+            remote.disconnect()
+            try output(payload, to: directory.appendingPathComponent("mobile.json"))
+        } catch {
+            remote.disconnect()
+            if errorStep == "orientation", let size = anchor?.bounds.size {
+                errorStep += " " + String(Int(size.width)) + "x" + String(Int(size.height))
+                if let rotationError { errorStep += " geometry " + String(rotationError) }
+            }
+            try? output(["error": errorStep, "received": delivered.count, "echo_count": verified.count],
+                        to: directory.appendingPathComponent("mobile.json"))
+        }
+    }
+}
+
+@main
+private struct MobileProbe: App {
+    @StateObject private var probe = Probe()
+    @Environment(\.scenePhase) private var phase
+    var body: some Scene {
+        WindowGroup {
+            ProbeView(probe: probe, remote: probe.remote)
+                .onChange(of: phase) { active in probe.remote.sceneActivity(active == .active) }
+                .task {
+                    probe.remote.sceneActivity(phase == .active)
+                    await probe.run()
+                }
+        }
+    }
+}
+
+private struct ProbeView: View {
+    let probe: Probe
+    @ObservedObject var remote: Remote
+    var body: some View {
+        ZStack {
+            if remote.ready { Desktop(remote: remote) }
+            else { Color.black }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ProbeAnchor { probe.anchor = $0 })
+    }
+}
+#endif

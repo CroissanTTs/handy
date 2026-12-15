@@ -1,0 +1,232 @@
+"""A single foreground job per invocation. Only use a lab-created simulator."""
+import argparse
+import asyncio
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from time import monotonic
+from uuid import UUID, uuid4
+
+from bridge import Bridge
+from build import APP, BUNDLE, ROOT, check_output_dir
+from measures import percentile, report, validate
+
+RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
+DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
+# seconds after first frame, start (inclusive), end (exclusive)
+CASES = {'link': (2, None, None), 'coding': (66, 2, 65), 'echo': (41, 2, 40),
+         'window': (23.7, 9, 15), 'weak': (29.5, 9, 15), 'full': (19, 2, 18)}
+
+
+def sim(*args, env=None, check=True, timeout=30):
+    return subprocess.run(['xcrun', 'simctl', *args], env=env, stdout=subprocess.PIPE,
+                          check=check, text=True, timeout=timeout).stdout.strip()
+
+
+def label(folder, kind):
+    return 'HandyLab-' + kind + '-' + folder.name.removeprefix('mobile-lab-')
+
+
+def device_type(kind):
+    return 'com.apple.CoreSimulator.SimDeviceType.' + DEVICES[kind]
+
+
+def new(folder, kind):
+    record = folder/'device'
+    if record.exists():
+        raise ValueError('Finish the previous simulator first')
+    current = json.loads(sim('list', 'devices', '--json'))['devices']
+    if any(item['name'].startswith('HandyLab-') and item['state'] != 'Shutdown'
+           for group in current.values() for item in group):
+        raise RuntimeError('Finish the running HandyLab device before starting another one')
+    value = sim('create', label(folder, kind), device_type(kind), RUNTIME, timeout=90)
+    identifier = str(UUID(value)).upper()
+    with record.open('x') as file:
+        json.dump({'id': identifier, 'kind': kind}, file)
+    sim('boot', identifier, timeout=90)
+    sim('bootstatus', identifier, timeout=240)
+    print(DEVICES[kind], 'ready')
+
+
+def existing(folder, kind):
+    record = json.loads((folder/'device').read_text())
+    if record['kind'] != kind:
+        raise ValueError('Wrong lab simulator')
+    identifier = str(UUID(record['id'])).upper()
+    devices = json.loads(sim('list', 'devices', '--json'))['devices'][RUNTIME]
+    for item in devices:
+        if (item['udid'] == identifier and item['name'] == label(folder, kind)
+                and item['deviceTypeIdentifier'] == device_type(kind)):
+            return identifier, item['state']
+    raise ValueError('Only an existing disposable HandyLab simulator may be used')
+
+
+def stop(folder, kind):
+    device, state = existing(folder, kind)
+    if state != 'Shutdown':
+        sim('shutdown', device, timeout=90)
+    sim('delete', device, timeout=90)
+    (folder/'device').unlink()
+    print(DEVICES[kind], 'disposed')
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+async def rendezvous(host, folder):
+    for _ in range(240):
+        if (folder/'listener').is_file():
+            return load(folder/'listener')
+        if host.returncode is not None:
+            raise RuntimeError('host stopped before listening')
+        await asyncio.sleep(.05)
+    raise RuntimeError('listener startup timeout')
+
+
+async def collect(host, folder, mobile, bridge, scene):
+    checked = dropped = False
+    until = monotonic()+CASES[scene][0]+55
+    while monotonic() < until and host.returncode is None:
+        if not checked and (mobile/'proof').is_file():
+            proof = (mobile/'proof').read_bytes()
+            if len(proof) != 32:
+                raise ValueError('invalid proof format')
+            (folder/'writing').write_bytes(proof)
+            (folder/'writing').rename(folder/'proof')
+            checked = True
+        if scene == 'link' and not dropped and (mobile/'interrupt').is_file():
+            if len(bridge.writers) != 4:
+                raise RuntimeError('expected two live TLS streams')
+            bridge.interrupt()
+            dropped = True
+        if (mobile/'mobile.json').is_file():
+            values = load(mobile/'mobile.json')
+            if 'error' in values:
+                raise RuntimeError(f"app stopped at {values['error']}, "
+                                   f"{values['received']} accepted, {values['echo_count']} matches")
+            if not checked or dropped != (scene == 'link') or bridge.failed:
+                raise RuntimeError('incomplete pair or reconnect evidence')
+            return values
+        await asyncio.sleep(.04 if not checked or scene == 'link' else .15)
+    raise RuntimeError(f'lab timeout, proof={checked}, forwarded={bridge.count}')
+
+def summary(kind, scene, host, app, link, art):
+    validate(scene, kind, host, app)
+    frames = app['accepted']
+    packets = host['packets']
+    if not packets or not frames or not host['ack'] or host['reviews'] != 1:
+        raise ValueError('missing frame evidence')
+    if not (0 < frames[0]-packets[0][0] < 15 and frames[-1] <= app['finished'] <= monotonic()
+            and 0 < app['first_ms'] <= app['pair_to_first_ms']):
+        raise ValueError('inconsistent host and simulator clocks')
+    if not link.up.delivered or not link.down.delivered or link.count != (5 if scene == 'link' else 3):
+        raise ValueError('missing TLS channels')
+    info = dict(scene=scene, device=kind, ms_rtt=link.rtt, kbps_down=link.kbps,
+                kbps_media=1024 if scene == 'weak' else 4096,
+                viewport_pt=app['viewport_pt'], initial_ms=round(app['first_ms'], 2),
+                pair_to_first_ms=round(app['pair_to_first_ms'], 2),
+                split=app['split'], tls_streams=link.count, reviews=host['reviews'],
+                paired=host['pairs'], sessions=host['streams'], texts=host['texts'],
+                clicks=host['clicks'], errors=host['incorrect'], peak=host['peak'],
+                coalesced=app.get('coalesced'), peak_waiting=app.get('peak_waiting'),
+                fallback=host['fallback'] or app.get('fallback'), hw_encoder=host.get('hardware'),
+                repairs=host['repairs'], skipped=host['skipped'])
+    if scene == 'link':
+        info.update(recover_ms=app['recover_ms'], attempts=app['attempts'], resumed=app['resumed'])
+    else:
+        _, begin, end = CASES[scene]
+        info.update(report(packets, link.down.delivered, link.up.delivered, frames, begin, end))
+        if scene == 'coding':
+            # RC4 emulator README uses --ms 18500. Also retain the longer RC1 interval.
+            info['motion30'] = report(packets, link.down.delivered, link.up.delivered, frames, 2, 18)
+        first = packets[0][0]
+        acks = [v for t, v in host['ack'] if first+begin <= t < first+end]
+        info.update(ack_ms=[percentile(acks, q) for q in (.5, .95)],
+                    ack_s=round(len(acks)/(end-begin), 3))
+        work = [(a, b) for t, a, b in host['times'] if first+begin <= t < first+end]
+        complete = {seq: (t, elapsed) for t, seq, elapsed in app['decode']}
+        receive = [(complete[seq][1], 1000*(t - complete[seq][0]))
+                   for t, seq in zip(frames, app['sequences'], strict=True) if first+begin <= t < first+end]
+        if not work or not receive or min(v for _, v in receive) < 0:
+            raise ValueError('invalid codec times')
+        for key, values in zip(('synthetic_ms', 'encode_ms', 'decode_ms', 'to_ui_ms'),
+                               [*zip(*work), *zip(*receive)], strict=True):
+            info[key] = [percentile(values, q) for q in (.5, .95)]
+        if info['pixels_s'] <= 0 or info['accepted_s'] <= 0 or not acks or not info['down_kB_s']:
+            raise ValueError('empty sampling window')
+    for key in ['arrive_ms', 'echo_ms']:
+        if app[key]:
+            info[key] = [percentile(app[key], q) for q in (.5, .95, 1)]
+    if scene in ('window', 'weak', 'coding'):
+        reference = art['static' if scene == 'coding' else 'windowStatic']
+        info['static_exact'] = app['static'] == reference
+    return info
+
+
+async def measure(path, directory, kind, scene, device):
+    nonce = str(uuid4())
+    container = Path(sim('get_app_container', device, BUNDLE, 'data'))
+    if not container.is_absolute() or device not in container.parts or not container.is_dir():
+        raise RuntimeError('Unexpected simulator application directory')
+    tmp = container/'tmp'/nonce
+    seconds = CASES[scene][0]
+    host = await asyncio.create_subprocess_exec(path/'host', directory, scene, nonce)
+    launched = False
+    try:
+        listener = await rendezvous(host, directory)
+        rtt, cap = (180, 1600) if scene == 'weak' else (4, 10000)
+        async with Bridge(listener['port'], rtt, cap) as link:
+            env = {**os.environ, 'SIMCTL_CHILD_LAB_NONCE': nonce, 'SIMCTL_CHILD_LAB_SCENE': scene,
+                   'SIMCTL_CHILD_LAB_DURATION': str(seconds), 'SIMCTL_CHILD_LAB_PORT': str(link.local),
+                   'SIMCTL_CHILD_LAB_LEAF': listener['leaf']}
+            sim('launch', '--terminate-running-process', device, BUNDLE, env=env)
+            launched = True
+            app = await collect(host, directory, tmp, link, scene)
+    finally:
+        (directory/'end').touch()
+        try:
+            await asyncio.wait_for(host.wait(), timeout=4)
+        except TimeoutError:
+            host.kill()
+            await host.wait()
+        if launched:
+            sim('terminate', device, BUNDLE, check=False)
+    if host.returncode:
+        raise RuntimeError('lab host stopped')
+    return summary(kind, scene, load(directory/'host.json'), app, link, load(path/'scene.json'))
+
+
+def run(path, kind, action):
+    if action == 'new':
+        return new(path, kind)
+    if action == 'dispose':
+        return stop(path, kind)
+    device, state = existing(path, kind)
+    if state != 'Booted':
+        raise RuntimeError('the dedicated lab simulator must be running')
+    if action == 'install':
+        sim('install', device, path/(APP+'.app'), timeout=90)
+        print(DEVICES[kind], 'app installed')
+        return
+    with tempfile.TemporaryDirectory(dir=path, prefix='run-') as tmp:
+        directory = Path(tmp)
+        result = asyncio.run(measure(path, directory, kind, action, device))
+    line = json.dumps(result, ensure_ascii=False)
+    with (path/'summaries.jsonl').open('a') as f:
+        print(line, file=f)
+    print(line)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('path', type=Path)
+    parser.add_argument('kind', choices=DEVICES)
+    parser.add_argument('action', choices=['new', 'install', *CASES, 'dispose'])
+    args = parser.parse_args()
+    with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run(check_output_dir(args.path), args.kind, args.action)

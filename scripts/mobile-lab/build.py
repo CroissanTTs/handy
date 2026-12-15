@@ -1,0 +1,111 @@
+"""Build a test-only local host and iOS simulator app, one compiler job at a time."""
+import argparse
+import os
+from pathlib import Path
+import platform
+import plistlib
+import subprocess
+import tempfile
+
+LAB = Path(__file__).resolve().parent
+ROOT = LAB.parents[1]
+CORE = ROOT / 'ipad/Sources/OfficeDisplayCore'
+UI = ROOT / 'AppleApp/Handy'
+BUNDLE = 'org.lanremote.handy.lab.mobile'
+APP = 'HandyMobileLab'
+
+
+def check_output_dir(path):
+    path = Path(path).absolute()
+    if (not path.is_dir() or path.is_symlink() or path != path.resolve()
+            or path.parent != ROOT/'.tmp' or not path.name.startswith('mobile-lab-')
+            or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077):
+        raise ValueError('Use a new, private .tmp/mobile-lab- directory')
+    return path
+
+
+def compiler(sdk, target):
+    base = subprocess.check_output(['xcrun', '--sdk', sdk, '--show-sdk-path'], text=True).strip()
+    return ['xcrun', '--sdk', sdk, 'swiftc', '-sdk', base, '-target', platform.machine()+'-apple-'+target,
+            '-j', '1', '-num-threads', '1', '-O', '-whole-module-optimization', '-parse-as-library']
+
+
+def mac(path):
+    # Instrument a temporary copy. Keep the app sources and transport untouched.
+    source = CORE/'MacReceiver.swift'
+    text = source.read_text()
+    for needle, measurement in [
+        ('let report = metrics.record(encoded, began: started, captured: captured, now: now)',
+         'if encoded != nil { PacketProbe.times.append([labClock(), 1000*(captured-started), 1000*(now-captured)]) }'),
+        ('if self.frames.written(number) { self.nextFrame() }',
+         'PacketProbe.wrote(encoded.wire.count, encoded.wire[4])'),
+        ('if case .awaiting(let sequence) = resize, r.sequence == sequence {',
+         'PacketProbe.acks.append([labClock(), (now-sent)*1000])')
+    ]:
+        if text.count(needle) != 1:
+            raise ValueError('MacReceiver instrumentation point changed')
+        text = text.replace(needle, measurement+'\n                '+needle)
+    copy = path/source.name
+    copy.write_text(text)
+    sources = sorted(p for p in CORE.glob('*.swift') if p != source)
+    subprocess.run([*compiler('macosx', 'macos14.0'), *sources, copy, LAB/'Pictures.swift',
+                    LAB/'LabShared.swift', LAB/'HostProbe.swift', '-o', path/'host'], check=True)
+
+
+def mobile(path, core=True):
+    command = compiler('iphonesimulator', 'ios16.0-simulator')
+    obj = path/'OfficeDisplayCore.o'
+    if core:
+        # A threaded WMO backend emits a separate object per input even with
+        # one worker. Leave the WMO backend serial for the single linked .o.
+        serial = command.copy()
+        index = serial.index('-num-threads')
+        del serial[index:index+2]
+        source = CORE/'PCSession.swift'
+        text = source.read_text()
+        needle = 'metrics.decodeMS = Int((now - began) * 1000)'
+        if text.count(needle) != 1:
+            raise ValueError('PCSession instrumentation point changed')
+        copy = path/source.name
+        copy.write_text(text.replace(needle, needle +
+                        '\n        DecodeProbe.shared.decoded(frame.sequence, duration: now - began)'))
+        sources = sorted(p for p in CORE.glob('*.swift') if p != source)
+        subprocess.run([*serial, '-module-name', 'OfficeDisplayCore', '-emit-module',
+                        '-emit-module-path', path/'OfficeDisplayCore.swiftmodule', '-emit-object',
+                        *sources, copy, LAB/'DecodeProbe.swift', '-o', obj], check=True)
+    app = path/(APP+'.app')
+    app.mkdir(exist_ok=True)
+    name = 'UISupportedInterfaceOrientations'
+    orientations = ['UIInterfaceOrientationLandscapeRight', 'UIInterfaceOrientationLandscapeLeft',
+                    'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown']
+    info = dict(CFBundleExecutable=APP, CFBundleName=APP, CFBundleIdentifier=BUNDLE, CFBundlePackageType='APPL',
+                CFBundleVersion='1', CFBundleShortVersionString='1.0', MinimumOSVersion='16.0',
+                # Make orientation deterministic in this single-scene test host.
+                LSRequiresIPhoneOS=True, UIDeviceFamily=[1, 2], UILaunchScreen={}, UIRequiresFullScreen=True,
+                UIApplicationSupportsIndirectInputEvents=True, UIApplicationSceneManifest={},
+                CFBundleSupportedPlatforms=['iPhoneSimulator'])
+    info[name] = info[name+'~ipad'] = orientations
+    (app/'Info.plist').write_bytes(plistlib.dumps(info))
+    subprocess.run([*command, '-D', 'HANDY_ENTRY_CHECK', '-I', path, obj, *sorted(UI.glob('*.swift')),
+                    LAB/'LabShared.swift', LAB/'MobileProbe.swift', '-o', app/APP], check=True)
+    subprocess.run(['codesign', '--force', '--timestamp=none', '--sign', '-', app], check=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('part', choices=['new', 'mac', 'mobile', 'ui', 'assets'])
+    parser.add_argument('path', type=Path, nargs='?')
+    args = parser.parse_args()
+    if args.part == 'new':
+        (ROOT/'.tmp').mkdir(exist_ok=True)
+        print(Path(tempfile.mkdtemp(prefix='mobile-lab-', dir=ROOT/'.tmp')).relative_to(ROOT))
+    else:
+        folder = check_output_dir(args.path)
+        if args.part == 'mac':
+            mac(folder)
+        elif args.part == 'assets':
+            from scenes import prepare
+            art = prepare(folder)
+            print('Font', art['font'], 'frame strips', art['icons'], art['rows'])
+        else:
+            mobile(folder, core=args.part=='mobile')

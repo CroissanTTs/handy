@@ -1,0 +1,76 @@
+"""One monotonic clock, half-open windows, decimal kB. Exclude lab messages."""
+import math
+
+
+class LinkClock:
+    """One FIFO budget shared by the TLS streams in each direction."""
+    def __init__(self, rtt_ms, kbps):
+        if not (0 <= rtt_ms <= 1500 and 0 <= kbps <= 50000):
+            raise ValueError('invalid link')
+        self.delay = rtt_ms / 2000
+        self.rate = kbps * 125
+        self.free = 0
+
+    def due(self, size, now):
+        self.free = max(now, self.free) + (size/self.rate if self.rate else 0)
+        return self.free + self.delay
+
+
+def percentile(values, p):
+    # Nearest rank, as in tests/office_emulator_benchmark.py at 0b9e163.
+    return round(sorted(values)[math.ceil(len(values) * p) - 1], 2) if values else None
+
+
+def packet_window(packets, begin, end):
+    if not packets or not 0 <= begin < end:
+        raise ValueError('missing packets or invalid sampling interval')
+    previous = 0
+    for t, size, kind in packets:
+        if (not math.isfinite(t) or t < previous or kind not in ('F', 'H', 'V')
+                or not isinstance(size, int) or size < (24 if kind == 'F' else 5)):
+            raise ValueError('invalid desktop trace')
+        previous = t
+    start = packets[0][0]
+    window = [(t-start, size, kind) for t, size, kind in packets if start+begin <= t < start+end]
+    pixels = [t for t, size, kind in window if kind != 'F' or size > 24]
+    edges = [begin, *pixels, end]
+    dt = end - begin
+    return dict(pixels_s=round(len(pixels)/dt, 3),
+                media_kB_s=round(sum(row[1] for row in window)/(1000*dt), 3),
+                video=sum(row[2] == 'H' for row in window), cursor=len(window)-len(pixels),
+                max_gap_ms=round(1000*max(b-a for a, b in zip(edges, edges[1:])), 2))
+
+
+def report(packets, down, up, accepted, begin, end):
+    row = packet_window(packets, begin, end)
+    a = packets[0][0] + begin
+    b = packets[0][0] + end
+    if (packets[-1][0] < b or not accepted or accepted[-1] < b
+            or not all(math.isfinite(t) for t in accepted)
+            or any(t2 < t1 for t1, t2 in zip(accepted, accepted[1:]))):
+        raise ValueError('truncated measurement')
+    def rate(data):
+        return round(sum(size for t, size in data if a <= t < b)/(1000*(end-begin)), 3)
+    row.update(window=[begin, end], down_kB_s=rate(down), up_kB_s=rate(up),
+               accepted_s=round(sum(a <= t < b for t in accepted)/(end-begin), 3))
+    return row
+
+
+def validate(scenario, device, host, client):
+    count = 81 if scenario == 'echo' else 2 if scenario == 'link' else 0
+    reconnect = scenario == 'link'
+    samples = client['echo_ms']
+    decoded = client['arrive_ms']
+    sizes = client['viewport_pt']
+    if (scenario not in ('link', 'coding', 'echo', 'window', 'weak', 'full')
+            or device not in ('phone', 'pad') or host['reviews'] != 1
+            or len(sizes) != (2 if reconnect else 1) or sizes[-1][0] <= sizes[-1][1]
+            or any(min(w, h) <= 0 for w, h in sizes)
+            or (reconnect and (sizes[0][0] >= sizes[0][1] or client['attempts'] < 1
+                               or not 0 < client['recover_ms'] < 20000))
+            or len(decoded) != count or any(not 0 < a <= b for a, b in zip(decoded, samples))
+            or client['device'] != device or client['split'] is not True or client['resumed'] != reconnect
+            or host['pairs'] != 1 or host['streams'] != (2 if reconnect else 1)
+            or host['texts'] != (2 if reconnect else 1) or host['incorrect'] or host['clicks'] != count
+            or len(samples) != count or not all(0 < n < 5000 for n in samples)):
+        raise ValueError('incomplete pairing, transport, input or visual evidence')
