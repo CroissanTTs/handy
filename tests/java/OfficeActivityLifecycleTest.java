@@ -125,6 +125,7 @@ public final class OfficeActivityLifecycleTest {
                 public interface Listener {
                     void onReady(int w,int h);void onFrame(OfficeFrame f);void onVideo(OfficeVideoFrame f);
                     default void onUnsupportedVideo(long seq,int width,int height,boolean reset){}
+                    default void onUnsupportedVideo(long seq,int width,int height,boolean reset,boolean regional){onUnsupportedVideo(seq,width,height,reset);}
                     default void onSecuring(){}
                     default void onInputReady(){}
                     void onState(int w,int h,boolean d,boolean a,String r);void onCapabilities(boolean v);
@@ -166,12 +167,12 @@ public final class OfficeActivityLifecycleTest {
         sources.put("com/limelight/control/OfficeFrame.java","""
             package com.limelight.control;
             public class OfficeFrame {
-                public long sequence;public int width=800,height=400,cursorX=10,cursorY=20;public boolean cursorVisible=true,reset,last=true,jpeg,first=true;
+                public long sequence;public int width=800,height=400,cursorX=10,cursorY=20;public boolean cursorVisible=true,reset,last=true,jpeg,regional,first=true;
                 public final java.util.List<Object> patches=new java.util.ArrayList<>();
                 public OfficeFrame(long s,boolean reset,boolean pixels){sequence=s;this.reset=reset;if(pixels)patches.add(new Object());}
             }
             """);
-        sources.put("com/limelight/control/OfficeVideoFrame.java","package com.limelight.control;public class OfficeVideoFrame {public long sequence;public int width=800,height=400,streamWidth=800,streamHeight=400,cursorX=10,cursorY=20;public byte[] data={0,0,1,65,1};public boolean cursorVisible=true,reset=true;public OfficeVideoFrame(long s){sequence=s;}}");
+        sources.put("com/limelight/control/OfficeVideoFrame.java","package com.limelight.control;public class OfficeVideoFrame {public long sequence;public int width=800,height=400,streamWidth=800,streamHeight=400,regionX,regionY,regionWidth,regionHeight,cursorX=10,cursorY=20;public byte[] data={0,0,1,65,1};public boolean cursorVisible=true,reset=true;public OfficeVideoFrame(long s){sequence=s;}}");
         sources.put("android/os/Build.java","package android.os;public class Build {public static class VERSION {public static int SDK_INT=33;}}");
         sources.put("android/annotation/TargetApi.java","package android.annotation;public @interface TargetApi {int value();}");
         sources.put("android/graphics/RuntimeShader.java","""
@@ -195,13 +196,15 @@ public final class OfficeActivityLifecycleTest {
             public class OfficeDesktopView extends android.view.View {
                 public boolean content=true;public final java.util.List<Runnable> completions=new java.util.ArrayList<>();
                 public OfficeDesktopView(android.content.Context c){super(c);}public void fitToScreen(){}
-                float zoom=1; int revealX,revealY;
+                float zoom=1; int revealX,revealY,rx,ry,rw,rh;
+                public void videoWindow(int x,int y,int w,int h){rx=x;ry=y;rw=w;rh=h;}
                 void pinch(float x,float y,float u,float v,float factor){zoom*=factor;}
                 void revealCursor(int x,int y){revealX=x;revealY=y;}
-                public void setContentVisible(boolean v){content=v;}void apply(Batch b)throws java.io.IOException{}
+                public void setContentVisible(boolean v){content=v;}boolean bitmap;boolean hasBitmap(){return bitmap;}
+                void apply(Batch b)throws java.io.IOException{if(!b.frame.patches.isEmpty())bitmap=true;}
                 void afterDraw(Runnable r){completions.add(r);}void cancelDraw(){completions.clear();}public void paint(){if(content&&visibility==VISIBLE){var ready=new java.util.ArrayList<>(completions);completions.clear();for(Runnable r:ready)r.run();}}
                 public void close(){cancelDraw();}
-                static class Decoder {void enablePcVisuals(){}Batch decode(OfficeFrame f,boolean progressive)throws java.io.IOException{return new Batch(f);}void acceptVideo(long s,int w,int h,boolean r)throws java.io.IOException{}void close(){}}
+                static class Decoder {void enablePcVisuals(){}Batch decode(OfficeFrame f,boolean progressive)throws java.io.IOException{return new Batch(f);}boolean region;void acceptVideo(long s,int w,int h,boolean r)throws java.io.IOException{}void acceptVideo(long s,int w,int h,boolean r,boolean v)throws java.io.IOException{region=v;}void close(){}}
                 static class Batch {final OfficeFrame frame;final boolean first,exact;Batch(OfficeFrame f){frame=f;first=f.first;exact=!f.jpeg;}void close(){}}
             }
             """);
@@ -568,6 +571,56 @@ public final class OfficeActivityLifecycleTest {
                     Constructor<?> ctor=type.getDeclaredConstructors()[0];ctor.setAccessible(true);
                     Object s=ctor.newInstance(a,"fake",null);set(a,"session",s);
                     Method build=OfficeActivity.class.getDeclaredMethod("buildSessionUi",type);build.setAccessible(true);build.invoke(a,s);
+                    {
+                        OfficeActivity app=new OfficeActivity();set(app,"root",new android.widget.FrameLayout(app));set(app,"resumed",true);
+                        Object stream=ctor.newInstance(app,"synthetic",null);set(app,"session",stream);build.invoke(app,stream);
+                        OfficeConnection.Listener listener=(OfficeConnection.Listener)stream;
+                        OfficeDesktopView base=(OfficeDesktopView)get(app,"desktop");
+                        OfficeVideoSurface movie=(OfficeVideoSurface)get(app,"video");
+                        listener.onReady(800,400);listener.onState(800,400,true,false,"disabled");Handler.drain();
+                        reader(()->listener.onFrame(new OfficeFrame(1,true,true)));Handler.drain();base.paint();
+                        OfficeVideoFrame window=new OfficeVideoFrame(2);
+                        window.regionX=64;window.regionY=128;window.regionWidth=192;window.regionHeight=128;
+                        reader(()->listener.onVideo(window));Handler.drain();
+                        check(base.visibility==View.VISIBLE && base.rw==0,"Keep every exact pixel until the movie is presented");
+                        movie.render();
+                        check(base.visibility==View.VISIBLE && base.content && base.rx==64 && base.ry==128 && base.rw==192 && base.rh==128,
+                              "A moving window may not hide the still desktop");
+                        check(((OfficeDesktopView.Decoder)get(stream,"decoder")).region,"Renderer and sequence decoder must agree about local video");
+                        SessionOverlay status=(SessionOverlay)get(app,"overlay");
+                        check(status.summary.contains("局部视频"),"Status must distinguish a movie window from full AVC");
+                        OfficeVideoFrame whole=new OfficeVideoFrame(3);whole.reset=false;
+                        reader(()->listener.onVideo(whole));Handler.drain();
+                        check(base.rw==192,"Expansion cannot precede a rendered frame");
+                        movie.render();
+                        check(base.visibility==View.INVISIBLE && base.rw==0 && base.rh==0,"Expansion removes the window with no stale mask");
+                        check(status.summary.contains("H.264") && !status.summary.contains("局部"),"Expanded picture must have full-video status");
+                        reader(()->listener.onFrame(new OfficeFrame(4,true,true)));Handler.drain();base.paint();
+                        OfficeFrame local=new OfficeFrame(5,true,true);local.jpeg=local.regional=true;
+                        reader(()->listener.onFrame(local));Handler.drain();
+                        check(status.summary.contains("PNG"),"Preview may not be announced before draw");
+                        base.paint();
+                        check(status.summary.contains("局部补清"),"Localized preview shows repair status");
+                        reader(()->listener.onFrame(new OfficeFrame(6,false,true)));Handler.drain();base.paint();
+                        check(status.summary.contains("PNG")&&!status.summary.contains("局部"),"Exact frame clears local repair status");
+                        call(stream,"close");Handler.drain();
+                    }
+                    {
+                        OfficeActivity app=new OfficeActivity();set(app,"root",new android.widget.FrameLayout(app));set(app,"resumed",true);
+                        Object stream=ctor.newInstance(app,"synthetic",null);set(app,"session",stream);build.invoke(app,stream);
+                        OfficeConnection.Listener listener=(OfficeConnection.Listener)stream;
+                        OfficeDesktopView empty=(OfficeDesktopView)get(app,"desktop");
+                        OfficeConnection link=(OfficeConnection)get(stream,"connection");
+                        listener.onReady(800,400);listener.onState(800,400,true,false,"disabled");Handler.drain();
+                        reader(()->listener.onUnsupportedVideo(1,800,400,true));Handler.drain();
+                        reader(()->listener.onFrame(new OfficeFrame(2,false,false)));Handler.drain();
+                        check(link.videoErrors==1 && link.acks.equals(java.util.List.of(2L)) && empty.completions.isEmpty()
+                              && !(boolean)get(stream,"firstRendered"),"A cursor before the first bitmap cannot wait for a paint or enable controls");
+                        reader(()->listener.onFrame(new OfficeFrame(3,true,true)));Handler.drain();empty.paint();
+                        check(link.acks.equals(java.util.List.of(2L,3L)) && (boolean)get(stream,"firstRendered"),
+                              "Decoder recovery must paint the first real image");
+                        call(stream,"close");Handler.drain();
+                    }
                     OfficeActivity slow=new OfficeActivity();set(slow,"root",new android.widget.FrameLayout(slow));set(slow,"scaleMode",3);
                     set(slow,"resumed",true);slow.onWindowFocusChanged(true);
                     Object slowSession=ctor.newInstance(slow,"fake",null);set(slow,"session",slowSession);build.invoke(slow,slowSession);
@@ -665,7 +718,36 @@ public final class OfficeActivityLifecycleTest {
                     check(png.zoom==3 && c.inputs.size()==3,"video pinch must reach the same crop and avoid remote input");
                     android.os.SystemClock.now+=300;
                     reader(()->events.onFrame(new OfficeFrame(3,false,false)));Handler.drain();
-                    check(((LocalPointer)get(a,"pointer")).getX()==10 && c.inputs.size()==3,"physical host motion follows without echo");
+                    LocalPointer controlled=(LocalPointer)get(a,"pointer");
+                    check(controlled.getX()==18 && controlled.getY()==22 && c.inputs.size()==3,
+                            "a stale frame at 300ms must not return the local cursor to the start");
+                    // The input socket has advanced twice. A delayed stream may still
+                    // be reporting both the last displayed pixel and the first move.
+                    Method report=a.getClass().getDeclaredMethod("pointerDesktop",s.getClass(),int.class,int.class,
+                            int.class,int.class,boolean.class,boolean.class);report.setAccessible(true);
+                    overlay.input.sendMouseMove((short)13,(short)10);
+                    overlay.input.sendMouseMove((short)26,(short)4);
+                    android.os.SystemClock.now+=1800;
+                    report.invoke(a,s,800,400,18,22,true,true);
+                    report.invoke(a,s,800,400,31,32,true,true);
+                    check(controlled.getX()==57 && controlled.getY()==36 && c.inputs.size()==5,
+                            "lagging video must not rewind the pointer between swipes");
+                    overlay.input.sendMouseButtonDown((byte)3);overlay.input.sendMouseButtonUp((byte)3);
+                    check(c.actionX==57 && c.actionY==36 && c.inputs.size()==7,"tap must use the displayed endpoint");
+                    report.invoke(a,s,800,400,57,36,true,true);
+                    report.invoke(a,s,800,400,10,20,true,true);
+                    check(controlled.getX()==10 && c.inputs.size()==7,"after the echo a physical mouse may return to an old point");
+                    overlay.input.sendMouseMove((short)10,(short)1);
+                    android.os.SystemClock.now+=310;
+                    report.invoke(a,s,800,400,61,29,true,true);
+                    check(controlled.getX()==61 && controlled.getY()==29 && c.inputs.size()==8,
+                            "unrelated physical motion need not wait for a lost echo");
+                    overlay.input.sendMouseMove((short)10,(short)1);
+                    android.os.SystemClock.now+=6000;
+                    report.invoke(a,s,800,400,61,29,true,true);
+                    check(controlled.getX()==61 && c.inputs.size()==9,"an unconfirmed point cannot suppress a host forever");
+                    report.invoke(a,s,800,400,10,20,true,true);
+                    check(controlled.getX()==10 && controlled.getY()==20 && c.inputs.size()==9,"physical host motion follows without echo");
                     call(a,"showPointerSettings");android.app.AlertDialog.choose(1);
                     check(!((LocalPointer)get(a,"pointer")).isHover() && !android.content.SharedPreferences.hover,"user may select and save local-only motion");
                     c.inputs.clear();overlay.input.sendMouseMove((short)8,(short)2);

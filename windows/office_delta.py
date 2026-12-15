@@ -483,11 +483,15 @@ class TileRepair:
         copy = change.scroll
         return copy is not None and copy[4] * copy[5] > area
 
-    def __init__(self, size):
-        w, h = size
+    def __init__(self, size, region=None):
+        # An acknowledged exact desktop behind a localized preview only
+        # owes repairs inside that window. Later edits can occur anywhere.
+        self.region = region
+        left, top, w, h = region or (0, 0, *size)
         self.background = OrderedDict.fromkeys(
-            (x, y) for y in range(0, h, TILE) for x in range(0, w, TILE))
+            (x, y) for y in range(top, top + h, TILE) for x in range(left, left + w, TILE))
         self.edits = OrderedDict()
+        self.edit_streak = 0
 
     @staticmethod
     def moved_content(change):
@@ -513,12 +517,19 @@ class TileRepair:
         tiles.search_bytes = 0
         if refine_edits and not getattr(self, '_centered', False):
             self._centered = True
-            # Refine the reading area first on large desktops. Edits always win.
+            # Refine the reading area first on large desktops.
             cx, cy = cursor[:2] if cursor[2] else (w / 2, h / 2)
             self.background = OrderedDict.fromkeys(sorted(self.background, key=lambda pos:
                 (pos[0] + TILE/2 - cx)**2 + 2*(pos[1] + TILE/2 - cy)**2))
+        # If an earlier batch couldn't drain the live edits, reserve one
+        # in six slots for untouched background. Carry the turn across calls:
+        # even a noisy tile that fills a batch cannot starve the rest of the
+        # screen. New edits still get the first slot on an idle canvas.
+        share = refine_edits and bool(self.edits)
+        if not share:
+            self.edit_streak = 0
         # While the base is lossy a scroll copy could move old JPEG artifacts.
-        # Only paint complete, current tiles. Any edits overtake the background.
+        # Only paint complete, current tiles.
         if change.box is not None:
             left, top, right, bottom = change.box
             for y in range(top // TILE * TILE, bottom, TILE):
@@ -538,7 +549,13 @@ class TileRepair:
         patches = []
         size = HEADER.size
         while (self.edits or self.background) and size < target and len(patches) < self.MAX_TILES:
-            (x, y), _ = (self.edits or self.background).popitem(last=False)
+            pending = self.edits or self.background
+            if share and self.edits and self.background:
+                self.edit_streak += 1
+                if self.edit_streak == 6:
+                    pending = self.background
+                    self.edit_streak = 0
+            (x, y), _ = pending.popitem(last=False)
             area = (x, y, min(x+TILE, w), min(y+TILE, h))
             patch = tiles._patch(image, area, compact=refine_edits and tiles.dictionary)
             patches.append(patch)

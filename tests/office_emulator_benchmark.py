@@ -32,12 +32,15 @@ from windows.pc_pairing import Access
 MIX = ((0, 'coding'), (7, 'scroll'), (14, 'video-window'), (24, 'video-full'),
        (34, 'typing'), (41, 'static'), (48, 'coding'))
 AFTER_VIDEO = ((0, 'video-full'), (10, 'coding'))
+WINDOWED = ((0, 'static'), (8, 'video-window'), (15, 'static'))
 PROBE = 'org.handy.fixture/.HandyAppProbe'
 
 
 def sections_for(scene):
     if scene == 'mixed':
         return MIX
+    if scene in ('window-on-editor', 'window-fallback'):
+        return WINDOWED
     return AFTER_VIDEO if scene == 'video-to-code' else ((0, scene),)
 OFFICE = 'tcp:47993'
 
@@ -299,6 +302,7 @@ class Loopback(OfficeReceiver):
         self.caps, self.modes = [], []
         self.issued = {}
         self.commands = Counter()
+        self.versions = Counter()
         self.keys = EchoInput() if echo else FakeInput()
         self.first = None
         super().__init__(path, host='127.0.0.1', port=0,
@@ -346,6 +350,7 @@ class Loopback(OfficeReceiver):
             self.issued[struct.unpack_from('!I', value, 2)[0]] = time.perf_counter()
         await super()._write(writer, lock, typ, value, *args, **kwargs)
         if media:
+            self.versions[typ.decode('ascii')+str(value[0])] += 1
             now = time.perf_counter()
             if self.first is None:
                 self.first = now
@@ -369,14 +374,14 @@ def interval(packets, receipts, start, end):
                 send_to_ack_p50_ms=quantile(durations,.5), send_to_ack_p95_ms=quantile(durations,.95))
 
 
-def editor_reference(image):
+def editor_reference(image, width=1920):
     """Hash all static editor rows in the full-resolution Android bitmap."""
     import hashlib
     if image.mode != 'RGB' or image.size != (1920, 1080):
         raise ValueError('The accuracy fixture requires the native 1080p source.')
     sha = hashlib.sha256()
     for top, bottom in [(68,544), (608,1080)]:
-        sha.update(image.crop((0,top,1920,bottom)).tobytes())
+        sha.update(image.crop((0,top,width,bottom)).tobytes())
     return sha.hexdigest()
 
 
@@ -440,6 +445,14 @@ def run(lab, args):
         (folder/'key.pem').write_bytes(key.private_bytes(encoding.PEM, serialization.PrivateFormat.PKCS8,
                                                         serialization.NoEncryption()))
         options = dict(hostTestPublic=base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii'))
+        windowed = args.scene in ('window-on-editor', 'window-fallback')
+        if windowed:
+            if args.ms < 23000 or args.pc or switching:
+                raise ValueError('Window composition needs a mobile desktop and 23 s or more.')
+            editor = Workload(Settings(), 'static').base
+            options.update(windowSha=editor_reference(editor))
+            if args.scene == 'window-fallback':
+                options.update(fallbackSha=editor_reference(editor, width=832))
         exact = getattr(args, 'verify_editor', False)
         if exact:
             if args.scene != 'video-to-code' or args.mode != 0 or args.ms < 25000 or args.pc or switching:
@@ -487,6 +500,16 @@ def run(lab, args):
             summary.update(draws=len(info.get('echoUs','').split(',')) if info.get('echoUs') else 0,
                            buttons=sum(e.get('type') == 'button' for e in host.keys.events))
         raise RuntimeError('No continuous presentation. '+repr(summary)+' '+repr(host.events[:8]))
+    if windowed and (info.get('windowVisible') != 'true' or info.get('matchedPixels') != str(1920*(1080-68-64))):
+        raise RuntimeError('No proof of local video and exact recovery.')
+    if args.scene == 'window-fallback':
+        if (host.commands['video_error'] != 1 or info.get('fallbackIssued') != 'true'
+                or host.versions['V2'] < 3 or host.versions['V1'] > 2 or info.get('enabled') != 'false'):
+            raise RuntimeError('Missing repeated local JPEG fallback: '+repr(host.versions))
+        if any(kind=='H' for _, kind, *_ in host.packets):
+            raise RuntimeError('AVC after synthetic failure')
+    elif windowed and (host.versions['V2'] < 1 or host.versions['H3']+host.versions['H4'] < 3):
+        raise RuntimeError('Incomplete regional codec transition: '+repr(host.versions))
     if exact and info.get('matchedPixels') != str(1920*(1080-68-64)):
         raise RuntimeError('No confirmation of an exact editor bitmap.')
     if 'testPublic' in info or 'testPcPublic' in info:
@@ -517,7 +540,7 @@ def run(lab, args):
     times = [int(item) for item in re.findall(r'([0-9]+) ms',info.get('meter',''))]
     return dict(scene=args.scene, rate=args.rate, mode=args.mode, pc=args.pc, view=args.view_only,
                 avatar_fps=avatar_fps, fixed_pointer=fixed_pointer, click_to_draw=draw_times,
-                instrument=info, events=host.events[:16], counts=host.commands, seconds=args.ms/1000,
+                instrument=info, events=host.events[:16], counts=host.commands, versions=host.versions, seconds=args.ms/1000,
                 rtt_ms=rtt, down_kbps=capacity, tls_down_bytes=link.down.total if link else None,
                 tls_up_bytes=link.up.total if link else None,
                 packets=host.packets, ack=receipts, steady=steady, video_caps=host.caps, modes=host.modes,
@@ -529,7 +552,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial',required=True)
     parser.add_argument('--server-port',type=int,required=True)
-    parser.add_argument('--scene',choices=(*SCENES,'mixed','video-to-code'), default='mixed')
+    parser.add_argument('--scene',choices=(*SCENES,'mixed','video-to-code','window-on-editor','window-fallback'), default='mixed')
     parser.add_argument('--avatar-fps',type=int, choices=range(1,31), default=12, metavar='1..30')
     parser.add_argument('--verify-editor',action='store_true',help='verify all unchanging rows of the final editor in Android')
     parser.add_argument('--fixed-pointer',action='store_true',help='hide and park the cursor to exclude cursor-only updates')
@@ -558,7 +581,9 @@ def main():
     if result['click_to_draw']:
         print(json.dumps(result['click_to_draw']))
     verify_delivery(result, switching=args.switch_purpose)
-    if result['counts'].get('video_error'):
+    if args.scene == 'window-fallback':
+        print('Verified one injected decoder failure and local JPEG recovery:', result['versions'])
+    elif result['counts'].get('video_error'):
         raise SystemExit('Video fallback detected. See fixture results.')
 
 

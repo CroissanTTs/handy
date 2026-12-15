@@ -15,7 +15,8 @@ public final class OfficeDesktopLifecycleTest {
         classes.toFile().deleteOnExit();
         Map<String,String> sources=new LinkedHashMap<>();
         sources.put("android/content/Context.java", "package android.content; public class Context {}");
-        sources.put("android/graphics/Color.java", "package android.graphics; public class Color { public static final int BLACK=0xff000000,WHITE=0xffffffff; }");
+        sources.put("android/os/Build.java", "package android.os; public class Build { public static class VERSION {public static int SDK_INT=29;} }");
+        sources.put("android/graphics/Color.java", "package android.graphics; public class Color { public static final int BLACK=0xff000000,WHITE=0xffffffff,TRANSPARENT=0; }");
         sources.put("android/graphics/Paint.java", """
             package android.graphics;
             public class Paint {
@@ -82,8 +83,27 @@ public final class OfficeDesktopLifecycleTest {
             public class Canvas {
                 private final Bitmap target;
                 public Canvas(Bitmap bitmap) { target=bitmap; }
-                public int save() { return 1; } public void restore() {}
-                public void translate(float x,float y) {} public void scale(float x,float y) {}
+                private Rect hole;
+                private float dx,dy,sx=1,sy=1;
+                public float openingLeft,openingTop,openingRight,openingBottom;
+                public int save() { return 1; }
+                public void restore() {hole=null;dx=dy=0;sx=sy=1;}
+                public void translate(float x,float y) {dx+=x*sx;dy+=y*sy;}
+                public void scale(float x,float y) {sx*=x;sy*=y;}
+                public boolean clipOutRect(Rect rect) {
+                    if(android.os.Build.VERSION.SDK_INT<26)throw new AssertionError("clipOutRect unavailable");
+                    hole=rect;
+                    openingLeft=rect.left*sx+dx;openingRight=rect.right*sx+dx;
+                    openingTop=rect.top*sy+dy;openingBottom=rect.bottom*sy+dy;
+                    return true;
+                }
+                private boolean visible(int x,int y) {
+                    return hole==null || x<hole.left || x>=hole.right || y<hole.top || y>=hole.bottom;
+                }
+                public void drawColor(int color) {
+                    for(int y=0;y<target.getHeight();y++)for(int x=0;x<target.getWidth();x++)
+                        if(visible(x,y)) target.pixels[y*target.getWidth()+x]=color;
+                }
                 public float cursorX,cursorY;
                 public boolean filtered;
                 public void drawPath(Path path,Paint paint) {cursorX=path.x;cursorY=path.y;}
@@ -97,7 +117,8 @@ public final class OfficeDesktopLifecycleTest {
                     if(from.right-from.left!=to.right-to.left || from.bottom-from.top!=to.bottom-to.top)
                         throw new AssertionError("fixture does not scale pixels");
                     for(int y=0;y<to.bottom-to.top;y++) for(int x=0;x<to.right-to.left;x++)
-                        target.pixels[(to.top+y)*target.getWidth()+to.left+x]=source.pixels[(from.top+y)*source.getWidth()+from.left+x];
+                        if(visible(to.left+x,to.top+y))
+                            target.pixels[(to.top+y)*target.getWidth()+to.left+x]=source.pixels[(from.top+y)*source.getWidth()+from.left+x];
                 }
             }
             """);
@@ -115,8 +136,9 @@ public final class OfficeDesktopLifecycleTest {
                 public void setTranslationX(float v){tx=v;} public void setTranslationY(float v){ty=v;}
                 public void setPivotX(float v){} public void setPivotY(float v){}
                 public View(Context context) {}
-                public void setBackgroundColor(int color) {} public void setLayerType(int type,Object paint) {}
-                public void setContentDescription(String value) {} public void invalidate() {}
+                public int background,invalidations;
+                public void setBackgroundColor(int color) {background=color;} public void setLayerType(int type,Object paint) {}
+                public void setContentDescription(String value) {} public void invalidate() {invalidations++;}
                 public int getWidth() { return w; } public int getHeight() { return h; }
                 protected void onSizeChanged(int w,int h,int oldw,int oldh) {}
                 protected void onDraw(Canvas canvas) {}
@@ -273,16 +295,182 @@ public final class OfficeDesktopLifecycleTest {
                     try(OfficeDesktopView.Batch ignored=decoder.decode(frame,true)) { throw new AssertionError("unsafe visual repair accepted"); }
                     catch(java.io.IOException expected) { }
                 }
-                public static void verifyWire(String path) throws Exception {
+                private static OfficeFrame stripeBase(int seq) throws Exception {
+                    byte[] left=image("PNG",64,2,0xff00cc55),right=image("PNG",1,2,0xff112233);
+                    ByteBuffer b=ByteBuffer.allocate(19+48+left.length+right.length);
+                    b.put((byte)1).put((byte)3).putInt(seq).putShort((short)129).putShort((short)2)
+                        .putShort((short)0).putShort((short)0).put((byte)0).putShort((short)0).putShort((short)3);
+                    int x=0;
+                    for(byte[] bytes:new byte[][]{left,new byte[0],right}) {
+                        b.putShort((short)x).putShort((short)0).putShort((short)(x==128?1:64)).putShort((short)2)
+                            .putInt(x==128?2:1).putInt(bytes.length).put(bytes);
+                        x+=64;
+                    }
+                    return OfficeFrame.parse(b.array());
+                }
+                private static OfficeFrame stripeVisual(int seq) throws Exception {
+                    byte[] bytes=image("JPEG",64,2,0xffcc0077);
+                    return OfficeFrame.parseVisual(ByteBuffer.allocate(27+bytes.length).put((byte)2).put((byte)3)
+                        .putInt(seq).putShort((short)129).putShort((short)2).putShort((short)128).putShort((short)1)
+                        .put((byte)1).putShort((short)64).putShort((short)0).putShort((short)64).putShort((short)2)
+                        .putInt(bytes.length).put(bytes).array(),true);
+                }
+                private static OfficeFrame stripeCursor(int seq) throws Exception {
+                    return OfficeFrame.parse(ByteBuffer.allocate(19).put((byte)1).put((byte)2).putInt(seq)
+                        .putShort((short)129).putShort((short)2).putShort((short)20).putShort((short)1)
+                        .put((byte)1).putInt(0).array());
+                }
+                private static void regionalRecovery() throws Exception {
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    view.w=129;view.h=2;
+                    try {
+                        apply(view,decoder,stripeBase(1));
+                        Bitmap base=(Bitmap)field(view,"desktop");
+                        int[] before=base.pixels.clone();
+                        check(Bitmap.live==3,"lossless desktop and two cached tiles");
+                        try(OfficeDesktopView.Batch b=decoder.decode(stripeVisual(2),true)) {
+                            check(!b.exact && Bitmap.live==2,"regional visual must evict cached tiles and reuse desktop");
+                            view.apply(b);
+                        }
+                        check(field(view,"desktop")==base && Bitmap.live==1 && (Boolean)field(view,"desktopJpeg"),
+                                "one visible bitmap should own the patched image");
+                        int preview=base.pixels[64];
+                        check(preview!=before[64] && (preview&0xff000000)==0xff000000,"no JPEG pixels");
+                        for(int i=0;i<base.pixels.length;++i)
+                            check(base.pixels[i]==(i%129>=64 && i%129<128?preview:before[i]),"outside pixel changed at "+i);
+                        apply(view,decoder,stripeCursor(3));
+                        check(base.pixels[64]==preview && (Boolean)field(view,"desktopJpeg"),"cursor erased the preview");
+                        try(OfficeDesktopView.Batch b=decoder.decode(repair(4,0,64,false,false,false),true)) {
+                            view.apply(b);
+                            check(!b.exact && base.pixels[0]==0xff738aaa && base.pixels[64]==preview,
+                                    "outside changes must not repair the window");
+                        }
+                        try(OfficeDesktopView.Batch b=decoder.decode(repair(5,64,64,false,false,true),true)) {
+                            view.apply(b);
+                            check(b.exact && !(Boolean)field(view,"desktopJpeg"),"one tile should repair this window");
+                            check(base.pixels[64]==0xff738aaa && base.pixels[128]==before[128],"regional repair missed edge");
+                        }
+                        apply(view,decoder,stripeVisual(6));
+                        rejectRepair(decoder,repair(7,64,64,false,false,true)); // Stale cache must stay unreachable.
+                    } finally {view.close();decoder.close();}
+                    check(Bitmap.live==0,"regional cache lifecycle leaked bitmaps");
+                }
+                private static void window(OfficeDesktopView view,int x,int y,int w,int h) {
+                    view.videoWindow(x,y,w,h);
+                }
+                private static void overlay(OfficeDesktopView.Decoder decoder,int seq,boolean reset) throws Exception {
+                    decoder.acceptVideo(seq,129,2,reset,true);
+                }
+                private static void videoOverlay() throws Exception {
+                    OfficeDesktopView view=new OfficeDesktopView(new Context());
+                    OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
+                    Bitmap output=Bitmap.createBitmap(129,2,Bitmap.Config.ARGB_8888);
+                    view.w=129;view.h=2;
+                    try {
+                        apply(view,decoder,stripeBase(1));
+                        Bitmap base=(Bitmap)field(view,"desktop");
+                        int[] before=base.pixels.clone();
+                        overlay(decoder,2,true);
+                        check(Bitmap.live==2,"video clears tile cache only");
+                        window(view,64,0,64,2);
+                        check(view.background==0,"an opaque background would cover the video");
+                        int paints=view.invalidations;
+                        view.setContentVisible(true);
+                        overlay(decoder,3,false);
+                        window(view,64,0,64,2);
+                        check(view.invalidations==paints,"same video window redrew static bitmap");
+                        apply(view,decoder,stripeCursor(4));
+                        final int[] completed={0};
+                        view.afterDraw(()->completed[0]++);
+                        output.eraseColor(0xff987654);
+                        view.onDraw(new Canvas(output));
+                        check(completed[0]==1,"visible window did not finish drawing");
+                        for(int i=0;i<before.length;i++)
+                            check(output.pixels[i]==(i%129>=64&&i%129<128?0xff987654:before[i]),
+                                    "window overwrote the video or the exact desktop at "+i);
+                        check(Arrays.equals(base.pixels,before),"video destroyed source pixels");
+                        view.pinch(63,1,59,1,1.5f);
+                        Canvas transformed=new Canvas(output);
+                        view.onDraw(transformed);
+                        near(transformed.openingLeft,view.screenX(64));near(transformed.openingRight,view.screenX(128));
+                        near(transformed.openingTop,view.screenY(0));near(transformed.openingBottom,view.screenY(2));
+                        view.fitToScreen();
+                        window(view,0,0,0,0);
+                        view.onDraw(new Canvas(output));
+                        check(view.background==0xff000000 && Arrays.equals(output.pixels,before),"explicit cancellation left a hole");
+                        window(view,64,0,64,2);
+                        apply(view,decoder,stripeVisual(5));
+                        check(view.background==0xff000000 && base.pixels[64]!=before[64] && base.pixels[0]==before[0],
+                                "regional V must close the window and preserve other pixels");
+                        apply(view,decoder,stripeBase(6));
+                        overlay(decoder,7,true);
+                        window(view,0,0,64,2);
+                        apply(view,decoder,stripeBase(8));
+                        check(view.background==0xff000000,"lossless reset left a transparent window");
+                        overlay(decoder,9,true);
+                        window(view,0,0,64,2);
+                        apply(view,decoder,visual(10,129,2));
+                        check(view.background==0xff000000,"full JPEG left a transparent window");
+                        apply(view,decoder,stripeBase(11));
+                        overlay(decoder,12,true);
+                        window(view,0,0,64,2);
+                        view.setContentVisible(false);
+                        check(view.background==0xff000000,"hidden desktop leaked video");
+                        view.setContentVisible(true);
+                        window(view,64,0,64,2);
+                        view.setDesktopSize(128,2);
+                        check(view.background==0xff000000,"desktop resize leaked old video");
+                        view.setDesktopSize(129,2);
+                        android.os.Build.VERSION.SDK_INT=21;
+                        window(view,64,0,64,2);
+                        view.onDraw(new Canvas(output));
+                        check(view.background==0xff000000,"legacy Android must stay opaque");
+                        android.os.Build.VERSION.SDK_INT=29;
+                        window(view,64,0,64,2);
+                    } finally { android.os.Build.VERSION.SDK_INT=29; view.close();decoder.close();output.recycle(); }
+                    check(view.background==0xff000000 && Bitmap.live==0,"closing leaked the window or a bitmap");
+                }
+                private static void checkRegion(int[] pixels,int[] base,int width,int x,int y,int w,int h,boolean hole) {
+                    for(int i=0;i<base.length;i++) {
+                        boolean inside=i%width>=x && i%width<x+w && i/width>=y && i/width<y+h;
+                        if(inside?(hole && pixels[i]!=0):pixels[i]!=base[i])
+                            throw new AssertionError("regional composite pixel mismatch at "+i);
+                    }
+                }
+                public static void verifyWire(String path,boolean regions) throws Exception {
                     OfficeDesktopView view=new OfficeDesktopView(new Context());
                     OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
                     int packed=0, references=0, exact=0;
+                    int overlays=0,previews=0,restored=0;
+                    boolean repairing=false;
                     try (java.io.DataInputStream data=new java.io.DataInputStream(new java.io.BufferedInputStream(new java.io.FileInputStream(path)))) {
                         int count=data.readInt();
                         for(int i=0;i<count;i++) {
                             byte type=data.readByte();
                             byte[] payload=data.readNBytes(data.readInt());
-                            OfficeFrame frame=type=='V'?OfficeFrame.parseVisual(payload):OfficeFrame.parse(payload,true);
+                            if(type=='H' && regions) {
+                                OfficeVideoFrame h=OfficeVideoFrame.parse(payload,true,true);
+                                decoder.acceptVideo(h.sequence,h.width,h.height,h.reset,h.regionWidth>0);
+                                view.videoWindow(h.regionX,h.regionY,h.regionWidth,h.regionHeight);
+                                if(h.regionWidth>0) {
+                                    Bitmap hidden=(Bitmap)field(view,"desktop");
+                                    Bitmap composite=Bitmap.createBitmap(h.width,h.height,Bitmap.Config.ARGB_8888);
+                                    try {
+                                        check(view.background==0,"H must expose video");
+                                        view.onDraw(new Canvas(composite));
+                                        checkRegion(composite.pixels,hidden.pixels,h.width,h.regionX,h.regionY,
+                                                h.regionWidth,h.regionHeight,true);
+                                    } finally {composite.recycle();}
+                                    overlays++;
+                                }
+                                check(!data.readBoolean(),"H cannot certify a complete lossless desktop");
+                                continue;
+                            }
+                            check(type=='F' || type=='V',"unknown synthetic frame");
+                            OfficeFrame frame=type=='V'?OfficeFrame.parseVisual(payload,regions):OfficeFrame.parse(payload,true);
+                            view.w=frame.width;view.h=frame.height;
+                            int[] before=frame.regional?((Bitmap)field(view,"desktop")).pixels.clone():null;
                             boolean extended=false;
                             for(OfficeFrame.Patch patch:frame.patches) {
                                 if(patch.source!=0) {
@@ -298,24 +486,42 @@ public final class OfficeDesktopLifecycleTest {
                                 OfficeFrame.parse(payload);
                                 throw new AssertionError("legacy client accepted extension");
                             } catch(java.io.IOException expected) {}
-                            try(OfficeDesktopView.Batch b=decoder.decode(frame,true)) { view.apply(b); }
+                            boolean complete;
+                            try(OfficeDesktopView.Batch b=decoder.decode(frame,true)) {
+                                view.apply(b);
+                                complete=b.exact && frame.last;
+                            }
+                            if(frame.reset)repairing=frame.regional;
+                            if(frame.regional) {
+                                OfficeFrame.Patch patch=frame.patches.get(0);
+                                check(view.background==0xff000000 && !complete,"V2 must close H before repair");
+                                checkRegion(((Bitmap)field(view,"desktop")).pixels,before,frame.width,patch.x,patch.y,
+                                        patch.width,patch.height,false);
+                                previews++;
+                            }
                             if (data.readBoolean()) {
+                                check(complete,"sender marked an incomplete bitmap exact");
                                 int[] colors=((Bitmap)field(view,"desktop")).pixels;
                                 for (int n=0;n<colors.length;n++) {
                                     int expected=0xff000000|(data.readUnsignedByte()<<16)|(data.readUnsignedByte()<<8)|data.readUnsignedByte();
                                     if(colors[n]!=expected)throw new AssertionError("pixel mismatch at "+i+" / "+n);
                                 }
                                 exact++;
+                                if(repairing) {restored++;repairing=false;}
                             }
                         }
-                        check(data.read()==-1 && exact>100 && references>100 && packed>256,"insufficient wire stress");
+                        check(data.read()==-1,"unexpected data after wire sequence");
+                        if(regions)check(exact>=2 && overlays>0 && previews>0 && restored>0,"missing exact regional repair");
+                        else check(exact>100 && references>100 && packed>256,"insufficient wire stress");
                     } finally { view.close(); decoder.close(); }
                     check(Bitmap.live==0,"wire test leaked tile references");
                 }
                 private static void progressiveRecovery() throws Exception {
                     OfficeDesktopView view=new OfficeDesktopView(new Context());
                     OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
-                    decoder.acceptVideo(1,129,2,true);
+                    decoder.acceptVideo(0,129,2,true);
+                    apply(view,decoder,stripeCursor(1));
+                    check(field(view,"desktop")==null && Bitmap.live==0,"cursor after H must not allocate a bitmap");
                     rejectRepair(decoder,repair(2,0,64,false,false,false));
                     apply(view,decoder,visual(2,129,2));
                     Bitmap preview=(Bitmap)field(view,"desktop");int edge=preview.pixels[128];
@@ -350,6 +556,8 @@ public final class OfficeDesktopLifecycleTest {
                 public static void run() throws Exception {
                     viewport();
                     progressiveRecovery();
+                    regionalRecovery();
+                    videoOverlay();
                     OfficeDesktopView pc=new OfficeDesktopView(new Context());
                     OfficeDesktopView.Decoder mac=new OfficeDesktopView.Decoder();mac.enablePcVisuals();
                     apply(pc,mac,visual(1));
@@ -452,7 +660,7 @@ public final class OfficeDesktopLifecycleTest {
         ArrayList<String> arguments=new ArrayList<>();
         arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
         Path source=Path.of("android/app/src/main/java/com/limelight/control");
-        for(String name:new String[]{"OfficeFrame.java","OfficeFrameOrder.java","OfficeDesktopView.java",
+        for(String name:new String[]{"OfficeFrame.java","OfficeFrameOrder.java","OfficeDesktopView.java","OfficeVideoFrame.java",
                 "OfficeCursorOverlay.java","DesktopViewport.java","TypingZoom.java"}) arguments.add(source.resolve(name).toString());
         for(Map.Entry<String,String> entry:sources.entrySet()) {
             Path file=scratch.resolve(entry.getKey());Files.createDirectories(file.getParent());
@@ -464,7 +672,9 @@ public final class OfficeDesktopLifecycleTest {
             try {
                 Class<?> assertions=loader.loadClass("com.limelight.control.RendererLifecycleAssertions");
                 assertions.getMethod("run").invoke(null);
-                if(args.length>0) assertions.getMethod("verifyWire",String.class).invoke(null,args[0]);
+                boolean regions=args.length==2 && "--regions".equals(args[0]);
+                if(args.length>0) assertions.getMethod("verifyWire",String.class,boolean.class)
+                        .invoke(null,args[regions?1:0],regions);
             }
             catch(java.lang.reflect.InvocationTargetException wrapped) {
                 if(wrapped.getCause() instanceof Error) throw (Error)wrapped.getCause();
@@ -481,6 +691,6 @@ public final class OfficeDesktopLifecycleTest {
                 }
             }
         }
-        System.out.println("OfficeDesktopLifecycleTest passed: retained JPEG, atomic PNG swap, zoom, bitmap ownership and close during staging");
+        System.out.println("OfficeDesktopLifecycleTest passed: regional H/V composition, retained JPEG, atomic PNG swap, zoom, bitmap ownership and close during staging");
     }
 }

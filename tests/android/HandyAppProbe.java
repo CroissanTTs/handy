@@ -301,21 +301,48 @@ public final class HandyAppProbe extends Instrumentation {
 
     /** Final check only: compare a synthetic reference without exporting any pixels.
      * Ignore the animated top bar and the live text insertion line. */
-    private void verifyEditor(String reference,boolean sawVideo) throws Exception {
-        if(!sawVideo||!reference.matches("[0-9a-f]{64}")||
-                (boolean)get(get(view,"session"),"videoShowing"))
-            throw new IllegalStateException("Missing transition from video");
+    private void verifyEditor(String reference,boolean sawVideo,boolean inWindow) throws Exception {
+        Object session=get(view,"session");
+        boolean fallback=options.containsKey("fallbackSha");
+        boolean localizedJpeg=fallback && inWindow;
+        if((!fallback && !sawVideo)||!reference.matches("[0-9a-f]{64}")||
+                (boolean)get(session,"videoShowing")!=(inWindow && !fallback))
+            throw new IllegalStateException("Missing video or fallback transition");
+        if(inWindow && !((String)get(session,"lastSummary")).contains(localizedJpeg?"局部补清":"局部视频"))
+            throw new IllegalStateException("Missing actual local display status");
         android.view.View desktop=(android.view.View)get(view,"desktop");
         android.graphics.Bitmap image=(android.graphics.Bitmap)get(desktop,"desktop");
         if(!desktop.isShown()||image==null||image.isRecycled()||image.getWidth()!=1920||image.getHeight()!=1080)
             throw new IllegalStateException("Missing native desktop");
+        if(localizedJpeg) {
+            if(get(desktop,"videoCutout")!=null || !(boolean)get(desktop,"regionalJpeg"))
+                throw new IllegalStateException("Missing local JPEG fallback");
+        } else if(inWindow) {
+            // Draw only the synthetic bitmap layer into a private transparent buffer.
+            // A video surface must be visible through the hole, not under a black background.
+            android.graphics.Rect r=(android.graphics.Rect)get(desktop,"videoCutout");
+            if(!new android.graphics.Rect(832,320,1536,768).equals(r))
+                throw new IllegalStateException("Unexpected movie extent");
+            android.graphics.Bitmap mask=android.graphics.Bitmap.createBitmap(desktop.getWidth(),desktop.getHeight(),
+                    android.graphics.Bitmap.Config.ARGB_8888);
+            try {
+                desktop.draw(new android.graphics.Canvas(mask));
+                int x=(int)(float)call(desktop,"screenX",new Class<?>[]{int.class},1100);
+                int y=(int)(float)call(desktop,"screenY",new Class<?>[]{int.class},540);
+                int left=(int)(float)call(desktop,"screenX",new Class<?>[]{int.class},720);
+                if((mask.getPixel(x,y)>>>24)!=0 || (mask.getPixel(left,y)>>>24)!=255)
+                    throw new IllegalStateException("Missing movie opening or still text");
+            } finally {mask.recycle();}
+        } else if(options.containsKey("windowSha") && (get(desktop,"videoCutout")!=null || (boolean)get(desktop,"desktopJpeg")))
+            throw new IllegalStateException("Movie did not return to lossless pixels");
         java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
-        int[] colors=new int[1920];
-        byte[] row=new byte[1920*3];
+        int checkedWidth=localizedJpeg?832:1920;
+        int[] colors=new int[checkedWidth];
+        byte[] row=new byte[checkedWidth*3];
         int rows=0;
         for(int y=68;y<1080;y++) {
             if(y>=544&&y<608)continue;
-            image.getPixels(colors,0,1920,0,y,1920,1);
+            image.getPixels(colors,0,checkedWidth,0,y,checkedWidth,1);
             int offset=0;
             for(int color:colors) {
                 row[offset++]=(byte)(color>>16);
@@ -329,7 +356,8 @@ public final class HandyAppProbe extends Instrumentation {
         for(int n=0;n<digest.length;n++)
             if((digest[n]&255)!=Integer.parseInt(reference.substring(n*2,n*2+2),16))
                 throw new IllegalStateException("Inexact rendered editor");
-        output.putInt("matchedPixels",1920*rows);
+        if(inWindow)output.putBoolean("windowVisible",true);
+        else output.putInt("matchedPixels",1920*rows);
     }
 
     private void exerciseView(Context ctx) throws Exception {
@@ -398,9 +426,19 @@ public final class HandyAppProbe extends Instrumentation {
                         if(displays.length()!=0)displays.append(" | ");
                         displays.append((String)call(link,"deliverySummary"));
                     }
+                    if(options.containsKey("fallbackSha")) {
+                        if(!output.containsKey("fallbackIssued") && now-before-output.getLong("firstMs")>=1200) {
+                            output.putBoolean("fallbackIssued",true);
+                            call(session,"videoFailure",new Class<?>[]{String.class},"合成解码回退");
+                        }
+                        if((boolean)get(session,"regionalShowing") && !output.containsKey("windowVisible"))
+                            verifyEditor(options.getString("fallbackSha"),false,true);
+                    }
                     if((boolean)get(session,"videoShowing")) {
                         if(!state[1]) output.putLong("videoMs",SystemClock.elapsedRealtime()-before);
                         state[1]=true;
+                        if(options.containsKey("windowSha") && !output.containsKey("windowVisible"))
+                            verifyEditor(options.getString("windowSha"),true,true);
                         String detail=(String)call(get(view,"videoLayer"),"detail");
                         output.putString("detail",detail);
                         if(detail.endsWith(" · 神经网络超分")) output.putBoolean("sawNeural",true);
@@ -437,12 +475,12 @@ public final class HandyAppProbe extends Instrumentation {
             output.putBoolean("echoFailed",echoFailed);
             output.putLong("echoDrainMs",Math.max(0,SystemClock.elapsedRealtime()-echoStart-window));
         });
-        if(options.containsKey("editorSha")) {
-            if(state[2])throw new IllegalStateException("Interrupted benchmark");
+        if(options.containsKey("editorSha")||options.containsKey("windowSha")) {
+            if(state[2])throw new IllegalStateException(output.getString("probeError","Interrupted benchmark"));
             output.putString("stage","verifyEditor");
             java.util.concurrent.atomic.AtomicReference<Exception> problem=new java.util.concurrent.atomic.AtomicReference<>();
             runOnMainSync(()->{
-                try {verifyEditor(options.getString("editorSha"),state[1]);}
+                try {verifyEditor(options.getString("editorSha",options.getString("windowSha")),state[1],false);}
                 catch(Exception failure){problem.set(failure);}
             });
             if(problem.get()!=null)throw problem.get();

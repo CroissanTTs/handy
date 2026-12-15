@@ -106,6 +106,24 @@ python -m tests.office_emulator_benchmark @lab --scene coding --ms 10500 --pc --
 - 启用 `--rtt-ms` 或 `--down-kbps` 后，独立的回环代理分段转发加密流量。两个方向均增加给定往返值的一半，下行由同一轮的画面及操作连接共同使用。`tls_down_bytes`、`tls_up_bytes` 为转发的字节数，不含 IP、TCP、虚拟局域网和无线重传。和系统计费口径有差异。`video_caps` 记录当前编码上限的变化，实际发送速率按时间窗内字节数计算。
 - `--switch-purpose` 先模拟按住 Ctrl 和鼠标键，然后快速切到鼠标模式并请求切回。主机确认后再次返回画面。只检查内存中的按下、释放、用途序列和文本投递，不访问实体键盘、鼠标或剪贴板。不能与 `--view-only` 同用。
 
+## 小窗视频与静止文字
+
+在同一台独立模拟器上，保留 1920 × 1080 的合成桌面。用测试版的 Windows 编码器和 Android 应用建立回环 TLS 连接。以下三次分别测试原生视频、缩小传输的视频，以及限制带宽和增加时延后的原生视频。
+
+```powershell
+python -m tests.office_emulator_benchmark @lab --scene window-on-editor --mode 0 --rate 4096 --ms 23700 --rtt-ms 4 --down-kbps 10000 --output .cache\window-native.json
+python -m tests.office_emulator_benchmark @lab --scene window-on-editor --mode 3 --rate 4096 --ms 23700 --rtt-ms 4 --down-kbps 10000 --output .cache\window-compact.json
+python -m tests.office_emulator_benchmark @lab --scene window-on-editor --mode 0 --rate 1024 --ms 29500 --rtt-ms 180 --down-kbps 1600 --output .cache\window-metered.json
+```
+
+前 8 秒显示静止编辑器，接下来播放 7 秒 640 × 360 的局部合成视频，随后回到同一编辑器。测试包在视频出现时检验保留位图，并把应用自己的位图层绘到临时透明画布，检查视频中央透明且旁边不透明。视频结束后还要通过下面的 1,820,160 像素核对、关闭透明区并结束有损预览。断连、无更新、整屏替代或未补清均不能通过。测试不获取系统屏幕内容，不测量屏幕面板的实际刷新率。
+
+要检查视频解码失败后的兼容路径，可使用下面的合成回退测试。测试包只在这一个场景主动触发一次解码失败，随后验证至少三帧局部 JPEG、窗口左侧的静态文字和最终精确恢复。正常视频场景出现解码失败会报错。
+
+```powershell
+python -m tests.office_emulator_benchmark @lab --scene window-fallback --rate 4096 --ms 25300 --rtt-ms 4 --down-kbps 10000 --output .cache\window-fallback.json
+```
+
 ## 从视频返回编辑器的清晰度
 
 仅使用上面的离线合成数据集，主机和测试包都需要包含同一版校验逻辑。使用不同的输出文件名运行以下两组测试。

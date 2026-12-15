@@ -27,6 +27,7 @@ from windows.office_collaboration import SharedInputArbiter, validate_collaborat
 from windows.office_input_queue import LatestInputQueue
 
 MOBILE_EDIT_ALPN = 'handy-mobile-edit-v1'
+MOBILE_REGIONS_ALPN = 'handy-mobile-regions-v1'
 MAX_JSON = 32768
 MAX_LOG = 262144
 IO_TIMEOUT = 5
@@ -388,11 +389,13 @@ class _ViewSession:
 
 class _EncoderWorker:
     """Single-owner encoder and one pending request; never uses the TLS thread."""
-    def __init__(self, adaptive=False, max_fps=60, *, pc_tiles=False, mobile_tiles=False, dict_tiles=False):
+    def __init__(self, adaptive=False, max_fps=60, *, pc_tiles=False, mobile_tiles=False, dict_tiles=False,
+                 regions=False):
         self.adaptive = adaptive
         self.pc_tiles = pc_tiles
         self.mobile_tiles = mobile_tiles
         self.dict_tiles = dict_tiles
+        self.regions = mobile_tiles and regions
         self.policy = AdaptivePolicy(max_fps) if adaptive else None
         self.queue = queue.Queue(maxsize=1)
         self._serial = asyncio.Lock()
@@ -415,6 +418,7 @@ class _EncoderWorker:
             encoder.pc_tiles = self.pc_tiles
             encoder.mobile_tiles = self.mobile_tiles
             encoder.dict_tiles = self.dict_tiles
+            encoder.regions = self.regions
         try:
             while not self.closed.is_set():
                 try:
@@ -730,7 +734,8 @@ class OfficeReceiver:
         if ssl.HAS_SNI:
             context.sni_callback = _note_client_hello
         if ssl.HAS_ALPN:
-            protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
+            protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN,
+                          MOBILE_REGIONS_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
                          if self.pc_split else [SPATIAL_ALPN])
             context.set_alpn_protocols(protocols)
         context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
@@ -1337,7 +1342,8 @@ class OfficeReceiver:
                 writer.close()
                 await _timed(writer.wait_closed(), 2)
                 return
-            spatial = version3 and alpn in (SPATIAL_ALPN, MOBILE_EDIT_ALPN)
+            regions = version4 and not pc and alpn == MOBILE_REGIONS_ALPN
+            spatial = version3 and (regions or alpn in (SPATIAL_ALPN, MOBILE_EDIT_ALPN))
             configuration = None
             timing = False
             if version2:
@@ -1439,7 +1445,8 @@ class OfficeReceiver:
                 # Older Android canvases require an atomic reset after a visual.
                 # PC and negotiated v4 mobile canvases track exact tile debt.
                 encoder = _EncoderWorker(adaptive=adaptive, max_fps=self.fps, pc_tiles=pc and version3,
-                                         mobile_tiles=version4 and not pc, dict_tiles=version4 and dict_tiles)
+                                         mobile_tiles=version4 and not pc, dict_tiles=version4 and dict_tiles,
+                                         regions=regions)
             stage = 'session'
             media = (self._controller_frames(writer,lock,closing,ready,view) if controller else
                      self._frames_v2(writer, lock, encoder, closing, ready, view) if view else

@@ -39,6 +39,52 @@ public final class OfficeFrameTest {
             .putShort((short)width).putShort((short)height).putShort((short)(width-1)).putShort((short)(height-1))
             .put((byte)1).putInt(image.length).put(image).array();
     }
+    private static byte[] regionalPayload(byte[] image,int width,int height,int x,int y,int w,int h) {
+        return ByteBuffer.allocate(27+image.length).put((byte)2).put((byte)3).putInt(-1)
+            .putShort((short)width).putShort((short)height).putShort((short)(width-1)).putShort((short)(height-1))
+            .put((byte)1).putShort((short)x).putShort((short)y).putShort((short)w).putShort((short)h)
+            .putInt(image.length).put(image).array();
+    }
+    private static OfficeFrame negotiatedVisual(byte[] bytes) throws Exception {
+        return OfficeFrame.parseVisual(bytes,true);
+    }
+    private static void rejectRegion(byte[] bytes) throws Exception {
+        try { negotiatedVisual(bytes); } catch (IOException expected) { return; }
+        throw new AssertionError("malformed regional V frame accepted");
+    }
+    private static void regionalTests() throws Exception {
+        byte[] image=jpeg(64,64), half=regionalPayload(image,128,64,0,0,64,64);
+        rejectVisual(half);
+        OfficeFrame parsed=negotiatedVisual(half);
+        if(!parsed.regional || !parsed.jpeg || !parsed.reset || !parsed.last || parsed.sequence!=0xffffffffL ||
+                parsed.width!=128 || parsed.height!=64 || parsed.cursorX!=127 || parsed.cursorY!=63 ||
+                !parsed.cursorVisible || parsed.patches.size()!=1 || !parsed.copies.isEmpty())
+            throw new AssertionError("regional JPEG must retain desktop and cursor coordinates");
+        for(int n=0;n<half.length;n++)rejectRegion(Arrays.copyOf(half,n));
+        rejectRegion(Arrays.copyOf(half,half.length+1));
+        rejectRegion(null);rejectRegion(new byte[OfficeFrame.MAX_BYTES+1]);
+        for(int offset:new int[]{0,1,10,14,15,17,19,21,23,26,27,half.length-1}) {
+            byte[] wrong=half.clone();wrong[offset]^=0x7f;rejectRegion(wrong);
+        }
+        // An edge tile may end at a non-64 boundary but must still start on the grid.
+        byte[] edge=jpeg(73,9), wire=regionalPayload(edge,137,73,64,64,73,9);
+        OfficeFrame.Patch p=negotiatedVisual(wire).patches.get(0);
+        wire[27]=0;
+        if(p.x!=64 || p.y!=64 || p.width!=73 || p.height!=9 || p.cacheId!=0 || p.source!=0 || !Arrays.equals(p.png,edge))
+            throw new AssertionError("region coordinates or ownership lost");
+        rejectRegion(regionalPayload(image,128,63,0,0,64,64));
+        rejectRegion(regionalPayload(image,127,64,0,0,64,64));
+        rejectRegion(regionalPayload(image,256,128,1,0,64,64));
+        rejectRegion(regionalPayload(image,256,128,0,1,64,64));
+        rejectRegion(regionalPayload(image,256,128,0,0,0,64));
+        rejectRegion(regionalPayload(image,256,128,0,0,64,0));
+        rejectRegion(regionalPayload(edge,138,73,64,64,73,9));
+        rejectRegion(regionalPayload(edge,137,74,64,64,73,9));
+        rejectRegion(regionalPayload(image,256,128,64,0,128,64));
+        rejectRegion(regionalPayload(visualPayload(image,64,64),128,64,0,0,64,64));
+        OfficeFrame all=negotiatedVisual(visualPayload(image,64,64));
+        if(!all.jpeg || all.regional)throw new AssertionError("V1 compatibility lost");
+    }
     private static byte[] withoutMarker(byte[] jpeg,int marker) throws Exception {
         ByteArrayOutputStream out=new ByteArrayOutputStream();out.write(jpeg,0,2);
         int p=2;
@@ -135,6 +181,7 @@ public final class OfficeFrameTest {
         patch[10]=1; patch[11]=1; reject(frame(0,0,1,patch));
         patch[10]=0;patch[11]=1;patch[15]=1; reject(frame(0,0,1,patch));
         visualTests();
-        System.out.println("OfficeFrameTest passed: F/V metadata, native JPEG bounds, malformed markers, truncation and exact packet consumption");
+        regionalTests();
+        System.out.println("OfficeFrameTest passed: F/V metadata, negotiated regions, native JPEG bounds, malformed markers, truncation and exact packet consumption");
     }
 }

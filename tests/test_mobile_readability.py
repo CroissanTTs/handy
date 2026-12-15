@@ -73,3 +73,90 @@ def test_long_path_never_waives_a_real_stall(block):
         for i in range(3):
             p.sent(54+i, 1450, now)
     assert not p.can_capture(now, route_ms=10 if block == 'route' else 510, measuring=block!='no_measurement')
+
+
+@pytest.mark.parametrize('decoder_error', [False, True])
+def test_mobile_tiny_changes_during_repair_do_not_replace_the_entire_desktop(decoder_error):
+    """Unchanged texture in a repair tile isn't a moving picture."""
+    engine = AdaptiveEncoder(enable_video=True)
+    engine.mobile_tiles = engine.dict_tiles = True
+    engine.configure_strategy('auto', 1024)
+    if decoder_error:
+        engine.configure_video(False, decode_failed=True)
+    # Four 2x2 animation marks straddling tile boundaries on thumbnails.
+    # The unaltered background alone would cost over 190 KiB per frame.
+    image = Image.new('RGB', (768, 448), '#283548')
+    rng = random.Random(31)
+    centers = ((64, 64), (704, 64), (64, 384), (704, 384))
+    for x, y in centers:
+        tile = Image.frombytes('RGB', (128, 128), rng.randbytes(128*128*3))
+        image.paste(tile, (x - 64, y - 64))
+    try:
+        assert engine.encode(image, now=0)[0][0] == b'V'
+        for i in range(1, 42):
+            for x, y in centers:
+                image.paste((i, 0, 0), (x - 1, y - 1, x + 1, y + 1))
+            [(kind, _)] = engine.encode(image, (290 + i, 77, True), now=i/15)
+            assert kind == b'F'
+        assert not engine.lossy
+        movie = Image.frombytes('RGB', image.size, rng.randbytes(image.width*image.height*3))
+        assert engine.encode(movie, now=3)[0][0] == (b'V' if decoder_error else b'H')
+    finally:
+        engine.close()
+
+
+def test_metered_mobile_scroll_does_not_repeatedly_reset_preview_while_moving():
+    from tests.office_workload_benchmark import Settings, Workload
+    page = Workload(Settings(size=(960, 540), fps=10), 'scroll')
+    engine = AdaptiveEncoder(enable_video=True)
+    engine.mobile_tiles = engine.dict_tiles = True
+    engine.configure_strategy('auto', 1024)
+    try:
+        assert engine.encode(*page.frame(0), now=0)[0][0] == b'V'
+        for i in range(1, 22):
+            image, cursor = page.frame(i)
+            [(kind, _)] = engine.encode(image, cursor, now=i/10)
+            assert kind == b'H'  # Can't scroll-copy until the whole bitmap is exact.
+        # Stopping permits exactly one bridge back to the lossless canvas.
+        recovery = []
+        for i in range(22, 56):
+            recovery.extend(kind for kind, _ in engine.encode(image, (i, 40, True), now=i/10))
+        assert recovery.count(b'V') == 1 and not engine.lossy
+        assert engine.encode(*page.frame(22), now=6)[0][0] == b'F'
+    finally:
+        engine.close()
+
+
+@pytest.mark.parametrize('scenario', ['immediate', 'cursor', 'backlog'])
+def test_tiny_hover_thumbnail_preserves_exact_desktop_but_a_movie_still_switches(scenario):
+    from windows.office_budget import DEFAULT_BURST_BYTES
+    from windows.office_delta import HEADER
+    engine = AdaptiveEncoder(enable_video=True)
+    engine.mobile_tiles = engine.dict_tiles = True
+    engine.configure_strategy('auto', 1024)
+    page = Image.new('RGB', (960, 640), '#24272b')
+    rng = random.Random(23)
+    try:
+        engine.encode(page, now=0)
+        for i in range(1, 10):
+            engine.encode(page, now=i/10)
+        assert not engine.lossy
+        if scenario == 'backlog':
+            engine.policy.sent(engine.sequence, 24576, now=.9)
+        for i in range(2):
+            thumbnail = Image.frombytes('RGB', (184, 96), rng.randbytes(184*96*3))
+            page.paste(thumbnail, (299, 72))
+            [(kind, payload)] = engine.encode(page, (300+i, 70, True), now=1+i/10)
+            if scenario == 'backlog':
+                assert kind == b'H' and payload[1] & 1
+                break
+            if i == 0:
+                assert kind == b'F' and not engine.lossy
+                assert not payload[1] & 1 and 49152 <= len(payload) <= DEFAULT_BURST_BYTES
+                if scenario == 'cursor':
+                    [(kind, payload)] = engine.encode(page, (304, 70, True), now=1.05)
+                    assert kind == b'F' and len(payload) == HEADER.size
+            else:
+                assert kind == b'H' and payload[1] & 1
+    finally:
+        engine.close()

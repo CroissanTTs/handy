@@ -18,6 +18,9 @@ from windows.office_budget import ALLOWED_RATES, DEFAULT_BURST_BYTES
 VIDEO_HEADER = struct.Struct('!BBIHHHHBI')
 # v2 retains desktop coordinates and adds the actual AVC raster before the length.
 SCALED_VIDEO_HEADER = struct.Struct('!BBIHHHHBHHI')
+# Negotiated H3/H4 and V2 add a desktop-pixel x/y/width/height before length.
+REGION_HEADER = struct.Struct('!BBIHHHHBHHHHI')
+SCALED_REGION_HEADER = struct.Struct('!BBIHHHHBHHHHHHI')
 ACK_TIMEOUT = 120.0
 MAX_OUTSTANDING_BYTES = 524288
 
@@ -674,6 +677,8 @@ class AdaptiveEncoder:
         self.pc_tiles = False
         self._prime_sample = None
         self.mobile_tiles = False  # v4 accepts exact progressive repairs over a JPEG base.
+        self.regions = False
+        self._window = None
         self.dict_tiles = False  # optional, explicitly negotiated by v4 viewers
         self._video_region = False
         self._repair = None
@@ -749,6 +754,7 @@ class AdaptiveEncoder:
                 (self.image_cost_ewma >= 32768 or self.image_rate_ewma >= 131072))
 
     def _close_video(self):
+        self._window = None
         self._motion_probe = None
         if self.video_encoder is not None:
             self.video_encoder.close()
@@ -802,7 +808,48 @@ class AdaptiveEncoder:
         self._switch_time = None
         self._force_png = False
 
-    def _h264(self, image, cursor, now):
+    def _motion_window(self, image, change, *, preview=False):
+        """Union of dirty tiles since the last *exact* mobile bitmap.
+
+        The AVC raster itself remains full-size (or negotiated 2/3). Only the
+        visible window changes, so growth never restarts a working decoder.
+        A full-surface stream has no guaranteed bitmap underneath to reuse.
+        """
+        if (not self.regions or not self.mobile_tiles or self.strategy != 'auto'
+                or self._force_png or self.previous is None or self.previous.size != image.size):
+            return None
+        retained = self._window
+        if preview and self._repair is not None:
+            # A subsequent fallback JPEG can replace the whole previous
+            # JPEG region. Never treat a partly repaired full preview as
+            # an exact background or a base for a new video surface.
+            retained = self._repair.region
+        if self.lossy and not retained:
+            return None
+        # Fast motion classification samples pixels. It cannot prove that
+        # another pixel (such as a caret) outside a movie is unchanged.
+        box = (change or FrameChange(self.previous, image)).box
+        if box is None:
+            return retained
+        left, top, right, bottom = box
+        if retained is not None:
+            x, y, w, h = retained
+            left, top = min(x, left), min(y, top)
+            right, bottom = max(x + w, right), max(y + h, bottom)
+            if preview and self._repair is not None:
+                # Edits outside the old window may still be waiting for
+                # their first tile. The latest snapshot already has them.
+                for x, y in self._repair.edits:
+                    left, top = min(x, left), min(y, top)
+                    right, bottom = max(x + TILE, right), max(y + TILE, bottom)
+        left, top = left // TILE * TILE, top // TILE * TILE
+        right = min(image.width, (right + TILE - 1) // TILE * TILE)
+        bottom = min(image.height, (bottom + TILE - 1) // TILE * TILE)
+        if (right-left) * (bottom-top) * 2 > image.width * image.height:
+            return None
+        return left, top, right-left, bottom-top
+
+    def _h264(self, image, cursor, now, window=None):
         # Feedback maps to broad bands, sampled at most every two seconds.
         sampling, quality = self.policy.settings()
         constrained = self.strategy in ('auto', 'video') and self.policy.constrained()
@@ -816,6 +863,8 @@ class AdaptiveEncoder:
         # Round each dimension to the nearest even 2/3 size for 4:2:0 AVC.
         scaled = self.compact_video and min(desktop) >= 720
         header = SCALED_VIDEO_HEADER if scaled else VIDEO_HEADER
+        if window:
+            header = SCALED_REGION_HEADER if scaled else REGION_HEADER
         size = tuple(2 * ((side + 1) // 3) for side in desktop) if scaled else desktop
         if scaled:
             bitrate //= 2
@@ -887,8 +936,10 @@ class AdaptiveEncoder:
         self.tiles.clear()
         self._repair = None
         self.lossy = True
-        metadata = header.pack(2 if scaled else 1, 3 if reset else 2, self.sequence,
-                               *desktop, cx, cy, visible, *(size if scaled else ()), len(unit))
+        self._window = window
+        version = (2 if scaled else 1) + (2 if window else 0)
+        metadata = header.pack(version, 3 if reset else 2, self.sequence,
+                               *desktop, cx, cy, visible, *(size if scaled else ()), *(window or ()), len(unit))
         return [(b'H', metadata + unit)]
 
     def _jpeg(self, image):
@@ -1038,8 +1089,13 @@ class AdaptiveEncoder:
                 break
         return result
 
-    def _preview(self, image, cursor, reason, max_bytes=MAX_FRAME):
+    def _preview(self, image, cursor, reason, max_bytes=MAX_FRAME, *, window=None):
         self._prime_sample = None
+        desktop = image
+        header = REGION_HEADER if window else VIDEO_HEADER
+        if window:
+            x, y, w, h = window
+            image = image.crop((x, y, x+w, y+h))
         jpeg = None
         if (self.mobile_tiles and self.strategy != 'video' and reason in ('first_frame', 'sparse_motion')
                 and min(image.size) >= 480):
@@ -1052,8 +1108,17 @@ class AdaptiveEncoder:
                 budget = min(max_bytes, 160*1024, 65536 + self.limit_kbps*125//4)
                 picture = io.BytesIO()
                 image.save(picture, format='JPEG', quality=76, subsampling=0, optimize=True)
-                if picture.tell()+VIDEO_HEADER.size <= budget:
+                if picture.tell() + header.size <= budget:
                     jpeg = picture.getvalue()
+                elif picture.tell() <= budget * 2:
+                    # A text-heavy canvas can miss the full-chroma target
+                    # by a few KiB. Try optimized luma at native resolution
+                    # before the generic cold-start quality ladder.
+                    quality = 64 if picture.tell() <= budget * 1.45 else 56
+                    compact = io.BytesIO()
+                    image.save(compact, format='JPEG', quality=quality, subsampling=2, optimize=True)
+                    if compact.tell() + header.size <= budget:
+                        jpeg = compact.getvalue()
         if jpeg is None:
             jpeg = self._startup_jpeg(image)
         split_repair = False
@@ -1061,7 +1126,7 @@ class AdaptiveEncoder:
             # Fall back to a self-contained native-size preview, then repair
             # exact pixels progressively instead of queuing a huge PNG reset.
             max_bytes = min(max_bytes, max(49152, self.limit_kbps * 125 // 4))
-            jpeg = self._first_preview_jpeg(image, jpeg, max_bytes - VIDEO_HEADER.size)
+            jpeg = self._first_preview_jpeg(image, jpeg, max_bytes - header.size)
         elif reason == 'first_frame':
             # A fresh budget has one burst available. Bound the additional
             # pacing to two seconds, independent of network and encode time.
@@ -1072,16 +1137,17 @@ class AdaptiveEncoder:
             split_repair = (len(jpeg) + VIDEO_HEADER.size > max_bytes and self.pc_tiles
                             and self.limit_kbps > 1024 and self.strategy in ('auto', 'video')
                             and self.enable_video and not self.video_failed)
-            jpeg = self._first_preview_jpeg(image, jpeg, max_bytes - VIDEO_HEADER.size)
-        if len(jpeg) + VIDEO_HEADER.size > max_bytes:
+            jpeg = self._first_preview_jpeg(image, jpeg, max_bytes - header.size)
+        if len(jpeg) + header.size > max_bytes:
             return None
         self.sequence = (self.sequence + 1) & 0xffffffff
         cx, cy, visible = cursor
-        packet = VIDEO_HEADER.pack(1, 3, self.sequence, image.width, image.height,
-                                   cx, cy, visible, len(jpeg)) + jpeg
+        image = desktop
+        packet = header.pack(2 if window else 1, 3, self.sequence, image.width, image.height,
+                             cx, cy, visible, *(window or ()), len(jpeg)) + jpeg
         self.tiles.previous = None
         self.tiles.clear()
-        self._repair = TileRepair(image.size) if split_repair or (self.mobile_tiles and self.strategy != 'office') else None
+        self._repair = TileRepair(image.size, window) if split_repair or (self.mobile_tiles and self.strategy != 'office') else None
         self.lossy = True
         self.previous, self.cursor = snapshot(image), cursor
         self._cost_tiles.clear()
@@ -1252,7 +1318,8 @@ class AdaptiveEncoder:
             if box and (box[2]-box[0])*(box[3]-box[1]) >= image.width*image.height*.03:
                 cost = self._large_png_cost(image, change)
                 if cost >= max(32768, self.limit_kbps * 125 // 8):
-                    preview = self._preview(image, cursor, 'video_decode_failed')
+                    preview = self._preview(image, cursor, 'video_decode_failed',
+                                            window=self._motion_window(image, change, preview=True))
                     if preview:
                         return preview
         if (not self.mobile_tiles and self._failure_reason == 'video_decode_failed' and self.strategy in ('auto', 'video')
@@ -1274,9 +1341,13 @@ class AdaptiveEncoder:
             x0, y0, x1, y1 = change.box
             broad = (x1-x0) * (y1-y0) >= image.width * image.height * .6
         updating_visual = self.lossy and changed and not resized and not self._force_png
+        # The scroll copy is cheap only on an exact bitmap. Also check
+        # while AVC is active, otherwise continuous scrolling can look idle
+        # and trigger a full JPEG, then another keyframe on the next tick.
+        mobile_visual = self.mobile_tiles and (self._repair is not None or active_video)
         large_scroll = (updating_visual and change is not None and
                         ((refine_pc and TileRepair.large_scroll(change)) or
-                         (self.mobile_tiles and self._repair is not None and TileRepair.moved_content(change))))
+                         (mobile_visual and TileRepair.moved_content(change))))
         scrolling = large_scroll and (refine_pc or (can_video and (constrained or self.limit_kbps <= 1024)))
         if large_scroll and self.mobile_tiles and not scrolling:
             # A moving page can invalidate a whole repair pass every tick.
@@ -1307,8 +1378,18 @@ class AdaptiveEncoder:
             fast_switch = self.mobile_tiles or self.pc_tiles
             if fast_switch:
                 threshold = min(threshold, max(49152, self.limit_kbps * 125 // 4))
+            # A thumbnail appearing once under the pointer should not
+            # replace an entire exact desktop. Measure the real tile bytes
+            # when even the uncompressed edit fits one burst. An expensive
+            # sample updates _motion_probe below, including on this path, so
+            # a second picture can still switch after a cursor-only tick.
+            local_edit = (self.mobile_tiles and self.strategy == 'auto' and not self.lossy
+                          and threshold <= DEFAULT_BURST_BYTES
+                          and (x1-x0)*(y1-y0) <= min(DEFAULT_BURST_BYTES//3, image.width*image.height*.03)
+                          and (self._motion_probe is None or
+                               now-self._motion_probe >= DEFAULT_BURST_BYTES/(self.limit_kbps*125)))
             cooled = self._switch_time is None or now - self._switch_time >= 2
-            size = self._large_png_cost(image, change) if cooled or active_video else 0
+            size = self._large_png_cost(image, change) if (cooled or active_video) and not local_edit else 0
             if active_video and broad:
                 self._motion_probe = now
             # A second independently expensive full-screen change should not
@@ -1316,8 +1397,10 @@ class AdaptiveEncoder:
             repeated = (broad and cooled and size >= 65536 and self._expensive_since is not None
                         and now - self._expensive_since >= .08)
             if not (size >= threshold or repeated or (active_video and size >= 32768)):
+                # Measure ongoing edits apart from the one-time JPEG
+                # repair. TileRepair still sends complete aligned tiles.
                 cost_frames = self._cost_tiles.encode(image, cursor, change=change,
-                                                      trim_tiles=mobile_avc or ((self.pc_tiles or self.mobile_tiles) and not self.lossy))
+                                                      trim_tiles=self.mobile_tiles or (self.pc_tiles and not self.lossy))
                 size = sum(map(len, cost_frames))
             elapsed = None if self._cost_sample_time is None else max(.001, now - self._cost_sample_time)
             self._cost_sample_time = now
@@ -1328,7 +1411,10 @@ class AdaptiveEncoder:
                          size / elapsed >= self.limit_kbps * 125 * .7))
             dense = (fast_switch and size >= max(24576, self.limit_kbps * 125 // 16)
                      and change.scroll is None and not self._force_png)
-            severe = size >= threshold or repeated or (dense and self._expensive_since is not None)
+            large = size >= threshold
+            if large and local_edit:
+                large = size + self.policy.delivery()[0] > DEFAULT_BURST_BYTES
+            severe = large or repeated or (dense and self._expensive_since is not None)
             if dense and expensive:
                 self._video_region = True
                 self._motion_probe = now
@@ -1359,7 +1445,10 @@ class AdaptiveEncoder:
             dwell = .28 if constrained else .65
         settled = self._quiet_since is not None and now - self._quiet_since >= dwell
         leaving_video = self._force_png or (active_video and (not can_video or settled))
+        window = None
         if leaving_video:
+            if active_video:
+                window = self._motion_window(image, change)
             self._close_video()
             active_video = False
             self._switch_time = now
@@ -1373,7 +1462,7 @@ class AdaptiveEncoder:
         if use_video:
             if not changed and cursor == self.cursor:
                 return []
-            frames = self._h264(image, cursor, now)
+            frames = self._h264(image, cursor, now, self._motion_window(image, change))
             if frames:
                 if broad and self._motion_probe is None:
                     self._motion_probe = now
@@ -1390,7 +1479,8 @@ class AdaptiveEncoder:
             # H.264 pixels are on a separate surface. A V reset is an
             # independently decodable bridge back to the bitmap canvas.
             self._force_png = False
-            preview = self._preview(image, cursor, 'video_decode_failed' if self.video_failed else 'sparse_motion')
+            preview = self._preview(image, cursor, 'video_decode_failed' if self.video_failed else 'sparse_motion',
+                                    window=window)
             if preview:
                 return preview
 
@@ -1452,8 +1542,7 @@ class AdaptiveEncoder:
             # the uncovered strips. A second full-canvas probe is unnecessary.
             return 0
         changed, pixels = [], 0
-        trim = ((self.mobile_tiles and self.video_encoder is not None)
-                or ((self.pc_tiles or self.mobile_tiles) and not self.lossy))
+        trim = self.mobile_tiles or (self.pc_tiles and not self.lossy)
         for y in range(box[1] // TILE * TILE, box[3], TILE):
             for x in range(box[0] // TILE * TILE, box[2], TILE):
                 tile_box = (x, y, min(x + TILE, image.width), min(y + TILE, image.height))

@@ -2,9 +2,9 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上并排打开不同主机。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**开发候选版 0.13.0-rc.3**　文件访问改为由被控电脑直接授权。Windows 完整版能为每台设备记住磁盘权限。Android 和 Windows 控制端打开文件页即可看到已开放的位置。本分支的 Apple 构建脚本保留构建 29，[Apple 分支](https://github.com/CroissanTTs/handy/tree/codex/apple) 另行开发，需在 Mac 上生成工程、签名并验证。本分支提供源码和构建脚本。
+**开发候选版 0.13.0-rc.4**　Windows 完整版与 Android 同步升级后，「自动均衡」会尽量保留小窗视频旁的清晰文字，减少滚动时整屏反复变糊。原有[设备文件授权](docs/release-0.13.0-rc.3.md)继续有效。本分支的 Apple 构建脚本保留构建 29，[Apple 分支](https://github.com/CroissanTTs/handy/tree/codex/apple) 另行开发，需在 Mac 上生成工程、签名并验证。本分支提供源码和构建脚本。
 
-[本版说明](docs/release-0.13.0-rc.3.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.13.0-rc.4.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -82,6 +82,8 @@ text 待办事项
 | 办公优先 | 适合打字、阅读代码，保持无损局部更新。频繁播放视频时优先选择自动 |
 | 视频优先 | 更早切入视频编码。选择「视频超分」下的省流档可只缩小视频，文字图块和鼠标坐标保持原尺寸 |
 
+Android 10 及以上的「桌面」可与新版 Windows 协商局部视频显示。已有完整的无损桌面时，系统将连续变化限制在覆盖它们的矩形内，外围保留清晰原图。矩形超过桌面一半、首屏仍在补清或正在整页滚动时，仍可能使用全屏视频。停止后会逐块补回清晰文字。操作与文件通道不受这个选项影响。
+
 Android 状态卡显示实际更新频率、操作或画面心跳往返、本次上下行和累计用量。更新数包含单独的光标更新。心跳没有包含采集、编码和显示耗时。60 Hz 是采样上限。具体机型兼容性与流量统计见 [Android 使用说明](docs/android-channels.md)。
 
 在 [1080p 合成对照](docs/performance-012.md) 中可以比较代码、小窗、全屏及静止场景。下载 [逐秒交互图](docs/benchmarks/handy-012.html) 后用浏览器本地打开，可切换档位、拖动时间轴查看流量和确认耗时。加密连接的限速结果另列，便于分清编码流量和连接流量。
@@ -150,7 +152,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python .\scripts\package-handy-pc.py
 ```
 
-完整版输出到 `dist\Handy-Windows-0.13.0-rc.3.zip`，独立版输出到 `dist\HandyPC-0.13.0-rc.3.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
+完整版输出到 `dist\Handy-Windows-0.13.0-rc.4.zip`，独立版输出到 `dist\HandyPC-0.13.0-rc.4.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
 
 </details>
 

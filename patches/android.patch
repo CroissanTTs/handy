@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..35bfa7dc3ed20ebd1cbe2b423b5f55c684807f5a 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..e25d6f0bb0629915411ec88501ab8ba5e78c4eae 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,9 @@
@@ -20,8 +20,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..35bfa7dc3ed20ebd1cbe2b423b5f55c6
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.13.0-rc.3"
-+        versionCode = 36
++        versionName "0.13.0-rc.4"
++        versionCode = 37
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -9980,10 +9980,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b1842b6d0
+index 0000000000000000000000000000000000000000..43d4ca60c0ab2db9d2cb53ddfeee85f4cd16f7a5
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,1374 @@
+@@ -0,0 +1,1425 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -10058,7 +10058,44 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +    private boolean pointerFrameInitialized;
 +    private boolean desktopHover;
 +    private static final String DESKTOP_HOVER = "desktop_hover";
-+    private long localPointerUntil;
++    // The display stream can be seconds behind the independent input stream.
++    // Keep only this session's outstanding targets. An old sample on that path
++    // cannot move the local pointer or change where the next tap lands.
++    private static final class PointerEcho {
++        private static final int HISTORY = 512;
++        private final int[] points = new int[HISTORY];
++        private int next, count;
++        private long sentAt;
++
++        void clear() { count = next = 0; }
++        private static int pixel(int x, int y) { return (y << 16) | x; }
++        private void add(int point) {
++            if (count != 0 && points[(next + HISTORY - 1) % HISTORY] == point) return;
++            points[next] = point;
++            next = (next + 1) % HISTORY;
++            if (count < HISTORY) count++;
++        }
++        void sent(int x, int y, boolean visible, int oldX, int oldY) {
++            long now = SystemClock.uptimeMillis();
++            if (now - sentAt >= 5000) clear();
++            if (count == 0 && visible) add(pixel(oldX,oldY));
++            add(pixel(x,y));
++            sentAt = now;
++        }
++        boolean pending(int x, int y) {
++            if (count == 0) return false;
++            long age = SystemClock.uptimeMillis() - sentAt;
++            if (age < 250) return true;
++            // A real desktop mouse may take over at an unrelated point even
++            // without an echo. Bound waiting if an application locks the cursor.
++            if (age < 5000) {
++                int candidate = pixel(x,y);
++                for (int i = 0; i < count; i++) if (points[i] == candidate) return true;
++            }
++            return false;
++        }
++    }
++    private final PointerEcho pointerEcho = new PointerEcho();
 +    private Session session;
 +    private String host, pcName;
 +    private X509Certificate pin;
@@ -10175,7 +10212,7 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +        root.removeAllViews();
 +        purpose = controllerOnly ? Purpose.MOUSE : Purpose.DISPLAY; pointerWidth = pointerHeight = 0; pointerFrameInitialized = false;
 +        desktopHover = getSharedPreferences("remote_panel", MODE_PRIVATE).getBoolean(DESKTOP_HOVER, true);
-+        localPointerUntil = 0;
++        pointerEcho.clear();
 +        remotePointerValid=false;
 +        switchTo1080p=pcClient==null&&"1080p".equals(PreferenceManager.getDefaultSharedPreferences(this)
 +                .getString(DESKTOP_RESOLUTION,"current"));
@@ -10205,11 +10242,11 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +        pointer = new LocalPointer(1, 1, new LocalPointer.Sink() {
 +            public void moveAbsolute(int x, int y) {
 +                if (!connection.isVersion2()) return;
-+                localPointerUntil = SystemClock.uptimeMillis() + 250;
++                pointerEcho.sent(x,y,remotePointerValid,remotePointerX,remotePointerY);
 +                connection.sendMouseAbsolute(x,y);
 +            }
 +            public void positionForAction(int x, int y) {
-+                localPointerUntil = SystemClock.uptimeMillis() + 250;
++                pointerEcho.sent(x,y,remotePointerValid,remotePointerX,remotePointerY);
 +                connection.positionForAction(x,y);
 +            }
 +            public void button(int index, boolean down) {
@@ -10526,7 +10563,9 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +    private void updateStreamInfo(Session current) {
 +        String input=displayOnly?"关闭":!current.connection.canUseInput()?"未授权":controllerOnly?"单独连接":!current.connection.isVersion4()?"共用通道":
 +                current.connection.isInputChannelReady()?"独立":"验证中";
-+        String codec=!current.display?"已停":current.videoShowing?"H.264":current.previewShowing?"预览":"PNG";
++        String codec=!current.display?"已停":
++                current.videoShowing?(current.regionalShowing?"局部视频":"H.264"):
++                current.previewShowing?(current.regionalShowing?"局部补清":"预览"):"PNG";
 +        String enhancement=!current.videoAllowed?(current.previewShowing?"兼容 · 正在补清":"兼容 · 无损图块"):
 +                current.videoShowing?videoLayer.currentMode():scaleMode==0||"office".equals(strategy)?"原生":
 +                !current.connection.supportsCompact()||Math.min(current.width,current.height)<720?"原生 · 原尺寸":
@@ -10728,11 +10767,10 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +        if (current.connection.isVersion2()) {
 +            if (changed || (fromFrame && !pointerFrameInitialized)) {
 +                pointer.adoptDesktop(w,h,visible?x:w/2,visible?y:h/2);
-+                localPointerUntil=0;
++                pointerEcho.clear();
 +            } else if (fromFrame && visible) {
-+                // A queued frame can predate the latest touch. Let the local
-+                // prediction stand until its echo or a brief round-trip grace.
-+                if (pointer.getX()==x && pointer.getY()==y) localPointerUntil=0;
++                // Only the endpoint confirms the current local path.
++                if (pointer.getX()==x && pointer.getY()==y) pointerEcho.clear();
 +                else followRemotePointer(current);
 +            }
 +        } else if (fromFrame && visible) cursor.setPosition(x,y);
@@ -10740,9 +10778,11 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +    }
 +    private void followRemotePointer(Session current) {
 +        if (remotePointerValid && purpose==Purpose.DISPLAY && pointer!=null &&
-+                (current.remoteCursor || (pointer.isHover() && SystemClock.uptimeMillis()>=localPointerUntil)) &&
-+                !pointer.isHeld() && overlay!=null && !overlay.isGestureActive())
++                !pointer.isHeld() && overlay!=null && !overlay.isGestureActive() &&
++                (current.remoteCursor || (pointer.isHover() && !pointerEcho.pending(remotePointerX,remotePointerY)))) {
++            pointerEcho.clear();
 +            pointer.followRemote(remotePointerX,remotePointerY);
++        }
 +    }
 +    private Button button(String title, Runnable action) {
 +        Button button = new Button(this);button.setText(title);ConnectionScreen.styleAction(button,false);
@@ -10825,6 +10865,7 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +        if (overlay != null) { overlay.setReady(false); overlay.close(); overlay = null; }
 +        if (session != null) { session.close(); session = null; }
 +        if (pointer != null) { pointer.setReady(false); pointer = null; }
++        pointerEcho.clear();
 +        if (video != null) { video.close(); video = null; }
 +        videoLayer=null;
 +        if (cursor != null) { cursor.close(); cursor = null; }
@@ -10930,7 +10971,7 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +        volatile OfficeVideoSurface video;
 +        volatile boolean videoAllowed = true, awaitingState, display = true;
 +        volatile boolean softwareVideo;
-+        boolean videoShowing, previewShowing, pixelReset, controlsEnabled, controlsRequested;
++        boolean videoShowing, previewShowing, regionalShowing, pixelReset, controlsEnabled, controlsRequested;
 +        String lastStreamInfo,lastSummary;
 +        int configWidth,configHeight;
 +        boolean configDisplay,configAdapt,configVideo;
@@ -11131,12 +11172,15 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +            },this,SystemClock.uptimeMillis());
 +        }
 +        @Override public void onVideo(OfficeVideoFrame frame) {
-+            consumeVideo(frame,frame.sequence,frame.width,frame.height,frame.reset);
++            consumeVideo(frame,frame.sequence,frame.width,frame.height,frame.reset,frame.regionWidth>0);
 +        }
 +        @Override public void onUnsupportedVideo(long sequence,int width,int height,boolean reset) {
-+            consumeVideo(null,sequence,width,height,reset);
++            consumeVideo(null,sequence,width,height,reset,false);
 +        }
-+        private void consumeVideo(OfficeVideoFrame frame,long next,int w,int h,boolean reset) {
++        @Override public void onUnsupportedVideo(long sequence,int width,int height,boolean reset,boolean regional) {
++            consumeVideo(null,sequence,width,height,reset,regional);
++        }
++        private void consumeVideo(OfficeVideoFrame frame,long next,int w,int h,boolean reset,boolean regional) {
 +            firstPacket();
 +            boolean consecutive=frame!=null && videoAllowed && display && previousVideoSequence>=0 &&
 +                    next==((previousVideoSequence+1)&0xffffffffL) && previousVideoWidth==w && previousVideoHeight==h &&
@@ -11147,7 +11191,7 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +            try {
 +                slots.acquire(weight);acquired=true;
 +                if (closed || failed.get()) return;
-+                decoder.acceptVideo(next,w,h,reset);
++                decoder.acceptVideo(next,w,h,reset,regional);
 +                previousVideoSequence=next;
 +                previousVideoWidth=w;previousVideoHeight=h;
 +                previousStreamWidth=frame==null?0:frame.streamWidth;
@@ -11197,12 +11241,16 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +                            width=frame.width;height=frame.height;
 +                            if (activity.purpose==Purpose.DISPLAY && display) {
 +                                activity.pointerDesktop(Session.this,width,height,frame.cursorX,frame.cursorY,true,frame.cursorVisible);
-+                                videoShowing=true;previewShowing=false;
++                                videoShowing=true;previewShowing=false;regionalShowing=regional;
 +                                if(ticket.shaderEpoch==activity.videoLayer.epoch()&&activity.resumed&&activity.windowFocused&&
 +                                        !activity.permissionPause&&!activity.openingFiles&&!activity.visitingFiles)
 +                                    activity.videoLayer.presented(presentationMs);
 +                                activity.updateStreamInfo(Session.this);
-+                                activity.desktop.setVisibility(View.INVISIBLE);
++                                // Reveal the video only when its frame really reached the surface.
++                                // The rest of the desktop retains the last exact bitmap, including zoom.
++                                activity.desktop.videoWindow(frame.regionX,frame.regionY,frame.regionWidth,frame.regionHeight);
++                                if(regional)activity.desktop.setContentVisible(true);
++                                activity.desktop.setVisibility(regional?View.VISIBLE:View.INVISIBLE);
 +                                activity.frameReady(Session.this);
 +                            }
 +                        } finally { ticket.release(); }
@@ -11301,13 +11349,15 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +                if (activity.purpose==Purpose.DISPLAY)
 +                    activity.pointerDesktop(this,width,height,batch.frame.cursorX,batch.frame.cursorY,true,batch.frame.cursorVisible);
 +                if (batch.frame.last) {
-+                    if (activity.purpose!=Purpose.DISPLAY || (videoShowing&&!pixelReset)) {
-+                        // Cursor-only F has no new pixels: leave the delivered H picture visible.
++                    if (activity.purpose!=Purpose.DISPLAY || (!pixelReset && (videoShowing || !activity.desktop.hasBitmap()))) {
++                        // Cursor-only F leaves H visible. If the very first H failed,
++                        // no bitmap can draw yet: return its slot for the recovery image.
 +                        connection.acknowledgeFrame(batch.frame.sequence);
 +                    } else {
 +                        activity.desktop.setContentVisible(true);activity.desktop.setVisibility(View.VISIBLE);
 +                        final Permit ticket=permit;
 +                        final boolean finishVideo=videoShowing;
++                        final boolean resetBitmap=pixelReset, localPreview=batch.frame.regional;
 +                        final boolean preview=batch.frame.jpeg || (previewShowing && !batch.exact);
 +                        activity.desktop.afterDraw(() -> {
 +                            try {
@@ -11315,7 +11365,8 @@ index 0000000000000000000000000000000000000000..c357c500dfcd4948e5e6ec2313ef134b
 +                                OfficeActivity live=owner.get();
 +                                if (live==null || live.session!=Session.this || closed || failed.get()) return;
 +                                if (finishVideo) { OfficeVideoSurface target=video;if(target!=null) target.pause();videoShowing=false; }
-+                                if(pixelReset || previewShowing!=preview) {
++                                if(resetBitmap || previewShowing!=preview) {
++                                    regionalShowing=preview && (resetBitmap?localPreview:regionalShowing);
 +                                    previewShowing=preview;
 +                                    live.videoLayer.clearFrame();
 +                                    live.updateStreamInfo(Session.this);
@@ -11574,10 +11625,10 @@ index 0000000000000000000000000000000000000000..3ce9b69df4ea2f950cc116c8ab84ba0f
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeChannel.java b/app/src/main/java/com/limelight/control/OfficeChannel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..35b7e6d6bb43d5eb27e99733d4e2ef209cce865d
+index 0000000000000000000000000000000000000000..8b83363d3c7817dcd683575102caa3e6d51d922b
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeChannel.java
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,113 @@
 +package com.limelight.control;
 +
 +import java.io.Closeable;
@@ -11599,6 +11650,7 @@ index 0000000000000000000000000000000000000000..35b7e6d6bb43d5eb27e99733d4e2ef20
 +                throws IOException,GeneralSecurityException;
 +    }
 +    static final int PORT=47993;
++    private static final String REGIONS_ALPN="handy-mobile-regions-v1";
 +    private static final String EDIT_ALPN="handy-mobile-edit-v1";
 +    private static final String SPATIAL_ALPN="handy-spatial-v1";
 +    private static final String PC_SPLIT_ALPN="handy-pc-v4";
@@ -11606,7 +11658,7 @@ index 0000000000000000000000000000000000000000..35b7e6d6bb43d5eb27e99733d4e2ef20
 +    volatile String stage="connect";
 +    volatile long writeDeadline;
 +    volatile Thread writer;
-+    boolean offerSpatial,spatial,offerPcSplit,pcSplit,offerEdit,edit;
++    boolean offerSpatial,spatial,offerPcSplit,pcSplit,offerEdit,edit,offerRegions,regions;
 +    OfficePacketReader packets;
 +    private OutputStream output;
 +    private Closeable transport,wrapper;
@@ -11631,10 +11683,12 @@ index 0000000000000000000000000000000000000000..35b7e6d6bb43d5eb27e99733d4e2ef20
 +            try {
 +                javax.net.ssl.SSLParameters params=tls.getSSLParameters();
 +                params.setApplicationProtocols(channel.offerPcSplit?new String[]{PC_SPLIT_ALPN}:
++                        channel.offerRegions?(channel.offerEdit?new String[]{REGIONS_ALPN,EDIT_ALPN,SPATIAL_ALPN}:
++                                new String[]{REGIONS_ALPN,SPATIAL_ALPN}):
 +                        channel.offerEdit?(channel.offerSpatial?new String[]{EDIT_ALPN,SPATIAL_ALPN}:new String[]{EDIT_ALPN}):
 +                        new String[]{SPATIAL_ALPN});
 +                tls.setSSLParameters(params);
-+            } catch(UnsupportedOperationException ignored){channel.offerPcSplit=channel.offerSpatial=channel.offerEdit=false;}
++            } catch(UnsupportedOperationException ignored){channel.offerPcSplit=channel.offerSpatial=channel.offerEdit=channel.offerRegions=false;}
 +        }
 +        tls.setSoTimeout(TIMEOUT_MS);
 +        channel.writeDeadline=System.nanoTime()+TIMEOUT_MS*1_000_000L;
@@ -11649,9 +11703,10 @@ index 0000000000000000000000000000000000000000..35b7e6d6bb43d5eb27e99733d4e2ef20
 +        } else if((channel.offerSpatial||channel.offerEdit)&&android.os.Build.VERSION.SDK_INT>=29) {
 +            try {
 +                String selected=tls.getApplicationProtocol();
-+                channel.edit=channel.offerEdit&&EDIT_ALPN.equals(selected);
-+                channel.spatial=channel.offerSpatial&&(channel.edit||SPATIAL_ALPN.equals(selected));
-+            } catch(UnsupportedOperationException ignored){channel.edit=channel.spatial=false;}
++                channel.regions=channel.offerRegions&&REGIONS_ALPN.equals(selected);
++                channel.edit=channel.offerEdit&&(channel.regions||EDIT_ALPN.equals(selected));
++                channel.spatial=channel.offerSpatial&&(channel.regions||channel.edit||SPATIAL_ALPN.equals(selected));
++            } catch(UnsupportedOperationException ignored){channel.regions=channel.edit=channel.spatial=false;}
 +        }
 +        channel.bind(tls.getInputStream(),tls.getOutputStream(),tls::setSoTimeout);
 +    }
@@ -11689,10 +11744,10 @@ index 0000000000000000000000000000000000000000..35b7e6d6bb43d5eb27e99733d4e2ef20
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..507e5c832eef13b56f4fd9f7ffe02b36fb06f5d5
+index 0000000000000000000000000000000000000000..96ebeb66baa0b5fb55f50df47dd1f3d407307e93
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,876 @@
+@@ -0,0 +1,881 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -11732,6 +11787,9 @@ index 0000000000000000000000000000000000000000..507e5c832eef13b56f4fd9f7ffe02b36
 +        default void onUnsupportedVideo(long sequence,int width,int height,boolean reset) throws IOException {
 +            throw new OfficePacketReader.ProtocolException("video_profile");
 +        }
++        default void onUnsupportedVideo(long sequence,int width,int height,boolean reset,boolean regional) throws IOException {
++            onUnsupportedVideo(sequence,width,height,reset);
++        }
 +        default void onState(int width,int height,boolean display,boolean adapted,String reason) { }
 +        default void onCapabilities(boolean version2) { }
 +        default void onInputReady() { }
@@ -11760,7 +11818,7 @@ index 0000000000000000000000000000000000000000..507e5c832eef13b56f4fd9f7ffe02b36
 +    private volatile boolean adaptive;
 +    private volatile boolean version2;
 +    private volatile boolean version3;
-+    private volatile boolean spatial;
++    private volatile boolean spatial,regions;
 +    private boolean compact;
 +    private volatile boolean version4,inputBound;
 +    private final long[] presentedNs=new long[120];
@@ -11918,6 +11976,7 @@ index 0000000000000000000000000000000000000000..507e5c832eef13b56f4fd9f7ffe02b36
 +            },100,100,TimeUnit.MILLISECONDS);
 +            channel.offerSpatial=pcPeer==null&&requestedVersion>=3&&!controllerOnly;
 +            channel.offerEdit=pcPeer==null&&requestedVersion>=3&&!displayOnly;
++            channel.offerRegions=channel.offerSpatial&&requestedVersion==4;
 +            Map<String,Object> hello=hello(channel,false);
 +            spatial=channel.spatial;
 +            long authDeadline=deadline();
@@ -11955,6 +12014,7 @@ index 0000000000000000000000000000000000000000..507e5c832eef13b56f4fd9f7ffe02b36
 +            else validatePcReady(ready,requestedVersion);
 +            String codec=string(ready,"codec");
 +            version4=requestedVersion==4;
++            regions=version4&&pcPeer==null&&!controllerOnly&&channel.regions;
 +            version3=version4||requestedVersion==3;
 +            pasteSession=version3&&!displayOnly&&pcPeer==null?session:null;
 +            mobileEdit=pasteSession!=null&&channel.edit;
@@ -12039,7 +12099,7 @@ index 0000000000000000000000000000000000000000..507e5c832eef13b56f4fd9f7ffe02b36
 +                if(packet[0]=='V'&&!adaptive)throw new OfficePacketReader.ProtocolException("visual_not_negotiated");
 +                byte[] payload=Arrays.copyOfRange(packet,1,packet.length);
 +                OfficeFrame frame;
-+                try {frame=packet[0]=='V'?OfficeFrame.parseVisual(payload):OfficeFrame.parse(payload,version4&&pcPeer==null);}
++                try {frame=packet[0]=='V'?OfficeFrame.parseVisual(payload,regions):OfficeFrame.parse(payload,version4&&pcPeer==null);}
 +                catch(IOException e) {throw new OfficePacketReader.ProtocolException(packet[0]=='V'?"visual_payload":"frame_payload");}
 +                if(frame.last&&!closed.get()) {setPcSize(frame.width,frame.height);inputReady=true;}
 +                channel.stage="render";listener.onFrame(frame);channel.stage="frame";
@@ -12218,9 +12278,9 @@ index 0000000000000000000000000000000000000000..507e5c832eef13b56f4fd9f7ffe02b36
 +    private void acceptVideo(byte[] payload) throws IOException {
 +        if(!version2)throw new OfficePacketReader.ProtocolException("video_not_negotiated");
 +        OfficeVideoFrame frame;
-+        try {frame=OfficeVideoFrame.parse(payload,version3 && spatial);}
++        try {frame=OfficeVideoFrame.parse(payload,version3 && spatial,regions);}
 +        catch(OfficeVideoFrame.UnsupportedProfile profile) {
-+            listener.onUnsupportedVideo(profile.sequence,profile.width,profile.height,profile.reset);
++            listener.onUnsupportedVideo(profile.sequence,profile.width,profile.height,profile.reset,profile.regional);
 +            return;
 +        }
 +        catch(IOException e) {throw new OfficePacketReader.ProtocolException("video_payload");}
@@ -12678,10 +12738,10 @@ index 0000000000000000000000000000000000000000..487a120cc8d0a2d8c3e1fa43121f4740
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b2983196358d0391f
+index 0000000000000000000000000000000000000000..ca3cefb1fa2fa5a4ee4cefc10cdade9e42da63eb
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,387 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -12692,6 +12752,7 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +import android.graphics.Paint;
 +import android.graphics.Path;
 +import android.graphics.Rect;
++import android.os.Build;
 +import android.view.MotionEvent;
 +import android.view.ScaleGestureDetector;
 +import android.view.View;
@@ -12716,8 +12777,9 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +    private int width, height;
 +    private float lastX, lastY;
 +    private int pointer = -1, cursorX, cursorY;
-+    private boolean cursorVisible, showCursor, desktopJpeg;
++    private boolean cursorVisible, showCursor, desktopJpeg, regionalJpeg;
 +    private boolean contentVisible = true;
++    private Rect videoCutout;
 +    private Runnable transformListener;
 +    private final List<Runnable> drawComplete = new ArrayList<>(2);
 +
@@ -12743,6 +12805,7 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +    // the last allocated bitmap and preserve the crop across media changes.
 +    void setDesktopSize(int w, int h) {
 +        if (width == w && height == h) return;
++        videoWindow(0,0,0,0);
 +        width = w; height = h;
 +        resize(getWidth(), getHeight());
 +    }
@@ -12780,7 +12843,29 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +    public void setTransformListener(Runnable listener) { transformListener = listener; }
 +    public float screenX(int x) { return viewport().screenX(x); }
 +    public float screenY(int y) { return viewport().screenY(y); }
-+    public void setContentVisible(boolean value) { contentVisible = value; invalidate(); }
++    public void setContentVisible(boolean value) {
++        if (!value) videoWindow(0,0,0,0);
++        if (contentVisible == value) return;
++        contentVisible = value;
++        invalidate();
++    }
++    /** Reveal the video layer through the desktop without changing its backing pixels. */
++    void videoWindow(int x,int y,int w,int h) {
++        if (Build.VERSION.SDK_INT < 29 || desktop == null || desktopJpeg ||
++                desktop.getWidth() != width || desktop.getHeight() != height ||
++                x < 0 || y < 0 || w <= 0 || h <= 0 || x > width-w || y > height-h) {
++            if (videoCutout == null) return;
++            videoCutout = null;
++            setBackgroundColor(Color.BLACK);
++        } else {
++            if (videoCutout != null && videoCutout.left == x && videoCutout.top == y &&
++                    videoCutout.right == x+w && videoCutout.bottom == y+h) return;
++            if (videoCutout == null) setBackgroundColor(Color.TRANSPARENT);
++            videoCutout = new Rect(x,y,x+w,y+h);
++        }
++        invalidate();
++    }
++    boolean hasBitmap() { return desktop != null; }
 +    void afterDraw(Runnable callback) { drawComplete.add(callback); invalidate(); }
 +    private void changed() { invalidate(); if (transformListener != null) transformListener.run(); }
 +
@@ -12825,8 +12910,15 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +                if (beforeCopies == null) throw new IOException("Office copy snapshot unavailable");
 +            }
 +            if (frame.reset) {
++                videoWindow(0,0,0,0);
 +                boolean sameSize = desktop != null && desktop.getWidth() == frame.width && desktop.getHeight() == frame.height;
-+                if (desktopJpeg && !frame.jpeg && sameSize) {
++                if (frame.regional) {
++                    // OfficeFrameOrder only admits an exact base or a replacement
++                    // covering every pixel of the previous localized preview.
++                    if (!sameSize || (desktopJpeg && !regionalJpeg))
++                        throw new IOException("Regional JPEG has no matching canvas");
++                    desktopJpeg = true;
++                } else if (desktopJpeg && !frame.jpeg && sameSize) {
 +                    // Keep the complete JPEG visible while the lossless reset arrives in bounded batches.
 +                    stagingDesktop = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888);
 +                    stagingCanvas = new Canvas(stagingDesktop);
@@ -12840,10 +12932,14 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +                    desktop.eraseColor(Color.BLACK);
 +                    desktopJpeg = frame.jpeg;
 +                }
++                regionalJpeg = frame.regional;
 +            }
 +        }
 +        Canvas target = stagingCanvas == null ? desktopCanvas : stagingCanvas;
-+        if (target == null) throw new IOException("Office canvas unavailable");
++        // An H-first session can receive cursor-only F packets before it
++        // owns any bitmap. The independent cursor overlay still needs them.
++        if (target == null && (!frame.patches.isEmpty() || !frame.copies.isEmpty()))
++            throw new IOException("Office canvas unavailable");
 +        if (batch.first) {
 +            for (OfficeFrame.Copy copy : frame.copies) {
 +                target.drawBitmap(beforeCopies, new Rect(copy.sx, copy.sy, copy.sx + copy.width, copy.sy + copy.height),
@@ -12857,7 +12953,7 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +        cursorX = frame.cursorX; cursorY = frame.cursorY; cursorVisible = frame.cursorVisible;
 +        if (frame.last) {
 +            recycle(beforeCopies); beforeCopies = null;
-+            if (batch.exact) desktopJpeg = false;
++            if (batch.exact) desktopJpeg = regionalJpeg = false;
 +            if (stagingDesktop != null) {
 +                Bitmap previous = desktop;
 +                desktop = stagingDesktop; desktopCanvas = stagingCanvas;
@@ -12865,7 +12961,8 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +                recycle(previous);
 +            }
 +        }
-+        invalidate();
++        // While H runs, only the separate cursor overlay can change on a cursor-only F.
++        if (videoCutout == null || showCursor) invalidate();
 +    }
 +
 +    @Override protected void onDraw(Canvas canvas) {
@@ -12874,6 +12971,10 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +        DesktopViewport viewport = viewport();
 +        float factor = viewport.scale(), x = viewport.left(), y = viewport.top();
 +        canvas.save(); canvas.translate(x, y); canvas.scale(factor, factor);
++        if (videoCutout != null && Build.VERSION.SDK_INT >= 29) {
++            canvas.clipOutRect(videoCutout);
++            canvas.drawColor(Color.BLACK); // Keep letterbox bars opaque outside the opening.
++        }
 +        // Average adjacent samples only when shrinking. At native size or
 +        // above draw the original pixels, leaving the tile/cache canvas exact.
 +        canvas.drawBitmap(desktop, 0, 0, factor < 1 ? downsample : pixels); canvas.restore();
@@ -12890,6 +12991,7 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +        for (Runnable callback : complete) callback.run();
 +    }
 +    @Override public void close() {
++        videoWindow(0,0,0,0);
 +        desktopCanvas = null; recycle(desktop); desktop = null; recycle(beforeCopies); beforeCopies = null;
 +        stagingCanvas = null; recycle(stagingDesktop); stagingDesktop = null; desktopJpeg = false;
 +        cursorVisible = false; pointer = -1; drawComplete.clear(); transformListener = null; invalidate();
@@ -12923,8 +13025,9 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +            try {
 +                for (OfficeFrame.Patch patch : frame.patches) {
 +                    if (patch.width < 1 || patch.height < 1 ||
-+                            (frame.jpeg ? (patch.x != 0 || patch.y != 0 || patch.width != frame.width ||
-+                                    patch.height != frame.height || patch.cacheId != 0 || patch.png.length == 0) :
++                            (frame.jpeg ? (patch.cacheId != 0 || patch.png.length == 0 ||
++                                    (!frame.regional && (patch.x != 0 || patch.y != 0 || patch.width != frame.width ||
++                                            patch.height != frame.height))) :
 +                                    (patch.width > 64 || patch.height > 64 || patch.cacheId < 1 || patch.cacheId > 256)))
 +                        throw new IOException("Office tile bounds");
 +                    Tile tile;
@@ -12976,7 +13079,7 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +                            throw new IOException("Invalid office tile cache reference");
 +                    }
 +                    if (frame.jpeg) {
-+                        // A full JPEG has only this batch's reference; it never persists in cache[0].
++                        // A JPEG belongs only to the current batch, never to cache[0].
 +                        try { result.tiles.add(tile); }
 +                        catch (RuntimeException | OutOfMemoryError error) { tile.release(); throw error; }
 +                    } else {
@@ -12987,9 +13090,12 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +            } catch (IOException | RuntimeException | OutOfMemoryError error) { result.close(); throw error; }
 +        }
 +        private void clearCache() { for (int i = 1; i < cache.length; i++) { if (cache[i] != null) cache[i].release(); cache[i] = null; dictionaries[i] = null; } }
-+        synchronized void acceptVideo(long sequence, int width, int height, boolean reset) throws IOException {
++        void acceptVideo(long sequence, int width, int height, boolean reset) throws IOException {
++            acceptVideo(sequence,width,height,reset,false);
++        }
++        synchronized void acceptVideo(long sequence,int width,int height,boolean reset,boolean regional) throws IOException {
 +            if (closed) throw new IOException("Office renderer closed");
-+            order.acceptVideo(sequence, width, height, reset); clearCache();
++            order.acceptVideo(sequence, width, height, reset, regional); clearCache();
 +        }
 +        @Override public synchronized void close() { closed = true; clearCache(); }
 +    }
@@ -13025,10 +13131,10 @@ index 0000000000000000000000000000000000000000..e015aa9713256cc32235c01b29831963
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeFrame.java b/app/src/main/java/com/limelight/control/OfficeFrame.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4057cb1af40e3692bac31e58b0825aaac2e725b
+index 0000000000000000000000000000000000000000..d96241db0aa2c6e83511aeb8715ce64c787945bd
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeFrame.java
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,270 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -13045,7 +13151,7 @@ index 0000000000000000000000000000000000000000..b4057cb1af40e3692bac31e58b0825aa
 +    public static final int MAX_BYTES=1048576;
 +    public final long sequence;
 +    public final int width,height,cursorX,cursorY;
-+    public final boolean reset,last,cursorVisible,jpeg;
++    public final boolean reset,last,cursorVisible,jpeg,regional;
 +    public final List<Copy> copies;
 +    public final List<Patch> patches;
 +
@@ -13096,10 +13202,11 @@ index 0000000000000000000000000000000000000000..b4057cb1af40e3692bac31e58b0825aa
 +            }
 +        }
 +    }
-+    private OfficeFrame(long sequence,int width,int height,int cursorX,int cursorY,int flags,boolean cursorVisible,boolean jpeg,List<Copy> copies,List<Patch> patches) {
++    private OfficeFrame(long sequence,int width,int height,int cursorX,int cursorY,int flags,boolean cursorVisible,
++                        boolean jpeg,boolean regional,List<Copy> copies,List<Patch> patches) {
 +        this.sequence=sequence;this.width=width;this.height=height;this.cursorX=cursorX;this.cursorY=cursorY;
 +        this.reset=(flags&1)!=0;this.last=(flags&2)!=0;this.cursorVisible=cursorVisible;
-+        this.jpeg=jpeg;
++        this.jpeg=jpeg;this.regional=regional;
 +        this.copies=Collections.unmodifiableList(copies);this.patches=Collections.unmodifiableList(patches);
 +    }
 +    private static int u16(ByteBuffer bytes) { return bytes.getShort()&65535; }
@@ -13142,25 +13249,39 @@ index 0000000000000000000000000000000000000000..b4057cb1af40e3692bac31e58b0825aa
 +            patches.add(new Patch(x,y,w,h,(int)id,png));
 +        }
 +        if(bytes.hasRemaining()) throw new IOException("Trailing office frame bytes");
-+        return new OfficeFrame(sequence,width,height,cursorX,cursorY,flags,visible==1,false,copies,patches);
++        return new OfficeFrame(sequence,width,height,cursorX,cursorY,flags,visible==1,false,false,copies,patches);
 +    }
-+    /** A V payload always replaces the full native-size desktop and never defines a cache entry. */
++    /** The original entry point accepts only a full, native-size V1 image. */
 +    public static OfficeFrame parseVisual(byte[] payload) throws IOException {
++        return parseVisual(payload,false);
++    }
++    /** A negotiated V2 JPEG resets the tile cache and replaces just its complete tile rectangle. */
++    public static OfficeFrame parseVisual(byte[] payload,boolean regions) throws IOException {
 +        if(payload==null || payload.length<19 || payload.length>MAX_BYTES) throw new IOException("Invalid visual frame size");
 +        ByteBuffer bytes=ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
 +        int version=bytes.get()&255,flags=bytes.get()&255;
-+        if(version!=1 || flags!=3) throw new IOException("Unsupported visual frame flags");
++        boolean regional=regions && version==2;
++        if((version!=1 && !regional) || flags!=3) throw new IOException("Unsupported visual frame flags");
 +        long sequence=bytes.getInt()&0xffffffffL;
 +        int width=u16(bytes),height=u16(bytes),cursorX=u16(bytes),cursorY=u16(bytes),visible=bytes.get()&255;
 +        if(width<1 || width>4096 || height<1 || height>4096 || (long)width*height>8847360L || visible>1 ||
 +                (visible==1&&(cursorX>=width||cursorY>=height)))
 +            throw new IOException("Invalid visual desktop or cursor");
++        int x=0,y=0,w=width,h=height;
++        if(regional) {
++            need(bytes,12);
++            x=u16(bytes);y=u16(bytes);w=u16(bytes);h=u16(bytes);
++            rect(x,y,w,h,width,height);
++            if(x%64!=0 || y%64!=0 || (w%64!=0 && x+w!=width) || (h%64!=0 && y+h!=height) ||
++                    (long)w*h*2>(long)width*height)
++                throw new IOException("Invalid visual region");
++        }
 +        long length=bytes.getInt()&0xffffffffL;
 +        if(length==0 || length!=bytes.remaining()) throw new IOException("Invalid visual JPEG length");
 +        byte[] jpeg=new byte[(int)length];bytes.get(jpeg);
-+        checkJpegDimensions(jpeg,width,height);
-+        return new OfficeFrame(sequence,width,height,cursorX,cursorY,flags,visible==1,true,
-+                Collections.emptyList(),Collections.singletonList(new Patch(0,0,width,height,0,jpeg)));
++        checkJpegDimensions(jpeg,w,h);
++        return new OfficeFrame(sequence,width,height,cursorX,cursorY,flags,visible==1,true,regional,
++                Collections.emptyList(),Collections.singletonList(new Patch(x,y,w,h,0,jpeg)));
 +    }
 +    private static int jpegU16(byte[] jpeg,int offset) {
 +        return ((jpeg[offset]&255)<<8)|(jpeg[offset+1]&255);
@@ -13286,10 +13407,10 @@ index 0000000000000000000000000000000000000000..b4057cb1af40e3692bac31e58b0825aa
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeFrameOrder.java b/app/src/main/java/com/limelight/control/OfficeFrameOrder.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..3a9d5bd750cd850390967a34415e2beed6b3aa0a
+index 0000000000000000000000000000000000000000..98283098fa7e2278fbb8880aae2c0e670c19f0ea
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeFrameOrder.java
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,111 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -13297,7 +13418,7 @@ index 0000000000000000000000000000000000000000..3a9d5bd750cd850390967a34415e2bee
 +
 +/** Sequence state shared by the decoder and its synthetic JVM tests. */
 +final class OfficeFrameOrder {
-+    private boolean seen, complete, lossy, video, pcVisuals;
++    private boolean seen, complete, lossy, video, regionalVideo, pcVisuals;
 +    void enablePcVisuals() {
 +        if(seen)throw new IllegalStateException("Office source already selected");
 +        pcVisuals=true;
@@ -13305,6 +13426,31 @@ index 0000000000000000000000000000000000000000..3a9d5bd750cd850390967a34415e2bee
 +    private long sequence;
 +    private int width, height;
 +    private BitSet repaired;
++    // Only four bounds, never retain a compressed preview or its decoded pixels.
++    private int[] previewBounds;
++
++    private boolean replacesPreview(OfficeFrame frame) {
++        if (!complete || previewBounds==null || width!=frame.width || height!=frame.height) return false;
++        OfficeFrame.Patch p=frame.patches.get(0);
++        return p.x<=previewBounds[0] && p.y<=previewBounds[1] &&
++                p.x+p.width>=previewBounds[2] && p.y+p.height>=previewBounds[3];
++    }
++
++    private boolean hasBase(int w,int h) {
++        // Local H is composited below the bitmap. It never overwrites the exact base.
++        return seen && complete && w==width && h==height && (!lossy || regionalVideo);
++    }
++    /** The lossless desktop outside this JPEG survived, including partial edge tiles. */
++    private BitSet outside(OfficeFrame.Patch region) {
++        int columns=(width+63)/64;
++        BitSet result=new BitSet();
++        result.set(0,columns*((height+63)/64));
++        for(int y=region.y;y<region.y+region.height;y+=64) {
++            int start=y/64*columns+region.x/64;
++            result.clear(start,start+(region.width+63)/64);
++        }
++        return result;
++    }
 +
 +    boolean accept(OfficeFrame frame) throws IOException {
 +        return accept(frame,false);
@@ -13319,9 +13465,11 @@ index 0000000000000000000000000000000000000000..3a9d5bd750cd850390967a34415e2bee
 +            throw new IOException("Invalid office continuation");
 +        if (seen && (frame.width != width || frame.height != height) && (!first || !frame.reset))
 +            throw new IOException("Office dimensions changed without reset");
++        if (frame.regional && !hasBase(frame.width,frame.height) && !(progressive && replacesPreview(frame)))
++            throw new IOException("Visual region requires a complete matching desktop");
 +        // The Mac sender maintains a single JPEG canvas with arbitrary PNG and scroll
 +        // patches. It never claims these mixed pixels are a lossless Windows baseline.
-+        if (lossy && !frame.jpeg && (!pcVisuals || video || frame.reset)) {
++        if (lossy && !frame.jpeg && (!pcVisuals || video || frame.reset || repaired!=null)) {
 +            if (!frame.copies.isEmpty()) throw new IOException("Office copy needs an exact base");
 +            if (!frame.reset && !frame.patches.isEmpty()) {
 +                // Only v4 can repair a complete JPEG in place. H lives on a
@@ -13336,7 +13484,7 @@ index 0000000000000000000000000000000000000000..3a9d5bd750cd850390967a34415e2bee
 +                int columns=(width+63)/64, count=columns*((height+63)/64);
 +                if (repaired==null) repaired=new BitSet(count);
 +                for (OfficeFrame.Patch patch : frame.patches) repaired.set(patch.y/64*columns+patch.x/64);
-+                if (repaired.cardinality()==count) { lossy=false;repaired=null; }
++                if (repaired.cardinality()==count) { lossy=false;repaired=null;previewBounds=null; }
 +            }
 +        }
 +        seen = true;
@@ -13345,18 +13493,32 @@ index 0000000000000000000000000000000000000000..3a9d5bd750cd850390967a34415e2bee
 +        height = frame.height;
 +        complete = frame.last;
 +        // Empty cursor-only F batches leave the current JPEG pixels untouched.
-+        if (frame.jpeg || frame.reset) { lossy = frame.jpeg;repaired=null; }
-+        if (frame.reset || !frame.patches.isEmpty()) video = false;
++        if (frame.reset) {
++            lossy=frame.jpeg;
++            repaired=null;
++            previewBounds=null;
++            if(frame.regional) {
++                OfficeFrame.Patch p=frame.patches.get(0);
++                previewBounds=new int[]{p.x,p.y,p.x+p.width,p.y+p.height};
++                repaired=outside(p);
++            }
++        }
++        if (frame.reset || !frame.patches.isEmpty()) video = regionalVideo = false;
 +        return first;
 +    }
 +
 +    void acceptVideo(long next, int w, int h, boolean reset) throws IOException {
++        acceptVideo(next,w,h,reset,false);
++    }
++    void acceptVideo(long next,int w,int h,boolean reset,boolean regional) throws IOException {
 +        if (next<0 || next>0xffffffffL || w<1 || h<1 || w>4096 || h>4096 || (long)w*h>8847360L ||
 +                (seen && (!complete || next!=((sequence+1)&0xffffffffL))) ||
++                (regional && !hasBase(w,h)) ||
 +                (!reset && (!seen || !video || w!=width || h!=height)))
 +            throw new IOException("Video sequence or reset invalid");
 +        seen=complete=lossy=video=true;
-+        repaired=null;
++        regionalVideo=regional;
++        repaired=null;previewBounds=null;
 +        sequence=next;width=w;height=h;
 +    }
 +}
@@ -13819,10 +13981,10 @@ index 0000000000000000000000000000000000000000..f024fc3288e7388df344632d1591a6d7
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeVideoFrame.java b/app/src/main/java/com/limelight/control/OfficeVideoFrame.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..04af1fc7f400ab719fd8dc2153549a513461941a
+index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf042e8bf0e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeVideoFrame.java
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,221 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -13835,6 +13997,8 @@ index 0000000000000000000000000000000000000000..04af1fc7f400ab719fd8dc2153549a51
 +    public final long sequence;
 +    public final int width, height, cursorX, cursorY;
 +    public final int streamWidth, streamHeight;
++    /** Desktop pixels to display from the full raster. Zero dimensions mean the full desktop. */
++    public final int regionX, regionY, regionWidth, regionHeight;
 +    public final boolean cursorVisible, reset;
 +    public final byte[] data;
 +    /** A bounded H envelope with an incompatible AVC profile. No encoded
@@ -13842,33 +14006,52 @@ index 0000000000000000000000000000000000000000..04af1fc7f400ab719fd8dc2153549a51
 +    static final class UnsupportedProfile extends IOException {
 +        final long sequence;
 +        final int width,height;
-+        final boolean reset;
-+        UnsupportedProfile(long sequence,int width,int height,boolean reset) {
++        final boolean reset,regional;
++        UnsupportedProfile(long sequence,int width,int height,boolean reset,boolean regional) {
 +            super("Incompatible AVC profile");
-+            this.sequence=sequence;this.width=width;this.height=height;this.reset=reset;
++            this.sequence=sequence;this.width=width;this.height=height;this.reset=reset;this.regional=regional;
 +        }
 +    }
-+    private OfficeVideoFrame(long sequence,int width,int height,int x,int y,boolean visible,boolean reset,byte[] data,int sw,int sh) {
++    private OfficeVideoFrame(long sequence,int width,int height,int x,int y,boolean visible,boolean reset,
++                             byte[] data,int sw,int sh,int rx,int ry,int rw,int rh) {
 +        this.sequence=sequence;this.width=width;this.height=height;cursorX=x;cursorY=y;
 +        streamWidth=sw;streamHeight=sh;
++        regionX=rx;regionY=ry;regionWidth=rw;regionHeight=rh;
 +        cursorVisible=visible;this.reset=reset;this.data=data;
 +    }
 +    public static OfficeVideoFrame parse(byte[] bytes) throws IOException {
 +        return parse(bytes,false);
 +    }
 +    public static OfficeVideoFrame parse(byte[] bytes, boolean spatial) throws IOException {
++        return parse(bytes,spatial,false);
++    }
++    public static OfficeVideoFrame parse(byte[] bytes, boolean spatial, boolean regions) throws IOException {
 +        if(bytes==null || bytes.length<24 || bytes.length>1048576) throw new IOException("Invalid video packet size");
 +        ByteBuffer input=ByteBuffer.wrap(bytes);
 +        int version=input.get()&255,flags=input.get()&255;
 +        long sequence=input.getInt()&0xffffffffL;
 +        int width=input.getShort()&65535,height=input.getShort()&65535;
 +        int x=input.getShort()&65535,y=input.getShort()&65535,visible=input.get()&255;
++        boolean compact=version==2 || version==4, regional=version==3 || version==4;
++        if(version<1 || version>4 || (compact && !spatial) || (regional && !regions))
++            throw new IOException("Unnegotiated video header");
++        if(input.remaining()<(compact?4:0)+(regional?8:0)+4)
++            throw new IOException("Truncated video header");
 +        int sw=width,sh=height;
-+        if(version==2 && spatial) {
++        if(compact) {
 +            sw=input.getShort()&65535;sh=input.getShort()&65535;
 +            if(Math.min(width,height)<720 || sw!=2*((width+1)/3) || sh!=2*((height+1)/3))
 +                throw new IOException("Invalid compact video size");
-+        } else if(version!=1) throw new IOException("Unnegotiated video header");
++        }
++        int rx=0,ry=0,rw=0,rh=0;
++        if(regional) {
++            rx=input.getShort()&65535;ry=input.getShort()&65535;
++            rw=input.getShort()&65535;rh=input.getShort()&65535;
++            int right=rx+rw,bottom=ry+rh;
++            if(rw==0 || rh==0 || right>width || bottom>height || 2L*rw*rh>(long)width*height ||
++                    rx%64!=0 || ry%64!=0 || (right!=width && right%64!=0) || (bottom!=height && bottom%64!=0))
++                throw new IOException("Invalid video region");
++        }
 +        long length=input.getInt()&0xffffffffL;
 +        if((flags!=2 && flags!=3) || width<1 || height<1 || width>4096 || height>4096 ||
 +                (long)width*height>8847360 || visible>1 || (visible==1 && (x>=width || y>=height)) ||
@@ -13906,8 +14089,8 @@ index 0000000000000000000000000000000000000000..04af1fc7f400ab719fd8dc2153549a51
 +        }
 +        if(!picture || ((sps || pps) && !idr) || ((flags&1)!=0 && !(sps && pps && idr)))
 +            throw new IOException("Video reset needs SPS PPS IDR");
-+        if(unsupported)throw new UnsupportedProfile(sequence,width,height,(flags&1)!=0);
-+        return new OfficeVideoFrame(sequence,width,height,x,y,visible==1,(flags&1)!=0,data,sw,sh);
++        if(unsupported)throw new UnsupportedProfile(sequence,width,height,(flags&1)!=0,regional);
++        return new OfficeVideoFrame(sequence,width,height,x,y,visible==1,(flags&1)!=0,data,sw,sh,rx,ry,rw,rh);
 +    }
 +    private static int prefix(byte[] bytes,int offset) {
 +        if(offset+3<=bytes.length && bytes[offset]==0 && bytes[offset+1]==0) {

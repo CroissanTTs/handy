@@ -35,7 +35,100 @@ public final class OfficeFrameOrderTest {
         try { order.accept(frame); } catch (IOException expected) { return; }
         throw new AssertionError("invalid sequence accepted");
     }
+    private static OfficeFrame region(int seq) throws IOException {return region(seq,64,128);}
+    private static OfficeFrame region(int seq,int x,int w) throws IOException {
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(w,65,BufferedImage.TYPE_INT_RGB),"JPEG",bytes);
+        return OfficeFrame.parseVisual(ByteBuffer.allocate(27+bytes.size()).put((byte)2).put((byte)3)
+                .putInt(seq).putShort((short)257).putShort((short)129).putShort((short)0).putShort((short)0)
+                .put((byte)0).putShort((short)x).putShort((short)64).putShort((short)w).putShort((short)65)
+                .putInt(bytes.size()).put(bytes.toByteArray()).array(),true);
+    }
+    private static OfficeFrame tile(int seq,int x,int y) throws IOException {
+        return OfficeFrame.parse(ByteBuffer.allocate(35).put((byte)1).put((byte)2).putInt(seq)
+                .putShort((short)257).putShort((short)129).putShort((short)0).putShort((short)0).put((byte)0)
+                .putShort((short)0).putShort((short)1).putShort((short)x).putShort((short)y)
+                .putShort((short)Math.min(64,257-x)).putShort((short)Math.min(64,129-y)).putInt(1).putInt(0).array());
+    }
+    private static void regionalRepair() throws Exception {
+        OfficeFrameOrder order=new OfficeFrameOrder();
+        reject(order,region(1)); // No bitmap to preserve.
+        order.accept(frame(1,3,256,129,false));
+        reject(order,region(2)); // Even reset must not mix desktop sizes.
+        order.accept(frame(2,1,257,129,false));
+        reject(order,region(3)); // Incomplete lossless sequence.
+        order.accept(frame(2,2,257,129,false));
+        check(order.accept(region(3),true) && !order.exact());
+        reject(order,region(4));
+        reject(order,tile(4,64,64)); // No progressive negotiation.
+        reject(order,frame(4,2,257,129,true));
+        order.accept(frame(4,2,257,129,false)); // Cursor cannot erase regional debt.
+        check(order.accept(tile(5,256,0),true) && !order.exact()); // Changes outside still apply.
+        check(order.accept(tile(6,64,64),true) && !order.exact());
+        check(order.accept(tile(7,128,64),true) && !order.exact());
+        check(order.accept(tile(8,64,128),true) && !order.exact());
+        check(order.accept(tile(9,64,64),true) && !order.exact()); // Duplicates do not fill holes.
+        reject(order,region(10));
+        check(order.accept(tile(10,128,128),true) && order.exact());
+        check(order.accept(frame(11,2,257,129,true))); // Copies become safe again.
+        check(order.accept(region(12),true));
+        check(order.accept(frame(13,3,257,129,false)) && order.exact());
+        order.acceptVideo(14,257,129,true);
+        reject(order,region(15));
+        order.accept(frame(15,2,257,129,false));
+        reject(order,region(16));
+    }
+    private static void overlay(OfficeFrameOrder order,int seq,boolean reset) throws IOException {
+        order.acceptVideo(seq,257,129,reset,true);
+    }
+    private static void rejectOverlay(OfficeFrameOrder order,int seq,boolean reset) throws Exception {
+        try { overlay(order,seq,reset); } catch(IOException expected) { return; }
+        throw new AssertionError("video region accepted without matching exact desktop or decoder state");
+    }
+    private static void regionalVideo() throws Exception {
+        OfficeFrameOrder order=new OfficeFrameOrder();
+        rejectOverlay(order,1,true);
+        order.accept(frame(1,3,257,128,false));
+        rejectOverlay(order,2,true);
+        order.accept(frame(2,3,257,129,false));
+        rejectOverlay(order,3,false);
+        overlay(order,3,true);
+        check(!order.exact());
+        reject(order,tile(4,0,0));
+        check(order.accept(frame(4,2,257,129,false),true) && !order.exact());
+        overlay(order,5,false);
+        overlay(order,6,true);
+        check(order.accept(region(7),true) && !order.exact());
+        rejectOverlay(order,8,true);
+        order.accept(tile(8,64,64),true);
+        rejectOverlay(order,9,true);
+        order.accept(frame(9,3,257,129,false));
+        overlay(order,10,true);
+        // The same decoder can extend the overlay into a full picture mid-GOP.
+        order.acceptVideo(11,257,129,false);
+        rejectOverlay(order,12,true);
+        rejectOverlay(order,12,false);
+        reject(order,region(12));
+        order.accept(frame(12,3,257,129,false));
+        overlay(order,13,true);
+        check(order.accept(frame(14,3,257,129,false)) && order.exact());
+        rejectOverlay(order,15,false);
+    }
     public static void main(String[] args) throws Exception {
+        OfficeFrameOrder jpeg=new OfficeFrameOrder();
+        jpeg.accept(frame(1,3,257,129,false));
+        check(jpeg.accept(region(2),true));
+        check(jpeg.accept(region(3),true) && !jpeg.exact());
+        check(jpeg.accept(tile(4,64,64),true) && !jpeg.exact());
+        try {jpeg.accept(region(5,128,128),true);throw new AssertionError("Discarded unfinished JPEG tiles");}
+        catch(IOException expected){}
+        check(jpeg.accept(region(5,0,192),true) && !jpeg.exact());
+        for(int i=0;i<6;i++) {
+            jpeg.accept(tile(6+i,(i%3)*64,64+i/3*64),true);
+            check(jpeg.exact()==(i==5));
+        }
+        regionalRepair();
+        regionalVideo();
         OfficeFrameOrder videoOrder = new OfficeFrameOrder();
         try { videoOrder.acceptVideo(1,64,64,false); throw new AssertionError("First H needs reset"); }
         catch(IOException expected) { }
@@ -100,6 +193,6 @@ public final class OfficeFrameOrderTest {
         reject(order,patchFrame(5,2)); // The H surface still cannot be used as a JPEG canvas.
         check(order.accept(visual(5)));
         check(order.accept(patchFrame(6, 2)));
-        System.out.println("OfficeFrameOrderTest passed: mixed F/V resets, PC JPEG patches, lossy cursor-only batches, sequence boundaries and uint32 wrap");
+        System.out.println("OfficeFrameOrderTest passed: mixed F/V resets, regional H/V baselines and tile recovery, PC JPEG patches, cursor-only batches, sequence boundaries and uint32 wrap");
     }
 }

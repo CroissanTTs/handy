@@ -32,6 +32,78 @@ public final class OfficeVideoFrameTest {
         try { OfficeVideoFrame.parse(data); } catch(IOException expected) { return; }
         throw new AssertionError("invalid H264 accepted");
     }
+    private static byte[] video(int version, int flags, int width, int height,
+                                int x, int y, int w, int h, byte[] data) {
+        boolean compact=version==2 || version==4;
+        int header=19+(compact?4:0)+(version>=3?8:0);
+        ByteBuffer bytes=ByteBuffer.allocate(header+data.length);
+        bytes.put((byte)version).put((byte)flags).putInt(-1).putShort((short)width).putShort((short)height)
+                .putShort((short)(width-1)).putShort((short)(height-1)).put((byte)1);
+        if(compact) bytes.putShort((short)(2*((width+1)/3))).putShort((short)(2*((height+1)/3)));
+        if(version>=3) bytes.putShort((short)x).putShort((short)y).putShort((short)w).putShort((short)h);
+        return bytes.putInt(data.length).put(data).array();
+    }
+    private static void reject(byte[] packet, boolean spatial, boolean regions) throws Exception {
+        try { OfficeVideoFrame.parse(packet,spatial,regions); }
+        catch(IOException expected) { return; }
+        throw new AssertionError("Unexpected video accepted with spatial="+spatial+" regions="+regions);
+    }
+    private static void regionHeaders() throws Exception {
+        byte[] nativeAu=unit(1920,1080), compactAu=unit(1280,720);
+        byte[] delta={0,0,1,0x41,1};
+        for(int version=1;version<=4;version++) {
+            boolean compact=version==2 || version==4, region=version>=3;
+            byte[] sample=compact?compactAu:nativeAu;
+            // Exactly half of the desktop. The bottom edge is not tile-aligned.
+            byte[] valid=video(version,3,1920,1080,960,0,960,1080,sample);
+            if(region) {
+                reject(valid);
+                try { OfficeVideoFrame.parse(valid,true);throw new AssertionError("Legacy region accepted"); }
+                catch(IOException expected) { }
+            }
+            for(boolean spatial:new boolean[]{false,true}) for(boolean regions:new boolean[]{false,true}) {
+                if((compact && !spatial) || (region && !regions)) {
+                    reject(valid,spatial,regions);
+                    continue;
+                }
+                OfficeVideoFrame f=OfficeVideoFrame.parse(valid,spatial,regions);
+                if(f.sequence!=0xffffffffL || !f.reset || f.width!=1920 || f.height!=1080 ||
+                        f.cursorX!=1919 || f.cursorY!=1079 || !f.cursorVisible ||
+                        f.streamWidth!=(compact?1280:1920) || f.streamHeight!=(compact?720:1080) ||
+                        f.regionX!=(region?960:0) || f.regionY!=0 ||
+                        f.regionWidth!=(region?960:0) || f.regionHeight!=(region?1080:0) ||
+                        !Arrays.equals(f.data,sample)) throw new AssertionError("Bad H"+version+" metadata");
+            }
+            // Cut just before every byte of both the header and the AVC payload.
+            for(int n=0;n<valid.length;n++) reject(Arrays.copyOf(valid,n),true,true);
+            reject(Arrays.copyOf(valid,valid.length+1),true,true);
+            if(!region) continue;
+            // Region coordinates always refer to the desktop, even outside the compact raster.
+            OfficeVideoFrame edge=OfficeVideoFrame.parse(video(version,2,1365,769,1280,704,85,65,delta),true,true);
+            if(edge.reset || edge.regionX!=1280 || edge.regionY!=704 || edge.regionWidth!=85 || edge.regionHeight!=65 ||
+                    edge.streamWidth!=(compact?910:1365) || edge.streamHeight!=(compact?512:769))
+                throw new AssertionError("Desktop edge was rescaled");
+            OfficeVideoFrame corner=OfficeVideoFrame.parse(video(version,2,1920,1080,0,0,64,64,delta),true,true);
+            if(corner.regionWidth!=64 || corner.cursorX!=1919) throw new AssertionError("Cursor clipped to region");
+            for(int[] bad:new int[][]{{0,0,0,64},{0,0,64,0},{1,0,63,64},{0,1,64,63},
+                    {0,0,65,64},{0,0,64,63},{1856,0,128,64},{0,1024,64,64},
+                    {0,0,1024,1080},{0,0,1920,1080},{0,0,65535,65535},{65472,0,128,64}})
+                reject(video(version,2,1920,1080,bad[0],bad[1],bad[2],bad[3],delta),true,true);
+            reject(video(version,3,1920,1080,0,0,64,64,unit(64,64)),true,true); // SPS must match the raster.
+            reject(video(version,3,1920,1080,0,0,64,64,compact?nativeAu:compactAu),true,true);
+            reject(video(version,3,1920,1080,0,0,64,64,delta),true,true);
+            byte[] invalid=valid.clone();invalid[14]=0;reject(invalid,true,true); // Hidden cursor must be zero.
+            invalid=valid.clone();invalid[1]=7;reject(invalid,true,true);
+            invalid=valid.clone();invalid[0]=5;reject(invalid,true,true);
+            invalid=valid.clone();invalid[valid.length-sample.length-4]=(byte)0xff;reject(invalid,true,true);
+            if(compact) {
+                invalid=valid.clone();invalid[16]^=1;reject(invalid,true,true);
+                reject(video(4,2,1280,719,0,0,64,64,delta),true,true);
+            }
+        }
+        reject(null,true,true);
+        reject(new byte[1048577],true,true);
+    }
     public static void main(String[] args) throws Exception {
         if(args.length==2 && args[0].equals("--compact")) {
             byte[] packet=java.nio.file.Files.readAllBytes(java.nio.file.Path.of(args[1]));
@@ -75,6 +147,7 @@ public final class OfficeVideoFrameTest {
         reject(packet(3,unit(4096,4096))); // Allocation would exceed pixel budget.
         invalid=packet(3,au);invalid[24]=100;reject(invalid); // Unsupported high profile.
         reject(packet(3,new byte[]{0,0,1,0x67,66,(byte)192,30,0,0,1,0x68,1,0,0,1,0x65,1}));
+        regionHeaders();
         System.out.println("OfficeVideoFrameTest passed");
     }
 }
