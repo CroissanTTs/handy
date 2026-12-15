@@ -43,9 +43,10 @@ public final class MouseActivityLifecycleTest {
         sources.put("android/graphics/Canvas.java","""
             package android.graphics;
             public class Canvas {
+                public final java.util.List<String> labels=new java.util.ArrayList<>();
                 public int lines,rings,alpha;public float lastX,lastY;
                 public void drawRoundRect(float a,float b,float c,float d,float rx,float ry,Paint p){}
-                public void drawText(String s,float x,float y,Paint p){}
+                public void drawText(String s,float x,float y,Paint p){labels.add(s);}
                 public void drawLine(float x,float y,float a,float b,Paint p){lines++;}
                 public void drawCircle(float x,float y,float r,Paint p){
                     if(p.style==Paint.Style.STROKE&&p.width==2){rings++;lastX=x;lastY=y;alpha=p.alpha;}
@@ -59,7 +60,7 @@ public final class MouseActivityLifecycleTest {
                 public Style style;public float width; public int alpha;
                 public static final int ANTI_ALIAS_FLAG=1;public Paint(int flags){}
                 public void setStyle(Style s){style=s;}public void setStrokeWidth(float w){width=w;}
-                public void setColor(int c){}public void setTextSize(float s){}public void setTextAlign(Align a){}
+                public void setColor(int c){}public void setTextSize(float s){}public void setTextAlign(Align a){}public float measureText(String s){return s.length()*13;}
                 public void setAlpha(int a){alpha=a;}public void setStrokeCap(Cap c){}
             }
             """);
@@ -84,7 +85,7 @@ public final class MouseActivityLifecycleTest {
               public View parent;public Object layout;public int visibility;public OnClickListener click;public OnTouchListener touch;
               public View(android.content.Context c){}public void setVisibility(int v){visibility=v;}public int getVisibility(){return visibility;}
               public void setBackgroundColor(int c){}public void setPadding(int a,int b,int c,int d){}public void setOnClickListener(OnClickListener l){click=l;}public void setOnTouchListener(OnTouchListener l){touch=l;}
-              public void setEnabled(boolean b){}public void setSelected(boolean b){}public Object getLayoutParams(){return layout;}public void setLayoutParams(Object v){layout=v;}public View getParent(){return parent;}
+              public boolean enabled=true,pressed,selected;public void setPressed(boolean b){pressed=b;}public void setEnabled(boolean b){enabled=b;}public void setSelected(boolean b){selected=b;}public Object getLayoutParams(){return layout;}public void setLayoutParams(Object v){layout=v;}public View getParent(){return parent;}
               public boolean performClick(){if(click!=null)click.onClick(this);return true;}
               public Runnable timer; public int frames;
               public void requestUnbufferedDispatch(MotionEvent e){}
@@ -96,8 +97,30 @@ public final class MouseActivityLifecycleTest {
               public android.content.res.Resources getResources(){return new android.content.res.Resources();}
             }
             """);
+        sources.put("android/view/ViewGroup.java","""
+            package android.view;
+            public class ViewGroup extends View {
+                final java.util.ArrayList<View> children=new java.util.ArrayList<>();
+                public ViewGroup(android.content.Context c){super(c);}
+                public void addView(View child){
+                    if(child.parent!=null)throw new AssertionError("view attached to two parents");
+                    children.add(child);child.parent=this;
+                }
+                public void addView(View child,Object params){addView(child);child.layout=params;}
+                public void removeAllViews(){for(View child:children)child.parent=null;children.clear();}
+                public static class LayoutParams {public int width,height;public LayoutParams(int w,int h){width=w;height=h;}}
+            }
+            """);
+        sources.put("android/widget/ScrollView.java","""
+            package android.widget;
+            public class ScrollView extends FrameLayout {
+                public ScrollView(android.content.Context c){super(c);}
+                public void setFillViewport(boolean b){}public void setScrollbarFadingEnabled(boolean b){}public void scrollTo(int x,int y){}
+            }
+            """);
+        sources.put("android/text/TextUtils.java","package android.text;public final class TextUtils {public enum TruncateAt {MIDDLE}}");
         sources.put("android/view/Gravity.java","package android.view;public class Gravity{public static final int TOP=1,START=2,CENTER_VERTICAL=3;}");
-        sources.put("android/widget/TextView.java","package android.widget;public class TextView extends android.view.View{public String text;public TextView(android.content.Context c){super(c);}public void setText(String t){text=t;}public void setTextSize(int n){}public void setTextColor(int c){}public void setTextColor(android.content.res.ColorStateList c){}public void setSingleLine(boolean b){}public void setMaxLines(int n){}}");
+        sources.put("android/widget/TextView.java","package android.widget;public class TextView extends android.view.View{public String text=\"\";public TextView(android.content.Context c){super(c);}public void setText(String t){text=t;}public String getText(){return text;}public void setEllipsize(android.text.TextUtils.TruncateAt mode){}public void setIncludeFontPadding(boolean b){}public void setTextSize(int n){}public void setTextColor(int c){}public void setTextColor(android.content.res.ColorStateList c){}public void setSingleLine(boolean b){}public void setMaxLines(int n){}}");
         sources.put("android/widget/Button.java","package android.widget;public class Button extends TextView{public static final java.util.List<Button> all=new java.util.ArrayList<>();public Button(android.content.Context c){super(c);all.add(this);}public void setAllCaps(boolean b){}public void setMinWidth(int n){}public void setMinimumWidth(int n){}public void setBackgroundTintList(android.content.res.ColorStateList c){}}");
         sources.put("android/widget/Toast.java","package android.widget;public class Toast{public static final int LENGTH_LONG=1;public static Toast makeText(android.content.Context c,String s,int d){return new Toast();}public void show(){}}");
         sources.put("android/widget/LinearLayout.java","package android.widget;public class LinearLayout extends android.view.ViewGroup{public static final int VERTICAL=1,HORIZONTAL=0;public int orientation;public LinearLayout(android.content.Context c){super(c);}public void setOrientation(int n){orientation=n;}public void setGravity(int n){}public static class LayoutParams extends android.view.ViewGroup.LayoutParams{public float weight;public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,float p){super(w,h);weight=p;}public void setMargins(int a,int b,int c,int d){}}}");
@@ -118,7 +141,8 @@ public final class MouseActivityLifecycleTest {
               public void doubleClickTouch(boolean held,long now){doubleTouch=held;}
               public final AbsoluteRemotePointer.Sink absolute;public final DeskMotionPointer.Sink relative;public final RemoteCalibration remote;public final Runnable changed;public boolean active,deskCalibrated;public int starts,stops,calibrations,mode;
               public MouseSensors(android.content.Context c,AbsoluteRemotePointer.Sink a,DeskMotionPointer.Sink r,java.util.function.IntSupplier rotation,Runnable changed){absolute=a;relative=r;this.changed=changed;remote=new RemoteCalibration(a);}
-              public boolean start(int n){if(active&&mode==n)return true;active=true;mode=n;starts++;if(n==MouseModeState.REMOTE)remote.start();return true;}public void stop(){active=deskCalibrated=false;stops++;remote.stop();}public boolean deskReady(){return active&&deskCalibrated;}public boolean deskMoving(){return false;}public void calibrate(){calibrations++;if(mode==MouseModeState.REMOTE)remote.restart();changed.run();}
+              public boolean available=true;
+              public boolean start(int n){if(!available){mode=n;active=false;return false;}if(active&&mode==n)return true;active=true;mode=n;starts++;if(n==MouseModeState.REMOTE)remote.start();return true;}public void stop(){active=deskCalibrated=false;stops++;remote.stop();}public boolean deskReady(){return active&&deskCalibrated;}public boolean deskMoving(){return false;}public void calibrate(){calibrations++;if(mode==MouseModeState.REMOTE)remote.restart();changed.run();}
               public boolean confirmCalibration(){boolean b=remote.confirm();changed.run();return b;}public boolean blocksInput(){return mode==MouseModeState.REMOTE&&remote.blocksInput();}public String calibrationButton(){return remote.button();}public void setSensitivity(double n){}public String status(){return mode==MouseModeState.REMOTE?remote.status():active?"待校准":"传感器未启用";}public boolean topLeft(){return false;}public boolean bottomRight(){return false;}
             }
             """);
@@ -126,6 +150,32 @@ public final class MouseActivityLifecycleTest {
             package com.limelight.control;
             import java.lang.reflect.*;import android.os.Handler;import android.view.MotionEvent;
             public class MouseAssertions {
+              static void desktopTouch() {
+                var events=new java.util.ArrayList<String>();
+                var input=new TrackpadInput(new TrackpadInput.Sink(){
+                    public void move(int x,int y){events.add("move");}
+                    public void button(int button,boolean down){events.add(button+":"+down);}
+                    public void scroll(int v,int h){events.add("scroll");}
+                },(x,y,u,v,k)->events.add("pinch:"+k));
+                input.setFullScreen(true);input.setReady(true);
+                var view=new android.view.View(new android.content.Context());
+                view.setOnClickListener(v->events.add("click"));
+                var touch=new TrackpadTouch(view,input);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,100,120),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_POINTER_DOWN,100,120,200,120),1);
+                check(view.timer==null,"a second contact must cancel the long-press timer");
+                // The last change in span may only arrive with POINTER_UP.
+                touch.touch(new MotionEvent(MotionEvent.ACTION_POINTER_UP,50,150,250,150),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,265,290),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_UP,295,310),1);
+                check(events.equals(java.util.List.of("pinch:2.0")),"pinch release must not generate a mouse or View click");
+                events.clear();
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,110,170),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_POINTER_DOWN,110,170,150,170),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_POINTER_UP,110,170,150,170),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_UP,110,170),1);
+                check(events.equals(java.util.List.of("3:true","3:false","click")),"the following two-finger tap must still work");
+              }
               static android.graphics.Canvas frame(MousePadView pad){
                 var canvas=new android.graphics.Canvas();pad.onDraw(canvas);return canvas;
               }
@@ -167,6 +217,7 @@ public final class MouseActivityLifecycleTest {
               static void call(Object o,String n)throws Exception{Method m=o.getClass().getDeclaredMethod(n);m.setAccessible(true);m.invoke(o);}
               static void mode(MouseActivity a,int n)throws Exception{Method m=MouseActivity.class.getDeclaredMethod("selectMode",int.class);m.setAccessible(true);m.invoke(a,n);}
               public static void run()throws Exception{
+                desktopTouch();
                 MouseActivity a=new MouseActivity();a.onCreate(new android.os.Bundle());set(a,"host","fake");set(a,"certificateError",null);a.onResume();a.onWindowFocusChanged(true);
                 OfficeConnection c=(OfficeConnection)get(a,"connection");MouseModeState state=(MouseModeState)get(a,"state");LocalPointer pointer=(LocalPointer)get(a,"pointer");TrackpadInput t=(TrackpadInput)get(a,"trackpad");MouseSensors sensors=(MouseSensors)get(a,"sensors");
                 ConnectionScreen loading=(ConnectionScreen)get(a,"connectionScreen");
@@ -182,7 +233,17 @@ public final class MouseActivityLifecycleTest {
                 layout.orientation=1;a.onConfigurationChanged(layout);
                 check(((android.widget.LinearLayout.LayoutParams)pad.getLayoutParams()).height==0,"portrait reserves the remaining height for the pad");
                 layout.orientation=2;a.onConfigurationChanged(layout);
-                check(((android.widget.LinearLayout.LayoutParams)pad.getLayoutParams()).width==0,"landscape places the pad beside the buttons");
+                var left=(android.widget.LinearLayout)get(a,"actions");
+                var right=(android.widget.LinearLayout)get(a,"controlArea");
+                var pane=(android.widget.LinearLayout.LayoutParams)right.getLayoutParams();
+                check(left.getParent()==controls&&right.getParent()==controls&&pad.getParent()==right&&modes[0].getParent().getParent()==right,
+                    "the landscape mode switch and surface share their own column");
+                check(pane.width==0&&pane.weight>((android.widget.LinearLayout.LayoutParams)left.getLayoutParams()).weight
+                    &&((android.widget.LinearLayout.LayoutParams)pad.getLayoutParams()).weight==1,
+                    "the pad uses the wider column and all free height");
+                check(((android.view.View)get(a,"header")).getParent()==left&&((android.view.View)get(a,"sensorRow")).getParent()==left
+                    &&((android.view.View)get(a,"deskGainRow")).getParent()==right&&((android.view.View)get(a,"cornerRow")).getParent()==right,
+                    "split the two sensor rows across columns, leaving room for the pad");
                 check(c.controllerOnly&&c.starts==1&&c.configs.equals(java.util.List.of("1920,1080,false,false,false")),"direct mouse must request controller without display/adaptation/video before start");
                 t.click(1);sensors.relative.move(10,10);sensors.absolute.absolute(4095,4095);check(c.inputs.isEmpty()&&!sensors.active,"no input or sensors before authenticated state");
                 c.listener.onReady(1440,900);Handler.drain();t.click(1);check(c.inputs.isEmpty()&&!state.ready,"ready alone must not enable input");
@@ -197,7 +258,17 @@ public final class MouseActivityLifecycleTest {
                 sensors.absolute.absolute(4095,4095);t.click(1);check(c.inputs.get(c.inputs.size()-4).equals("absolute:1919,1079"),"new bounds apply to click atomically");
                 c.listener.onState(1440,900,false,false,"disabled");Handler.drain();
                 t.setManualButton(1,true);mode(a,MouseModeState.JOYSTICK);check(!pointer.isHeld()&&!sensors.active,"joystick defaults to screen stick with optional sensors off");
-                state.sensorEnabled=true;call(a,"updateGate");check(sensors.active,"joystick can explicitly enable tilt assistance");
+                var sensor=(android.widget.Button)get(a,"sensorButton");
+                var calibrate=(android.widget.Button)get(a,"recalibrate");
+                check(!calibrate.enabled,"cannot start calibration on an inactive sensor");
+                sensor.performClick();check(sensors.active&&calibrate.enabled,"joystick can explicitly enable tilt assistance");
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN,300,320));
+                check((boolean)get(pad,"ticking"),"joystick is active before rotating");
+                layout.orientation=1;a.onConfigurationChanged(layout);
+                check(!(boolean)get(pad,"ticking")&&modes[1].selected&&state.sensorEnabled&&sensors.active,
+                    "rotation stops the old stick and retains the tilt choice and mode");
+                check(pad.getParent()==controls&&"桌面平移".equals(modes[2].text),"portrait uses the full mode label");
+                layout.orientation=2;a.onConfigurationChanged(layout);
                 t.setManualButton(1,true);a.onWindowFocusChanged(false);check(!sensors.active&&!pointer.isHeld(),"joystick focus loss stops tilt and releases drag");
                 a.onWindowFocusChanged(true);check(sensors.active,"joystick focus return registers fresh calibrated assistance");
                 t.setManualButton(1,true);mode(a,MouseModeState.DESK);check(!pointer.isHeld()&&sensors.active,"desk mode releases previous input and starts calibration automatically");
@@ -213,10 +284,38 @@ public final class MouseActivityLifecycleTest {
                 check(c.inputs.size()==deskStart+1,"calibrated desk sends physical motion without a touch event");
                 pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN));pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP));
                 check(!pointer.isHeld()&&c.inputs.size()==deskStart+1,"touching desk placement guide cannot cause an accidental click");
+                var leftButton=(android.widget.Button)get(a,"leftButton");
+                leftButton.touch.onTouch(leftButton,new MotionEvent(MotionEvent.ACTION_DOWN));
+                check(pointer.isHeld()&&leftButton.pressed,"held buttons give feedback");
+                int beforeRotation=c.inputs.size();
+                layout.orientation=1;a.onConfigurationChanged(layout);
+                leftButton.touch.onTouch(leftButton,new MotionEvent(MotionEvent.ACTION_UP));
+                layout.orientation=2;a.onConfigurationChanged(layout);
+                check(!pointer.isHeld()&&!leftButton.pressed&&c.inputs.subList(beforeRotation,c.inputs.size()).equals(java.util.List.of("release:1")),
+                    "rotation releases once even if finger-up arrives late");
+                check(modes[2].selected&&state.mode==MouseModeState.DESK&&sensors.active&&sensors.gainSteps==10&&gain==get(a,"deskGain")
+                    &&c.configs.size()==1&&c.starts==1&&get(a,"connection")==c,"rotation retains gain and the same controller-only session");
+                var pause=(android.widget.Button)get(a,"pause");
+                pause.performClick();
+                check(state.paused&&!calibrate.enabled&&frame(pad).labels.contains("已暂停"),"paused pad must not claim to be tracking");
+                pause.performClick();
+                sensor.performClick();
+                check(!state.sensorEnabled&&!calibrate.enabled&&frame(pad).labels.contains("平移已暂停"),"disabled desk motion has a clear recovery hint");
+                sensor.performClick();
                 t.setManualButton(1,true);a.onWindowFocusChanged(false);check(!pointer.isHeld()&&!sensors.active,"focus loss stops sensors and releases input");
                 int quiet=c.inputs.size();sensors.relative.move(100,100);check(c.inputs.size()==quiet,"stale sensor sample while unfocused cannot send input");
                 a.onWindowFocusChanged(true);check(sensors.active,"focus return requires fresh sensor registration");
-                mode(a,MouseModeState.REMOTE);check(a.orientation==1&&sensors.active,"remote enters portrait and starts the wizard");
+                sensors.available=false;
+                modes[3].performClick();
+                check(!calibrate.enabled&&((android.view.View)get(a,"calibrationConfirm")).getVisibility()==android.view.View.GONE
+                    &&frame(pad).labels.contains("传感器不可用"),"absent sensors cannot offer a bogus calibration step");
+                check(sensor.text.equals("重试传感器"),"sensor registration failure offers a direct retry");
+                sensors.available=true;sensor.performClick();
+                check(a.orientation==1&&sensors.active,"remote enters portrait and starts the wizard");
+                var clicks=(android.view.View)get(a,"clicks");
+                var scrolling=(android.view.View)get(a,"scrolling");
+                check(clicks.getVisibility()==android.view.View.GONE&&scrolling.getVisibility()==android.view.View.GONE,
+                    "the wizard leaves room for instructions instead of disabled controls");
                 check(((android.view.View)get(a,"leftButton")).getVisibility()==android.view.View.GONE,"lower surface replaces the narrow left button");
                 check(c.inputs.get(c.inputs.size()-1).equals("target:720,450"),"remote enable emits reliable actual center marker");
                 int frozen=c.inputs.size();t.click(1);sensors.relative.move(10,10);sensors.remote.sample(new float[]{1,0,0,0,1,0,0,0,1},1);
@@ -228,6 +327,8 @@ public final class MouseActivityLifecycleTest {
                 sensors.remote.sample(matrix(-18,12),2);confirm.performClick();
                 check(c.inputs.get(c.inputs.size()-1).equals("target:1439,899")&&confirm.text.equals("确认右下姿态"),"valid top left advances only to reliable bottom right marker");
                 sensors.remote.sample(matrix(24,-16),3);confirm.performClick();check(!sensors.blocksInput(),"full valid wizard enables input");
+                check(clicks.getVisibility()==android.view.View.VISIBLE&&scrolling.getVisibility()==android.view.View.VISIBLE
+                    &&confirm.getVisibility()==android.view.View.GONE,"calibrated controls return and the confirmation step disappears");
                 sensors.events.clear();
                 int atAim=c.inputs.size();
                 pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN));check(pointer.isHeld(),"pressing anywhere on calibrated lower surface holds left mouse");
@@ -266,6 +367,9 @@ public final class MouseActivityLifecycleTest {
                 target.performClick();
                 check(target.text.equals("参照：另一台设备")&&((android.widget.TextView)get(a,"status")).text.contains("显示画面中的光标"),"display reference updates the calibration instructions");
                 check(fresh.inputs.get(fresh.inputs.size()-1).equals("target:720,450")&&confirm.text.equals("确认中心姿态"),"switching calibration display restarts from center");
+                layout.orientation=1;a.onConfigurationChanged(layout);
+                check(modes[3].selected&&target.text.equals("参照：另一台设备")&&fresh.configs.size()==1&&confirm.enabled
+                    &&confirm.text.equals("确认中心姿态"),"rotation retains the calibration reference and rechecks orientation from the center");
                 fresh.listener.onFrame(new OfficeFrame(1,true,true));Handler.drain();check(fresh.closed&&!state.ready,"unexpected media fails closed instead of turning mouse into a display");
                 check(controls.getVisibility()!=android.view.View.VISIBLE&&loading.retryEnabled,"mouse failure hides controls and offers retry");
                 loading.retry.run();check(get(a,"connection")!=null&&get(a,"connection")!=fresh&&!loading.retryEnabled,"mouse retry owns a fresh attempt");

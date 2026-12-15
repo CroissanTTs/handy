@@ -12,10 +12,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.inspector.WindowInspector;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ListView;
 
 import java.io.FileOutputStream;
 import java.util.concurrent.atomic.AtomicReference;
@@ -81,21 +83,26 @@ final class HandyInputProbe {
             throw new IllegalStateException("Clipboard default");
         Button b=(Button)get(sharing,"button");
         if(!b.isEnabled()||!activity.hasWindowFocus())return false;
-        if(clickable(b))return b.performClick();
+        return toolbarAction(b.getText().toString());
+    }
+
+    private boolean toolbarAction(String label) throws Exception {
         View tools=(View)get(activity,"toolbarScroll");
+        Button b=find(tools,label);
+        if(clickable(b))return b.performClick();
         Button more=find(tools,"更多");
         if(!clickable(more)||!more.performClick())return false;
         android.widget.PopupMenu popup=(android.widget.PopupMenu)get(tools,"menu");
         for(int i=0;i<popup.getMenu().size();i++) {
             android.view.MenuItem entry=popup.getMenu().getItem(i);
-            if(entry.getTitle().equals(b.getText())) {
+            if(label.contentEquals(entry.getTitle())) {
                 if(!popup.getMenu().performIdentifierAction(entry.getItemId(),0))
                     throw new IllegalStateException("Unavailable menu item");
                 popup.dismiss();
                 return true;
             }
         }
-        throw new IllegalStateException("Missing clipboard action");
+        throw new IllegalStateException("Missing toolbar action");
     }
 
     private int getDp(int size) {
@@ -114,47 +121,159 @@ final class HandyInputProbe {
         } finally {pixels.recycle();}
     }
 
-    private static void finger(View pad,long start,int dt,int action,float x,float y,int count) {
+    private static void touch(View target,long start,int dt,int action,int firstId,float... xy) {
+        int count=xy.length/2;
         MotionEvent.PointerProperties[] ids=new MotionEvent.PointerProperties[count];
         MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[count];
         for(int i=0;i<count;i++){
             ids[i]=new MotionEvent.PointerProperties();
-            ids[i].id=i;
+            ids[i].id=firstId+i;
             ids[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
             coords[i]=new MotionEvent.PointerCoords();
-            coords[i].x=x+50*i;coords[i].y=y;coords[i].pressure=1;coords[i].size=.2f;
+            coords[i].x=xy[2*i];coords[i].y=xy[2*i+1];coords[i].pressure=1;coords[i].size=.2f;
         }
         MotionEvent event=MotionEvent.obtain(start,start+dt,action,count,ids,coords,0,0,1,1,0,0,
                 android.view.InputDevice.SOURCE_TOUCHSCREEN,0);
         try {
-            if(!pad.dispatchTouchEvent(event))throw new IllegalStateException("Pad ignored");
+            if(!target.dispatchTouchEvent(event))throw new IllegalStateException("Pad ignored");
         } finally {event.recycle();}
     }
 
-    private void gestures(View pad) throws Exception {
-        int down=MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT);
-        int up=MotionEvent.ACTION_POINTER_UP|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT);
-        long t=SystemClock.uptimeMillis()-1400;
-        finger(pad,t,0,0,140,180,1);
-        finger(pad,t,60,1,140,180,1);
-        int a=120;
-        for(int dy:new int[]{0,60}){
-            finger(pad,t,a,0,150,180,1);
-            finger(pad,t,a+18,down,150,180,2);
-            finger(pad,t,a+72,2,150,180+dy,2);
-            finger(pad,t,a+88,up,150,180+dy,2);
-            finger(pad,t,a+102,1,150,180+dy,1);
-            a+=180;
-        }
-        finger(pad,t,600,0,140,170,1);
-        finger(pad,t,782,2,180,190,1);
-        finger(pad,t,805,1,210,190,1);
-        finger(pad,t,890,0,70,120,1);
-        finger(pad,t,935,2,150,200,1);
-        finger(pad,t,981,1,170,200,1);
+    private static final int SECOND_DOWN=MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+    private static final int SECOND_UP=MotionEvent.ACTION_POINTER_UP|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+
+    private void pointerAt(int x,int y) throws Exception {
+        Object pointer=get(activity,"pointer"),cursor=get(activity,"cursor");
+        if((int)call(pointer,"getX")!=x || (int)call(pointer,"getY")!=y ||
+                (int)get(cursor,"x")!=x || (int)get(cursor,"y")!=y || (boolean)call(pointer,"isHeld") ||
+                (boolean)call(get(activity,"overlay"),"isGestureActive"))
+            throw new IllegalStateException("Unexpected cursor position or unreleased input");
     }
 
-    void run() throws Exception {
+    private static void near(float actual,float expected) {
+        if(!(Math.abs(actual-expected)<.05f))throw new IllegalStateException("Local crop mismatch");
+    }
+
+    private void verifyCrop(float factor,float drift) throws Exception {
+        View desk=(View)get(activity,"desktop"),layer=(View)get(activity,"videoLayer");
+        float fit=Math.min(desk.getWidth()/1920f,desk.getHeight()/1080f);
+        // A desktop point away from centre would move under a centre-only scale.
+        float x=desk.getWidth()*.5f+120*fit,y=desk.getHeight()*.5f;
+        near((float)call(call(desk,"viewport"),"factor"),factor);
+        near((float)call(desk,"screenX",new Class<?>[]{int.class},1080),x+drift);
+        near((float)call(desk,"screenY",new Class<?>[]{int.class},540),y);
+        near(layer.getScaleX(),factor);near(layer.getScaleY(),factor);
+        near(x*factor+layer.getTranslationX(),x+drift);
+        near(y*factor+layer.getTranslationY(),y);
+    }
+
+    private void pinch(View surface,long t,boolean open) throws Exception {
+        View desk=(View)get(activity,"desktop");
+        float x=(float)call(desk,"screenX",new Class<?>[]{int.class},1080),y=desk.getHeight()*.5f;
+        float r=desk.getWidth()*(open?.09f:.18f),end=r*(open?2:.75f);
+        float dx=open?getDp(9):0;
+        touch(surface,t,0,MotionEvent.ACTION_DOWN,0,x-r,y);
+        touch(surface,t,15,SECOND_DOWN,0,x-r,y,x+r,y);
+        float mid=(r+end)*.5f,v=y+getDp(15);
+        touch(surface,t,45,MotionEvent.ACTION_MOVE,0,x-mid,v,x+mid,v);
+        touch(surface,t,65,MotionEvent.ACTION_MOVE,0,x-end,y,x+end,y);
+        // Pan within the same pinch, lift opposite fingers on each pass,
+        // then deliberately move the last finger before lifting it.
+        touch(surface,t,85,MotionEvent.ACTION_MOVE,0,x+dx-end,y,x+dx+end,y);
+        touch(surface,t,105,open?MotionEvent.ACTION_POINTER_UP:SECOND_UP,0,x+dx-end,y,x+dx+end,y);
+        int remaining=open?1:0;
+        touch(surface,t,120,MotionEvent.ACTION_MOVE,remaining,x,y+getDp(23));
+        touch(surface,t,145,MotionEvent.ACTION_UP,remaining,x,y+getDp(32));
+        verifyCrop(open?2:1.5f,getDp(9));
+    }
+
+    private void move(View surface,long t,float dx,float dy,int delay) {
+        float unit=activity.getResources().getDisplayMetrics().density;
+        float x=surface.getWidth()*.5f,y=surface.getHeight()*.5f;
+        touch(surface,t,0,MotionEvent.ACTION_DOWN,0,x,y);
+        touch(surface,t,delay,MotionEvent.ACTION_MOVE,0,x+dx*unit,y+dy*unit);
+        touch(surface,t,delay+25,MotionEvent.ACTION_UP,0,x+dx*unit,y+dy*unit);
+    }
+
+    private void zoomGestures(View surface) throws Exception {
+        if(!(boolean)call(get(activity,"pointer"),"isHover") || !(boolean)call(get(activity,"overlay"),"fullMouse"))
+            throw new IllegalStateException("Full-screen live mouse must be the default");
+        long t=SystemClock.uptimeMillis()-1500;
+        float x=surface.getWidth()*.5f,y=surface.getHeight()*.5f;
+        pointerAt(960,540);verifyCrop(1,0);
+        // Use quarter dp to keep int truncation stable across emulator densities.
+        move(surface,t,24.25f,12.25f,32);
+        pointerAt(1008,564);
+        touch(surface,t+100,0,MotionEvent.ACTION_DOWN,0,x,y);
+        touch(surface,t+100,50,MotionEvent.ACTION_UP,0,x,y);
+        pinch(surface,t+200,true);pointerAt(1008,564);
+        output.putInt("pinchOut",Math.round(((View)get(activity,"videoLayer")).getScaleX()*100));
+        move(surface,t+450,12.25f,4.25f,32);pointerAt(1032,572);
+        pinch(surface,t+600,false);pointerAt(1032,572);
+        output.putInt("pinchIn",Math.round(((View)get(activity,"videoLayer")).getScaleX()*100));
+    }
+
+    private static ListView listIn(View view) {
+        if(view instanceof ListView && view.isShown())return (ListView)view;
+        if(view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++){
+                ListView list=listIn(group.getChildAt(i));
+                if(list!=null)return list;
+            }
+        }
+        return null;
+    }
+
+    private boolean resetZoom() {
+        for(View window:WindowInspector.getGlobalWindowViews()) {
+            if(!window.hasWindowFocus() || window==activity.getWindow().getDecorView())continue;
+            ListView list=listIn(window);
+            if(list==null || list.isLayoutRequested())continue;
+            for(int i=0;i<list.getCount();i++) {
+                if(!"重置手机画面缩放".equals(list.getItemAtPosition(i)))continue;
+                View row=list.getChildAt(i-list.getFirstVisiblePosition());
+                if(row==null){list.setSelection(i);return false;}
+                return list.performItemClick(row,i,list.getItemIdAtPosition(i));
+            }
+        }
+        return false;
+    }
+
+    private void mouseGestures(View surface) throws Exception {
+        long t=SystemClock.uptimeMillis()-1000;
+        float x=surface.getWidth()*.5f,y=surface.getHeight()*.5f;
+        float unit=activity.getResources().getDisplayMetrics().density;
+        for(float dy:new float[]{0,24.125f*unit}){
+            float b=x+getDp(45);
+            touch(surface,t,0,MotionEvent.ACTION_DOWN,0,x,y);
+            touch(surface,t,18,SECOND_DOWN,0,x,y,b,y);
+            touch(surface,t,72,MotionEvent.ACTION_MOVE,0,x,y+dy,b,y+dy);
+            touch(surface,t,88,SECOND_UP,0,x,y+dy,b,y+dy);
+            touch(surface,t,102,MotionEvent.ACTION_UP,0,x,y+dy);
+            t+=180;
+        }
+        pointerAt(1032,572);verifyCrop(1,0);
+        move(surface,t,16.25f,-8.25f,180);pointerAt(1064,556);
+    }
+
+    private void rotate(boolean toWide, Object originalSession) throws Exception {
+        String stage=toWide?"landscape":"portrait";
+        onUi(stage+"Click",()->activity.hasWindowFocus()&&toolbarAction("旋转"));
+        onUi(stage+"Frame",()-> {
+            if(get(activity,"session")!=originalSession)throw new IllegalStateException("Reconnected");
+            View bar=(View)get(activity,"toolbarScroll");
+            boolean wide=activity.getResources().getConfiguration().orientation==
+                    android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            if(!activity.hasWindowFocus()||!bar.isShown()||wide!=toWide||toWide!=(root.getWidth()>root.getHeight()))
+                return false;
+            if(!(Boolean)get(originalSession,"controlsEnabled")||!clickable(find(bar,"返回")))return false;
+            return toWide==clickable(find(root,"全屏"));
+        });
+        SystemClock.sleep(520);
+    }
+
+    void run(boolean rotateScreen) throws Exception {
         onUi("ready",()->{
             Object session=get(activity,"session");
             if(session==null||!activity.hasWindowFocus()||!(Boolean)get(session,"controlsEnabled"))return false;
@@ -164,6 +283,31 @@ final class HandyInputProbe {
             return root.isShown()&&root.getWidth()>0;
         });
         SystemClock.sleep(450);
+        boolean wide=activity.getResources().getConfiguration().orientation==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        if(rotateScreen) {
+            Object session=get(activity,"session");
+            rotate(!wide,session);
+            rotate(wide,session);
+            output.putBoolean("rotation",true);
+        }
+        if(wide) {
+            click("focusDesktop","全屏");
+            onUi("focusTools",()->{
+                View bar=(View)get(activity,"toolbarScroll");
+                View card=(View)get(get(activity,"overlay"),"stats");
+                View tools=(View)get(panel,"root");
+                Button edge=find(root,"工具"),entry=find(root,"展开输入菜单");
+                if(bar.isShown()||card.isShown()||tools.isShown()||!clickable(edge)||!clickable(entry)
+                        ||edge.getHeight()<getDp(44))return false;
+                render("focus",root);
+                output.putBoolean("focusDesktop",true);
+                return true;
+            });
+            click("restoreTools","工具");
+            SystemClock.sleep(480);
+            onUi("restoredFocus",activity::hasWindowFocus);
+        }
         onUi("toolbar",()->{
             View tools=(View)get(activity,"toolbarScroll");
             Rect bounds=new Rect();
@@ -191,10 +335,19 @@ final class HandyInputProbe {
                 throw new IllegalStateException("Clipboard status pushed off screen");
             return true;
         });
-        onUi("mouse",()->{
+        onUi("pinch",()->{
             View pad=(View)get(get(activity,"overlay"),"pad");
             if(!pad.isShown()||pad.getWidth()<root.getWidth()*.8)return false;
-            gestures(pad);render("desktop",root);
+            zoomGestures((View)get(activity,"chrome"));
+            return true;
+        });
+        onUi("displaySettings",()->toolbarAction("画面"));
+        onUi("resetZoom",this::resetZoom);
+        onUi("mouse",()->{
+            if(!activity.hasWindowFocus())return false;
+            verifyCrop(1,0);pointerAt(1032,572);
+            output.putBoolean("resetZoom",true);
+            mouseGestures((View)get(activity,"chrome"));render("desktop",root);
             return true;
         });
         onUi("disable",()->{
@@ -235,33 +388,53 @@ final class HandyInputProbe {
             output.putInt("imeGap",gap);
             output.putInt("keyTop",where[1]);
             if(gap<0||where[1]<4)throw new IllegalStateException("Keyboard overlap");
-            int top=where[1];
+            int top=where[1],left=where[0];
             View desk=(View)get(activity,"desktop");
             desk.getLocationOnScreen(where);
-            if(where[1]+desk.getHeight()>top)
+            if(where[1]+desk.getHeight()>top && where[0]+desk.getWidth()>left)
                 throw new IllegalStateException("Covered desktop");
+            output.putInt("previewPx",desk.getHeight());
+            output.putInt("previewWidthPx",desk.getWidth());
+            output.putBoolean("sideKeys",(Boolean)get(dock,"side"));
+            if(desk.getHeight()<getDp(30)||desk.getWidth()<getDp(100))
+                throw new IllegalStateException("Empty preview");
+            if(wide&&(!clickable(find(root,"看全图"))||
+                    ((View)get(activity,"videoLayer")).getScaleX()<1.5f))
+                throw new IllegalStateException("Auto reading not active");
             ime=live.onCreateInputConnection(new EditorInfo());
             if(ime==null||!ime.setComposingText("han",1)||!ime.setComposingText("hanzi",1))
                 throw new IllegalStateException("Cannot compose");
             render("keyboard",root);
             return true;
         });
-        click("magnify","看光标");
+        if(!wide)click("magnify","看光标");
         onUi("reading",()->{
             View scene=(View)get(activity,"videoLayer");
             float scale=scene.getScaleX();
             if(scale<1.5f || Math.abs(scene.getScaleY()-scale)>.01f)return false;
-            if((Float)get(get(activity,"desktop"),"readingScale")<=0)throw new IllegalStateException("PNG scale");
+            Object reading=get(get(activity,"desktop"),"reading");
+            if(reading==null || Math.abs((Float)call(reading,"factor")-scale)>.01f)
+                throw new IllegalStateException("PNG scale");
             output.putInt("zoomPercent",Math.round(scale*100));
             render("reading",root);
             return true;
         });
         click("uncrop","看全图");
+        if(wide) {
+            click("magnifyAgain","看光标");
+            click("uncropAgain","看全图");
+        }
         SystemClock.sleep(220);
         onUi("commit",()->{
             if(((View)get(activity,"videoLayer")).getScaleX()!=1f||
-                    (Float)get(get(activity,"desktop"),"readingScale")!=0f)
+                    get(get(activity,"desktop"),"reading")!=null)
                 throw new IllegalStateException("Stuck in zoom");
+            for(String name:new String[]{"放大编辑，打开批量输出","复制","粘贴","收起虚拟键盘"}) {
+                Button b=find(root,name);
+                Rect visible=new Rect();
+                if(!clickable(b)||!b.getGlobalVisibleRect(visible)||visible.width()!=b.getWidth()
+                        ||visible.height()!=b.getHeight())throw new IllegalStateException("Clipped shortcut");
+            }
             if(!ime.commitText("汉字",1)||!ime.finishComposingText()||!ime.commitText("A🙂",1))
                 throw new IllegalStateException("Cannot commit");
             return true;
@@ -270,8 +443,8 @@ final class HandyInputProbe {
             View pad=(View)get(get(activity,"overlay"),"pad");
             if(!pad.isShown()||!ime.setComposingText("old",1))return false;
             long t=SystemClock.uptimeMillis()-80;
-            finger(pad,t,0,0,115,125,1);
-            finger(pad,t,30,1,115,125,1);
+            touch(pad,t,0,MotionEvent.ACTION_DOWN,0,115,125);
+            touch(pad,t,30,MotionEvent.ACTION_UP,0,115,125);
             if(ime.commitText("迟到",1)||ime.finishComposingText())
                 throw new IllegalStateException("A stale word crossed a click");
             return true;
@@ -338,8 +511,65 @@ final class HandyInputProbe {
             if(!sheet.hasWindowFocus() || sheet.getHeight()==0)return false;
             EditText editor=(EditText)get(voice,"draft");
             if(!"测试草稿".contentEquals(editor.getText()))throw new IllegalStateException("Missing draft");
+            return true;
+        });
+        // Wait for the previous batch editor's IME to finish dismissing.
+        // A keyboard still sliding away is not the new speech editor's IME.
+        SystemClock.sleep(480);
+        onUi("speechEntryReady",()->{
+            Object voice=get(panel,"voice");
+            View sheet=(View)call(voice,"view");
+            EditText editor=(EditText)get(voice,"draft");
+            if(!sheet.hasWindowFocus()||editor.getRootWindowInsets().isVisible(WindowInsets.Type.ime()))
+                return false;
             render("speech",sheet);
-            editor.setText("测试草稿追加");
+            long now=SystemClock.uptimeMillis()-52;
+            touch(editor,now,0,MotionEvent.ACTION_DOWN,0,editor.getWidth()*.5f,getDp(14));
+            touch(editor,now,45,MotionEvent.ACTION_UP,0,editor.getWidth()*.5f,getDp(14));
+            return true;
+        });
+        onUi("speechIme",()->{
+            EditText editor=(EditText)get(get(panel,"voice"),"draft");
+            return editor.hasFocus()&&editor.getRootWindowInsets().isVisible(WindowInsets.Type.ime());
+        });
+        SystemClock.sleep(550);
+        onUi("speechType",()->{
+            Object voice=get(panel,"voice");
+            EditText editor=(EditText)get(voice,"draft");
+            if(!editor.hasFocus()||!editor.getRootWindowInsets().isVisible(WindowInsets.Type.ime()))return false;
+            editor.setSelection(editor.length());
+            InputConnection connection=editor.onCreateInputConnection(new EditorInfo());
+            if(connection==null||!connection.commitText("追加",1))throw new IllegalStateException("Speech keyboard");
+            return true;
+        });
+        SystemClock.sleep(200);
+        onUi("speechApply",()->{
+            Object voice=get(panel,"voice");
+            View sheet=(View)call(voice,"view");
+            EditText editor=(EditText)get(voice,"draft");
+            WindowInsets insets=editor.getRootWindowInsets();
+            android.view.WindowMetrics metrics=activity.getWindowManager().getCurrentWindowMetrics();
+            int bottom=metrics.getWindowInsets().getInsets(WindowInsets.Type.ime()).bottom;
+            if(!insets.isVisible(WindowInsets.Type.ime())||sheet.isLayoutRequested()||bottom==0) {
+                output.putString("stage","speechApply-state-"+insets.isVisible(WindowInsets.Type.ime())
+                        +"-pending"+sheet.isLayoutRequested()+"-keyboard"+bottom+"-draft"+editor.getHeight());
+                return false;
+            }
+            int limit=metrics.getBounds().bottom-bottom;
+            int[] where=new int[2];
+
+            for(View item:new View[]{editor, find(sheet,"关闭"),find(sheet,"应用到草稿")}) {
+                item.getLocationOnScreen(where);
+                Rect bounds=new Rect();
+                if(!item.isShown() || !item.getGlobalVisibleRect(bounds)||item.getHeight()<getDp(28)
+                        ||bounds.height()!=item.getHeight() || where[1]+item.getHeight()>limit) {
+                    output.putString("stage","speechApply-"+(item==editor?"draft":"action")+"-height"+item.getHeight()
+                            +"-visible"+bounds.height()+"-y"+where[1]+"-limit"+limit+"-scroll"+sheet.getScrollY());
+                    return false;
+                }
+            }
+            render("speechIme",sheet);
+            output.putInt("voiceHeight",editor.getHeight());
             return find(sheet,"应用到草稿").performClick();
         });
         onUi("restore",()->{

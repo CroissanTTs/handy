@@ -19,7 +19,7 @@ from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
-BUILD = 'RC 1'
+BUILD = 'RC 2'
 BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
 
 
@@ -198,7 +198,10 @@ class OneSessionReceiver(ViewReceiver):
                 self.scope.files and value.get('codec') in ('files-v1','files-v2'))
         if kind in ('move', 'move_abs', 'key', 'button', 'wheel', 'pointer_button', 'pointer_wheel', 'text'):
             return self.scope.control
-        if kind in ('roots', 'list', 'upload', 'download', 'finish'):
+        # Let the file service give a compatibility response for request_access.
+        # Dedicated PC sharing has no remote grant handler. Only options() can
+        # authorize volumes for the selected key before the session starts.
+        if kind in ('roots', 'list', 'upload', 'download', 'finish', 'request_access'):
             return self.scope.files
         return super().allows(value, reader=reader)
 
@@ -211,6 +214,7 @@ class Share:
     def __init__(self, root, folder, data):
         self.root, self.data = root, data
         self.server = self.rule = self.review = None
+        self.preparing = False
         self.selected, self.scope, self.file_scope = None, Access(), 'transfer'
         self.hub = None
         self.diagnostic = None
@@ -291,7 +295,7 @@ class Share:
         self.test_pad.bind('<KeyPress>',lambda _: self.pad_key())
         self.summary = line(area, '请在两端核对安全码。授权保存在「已授权的电脑」，可随时撤销。', 13, MUTED)
         self.totals = line(area, '已关闭键鼠和文件通道', 13, ACCENT)
-        self.action_hint = line(area, '选择「本次权限」可允许已配对设备控制电脑。', 13, MUTED)
+        self.action_hint = line(area, '在「本次权限」中选择文件传输，再选择「本机磁盘」，可浏览各盘文件。', 13, MUTED)
         self.controls()
         root.after(200, self.tick)
 
@@ -384,7 +388,8 @@ class Share:
         if not key:
             self.scope_info.config(text='仅显示    ·    新设备先核对安全码')
         else:
-            detail = {'read':'  ·  本机磁盘只读','write':'  ·  本机磁盘可上传'}.get(self.file_scope,'')
+            detail = {'read':'  ·  本机磁盘只读','write':'  ·  本机磁盘可上传',
+                      'transfer':'  ·  仅传输目录'}.get(self.file_scope,'') if self.scope.files else ''
             self.scope_info.config(text=f'仅本轮    ·    {key[:12].upper()}    ·    {self.scope.summary()}{detail}')
         self.start_btn.config(text='接收 7 分钟' if not self.selected else
                              ('允许键鼠和文件' if self.scope.files and self.scope.control else
@@ -392,8 +397,9 @@ class Share:
                               '允许文件  ·  7 分钟' if self.scope.files else '仅显示  ·  7 分钟'))
         self.totals.config(text=('键鼠已选' if self.scope.control else '键鼠关闭') +
                            ('    ·    文件已选' if self.scope.files else '    ·    文件关闭') + '    ·    剪贴板关闭')
-        self.action_hint.config(text='启动后请在 Mac 选择「显示与控制」。' if self.scope.control else
-                                '仅在本机明确允许键鼠后才能远程控制。')
+        self.action_hint.config(text='已选本机磁盘。接收后请在控制端的文件页选择磁盘和文件夹。'
+                                if self.file_scope in ('read', 'write') else
+                                '浏览各盘文件时，请在「本次权限」中选择文件传输，再选择「本机磁盘」。')
 
     def wait_for_pad(self):
         self.pad_visible(bool(self.selected and self.scope.control))
@@ -436,17 +442,19 @@ class Share:
                            font=('Microsoft YaHei UI', -15), fg=TEXT, bg=PANEL, selectcolor=BG,
                            activebackground=PANEL, activeforeground=ACCENT).pack(anchor='w', pady=4)
         text('键鼠可操作真实桌面，包括打开其他程序。只允许你信任的设备。', WARN)
+        text('文件范围    ·    浏览各盘文件需选择「本机磁盘」', ACCENT)
         files = ttk.Combobox(box, state='disabled', values=[
             '仅传输目录    ·    可上传和下载', '本机磁盘    ·    只读，可浏览和下载',
-            '本机磁盘    ·    可浏览、下载和上传新文件'])
+            '本机磁盘    ·    可浏览、下载并上传到可写目录'])
         files.current(0)
         files.pack(fill='x', pady=(2,5))
         def toggle_files(*_):
             enabled = permission.get() in ('files','both')
             files.configure(state='readonly' if enabled else 'disabled')
-            files.current(0)
+            if not enabled:
+                files.current(0)
         permission.trace_add('write', toggle_files)
-        text('本机磁盘包含私人文件，受 Windows 权限限制。停止接收即收回。', WARN, 13)
+        text('包含本机及可移动磁盘上的私人文件，受 Windows 权限限制。停止接收即收回。', WARN, 13)
         text('控制时仅统计操作次数，无键值、文字和坐标。不写入日志。', MUTED, 13)
         note = tk.Label(box, text='请选择设备名称和公钥前缀。', fg=ACCENT, bg=PANEL)
         note.pack(anchor='w', pady=6)
@@ -489,7 +497,10 @@ class Share:
             else:
                 server = OneSessionReceiver(self.data, bind, peer, selected=self.selected, scope=self.scope,
                                             file_scope=self.file_scope)
-            server.start()
+            if grant:
+                server.reserve_endpoint()
+            else:
+                server.start()
         except Exception as error:
             self.set_scope()
             busy = getattr(error, 'winerror', None) in (10048,10013)
@@ -507,10 +518,14 @@ class Share:
         self.rule_info.config(text='本次未更改防火墙。')
         if grant:
             try:
+                self.preparing = True
                 self.rule = TemporaryRule(bind, peer)
-                self.rule_info.config(text='正在核实临时放行…')
+                self.head.config(text='请确认本次网络授权')
+                self.hint.config(text='端口已保留，确认放行前不会接收连接。')
+                self.rule_info.config(text='仅本次、仅所选设备。取消管理员确认将停止共享。')
             except (OSError, ValueError, AttributeError):
-                self.rule_info.config(text='未能请求临时放行。请检查程序完整性。')
+                self.stop('未能请求临时放行')
+                self.rule_info.config(text='接收未启动，请检查程序完整性和网络设置。')
         self.controls()
 
     def decide(self, allow):
@@ -527,6 +542,7 @@ class Share:
         self.controls()
 
     def stop(self, reason='已停止共享'):
+        self.preparing = False
         last = self.server
         if self.server:
             self.server.stop()
@@ -589,7 +605,15 @@ class Share:
             self.rule_info.config(text=text)
             if done:
                 self.rule = None
+                if self.server:
+                    self.stop('授权未完成' if self.preparing else '临时授权已结束')
                 self.controls()
+            elif self.server and self.preparing and self.rule.enforced:
+                try:
+                    self.server.start()
+                    self.preparing = False
+                except Exception:
+                    self.stop('接收启动失败')
         if self.closing and not self.rule:
             self.root.destroy()
             return
@@ -617,8 +641,10 @@ class Share:
                 title, hint = '等待画面确认', '请查看 Mac 的画面和解码提示。'
             elif counts['paired']:
                 title, hint = '已允许仅显示', '在 Mac 完成确认并连接。'
+            elif self.preparing:
+                title, hint = '正在核实临时放行', '请确认一次管理员提示。放行前不会接收连接。'
             elif self.rule and not self.rule.enforced:
-                title, hint = '正在核实临时放行', '请先在 Windows 完成管理员确认。'
+                title, hint = '正在核实临时放行', '正在核对本次规则是否仍有效。'
             elif self.selected:
                 title, hint = '仅等待所选电脑', '使用已配对设备的普通「连接」。本轮不会接受新的配对。'
             else:

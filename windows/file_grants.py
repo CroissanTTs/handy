@@ -72,6 +72,7 @@ class Ticket:
     generation: object
     scope: str
     writable: bool
+    review_epoch: object
 
     def check(self):
         if self.grants.current(self.principal) is not self.generation:
@@ -84,8 +85,9 @@ class FileGrants:
         self._clock = clock
         self._lock = threading.RLock()
         self._active = {}
+        self._review_epoch = object()
 
-    def allow(self, cert, *, writable, seconds, lease=None, label=''):
+    def allow(self, cert, *, writable, seconds, lease=None, label='', review=None):
         key = identity(cert)
         if (type(writable) is not bool or type(seconds) is not int or not 1 <= seconds <= 3600
                 or (key[0] == 'pc' and (lease is None or lease.public != cert))
@@ -94,10 +96,20 @@ class FileGrants:
         if lease is not None:
             lease.check(refresh=True)
         with self._lock:
+            # A pending local review must not revive an old or replaced permission.
+            if review is not None and (review.grants is not self or review.principal != key
+                    or review.review_epoch is not self._review_epoch
+                    or self.current(key) is not review.generation):
+                raise PermissionError('待核对的文件权限已改变')
+            self._review_epoch = object()
             self._active[key] = Grant(writable, self._clock() + seconds, lease, label)
+            if review is not None:
+                # Bind the exact new generation while still holding the grant lock.
+                return self.bind(cert, 'files-v2')
 
     def revoke(self, cert=None):
         with self._lock:
+            self._review_epoch = object()
             if cert is None:
                 self._active.clear()
             else:
@@ -108,6 +120,7 @@ class FileGrants:
         with self._lock:
             if expected is None or self.current(key) is not expected:
                 return False
+            self._review_epoch = object()
             del self._active[key]
             return True
 
@@ -130,9 +143,10 @@ class FileGrants:
 
     def bind(self, cert, codec):
         key = identity(cert)
-        grant = self.current(key)
-        scope = 'device' if grant is not None and codec == 'files-v2' else 'transfer'
-        return Ticket(self, key, grant, scope, grant.writable if grant is not None else True)
+        with self._lock:
+            grant = self.current(key)
+            scope = 'device' if grant is not None and codec == 'files-v2' else 'transfer'
+            return Ticket(self, key, grant, scope, grant.writable if grant is not None else True, self._review_epoch)
 
 
 def authorize_device(receiver, device, *, writable, seconds=900):

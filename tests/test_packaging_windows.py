@@ -142,9 +142,9 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.13.0-rc.1'
-    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.13.0-rc.1'
-    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.13.0-rc.1'
+    assert release.BUILD == '0.13.0-rc.2'
+    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.13.0-rc.2'
+    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.13.0-rc.2'
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
         assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
 
@@ -157,6 +157,10 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, pc, monkeypat
         assert kwargs['check'] and kwargs['creationflags'] & 0x08000000
         commands.append(args)
     monkeypatch.setattr(subprocess, 'run', invoke)
+    def helper(root, scratch):
+        assert not pc
+        return ['--add-data', str(scratch/'HandyNetwork.exe')+';HandyNetwork']
+    monkeypatch.setattr(release, 'network_helper', helper)
     release.freeze(tmp_path, tmp_path/'scratch', tmp_path/'bin', program, pc)
     command, = commands
     assert '--windowed' in command and '--onedir' in command and 'av' in command
@@ -166,6 +170,7 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, pc, monkeypat
         assert 'handy-share-temporary.ps1' in command[command.index('--add-data') + 1]
     else:
         assert command[-1] == 'windows/host.py' and 'pystray._win32' in command
+        assert command[command.index('--add-data')+1].endswith('HandyNetwork.exe;HandyNetwork')
 
 
 @pytest.mark.parametrize('pc,with_voice', [(True, True), (True, False), (False, True), (False, False)])
@@ -178,7 +183,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.13.0-rc.1.md', b'new release')
+    put(tmp_path/'docs/release-0.13.0-rc.2.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -194,7 +199,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.13.0-rc.1.md']}
+            'source/' + name for name in files + ['docs/release-0.13.0-rc.2.md']}
         if not pc:
             assert {'start.cmd', 'firewall.ps1'} <= entries
             assert z.read(prefix + 'README.md') == b'new release'

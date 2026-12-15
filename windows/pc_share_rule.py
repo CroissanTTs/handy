@@ -9,7 +9,7 @@ import uuid
 
 
 SCRIPT = 'handy-share-temporary.ps1'
-SCRIPT_SHA = 'b477c8e7e2dd9b918e1c1822f499aad4a4968ed37cf9f47d0d59aba220c5379f'
+SCRIPT_SHA = '43f7198ad30dcbb44052270159418e8bfb2dddba326c4fe659d8d205b4bb89b3'
 
 
 def verified(data):
@@ -47,7 +47,7 @@ def powershell():
 
 
 class TemporaryRule:
-    """Call only after explicit opt-in, with the specified listener already open.
+    """Call only after explicit opt-in, with an exclusive reservation, before listen().
 
     Only the short-lived helper requests elevation. Never terminate the helper:
     it owns cleanup, even if the window closes or its listener process dies.
@@ -62,7 +62,7 @@ class TemporaryRule:
                         '-PeerIP', peer, '-Mode']
         self.lock = locked_script(path)
         self.probe = None
-        self.next_probe = time.monotonic() + 1.5
+        self.next_probe = time.monotonic() + 1.0
         self.enforced = False
         try:
             self.process = self._launch('Request')
@@ -75,22 +75,22 @@ class TemporaryRule:
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=subprocess.CREATE_NO_WINDOW, shell=False)
 
-    def poll(self, listening):
+    def poll(self, active):
         code = self.process.poll()
         if code is not None:
             self.lock.close()
             if code == 5:
                 return True, '请在防火墙中核查本次规则 Handy-Share-' + self.token
-            if code or listening:
+            if code or active:
                 return True, '未能保持临时放行，请检查管理员确认及 Tailscale 专用网络配置。'
             return True, '临时规则已清除。'
-        if not listening:
+        if not active:
             return False, '正在等待本次放行结束，请完成或取消管理员确认。'
         now = time.monotonic()
         if self.probe is not None and self.probe.poll() is not None:
             self.enforced = self.probe.returncode == 0
             self.probe = None
-            self.next_probe = now + (30 if self.enforced else 4)
+            self.next_probe = now + (30 if self.enforced else 0.8)
         if self.probe is None and now >= self.next_probe:
             try:
                 self.probe = self._launch('Query')

@@ -12,8 +12,9 @@ from tkinter import filedialog, messagebox, ttk
 
 from windows import file_transfer, pc_fingerprint, pc_pairing
 from windows.office_budget import ALLOWED_RATES
-from windows.pc_client import (AuthorizationRequired, CertificateChanged, FilePage, Location, Peer, PeerError,
-                               RemoteRejection, StreamLost, UploadUnconfirmed, address_of, discover, transient)
+from windows.pc_client import (AccessRevoked, AuthorizationRequired, CertificateChanged, FilePage, IdentityChanged,
+                               Location, Peer, PeerError, RemoteRejection, StreamLost, UploadUnconfirmed,
+                               address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
 
@@ -132,7 +133,7 @@ class AccessForm:
         for key, label in (
             ('view', '共享主屏幕'),
             ('control', '允许键鼠、文字输入与显示适配'),
-            ('files', '允许上传和下载传输文件夹中的文件'),
+            ('files', '文件传输（默认仅传输目录，浏览本机磁盘须另行批准）'),
             ('clipboard', '允许桌面连接期间读写剪贴板（含文件）'),
         ):
             value = self.flags[key] = tk.BooleanVar(parent, getattr(access, key))
@@ -280,11 +281,13 @@ class Job:
         self.note = '正在连接…'
         self.stop_text = '取消'
         self.fraction = self.last = 0
+        self.batch = 0, 1
         self.done = threading.Event()
         self.error = self.result = None
         self.retryable = False
         self.rejected = False
         self.authorization_required = False
+        self.access_changed = False
         self.changed = None
         self.resume = None
 
@@ -295,6 +298,7 @@ class Job:
                 self.retryable = transient(exc)
                 self.rejected = isinstance(exc, RemoteRejection)
                 self.authorization_required = isinstance(exc, AuthorizationRequired)
+                self.access_changed = isinstance(exc, (AccessRevoked, AuthorizationRequired, IdentityChanged))
                 if isinstance(exc, CertificateChanged):
                     self.changed = (exc.current, exc.previous)
                 self.error = connection_error(exc, peer.phase) if getattr(peer, 'on_stage', None) else message(exc)
@@ -312,8 +316,11 @@ class Job:
         now = time.monotonic()
         if now - self.last > .08 or count == total:
             self.last = now
-            self.fraction = count / total if total else 1
-            self.note = f'{name[:36]}    {size_text(count)} / {size_text(total)}    {self.fraction:.0%}'
+            complete, files = self.batch
+            current = count / total if total else 1
+            self.fraction = (complete + current) / files
+            prefix = f'第 {complete + 1}/{files} 个    ' if files > 1 else ''
+            self.note = prefix + f'{name[:36]}    {size_text(count)} / {size_text(total)}    {current:.0%}'
 
 
 class Hub:
@@ -688,7 +695,8 @@ class Hub:
             self.switch(viewer)
             return
         if mode == 'files' and (viewer or ip in self.transfers):
-            self.files(ip, expected_pin=viewer.job.peer.fingerprint if viewer else None)
+            self.files(ip, expected_pin=viewer.job.peer.fingerprint if viewer else None,
+                       expected_public_id=viewer.job.peer.public_id if viewer else None)
             return
         if viewer or ip in self.retries:
             self.note.set('请先取消这台电脑的重连' if not viewer else '请先断开这台电脑的桌面连接')
@@ -724,22 +732,24 @@ class Hub:
             if mode == 'desktop':
                 desk.run(config)
             elif mode == 'files':
-                return peer.browse()
+                return peer.places()
         self.config = config
         self.job = Job(peer, operation)
         self.job.resume = resume
         self.cancel_button.state(['!disabled'])
 
-    def files(self, address, listing=None, paths=None, *, expected_pin=None):
+    def files(self, address, listing=None, paths=None, *, expected_pin=None, expected_public_id=None):
         if self.closed:
             return
         dialog = self.transfers.get(address)
         if dialog is None:
-            dialog = self.transfers[address] = Transfers(self, address, listing, paths, expected_pin=expected_pin)
+            dialog = self.transfers[address] = Transfers(self, address, listing, paths, expected_pin=expected_pin,
+                                                        expected_public_id=expected_public_id)
         else:
             dialog.window.deiconify()
             dialog.window.lift()
-            if expected_pin and dialog.expected_pin != expected_pin:
+            if ((expected_pin and dialog.expected_pin != expected_pin)
+                    or (expected_public_id and dialog.expected_public_id != expected_public_id)):
                 dialog.note.set('设备身份已变化，请关闭此窗口并重新连接')
                 return
             if paths:
@@ -786,7 +796,8 @@ class Hub:
                 elif job.error and (job.authorization_required or job.changed):
                     self._offer(job)
                 if not job.error and self.mode == 'files':
-                    self.files(job.peer.address, job.result, expected_pin=job.peer.fingerprint)
+                    self.files(job.peer.address, job.result, expected_pin=job.peer.fingerprint,
+                               expected_public_id=job.peer.public_id)
             elif self.desktop and not self.desktop.frames.empty():
                 desktop = self.desktop
                 self.job = self.desktop = None
@@ -812,29 +823,46 @@ class Hub:
 
 class Transfers:
     expected_pin = None
+    expected_public_id = None
     location = None
     roots = ()
     directories = frozenset()
     writable = True
+    has_v2 = False
     page = None
+    pending = ()
+    report = ()
+    previous_offsets = ()
 
-    def __init__(self, hub, address, listing=None, paths=None, *, expected_pin=None, offset=0):
+    @cached_property
+    def queued(self):
+        # Keep exact root ids and components for every item, never a display path.
+        return {}
+
+    def __init__(self, hub, address, listing=None, paths=None, *, expected_pin=None,
+                 expected_public_id=None, offset=0, previous_offsets=()):
         self.hub, self.address = hub, address
         self.expected_pin = expected_pin
+        self.expected_public_id = expected_public_id
         self.registry_key = address
         self.window, body = panel(hub.window, '文件传输  ·  ' + address)
-        self.window.geometry('850x615')
-        self.window.minsize(765,530)
+        self.window.geometry('910x650')
+        self.window.minsize(800,565)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.offset = offset
+        self.previous_offsets = previous_offsets
+        self.writable = False
         self.job = None
         self.closed = False
         self.drops = queue.SimpleQueue()
+        self.entries = {}
         heading = row(body)
-        line(heading, '文件传输', 18, TEXT).pack(side='left')
-        line(heading, '     ' + address).pack(side='left')
+        line(heading, '被控端文件', 18, TEXT).pack(side='left')
         button(heading, '新窗口', self.duplicate, side='right')
         button(heading, '刷新位置', self.reload, side='right')
+        self.access_btn = button(heading, '申请磁盘访问…', self.ask_access, True, side='right')
+        self.access_btn.state(['disabled'])
+        line(heading, '     ' + address).pack(side='left', fill='x', expand=True)
         nav = row(body, 10)
         self.volume = ttk.Combobox(nav, state='disabled', width=20)
         self.volume.pack(side='left', padx=(0,8))
@@ -845,26 +873,46 @@ class Transfers:
         self.path = tk.StringVar(self.window, '读取位置中…')
         self.breadcrumb = ttk.Entry(nav, state='readonly', textvariable=self.path)
         self.breadcrumb.pack(side='left', fill='x', expand=True, padx=(0,6))
+        self.tip = tk.StringVar(self.window)
+        line(body, '', textvariable=self.tip).pack(fill='x', pady=(0, 8))
         self.note = tk.StringVar(self.window)
-        line(body, '', 10, MINT, textvariable=self.note, wraplength=660).pack(side='bottom', fill='x', pady=(10, 0))
+        line(body, '', 10, MINT, textvariable=self.note, wraplength=730).pack(side='bottom', fill='x', pady=(4, 0))
         # Keep the original or confirmed name visible during a read-only refresh.
         self.receipt = tk.StringVar(self.window)
-        line(body, '', 10, TEXT, textvariable=self.receipt, wraplength=660).pack(side='bottom', fill='x')
-        self.progress = ttk.Progressbar(body, maximum=1)
-        self.progress.pack(side='bottom', fill='x', pady=(12, 0))
+        line(body, '', 10, TEXT, textvariable=self.receipt).pack(side='bottom', fill='x')
+        status = tk.Frame(body, bg=BG)
+        status.pack(side='bottom', fill='x', pady=(8, 2))
+        self.stop = button(status, '取消', self.cancel, side='right')
+        self.stop.state(['disabled'])
+        self.result_btn = button(status, '传输结果…', self.results, side='right')
+        self.result_btn.state(['disabled'])
+        self.progress = ttk.Progressbar(status, maximum=1)
+        self.progress.pack(side='left', fill='x', expand=True, padx=(0, 12))
+        send = tk.Frame(body, bg=BG)
+        send.pack(side='bottom', fill='x', pady=(8, 0))
+        button(send, '选择本地文件…', self.pick)
+        self.upload_btn = button(send, '上传到此目录…', self.confirm_upload, True, side='right')
+        self.clear_btn = button(send, '清空', lambda: self.stage_upload(()), side='right')
+        self.source = tk.StringVar(self.window)
+        line(send, '', 10, TEXT, textvariable=self.source).pack(side='left', fill='x', expand=True, padx=6)
+        self.stage_upload(())
         bar = tk.Frame(body, bg=BG)
         bar.pack(side='bottom', fill='x')
-        self.upload_btn = button(bar, '上传文件', self.pick, True)
-        self.upload_btn.state(['disabled'])
-        button(bar, '打开 / 下载', self.download)
-        self.stop = button(bar, '取消', self.cancel)
-        self.stop.state(['disabled'])
-        self.next = button(bar, '下一页', lambda: self.refresh(self.offset + file_transfer.PAGE_SIZE), side='right')
-        self.prev = button(bar, '上一页', lambda: self.refresh(max(0, self.offset - file_transfer.PAGE_SIZE)), side='right')
-        self.items = table(body, ('name','size'), ('名称    ·    双击进入文件夹或下载','大小'))
+        self.download_btn = button(bar, '下载所选…', self.download, True)
+        self.all_btn = button(bar, '全选本页', self.select_all)
+        self.add_btn = button(bar, '加入清单', self.add_files)
+        self.queue_btn = button(bar, '下载清单 (0)', self.review)
+        self.next = button(bar, '下一页', self.forward, side='right')
+        self.prev = button(bar, '上一页', self.back, side='right')
+        self.next.state(['disabled'])
+        self.prev.state(['disabled'])
+        self.items = table(body, ('name','size'), ('名称','大小'))
+        self.items.configure(selectmode='extended')
         self.items.tag_configure('folder', foreground=MINT)
         self.items.bind('<Return>', lambda e: self.download())
         self.items.bind('<BackSpace>', lambda e: self.parent())
+        self.items.bind('<Control-a>', self.select_all)
+        self.items.bind('<<TreeviewSelect>>', self.selection_changed)
         self.items.bind('<Double-1>', lambda e: self.download() if self.items.identify_row(e.y) else None)
         self.window.update_idletasks()
         self.native = WindowMessages(self.window, self.drops.put)
@@ -880,66 +928,128 @@ class Transfers:
         if not isinstance(listing, FilePage):
             # A legacy post-upload refresh returns only the rows and more flag.
             rows, more = listing
-            listing = FilePage(self.location, self.roots, rows, more, self.writable)
+            listing = FilePage(self.location, self.roots, rows, more, self.writable or not self.roots)
         self.page = listing
+        if not self.offset:
+            self.previous_offsets = ()
         self.location, self.roots, self.writable = listing.location, listing.roots, listing.writable
+        self.has_v2 = self.has_v2 or bool(self.roots)
         rows, more = listing.rows, listing.more
+        places = listing.is_places
+        count = sum(r.key != 'transfer' for r in self.roots)
         if hasattr(self, 'volume'):
-            self.upload_btn.state(['!disabled' if self.writable else 'disabled'])
+            self.access_btn.state(['!disabled' if self.roots else 'disabled'])
+            self.upload_btn.state(['!disabled' if self.pending and self.writable else 'disabled'])
             self.volume.configure(values=[item.name + ('' if item.writable else ' · 只读') for item in self.roots],
                                   state='readonly' if self.roots else 'disabled')
-            if self.roots:
-                self.volume.current(next(i for i,r in enumerate(self.roots) if r.key == self.location.root))
-            else:
-                self.volume.set('传输目录 · 兼容模式')
-            self.up.state(['!disabled' if self.location and self.location.path else 'disabled'])
+            self.show_volume()
+            self.up.state(['!disabled' if self.location else 'disabled'])
             self.path.set(self.where())
             self.breadcrumb.xview_moveto(1)
+            self.items.heading('name', text='被控端位置' if places else '名称')
+            self.items.heading('size', text='权限' if places else '大小')
+            page = len(self.previous_offsets) + 1 if self.previous_offsets else self.offset // file_transfer.PAGE_SIZE + 1
+            self.tip.set('双击位置或选中后点「打开位置」。选择本地文件后，进入目标文件夹即可上传。'
+                         if places else f'第 {page} 页  ·  {len(rows)} 项'
+                         '     双击进入文件夹，Ctrl / Shift 多选文件。跨页或跨目录下载请先加入清单。')
         self.items.delete(*self.items.get_children())
+        self.entries = {}
         self.directories = {name for name, size in rows if size is None}
-        for name, size in rows:
-            self.items.insert('', 'end', values=(name, '文件夹' if size is None else size_text(size)),
+        if places:
+            for index, root in enumerate(self.roots):
+                kind = '传输目录' if root.key == 'transfer' else root.name
+                self.items.insert('', 'end', iid=f'place{index}', values=(
+                    kind, '可下载、上传' if root.writable else '只读，可下载'), tags=('folder',))
+                self.entries[f'place{index}'] = root
+        for index, (name, size) in enumerate(rows):
+            self.entries[f'file{index}'] = name, size
+            self.items.insert('', 'end', iid=f'file{index}', values=(name, '文件夹' if size is None else size_text(size)),
                               tags=('folder',) if size is None else ())
         self.next.state(['!disabled' if more else 'disabled'])
         self.prev.state(['!disabled' if self.offset else 'disabled'])
-        hint = ('当前只读，可下载。' if not self.writable else
-                '同名文件自动编号。' if any(r.key != 'transfer' for r in self.roots) else
-                '需浏览磁盘时，请在被控端临时开放后刷新位置。')
-        self.note.set(f'第 {self.offset // file_transfer.PAGE_SIZE + 1} 页，{len(rows)} 项。{hint}')
+        self.selection_changed()
+        if not self.roots:
+            hint = '兼容模式仅支持传输目录。浏览磁盘需要接收端支持新版文件访问。'
+        elif not count:
+            hint = '目前仅开放传输目录。请点「申请磁盘访问」，或在被控端手动开放磁盘后刷新位置。'
+        elif places:
+            hint = f'已开放 {count} 个磁盘或位置。请选择要浏览的磁盘。'
+        elif self.writable:
+            hint = '可下载，也可上传到当前目录。同名文件自动编号，保留原件。'
+        else:
+            hint = '本位置只读，可下载。上传请切换可写位置或申请上传权限。'
+        self.note.set(hint)
+
+    def show_volume(self):
+        if self.location:
+            self.volume.current(next(i for i,r in enumerate(self.roots) if r.key == self.location.root))
+        else:
+            self.volume.set('选择位置…' if self.roots else '传输目录 · 兼容模式')
 
     def where(self):
         if not self.location:
-            return '传输目录'
+            return '被控端的磁盘和目录' if self.roots else '传输目录'
         name = next((r.name for r in self.roots if r.key == self.location.root), self.location.root)
         return name.rstrip('/\\') + '/' + '/'.join(self.location.path)
 
     def duplicate(self):
-        if self.closed or not self.expected_pin:
+        if self.closed or not self.expected_pin or not self.page:
             return
-        other = Transfers(self.hub, self.address, self.page, expected_pin=self.expected_pin, offset=self.offset)
+        other = Transfers(self.hub, self.address, self.page, expected_pin=self.expected_pin,
+                          expected_public_id=self.expected_public_id, offset=self.offset,
+                          previous_offsets=self.previous_offsets)
         other.registry_key = object()
         self.hub.transfers[other.registry_key] = other
 
     def parent(self):
         if self.location and self.location.path:
             self.navigate(self.location.parent())
+        elif self.location:
+            self.reload()
 
     def choose_volume(self, _=None):
         index = self.volume.current()
-        if self.location and 0 <= index < len(self.roots):
+        if 0 <= index < len(self.roots):
             selected = self.roots[index].key
-            self.volume.current(next(i for i,r in enumerate(self.roots) if r.key == self.location.root))
+            self.show_volume()
             self.navigate(Location(selected))
 
     def reload(self):
-        self.navigate(None)
+        self.navigate(None, places=True)
 
-    def navigate(self, location, offset=0):
+    def forward(self):
+        if self.page and self.page.more:
+            self.refresh(self.page.next_offset or self.offset + file_transfer.PAGE_SIZE)
+
+    def back(self):
+        if self.offset:
+            self.refresh(self.previous_offsets[-1] if self.previous_offsets else
+                         max(0, self.offset - file_transfer.PAGE_SIZE))
+
+    def navigate(self, location, offset=0, *, places=False, refresh=False):
         roots = self.roots
+        legacy = not self.has_v2
+        flat = location is None and self.page is not None and not roots
+        def operation(job):
+            if places:
+                return job.peer.places(legacy=legacy)
+            if flat:
+                rows, more = job.peer.listing(offset)
+                return FilePage(None, (), rows, more, True, offset + len(rows) if more else None)
+            return job.peer.browse(location, offset, roots=roots, refresh=refresh)
+
         def done(job):
-            if self.succeeded(job):
+            if job.peer.cancelled.is_set() and not job.rejected:
+                self.note.set('已取消读取目录')
+            elif self.succeeded(job):
                 if not self.expected_pin:
                     self.expected_pin = job.peer.fingerprint
+                if not self.expected_public_id:
+                    self.expected_public_id = job.peer.public_id
+                if offset > self.offset:
+                    self.previous_offsets += (self.offset,)
+                elif offset < self.offset:
+                    self.previous_offsets = self.previous_offsets[:-1]
                 self.offset = offset
                 self.display(job.result)
             elif self.page is None:
@@ -950,7 +1060,7 @@ class Transfers:
                         self.drops.get_nowait()
                     except queue.Empty:
                         break
-        self.run(lambda job: job.peer.browse(location, offset, roots=roots), done)
+        self.run(operation, done)
 
     def run(self, operation, complete):
         if self.closed:
@@ -964,6 +1074,7 @@ class Transfers:
         self.complete = complete
         peer = Peer(self.hub.data, self.address)
         peer.expected_pin = self.expected_pin
+        peer.expected_public_id = self.expected_public_id
         self.job = Job(peer, operation)
 
     def succeeded(self, job):
@@ -976,35 +1087,148 @@ class Transfers:
         return False
 
     def refresh(self, offset=0):
-        self.navigate(self.location, offset)
+        if (self.page and self.page.is_places) or (self.page is None and not self.writable):
+            self.reload()
+        else:
+            self.navigate(self.location, offset, refresh=not offset and self.location is not None)
+
+    def invalidate(self):
+        # A removed volume must not remain a selectable destination. Keep
+        # confirmed receipts and the queue, but require fresh roots for either direction.
+        self.writable = False
+        self.page = self.location = None
+        self.roots = ()
+        self.offset = 0
+        self.previous_offsets = ()
+        self.entries = {}
+        self.directories = frozenset()
+        self.items.delete(*self.items.get_children())
+        self.next.state(['disabled'])
+        self.prev.state(['disabled'])
+        if hasattr(self, 'volume'):
+            self.volume.configure(values=(), state='disabled')
+            self.volume.set('请刷新位置')
+            self.up.state(['disabled'])
+            self.upload_btn.state(['disabled'])
+            self.path.set('请重新读取被控端位置')
+            self.tip.set('文件权限或设备身份已变化。请刷新位置，未完成的文件不会自动重传。')
+        self.selection_changed()
+
+    def ask_access(self):
+        if self.closed or self.job or not self.has_v2:
+            return
+        box = tk.Toplevel(self.window, bg=BG, padx=22, pady=18)
+        box.title('申请磁盘访问')
+        box.transient(self.window)
+        box.resizable(False, False)
+        line(box, '申请访问被控端磁盘', 15, TEXT).pack(fill='x')
+        line(box, self.address, wraplength=420).pack(fill='x', pady=(4, 12))
+        mode = tk.BooleanVar(box, False)
+        for writable, label in ((False, '只读，浏览和下载文件'),
+                                (True, '也可将本地文件上传到被控端的可写目录')):
+            ttk.Radiobutton(box, text=label, variable=mode, value=writable).pack(anchor='w', pady=4)
+        line(box, '需在被控端确认。批准后只刷新位置，上传仍需选择目录并确认。', wraplength=420).pack(
+            fill='x', pady=(12, 4))
+        line(box, '若不支持申请，请在 Windows「文件访问」、Handy PC「本次权限」或 Mac「共享此 Mac」中开放磁盘。',
+             wraplength=420).pack(fill='x')
+
+        def send():
+            writable = mode.get()
+            box.destroy()
+            self.request_access(writable)
+
+        actions = row(box, (16, 0))
+        button(actions, '发送申请', send, True, side='right')
+        button(actions, '取消', box.destroy, side='right')
+        box.bind('<Escape>', lambda _: box.destroy())
+        box.grab_set()
+
+    def request_access(self, writable):
+        if self.closed or self.job or not self.has_v2:
+            return
+        granted = None
+
+        def operation(job):
+            nonlocal granted
+            job.stop_text = '取消申请'
+            granted = job.peer.request_access(writable, job.report)
+            job.stop_text = '停止刷新'
+            job.report('对方已批准，正在重新读取位置…')
+            if not job.peer.cancelled.is_set():
+                return job.peer.places(legacy=False)
+
+        def done(job):
+            if granted is None:
+                self.succeeded(job)
+                if job.peer.cancelled.is_set() and not job.rejected:
+                    self.note.set('已取消等待。请刷新位置核对当前授权。')
+                return
+            if job.result is None:
+                self.invalidate()
+                self.note.set('对方已批准，请重新刷新位置。' + (job.error or ''))
+                return
+            self.offset = 0
+            self.display(job.result)
+            if any(r.key != 'transfer' for r in self.roots):
+                mode = '浏览、下载和上传' if granted else '只读访问'
+                self.note.set(f'被控端已批准{mode}。请选择磁盘和目录。')
+            else:
+                self.note.set('被控端已批准，但暂未列出磁盘。请核对被控端的可用磁盘并刷新位置。')
+
+        self.run(operation, done)
 
     def pick(self):
         if not self.job and not self.closed:
-            paths = filedialog.askopenfilenames(parent=self.window, title='上传到 ' + self.address + '  ·  ' + self.where())
+            paths = filedialog.askopenfilenames(parent=self.window, title='选择要上传的本地文件（可多选）')
             if paths and not self.closed:
-                self.upload(paths)
+                self.drop(paths)
 
     def drop(self, paths):
         if self.closed:
             return
         if isinstance(paths, str):
             self.note.set(paths)
-        elif not self.writable:
-            self.note.set('当前目录不可上传，请刷新位置')
-        elif not self.job and messagebox.askyesno('上传文件', f'将 {len(paths)} 个文件上传到 {self.address} 的 {self.where()} ？', parent=self.window):
-            if not self.closed:
-                self.upload(paths)
-        elif not self.closed and not self.job and not self.items.get_children():
-            self.refresh()
+        elif self.job:
+            self.drops.put(paths)
+        elif paths:
+            self.stage_upload(tuple(dict.fromkeys(self.pending + tuple(map(Path, paths)))))
+            self.note.set('请进入被控端的目标目录，再点「上传到此目录」。' if self.writable or not self.location else
+                          '当前位置只读，请选择可写目录或申请上传权限。')
+
+    def stage_upload(self, paths):
+        self.pending = paths
+        if hasattr(self, 'source'):
+            label = f'已选 {len(paths)} 个本地文件    ' + paths[-1].name if paths else '也可将文件拖到此窗口'
+            self.source.set(label)
+            self.clear_btn.state(['!disabled' if paths else 'disabled'])
+            self.upload_btn.state(['!disabled' if paths and self.writable else 'disabled'])
+
+    def confirm_upload(self):
+        if self.closed or self.job or not self.pending or not self.writable:
+            return
+        paths, page = self.pending, self.page
+        if page is None or page.is_places:
+            return
+        where = self.where()
+        preview = '\n'.join(str(path) for path in paths[:4])
+        if len(paths) > 4:
+            preview += f'\n另有 {len(paths) - 4} 个文件'
+        message = (f'将 {len(paths)} 个本地文件上传到以下目录？\n\n被控端    {self.address}\n'
+                   f'目标目录    {where}\n\n{preview}\n\n同名文件会自动编号，已有文件将保留。')
+        if (messagebox.askyesno('确认上传目录', message, parent=self.window, default='no')
+                and not self.closed and not self.job and self.page is page and self.pending is paths):
+            self.stage_upload(())
+            self.upload(paths)
 
     def upload(self, paths):
         if self.closed or self.job or not paths:
             return
-        if not self.writable:
+        if not self.writable or (self.page and self.page.is_places):
             self.note.set('当前目录只读，请在被控端调整权限')
             return
         location, roots = self.location, self.roots
         paths = tuple(paths)
+        destination = self.address + '    ' + self.where()
         self.receipt.set('')
         saved = []
         unconfirmed = None
@@ -1020,6 +1244,7 @@ class Transfers:
                 if job.peer.cancelled.is_set():
                     return
                 job.stop_text = '取消上传'
+                job.batch = len(saved), len(paths)
                 job.report(f'正在上传第 {len(saved) + 1}/{len(paths)} 个文件…')
                 try:
                     saved.append(job.peer.upload(path, job.progress, waiting=waiting, location=location))
@@ -1033,13 +1258,15 @@ class Transfers:
                 return job.peer.browse(location, roots=roots) if location else job.peer.listing()
 
         def done(job):
+            self.record(job, '上传', destination, tuple(map(str, paths)), saved, unconfirmed=unconfirmed)
             if unconfirmed:
                 prefix = f'已保存 {len(saved)} 个文件。' if saved else ''
                 self.receipt.set(prefix + '待核对原文件名  ' + unconfirmed)
                 self.note.set(job.error)
                 return
             if saved:
-                self.receipt.set(f'已保存 {len(saved)} 个文件    ' + saved[-1])
+                rest = f'，另有 {len(paths) - len(saved)} 个未完成' if len(saved) < len(paths) else ''
+                self.receipt.set(f'已保存 {len(saved)} 个文件{rest}    ' + saved[-1])
             if len(saved) == len(paths) and job.result is None:
                 self.note.set('已停止刷新，保存结果不受影响。' if job.peer.cancelled.is_set()
                               else '文件已保存，列表刷新失败。请手动刷新。')
@@ -1049,10 +1276,92 @@ class Transfers:
 
         self.run(operation, done)
 
+    def selected_names(self):
+        return [self.entries[item][0] if item in getattr(self, 'entries', {}) else self.items.set(item, 'name')
+                for item in self.items.selection()]
+
+    def selection_changed(self, event=None):
+        if not hasattr(self, 'download_btn'):
+            return
+        places = self.page and self.page.is_places
+        names = [] if places else self.selected_names()
+        has_folder = any(name in self.directories for name in names)
+        action = ('打开位置' if places else '打开文件夹' if has_folder else
+                  f'下载所选 ({len(names)})…' if names else '下载所选…')
+        self.download_btn.config(text=action)
+        self.download_btn.state(['!disabled' if self.page else 'disabled'])
+        self.all_btn.state(['disabled' if not self.page or places else '!disabled'])
+        self.add_btn.state(['!disabled' if names and not has_folder else 'disabled'])
+        self.queue_btn.config(text=f'下载清单 ({len(self.queued)})')
+        self.queue_btn.state(['!disabled' if self.queued else 'disabled'])
+
+    def select_all(self, event=None):
+        if self.page and not self.page.is_places:
+            rows = [item for item, (_, size) in self.entries.items() if size is not None]
+            self.items.selection_set(*rows)
+            if not rows:
+                self.note.set('本页没有可选的普通文件')
+        return 'break'
+
+    def choices(self, names):
+        where = self.where().rstrip('/') + '/'
+        return {(self.location, name): where + name for name in names}
+
+    def add_files(self):
+        if self.job or self.closed or not self.page or self.page.is_places:
+            return
+        names = self.selected_names()
+        if not names or any(name in self.directories for name in names):
+            self.note.set('请只选择普通文件加入下载清单')
+            return
+        self.queued.update(self.choices(names))
+        self.selection_changed()
+        self.note.set(f'清单已有 {len(self.queued)} 个文件。可继续浏览其他目录，点「下载清单」统一保存。')
+
+    def review(self):
+        if self.closed or self.job or not self.queued:
+            return
+        box, body = panel(self.window, '下载清单')
+        box.transient(self.window)
+        line(body, '下载清单', 16, TEXT).pack(fill='x')
+        line(body, self.address + '    ·    所有文件将保存到同一个本地目录，重名时自动编号。').pack(
+            fill='x', pady=(6, 12))
+        controls = tk.Frame(body, bg=BG)
+        controls.pack(side='bottom', fill='x')
+        files = table(body, ('path',), ('被控端文件',))
+        keys = list(self.queued)
+        for index, key in enumerate(keys):
+            files.insert('', 'end', iid=str(index), values=(self.queued[key],))
+
+        def remove():
+            for ident in files.selection():
+                self.queued.pop(keys[int(ident)], None)
+                files.delete(ident)
+            self.selection_changed()
+            if not self.queued:
+                box.destroy()
+
+        def save():
+            box.destroy()
+            self.download_files(dict(self.queued))
+
+        button(controls, '移除所选', remove)
+        button(controls, '下载清单全部文件…', save, True, side='right')
+        button(controls, '继续选择', box.destroy, side='right')
+        box.bind('<Escape>', lambda _: box.destroy())
+        box.grab_set()
+
     def download(self):
         if self.job or self.closed:
             return
-        names = [self.items.set(item, 'name') for item in self.items.selection()]
+        if self.page and self.page.is_places:
+            selected = self.items.selection()
+            if len(selected) == 1 and selected[0] in self.entries:
+                self.navigate(Location(self.entries[selected[0]].key))
+            else:
+                self.note.set('请先选择一个被控端位置')
+            return
+        names = self.selected_names()
         if not names:
             self.note.set('请先选择要下载的文件')
             return
@@ -1066,12 +1375,84 @@ class Transfers:
             except PeerError as error:
                 self.note.set(str(error))
             return
-        folder = filedialog.askdirectory(parent=self.window, title='选择下载位置', mustexist=True)
-        if folder and not self.closed:
-            def done(job):
-                if self.succeeded(job):
-                    self.note.set(f'已下载并校验 {len(job.result)} 个文件    ' + str(job.result[-1]))
-            self.run(lambda job: [job.peer.download(name, folder, job.progress, location=location) for name in names], done)
+        self.download_files(self.choices(names))
+
+    def download_files(self, choices):
+        if self.closed or self.job or not choices:
+            return
+        available = {root.key for root in self.roots}
+        if (any(location and location.root not in available for location, _ in choices)
+                or (not self.page and not self.writable)):
+            self.note.set('清单中有未开放的位置。请刷新位置、重新申请访问或移除对应文件。')
+            return
+        total = len(choices)
+        folder = filedialog.askdirectory(parent=self.window, title=f'选择本地保存目录（{total} 个文件）', mustexist=True)
+        if not folder or self.closed or self.job:
+            return
+        saved = []
+
+        def operation(job):
+            job.stop_text = '取消下载'
+            for location, name in choices:
+                if job.peer.cancelled.is_set():
+                    return
+                job.batch = len(saved), total
+                job.report(f'正在下载第 {len(saved) + 1}/{total} 个文件…')
+                saved.append(job.peer.download(name, folder, job.progress, location=location))
+            return saved
+
+        def done(job):
+            for key in list(choices)[:len(saved)]:
+                self.queued.pop(key, None)
+            self.selection_changed()
+            self.record(job, '下载', str(folder), tuple(choices.values()), [path.name for path in saved])
+            summary = f'已下载并校验 {len(saved)} 个文件'
+            if len(saved) == total:
+                self.note.set(summary + '    ' + str(saved[0] if total == 1 else folder))
+            else:
+                reason = '已取消' if job.peer.cancelled.is_set() and not job.rejected else job.error
+                self.note.set(f'{summary}，{total - len(saved)} 个未完成。{reason}')
+
+        self.run(operation, done)
+
+    def record(self, job, action, destination, sources, saved, *, unconfirmed=None):
+        rows = []
+        for index, source in enumerate(sources):
+            if index < len(saved):
+                rows.append((source, saved[index], '已保存' if action == '上传' else '已校验'))
+            elif index > len(saved):
+                rows.append((source, '', '未开始'))
+            elif unconfirmed:
+                rows.append((source, unconfirmed, '待核对'))
+            else:
+                cancelled = job.peer.cancelled.is_set() and not job.rejected
+                rows.append((source, '', '已取消' if cancelled else '失败'))
+        self.report = f'{action}完成 {len(saved)} / {len(sources)}', destination, rows
+        if hasattr(self, 'result_btn'):
+            self.result_btn.state(['!disabled'])
+
+    def results(self):
+        if self.closed or not self.report:
+            return
+        summary, destination, rows = self.report
+        box, body = panel(self.window, '传输结果')
+        box.transient(self.window)
+        line(body, summary, 16, TEXT).pack(fill='x')
+        path = ttk.Entry(body)
+        path.insert(0, destination)
+        path.configure(state='readonly')
+        path.pack(fill='x', pady=(8, 12))
+        path.xview_moveto(1)
+        controls = tk.Frame(body, bg=BG)
+        controls.pack(side='bottom', fill='x')
+        button(controls, '关闭', box.destroy, side='right')
+        listing = table(body, ('source', 'name', 'status'), ('来源文件', '实际文件名', '状态'))
+        listing.column('status', width=100)
+        listing.column('name', width=250)
+        for values in rows:
+            listing.insert('', 'end', values=values)
+        box.bind('<Escape>', lambda _: box.destroy())
+        box.grab_set()
 
     def poll(self):
         if self.closed:
@@ -1085,6 +1466,8 @@ class Transfers:
                 self.stop.state(['disabled'])
                 complete, self.complete = self.complete, None
                 complete(job)
+                if job.access_changed:
+                    self.invalidate()
             elif not job.peer.cancelled.is_set():
                 self.note.set(job.note)
                 if self.stop['text'] != job.stop_text:

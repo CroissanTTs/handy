@@ -675,6 +675,8 @@ class OfficeReceiver:
         self._ephemeral = port == 0
         self.pc_pairs = pc_pairing.PcPairs(data)
         self.file_grants = file_grants.FileGrants()
+        self.file_requests = None  # Opt-in only for the full host with a local approval UI.
+        self._control_workers = set()
         self.clipboard_grants = mobile_sync.ClipboardGrants(data)
         # A synthetic host does not inherit access to the real clipboard.
         self.mobile_clipboard = mobile_clipboard if input_factory is None else None
@@ -687,6 +689,7 @@ class OfficeReceiver:
         self.readonly_display_factory = readonly_display_factory or (lambda data: _ReadOnlyDisplay())
         self.fps = max(1, min(60, int(fps)))
         self._thread = self._loop = self._listener = None
+        self._reservation = None
         self._connections = set()
         self._tls_counts = Counter()
         self._active = False
@@ -722,34 +725,50 @@ class OfficeReceiver:
             # in TIME_WAIT. Keep the production and Windows bind policy intact.
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
+    def _prepare_endpoint(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        if ssl.HAS_SNI:
+            context.sni_callback = _note_client_hello
+        if ssl.HAS_ALPN:
+            protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
+                         if self.pc_split else [SPATIAL_ALPN])
+            context.set_alpn_protocols(protocols)
+        context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
+        cert = x509.load_pem_x509_certificate((self.data / 'credentials/cert.pem').read_bytes())
+        self._host_hash = cert.fingerprint(hashes.SHA256()).hex()
+        family = socket.AF_INET6 if (self.host and ':' in self.host) or (self.host is None and socket.has_dualstack_ipv6()) else socket.AF_INET
+        listener = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            if family == socket.AF_INET6 and self.host is None:
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            self._set_bind_options(listener)
+            listener.bind((self.host or ('::' if family == socket.AF_INET6 else '0.0.0.0'), self.port))
+            self.port = listener.getsockname()[1]
+            return listener, context
+        except Exception:
+            listener.close()
+            raise
+
+    def reserve_endpoint(self):
+        """Hold the exact endpoint without listening during temporary local approval."""
+        with self._lifecycle:
+            if self._thread is not None or self._reservation is not None:
+                raise RuntimeError('Receiver already prepared')
+            self._reservation = self._prepare_endpoint()
+
     def start(self):
         with self._lifecycle:
             if self._thread is not None:
                 return
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.minimum_version = ssl.TLSVersion.TLSv1_2
-            if ssl.HAS_SNI:
-                context.sni_callback = _note_client_hello
-            if ssl.HAS_ALPN:
-                protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
-                             if self.pc_split else [SPATIAL_ALPN])
-                context.set_alpn_protocols(protocols)
-            context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
-            cert = x509.load_pem_x509_certificate((self.data / 'credentials/cert.pem').read_bytes())
-            self._host_hash = cert.fingerprint(hashes.SHA256()).hex()
-            family = socket.AF_INET6 if (self.host and ':' in self.host) or (self.host is None and socket.has_dualstack_ipv6()) else socket.AF_INET
-            listener = socket.socket(family, socket.SOCK_STREAM)
+            listener, context = self._reservation or self._prepare_endpoint()
+            self._reservation = None
             try:
-                if family == socket.AF_INET6 and self.host is None:
-                    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-                self._set_bind_options(listener)
-                listener.bind((self.host or ('::' if family == socket.AF_INET6 else '0.0.0.0'), self.port))
                 listener.listen(8)
                 listener.setblocking(False)
             except Exception:
                 listener.close()
                 raise
-            self.port = listener.getsockname()[1]
             self._listener, self._context = listener, context
             ready = threading.Event()
             def run():
@@ -769,8 +788,13 @@ class OfficeReceiver:
 
     def stop(self):
         with self._lifecycle:
+            if self.file_requests:
+                self.file_requests.cancel(stop=True)
             self.file_grants.revoke()
             self.clipboard_grants.revoke(forget=False)
+            if self._reservation is not None:
+                self._reservation[0].close()
+                self._reservation = None
             if self._thread is None:
                 return
             loop, thread = self._loop, self._thread
@@ -957,6 +981,15 @@ class OfficeReceiver:
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    def reviewing_files(self):
+        inbox = self.file_requests
+        return inbox is not None and inbox.blocked.is_set()
+
+    def pause_for_file_review(self):
+        for worker in self._control_workers:
+            if not worker.closed.is_set() and not worker.failed.is_set():
+                worker.invalidate_input()
+
     def _session_access(self, lease):
         return lease.access
 
@@ -1048,7 +1081,7 @@ class OfficeReceiver:
         # TLS transfer to one live input worker. No clipboard read operation.
         active = self._mobile_sessions.get(session) if isinstance(session, str) else None
         split = self._split_sessions.get(session) if active else None
-        if (not active or active[0] != cert or not active[1].is_set() or active[2].closed.is_set()
+        if (self.reviewing_files() or not active or active[0] != cert or not active[1].is_set() or active[2].closed.is_set()
                 or (split is not None and split.blocked)):
             raise _SessionError(-4, 'Inactive input session')
         worker = active[2]
@@ -1066,7 +1099,7 @@ class OfficeReceiver:
             result = 'invalid'
         else:
             def disconnected():
-                return (reader.at_eof() or reader.exception() is not None or writer.is_closing() or
+                return (self.reviewing_files() or reader.at_eof() or reader.exception() is not None or writer.is_closing() or
                         retired.is_set() or self._mobile_sessions.get(session) is not active or
                         not active[1].is_set() or (split is not None and (split.blocked or split.finished.is_set())))
             if disconnected():
@@ -1287,9 +1320,23 @@ class OfficeReceiver:
                     operation = pc_clipboard.serve(self.data, writer, receive, send, authorize,
                                                    check_active=check_active, authorize_styled=authorize_styled)
                 else:
+                    inbox = self.file_requests
+
+                    def watch_receipt(updated):
+                        # request_access is terminal. Keep revocation live until the
+                        # final reply drains, now against the approved generation.
+                        # No file operation can run on this request connection.
+                        nonlocal ticket
+                        ticket = updated
+
+                    async def request_access(writable):
+                        return await inbox.ask(self, ticket, cert, lease, writable, reader, writer, send,
+                                               authorize, watch_receipt)
+
                     operation = file_transfer.serve(self.data, reader, writer, receive, send, authorize,
                                                     check_active=check_active, codec=auth['codec'],
-                                                    scope=ticket.scope, writable=ticket.writable)
+                                                    scope=ticket.scope, writable=ticket.writable,
+                                                    request_access=request_access if inbox is not None else None)
                 tasks = [loop.create_task(operation),
                          loop.create_task(self._revocation(cert, None, check_active, lease=lease))]
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -1387,6 +1434,7 @@ class OfficeReceiver:
                 if (pc or version4) and version3 and not controller:
                     view.interaction = _InteractionPacer()
                 worker = _InputWorker(factory, lease=lease, interaction=view.interaction if view else None)
+                self._control_workers.add(worker)
             if split_control:
                 split = view.split = _SplitSession(cert, view, ready, worker)
                 self._split_sessions[nonce] = split
@@ -1465,6 +1513,7 @@ class OfficeReceiver:
                 encoder.close()
             if worker is not None:
                 worker.close()
+            self._control_workers.discard(worker)
             if view is not None:
                 try:
                     await view.close()
@@ -1605,7 +1654,7 @@ class OfficeReceiver:
                 raise ProtocolError('Input before initial frame')
             if worker is None or (view is not None and view.split_control is not None and not side):
                 raise _SessionError(-2, 'Input not granted')
-            if side and view.split.blocked:
+            if self.reviewing_files() or (side and view.split.blocked):
                 continue
             worker.apply(value)
             if self.pc_input_totals is not None and view is not None and view.pc_lease is not None:

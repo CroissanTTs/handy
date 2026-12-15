@@ -27,13 +27,6 @@ $expected = [IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '..
 if ($proc.ProcessName -ne 'HandyPC' -or $proc.Path -ne $expected) {
     throw 'Unexpected receiver. No firewall change.'
 }
-$bound = Get-NetTCPConnection -LocalAddress $LocalIP.IPAddressToString -LocalPort 47993 -State Listen
-if (@($bound).Count -ne 1 -or $bound.OwningProcess -ne $proc.Id) { throw 'The receiver is no longer active.' }
-$adapter = Get-NetIPAddress -AddressFamily IPv4 -IPAddress $LocalIP.IPAddressToString -InterfaceAlias Tailscale
-$profile = Get-NetConnectionProfile -InterfaceIndex $adapter.InterfaceIndex
-if (@($adapter).Count -ne 1 -or @($profile).Count -ne 1 -or $profile.NetworkCategory -ne 'Private') {
-    throw 'Private Tailscale interface required.'
-}
 if ($Mode -eq 'Request') {
     $exe = (Get-Process -Id $PID).Path
     $arguments = @('-NoProfile','-NonInteractive','-File', ('"' + $PSCommandPath + '"'),
@@ -41,6 +34,15 @@ if ($Mode -eq 'Request') {
         '-LocalIP',$LocalIP.IPAddressToString,'-PeerIP',$PeerIP.IPAddressToString)
     $child = Start-Process -FilePath $exe -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -PassThru -Wait
     exit $child.ExitCode
+}
+# The app owns an exclusive, bound TCP socket, but has not begun listening.
+# Do the slower adapter/profile checks once, here, before creating any rule.
+$bound = Get-NetTCPConnection -LocalAddress $LocalIP.IPAddressToString -LocalPort 47993 -State Bound -OwningProcess $TestProcessId
+if (@($bound).Count -ne 1 -or $bound.OwningProcess -ne $proc.Id) { throw 'The receiver is no longer active.' }
+$adapter = Get-NetIPAddress -AddressFamily IPv4 -IPAddress $LocalIP.IPAddressToString -InterfaceAlias Tailscale
+$profile = Get-NetConnectionProfile -InterfaceIndex $adapter.InterfaceIndex
+if (@($adapter).Count -ne 1 -or @($profile).Count -ne 1 -or $profile.NetworkCategory -ne 'Private') {
+    throw 'Private Tailscale interface required.'
 }
 $account = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $account.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 3 }
@@ -53,7 +55,7 @@ try {
         -RemoteAddress $PeerIP.IPAddressToString -Program $proc.Path -EdgeTraversalPolicy Block | Out-Null
     $created = $true
     while ($deadline.Elapsed.TotalSeconds -lt 420 -and -not $proc.WaitForExit(1200)) {
-        $listener = Get-NetTCPConnection -LocalAddress $LocalIP.IPAddressToString -LocalPort 47993 -State Listen -ErrorAction SilentlyContinue
+        $listener = Get-NetTCPConnection -LocalAddress $LocalIP.IPAddressToString -LocalPort 47993 -State Bound,Listen -OwningProcess $TestProcessId -ErrorAction SilentlyContinue
         if (-not $listener -or $listener.OwningProcess -ne $TestProcessId) { break }
     }
 } finally {

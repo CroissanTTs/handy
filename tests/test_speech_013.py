@@ -155,7 +155,9 @@ def test_speech_android_compile(tmp_path):
             static final boolean AVAILABLE = false;
             static String decode(Context c,float[] audio) {throw new AssertionError();}
         }""")
-    sources = [SRC / (name + ".java") for name in ("Macro", "PanelInput", "OfficeAuth", "WhisperPack", "WhisperVocabulary", "OfflineVoice")]
+    sources = [SRC / (name + ".java") for name in
+               ("Macro", "PanelInput", "OfficeAuth", "WhisperPack", "WhisperVocabulary", "OfflineVoice",
+                "BatchEditor", "MobileClipboardContent")]
     compile_java(tmp_path, sources + [model, *SRC.glob("Speech*.java")], libraries(tmp_path) + [sdk])
 
 

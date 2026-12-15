@@ -139,6 +139,12 @@ public final class HandyAppProbe extends Instrumentation {
                 output.putString("testPublic",Base64.encodeToString(cert.getEncoded(),Base64.NO_WRAP));
             } else if (scenario.equals("pcIdentity") || scenario.equals("pcForget")) {
                 pcFixture(ctx,scenario.equals("pcIdentity"));
+            } else if (scenario.equals("mouseLayout")) {
+                new HandyMouseLayoutProbe(this,options,output).run();
+            } else if (scenario.equals("homeLayout")) {
+                new HandyHomeLayoutProbe(this,options,output).run();
+            } else if (scenario.equals("files")) {
+                new HandyFileProbe(this,options,output).run();
             } else if (scenario.equals("vault")) {
                 checkVault(ctx);
             } else if (scenario.equals("speech")) {
@@ -293,6 +299,39 @@ public final class HandyAppProbe extends Instrumentation {
         call(pointer,"button",new Class<?>[]{int.class,boolean.class},index,false);
     }
 
+    /** Final check only: compare a synthetic reference without exporting any pixels.
+     * Ignore the animated top bar and the live text insertion line. */
+    private void verifyEditor(String reference,boolean sawVideo) throws Exception {
+        if(!sawVideo||!reference.matches("[0-9a-f]{64}")||
+                (boolean)get(get(view,"session"),"videoShowing"))
+            throw new IllegalStateException("Missing transition from video");
+        android.view.View desktop=(android.view.View)get(view,"desktop");
+        android.graphics.Bitmap image=(android.graphics.Bitmap)get(desktop,"desktop");
+        if(!desktop.isShown()||image==null||image.isRecycled()||image.getWidth()!=1920||image.getHeight()!=1080)
+            throw new IllegalStateException("Missing native desktop");
+        java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
+        int[] colors=new int[1920];
+        byte[] row=new byte[1920*3];
+        int rows=0;
+        for(int y=68;y<1080;y++) {
+            if(y>=544&&y<608)continue;
+            image.getPixels(colors,0,1920,0,y,1920,1);
+            int offset=0;
+            for(int color:colors) {
+                row[offset++]=(byte)(color>>16);
+                row[offset++]=(byte)(color>>8);
+                row[offset++]=(byte)color;
+            }
+            hash.update(row);
+            rows++;
+        }
+        byte[] digest=hash.digest();
+        for(int n=0;n<digest.length;n++)
+            if((digest[n]&255)!=Integer.parseInt(reference.substring(n*2,n*2+2),16))
+                throw new IllegalStateException("Inexact rendered editor");
+        output.putInt("matchedPixels",1920*rows);
+    }
+
     private void exerciseView(Context ctx) throws Exception {
         boolean feedback = "true".equals(options.getString("echo", "false"));
         boolean switching = "true".equals(options.getString("switching", "false"));
@@ -319,7 +358,7 @@ public final class HandyAppProbe extends Instrumentation {
         view=startActivitySync(i);
         output.putString("activity",view.getClass().getSimpleName());
         if("input".equals(options.getString("fixture"))) {
-            new HandyInputProbe(this,view,output).run();
+            new HandyInputProbe(this,view,output).run(Boolean.parseBoolean(options.getString("rotate","false")));
             return;
         }
         final boolean[] state={false,false,false};
@@ -398,6 +437,16 @@ public final class HandyAppProbe extends Instrumentation {
             output.putBoolean("echoFailed",echoFailed);
             output.putLong("echoDrainMs",Math.max(0,SystemClock.elapsedRealtime()-echoStart-window));
         });
+        if(options.containsKey("editorSha")) {
+            if(state[2])throw new IllegalStateException("Interrupted benchmark");
+            output.putString("stage","verifyEditor");
+            java.util.concurrent.atomic.AtomicReference<Exception> problem=new java.util.concurrent.atomic.AtomicReference<>();
+            runOnMainSync(()->{
+                try {verifyEditor(options.getString("editorSha"),state[1]);}
+                catch(Exception failure){problem.set(failure);}
+            });
+            if(problem.get()!=null)throw problem.get();
+        }
         output.putString("meter",displays.toString());
         output.putBoolean("shown",state[0]);
         output.putBoolean("sawVideo",state[1]);

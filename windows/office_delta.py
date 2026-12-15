@@ -489,8 +489,34 @@ class TileRepair:
             (x, y) for y in range(0, h, TILE) for x in range(0, w, TILE))
         self.edits = OrderedDict()
 
-    def next_batch(self, tiles, image, change, cursor, target):
+    @staticmethod
+    def moved_content(change):
+        """A copy covering blank or repeating rows can involve only a few actual edits."""
+        copy = change.scroll
+        if copy is None:
+            return False
+        _, _, x, y, width, height = copy
+        rect = change.changed_box((x, y, x + width, y + height))
+        if not rect or rect[3] - rect[1] < TILE or rect[2] - rect[0] < TILE:
+            return False
+        changed = 0
+        for v in range(rect[1], rect[3], TILE):
+            for u in range(rect[0], rect[2], TILE):
+                if change.has_changes((u, v, min(rect[2], u+TILE), min(rect[3], v+TILE))):
+                    changed += 1
+                    if changed >= 12:
+                        return True
+        return False
+
+    def next_batch(self, tiles, image, change, cursor, target, *, refine_edits=False):
         w, h = image.size
+        tiles.search_bytes = 0
+        if refine_edits and not getattr(self, '_centered', False):
+            self._centered = True
+            # Refine the reading area first on large desktops. Edits always win.
+            cx, cy = cursor[:2] if cursor[2] else (w / 2, h / 2)
+            self.background = OrderedDict.fromkeys(sorted(self.background, key=lambda pos:
+                (pos[0] + TILE/2 - cx)**2 + 2*(pos[1] + TILE/2 - cy)**2))
         # While the base is lossy a scroll copy could move old JPEG artifacts.
         # Only paint complete, current tiles. Any edits overtake the background.
         if change.box is not None:
@@ -498,9 +524,14 @@ class TileRepair:
             for y in range(top // TILE * TILE, bottom, TILE):
                 for x in range(left // TILE * TILE, right, TILE):
                     box = (x, y, min(x + TILE, w), min(y + TILE, h))
-                    if change.has_changes(box):
-                        self.background.pop((x, y), None)
-                        self.edits[x, y] = None
+                    if not change.has_changes(box):
+                        continue
+                    key = x, y
+                    # v4 requires complete tiles until *every* JPEG tile
+                    # has been repaired, even on a tile already sent before.
+                    # Coalesce changes by key and encode the newest full tile.
+                    self.background.pop(key, None)
+                    self.edits[key] = None
         # Cache slots are committed only for transmitted patches. Finish a
         # whole tile if it straddles the byte target. The per-session token
         # bucket still charges the actual bytes, including that last tile.
@@ -508,7 +539,8 @@ class TileRepair:
         size = HEADER.size
         while (self.edits or self.background) and size < target and len(patches) < self.MAX_TILES:
             (x, y), _ = (self.edits or self.background).popitem(last=False)
-            patch = tiles._patch(image, (x, y, min(x + TILE, w), min(y + TILE, h)))
+            area = (x, y, min(x+TILE, w), min(y+TILE, h))
+            patch = tiles._patch(image, area, compact=refine_edits and tiles.dictionary)
             patches.append(patch)
             size += len(patch)
         tiles.sequence = (tiles.sequence + 1) & 0xffffffff

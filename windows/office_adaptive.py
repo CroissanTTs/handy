@@ -248,6 +248,8 @@ class AdaptivePolicy:
         self._next_delay_cut = 0.0
         self._video_delivery = _VideoDelivery()
         self._video_bytes = 0
+        self._small_receipts = deque(maxlen=36)
+        self._interactive_flight = 0
 
     def begin_motion(self, now):
         with self.lock:
@@ -332,6 +334,8 @@ class AdaptivePolicy:
             if strategy==self.strategy:
                 return
             self.strategy=strategy
+            self._small_receipts.clear()
+            self._interactive_flight = 0
             self._video_delivery = _VideoDelivery()
             self.fps=self.max_fps if strategy=='office' else min(30,self.max_fps)
             self.quality=85
@@ -348,6 +352,10 @@ class AdaptivePolicy:
             if self._preview_sequence is not None:
                 return min(self.fps, 15), self.quality
             if self._constrained and self.strategy in ('auto', 'video'):
+                # Short updates can overlap propagation on a measured long
+                # route. Only tiny confirmed updates can go above 12 Hz.
+                if self._interactive_flight:
+                    return min(self.max_fps, 18 if self._interactive_flight > 16 else 12), self.quality
                 return min(self.fps, 12), self.quality
             return self.fps, self.quality
 
@@ -355,6 +363,8 @@ class AdaptivePolicy:
         """Cancel render debt on a display pause while retaining known late ACKs."""
         with self.lock:
             self._slow_png = False
+            self._small_receipts.clear()
+            self._interactive_flight = 0
             self._preview_sequence = None
             self._video_delivery.reset_preview()
             self._video_delivery.reset_samples()
@@ -406,6 +416,8 @@ class AdaptivePolicy:
     def drained(self, size, elapsed):
         with self.lock:
             if elapsed >= .08:
+                self._small_receipts.clear()
+                self._interactive_flight = 0
                 self._route_samples = None
             if self.strategy is not None and elapsed >= .35:
                 self._back_off()
@@ -474,6 +486,12 @@ class AdaptivePolicy:
             self.ack_ewma = .5 * self.ack_ewma + .5 * rtt
             self.min_rtt = rtt if self.min_rtt is None else min(self.min_rtt, rtt)
             adaptive = self.strategy in ('auto', 'video')
+            if (adaptive and sequence != self._preview_sequence and self.drain_ewma < .025
+                    and entry[1] <= 32768 and .18 <= rtt <= 4.5):
+                self._small_receipts.append((entry[0], now, rtt, entry[1]))
+            else:
+                self._small_receipts.clear()
+                self._interactive_flight = 0
             if adaptive and sequence == self._preview_sequence:
                 self._video_delivery.reset_preview((now, entry[1], rtt))
             elif adaptive and entry[4] is None and not self._consecutive_video:
@@ -533,6 +551,37 @@ class AdaptivePolicy:
             self._adjust(self.queue_ewma > .15 or saturated, self.queue_ewma < .08 and self.drain_ewma < .025)
             return True
 
+    def _small_window(self, now, pending, route_ms):
+        """Overlap small updates on a confirmed long route.
+
+        Large variable propagation can keep the three-frame emergency window
+        full even with a few KB outstanding. Require independent heartbeat
+        evidence and distinct completed flights. A single late burst, frozen
+        decoder or slowly draining socket cannot arm this path.
+        """
+        samples = self._small_receipts
+        if (route_ms is None or not 250 <= route_ms <= 3500 or self.drain_ewma >= .025
+                or len(samples) < 4 or now - samples[-1][1] > 4
+                or samples[-1][0] < samples[0][1] or samples[-1][1] - samples[0][1] < .25):
+            return 0
+        transit = route_ms / 1000
+        current = [item for item in samples if now-item[1] <= 8]
+        if len(current) < 4 or current[-1][0] < current[0][1]:
+            return 0
+        times = sorted(item[2] for item in current)
+        best = times[0]
+        if (best > transit + .9 or best < transit * .35
+                or (pending and now-pending[0][0] > min(4., 2*transit+1.4))):
+            return 0
+        # A jittery route's minimum can be much smaller than its usual
+        # travel time. Be more permissive only for recent small, independent
+        # updates. Ordered presentation, ACK timeout and byte caps still apply.
+        effective = min(2*transit+.15, times[len(times)//2])
+        quiet = len(current) >= 8 and all(item[3] <= 4096 for item in current[-8:])
+        if quiet and all(item[1] <= 4096 for item in pending):
+            return min(24, 4 + round(effective * 18))
+        return min(16, 3 + round(effective * 12))
+
     def can_capture(self, now=None, *, video=False, route_ms=None, measuring=False):
         now = time.perf_counter() if now is None else now
         with self.lock:
@@ -541,10 +590,18 @@ class AdaptivePolicy:
                 raise TimeoutError('Render acknowledgment timed out')
             # While the preview is pending the encoder already holds back
             # pixel updates. A large first image must not block cursor metadata.
-            if self._constrained and self._preview_sequence is None:
-                return self.outstanding_bytes < 32768 and len(pending) < 3
+            self._interactive_flight = 0
             if measuring:
                 self._video_delivery.check_route(now, route_ms)
+            if self._constrained and self._preview_sequence is None:
+                if measuring:
+                    self._interactive_flight = self._small_window(now, pending, route_ms)
+                byte_limit = 32768
+                if (not video and self._interactive_flight and all(entry[1] < 16384 for entry in pending)):
+                    # Let several independent, short repair strips share the
+                    # path. A large patch, stale ACK or drain cancels this.
+                    byte_limit = min(131072, 12288 * self._interactive_flight)
+                return self.outstanding_bytes < byte_limit and len(pending) < (self._interactive_flight or 3)
             window = 64
             if video:
                 if measuring and self._preview_sequence is not None and self._consecutive_video:
@@ -790,6 +847,10 @@ class AdaptiveEncoder:
             threshold = 34 if self.video_fps == 45 else 39
             if duration < .85 or len(times)-1 < threshold * duration:
                 fps = 30
+        if constrained and self.mobile_tiles:
+            # The 12 Hz emergency cadence gets a full 1/12 s per picture,
+            # instead of encoding at 30 Hz and discarding most of its budget.
+            fps = 12
         parameters = (*size, bitrate)
         reset = self.video_encoder is None
         if not reset and (parameters[:2] != self.video_parameters[:2] or
@@ -979,7 +1040,22 @@ class AdaptiveEncoder:
 
     def _preview(self, image, cursor, reason, max_bytes=MAX_FRAME):
         self._prime_sample = None
-        jpeg = self._startup_jpeg(image)
+        jpeg = None
+        if (self.mobile_tiles and self.strategy != 'video' and reason in ('first_frame', 'sparse_motion')
+                and min(image.size) >= 480):
+            # Typical editors have mostly flat backgrounds. Spend a modest
+            # part of the existing startup allowance on full-chroma edges,
+            # without scaling or weakening the exact follow-up repairs.
+            sample = image.resize((96, 54), Image.Resampling.NEAREST)
+            distribution = sample.getcolors(96*54)
+            if distribution and sum(sorted((n for n, _ in distribution), reverse=True)[:6]) >= 96*54*.55:
+                budget = min(max_bytes, 160*1024, 65536 + self.limit_kbps*125//4)
+                picture = io.BytesIO()
+                image.save(picture, format='JPEG', quality=76, subsampling=0, optimize=True)
+                if picture.tell()+VIDEO_HEADER.size <= budget:
+                    jpeg = picture.getvalue()
+        if jpeg is None:
+            jpeg = self._startup_jpeg(image)
         split_repair = False
         if self.mobile_tiles and reason == 'video_decode_failed':
             # Fall back to a self-contained native-size preview, then repair
@@ -1019,10 +1095,11 @@ class AdaptiveEncoder:
             self.tiles.clear()
         self.tiles.sequence = self.sequence
         target = self.limit_kbps * 125 // 10
-        if self.limit_kbps <= 1024:
+        if self.limit_kbps <= 1024 or (self.mobile_tiles and self.policy.constrained()):
             target = min(8192, target)
         target = self.policy.repair_target(target)
-        payload, done = self._repair.next_batch(self.tiles, image, change, cursor, target)
+        payload, done = self._repair.next_batch(self.tiles, image, change, cursor, target,
+                                                 refine_edits=self.mobile_tiles)
         self.sequence = self.tiles.sequence
         self.cursor = cursor
         if change.box is not None:
@@ -1199,7 +1276,7 @@ class AdaptiveEncoder:
         updating_visual = self.lossy and changed and not resized and not self._force_png
         large_scroll = (updating_visual and change is not None and
                         ((refine_pc and TileRepair.large_scroll(change)) or
-                         (self.mobile_tiles and self._repair is not None and change.scroll is not None)))
+                         (self.mobile_tiles and self._repair is not None and TileRepair.moved_content(change))))
         scrolling = large_scroll and (refine_pc or (can_video and (constrained or self.limit_kbps <= 1024)))
         if large_scroll and self.mobile_tiles and not scrolling:
             # A moving page can invalidate a whole repair pass every tick.
@@ -1209,7 +1286,11 @@ class AdaptiveEncoder:
         # repaint for the next edit. A mobile repair already prioritizes fresh
         # tiles. Keep measuring their cost, even under pressure, so a spinner
         # or a blinking caret cannot by itself trigger a video session.
-        partial_canvas = refine_pc or (self.mobile_tiles and self._repair is not None)
+        # While H is active, the visual is lossy and the repair queue is
+        # empty. Treating *every* change in it as severe under pressure
+        # would prevent a blinking caret from ever leaving video.
+        mobile_avc = self.mobile_tiles and active_video
+        partial_canvas = refine_pc or (self.mobile_tiles and self._repair is not None) or mobile_avc
         if scrolling or (constrained and updating_visual and not partial_canvas):
             self._expensive_since = self.last_change
             self._quiet_since = None
@@ -1236,7 +1317,7 @@ class AdaptiveEncoder:
                         and now - self._expensive_since >= .08)
             if not (size >= threshold or repeated or (active_video and size >= 32768)):
                 cost_frames = self._cost_tiles.encode(image, cursor, change=change,
-                                                      trim_tiles=(self.pc_tiles or self.mobile_tiles) and not self.lossy)
+                                                      trim_tiles=mobile_avc or ((self.pc_tiles or self.mobile_tiles) and not self.lossy))
                 size = sum(map(len, cost_frames))
             elapsed = None if self._cost_sample_time is None else max(.001, now - self._cost_sample_time)
             self._cost_sample_time = now
@@ -1267,11 +1348,16 @@ class AdaptiveEncoder:
                 self._quiet_since = now
 
         # Postpone a large lossless repaint during pointer interaction.
-        if constrained and cursor != self.cursor:
+        if constrained and not mobile_avc and cursor != self.cursor:
             self._quiet_since = None
         # Measure stillness from an observed unchanged capture, not from a
         # pause in reads while waiting for the network or first display ACK.
-        settled = self._quiet_since is not None and now - self._quiet_since >= (4 if constrained else 2)
+        # A mobile client can restore text with a bounded JPEG and progressive
+        # exact tiles. Mouse metadata alone must not postpone that restoration.
+        dwell = 4 if constrained else 2
+        if mobile_avc and self.strategy == 'auto':
+            dwell = .28 if constrained else .65
+        settled = self._quiet_since is not None and now - self._quiet_since >= dwell
         leaving_video = self._force_png or (active_video and (not can_video or settled))
         if leaving_video:
             self._close_video()
@@ -1366,7 +1452,8 @@ class AdaptiveEncoder:
             # the uncovered strips. A second full-canvas probe is unnecessary.
             return 0
         changed, pixels = [], 0
-        trim = (self.pc_tiles or self.mobile_tiles) and not self.lossy
+        trim = ((self.mobile_tiles and self.video_encoder is not None)
+                or ((self.pc_tiles or self.mobile_tiles) and not self.lossy))
         for y in range(box[1] // TILE * TILE, box[3], TILE):
             for x in range(box[0] // TILE * TILE, box[2], TILE):
                 tile_box = (x, y, min(x + TILE, image.width), min(y + TILE, image.height))

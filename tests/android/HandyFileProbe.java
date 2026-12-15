@@ -1,0 +1,441 @@
+package org.handy.fixture;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.ClipData;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Rect;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Process;
+import android.os.SystemClock;
+import android.util.Base64;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inspector.WindowInspector;
+import android.widget.Button;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.ByteArrayOutputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.handy.fixture.HandyAppProbe.call;
+import static org.handy.fixture.HandyAppProbe.get;
+import static org.handy.fixture.HandyFileProvider.*;
+
+/** Drive the real file activity, its dialogs, and its SAF callbacks. The monitor intercepts every
+ * activity launch during the test so that a system picker can never expose unrelated documents. */
+final class HandyFileProbe {
+    private final Instrumentation lab;
+    private final Bundle options, output;
+    private Activity page;
+    private final Picker picker=new Picker();
+    private final Set<String> clipped=new LinkedHashSet<>();
+    private int taps,swipes,scrollDistance,renders;
+    private int minTouch=Integer.MAX_VALUE,minList=Integer.MAX_VALUE;
+
+    HandyFileProbe(Instrumentation lab,Bundle options,Bundle output) {
+        this.lab=lab;
+        this.options=options;
+        this.output=output;
+    }
+
+    private static final class Picker extends Instrumentation.ActivityMonitor {
+        int downloads,uploads;
+        boolean unexpected;
+        @Override public Instrumentation.ActivityResult onStartActivity(Intent request) {
+            if (Intent.ACTION_OPEN_DOCUMENT_TREE.equals(request.getAction()) &&
+                    (request.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=0 && ++downloads==1) {
+                return new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(TREE));
+            }
+            if (Intent.ACTION_OPEN_DOCUMENT.equals(request.getAction()) && request.hasCategory(Intent.CATEGORY_OPENABLE)
+                    && request.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE,false) && ++uploads==1) {
+                Uri first=document(IDS[0]);
+                ClipData clip=new ClipData("fixture",new String[]{"application/octet-stream"},new ClipData.Item(first));
+                clip.addItem(new ClipData.Item(document(IDS[1])));
+                Intent result=new Intent().setData(first);
+                result.setClipData(clip);
+                return new Instrumentation.ActivityResult(Activity.RESULT_OK,result);
+            }
+            unexpected=true;
+            return new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null);
+        }
+    }
+
+    private interface Condition { boolean test() throws Exception; }
+    private void onUi(String stage,Condition condition) throws Exception {
+        output.putString("stage",stage);
+        long deadline=SystemClock.uptimeMillis()+12000;
+        while (SystemClock.uptimeMillis()<deadline) {
+            AtomicReference<Throwable> problem=new AtomicReference<>();
+            boolean[] ready={false};
+            lab.runOnMainSync(()->{
+                try {
+                    if (page.isFinishing() || page.isDestroyed() || picker.unexpected)
+                        throw new IllegalStateException(stage);
+                    ready[0]=condition.test();
+                } catch (Throwable error) { problem.set(error); }
+            });
+            if (problem.get()!=null) throw new IllegalStateException(stage,problem.get());
+            if (ready[0]) return;
+            SystemClock.sleep(75);
+        }
+        throw new IllegalStateException(stage);
+    }
+
+    private boolean idle() throws Exception {
+        return page.hasWindowFocus() && get(page,"active")==null && (int)get(page,"picking")==0;
+    }
+
+    private List<?> entries() throws Exception { return (List<?>)get(get(page,"page"),"files"); }
+    private int count() throws Exception { return (int)call(get(page,"selected"),"size"); }
+
+    private int dp(int px) { return Math.round(px/page.getResources().getDisplayMetrics().density); }
+
+    /** Coordinates are relative to the app's own view root. No OS input injection. */
+    private Rect visible(View target) {
+        Rect bounds=new Rect();
+        if (!target.isAttachedToWindow() || !target.isShown() || !target.hasWindowFocus() ||
+                !target.isEnabled() || target.getAlpha()<=0 || target.isLayoutRequested() ||
+                !target.getGlobalVisibleRect(bounds) || dp(bounds.width())<32 || dp(bounds.height())<32)
+            return null;
+        return bounds;
+    }
+
+    private void touch(View root,long start,long at,int action,float x,float y) {
+        MotionEvent event=MotionEvent.obtain(start,at,action,x,y,0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try {
+            if (!root.dispatchTouchEvent(event)) throw new IllegalStateException("Touch outside app target");
+        } finally { event.recycle(); }
+    }
+
+    private boolean tap(View target,String key) {
+        Rect bounds=visible(target);
+        if (bounds==null) return false;
+        if (target instanceof Button button) {
+            if (!button.isClickable() || button.getLayout()==null ||
+                    bounds.width()+1<button.getWidth() || bounds.height()+1<button.getHeight()) return false;
+            for (int i=0;i<button.getLayout().getLineCount();i++)
+                if (button.getLayout().getEllipsisCount(i)>0) clipped.add(key);
+        }
+        minTouch=Math.min(minTouch,dp(Math.min(bounds.width(),bounds.height())));
+        View root=target.getRootView();
+        float x=bounds.exactCenterX(),y=bounds.exactCenterY();
+        long now=SystemClock.uptimeMillis();
+        touch(root,now-40,now-40,MotionEvent.ACTION_DOWN,x,y);
+        touch(root,now-40,now,MotionEvent.ACTION_UP,x,y);
+        taps++;
+        return true;
+    }
+
+    private void swipe(View list,Rect bounds,int direction) {
+        float x=bounds.exactCenterX(), half=bounds.height()*.34f*direction;
+        float start=bounds.exactCenterY()+half, end=bounds.exactCenterY()-half;
+        // A ListView separator is not a row. Keep the down event inside a real child.
+        if (list instanceof ListView rows) {
+            int[] xy=new int[2];
+            rows.getLocationInWindow(xy);
+            int localX=(int)x-xy[0];
+            while (rows.pointToPosition(localX,(int)start-xy[1])==ListView.INVALID_POSITION) {
+                start-=direction;
+                if ((start-end)*direction<bounds.height()*.35f) throw new IllegalStateException("No row to drag");
+            }
+        }
+        long time=SystemClock.uptimeMillis()-380;
+        View root=list.getRootView();
+        touch(root,time,time,MotionEvent.ACTION_DOWN,x,start);
+        for (int i=1;i<=8;i++) touch(root,time,time+25L*i,MotionEvent.ACTION_MOVE,x,start+(end-start)*i/8);
+        // A stationary tail ends the gesture without flinging the list.
+        touch(root,time,time+320,MotionEvent.ACTION_MOVE,x,end);
+        touch(root,time,time+380,MotionEvent.ACTION_UP,x,end);
+        swipes++;
+    }
+
+    private void scrollDirectory() throws Exception {
+        int[] start={0},height={0};
+        onUi("scroll-down",()->{
+            if (!idle() || entries().size()!=64) return false;
+            ListView list=(ListView)get(page,"list");
+            Rect bounds=visible(list);
+            if (bounds==null || list.getChildCount()==0 || !list.canScrollVertically(1)) return false;
+            start[0]=list.getChildAt(0).getTop();
+            height[0]=list.getChildAt(0).getHeight()+list.getDividerHeight();
+            swipe(list,bounds,1);
+            return true;
+        });
+        onUi("scroll-back",()->{
+            ListView list=(ListView)get(page,"list");
+            Rect bounds=visible(list);
+            if (bounds==null || list.getChildCount()==0 || !list.canScrollVertically(-1)) return false;
+            scrollDistance=dp(list.getFirstVisiblePosition()*height[0]+start[0]-list.getChildAt(0).getTop());
+            if (scrollDistance<=0) return false;
+            swipe(list,bounds,-1);
+            return true;
+        });
+        long[] settled={0};
+        onUi("scroll-returned",()->{
+            ListView list=(ListView)get(page,"list");
+            Rect bounds=visible(list);
+            if (bounds==null) return false;
+            if (!list.canScrollVertically(-1)) {
+                if (list.getScrollY()!=0 || list.getFirstVisiblePosition()!=0 || count()!=0) return false;
+                if (settled[0]==0) settled[0]=SystemClock.uptimeMillis();
+                return SystemClock.uptimeMillis()-settled[0]>=200;
+            }
+            settled[0]=0;
+            if (swipes<5) swipe(list,bounds,-1);
+            return false;
+        });
+    }
+
+    private void click(String key) throws Exception {
+        onUi("click-"+key,()->{
+            if (!idle()) return false;
+            Button button=(Button)get(page,key);
+            return tap(button,key);
+        });
+    }
+
+    private boolean reveal(TextView message,String expected) {
+        int index=message.getText().toString().indexOf(expected);
+        if (index<0) throw new IllegalStateException("Unexpected confirmation");
+        Rect local=new Rect();
+        if (message.getLayout()==null || !message.getLocalVisibleRect(local)) return false;
+        int line=message.getLayout().getLineForOffset(index);
+        int top=message.getTotalPaddingTop()+message.getLayout().getLineTop(line);
+        int bottom=message.getTotalPaddingTop()+message.getLayout().getLineBottom(line);
+        if (top>=local.top-1 && bottom<=local.bottom+1) return true;
+        View parent=message;
+        while (!(parent instanceof ScrollView) && parent.getParent() instanceof View ancestor) parent=ancestor;
+        int direction=top<local.top?-1:1;
+        Rect bounds=visible(parent);
+        if (parent instanceof ScrollView && bounds!=null && parent.canScrollVertically(direction))
+            swipe(parent,bounds,direction);
+        return false;
+    }
+
+    private void dialog(String stage,int id,String label,String message) throws Exception {
+        onUi(stage,()->{
+            for (View window:WindowInspector.getGlobalWindowViews()) {
+                if (!window.hasWindowFocus()) continue;
+                Button button=window.findViewById(id);
+                if (button==null || !button.isShown() || !button.isEnabled() || !label.contentEquals(button.getText()))
+                    continue;
+                if (message!=null) {
+                    TextView text=window.findViewById(android.R.id.message);
+                    if (text==null || !reveal(text,message)) return false;
+                }
+                return tap(button,stage);
+            }
+            return false;
+        });
+    }
+
+    private void entry(int position,String name) throws Exception {
+        onUi("entry-"+name,()->{
+            if (!idle() || entries().size()<=position || !name.equals(get(entries().get(position),"name")))
+                return false;
+            ListView list=(ListView)get(page,"list");
+            Rect bounds=visible(list);
+            if (bounds==null) return false;
+            minList=Math.min(minList,dp(bounds.height()));
+            View row=list.getChildAt(position-list.getFirstVisiblePosition());
+            if (row==null || visible(row)==null) {
+                int direction=position<=list.getFirstVisiblePosition()?-1:1;
+                if (list.canScrollVertically(direction)) swipe(list,bounds,direction);
+                return false;
+            }
+            return tap(row,"file-row");
+        });
+    }
+
+    private void syntheticOnly(String stage) throws Exception {
+        if (!page.getClass().getName().equals("com.limelight.control.FileTransferActivity") ||
+                !TARGET.equals(page.getPackageName()) || !"127.0.0.1".equals(get(page,"host")) ||
+                !"Handy Synthetic".equals(get(page,"computer"))) throw new IllegalStateException("Untrusted page");
+        List<?> files=entries();
+        int expected=switch (stage) {
+            case "limited", "destination" -> 1;
+            case "roots" -> 2;
+            case "selected" -> 64;
+            case "receipt" -> 3;
+            default -> throw new IllegalArgumentException(stage);
+        };
+        if (files.size()!=expected) throw new IllegalStateException("Unexpected directory size");
+        for (int i=0;i<files.size();i++) {
+            String name=(String)get(files.get(i),"name");
+            boolean known=switch (stage) {
+                case "limited" -> name.equals("传输目录");
+                case "roots" -> name.equals(i==0?"V:\\":"传输目录");
+                case "selected" -> name.equals(i==0?"收件箱":i==1?NAMES[2]:
+                        String.format(java.util.Locale.ROOT,"10-%02d.txt",i-2));
+                case "destination" -> name.equals(NAMES[0]);
+                case "receipt" -> name.equals(NAMES[0]) || name.equals(NAMES[1]) || name.equals("本机 1 (1).txt");
+                default -> false;
+            };
+            if (!known) throw new IllegalStateException("Non-fixture entry");
+        }
+    }
+
+    private void render(String stage) throws Exception {
+        if (!"true".equals(options.getString("render","false"))) return;
+        // Only the file activity's content subtree, after the dialog has gone and the synthetic
+        // listing has been checked. No window capture, system UI, provider view or remote image.
+        lab.waitForIdleSync();
+        onUi("render-"+stage,()->{
+            if (!idle()) return false;
+            View content=page.findViewById(android.R.id.content);
+            if (content==null || !content.isShown() || content.isLayoutRequested() ||
+                    content.getRootView()!=page.getWindow().getDecorView() ||
+                    content.getWidth()<1 || content.getHeight()<1) return false;
+            if (content.getWidth()>2200 || content.getHeight()>2200) throw new IllegalStateException("Oversize fixture");
+            syntheticOnly(stage);
+            Bitmap image=Bitmap.createBitmap(content.getWidth(),content.getHeight(),Bitmap.Config.ARGB_8888);
+            try (FileOutputStream file=page.openFileOutput("synthetic-files-"+stage+".png",Context.MODE_PRIVATE)) {
+                content.draw(new Canvas(image));
+                if (!image.compress(Bitmap.CompressFormat.PNG,100,file)) throw new IllegalStateException(stage);
+            } finally { image.recycle(); }
+            renders++;
+            return true;
+        });
+    }
+
+    private void permission(boolean writable) throws Exception {
+        click("access");
+        dialog(writable?"request-upload":"request-read",writable?android.R.id.button1:android.R.id.button3,
+                writable?"申请上传":"只读浏览",null);
+        onUi(writable?"upload-granted":"read-granted",()->{
+            if (!idle() || !(boolean)get(page,"device") || get(page,"folder")!=null || entries().size()!=2)
+                return false;
+            return (boolean)get(page,"grantWritable")==writable &&
+                    ((Button)get(page,"upload")).isShown()==writable &&
+                    "V".equals(get(get(entries().get(0),"root"),"id")) &&
+                    "transfer".equals(get(get(entries().get(1),"root"),"id"));
+        });
+    }
+
+    private void validateDocuments(Context context) throws Exception {
+        output.putString("stage","verify-provider");
+        for (int i=0;i<IDS.length;i++) {
+            try (InputStream input=context.getContentResolver().openInputStream(document(IDS[i]));
+                 ByteArrayOutputStream copy=new ByteArrayOutputStream()) {
+                byte[] buffer=new byte[4096];
+                int length;
+                while ((length=input.read(buffer))>0) {
+                    if (copy.size()+length>70000) throw new IllegalStateException("unexpected document");
+                    copy.write(buffer,0,length);
+                }
+                if (!Arrays.equals(copy.toByteArray(),bytes(i))) throw new IllegalStateException("wrong bytes");
+            }
+        }
+    }
+
+    private void download(Context context) throws Exception {
+        entry(0,"V:\\");
+        scrollDirectory();
+        click("selectPage");
+        onUi("files-without-directories",()->idle() && count()==63);
+        click("clear");
+        onUi("clear-selected",()->idle() && count()==0);
+        entry(1,NAMES[2]);
+        onUi("first-page",()->idle() && count()==1 && (int)get(page,"offset")==0);
+        click("next");
+        entry(0,NAMES[4]);
+        onUi("second-page",()->idle() && count()==2 && (int)get(page,"offset")==64);
+        click("previous");
+        onUi("cross-page",()->idle() && count()==2 && (int)get(page,"offset")==0);
+        render("selected");
+        click("download");
+        dialog("local-folder",android.R.id.button1,"选择本机目录",NAMES[4]);
+        onUi("downloaded",()->idle() && count()==0 && picker.downloads==1 &&
+                get(page,"receipts") instanceof String receipt && receipt.contains("已下载 2 个") &&
+                receipt.contains(NAMES[3]) && receipt.contains(NAMES[4]));
+        validateDocuments(context);
+        output.putInt("downloads",2);
+    }
+
+    private void upload() throws Exception {
+        click("upload");
+        onUi("local-selection",()->idle() && picker.uploads==1 &&
+                get(page,"uploads") instanceof List<?> selected && selected.size()==2 &&
+                !((Button)get(page,"upload")).isEnabled());
+        entry(0,"V:\\");
+        entry(0,"收件箱");
+        onUi("destination",()->idle() && get(page,"folder")!=null &&
+                List.of("收件箱").equals(get(get(page,"folder"),"path")) &&
+                ((Button)get(page,"upload")).isEnabled());
+        render("destination");
+        click("upload");
+        dialog("remote-confirmation",android.R.id.button1,"确认上传","V:\\  ›  收件箱");
+        onUi("uploaded",()->idle() && get(page,"uploads")==null && entries().size()==3 &&
+                get(page,"receipts") instanceof String receipt && receipt.contains("已上传 2 个") &&
+                receipt.contains("本机 1 (1).txt") && receipt.contains(NAMES[1]));
+        render("receipt");
+        click("details");
+        dialog("verify-receipts",android.R.id.button1,"知道了",NAMES[1]);
+        onUi("receipt-dismissed",this::idle);
+        output.putInt("uploads",2);
+    }
+
+    void run() throws Exception {
+        Context context=lab.getTargetContext();
+        if (!TARGET.equals(context.getPackageName()) || !PACKAGE.equals(lab.getContext().getPackageName()))
+            throw new IllegalStateException("Wrong fixture");
+        Intent launch=new Intent().setClassName(TARGET,"com.limelight.control.FileTransferActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("Host","127.0.0.1")
+                .putExtra("PcName","Handy Synthetic")
+                .putExtra("ServerCert",Base64.decode(options.getString("hostTestPublic"),Base64.DEFAULT));
+        output.putString("stage","launch-files");
+        page=lab.startActivitySync(launch);
+        try {
+            onUi("limited-roots",()->idle() && get(page,"folder")==null && !(boolean)get(page,"device") &&
+                    entries().size()==1 && "transfer".equals(get(get(entries().get(0),"root"),"id")));
+            lab.runOnMainSync(()->page.startActivityForResult(new Intent().setClassName(PACKAGE,
+                    HandyFileProvider.Grant.class.getName()),181));
+            onUi("fixture-grant",()->idle() && context.checkUriPermission(document(ROOT),Process.myPid(),
+                    Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    ==PackageManager.PERMISSION_GRANTED);
+            try (Cursor documents=context.getContentResolver().query(document(ROOT),null,null,null,null)) {
+                if (documents==null || !documents.moveToFirst()) throw new IllegalStateException("No synthetic tree");
+            }
+            lab.addMonitor(picker);
+            try {
+                render("limited");
+                permission(false);
+                render("roots");
+                download(context);
+                permission(true);
+                upload();
+                validateDocuments(context);
+                if (picker.unexpected || picker.downloads!=1 || picker.uploads!=1)
+                    throw new IllegalStateException("Unexpected picker");
+                output.putInt("fileRenders",renders);
+                output.putInt("touches",taps);
+                output.putInt("swipes",swipes);
+                output.putInt("scrollDp",scrollDistance);
+                output.putInt("minTouchDp",minTouch);
+                output.putInt("minListDp",minList);
+                output.putString("clipped",clipped.isEmpty()?"none":String.join(",",clipped));
+                output.putBoolean("complete",true);
+                output.putString("stage","done");
+            } finally { lab.removeMonitor(picker); }
+        } finally {
+            lab.runOnMainSync(page::finish);
+        }
+    }
+}

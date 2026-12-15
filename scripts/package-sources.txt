@@ -43,6 +43,7 @@ docs/release-0.10.9.md
 docs/release-0.11.0-rc.1.md
 docs/release-0.12.0-rc.1.md
 docs/release-0.13.0-rc.1.md
+docs/release-0.13.0-rc.2.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -98,12 +99,19 @@ scripts/smoke-tray-ui.py
 scripts/test.ps1
 scripts/train-detail.py
 scripts/voice.lock.json
+tests/HandyNetworkTest.cs
 tests/android/HandyAppProbe.java
+tests/android/HandyFileProbe.java
+tests/android/HandyFileProvider.java
+tests/android/HandyHomeLayoutProbe.java
 tests/android/HandyInputProbe.java
+tests/android/HandyMouseLayoutProbe.java
 tests/android/README.md
 tests/android/SyntheticVideoActivity.java
+tests/android_file_probe.py
 tests/build_android_app_probe.py
 tests/build_android_video_probe.py
+tests/file_request_window_smoke.py
 tests/java/AbsoluteRemotePointerTest.java
 tests/java/ApprovalRequestTest.java
 tests/java/ClipboardReturnTest.java
@@ -111,6 +119,8 @@ tests/java/ControlCoreTest.java
 tests/java/DeskMotionPointerTest.java
 tests/java/DiagnosticEnvelopeTest.java
 tests/java/DiagnosticQueueTest.java
+tests/java/FileBrowserTest.java
+tests/java/FileDocumentsTest.java
 tests/java/FileTransferTest.java
 tests/java/GameDecoderSetupTest.java
 tests/java/LanDiscoveryProbeTest.java
@@ -166,6 +176,7 @@ tests/mobile_clipboard_window_smoke.py
 tests/native/capture.c
 tests/office_emulator_benchmark.py
 tests/office_input_probe.py
+tests/office_jitter_benchmark.py
 tests/office_vbv_benchmark.py
 tests/office_workload_benchmark.py
 tests/pc_button_latency.py
@@ -179,6 +190,7 @@ tests/pc_synthetic_host.py
 tests/pc_window_smoke.py
 tests/split_latency_smoke.py
 tests/test_adaptive_interop.py
+tests/test_android_file_browser.py
 tests/test_android_files.py
 tests/test_android_mobile_clipboard.py
 tests/test_android_mobile_sync.py
@@ -195,6 +207,7 @@ tests/test_diagnostics.py
 tests/test_diagnostics_runtime.py
 tests/test_emulator_benchmark.py
 tests/test_file_browser.py
+tests/test_file_requests.py
 tests/test_file_transfer.py
 tests/test_h264_interop.py
 tests/test_host_core.py
@@ -205,7 +218,10 @@ tests/test_live_ime.py
 tests/test_mobile_clipboard.py
 tests/test_mobile_clipboard_win32.py
 tests/test_mobile_paste.py
+tests/test_mobile_readability.py
 tests/test_mobile_sync.py
+tests/test_mobile_tile_fidelity.py
+tests/test_network_access.py
 tests/test_office_adaptive.py
 tests/test_office_budget.py
 tests/test_office_capture_coordinates.py
@@ -242,6 +258,7 @@ tests/test_pc_combo.py
 tests/test_pc_desktop_end.py
 tests/test_pc_display_switch.py
 tests/test_pc_efficiency.py
+tests/test_pc_file_locations.py
 tests/test_pc_file_pause.py
 tests/test_pc_files_resilience.py
 tests/test_pc_frame_comparison.py
@@ -293,6 +310,7 @@ third_party/NOTICES.md
 third_party/PyAV-FFmpeg-NOTICES.md
 third_party/PyAV-LICENSE.txt
 third_party/Sunshine-GPL-3.0.txt
+windows/HandyNetwork.cs
 windows/__init__.py
 windows/approval.py
 windows/codec_check.py
@@ -300,6 +318,7 @@ windows/diagnostics.py
 windows/file_access.py
 windows/file_grants.py
 windows/file_grants_ui.py
+windows/file_requests.py
 windows/file_transfer.py
 windows/firewall.ps1
 windows/host.py
@@ -313,6 +332,7 @@ windows/mobile_clipboard_win32.py
 windows/mobile_paste.py
 windows/mobile_sync.py
 windows/mobile_sync_ui.py
+windows/network_access.py
 windows/office_adaptive.py
 windows/office_budget.py
 windows/office_capture.py

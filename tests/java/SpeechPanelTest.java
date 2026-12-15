@@ -186,7 +186,13 @@ final class SpeechUi {
     static EditText draft;
     static TextView preview;
     static final ArrayList<Button> buttons = new ArrayList<>();
-    SpeechUi(Activity activity) {}
+    private final Activity owner;
+    SpeechUi(Activity activity) { owner = activity; }
+    class Sheet extends ScrollView {
+        final LinearLayout body = column(), editor = column(), details = column(), input = column();
+        Sheet() { super(SpeechUi.this.owner); }
+        void actions(EditText draft, Button rewrite, Button undo, Button close, Button confirm) {}
+    }
     int dp(int n) { return n; }
     LinearLayout column() { return new LinearLayout(); }
     void row(LinearLayout parent, View left, View right) {}

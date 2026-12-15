@@ -66,6 +66,18 @@ def main():
         both.invoke()
         assert disk.instate(['readonly']) and disk.current() == 0
         disk.current(2)
+        files.invoke()
+        assert disk.instate(['readonly']) and disk.current() == 2
+        confirm.invoke()
+        assert app.scope.files and app.file_scope == 'write' and '磁盘可上传' in app.scope_info['text']
+        app.options()
+        popup, = list(widgets(root, Hidden))
+        choice, disk = list(widgets(popup, ttk.Combobox))
+        _, control, files, both = list(widgets(popup, tk.Radiobutton))
+        confirm, _, _ = list(widgets(popup, ttk.Button))
+        choice.current(0)
+        files.invoke()
+        disk.current(1)
         control.invoke()
         assert disk.instate(['disabled']) and disk.current() == 0
         confirm.invoke()
@@ -138,6 +150,35 @@ def main():
             app.compare()
             assert '00:00:00' in ''.join(l['text'] for l in widgets(root, tk.Label))
             app.stop()
+        with patch.object(pc_share.ViewReceiver, 'start') as begin, \
+                patch.object(pc_share.ViewReceiver, 'reserve_endpoint') as reserve, \
+                patch.object(pc_share.ViewReceiver, 'stop') as stop, \
+                patch.object(pc_share, 'TemporaryRule') as rule:
+            app.opt.set(True)
+            app.start()
+            reserve.assert_called_once_with()
+            begin.assert_not_called()
+            pending = rule.return_value
+            assert app.preparing and not app.opt.get()
+            pending.poll.return_value = False, '待确认'
+            pending.enforced = False
+            app.tick()
+            begin.assert_not_called()
+            pending.enforced = True
+            app.tick()
+            app.tick()
+            begin.assert_called_once_with()
+            assert not app.preparing and app.server
+            pending.poll.return_value = True, '已结束'
+            app.tick()
+            stop.assert_called_once_with()
+            assert not app.server and not app.rule
+            app.opt.set(True)
+            app.start()
+            app.tick()
+            assert not app.preparing and not app.server and not app.rule
+            begin.assert_called_once_with()
+            assert stop.call_count==2
         root.update_idletasks()
         assert not app.selected and not app.opt.get() and not errors, errors
         assert not app.server and not app.rule

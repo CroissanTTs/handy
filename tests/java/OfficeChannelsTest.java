@@ -171,6 +171,14 @@ public final class OfficeChannelsTest {
             client.sendMouseButtonDown((byte)1);
             check(Long.valueOf(2048).equals(input.take("pointer_button").get("x")),"pre-binding motion cannot influence the next click");
             client.sendMouseButtonUp((byte)1);input.take("pointer_button");
+            client.positionForAction(34,56);client.sendMouseButtonDown((byte)3);
+            Map<String,Object> positioned=input.take("pointer_button");
+            check(Long.valueOf(34).equals(positioned.get("x"))&&Long.valueOf(56).equals(positioned.get("y")),
+                    "Carry local cursor in the atomic button without preceding move_abs");
+            client.positionForAction(38,57);client.sendMouseButtonUp((byte)3);
+            check(Long.valueOf(38).equals(input.take("pointer_button").get("x")),"position the final drag release");
+            client.positionForAction(48,66);client.sendMouseHighResScroll((short)120);
+            check(Long.valueOf(66).equals(input.take("pointer_wheel").get("y")),"position wheel without extra movement");
             media.frame(2);await(session.rendering,"Media callback must be stalled");
             client.sendMouseAbsolute(20,35);client.sendMouseButtonDown((byte)1);client.sendMouseButtonUp((byte)1);
             input.take("move_abs");

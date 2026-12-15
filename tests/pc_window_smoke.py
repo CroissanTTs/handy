@@ -100,6 +100,75 @@ def check_file_grants(app):
         buttons['完成'].invoke()
 
 
+def check_file_picker(win, data):
+    """Only hidden widgets. No native picker, network, clipboard or disk enumeration."""
+    from tkinter import ttk
+    from windows.pc_client import FilePage, FileRoot, Location
+
+    def children(window, kind):
+        for child in window.winfo_children():
+            if isinstance(child, kind):
+                yield child
+            yield from children(child, kind)
+
+    def popup():
+        box, = children(win.window, Hidden)
+        assert box.state() == 'withdrawn'
+        return box, {item['text']: item for item in children(box, ttk.Button)}
+
+    roots = (FileRoot('V', '模拟盘', True), FileRoot('transfer', '传输目录', True))
+    win.display(FilePage(None, roots, [], False, False))
+    win.window.update()
+    assert not win.window.winfo_viewable() and win.upload_btn.instate(['disabled'])
+    assert win.items.set(win.items.get_children()[0], 'name') == '模拟盘'
+    with patch.object(Hidden, 'grab_set'), patch.object(win, 'request_access') as request:
+        win.access_btn.invoke()
+        box, buttons = popup()
+        read, write = children(box, ttk.Radiobutton)
+        assert read.instate(['selected']) and not write.instate(['selected'])
+        write.invoke()
+        buttons['发送申请'].invoke()
+        request.assert_called_once_with(True)
+    with patch.object(win, 'navigate') as navigate:
+        win.items.selection_set(win.items.get_children()[0])
+        win.download_btn.invoke()
+        navigate.assert_called_once_with(Location('V'))
+    sources = (data/'本地资料.txt', data/'照片 🖼.jpg')
+    with patch.object(pc_ui.filedialog, 'askopenfilenames', return_value=tuple(map(str, sources))):
+        win.pick()
+    assert win.pending == sources and win.upload_btn.instate(['disabled'])
+    location = Location('V', ('工作 资料',))
+    win.display(FilePage(location, roots, [('子项', None), ('01.txt', 2), ('02.txt', 0)], False, True))
+    win.all_btn.invoke()
+    win.window.update()
+    assert win.selected_names() == ['01.txt', '02.txt'] and not win.upload_btn.instate(['disabled'])
+    win.add_btn.invoke()
+    assert len(win.queued) == 2
+    with patch.object(Hidden, 'grab_set'), patch.object(win, 'download_files') as save:
+        win.queue_btn.invoke()
+        box, buttons = popup()
+        tree, = children(box, ttk.Treeview)
+        tree.selection_set(tree.get_children()[0])
+        buttons['移除所选'].invoke()
+        buttons['下载清单全部文件…'].invoke()
+        assert list(save.call_args.args[0]) == [(location, '02.txt')]
+    with patch.object(pc_ui.messagebox, 'askyesno', return_value=True) as prompt, patch.object(win, 'upload') as send:
+        win.upload_btn.invoke()
+        send.assert_called_once_with(sources)
+        assert '模拟盘/工作 资料' in prompt.call_args.args[1]
+    assert not win.pending and win.upload_btn.instate(['disabled'])
+    win.record(None, '上传', win.where(), tuple(map(str, sources)), ['本地资料 (1).txt', '照片 🖼.jpg'])
+    with patch.object(Hidden, 'grab_set'):
+        win.result_btn.invoke()
+        box, buttons = popup()
+        tree, = children(box, ttk.Treeview)
+        assert tree.set(tree.get_children()[0], 'name') == '本地资料 (1).txt'
+        buttons['关闭'].invoke()
+    win.invalidate()
+    assert not win.items.get_children() and win.download_btn.instate(['disabled'])
+    assert win.upload_btn.instate(['disabled']) and not win.access_btn.instate(['disabled'])
+
+
 def main():
     root = tk.Tk()
     root.withdraw()
@@ -165,6 +234,7 @@ def main():
         assert other.location == transfer.location and other.expected_pin == transfer.expected_pin
         other.close()
         assert list(hub.transfers.values()) == [transfer]
+        check_file_picker(transfer, data)
         peer = Peer(data, '192.0.2.1')
         desk = Desktop(peer)
         desk.frames.put((1, Image.new('RGB', (320, 180), '#143a60'), (12, 12, True)))

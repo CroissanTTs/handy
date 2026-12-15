@@ -31,7 +31,14 @@ from windows.pc_pairing import Access
 
 MIX = ((0, 'coding'), (7, 'scroll'), (14, 'video-window'), (24, 'video-full'),
        (34, 'typing'), (41, 'static'), (48, 'coding'))
+AFTER_VIDEO = ((0, 'video-full'), (10, 'coding'))
 PROBE = 'org.handy.fixture/.HandyAppProbe'
+
+
+def sections_for(scene):
+    if scene == 'mixed':
+        return MIX
+    return AFTER_VIDEO if scene == 'video-to-code' else ((0, scene),)
 OFFICE = 'tcp:47993'
 
 
@@ -70,7 +77,7 @@ class Lab:
         result = self.execute(*command, PROBE)
         values = dict(re.findall(r'INSTRUMENTATION_RESULT:\s+([A-Za-z0-9]+)=([^\r\n]+)',result))
         if 'INSTRUMENTATION_CODE: -1' not in result or 'failure' in values:
-            detail = {k: values[k][:110] for k in ('failure','stage','location','imeGap','keyTop','draftHeight') if k in values}
+            detail = {k: values[k][:110] for k in ('failure','stage','check','location','imeGap','keyTop','draftHeight') if k in values}
             raise RuntimeError('Fixture did not complete: '+fixture+' '+repr(detail))
         return values
 
@@ -260,7 +267,7 @@ class Capture:
         if type(avatar_fps) is not int or not 1 <= avatar_fps <= 30:
             raise ValueError("Avatar updates must be between 1 and 30 Hz.")
         self.fixed_pointer = fixed_pointer
-        self.segments = MIX if scene == 'mixed' else ((0,scene),)
+        self.segments = sections_for(scene)
         self.scenes = {key: Workload(Settings(avatar_fps=avatar_fps),key) for _, key in self.segments}
         self.started = time.perf_counter()
 
@@ -362,6 +369,37 @@ def interval(packets, receipts, start, end):
                 send_to_ack_p50_ms=quantile(durations,.5), send_to_ack_p95_ms=quantile(durations,.95))
 
 
+def editor_reference(image):
+    """Hash all static editor rows in the full-resolution Android bitmap."""
+    import hashlib
+    if image.mode != 'RGB' or image.size != (1920, 1080):
+        raise ValueError('The accuracy fixture requires the native 1080p source.')
+    sha = hashlib.sha256()
+    for top, bottom in [(68,544), (608,1080)]:
+        sha.update(image.crop((0,top,1920,bottom)).tobytes())
+    return sha.hexdigest()
+
+
+def verify_delivery(result, *, switching=False):
+    """A retained first frame alone cannot pass a moving desktop benchmark."""
+    if switching:  # Intentional periods with the display suspended.
+        return
+    grace = max(3., 2*result['rtt_ms']/1000+1.)
+    for section in result['steady']:
+        name, start, end = section['scene'], section['start'], section['end']
+        if name in ('static', 'cursor') or end-start < 2:
+            continue
+        # Use only packets that carry pixels. Idle pointer and heartbeat
+        # traffic may continue even after the decoder has stopped.
+        changes = [t for t, _, _, visual, _ in result['packets'] if visual and start <= t < end]
+        receipts = [t for t, *_ in result['ack'] if start <= t < end]
+        # Allow propagation at the boundaries, not an unbounded stale tail.
+        for label, events in (('pixels', changes), ('feedback', receipts)):
+            edges = [start, *events, end]
+            if not events or max(b-a for a, b in zip(edges, edges[1:])) > grace:
+                raise RuntimeError(f'Presentation stalled in {name} ({label}, {start}..{end}s).')
+
+
 def verify_switches(info, modes, events):
     if modes != [True,False,True] or any(info.get(key) != 'true' for key in ('switched','bounced','paused')):
         raise RuntimeError('Expected one acknowledged pause and one restart.')
@@ -402,6 +440,11 @@ def run(lab, args):
         (folder/'key.pem').write_bytes(key.private_bytes(encoding.PEM, serialization.PrivateFormat.PKCS8,
                                                         serialization.NoEncryption()))
         options = dict(hostTestPublic=base64.b64encode(cert.public_bytes(encoding.DER)).decode('ascii'))
+        exact = getattr(args, 'verify_editor', False)
+        if exact:
+            if args.scene != 'video-to-code' or args.mode != 0 or args.ms < 25000 or args.pc or switching:
+                raise ValueError('Use the native Android video-to-code scene, at least 25 s, without switching.')
+            options.update(editorSha=editor_reference(Workload(Settings(), 'coding').base))
         rtt = getattr(args, "rtt_ms", 0)
         capacity = getattr(args, "down_kbps", 0)
         link = SyntheticLink(rtt, capacity) if rtt or capacity else None
@@ -444,6 +487,8 @@ def run(lab, args):
             summary.update(draws=len(info.get('echoUs','').split(',')) if info.get('echoUs') else 0,
                            buttons=sum(e.get('type') == 'button' for e in host.keys.events))
         raise RuntimeError('No continuous presentation. '+repr(summary)+' '+repr(host.events[:8]))
+    if exact and info.get('matchedPixels') != str(1920*(1080-68-64)):
+        raise RuntimeError('No confirmation of an exact editor bitmap.')
     if 'testPublic' in info or 'testPcPublic' in info:
         raise RuntimeError('Wrong fixture response.')
     draw_times = None
@@ -458,7 +503,7 @@ def run(lab, args):
           or any(e.get('text') != 'Handy 端侧合成校验' for e in host.keys.events)):
         raise RuntimeError('Synthetic input missing or out of scope.')
     receipts = [(t-host.first, seq, delay, n) for t,seq,delay,n in host.feedback]
-    sections = MIX if args.scene == 'mixed' else [(0,args.scene)]
+    sections = sections_for(args.scene)
     steady = []
     for i,(t,name) in enumerate(sections):
         begin = t+(2 if t==0 else 1)
@@ -484,8 +529,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial',required=True)
     parser.add_argument('--server-port',type=int,required=True)
-    parser.add_argument('--scene',choices=(*SCENES,'mixed'), default='mixed')
+    parser.add_argument('--scene',choices=(*SCENES,'mixed','video-to-code'), default='mixed')
     parser.add_argument('--avatar-fps',type=int, choices=range(1,31), default=12, metavar='1..30')
+    parser.add_argument('--verify-editor',action='store_true',help='verify all unchanging rows of the final editor in Android')
     parser.add_argument('--fixed-pointer',action='store_true',help='hide and park the cursor to exclude cursor-only updates')
     parser.add_argument('--echo-clicks', action='store_true', help='measure synthetic button enqueue to Android draw')
     parser.add_argument('--pc',action='store_true',help='dedicated Ed25519 PC test identity')
@@ -507,8 +553,11 @@ def main():
     with args.output.open('x', encoding='utf8') as dest:
         json.dump(result,dest,ensure_ascii=False)
     print(json.dumps(result['steady'], ensure_ascii=False, indent=2))
+    if args.verify_editor:
+        print('Verified static 1080p editor pixels:',result['instrument']['matchedPixels'])
     if result['click_to_draw']:
         print(json.dumps(result['click_to_draw']))
+    verify_delivery(result, switching=args.switch_purpose)
     if result['counts'].get('video_error'):
         raise SystemExit('Video fallback detected. See fixture results.')
 

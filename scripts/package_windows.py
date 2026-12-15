@@ -19,7 +19,7 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.13.0-rc.1'
+BUILD = '0.13.0-rc.2'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -31,7 +31,7 @@ PRIVATE = {
     '.cache', '.git', '.gradle', '.pytest_cache', '__pycache__', 'config', 'voice',
     'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'connection.json',
     'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json',
-    'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
+    'network-manual', 'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
 }
 OMIT = ('.pyc', '.pyo', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',
         '.log', '.jsonl', '.wav', '.pcm', '.onnx', '.sqlite', '.sqlite3')
@@ -213,6 +213,33 @@ def self_checks(executable, scratch, voice):
         subprocess.run([executable, '--synthetic-voice-check'], **opts)
 
 
+def network_compiler():
+    # Use the installed .NET Framework. Never resolve the compiler from PATH.
+    import ctypes
+    folder = ctypes.create_unicode_buffer(32768)
+    if not 0 < ctypes.windll.kernel32.GetSystemWindowsDirectoryW(folder, len(folder)) < len(folder):
+        raise OSError('Windows system directory unavailable')
+    return regular(Path(folder.value)/'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+
+
+def network_helper(root, scratch):
+    compiler = network_compiler()
+    output = scratch/'HandyNetwork.exe'
+    if output.exists() or (scratch/'handy_network_stamp.py').exists():
+        raise FileExistsError('Use a fresh scratch directory')
+    libraries = ['/reference:' + str(compiler.parent/name) for name in
+                 ('System.dll', 'System.Core.dll', 'Microsoft.CSharp.dll')]
+    subprocess.run([compiler, '/nologo', '/noconfig', '/codepage:65001', '/optimize+', '/target:winexe',
+                    '/platform:x64', '/out:' + str(output), *libraries,
+                    checked_file(root, 'windows/HandyNetwork.cs')],
+                   check=True, cwd=scratch, creationflags=NO_WINDOW)
+    # Embedded in the frozen program, never read from an editable sidecar.
+    stamp = 'SHA256 = ' + repr(digest(regular(output))) + '\n'
+    (scratch/'handy_network_stamp.py').write_text(stamp, encoding='ascii')
+    return ['--paths', str(scratch), '--hidden-import', 'handy_network_stamp',
+            '--add-data', str(output) + ';HandyNetwork']
+
+
 def freeze(root, scratch, destination, program, pc):
     if (destination/program).exists():
         raise FileExistsError('Use an empty Windows build path or explicitly reuse it with -SkipBuildWindows.')
@@ -220,7 +247,7 @@ def freeze(root, scratch, destination, program, pc):
     if pc:
         extra = ['--add-data', str(root/'scripts/handy-share-temporary.ps1') + ';.', 'windows/pc_share.py']
     else:
-        extra = ['--hidden-import', 'pystray._win32', 'windows/host.py']
+        extra = [*network_helper(root, scratch), '--hidden-import', 'pystray._win32', 'windows/host.py']
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--onedir', '--windowed', '--name', program,
                     '--paths', str(root), '--log-level', 'WARN', '--distpath', str(destination),
                     '--specpath', str(scratch), '--workpath', str(scratch/'work'), *exclude,

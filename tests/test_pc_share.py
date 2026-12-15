@@ -1,6 +1,7 @@
 """View-only entry point on the production receiver with synthetic local drivers."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import socket
 
 import pytest
 
@@ -58,10 +59,35 @@ def test_view_ceiling_for_new_and_existing_grants(service,existing):
 def test_fixed_rule_script():
     data=(Path(__file__).resolve().parents[1]/'scripts'/SCRIPT).read_bytes()
     assert verified(data) and not verified(data+b'!')
+    assert data.index(b"if ($Mode -eq 'Request')") < data.index(b'Get-NetTCPConnection')
+    assert data.index(b'-State Bound -OwningProcess $TestProcessId') < data.index(b'New-NetFirewallRule')
+    assert b'-State Bound,Listen -OwningProcess $TestProcessId' in data
     for word in [b'HandyPC.exe', b'-InterfaceAlias Tailscale', b'-Profile Private',
                  b'-Program $proc.Path', b'-RemoteAddress $PeerIP', b'-LocalPort 47993',
                  b'Remove-NetFirewallRule', b'$deadline.Elapsed.TotalSeconds -lt 420']:
         assert word in data
+
+
+def test_prepare_holds_endpoint_without_listening_then_uses_same_socket(service):
+    receiver = service[0]
+    receiver.stop()
+    receiver.reserve_endpoint()
+    sock, context = receiver._reservation
+    try:
+        assert sock.getsockname()[1] == receiver.port and receiver._thread is None
+        assert not sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+        with pytest.raises(RuntimeError):
+            receiver.reserve_endpoint()
+        receiver.start()
+        assert receiver._listener is sock and receiver._context is context
+        assert sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+        assert receiver._reservation is None
+    finally:
+        receiver.stop()
+    receiver.reserve_endpoint()
+    saved = receiver._reservation[0]
+    receiver.stop()
+    assert saved.fileno()==-1 and receiver._reservation is None
 
 
 @pytest.mark.parametrize('control,files', [(True,False), (False,True), (True,True)])

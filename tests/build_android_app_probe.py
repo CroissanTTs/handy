@@ -18,7 +18,14 @@ ROOT = Path(__file__).resolve().parents[1]
 DEBUG = ROOT / 'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk'
 MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.handy.fixture">
 <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
-<application android:allowBackup="false"/>
+<queries><package android:name="net.lanremote.control.debug"/></queries>
+<application android:allowBackup="false">
+    <provider android:name="org.handy.fixture.HandyFileProvider"
+        android:authorities="org.handy.fixture.files" android:exported="true"
+        android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS"/>
+    <activity android:name="org.handy.fixture.HandyFileProvider$Grant"
+        android:exported="true" android:excludeFromRecents="true" android:theme="@android:style/Theme.NoDisplay"/>
+</application>
 <instrumentation android:name="org.handy.fixture.HandyAppProbe" android:targetPackage="net.lanremote.control.debug"/>
 </manifest>"""
 
@@ -69,7 +76,9 @@ def build(source, out, sdk, java, tools, samples, pack=None):
         manifest = tmp/'AndroidManifest.xml'
         manifest.write_text(MANIFEST, encoding='utf8')
         call(java/'bin/javac', '--release', 17, '-encoding', 'UTF-8', '-cp', jar,
-             '-d', classes, ROOT/'tests/android/HandyAppProbe.java', ROOT/'tests/android/HandyInputProbe.java')
+             '-d', classes, ROOT/'tests/android/HandyAppProbe.java', ROOT/'tests/android/HandyInputProbe.java',
+             ROOT/'tests/android/HandyMouseLayoutProbe.java', ROOT/'tests/android/HandyHomeLayoutProbe.java',
+             ROOT/'tests/android/HandyFileProbe.java', ROOT/'tests/android/HandyFileProvider.java')
         call(java/'bin/java', '-cp', bt/'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', 29,
              '--lib', jar, '--output', tmp, *classes.rglob('*.class'))
         apk = tmp/'unsigned.apk'

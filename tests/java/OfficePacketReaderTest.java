@@ -196,6 +196,13 @@ public final class OfficePacketReaderTest {
         String text="{\"type\":\"state\",\"width\":1080,\"height\":1920,\"display\":false,\"adapted\":false,\"reason\":\"disabled\"}";
         state.invoke(client,parse.invoke(null,(Object)text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         absolute.invoke(client,4095,0);if(!new String(queue.remove(),java.nio.charset.StandardCharsets.UTF_8).equals("{\"type\":\"move_abs\",\"x\":4095,\"y\":0}"))throw new AssertionError("Pure control accepts strict absolute input");
+        var position=connection.getDeclaredMethod("positionForAction",int.class,int.class);position.setAccessible(true);
+        position.invoke(client,53,71);
+        connection.getMethod("sendMouseButtonDown",byte.class).invoke(client,(byte)1);
+        if(!new String(queue.remove(),java.nio.charset.StandardCharsets.UTF_8).equals("{\"type\":\"move_abs\",\"x\":53,\"y\":71}") ||
+                !new String(queue.remove(),java.nio.charset.StandardCharsets.UTF_8).equals("{\"type\":\"button\",\"button\":1,\"down\":true}"))
+            throw new AssertionError("v2 must position the cursor before the non-atomic button");
+        connection.getMethod("sendMouseButtonUp",byte.class).invoke(client,(byte)1);queue.remove();
         state.invoke(client,parse.invoke(null,(Object)text.replace("\"display\":false","\"display\":true").getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         absolute.invoke(client,1,2);if(!queue.isEmpty())throw new AssertionError("Display state waits for media before input");
         var video=connection.getDeclaredMethod("acceptVideo",byte[].class);video.setAccessible(true);

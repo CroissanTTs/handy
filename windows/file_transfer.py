@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import struct
+import sys
 import uuid
 
 from windows.file_access import (TransferError, device_roots as _device_roots, directory,
@@ -189,8 +190,32 @@ async def _resource(context):
         await _disk(stack.close)
 
 
+def _check_runtime_destination(folder):
+    """A remote upload must never supply code or configuration to our own helpers."""
+    if not getattr(sys, 'frozen', False):
+        return
+    install = Path(sys.executable).parent
+    if os.name == 'nt' and not str(install).startswith('\\\\'):
+        install = Path('\\\\?\\' + str(install))
+    protected = set()
+    for part in ('_internal', 'Sunshine', 'voice'):
+        try:
+            info = (install/part).stat()
+            protected.add((info.st_dev, info.st_ino))
+        except FileNotFoundError:
+            continue
+    target = folder.stat()
+    if os.path.samestat(target, install.stat()):
+        raise TransferError('read_only')
+    for path in (folder, *folder.parents):
+        info = path.stat()
+        if (info.st_dev, info.st_ino) in protected:
+            raise TransferError('read_only')
+
+
 @contextmanager
 def _pending_upload(folder, size):
+    _check_runtime_destination(folder)
     _check_space(folder, max(0, size))
     path = folder / (TEMP_PREFIX + uuid.uuid4().hex)
     stream = open(path, 'xb', opener=guarded_open)
@@ -286,7 +311,7 @@ async def _download(folder, name, writer, send, check_active=None):
 
 
 async def serve(data, reader, writer, receive, send, authorize, *, check_active=None,
-                codec='files-v1', scope='transfer', writable=True):
+                codec='files-v1', scope='transfer', writable=True, request_access=None):
     """The authenticated listener supplies the grant. No request may enlarge it."""
     try:
         if (codec not in ('files-v1', 'files-v2') or scope not in ('transfer', 'device')
@@ -303,6 +328,13 @@ async def serve(data, reader, writer, receive, send, authorize, *, check_active=
             await send({'type':'files'})
         request = await receive()
         authorize()
+        if tree and request.get('type') == 'request_access':
+            # This connection never acquires file access. Only a new authenticated
+            # channel can bind a ticket issued after explicit host approval.
+            if (request_access is None or set(request) != {'type', 'writable'}
+                    or type(request['writable']) is not bool):
+                raise TransferError('invalid_request')
+            return await request_access(request['writable'])
         if tree and request == {'type': 'roots'}:
             return await _roots(scope, writable, send, check)
         operation = _operation(request, tree)

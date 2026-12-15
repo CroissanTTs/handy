@@ -1,5 +1,6 @@
 """Local-only control for extending the paired device's files channel."""
 from tkinter import ttk
+from math import ceil
 import tkinter as tk
 
 from windows.file_grants import authorize_device, paired_devices
@@ -142,4 +143,66 @@ def manage(root, runtime):
     active.bind('<<TreeviewSelect>>', selection_changed)
     refresh()
     window.after(1000, poll)
+    return window
+
+
+def confirm(parent, inbox, review):
+    """A local, non-blocking review, bound to the exact requesting connection."""
+    window = tk.Toplevel(parent)
+    window.title('Handy  ·  磁盘访问申请')
+    window.transient(parent)
+    window.resizable(False, False)
+    card = tk.Frame(window, padx=24, pady=20, bg='#111d30')
+    card.pack(fill='both', expand=True)
+    line(card, '允许访问这台电脑的磁盘吗？', 16, TEXT).pack(fill='x')
+    line(card, review.label, 11, MINT, wraplength=430).pack(fill='x', pady=(8, 10))
+    note = ('设备申请浏览、下载和上传。只有「允许上传和下载」可在原有目录新建文件。'
+            if review.writable else '设备申请浏览和下载文件。')
+    line(card, note, 11, TEXT, wraplength=430).pack(fill='x')
+    line(card, '范围包括当前账户可访问的本地磁盘、移动盘和隐藏文件。'
+               '文件不会被覆盖。请只批准你本人发起的请求。', wraplength=430).pack(fill='x', pady=(8, 12))
+    controls = row(card)
+    line(controls, '开放时长', 11, TEXT).pack(side='left')
+    duration = ttk.Combobox(controls, values=['15 分钟', '30 分钟', '60 分钟'], state='readonly', width=11)
+    duration.pack(side='left', padx=12)
+    duration.current(0)
+    timer = line(card, '', 10, MINT, wraplength=430)
+    timer.pack(fill='x', pady=(12, 8))
+    actions = row(card)
+    closed = False
+    timer_id = None
+
+    def finish(choice):
+        nonlocal closed
+        if closed:
+            return
+        closed = True
+        if timer_id is not None:
+            window.after_cancel(timer_id)
+        if choice:
+            inbox.decide(review, choice, (900, 1800, 3600)[max(0, duration.current())])
+        window.grab_release()
+        window.destroy()
+
+    def tick():
+        nonlocal timer_id
+        timer_id = None
+        if closed:
+            return
+        if inbox.current() is not review:
+            finish(None)
+            return
+        seconds = max(0, ceil(review.expires - inbox.clock()))
+        timer.configure(text=f'等待本机确认 · {seconds} 秒内有效。期间 Handy 桌面键鼠暂停。')
+        timer_id = window.after(200, tick)
+
+    deny = button(actions, '拒绝', lambda: finish('deny'))
+    if review.writable:
+        button(actions, '允许上传和下载', lambda: finish('write'), side='right')
+    button(actions, '仅允许下载', lambda: finish('read'), True, side='right')
+    window.protocol('WM_DELETE_WINDOW', lambda: finish('deny'))
+    window.bind('<Escape>', lambda _: finish('deny'))
+    window.grab_set()
+    deny.focus_set()
+    tick()
     return window

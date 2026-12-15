@@ -22,11 +22,12 @@ public final class OfficeDesktopLifecycleTest {
                 public static final int ANTI_ALIAS_FLAG=1;
                 public enum Style { FILL, STROKE }
                 public Paint() {} public Paint(int flags) {}
-                public void setFilterBitmap(boolean value) {} public void setStyle(Style value) {}
+                public boolean filtered;
+                public void setFilterBitmap(boolean value) {filtered=value;} public void setStyle(Style value) {}
                 public void setColor(int value) {} public void setStrokeWidth(float value) {}
             }
             """);
-        sources.put("android/graphics/Path.java", "package android.graphics; public class Path { public void reset() {} public void moveTo(float x,float y) {} public void lineTo(float x,float y) {} public void close() {} }");
+        sources.put("android/graphics/Path.java", "package android.graphics; public class Path { public float x,y; public void reset() {} public void moveTo(float x,float y) {this.x=x;this.y=y;} public void lineTo(float x,float y) {} public void close() {} }");
         sources.put("android/graphics/Rect.java", "package android.graphics; public class Rect { public final int left,top,right,bottom; public Rect(int l,int t,int r,int b) { left=l;top=t;right=r;bottom=b; } }");
         sources.put("android/graphics/Bitmap.java", """
             package android.graphics;
@@ -83,8 +84,12 @@ public final class OfficeDesktopLifecycleTest {
                 public Canvas(Bitmap bitmap) { target=bitmap; }
                 public int save() { return 1; } public void restore() {}
                 public void translate(float x,float y) {} public void scale(float x,float y) {}
-                public void drawPath(Path path,Paint paint) {}
+                public float cursorX,cursorY;
+                public boolean filtered;
+                public void drawPath(Path path,Paint paint) {cursorX=path.x;cursorY=path.y;}
+                public void drawCircle(float x,float y,float radius,Paint paint) {}
                 public void drawBitmap(Bitmap source,float x,float y,Paint paint) {
+                    filtered=paint.filtered;
                     drawBitmap(source,new Rect(0,0,source.getWidth(),source.getHeight()),new Rect((int)x,(int)y,(int)x+source.getWidth(),(int)y+source.getHeight()),paint);
                 }
                 public void drawBitmap(Bitmap source,Rect from,Rect to,Paint paint) {
@@ -101,11 +106,18 @@ public final class OfficeDesktopLifecycleTest {
             import android.content.Context;
             import android.graphics.Canvas;
             public class View {
-                public static final int LAYER_TYPE_SOFTWARE=1;
+                public static final int LAYER_TYPE_SOFTWARE=1,IMPORTANT_FOR_ACCESSIBILITY_NO=2;
+                public int w=4,h=2;
+                public float sx=1,sy=1,tx,ty;
+                public void setClickable(boolean b) {} public void setFocusable(boolean b) {}
+                public void setImportantForAccessibility(int value) {}
+                public void setScaleX(float v){sx=v;} public void setScaleY(float v){sy=v;}
+                public void setTranslationX(float v){tx=v;} public void setTranslationY(float v){ty=v;}
+                public void setPivotX(float v){} public void setPivotY(float v){}
                 public View(Context context) {}
                 public void setBackgroundColor(int color) {} public void setLayerType(int type,Object paint) {}
                 public void setContentDescription(String value) {} public void invalidate() {}
-                public int getWidth() { return 4; } public int getHeight() { return 2; }
+                public int getWidth() { return w; } public int getHeight() { return h; }
                 protected void onSizeChanged(int w,int h,int oldw,int oldh) {}
                 protected void onDraw(Canvas canvas) {}
                 public boolean onTouchEvent(MotionEvent event) { return false; }
@@ -151,8 +163,63 @@ public final class OfficeDesktopLifecycleTest {
                 private static Object field(Object object,String name) throws Exception {
                     java.lang.reflect.Field field=object.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(object);
                 }
-                private static void zoom(OfficeDesktopView view,float value) throws Exception {
-                    java.lang.reflect.Field field=OfficeDesktopView.class.getDeclaredField("zoom");field.setAccessible(true);field.setFloat(view,value);
+                private static void near(float x,float y) {
+                    check(Math.abs(x-y)<.01f,"unexpected crop coordinate "+x+" vs "+y);
+                }
+                private static void viewport() {
+                    Context context=new Context();
+                    OfficeDesktopView screen=new OfficeDesktopView(context);
+                    OfficeCursorOverlay cursor=new OfficeCursorOverlay(context,screen);
+                    android.view.View video=new android.view.View(context);
+                    screen.w=cursor.w=video.w=960; screen.h=cursor.h=video.h=600;
+                    cursor.setVideoLayer(video);
+                    cursor.setDesktop(1920,1080); // no bitmap needed for a video-first session
+                    cursor.setPosition(600,440);cursor.setActive(true);
+                    near(screen.screenX(600),300);near(screen.screenY(440),250);
+                    screen.pinch(300,250,325,278,2);
+                    near(screen.screenX(600),325);near(screen.screenY(440),278);
+                    near(video.sx,2);near(video.sy,2);
+                    near(video.tx+300*video.sx,325);near(video.ty+250*video.sy,278);
+                    Canvas trace=new Canvas(null);
+                    cursor.onDraw(trace);near(trace.cursorX,325);near(trace.cursorY,278);
+                    cursor.reading(true);
+                    cursor.onDraw(trace);
+                    near(trace.cursorX,video.tx+300*video.sx);near(trace.cursorY,video.ty+250*video.sy);
+                    screen.pinch(200,210,200,210,1.3f);
+                    cursor.onDraw(trace);
+                    near(trace.cursorX,video.tx+300*video.sx);near(trace.cursorY,video.ty+250*video.sy);
+                    cursor.reading(false);cursor.onDraw(trace);
+                    near(trace.cursorX,325);near(trace.cursorY,278);near(video.sx,2);
+                    screen.pinch(120,130,240,260,100);
+                    near(video.sx,8);
+                    screen.revealCursor(1919,1079);
+                    check(screen.screenX(1919)<960 && screen.screenY(1079)<600,"moving pointer stays visible in crop");
+                    screen.fitToScreen();near(video.sx,1);near(video.tx,0);near(video.ty,0);
+                    near(screen.screenX(600),300);near(screen.screenY(440),250);
+                    screen.pinch(300,250,300,250,3);
+                    cursor.setDesktop(1280,720);near(video.sx,1);near(video.tx,0);near(video.ty,0);
+                    cursor.close();screen.close();
+                    for(int[] bounds:new int[][]{{360,800},{800,360},{1920,1080},{1515,627}}) {
+                        DesktopViewport crop=new DesktopViewport();
+                        int w=bounds[0],h=bounds[1];
+                        crop.resize(w,h,1920,1080);
+                        float fit=Math.min(w/1920f,h/1080f);
+                        for(float delta:new float[]{0.001f,1.4f,2.5f,4,1.8f,.01f}) {
+                            crop.pinch(w/2,h/2,w/2,h/2,delta);
+                            for(int move:new int[]{10000,-10000}) {
+                                crop.pan(move,-move);
+                                float sw=1920*crop.scale(),sh=1080*crop.scale();
+                                if(sw<=w)near(crop.left(),(w-sw)*.5f);
+                                else check(crop.left()<=.01f && crop.left()+sw>=w-.01f,"horizontal pan bounds");
+                                if(sh<=h)near(crop.top(),(h-sh)*.5f);
+                                else check(crop.top()<=.01f && crop.top()+sh>=h-.01f,"vertical pan bounds");
+                                near(crop.screenX(123),((w-1920*fit)*.5f+123*fit)*crop.factor()+crop.videoX());
+                                near(crop.screenY(234),((h-1080*fit)*.5f+234*fit)*crop.factor()+crop.videoY());
+                            }
+                        }
+                        near(crop.factor(),1);
+                        crop.pinch(100,100,100,100,Float.NaN);near(crop.factor(),1);
+                    }
                 }
                 private static byte[] image(String format,int width,int height,int color) throws Exception {
                     BufferedImage image=new BufferedImage(width,height,BufferedImage.TYPE_INT_RGB);
@@ -281,6 +348,7 @@ public final class OfficeDesktopLifecycleTest {
                     try { view.onDraw(new Canvas(target));return target.pixels.clone(); } finally { target.recycle(); }
                 }
                 public static void run() throws Exception {
+                    viewport();
                     progressiveRecovery();
                     OfficeDesktopView pc=new OfficeDesktopView(new Context());
                     OfficeDesktopView.Decoder mac=new OfficeDesktopView.Decoder();mac.enablePcVisuals();
@@ -297,10 +365,20 @@ public final class OfficeDesktopLifecycleTest {
                     OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();
                     apply(view,decoder,visual(7));
                     Bitmap original=(Bitmap)field(view,"desktop");int[] originalPixels=shown(view);
+                    Bitmap output=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
+                    try {
+                        Canvas sampling=new Canvas(output);
+                        view.onDraw(sampling);check(!sampling.filtered,"native pixels must not be blurred");
+                        view.onSizeChanged(2,1,4,2);view.onDraw(sampling);
+                        check(sampling.filtered,"shrunken desktop must sample neighboring pixels");
+                        view.pinch(1,1,1,1,3);view.onDraw(sampling);
+                        check(!sampling.filtered,"zoom must draw the source pixels directly");
+                        view.fitToScreen();view.onSizeChanged(4,2,2,1);
+                    } finally {output.recycle();}
                     check(Bitmap.live==1,"JPEG decoded tile must be released after its batch");
                     apply(view,decoder,frame(8,2,0,0,0));
                     check(Arrays.equals(shown(view),originalPixels),"cursor-only F must retain JPEG base");
-                    zoom(view,2);
+                    view.pinch(2,1,2,1,2);
                     apply(view,decoder,frame(9,1,0,2,0xff2060ff));
                     check(Arrays.equals(shown(view),originalPixels),"JPEG must remain visible during first PNG reset batch");
                     check(field(view,"desktop")==original && !original.isRecycled(),"JPEG base retained until final PNG batch");
@@ -312,7 +390,7 @@ public final class OfficeDesktopLifecycleTest {
                     check(field(view,"desktop")!=original,"completed PNG reset must atomically swap canvases");
                     int[] finished=shown(view);
                     check(Arrays.equals(finished,new int[]{0xff2060ff,0xff2060ff,0xffff6030,0xff20cc50,0xff2060ff,0xff2060ff,0xffff6030,0xff20cc50}),"all PNG batches must appear together");
-                    check(((Float)field(view,"zoom"))==2f,"same-size staging swap must preserve zoom");
+                    check(view.viewport().factor()==2f,"same-size staging swap must preserve zoom");
                     // Ordinary PNG resets retain the established incremental drawing semantics.
                     Bitmap lossless=(Bitmap)field(view,"desktop");
                     apply(view,decoder,frame(10,1,0,2,0xffffff00));
@@ -374,7 +452,8 @@ public final class OfficeDesktopLifecycleTest {
         ArrayList<String> arguments=new ArrayList<>();
         arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
         Path source=Path.of("android/app/src/main/java/com/limelight/control");
-        for(String name:new String[]{"OfficeFrame.java","OfficeFrameOrder.java","OfficeDesktopView.java"}) arguments.add(source.resolve(name).toString());
+        for(String name:new String[]{"OfficeFrame.java","OfficeFrameOrder.java","OfficeDesktopView.java",
+                "OfficeCursorOverlay.java","DesktopViewport.java","TypingZoom.java"}) arguments.add(source.resolve(name).toString());
         for(Map.Entry<String,String> entry:sources.entrySet()) {
             Path file=scratch.resolve(entry.getKey());Files.createDirectories(file.getParent());
             Files.writeString(file,entry.getValue());file.toFile().deleteOnExit();arguments.add(file.toString());

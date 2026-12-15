@@ -12,6 +12,29 @@ $guest = @('-H','127.0.0.1','-P','5188','-s','emulator-5670')
 & $adb @guest shell wm size 1920x1080
 ```
 
+## 横屏与文件窗口
+
+请先按下文「完整应用和回环 TLS」部分生成并安装临时签名的应用和测试副本，设置与上例同一个模拟器的 `$guest` 和 `$lab`。这些命令仅用于空白测试环境。组合测试会调整模拟器尺寸，运行结束后将尺寸和密度恢复为设备默认值。
+
+```powershell
+& $adb @guest shell wm size 1280x720
+& $adb @guest shell wm density 340
+& $adb @guest shell settings put secure show_ime_with_hard_keyboard 1
+& $adb @guest shell am instrument -w -e fixture homeLayout -e widthDp 602 -e heightDp 291 -e render true org.handy.fixture/.HandyAppProbe
+python -m tests.office_input_probe @lab --layouts --rotate
+python -m tests.android_file_probe @lab --render
+& $adb @guest shell wm size 1220x716
+& $adb @guest shell wm density 368
+python -m tests.office_input_probe @lab
+& $adb @guest shell wm size reset
+& $adb @guest shell wm density reset
+```
+
+- `--layouts` 在 340 dpi 下自动检查 10 组首页尺寸和 30 组鼠标布局，包括 480 × 220 和 488 × 235 dp 的极矮横屏窗口。单独使用 `homeLayout` 可用生成的数据检查首页、两种图标、手动输入和键盘遮挡。旋转换列后原首项应在首行，地址保留，操作目标至少 48 dp。
+- `mouseLayout` 在没有可用证书的情况下检查 6 组容器和 5 种页面状态，结果为 30。通过画布直接绘制应用控件树，不采集系统界面。不能据此断言某台手机的传感器精度。
+- `office_input_probe` 仅和临时回环测试端通信，检查实时指针数据包、两次捏放、手势分流、仅一个配置请求、输入法确认文本、草稿、键盘遮挡、语音编辑、拒绝剪贴板同步等。`--rotate` 还检查旋转来回后会话未更换。需使用允许应用请求方向的手机模拟器。
+- `android_file_probe` 为合成文档提供方和本机回环文件夹生成不同的样例，实测触控点到列表、文件勾选、目录、确认和结果。不要用真实文档替换测试数据。
+
 ## 纹理输出和像素
 
 ```powershell
@@ -81,6 +104,17 @@ python -m tests.office_emulator_benchmark @lab --scene coding --ms 10500 --pc --
 
 - 启用 `--rtt-ms` 或 `--down-kbps` 后，独立的回环代理分段转发加密流量。两个方向均增加给定往返值的一半，下行由同一轮的画面及操作连接共同使用。`tls_down_bytes`、`tls_up_bytes` 为转发的字节数，不含 IP、TCP、虚拟局域网和无线重传。和系统计费口径有差异。`video_caps` 记录当前编码上限的变化，实际发送速率按时间窗内字节数计算。
 - `--switch-purpose` 先模拟按住 Ctrl 和鼠标键，然后快速切到鼠标模式并请求切回。主机确认后再次返回画面。只检查内存中的按下、释放、用途序列和文本投递，不访问实体键盘、鼠标或剪贴板。不能与 `--view-only` 同用。
+
+## 从视频返回编辑器的清晰度
+
+仅使用上面的离线合成数据集，主机和测试包都需要包含同一版校验逻辑。使用不同的输出文件名运行以下两组测试。
+
+```powershell
+python -m tests.office_emulator_benchmark @lab --scene video-to-code --verify-editor --rtt-ms 4 --down-kbps 10000 --ms 26000 --output .cache\exact-normal.json
+python -m tests.office_emulator_benchmark @lab --scene video-to-code --verify-editor --rtt-ms 1000 --down-kbps 1600 --ms 46500 --output .cache\exact-lag.json
+```
+
+主机先播放 10 秒全屏合成视频，再显示有光标、打字和小动效的编辑器。要求测试 APK 确认先进入视频、再退出视频，并在最后检查安卓图块解码后的 RGB 像素。跳过正在变化的顶部 68 行和输入位置所在的第 544 到 607 行（从 0 起算）。剩余 1,820,160 个像素按行计算 SHA-256，与主机上同一工作负载的参考结果比对。只回传匹配的像素数量。此检查不包含缩放后的物理显示像素、OS 叠层、动态区域或实际用户桌面。
 
 ## 从按钮到画布的闭环
 

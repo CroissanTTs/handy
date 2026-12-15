@@ -9,7 +9,9 @@ public final class TrackpadInputTest {
 
     private static final class Pad implements TrackpadInput.Sink {
         final List<String> events = new ArrayList<>();
-        final TrackpadInput input = new TrackpadInput(this);
+        final List<float[]> zooms = new ArrayList<>();
+        final TrackpadInput input = new TrackpadInput(this,
+                (x,y,u,v,k) -> zooms.add(new float[]{x,y,u,v,k}));
         Pad() { input.setReady(true); }
         public void move(int x, int y) { events.add("move " + x + " " + y); }
         public void button(int button, boolean down) { events.add("button " + button + " " + down); }
@@ -55,6 +57,63 @@ public final class TrackpadInputTest {
             p.input.begin(7,20,50,0);p.addSecond(20,50,60,70,32);
             p.two(20,74,60,94,50);p.two(20,54,60,74,62);p.one(20,54,95);p.one(150,150,100);p.input.end(125);
             p.expect("scroll 120 0","scroll -120 0");
+            check(p.zooms.isEmpty(),"a parallel wheel gesture must not zoom");
+        });
+        test("asymmetric pinch owns focus, midpoint drift and both lifts without host input", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,20,40,0);p.addSecond(20,40,20,80,20);
+            p.two(20,40,20,91,40); // one anchor stays still, midpoint moved 5.5dp
+            p.input.move(new int[]{8,7},new float[]{25,25},new float[]{123,43},51);
+            p.two(45,83,45,163,65); // parallel motion pans once zoom owns the gesture
+            p.input.changePointers(new int[]{8},new float[]{45},new float[]{163},85);
+            p.input.move(new int[]{8},new float[]{210},new float[]{510},99);
+            check(!p.input.end(117),"pinch cannot be a click");p.expect();
+            check(p.zooms.size()==3,"expected three local transforms");
+            float[] first=p.zooms.get(0),second=p.zooms.get(1),last=p.zooms.get(2);
+            check(first[0]==20 && first[1]==60 && first[2]==20 && first[3]==65.5f,"initial focus");
+            check(second[0]==20 && second[1]==65.5f && second[2]==25 && second[3]==83,"reordered focus");
+            check(Math.abs(first[4]*second[4]-2)<.0001f && last[4]==1,"scale composes, pan keeps scale");
+            p.input.begin(7,0,0,130);p.input.end(175);
+            p.expect("button 1 true","button 1 false");
+        });
+        test("slow pinch after a stationary hold and late second finger stays local", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,50,20,0); p.addSecond(50,20,50,120,600);
+            p.two(50,22,50,118,650);p.two(50,30,50,96,700);p.two(50,36,50,84,720);
+            p.one(50,36,736);p.one(250,225,790);p.input.end(830);p.expect();
+            check(p.zooms.size()==2 && p.zooms.get(0)[4]<1,"pinch-in after long hold");
+        });
+        test("a two-finger spread below each tap slop is still a pinch", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,10,30,0);p.addSecond(10,30,80,30,10);
+            p.two(7,30,83,30,20);p.one(7,30,35);p.input.end(44);p.expect();
+            check(p.zooms.size()==1,"span slop must beat the right-click test");
+        });
+        test("pinch cancel, third finger and disconnection swallow stale motion", () -> {
+            Pad p=new Pad();p.input.setFullScreen(true);
+            for (int i=0;i<3;i++) {
+                p.input.begin(7,0,0,0);p.addSecond(0,0,50,50,10);p.two(0,0,80,65,30);
+                if (i==0) p.input.cancelAll();
+                if (i==1) p.input.changePointers(new int[]{7,8,9},new float[]{0,80,90},new float[]{0,65,80},44);
+                if (i==2) { p.input.setReady(false);p.input.setReady(true); }
+                p.two(0,20,80,85,75);p.one(0,20,85);p.input.end(112);p.expect();
+            }
+            check(p.zooms.size()==3,"no stale zoom callbacks after interruptions");
+        });
+        test("one stationary contact and diagonal drift cannot start the wheel", () -> {
+            Pad p=new Pad();p.input.setFullScreen(true);
+            p.input.begin(7,0,0,0);p.addSecond(0,0,130,0,10);
+            p.two(0,0,130,12,20);p.two(0,0,145,26,37);p.two(0,40,145,66,54);
+            p.input.end(60);p.expect();
+            check(!p.zooms.isEmpty(),"deferred asymmetric spread must eventually zoom");
+        });
+        test("a small initial parallel drift does not prematurely commit a pinch to wheel", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,100,100,0);p.addSecond(100,100,200,100,15);
+            p.two(100,106,200,107,40);
+            p.two(95,109,208,110,60);p.two(85,140,220,140,71);
+            p.one(85,140,81);p.input.end(105);p.expect();
+            check(p.zooms.size()==2,"spread must win over small parallel drift");
         });
         test("full screen hold arms drag, movement presses before first delta, cancel releases", () -> {
             Pad p=new Pad(); p.input.setFullScreen(true);p.input.begin(7,0,0,100);

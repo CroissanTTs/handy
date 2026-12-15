@@ -74,9 +74,9 @@ public final class OfficeActivityLifecycleTest {
         sources.put("android/view/Gravity.java","package android.view;public class Gravity {public static final int TOP=1,START=2;}");
         sources.put("android/view/WindowManager.java","package android.view;public class WindowManager {public Display getDefaultDisplay(){return new Display();}public static class Display{public int getRotation(){return 0;}}public static class LayoutParams {public static final int FLAG_KEEP_SCREEN_ON=1;}}");
         sources.put("android/view/Window.java","package android.view;public class Window {public void addFlags(int f){}public void clearFlags(int f){}}");
-        sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin,bottomMargin;public void setMarginEnd(int margin){}public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
+        sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin,bottomMargin,end;public int getMarginEnd(){return end;}public void setMarginEnd(int margin){end=margin;}public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
         sources.put("android/widget/LinearLayout.java","package android.widget;public class LinearLayout extends android.view.ViewGroup {public LinearLayout(android.content.Context c){super(c);}}");
-        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row){super(a);addView(row);}}");
+        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row){super(a);addView(row);}public void bind(android.widget.FrameLayout h,SessionOverlay o,ControlPanel p,boolean v,boolean c,android.view.View... media){}public void enter(){}public void leave(){}public void typing(boolean v){}public void refresh(){}}");
         sources.put("android/widget/HorizontalScrollView.java","package android.widget;public class HorizontalScrollView extends FrameLayout {public HorizontalScrollView(android.content.Context c){super(c);}public void setHorizontalScrollBarEnabled(boolean v){}}");
         sources.put("android/widget/Button.java","package android.widget;public class Button extends android.view.View {public String text;public Button(android.content.Context c){super(c);}public void setText(String s){text=s;}public void setTextSize(int s){}public void setMinWidth(int w){}public void setMinimumWidth(int w){}public void setAllCaps(boolean b){}}");
         sources.put("android/app/Activity.java","""
@@ -150,6 +150,8 @@ public final class OfficeActivityLifecycleTest {
                 public void setControllerOnly(boolean v){controllerOnly=v;}public void configurePolicy(String s,int r,boolean compact){strategy=s;rateKbps=r;}public boolean supportsCompact(){return true;}public boolean isVersion3(){return true;}public void start(){}public void close(){closed=true;}public boolean isVersion2(){return version2;}
                 public void configureDesktop(int w,int h,boolean d,boolean a,boolean v){configs.add(w+","+h+","+d+","+a+","+v);}
                 public void acknowledgeFrame(long s){acks.add(s);}public void reportVideoError(){videoErrors++;}
+                public int actionX,actionY;
+                void positionForAction(int x,int y){actionX=x;actionY=y;}
                 public void sendMouseAbsolute(int x,int y){inputs.add("absolute:"+x+","+y);}public void sendMouseMove(short x,short y){inputs.add("relative");}
                 public void sendMouseButtonDown(byte b){inputs.add("down:"+b);}public void sendMouseButtonUp(byte b){inputs.add("up:"+b);}
                 public void sendMouseScroll(byte n){}public void sendMouseHighResScroll(short n){inputs.add("scroll");}public void sendMouseHighResHScroll(short n){}
@@ -193,6 +195,9 @@ public final class OfficeActivityLifecycleTest {
             public class OfficeDesktopView extends android.view.View {
                 public boolean content=true;public final java.util.List<Runnable> completions=new java.util.ArrayList<>();
                 public OfficeDesktopView(android.content.Context c){super(c);}public void fitToScreen(){}
+                float zoom=1; int revealX,revealY;
+                void pinch(float x,float y,float u,float v,float factor){zoom*=factor;}
+                void revealCursor(int x,int y){revealX=x;revealY=y;}
                 public void setContentVisible(boolean v){content=v;}void apply(Batch b)throws java.io.IOException{}
                 void afterDraw(Runnable r){completions.add(r);}void cancelDraw(){completions.clear();}public void paint(){if(content&&visibility==VISIBLE){var ready=new java.util.ArrayList<>(completions);completions.clear();for(Runnable r:ready)r.run();}}
                 public void close(){cancelDraw();}
@@ -219,7 +224,7 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.put("com/limelight/control/OfficeCursorOverlay.java","package com.limelight.control;public class OfficeCursorOverlay extends android.view.View {public int x,y;public boolean shown=true,active,video,edgeMarker;public OfficeCursorOverlay(android.content.Context c,OfficeDesktopView d){super(c);}public void setPosition(int x,int y){this.x=x;this.y=y;}public void setDesktop(int w,int h){}public void setShown(boolean v){shown=v;}public boolean isShownLocally(){return shown;}public void setActive(boolean v){active=v;}public void setVideo(boolean v){video=v;}public void setEdgeMarker(boolean v){edgeMarker=v;}void reading(android.view.View layer,boolean enabled){}public void close(){active=false;}}");
         sources.put("com/limelight/control/SessionOverlay.java","package com.limelight.control;public class SessionOverlay {boolean fullMouse(){return true;}android.widget.Button mouseSwitch(){return new android.widget.Button(null);} interface Delivery{String sample();} void setDeliverySource(Delivery source){}public boolean ready,controlOnly,padHidden,gesture,statsVisible=true;public boolean isGestureActive(){return gesture;}public void setTransportInfo(String v){transport=v;}public String transport;public String info;public final RemoteInput input;public SessionOverlay(android.app.Activity a,android.widget.FrameLayout p,RemoteInput i,Runnable r){input=i;}public void setInfo(String s){info=s;}public void setStatsOffset(int p){}public void setStatsVisible(boolean v){statsVisible=v;}public boolean areStatsVisible(){return statsVisible;}public void setEditing(boolean v){}public void beginSession(){}public void setReady(boolean v){ready=v;}public void cancelInput(){}public void setControlOnly(boolean v){controlOnly=v;}public void setPadHidden(boolean v){padHidden=v;}public void refreshLayout(){}public void close(){}}");
-        sources.put("com/limelight/control/ControlPanel.java","package com.limelight.control;public class ControlPanel {public static class ResumeState {} public ResumeState leave(){return null;} public void restore(ResumeState state,long time){}public interface EditorListener{void changed(boolean v);default void typing(boolean enabled){}default void reserve(int pixels){}default boolean canMagnify(){return false;}default void magnify(boolean on){}}public android.widget.Button clipboardButton(){return null;}public boolean dismissInput(){return false;}public void onHostBlur(){}public boolean ready;public int textOpens;public void resetTypingContext(){}public ControlPanel(android.app.Activity a,android.widget.FrameLayout p,RemoteInput i,EditorListener l,OfficeConnection connection){}public void setReady(boolean v){ready=v;}public void cancel(){}public void refreshLayout(){}public void showTextInput(){if(ready)textOpens++;}public void close(){}}");
+        sources.put("com/limelight/control/ControlPanel.java","package com.limelight.control;public class ControlPanel {public static class ResumeState {} public ResumeState leave(){return null;} public void restore(ResumeState state,long time){}public interface EditorListener{void changed(boolean v);default void typing(boolean enabled){}default void reserve(int bottom,int end){}default boolean canMagnify(){return false;}default void magnify(boolean on){}}public android.widget.Button clipboardButton(){return null;}public boolean dismissInput(){return false;}public void onHostBlur(){}public boolean ready;public int textOpens;public void resetTypingContext(){}public ControlPanel(android.app.Activity a,android.widget.FrameLayout p,RemoteInput i,EditorListener l,OfficeConnection connection){}public void setReady(boolean v){ready=v;}public void cancel(){}public void refreshLayout(){}public void showTextInput(){if(ready)textOpens++;}public void close(){}}");
         sources.put("com/limelight/control/ConnectionScreen.java","""
             package com.limelight.control;
             public class ConnectionScreen extends android.widget.FrameLayout {
@@ -255,7 +260,13 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean requesting,paused;public boolean isRequestingVoicePermission(){return requesting;}public void onHostFocus(){}public boolean onPermissionsResult(int id,String[] names,int[] values){requesting=false;return true;}public void pause(){paused=true;}public void resume(){paused=false;}public void close(){}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean hidden,mac;public void setMacPeer(boolean v){mac=v;}public void setHidden(boolean h){hidden=h;}public void close()"));
-        sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public void close()","public void pause(){}public void resume(){}public void close()"));
+        sources.compute("android/content/SharedPreferences.java",(key,s)->s
+                .replace("public static String resolution;", "public static String resolution; public static Boolean hover; public boolean getBoolean(String k,boolean d){return hover==null?d:hover;}")
+                .replace("public void apply()", "public Editor putBoolean(String k,boolean v){hover=v;return this;}public void apply()"));
+        sources.compute("com/limelight/control/OfficeCursorOverlay.java",(key,s)->s
+                .replace("void reading(android.view.View layer,boolean enabled)", "void setVideoLayer(android.view.View layer){}void reading(boolean enabled)"));
+        sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s
+                .replace("public void close()", "interface Zoom{void zoom(float x,float y,float u,float v,float k);} Zoom pinch;void setPinchListener(Zoom z){pinch=z;}public void pause(){}public void resume(){}public void close()"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public String info;",
                 "public String info,summary=\"\";public void setStreamStatus(String label,String detail){summary=label;info=detail;}public String details(){return summary+info+transport;}"));
         sources.compute("android/os/Handler.java",(key,s)->s.replace("queue.add(new Entry(r,token))","if(time<=SystemClock.uptimeMillis())queue.add(new Entry(r,token))"));
@@ -636,13 +647,31 @@ public final class OfficeActivityLifecycleTest {
                     check(loading.getVisibility()==View.GONE&&chrome.getVisibility()==View.VISIBLE,"painted first frame opens the desktop controls");
                     Object[] started=ClientDiagnostics.records.stream().filter(r->"started".equals(r[3])).findFirst().orElseThrow();
                     check(started[6].toString().contains("ready_ms=10; state_ms=30; first_packet_ms=60; first_draw_ms=120"),"started message must retain deterministic monotonic startup timings outside truncated profile");
-                    overlay.input.sendMouseMove((short)8,(short)2);check(c.inputs.isEmpty(),"local motion must not send OS motion before click");
+                    check(((LocalPointer)get(a,"pointer")).isHover(),"desktop must default to real pointer movement");
+                    overlay.pinch.zoom(110,60,120,70,2);
+                    check(png.zoom==2 && c.inputs.isEmpty() && c.configs.size()==1,"pinch and first frame must not send input or reconfigure host");
                     overlay.input.sendMouseButtonDown((byte)1);overlay.input.sendMouseButtonUp((byte)1);
-                    check(c.inputs.get(0).startsWith("absolute:")&&c.inputs.get(1).equals("down:1"),"click must be positioned before down");
+                    check(c.actionX==10 && c.actionY==20 && c.inputs.equals(java.util.List.of("down:1","up:1")),"first click must target host cursor without extra moves");
+                    c.inputs.clear();
+                    overlay.input.sendMouseMove((short)8,(short)2);
+                    check(c.inputs.equals(java.util.List.of("absolute:18,22")) && png.revealX==18 && png.revealY==22,"zoomed movement must mirror actual desktop pixels exactly once");
+                    overlay.input.sendMouseButtonDown((byte)1);overlay.input.sendMouseButtonUp((byte)1);
+                    check(c.inputs.equals(java.util.List.of("absolute:18,22","down:1","up:1")) && c.actionX==18 && c.actionY==22,"click must use latest position with no extra motion");
                     reader(()->events.onVideo(new OfficeVideoFrame(2)));Handler.drain();
                     check(png.visibility==View.VISIBLE&&c.acks.size()==1,"first H must keep PNG until actual render");
                     h.render();check(png.visibility==View.INVISIBLE&&c.acks.get(1)==2L,"rendered H must reveal video and ACK");
+                    check(((LocalPointer)get(a,"pointer")).getX()==18,"late video must not rewind a new gesture");
+                    overlay.pinch.zoom(100,100,100,100,1.5f);
+                    check(png.zoom==3 && c.inputs.size()==3,"video pinch must reach the same crop and avoid remote input");
+                    android.os.SystemClock.now+=300;
                     reader(()->events.onFrame(new OfficeFrame(3,false,false)));Handler.drain();
+                    check(((LocalPointer)get(a,"pointer")).getX()==10 && c.inputs.size()==3,"physical host motion follows without echo");
+                    call(a,"showPointerSettings");android.app.AlertDialog.choose(1);
+                    check(!((LocalPointer)get(a,"pointer")).isHover() && !android.content.SharedPreferences.hover,"user may select and save local-only motion");
+                    c.inputs.clear();overlay.input.sendMouseMove((short)8,(short)2);
+                    check(c.inputs.isEmpty(),"explicit local motion must not send OS motion");
+                    overlay.input.sendMouseHighResScroll((short)120);
+                    check(c.actionX==18 && c.actionY==22 && c.inputs.equals(java.util.List.of("scroll")),"local mode must position a wheel action exactly once");
                     check(png.visibility==View.INVISIBLE&&c.acks.get(2)==3L,"cursor-only F must preserve H display");
                     OfficeFrame start=new OfficeFrame(4,true,true);start.last=false;
                     reader(()->events.onFrame(start));Handler.drain();check(png.visibility==View.INVISIBLE,"partial PNG reset must preserve H");
@@ -709,6 +738,8 @@ public final class OfficeActivityLifecycleTest {
                     reader(()->events.onFrame(heldRemote));Handler.drain();png.paint();
                     OfficeStatus localStatus=new OfficeStatus();localStatus.remoteCursor=false;events.onStatus(localStatus);events.onStatus(new OfficeStatus());Handler.drain();
                     check(lp.getX()==75,"late ownership status must not overwrite an active local gesture");overlay.gesture=false;
+                    call(a,"showPointerSettings");android.app.AlertDialog.choose(1);
+                    check(lp.isHover() && android.content.SharedPreferences.hover,"restore real-time motion and save the setting");
                     c.version2=false;int inputCount=c.inputs.size();overlay.input.sendMouseMove((short)2,(short)3);
                     check(c.inputs.size()==inputCount+1&&c.inputs.get(inputCount).equals("relative"),"v1 fallback must retain relative input without move_abs");
                     set(a,"resumed",true);set(a,"host","fake");
@@ -797,9 +828,13 @@ public final class OfficeActivityLifecycleTest {
                         macEvents.onCapabilities(true);macEvents.onReady(800,400);macEvents.onState(800,400,true,false,"disabled");Handler.drain();
                         reader(()->macEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();screen.paint();
                         SessionOverlay card=(SessionOverlay)get(mac,"overlay");
+                        card.pinch.zoom(100,100,120,120,2);
+                        check(screen.zoom==2 && peer.inputs.isEmpty(),"PC crop is local regardless of input permission");
                         if(inputAllowed) {
                             check(!controls.ready&&card.summary.contains("验证中")&&card.info.contains("Mac v4"),"PC side authentication must gate input");
                             peer.inputBound=true;macEvents.onInputReady();Handler.drain();
+                            card.input.sendMouseMove((short)5,(short)7);
+                            check(peer.inputs.equals(java.util.List.of("absolute:15,27")),"ready PC input moves the host once from its first cursor");
                             check(card.summary.contains("键鼠 独立")&&card.info.contains("独立连接"),"PC v4 must show the actual channel");
                         } else check(card.summary.contains("未授权")&&card.info.contains("Mac v3"),"Legacy Mac viewer must report missing input permission");
                         check(peer.pc&&controls.mac&&controls.ready==inputAllowed&&controls.hidden!=inputAllowed,"PC capabilities must drive visible and usable inputs");

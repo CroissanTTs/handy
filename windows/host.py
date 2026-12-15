@@ -16,6 +16,7 @@ from tkinter import ttk, messagebox
 
 from windows.host_core import host_uri, load_connection_address, save_connection_address
 from windows.host_runtime import HostRuntime
+from windows import network_access
 from windows.file_transfer import transfer_folder, TransferError
 from windows.tray import TrayIcon
 from windows.log_viewer import show_logs
@@ -54,6 +55,9 @@ class Companion:
         self.tray_actions = queue.Queue()
         self.seen_requests = set()
         self.approval_prompt = False
+        runtime.local_file_review = True
+        self.network = (network_access.NetworkAccess(runtime.data) if network_access.packaged() else None)
+        self.disk_prompt = None
         self.approval_window = None
         self.approval_timer = None
         self.pending = []
@@ -64,7 +68,7 @@ class Companion:
         self.qr_image = None
         self.logs_window = None
         self.pc_hub = None
-        title = 'Handy  ·  Windows 0.13.0 RC 1'
+        title = 'Handy  ·  Windows 0.13.0 RC 2'
         if runtime.connection_timeout_ms != 10000:
             title += f' · {runtime.connection_timeout_ms // 1000} 秒连接对照'
         root.title(title)
@@ -86,12 +90,13 @@ class Companion:
         heading = tk.Frame(outer, bg='#0b1220')
         heading.pack(fill='x')
         self.label(heading, 'Handy', 24).pack(side='left')
-        self.label(heading, '  Windows   /   0.13.0 RC 1', 10, '#96a9c4').pack(side='left', pady=(8,0))
+        self.label(heading, '  Windows   /   0.13.0 RC 2', 10, '#96a9c4').pack(side='left', pady=(8,0))
         ttk.Button(heading, text='连接电脑', style='Accent.TButton', command=self.connect_pc).pack(side='right', padx=(10, 0))
         ttk.Button(heading, text='传输目录', command=self.open_transfers).pack(side='right')
         self.grant_button = ttk.Button(heading, text='文件访问', command=self.manage_files)
         self.grant_button.pack(side='right', padx=8)
         root.after(1000, self.update_files)
+        root.after(300, self.poll_disk_requests)
         self.pc_banner = self.label(outer, '本机接收  /  电脑与移动设备', 11, '#b3c5d4')
         self.pc_banner.pack(anchor='w', pady=(4, 0))
         self.status = tk.StringVar(value='准备启动接收端…')
@@ -163,13 +168,15 @@ class Companion:
         ttk.Button(actions, text='启动', command=self.start).pack(side='left')
         ttk.Button(actions, text='停止接收', command=self.stop).pack(side='left', padx=8)
         ttk.Button(actions, text='撤销全部设备', command=self.revoke).pack(side='left')
+        if self.network:
+            ttk.Button(actions, text='网络授权', command=self.network_options).pack(side='left', padx=(8, 0))
         ttk.Button(actions, text='打开日志目录', command=lambda: os.startfile(runtime.data)).pack(side='right')
         ttk.Button(actions, text='连接日志', command=self.open_logs).pack(side='right', padx=8)
         self.update_qr()
         self.tray = TrayIcon(self.tray_actions.put)
         self.tray.start()
         root.after(100, self.pump)
-        root.after(200, self.start)
+        root.after(120, self.auto_start)
         root.after(1500, self.poll_requests)
 
     @staticmethod
@@ -259,7 +266,70 @@ class Companion:
         else:
             self.status.set('地址已复制，可在安卓 App 手动添加')
 
-    def start(self):
+    def auto_start(self):
+        if self.working or self.closing or self.closed or self.operation_id:
+            return
+        if self.network and self.network.paused():
+            self.status.set('自动接收已暂停 · 点「启动」重新授权，或在「网络授权」中使用已有规则')
+            return
+        self.start()
+
+    def network_options(self):
+        if self.working or self.closing:
+            self.status.set('请先完成或取消正在进行的操作')
+            return
+        if self.runtime.process is not None and self.runtime.process.poll() is None:
+            self.status.set('接收中 · 请先「停止接收」，再调整本目录的网络授权')
+            return
+        window = tk.Toplevel(self.root)
+        window.title('Handy  ·  网络授权')
+        window.transient(self.root)
+        window.resizable(False, False)
+        body = tk.Frame(window, padx=22, pady=22, bg='#111d30')
+        body.pack(fill='both', expand=True)
+        def note(text, size=11, color='#b3c5d4'):
+            label = self.label(body, text, size, color, '#111d30')
+            label.configure(wraplength=446)
+            label.pack(anchor='w', pady=(0, 10))
+        note('这份 Windows 接收端的网络权限', 15, '#edf5ff')
+        note('仅在首次使用、移动程序或缺少规则时，HandyNetwork 会请求一次管理员确认。'
+             '主程序和文件服务保留当前用户权限。')
+        note('只对专用网络的本地子网开放本目录的接收端口。检测到 Tailscale 时，也匹配它的本机 IPv4 和对端网段。'
+             '不开放管理端口，不修改拦截规则或公用网络。')
+        note('若已自行配置防火墙，可以仅本次使用现有规则。系统仍可能询问。'
+             '撤销只影响这份程序创建的规则，并暂停下次自动接收。')
+        def run(action):
+            window.grab_release()
+            window.destroy()
+            action()
+        def action(title, callback, accent=False):
+            ttk.Button(body, text=title, command=lambda: run(callback),
+                       style='Accent.TButton' if accent else 'TButton').pack(fill='x', pady=(6, 0))
+        action('检查授权并启动接收', self.start, True)
+        action('仅本次使用已有规则', lambda: self.start(existing=True))
+        action('撤销本目录的接收规则', self.withdraw_network)
+        def dismiss():
+            window.grab_release()
+            window.destroy()
+        cancel = ttk.Button(body, text='返回', command=dismiss)
+        cancel.pack(fill='x', pady=(6, 0))
+        window.bind('<Escape>', lambda _: dismiss())
+        window.protocol('WM_DELETE_WINDOW', dismiss)
+        window.grab_set()
+        cancel.focus_set()
+
+    def withdraw_network(self):
+        if self.working or self.closing:
+            return
+        if self.runtime.process is not None and self.runtime.process.poll() is None:
+            self.status.set('请先停止接收，再撤销本目录的网络授权')
+            return
+        self.status.set('正在撤销本目录的网络授权 · 不更改其他程序')
+        def complete(_):
+            self.status.set('本目录的自动接收规则已撤销 · 点「启动」可重新授权')
+        self.background(self.network.withdraw, complete)
+
+    def start(self, *, existing=False):
         if self.working or self.closing:
             self.status.set('正在处理，请稍候…')
             return
@@ -269,7 +339,6 @@ class Companion:
             return
         self.runtime.stream_mode = selected_mode
         token = self.runtime.reserve_start()
-        self.status.set('正在检测显示器和硬件编码器…')
         def complete(_):
             self.update_qr()
             if self.runtime.office_error:
@@ -280,7 +349,17 @@ class Companion:
                 self.status.set('接收已就绪 · 局域网搜索端口不可用，可扫码或复制地址手动添加')
             else:
                 self.status.set('已就绪 · 可连接其他电脑，也可在这里允许设备接入。关闭主窗口会进入托盘')
-        self.background(lambda: self.runtime.start(token), complete)
+        def launch(authorized):
+            if not authorized or self.closing:
+                return
+            self.status.set('正在检测显示器和硬件编码器…')
+            self.background(lambda: self.runtime.start(token), complete)
+        network = getattr(self, 'network', None)
+        if network is None or existing:
+            launch(True)
+        else:
+            self.status.set('检查专用网络授权 · 缺少规则时，请确认一次 HandyNetwork 管理员提示')
+            self.background(lambda: network.ensure(lambda: self.runtime._is_current(token)), launch)
 
     def scroll_details(self, event):
         canvas = self.details_canvas
@@ -316,6 +395,25 @@ class Companion:
         else:
             self.clipboard_window = manage(self.root, self.runtime)
 
+    def poll_disk_requests(self):
+        if self.closed or self.closing:
+            return
+        self.root.after(250, self.poll_disk_requests)
+        inbox = getattr(self.runtime.office, 'file_requests', None)
+        if not inbox or self.approval_prompt or (self.disk_prompt and self.disk_prompt.winfo_exists()):
+            return
+        try:
+            if self.root.grab_current():
+                return
+        except (KeyError, tk.TclError):
+            # ttk can own the grab through a native dropdown with no Tkinter wrapper.
+            return
+        review = inbox.current()
+        if review is not None:
+            from windows.file_grants_ui import confirm
+            self.on_tray_action('open')
+            self.disk_prompt = confirm(self.root, inbox, review)
+
     def manage_files(self):
         from windows.file_grants_ui import manage
         window = getattr(self, 'grants_window', None)
@@ -343,7 +441,7 @@ class Companion:
     def open_transfers(self):
         try:
             os.startfile(transfer_folder(self.runtime.data))
-            self.status.set('接收的文件保存在传输文件夹中，已授权设备可下载此处的文件')
+            self.status.set('这是快捷传输目录。在「文件访问」中可向指定设备开放所有本机磁盘')
         except (OSError, TransferError):
             self.status.set('无法打开传输文件夹，请检查目录和访问权限')
 
@@ -389,6 +487,9 @@ class Companion:
             self.requests.current(next((i for i, item in enumerate(items) if item['id'] == selected_id), 0))
         else:
             self.selection.set('等待设备发起连接')
+        disk = getattr(self, 'disk_prompt', None)
+        if disk is not None and disk.winfo_exists():
+            return
         for item in items:
             if item.get('legacy') or item['id'] in self.seen_requests:
                 continue
@@ -409,7 +510,7 @@ class Companion:
         body.pack(fill='both', expand=True)
         check = f"\n请核对两边的安全码  {item['check']}" if item.get('check') else ''
         note = ('默认仅显示。请只选择需要的权限，稍后可在「已授权的电脑」中更改。' if check else
-                '允许后，该设备可查看和控制电脑、收发传输文件夹内的文件。')
+                '允许后可查看和控制电脑、收发传输目录的文件。浏览本机磁盘需要另行确认。')
         tk.Label(body, text=f"设备：{item['name']}\n来源：{item['address']}{check}\n\n{note}\n请只允许您刚刚发起连接的设备。",
                  justify='left', wraplength=420, font=('Segoe UI', 11)).pack(anchor='w')
         self.pc_access = None
@@ -554,6 +655,12 @@ def main():
         return
     if args.synthetic_codec_check is not None:
         from windows.codec_check import synthetic_check
+        if network_access.packaged():
+            # Verify the embedded digest against this exact onedir layout. Do
+            # not launch the helper, request elevation or access policy here.
+            from handy_network_stamp import SHA256
+            with network_access.verified_helper(product_root(), SHA256):
+                pass
         synthetic_check(args.synthetic_codec_check)
         return
     data = args.data_dir or Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'LANRemote'

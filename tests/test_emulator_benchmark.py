@@ -1,7 +1,37 @@
 """Unit checks for the reporting code. Do not start ADB or any GUI."""
 import pytest
 
-from tests.office_emulator_benchmark import Lab, interval, local_target, quantile
+from tests.office_emulator_benchmark import Lab, interval, local_target, quantile, sections_for, verify_delivery
+
+
+def test_editor_reference_is_exact_and_skips_only_the_two_moving_bands():
+    from tests.office_emulator_benchmark import Settings, Workload, editor_reference
+    scene = Workload(Settings(), 'coding')
+    digest = editor_reference(scene.base)
+    for tick in (0, 31, 167, 334):
+        frame, _ = scene.frame(tick)
+        assert editor_reference(frame) == digest
+    for y in (68, 543, 608, 1079):
+        image = scene.base.copy()
+        image.putpixel((1919,y), (0,0,1))
+        assert editor_reference(image) != digest
+    with pytest.raises(ValueError):
+        editor_reference(scene.base.resize((960,540)))
+
+
+def test_benchmark_verifies_actual_delivery_instead_of_a_retained_preview():
+    assert sections_for('video-to-code') == ((0, 'video-full'), (10, 'coding'))
+    intervals = [dict(scene='static', start=2, end=7), dict(scene='coding', start=8, end=20)]
+    pixels = [(t, 'F', 56, True, False) for t in range(8, 20)]
+    feedback = [(t+.5, t, 500, 1) for t in range(8, 20)]
+    sample = dict(rtt_ms=500, steady=intervals, packets=pixels, ack=feedback)
+    verify_delivery(sample)
+    for bad in ([], pixels[:3], pixels[:3]+pixels[-3:], [(t, 'F', 24, False, False) for t in range(8,20)]):
+        with pytest.raises(RuntimeError, match='coding .pixels'):
+            verify_delivery(dict(sample, packets=bad))
+    with pytest.raises(RuntimeError, match='coding .feedback'):
+        verify_delivery(dict(sample, ack=feedback[:3]))
+    verify_delivery(dict(sample, ack=[]), switching=True)
 
 
 @pytest.mark.parametrize("serial", ["", "-d", "device", "emulator-0", "192.0.2.1:5555", "127.0.0.1:65536"])

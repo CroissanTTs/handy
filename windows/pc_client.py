@@ -40,7 +40,8 @@ MESSAGES = {
 FILE_ERRORS = {
     'invalid_name': '对方不接受这个文件名，请修改后再试',
     'file_unavailable': '远端文件已变化或不可用，请刷新文件列表',
-    'folder_unavailable': '对方未开放传输文件夹，请检查共享设置',
+    'folder_unavailable': '远端目录不可用，请检查访问权限或返回上一级',
+    'file_changed': '文件已变化，请刷新列表后重新选择',
     'checksum': '文件校验失败，请确认源文件没有变化后重传',
     'disk_full': '对方磁盘剩余空间不足',
     'storage_error': '对方无法读写所选目录，请检查权限和可用空间',
@@ -59,8 +60,16 @@ class RemoteRejection(PeerError):
     """A negative error code from the peer, distinct from a malformed response."""
 
 
+class AccessRevoked(RemoteRejection):
+    """Previously listed locations or write rights can no longer be used."""
+
+
 class LegacyFiles(RemoteRejection):
     """Pinned older receiver explicitly reports an unknown protocol."""
+
+
+class UnsupportedFileRequest(RemoteRejection):
+    """The files channel exists but does not implement this operation."""
 
 
 @dataclass(frozen=True)
@@ -96,13 +105,23 @@ class FilePage:
     rows: list
     more: bool
     writable: bool
+    next_offset: int | None = None
+
+    @property
+    def is_places(self):
+        # A legacy listing also has no Location, but it has no roots.
+        return self.location is None and bool(self.roots)
 
 
 class AuthorizationRequired(RemoteRejection):
     """Only a verified peer's explicit -2 can offer a manual reauthorization."""
 
 
-class CertificateChanged(PeerError):
+class IdentityChanged(PeerError):
+    """The paired client key or pinned receiver identity has changed."""
+
+
+class CertificateChanged(IdentityChanged):
     """Fingerprints are for local comparison only. Never put them in the error text."""
     def __init__(self, previous, current):
         super().__init__('远端证书已变更，已停止连接。请在两台设备上核对指纹，原记录已保留。')
@@ -207,6 +226,7 @@ class Channel:
         self.traffic = traffic
         self.codec = self.nonce = None
         self.dict_tiles = False
+        self.deadline = None
 
     def __enter__(self):
         return self
@@ -224,6 +244,11 @@ class Channel:
     def exact(self, length):
         data = bytearray()
         while len(data) < length:
+            if self.deadline is not None:
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError()
+                self.sock.settimeout(min(remaining, 35))
             block = self.sock.recv(length - len(data))
             if not block:
                 raise StreamLost('对方已断开连接')
@@ -247,7 +272,8 @@ class Channel:
 
     def packet(self):
         length, = LENGTH.unpack(self.exact(4))
-        if not 2 <= length <= MAX_FRAME + 1:
+        limit = 32769 if self.codec in ('files-v1', 'files-v2') else MAX_FRAME + 1
+        if not 2 <= length <= limit:
             raise PeerError('远端数据长度异常')
         return self.decode(self.exact(length))
 
@@ -265,13 +291,19 @@ class Channel:
             code, reason = value.get('code'), value.get('message')
             if type(code) is not int or code >= 0:
                 raise PeerError('无效的远端错误码')
-            if (code == -2 and reason == 'Invalid PC identity') or (code == -1 and reason == 'Invalid office request'):
+            if code == -2 and reason == 'Invalid PC identity':
                 raise LegacyFiles(MESSAGES[code])
             if code == -2:
                 raise AuthorizationRequired(MESSAGES[code])
             if code == -3:
                 raise SessionBusy(MESSAGES[code])
+            if code == -4:
+                raise AccessRevoked(MESSAGES[code])
             if code == -7:
+                if reason == 'invalid_request':
+                    raise UnsupportedFileRequest('接收端不支持这项文件操作，请核对双方版本')
+                if reason in ('read_only', 'root_unavailable'):
+                    raise AccessRevoked(FILE_ERRORS[reason])
                 # File operations share -7. Only an established desktop can
                 # report the heartbeat failure or its code-only equivalent.
                 if desktop_stream and reason == 'Office peer heartbeat timed out':
@@ -433,7 +465,7 @@ class Peer:
         self.book = self.data / 'pc-peers.json'
         self.sock = None
         self.input_peer = None
-        self._expected_public_id = None
+        self.expected_public_id = None
         self.cancelled = threading.Event()
 
     def cancel(self):
@@ -460,7 +492,7 @@ class Peer:
             raise PeerError('当前桌面无法绑定输入通道')
         side = self.input_peer = Peer(self.data, self.address, self.port)
         side.expected_pin = self.fingerprint
-        side._expected_public_id = self.public_id
+        side.expected_public_id = self.public_id
         if self.cancelled.is_set():
             side.cancel()
         return side.connect('input-v1', session=session, traffic=traffic)
@@ -479,7 +511,10 @@ class Peer:
         if pin is not None and (not isinstance(pin, str) or not re.fullmatch('[0-9a-f]{64}', pin)):
             raise PeerError('设备证书记录异常，已停止连接，请核实设备')
         if self.expected_pin is not None and (pin != self.expected_pin or codec == 'pair'):
-            raise PeerError('目标或证书记录已变化，请重新连接')
+            raise IdentityChanged('目标或证书记录已变化，请重新连接')
+        files_channel = codec in ('files-v1', 'files-v2')
+        if files_channel and self.fingerprint is not None and pin != self.fingerprint:
+            raise IdentityChanged('文件连接的证书记录已变化，请重新连接')
         if self.resume_pin is not None and (codec != 'adaptive-v3' or pin != self.resume_pin
                                             or not (self.data/'credentials'/'pc-client.key').is_file()):
             raise PeerError('设备或授权记录已变化，请手动连接')
@@ -491,10 +526,12 @@ class Peer:
         try:
             key = pc_pairing.identity(self.data, create=codec == 'pair' and self.renewal is None)
         except FileNotFoundError as error:
-            raise PeerError('本机设备身份缺失，请核实设备后手动重新授权') from error
-        self.public_id = pc_pairing.public_id(key)
-        if self._expected_public_id is not None and self.public_id != self._expected_public_id:
-            raise PeerError('本机设备身份已变化，请重新连接')
+            raise IdentityChanged('本机设备身份缺失，请核实设备后手动重新授权') from error
+        public_id = pc_pairing.public_id(key)
+        if ((self.expected_public_id is not None and public_id != self.expected_public_id)
+                or (files_channel and self.public_id is not None and public_id != self.public_id)):
+            raise IdentityChanged('本机设备身份已变化，请重新连接')
+        self.public_id = public_id
         if self.renewal is not None and self.public_id != self.renewal[2]:
             raise PeerError('本机设备身份已变化，请重新连接')
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -589,7 +626,11 @@ class Peer:
             channel.send({'type': 'roots'})
             result, seen = [], set()
             while len(result) <= 64:
-                entry = channel.receive('root', 'end')
+                try:
+                    entry = channel.receive('root', 'end')
+                except LegacyFiles as exc:
+                    # A successful v2 handshake precludes any legacy fallback.
+                    raise RemoteRejection('远端拒绝读取文件位置') from exc
                 if entry['type'] == 'end':
                     if entry.get('more') is not False or not seen:
                         raise PeerError('远端文件位置不完整，请刷新')
@@ -605,6 +646,61 @@ class Peer:
                 result.append(FileRoot(key,name,writable))
             raise PeerError('远端文件位置过多')
 
+    def places(self, *, legacy=True):
+        """Start on the host's volumes without listing or selecting a default folder."""
+        try:
+            roots = self.roots()
+        except AuthorizationRequired:
+            raise AuthorizationRequired('尚未获准传输文件。请在被控端为此设备开启「文件传输」，'
+                                        '或重新授权时勾选此项。') from None
+        except LegacyFiles:
+            if not legacy:
+                raise
+            rows, more = self.listing()
+            return FilePage(None, (), rows, more, True, len(rows) if more else None)
+        ordered = tuple(sorted(roots, key=lambda root: root.key == 'transfer'))
+        return FilePage(None, ordered, [], False, False)
+
+    def request_access(self, writable, progress=lambda note: None):
+        """Request local approval once. A fresh roots probe determines actual access."""
+        if type(writable) is not bool:
+            raise PeerError('请选择磁盘访问权限')
+        denied = {'denied': '对方未同意磁盘访问', 'expired': '磁盘访问申请已过期',
+                  'busy': '对方正在处理其他申请，请稍后手动申请'}
+        with self.connect('files-v2') as channel:
+            already_writable = channel.file_scope == 'device' and channel.file_write is True
+            started = time.monotonic()
+            channel.deadline = started + 65  # 60 seconds for approval plus delivery time.
+            channel.send({'type': 'request_access', 'writable': writable})
+            progress('已发送申请，等待被控端确认，最长 60 秒…')
+            for _ in range(120):
+                if self.cancelled.is_set():
+                    raise PeerError('已取消申请')
+                try:
+                    reply = channel.receive('waiting', 'access')
+                except TimeoutError:
+                    raise PeerError('等待磁盘授权超时，请刷新位置核对结果') from None
+                except UnsupportedFileRequest:
+                    raise RemoteRejection('此版本不支持远程申请。请在被控端的「文件访问」、'
+                                          'Handy PC「本次权限」或 Mac「共享此 Mac」中开放磁盘，再刷新位置。') from None
+                elapsed = time.monotonic() - started
+                if elapsed > 65:
+                    break
+                if reply == {'type': 'waiting'}:
+                    progress(f'等待被控端确认磁盘访问，已等待 {int(elapsed)} 秒…')
+                    continue
+                result, allowed = reply.get('result'), reply.get('writable')
+                if (set(reply) != {'type', 'result', 'writable'} or reply['type'] != 'access'
+                        or type(allowed) is not bool or not isinstance(result, str)
+                        or (allowed and (not (writable or already_writable) or result != 'granted'))):
+                    raise PeerError('磁盘授权回复无效，请刷新位置核对结果')
+                if result == 'granted':
+                    return allowed
+                if result in denied:
+                    raise RemoteRejection(denied[result])
+                raise PeerError('未知的磁盘授权回复，请刷新位置核对结果')
+            raise PeerError('磁盘授权等待超限，请刷新位置核对结果')
+
     def _file_channel(self, location, *, writing=False):
         if location is None:
             return self.connect('files-v1')
@@ -614,7 +710,7 @@ class Peer:
         if ((writing and not channel.file_write)
                 or (location.root != 'transfer' and channel.file_scope != 'device')):
             channel.sock.close()
-            raise PeerError('当前目录只读或已收回，请刷新文件位置')
+            raise AccessRevoked('当前目录只读或已收回，请刷新文件位置')
         return channel
 
     def browse(self, location=None, offset=0, *, roots=(), refresh=False):
@@ -624,7 +720,7 @@ class Peer:
                 roots = self.roots()
             except LegacyFiles:
                 rows, more = self.listing(offset)
-                return FilePage(None, (), rows, more, True)
+                return FilePage(None, (), rows, more, True, offset + len(rows) if more else None)
             # A Mac may share only its local volumes. Choose a default on entry
             # only, never retarget a previously selected directory or a write.
             location = Location(next((r.key for r in roots if r.key == 'transfer'), roots[0].key))
@@ -632,10 +728,11 @@ class Peer:
             roots = self.roots()
         root = next((item for item in roots if item.key == location.root), None)
         if root is None:
-            raise PeerError('文件位置已收回，请刷新位置后重新选择')
+            raise AccessRevoked('文件位置已收回，请刷新位置后重新选择')
         with self._file_channel(location) as ch:
             rows, more = self._listing(ch, offset, location)
-            return FilePage(location, roots, rows, more, root.writable and ch.file_write)
+            return FilePage(location, roots, rows, more, root.writable and ch.file_write,
+                            offset + len(rows) if more else None)
 
     def listing(self, offset=0):
         ch = self.connect('files-v1')
@@ -646,7 +743,7 @@ class Peer:
         if type(offset) is not int or not 0 <= offset <= 2**31 - 1:
             raise PeerError('无效的文件列表位置')
         channel.send(dict(type='list', offset=offset, **(location.fields() if location else {})))
-        entries = []
+        entries, seen = [], set()
         while len(entries) <= files.PAGE_SIZE:
             entry = channel.receive(*(('file','dir','end') if location else ('file','end')))
             if entry['type'] == 'end':
@@ -657,7 +754,11 @@ class Peer:
             directory = entry['type'] == 'dir'
             if directory and set(entry) != {'type','name'}:
                 raise PeerError('远端目录无效')
-            entries.append((safe_name(entry.get('name')), None if directory else size_of(entry.get('size'))))
+            name = safe_name(entry.get('name'))
+            if name in seen:
+                raise PeerError('远端文件名重复，请刷新列表')
+            seen.add(name)
+            entries.append((name, None if directory else size_of(entry.get('size'))))
         raise PeerError('文件列表过长')
 
     def upload(self, path, progress, *, waiting=None, location=None):

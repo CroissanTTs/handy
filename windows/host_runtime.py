@@ -144,6 +144,8 @@ class HostRuntime:
             raise
 
     def request_stop(self):
+        if getattr(self.office, 'file_requests', None):
+            self.office.file_requests.cancel(stop=True)
         with self._generation_lock:
             self._generation += 1
             self._cancel.set()
@@ -191,6 +193,9 @@ class HostRuntime:
             from windows.office_server import OfficeReceiver
             receiver = OfficeReceiver(self.data)
             receiver.clipboard_grants = self.clipboard_grants
+            if getattr(self, 'local_file_review', False):
+                from windows.file_requests import Inbox
+                receiver.file_requests = Inbox()
             receiver.start()
         except Exception as error:
             self.office_error = str(error)[:500]
@@ -322,6 +327,8 @@ class HostRuntime:
             raise RuntimeError('请先启动接收端')
         from windows.pc_pairing import PcPairs
         grants = getattr(self.office, 'clipboard_grants', None) or self.clipboard_grants
+        if getattr(self.office, 'file_requests', None):
+            self.office.file_requests.cancel()
         steps = [grants.revoke]
         if getattr(self.office, 'file_grants', None):
             steps.append(self.office.file_grants.revoke)

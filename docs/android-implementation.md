@@ -1,4 +1,18 @@
-# Android POC implementation
+# Android implementation
+
+## 0.13 常规桌面与横屏
+
+新版的主入口是 `OfficeActivity`。连接前先显示进度。检测到可用画面和本轮权限后才显示对应的工具。主机是否允许输入与本地鼠标开关分开判断。默认保持电脑分辨率。用户主动选定的 1080p 与本地缩放互相独立。
+
+- `HomeLayout` 按可用宽高排电脑和应用，调整列数时保留当前行。独立鼠标页在横屏分栏，体感校准的物理握持方向不随 UI 横竖切换。
+- `OfficeToolbar` 在窄屏把放不下的完整按钮放进「更多」。横屏收起后保留恢复工具入口和已获授权的输入菜单。系统栏的控制只针对当前手机窗口。
+- `DesktopViewport` 和 `TypingZoom` 只改变本地视图。用统一变换绘制桌面、视频与光标。手势按两指距离相对于平移量的变化判定缩放或滚动，缩放时不会注入移动、点击和滚轮。实时移动默认开启，持久开关独立于旧版其他鼠标偏好。
+- `InputDock` 保持系统输入连接，横向空间不足时用滚动功能键行，剩余高度不足时将键盘操作与桌面预览并排显示。`BatchEditor` 与 `SpeechUi` 按实测可用高度排列草稿和确认键。详情见[手机输入](mobile-input-013.md)。
+- `FileTransferActivity` 在独立 TLS 通道上浏览位置、分页、申请权限和传输，详见[文件请求](files-v2.md)及[模拟器验收](../tests/android/README.md)。
+
+## Initial Game prototype (historical)
+
+The following notes describe the original streaming prototype. See the current [Android connection guide](android-channels.md) for normal sessions. Current Handy approval and legacy PIN pairing are separate flows.
 
 The Android fork remains Moonlight v12.2 (`b48494cb96bff23d8886c4775cc4f39a1075495d`), with its existing pairing, streaming, touch, hardware keyboard and mouse implementation. QR import adds an address; the standard host PIN authentication remains required.
 

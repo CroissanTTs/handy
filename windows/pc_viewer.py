@@ -232,7 +232,8 @@ class Viewer:
     def open_files(self, paths=None):
         if self.current() and (self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2')):
             self.lost_focus()
-            self.hub.files(self.address, paths=paths, expected_pin=self.job.peer.fingerprint)
+            self.hub.files(self.address, paths=paths, expected_pin=self.job.peer.fingerprint,
+                           expected_public_id=self.job.peer.public_id)
 
     def open_actions(self):
         if not self.current() or not self.interactive:
