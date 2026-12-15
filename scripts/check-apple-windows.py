@@ -1,4 +1,4 @@
-"""Serial Mac app checks against a reviewed Windows receiver. No real endpoints."""
+"""Serial Mac checks against reviewed Windows endpoints. No real devices."""
 import argparse
 import io
 import os
@@ -26,9 +26,12 @@ def main():
     if sys.platform != "darwin":
         raise SystemExit("Requires macOS with Xcode")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rc", action="store_true", help="require the reviewed 0.12 split desktop and input session")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--rc", action="store_true", help="require the reviewed 0.12 split desktop and input session")
+    checks.add_argument("--rc-media", action="store_true",
+                        help="only run the reviewed 0.12 viewer against synthetic Mac frames")
     args = parser.parse_args()
-    reviewed = REVIEWED_RC if args.rc else REVIEWED
+    reviewed = REVIEWED_RC if args.rc or args.rc_media else REVIEWED
     os.environ.pop("HANDY_PC_SPLIT_FIXTURE", None)
     if args.rc:
         os.environ["HANDY_PC_SPLIT_FIXTURE"] = "1"
@@ -36,6 +39,10 @@ def main():
     os.nice(15)
     os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     os.environ.pop("PYTEST_ADDOPTS", None)
+    for key in ("HANDY_TEST_SIMULATOR", "HANDY_TEST_DISPLAY_SIMULATOR"):
+        os.environ.pop(key, None)
+    for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+        os.environ[key] = "1"
     import pytest
 
     source = subprocess.check_output(
@@ -60,7 +67,17 @@ def main():
                 raise RuntimeError("Unexpected receiver source")
         print(f"Mac app model / Windows {reviewed[:7]} / local synthetic TLS only", flush=True)
         cases = ["scripts/test_apple_diagnostics.py::" + name for name in CASES]
-        if args.rc:
+        if args.rc_media:
+            from windows import pc_desktop
+
+            if not Path(pc_desktop.__file__).resolve().is_relative_to(peer) or not hasattr(pc_desktop, "update_box"):
+                raise RuntimeError("Reviewed partial-paint viewer required")
+            # One Swift process per case, the Python process takes the other role.
+            cases = ["scripts/test_apple_loopback.py::" + name for name in (
+                "test_mac_tile_cache_replay", "test_mac_tile_viewer_snapshots",
+                "test_windows_mac_edit", "test_windows_mac_preview", "test_windows_mac_video",
+            )]
+        elif args.rc:
             cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
         return pytest.main(["-q", "--import-mode=importlib", "--tb=short", *cases])
 
