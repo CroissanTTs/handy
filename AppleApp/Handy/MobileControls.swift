@@ -17,6 +17,14 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     var body: some View {
+        if remote.adjustingZoom {
+            zoomPanel
+        } else {
+            controls
+        }
+    }
+
+    private var controls: some View {
         GeometryReader { proxy in
             let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
                                         pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)))
@@ -97,6 +105,17 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 HStack {
                     if remote.mode.displays {
                         fitButton
+                        if remote.frame != nil && !remote.needsResume {
+                            let generation = remote.inputGeneration
+                            tool(remote.desktopZoom.scale > 1 ? "调整缩放" : "放大画面",
+                                 icon: remote.desktopZoom.scale > 1 ? "magnifyingglass.circle.fill" : "plus.magnifyingglass") {
+                                remote.beginZoom(generation: generation)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("desktop.zoom")
+                            .accessibilityHint("暂停远端操作，在本机缩放和移动画面")
+                            .measuredForLayoutCheck("zoom")
+                        }
                     }
                     if canSend && !remote.isTemporary && remote.mode != .text {
                         #if os(iOS)
@@ -122,6 +141,56 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var zoomPanel: some View {
+        let generation = remote.inputGeneration
+        let zoom = remote.desktopZoom
+        return VStack(spacing: 2) {
+            HStack(spacing: 4) {
+                Text("本机查看 · 单指平移，双指缩放")
+                    .font(.caption).foregroundStyle(.secondary)
+                if remote.frame?.visible == true {
+                    tool("定位光标", icon: "scope") { remote.locateCursor(generation: generation) }
+                        .accessibilityIdentifier("desktop.zoomCursor")
+                        .measuredForLayoutCheck("zoomCursor")
+                }
+            }
+            HStack(spacing: 2) {
+                tool("缩小", icon: "minus.magnifyingglass") {
+                    remote.updateZoom(DesktopZoom(scale: zoom.scale - 0.5, center: zoom.center),
+                                      generation: generation)
+                }
+                .disabled(zoom.scale <= 1)
+                Text(verbatim: "\(Int((zoom.scale * 100).rounded()))%")
+                    .font(.callout.monospacedDigit()).frame(minWidth: 48)
+                    .accessibilityIdentifier("desktop.zoomValue")
+                tool("放大", icon: "plus.magnifyingglass") {
+                    remote.updateZoom(DesktopZoom(scale: zoom.scale + 0.5, center: zoom.center),
+                                      generation: generation)
+                }
+                .disabled(zoom.scale >= 4)
+                Button {
+                    remote.endZoom(reset: true, generation: generation)
+                } label: {
+                    Text("还原").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("desktop.zoomReset")
+                Button {
+                    remote.endZoom(reset: false, generation: generation)
+                } label: {
+                    Text("完成").frame(minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("desktop.zoomDone")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .measuredForLayoutCheck("zoomPanel")
+        .padding(6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 
     private var fitButton: some View {

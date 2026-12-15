@@ -9,11 +9,9 @@ public struct PCHardwarePointer {
     private var anchor: (x: Int, y: Int)?
     private var motion: PCScrollMotion?
 
-    public init?(surface: PCTouchGesture.Surface, bounds: CGRect) {
-        guard case let .desktop(width, height, stretch) = surface,
-              let v = DesktopViewport(desktopWidth: width, desktopHeight: height, in: bounds, stretch: stretch)
-        else { return nil }
-        viewport = v
+    public init?(surface: PCTouchGesture.Surface, bounds: CGRect, zoom: DesktopZoom = DesktopZoom()) {
+        guard let viewport = surface.viewport(in: bounds, zoom: zoom) else { return nil }
+        self.viewport = viewport
     }
 
     public mutating func hover(at point: CGPoint) -> [PCInput] {

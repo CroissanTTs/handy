@@ -694,17 +694,28 @@ struct Desktop: View {
         ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
                 OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
-                                     cursor: frame.visible ? (frame.x, frame.y) : nil, stretch: stretch) {
+                                     cursor: frame.visible ? (frame.x, frame.y) : nil, stretch: stretch,
+                                     zoom: remote.desktopZoom) {
                     Image(decorative: frame.image, scale: 1).resizable()
                 }
                 #if os(macOS)
                 .allowsHitTesting(false)
                 #endif
+                #if os(iOS)
+                if remote.adjustingZoom {
+                    let generation = remote.inputGeneration
+                    LocalZoomSurface(width: frame.image.width, height: frame.image.height,
+                                     stretch: stretch, zoom: remote.desktopZoom) { zoom in
+                        remote.updateZoom(zoom, generation: generation)
+                    }
+                    .id(generation)
+                }
+                #endif
                 if remote.canInput && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
                     #if os(iOS)
                     MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height,
                                                          stretch: stretch),
-                                       send: remote.routedInput)
+                                       zoom: remote.desktopZoom, send: remote.routedInput)
                         .id(remote.inputGeneration)
                         .accessibilityLabel("桌面，轻点单击，单指拖动，双指滚动")
                     #else

@@ -159,12 +159,12 @@ final class Remote: ObservableObject {
     #endif
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
     private var supportsInput: Bool { ready && !waitingForDisplay && mode != .view && features?.input == true }
-    var canInput: Bool { supportsInput && !inputPaused }
+    var canInput: Bool { supportsInput && !inputPaused && !adjustingZoom }
     private var acceptsInput: Bool {
         canInput && foreground && fileTarget == nil && target == address && session != nil
     }
     var needsResume: Bool { supportsInput && inputPaused }
-    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true }
+    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom }
     @Published private(set) var isTemporary = false
     @Published private(set) var diagnostics: [Milestone] = []
     @Published private(set) var comparison: [PCCheckAttempt] = []
@@ -195,7 +195,18 @@ final class Remote: ObservableObject {
     @Published var pending: String?
     @Published var busy = false
     @Published var ready = false
-    @Published var frame: PCFrame?
+    @Published private(set) var desktopZoom = DesktopZoom()
+    @Published private(set) var adjustingZoom = false
+    @Published var frame: PCFrame? {
+        didSet {
+            if (adjustingZoom || desktopZoom.scale > 1),
+               oldValue?.image.width != frame?.image.width || oldValue?.image.height != frame?.image.height {
+                adjustingZoom = false
+                desktopZoom = DesktopZoom()
+                releaseInputs()
+            }
+        }
+    }
     @Published var metrics: PCMetrics?
     @Published var fileTarget: FileTarget? {
         willSet {
@@ -621,8 +632,41 @@ final class Remote: ObservableObject {
         status = reason
     }
 
+    /// Local framing never requests a display change or a new input grant.
+    /// Replace both gesture generations so a late finger-up cannot hit the host.
+    @discardableResult
+    func beginZoom(generation: UUID) -> Bool {
+        guard generation == inputGeneration, ready, foreground, session != nil, target == address,
+              mode.displays, frame != nil, !adjustingZoom, !needsResume,
+              actionToken == nil, fileTarget == nil else { return false }
+        releaseInputs()
+        adjustingZoom = true
+        if desktopZoom.scale == 1 { desktopZoom = DesktopZoom(scale: 2) }
+        return true
+    }
+
+    func updateZoom(_ value: DesktopZoom, generation: UUID) {
+        guard adjustingZoom, foreground, inputGeneration == generation else { return }
+        desktopZoom = value
+    }
+
+    func locateCursor(generation: UUID) {
+        guard let frame, frame.visible,
+              (0..<frame.image.width).contains(frame.x), (0..<frame.image.height).contains(frame.y) else { return }
+        let pixel = CGPoint(x: (CGFloat(frame.x) + 0.5) / CGFloat(frame.image.width),
+                            y: (CGFloat(frame.y) + 0.5) / CGFloat(frame.image.height))
+        updateZoom(DesktopZoom(scale: max(2, desktopZoom.scale), center: pixel), generation: generation)
+    }
+
+    func endZoom(reset: Bool, generation: UUID) {
+        guard adjustingZoom, foreground, inputGeneration == generation else { return }
+        if reset { desktopZoom = DesktopZoom() }
+        releaseInputs()
+        adjustingZoom = false
+    }
+
     var canChangeDisplayRate: Bool {
-        ready && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
+        ready && !adjustingZoom && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
             && features?.canReconfigure == true && actionToken == nil && fileTarget == nil
     }
 

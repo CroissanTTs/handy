@@ -22,7 +22,8 @@ struct MobileLayoutMarker: UIViewRepresentable {
 private final class LayoutInput: DesktopInputLink {
     func input(_ value: PCInput) { assertionFailure("No input expected in a layout test") }
     func stop() {}
-    func releaseInputs() {}
+    var releases = 0
+    func releaseInputs() { releases += 1 }
     var changes: [PCDisplayRate] = []
     func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
         changes.append(value)
@@ -79,7 +80,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 context.fill(CGRect(x: 0, y: 0, width: 128, height: 64))
             }
             guard let cg = image.cgImage else { throw Failure(detail: "Synthetic image unavailable") }
-            remote.frame = PCFrame(sequence: 1, image: cg, x: 0, y: 0, visible: false)
+            remote.frame = PCFrame(sequence: 1, image: cg, x: cg.width - 1, y: 0, visible: mode == .desktop)
         }
         var metrics = PCMetrics()
         if mode.displays {
@@ -121,8 +122,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         root.layoutIfNeeded()
         var frames: [String: CGRect] = [:]
         var canvases: [TouchCanvas] = []
+        var editors: [LocalZoomCanvas] = []
         func collect(_ node: UIView) {
             if let canvas = node as? TouchCanvas { canvases.append(canvas) }
+            if let editor = node as? LocalZoomCanvas { editors.append(editor) }
             if let name = node.accessibilityIdentifier, name.hasPrefix("fixture.") {
                 frames[String(name.dropFirst("fixture.".count))] = node.convert(node.bounds, to: root)
             }
@@ -143,6 +146,65 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             let changed = remote.changeDisplayRate(.kbps512, generation: remote.inputGeneration)
             guard mode.displays == changed, sink.changes == (mode.displays ? [.kbps512] : []) else {
                 throw Failure(detail: "Incorrect rate request for this mode")
+            }
+            let outgoing = remote.routedInput
+            let before = remote.inputGeneration
+            guard remote.beginZoom(generation: before) == mode.displays else {
+                throw Failure(detail: "Local zoom offered in the wrong mode")
+            }
+            if mode.displays {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                root.layoutIfNeeded()
+                canvases.removeAll()
+                frames.removeAll()
+                collect(root)
+                let editor = remote.inputGeneration
+                guard let view = editors.first, editors.count == 1, canvases.isEmpty, editor != before,
+                      sink.releases == 1, frames["zoomPanel"].map(bounds.contains) == true,
+                      !remote.canInput, !remote.canOpenFiles, !remote.canChangeDisplayRate,
+                      remote.beginActions() == nil, remote.desktopZoom.scale == 2, remote.adjustingZoom,
+                      frames["keyboard"] == nil, view.convert(view.bounds, to: root) == bounds,
+                      root.hitTest(CGPoint(x: 22, y: size.height - 33), with: nil) === view else {
+                    throw Failure(detail: "Expected an isolated, window-sized zoom editor")
+                }
+                outgoing(.click(10, 10, 1, true))
+                remote.routedInput(.text("blocked"))
+                remote.locateCursor(generation: editor)
+                if mode == .desktop {
+                    guard remote.desktopZoom.center.x > 0.99, remote.desktopZoom.center.y < 0.01,
+                          frames["zoomCursor"] != nil else { throw Failure(detail: "Lost cursor") }
+                } else {
+                    guard remote.desktopZoom.center == CGPoint(x: 0.5, y: 0.5), frames["zoomCursor"] == nil
+                    else { throw Failure(detail: "Exposed an invisible cursor") }
+                }
+                let changed = DesktopZoom(scale: 3, center: CGPoint(x: 0.75, y: 0.25))
+                remote.updateZoom(changed, generation: editor)
+                guard remote.desktopZoom == changed else { throw Failure(detail: "Zoom did not move") }
+                remote.sceneActivity(false)
+                remote.updateZoom(DesktopZoom(), generation: remote.inputGeneration)
+                remote.sceneActivity(true)
+                remote.endZoom(reset: true, generation: editor)
+                guard remote.adjustingZoom && remote.desktopZoom == changed else {
+                    throw Failure(detail: "Stale zoom action after focus change")
+                }
+                remote.endZoom(reset: false, generation: remote.inputGeneration)
+                remote.updateZoom(DesktopZoom(), generation: editor)
+                guard !remote.adjustingZoom && remote.desktopZoom == changed && remote.canInput == (mode == .desktop)
+                else { throw Failure(detail: "Incorrect zoom exit or grant") }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                root.layoutIfNeeded()
+                canvases.removeAll()
+                editors.removeAll()
+                collect(root)
+                guard editors.isEmpty, canvases.count == expected,
+                      canvases.allSatisfy({ $0.zoom == changed }) else { throw Failure(detail: "Stale input map") }
+                if mode == .view {
+                    _ = remote.beginZoom(generation: remote.inputGeneration)
+                    remote.endZoom(reset: true, generation: remote.inputGeneration)
+                    guard remote.desktopZoom == DesktopZoom(), !remote.canInput else {
+                        throw Failure(detail: "Reset changed the view-only grant")
+                    }
+                }
             }
             guard let canvas = canvases.first else { return }
             let recognizers = canvas.gestureRecognizers ?? []
@@ -183,6 +245,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 let image = remote.frame
                 remote.frame = nil
                 try verifyCanvases(0, after: "display invalidation")
+                guard remote.desktopZoom == DesktopZoom() else { throw Failure(detail: "Prior crop survived invalidation") }
                 remote.frame = image
                 try verifyCanvases(1, after: "new frame")
                 remote.features = try PCFeatures(platform: "windows", capabilities: [])
@@ -204,6 +267,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               let panel = frames["panel"], tolerance.contains(panel), panel.insetBy(dx: -1, dy: -1).contains(bar),
               (frames["sender"] != nil) == (mode != .view),
               (frames["rate"] != nil) == mode.displays,
+              (frames["zoom"] != nil) == mode.displays,
               (frames["pad"] != nil) == wantsPad, (frames["keyboard"] != nil) == permitsKeys,
               frames["unexpectedFocus"] == nil else { throw error }
         if let pad = frames["pad"] {
@@ -215,6 +279,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         if let keyboard = frames["keyboard"] {
             guard tolerance.contains(keyboard), keyboard.width >= 43, !bar.intersects(keyboard),
                   !(frames["sender"]?.intersects(keyboard) ?? true) else { throw error }
+        }
+        if mode.displays {
+            guard let tool = frames["zoom"], tolerance.contains(tool), tool.width >= 43, tool.height >= 43,
+                  !bar.intersects(tool), frames["keyboard"]?.intersects(tool) != true,
+                  frames["sender"]?.intersects(tool) != true, remote.beginZoom(generation: remote.inputGeneration)
+            else { throw error }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            root.layoutIfNeeded()
+            frames.removeAll()
+            canvases.removeAll()
+            collect(root)
+            guard let editor = frames["zoomPanel"], tolerance.contains(editor), editor.height >= 50,
+                  (frames["zoomCursor"] != nil) == (mode == .desktop),
+                  frames["keyboard"] == nil, frames["pad"] == nil, canvases.isEmpty else {
+                throw Failure(detail: "Zoom tools outside the current window: " + String(describing: frames))
+            }
         }
     }
 }

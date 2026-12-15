@@ -95,15 +95,97 @@ final class MotionButton: UIButton {
     }
 }
 
+/// No remote event callback is attached to this surface. The regular desktop
+/// canvas is removed before a user starts adjusting the local view.
+struct LocalZoomSurface: UIViewRepresentable {
+    let width, height: Int
+    let stretch: Bool
+    let zoom: DesktopZoom
+    let change: (DesktopZoom) -> Void
+
+    func makeUIView(context: Context) -> LocalZoomCanvas { LocalZoomCanvas(self) }
+    func updateUIView(_ view: LocalZoomCanvas, context: Context) { view.configure(self) }
+    static func dismantleUIView(_ view: LocalZoomCanvas, coordinator: ()) { view.cancel() }
+}
+
+final class LocalZoomCanvas: UIView {
+    private var model: LocalZoomSurface
+    private var contacts = Set<UITouch>()
+    private var gesture: DesktopZoomGesture?
+    private var initialBounds = CGRect.zero
+    private var zoom: DesktopZoom
+
+    init(_ model: LocalZoomSurface) {
+        self.model = model
+        zoom = model.zoom
+        super.init(frame: .zero)
+        isMultipleTouchEnabled = true
+        isOpaque = false
+        backgroundColor = .clear
+        accessibilityIdentifier = "desktop.zoomCanvas"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ next: LocalZoomSurface) {
+        if model.width != next.width || model.height != next.height ||
+            model.stretch != next.stretch || zoom != next.zoom {
+            cancel()
+            zoom = next.zoom
+        }
+        model = next
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if initialBounds != bounds { cancel() }
+    }
+
+    func cancel() {
+        gesture = nil
+        contacts.removeAll()
+    }
+
+    private func anchor() {
+        initialBounds = bounds
+        guard let v = DesktopViewport(desktopWidth: model.width, desktopHeight: model.height,
+                                      in: bounds, stretch: model.stretch, zoom: zoom) else { return cancel() }
+        gesture = DesktopZoomGesture(viewport: v, points: contacts.map { $0.location(in: self) })
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        contacts.formUnion(touches)
+        anchor()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard initialBounds == bounds, !contacts.isDisjoint(with: touches) else { return }
+        guard let gesture else { return anchor() }
+        if let next = gesture.update(contacts.map({ $0.location(in: self) })), next != zoom {
+            zoom = next
+            model.change(next)
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        contacts.subtract(touches)
+        if contacts.isEmpty { cancel() } else { anchor() }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancel() }
+}
+
 /// Both the full desktop and the floating trackpad use the same contact sequence rules.
 struct MobileTouchSurface: UIViewRepresentable {
     let surface: PCTouchGesture.Surface
+    var zoom = DesktopZoom()
     let send: (PCInput) -> Void
 
-    func makeUIView(context: Context) -> TouchCanvas { TouchCanvas(surface: surface, send: send) }
+    func makeUIView(context: Context) -> TouchCanvas { TouchCanvas(surface: surface, zoom: zoom, send: send) }
 
     func updateUIView(_ view: TouchCanvas, context: Context) {
-        view.configure(surface, send: send)
+        view.configure(surface, zoom: zoom, send: send)
     }
 
     static func dismantleUIView(_ view: TouchCanvas, coordinator: ()) { view.cancel() }
@@ -111,6 +193,7 @@ struct MobileTouchSurface: UIViewRepresentable {
 
 final class TouchCanvas: UIView {
     private var surface: PCTouchGesture.Surface
+    private(set) var zoom: DesktopZoom
     private var send: (PCInput) -> Void
     private var gesture: PCTouchGesture?
     private var initialBounds = CGRect.zero
@@ -120,7 +203,8 @@ final class TouchCanvas: UIView {
     private var pointerRecognizers: [UIGestureRecognizer] = []
     private weak var scrolling: UIPanGestureRecognizer?
 
-    init(surface: PCTouchGesture.Surface, send: @escaping (PCInput) -> Void) {
+    init(surface: PCTouchGesture.Surface, zoom: DesktopZoom, send: @escaping (PCInput) -> Void) {
+        self.zoom = zoom
         self.surface = surface
         self.send = send
         super.init(frame: .zero)
@@ -137,9 +221,10 @@ final class TouchCanvas: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ next: PCTouchGesture.Surface, send: @escaping (PCInput) -> Void) {
-        if next != surface {
+    func configure(_ next: PCTouchGesture.Surface, zoom: DesktopZoom, send: @escaping (PCInput) -> Void) {
+        if next != surface || zoom != self.zoom {
             cancel()
+            self.zoom = zoom
             surface = next
             configureRecognizers()
             resetMapping()
@@ -230,7 +315,7 @@ final class TouchCanvas: UIView {
     private func resetMapping() {
         cancel()
         initialBounds = bounds
-        mouse = PCHardwarePointer(surface: surface, bounds: bounds)
+        mouse = PCHardwarePointer(surface: surface, bounds: bounds, zoom: zoom)
     }
 
     func cancel() {
@@ -265,7 +350,7 @@ final class TouchCanvas: UIView {
         }
         if first {
             cancel()
-            gesture = PCTouchGesture(surface: surface, bounds: bounds)
+            gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom)
         }
         sample()
     }

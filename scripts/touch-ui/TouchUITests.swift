@@ -27,6 +27,7 @@ final class TouchUITests: XCTestCase {
             XCTAssertTrue(app.buttons[title].firstMatch.isHittable)
         }
         XCTAssertFalse(app.buttons["desktop.changeRate"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["desktop.zoom"].firstMatch.exists)
         XCTAssertFalse(app.buttons["文件传输"].firstMatch.exists)
         XCTAssertTrue(app.buttons["发送"].firstMatch.exists)
     }
@@ -93,6 +94,40 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(presentation.isHittable)
         app.buttons["统计"].firstMatch.tap()
         XCTAssertFalse(rates.exists)
+    }
+
+    @MainActor
+    func testLocalZoomSuspendsInputUntilDone() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let zoom = app.buttons["desktop.zoom"].firstMatch
+        XCTAssertTrue(zoom.waitForExistence(timeout: 8))
+        zoom.tap()
+        let value = app.staticTexts["desktop.zoomValue"].firstMatch
+        XCTAssertTrue(value.waitForExistence(timeout: 3))
+        XCTAssertEqual(value.label, "200%")
+        XCTAssertFalse(app.buttons["发送"].firstMatch.exists)
+        app.buttons["放大"].firstMatch.tap()
+        XCTAssertEqual(value.label, "250%")
+        let point = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.54))
+        point.press(forDuration: 0.18, thenDragTo: point.withOffset(CGVector(dx: 80, dy: 28)))
+        let events = app.staticTexts["fixture.events"].firstMatch
+        XCTAssertFalse(events.exists)
+        app.buttons["desktop.zoomDone"].firstMatch.tap()
+        XCTAssertTrue(zoom.waitForExistence(timeout: 3))
+        app.buttons["工具栏"].firstMatch.tap()
+        point.tap()
+        XCTAssertTrue(events.waitForExistence(timeout: 3))
+        XCTAssertEqual(events.label, "2")
+        app.buttons["工具栏"].firstMatch.tap()
+        zoom.tap()
+        XCTAssertTrue(value.waitForExistence(timeout: 3))
+        XCTAssertEqual(value.label, "250%")
+        app.buttons["desktop.zoomReset"].firstMatch.tap()
+        XCTAssertTrue(zoom.waitForExistence(timeout: 3))
+        XCTAssertEqual(zoom.label, "放大画面")
     }
 
     @MainActor

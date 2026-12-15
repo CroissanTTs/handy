@@ -32,6 +32,12 @@ public struct PCTouchGesture {
     public enum Surface: Equatable {
         case desktop(width: Int, height: Int, stretch: Bool = false)
         case trackpad
+
+        func viewport(in bounds: CGRect, zoom: DesktopZoom) -> DesktopViewport? {
+            guard case .desktop(let width, let height, let stretch) = self else { return nil }
+            return DesktopViewport(desktopWidth: width, desktopHeight: height, in: bounds,
+                                   stretch: stretch, zoom: zoom)
+        }
     }
 
     private enum State { case idle, single, dragging, scrolling, finished }
@@ -42,15 +48,9 @@ public struct PCTouchGesture {
     private var last = CGPoint.zero
     private var motion = PCScrollMotion()
 
-    public init(surface: Surface, bounds: CGRect) {
-        switch surface {
-        case .desktop(let width, let height, let stretch):
-            viewport = DesktopViewport(desktopWidth: width, desktopHeight: height, in: bounds, stretch: stretch)
-            area = viewport?.rect ?? .zero
-        case .trackpad:
-            viewport = nil
-            area = bounds
-        }
+    public init(surface: Surface, bounds: CGRect, zoom: DesktopZoom = DesktopZoom()) {
+        viewport = surface.viewport(in: bounds, zoom: zoom)
+        area = surface == .trackpad ? bounds : (viewport?.visibleRect ?? .zero)
     }
 
     /// Pass all current contacts, including the lifting fingers for the final sample.
