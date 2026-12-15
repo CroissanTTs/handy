@@ -2,17 +2,17 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上并排打开不同主机。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**开发候选版 0.12.0-rc.1**　Windows x64、Android 与 Apple 构建 29 源码。这个分支提供源码和构建脚本。Apple 工程由固定基线和补丁生成，需要在 Mac 上完成 Xcode 构建、签名和设备验证。
+**开发候选版 0.13.0-rc.1**　Windows x64 与 Android 本轮更新了输入和剪贴板。本分支的 Apple 构建脚本保留构建 29，[Apple 分支](https://github.com/CroissanTTs/handy/tree/codex/apple) 另行开发，需在 Mac 上生成工程、签名并验证。本分支提供源码和构建脚本。
 
-[本版说明](docs/release-0.12.0-rc.1.md) · [快速连接](#快速连接) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合与语音](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.13.0-rc.1.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
-在 1080p 合成代码页中，固定光标，图标每秒真实变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
+在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
 ## 选择你的用法
 
 | 场景 | 入口 | 适用范围 |
 | --- | --- | --- |
-| 手机看桌面、改文档、看视频 | 打开 Windows 完整版的 `LANRemote.exe`，Android 选择「桌面」 | 支持动态编码、触控、实时状态和实验性视频超分 |
+| 手机看桌面、改文档、看视频 | 打开 Windows 完整版的 `LANRemote.exe`，Android 选择「桌面」 | 全屏鼠标、实时打字、批量输出、语音、可选双向剪贴板和动态画质 |
 | 只用手机当鼠标 | 从电脑菜单选择「鼠标」 | 触控、倾斜摇杆、桌面平移和指向遥控，全程不下载桌面 |
 | 平板看、手机指 | 平板选「仅显示」，另一台设备以控制器身份加入 | Windows 可接收一路画面和最多三路独立控制器 |
 | 在一台电脑上并排看不同主机 | Windows 选择「连接电脑」，Mac 打开新连接窗口 | 每个窗口独立认证、控制、传输和断开 |
@@ -39,8 +39,9 @@
 
 ### 3. 操作与退出
 
-- **手机触控板**　单指滑动移动光标，轻点或双击，长按后拖拽，双指上下滚动。右上角小方块是右键。
-- **手机键盘**　在「控制面板」输入中文、发送组合键，或将常用操作保存为自定义按钮。
+- **全屏鼠标**　手机桌面上点「鼠标 · 开／关」切换。开启后，单指滑动移动，轻点左击，双击连点。双指轻触右击，上下滑动滚屏。按住约 180 毫秒再移动开始拖拽，抬起释放。关闭可在手机上缩放和平移桌面。
+- **手机输入**　点右下角「输入」，依次可选「虚拟键盘」「批量输出」「语音输入」。先点电脑上的编辑位置，手机选词确认就会输入。键盘上方保留功能键和放大编辑入口。想先修改、保留格式或追加语音，请用批量输出。右上角「快捷键」可保存组合操作。
+- **双向剪贴板**　新版 Android 和 Windows 完整版在桌面控制连接中支持。先点手机「剪贴板 · 关」，再到 Windows「手机剪贴板」核对设备并允许。之后可直接使用两端的系统粘贴。详见[授权与边界](docs/mobile-input-013.md)。
 - **电脑键盘**　点击远程画面后转发按键。按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Home</kbd> 将键盘交还本机。可从「键盘」菜单发送 `Alt + Tab` 等快捷键。
 - **结束连接**　关闭远程桌面窗口即可断开。被控端的主窗口关闭后仍在托盘运行，要停止接收请点「停止接收」或右键托盘图标退出。
 
@@ -90,7 +91,7 @@ Android 状态卡显示实际更新频率、操作或画面心跳往返、本次
 
 - 默认仅使用 Handy 传输目录。Windows 位置为 `%LOCALAPPDATA%\LANRemote\Transfers`。Windows 完整版在「文件访问」中给指定设备限时开放全部符合条件的本地盘（含可移动盘），默认只读 15 分钟，也可允许上传新文件。Mac 可选择本地卷。系统和本轮授权共同决定权限，授权结束后恢复原有传输目录权限。
 - 目录、上传和下载分别使用独立的 TLS 连接，数据与画面、操作分开。使用 Handy 的 files-v2 协议，无需架设 FTP 或 SFTP 服务。上传同名文件自动编号，完成后核对 SHA-256。详见[路径限制和旧版回退](docs/files-v2.md)。
-- Windows 之间可选跨机剪贴板，默认关闭。Mac 的本地输入模式支持手动将本地纯文本发到远端。Android 完整版可手动向 Windows 粘贴文字及支持的格式。文件使用文件入口。
+- 双向剪贴板默认关闭。Android 10 及以上与 Windows 完整版双方允许后，同步前台控制期间新复制的文字和部分格式。跨应用复制还可单独开启「返回时同步」。口令等内容也可能被复制，使用共享电脑前请关闭并收回授权。电脑之间的剪贴板选项独立。Mac 本地输入支持手动发送纯文本。与支持样式的 Apple 客户端配合时，Windows 完整版可[接收手动富文本](docs/handy-pc.md#电脑之间的手动富文本)。文件走文件入口。
 - 扫码和发现仅添加设备。只批准由自己发起、地址与设备均已核对的请求。两端提供安全码时应逐组比对，证书变化时先停止并核实原因。避免把授权码、屏幕、私钥或配对记录发到公开仓库。
 
 ## 常见问题
@@ -146,7 +147,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python .\scripts\package-handy-pc.py
 ```
 
-完整版输出到 `dist\Handy-Windows-0.12.0-rc.1.zip`，独立版输出到 `dist\HandyPC-0.12.0-rc.1.zip`。如需语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
+完整版输出到 `dist\Handy-Windows-0.13.0-rc.1.zip`，独立版输出到 `dist\HandyPC-0.13.0-rc.1.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
 
 </details>
 
@@ -164,7 +165,7 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 .\scripts\test.ps1 -Python $python -JavaHome $jdk -Clang $clang
 ```
 
-语音版为 `build-android.ps1` 追加 `-Voice`。首次准备语音需要联网获取锁定的模型与运行库，安装后的识别在本机完成。
+Android 只构建一个 APK。首次构建需要获取锁定的语音运行库和许可文件，不打包模型。使用系统输入法、系统识别或配置自己的服务都无需导入模型。要使用本机 Whisper，另执行 `& $python .\scripts\prepare-voice.py --platform android-pack`，把 `dist\Handy-Whisper-base-int8.zip` 原样复制到手机，在电脑列表的「离线语音包」中导入。
 
 构建脚本会按 `dependencies.lock.json` 获取固定版本的 Moonlight Android，应用 `patches/android.patch`，并构建 UTF-8 JNI 桥。调试 APK 输出到 `android\app\build\outputs\apk\nonRoot\debug\app-nonRoot-debug.apk`。
 
@@ -174,14 +175,14 @@ $clang = "C:\Program Files\LLVM\bin\clang.exe"
 
 ## 开发计划
 
-Windows、macOS、Android、iPadOS 和 iOS 控制端已有连接 Windows 与 Mac 的实现。各组合仍需实机验收。Apple 端的变更以构建 29 工程为准。
+Windows、macOS、Android、iPadOS 和 iOS 控制端已有连接 Windows 与 Mac 的实现。各组合仍需实机验收。Apple 端的最新变更和复验进度请查 [Apple 交接记录](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。
 
 - [ ] 对十种控制端和被控端组合分别验证首次授权、连续更新、输入法选词、失焦释放、重连和撤销。
 - [ ] 在桌面、文件和另一台控制器同时繁忙时测量操作往返与实际显示延迟，核对两端文件摘要。
 - [ ] 对照同一段滚动、代码输入和视频，在不同芯片的 Android 真机检查硬解、超分降档与流量。
 - [ ] 验证 iPad 全屏显示和手机指向校准，比较不同机型离线中英文转写的错误率与耗时。
 
-组合操作支持按键、文本、等待和收藏。语音版使用本地模型生成可编辑草稿，需本人确认发送。详见[组合操作与输入](docs/combo-012.md)。
+组合操作支持按键、文本、等待和收藏。安卓的实时键盘只提交输入法已确认的文字。语音转写和可选的改写先进入草稿，核对后再输出。详见[组合操作](docs/combo-012.md)和[安卓语音](docs/speech-013.md)。
 
 ### Agent 操作（设想）
 

@@ -1,12 +1,14 @@
 """Explicit clipboard exchange during an approved Windows display session."""
 import asyncio
 import ctypes as c
+from html import escape
 from pathlib import Path
 import struct
+import threading
 import time
 
 from windows import file_transfer as files
-from windows.mobile_paste import Paste
+from windows.mobile_paste import Paste, html_clipboard
 
 MAX_FILES = 16
 
@@ -39,6 +41,36 @@ def text_value(text):
     return text
 
 
+def styled_value(request):
+    """Convert A-007 UTF-16 ranges into local markup. No remote markup is parsed."""
+    if (type(request) is not dict or set(request) != {'type', 'text', 'runs'}
+            or request['type'] != 'styled' or type(request['runs']) is not list
+            or not 1 <= len(request['runs']) <= 128):
+        raise ValueError('无效的富文本')
+    raw = text_value(request['text']).encode('utf-16-le')
+
+    def portion(first, last):
+        # Strict decoding rejects a start or end inside a surrogate pair.
+        return escape(raw[first*2:last*2].decode('utf-16-le'), quote=False)
+
+    markup, end = ['<span style="white-space:pre-wrap">'], 0
+    for run in request['runs']:
+        if (type(run) is not dict or set(run) != {'start', 'length', 'style'}
+                or any(type(value) is not int for value in run.values())):
+            raise ValueError('无效的样式')
+        start, length, style = run['start'], run['length'], run['style']
+        if start < end or length < 1 or start + length > len(raw)//2 or not 1 <= style <= 7:
+            raise ValueError('无效的样式范围')
+        tags = [tag for bit, tag in ((1, 'b'), (2, 'i'), (4, 'u')) if style & bit]
+        markup.append(portion(end, start))
+        end = start + length
+        markup.extend(f'<{tag}>' for tag in tags)
+        markup.append(portion(start, end))
+        markup.extend(f'</{tag}>' for tag in reversed(tags))
+    markup.extend((portion(end, len(raw)//2), '</span>'))
+    return Paste(raw + b'\0\0', html_clipboard(''.join(markup)))
+
+
 def names_value(names):
     if (not isinstance(names, list) or not 1 <= len(names) <= MAX_FILES
             or not all(files._valid_name(name) for name in names)):
@@ -46,12 +78,12 @@ def names_value(names):
     return names
 
 
-def _publish(u, k, formats):
+def _publish(u, k, formats, *, strict_check=None):
     """Allocate all formats before replacing anything. Only free untransferred handles."""
     handles = {}
     try:
         for fmt, raw in formats:
-            handle = k.GlobalAlloc(2, len(raw))
+            handle = k.GlobalAlloc(0x42 if strict_check is not None else 2, len(raw))
             if not handle:
                 raise OSError('剪贴板内存不足')
             handles[fmt] = handle
@@ -62,18 +94,41 @@ def _publish(u, k, formats):
                 c.memmove(pointer, raw, len(raw))
             finally:
                 k.GlobalUnlock(handle)
+        if strict_check is not None:
+            strict_check()
         if not u.EmptyClipboard():
             raise OSError('写入剪贴板失败')
-        # Publish the richest format first. Plain text remains the fallback.
+        if strict_check is not None:
+            # The previous owner may have stalled while handling WM_DESTROYCLIPBOARD.
+            strict_check()
+        # Only the legacy mobile paste allows a plain text fallback.
         for fmt, _ in formats:
             if u.SetClipboardData(fmt, handles[fmt]):
                 del handles[fmt]
+            elif strict_check is not None:
+                u.EmptyClipboard()
+                raise OSError('无法写入完整的富文本')
             elif fmt in (13, 15):
                 raise OSError('写入剪贴板失败')
         return len(formats) > 1 and not handles
     finally:
         for handle in handles.values():
             k.GlobalFree(handle)
+
+
+def _write_styled(value, check):
+    from windows import mobile_clipboard
+    check()
+    board = mobile_clipboard._local()
+    desktop = board.backend
+    # Share the publisher lock with mobile output and prevent export to
+    # clipboard monitors. All private markers and both formats are required.
+    formats = [(desktop._format(name), bytes(4)) for name in (
+        'ExcludeClipboardContentFromMonitorProcessing', 'CanIncludeInClipboardHistory',
+        'CanUploadToCloudClipboard')]
+    formats.extend(((desktop._format('HTML Format'), value.html), (13, value.unicode)))
+    with board._publisher(), desktop.open(check, writing=True):
+        _publish(desktop.user, desktop.kernel, formats, strict_check=check)
 
 
 def clipboard(value=None):
@@ -142,11 +197,31 @@ def sequence():
     return c.WinDLL('user32').GetClipboardSequenceNumber()
 
 
-async def serve(data, writer, receive, send, authorize, *, check_active=None):
+async def serve(data, writer, receive, send, authorize, *, check_active=None, authorize_styled=None):
     await send(dict(type='clipboard'))
     request = await receive()
     authorize()
     try:
+        if request.get('type') == 'styled':
+            if authorize_styled is None:
+                return await send(dict(type='error', code=-8))
+            stopped = threading.Event()
+
+            def check():
+                if stopped.is_set() or authorize_styled() is False or stopped.is_set():
+                    raise PermissionError()
+
+            try:
+                check()
+                value = styled_value(request)
+                await asyncio.to_thread(_write_styled, value, check)
+                check()
+            except PermissionError:
+                return await send(dict(type='error', code=-8))
+            finally:
+                # Cancelling the coroutine does not stop a blocked to_thread call.
+                stopped.set()
+            return await send(dict(type='done'))
         if request == dict(type='finish'):
             await send(dict(type='done'))
             return

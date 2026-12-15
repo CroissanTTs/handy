@@ -244,7 +244,7 @@ class Share:
             panel.pack(fill='x', pady=4)
             return panel
 
-        line(area, 'HANDY    /    电脑互控                                         0.12.0    ' + BUILD, 14, ACCENT, True)
+        line(area, 'HANDY    /    电脑互控                                         0.13.0    ' + BUILD, 14, ACCENT, True)
         header = row(area)
         self.outbound = button(header, '连接其他电脑', self.connect)
         self.check_btn = button(header, '本机鼠标自检', self.mouse_check)

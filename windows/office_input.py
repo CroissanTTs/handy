@@ -262,6 +262,13 @@ class OfficeInput:
     def paste(self, value, cancelled):
         return self.native.paste(value, lambda: self._stop.is_set() or cancelled())
 
+    def output(self, value, authorize, cancelled):
+        from windows import mobile_clipboard
+        if self.keys or self.buttons or self._stop.is_set() or cancelled():
+            return 'busy'
+        return mobile_clipboard.output(value, authorize=authorize, native=self.native,
+                                       cancelled=lambda: self._stop.is_set() or cancelled())
+
     def button_at(self, x, y, button, down, cancelled):
         button = _integer(button, 1, 3)
         if type(down) is not bool:

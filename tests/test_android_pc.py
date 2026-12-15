@@ -57,7 +57,7 @@ def java(tmp_path_factory):
             }
         }''', encoding='utf8')
     production = ['OfficeChannel', 'OfficeConnection', 'OfficeInputQueue', 'OfficeFrame', 'OfficeFrameOrder',
-                  'OfficeVideoFrame', 'OfficeStatus', 'RemoteInput', 'FileTransfer']
+                  'OfficeVideoFrame', 'OfficeStatus', 'RemoteInput', 'FileTransfer', 'MobileSyncLink']
     subprocess.run([JDK/'javac.exe', '-encoding', 'UTF-8', '-cp', BC, '-d', classes,
                     source/'OfficeAuth.java', source/'OfficePacketReader.java', source/'PcIdentity.java',
                     *(source/(name+'.java') for name in production), system, platform,

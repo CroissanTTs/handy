@@ -2,7 +2,7 @@
 
 两套测试都使用生成的画面，不需要桌面采集、真实键鼠、相册、共享文件夹或麦克风。请先生成 Android 源码并构建 `nonRootDebug`。需要 JDK 21、Android SDK 平台 `android-37.0` 和 Build Tools 36.1.0，并设置 `JAVA_HOME`、`ANDROID_HOME`。在项目根目录使用已安装项目依赖的 Python。
 
-准备一台命名为 `HandyPure012` 的空白 Android 模拟器。参考环境为 API 36.1、x86_64、软件图形、2 核、2048 MiB 内存。以下命令以独立 ADB 服务端口 5188、模拟器控制台端口 5670 为例。若使用专属回环别名，`--serial` 也可以写成 `127.0.0.1:5671`。请先确认两条命令输出分别为 `1` 和 `HandyPure012`，确认这是新建的测试环境再继续。所有命令明确指定同一台空白模拟器。
+准备一台命名为 `HandyPure013` 的空白 Android 模拟器。参考环境为 API 36.1、x86_64、软件图形、2 核、2048 MiB 内存。以下命令以独立 ADB 服务端口 5188、模拟器控制台端口 5670 为例。若使用专属回环别名，`--serial` 也可以写成 `127.0.0.1:5671`。请先确认两条命令输出分别为 `1` 和 `HandyPure013`，确认这是新建的测试环境再继续。所有命令明确指定同一台空白模拟器。
 
 ```powershell
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
@@ -41,8 +41,30 @@ python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --scene codi
 - 每轮用临时身份和临时目录创建回环接收端。ADB 仅将模拟器内 `tcp:47993` 映射到动态本机端口，已存在映射时拒绝覆盖，正常结束后撤销。输入指向内存里的模拟记录器。仅显示须无输入，显示与控制须观察到独立通道和约定测试文本。
 - 模式 0 为原尺寸自动均衡，1、2、3 分别请求普通省流、空间超分、神经网络超分，4 为办公优先。`--pc` 只用 0。真实应用分阶段启用增强。`instrument.detail` 是最后观察到的实际模式，`sawSpatial` 和 `sawNeural` 只标记采样时见到的滤镜。标记缺失不能证明从未短暂开启。
 - 混合场景的计时从应用首屏后开始，默认持续约 55.6 秒。首个场景略去前 2 秒，后续各略去切换后的 1 秒。数据报告按首个发出媒体包对齐。`ack` 仅计接收端确认过的更新，`packets` 包含分片和光标包，不能直接视作视频帧率。`ping_p50_ms` 和 `ping_p95_ms` 从应用的操作往返显示值采样。
-- 验证内置离线语音时，制作步骤可指定 `--samples <英语.wav> <中文.wav>`，两段素材均为 16 kHz、单声道、16 位 PCM，每段不超过 25 秒。在对应的语音版测试环境中运行 `& $adb @guest shell am instrument -w -e fixture speech org.handy.fixture/.HandyAppProbe`。使用可公开的测试语句，输出会包含转写文字。
+- 验证可选 Whisper 时，制作测试副本的步骤需另加 `--samples <英语.wav> <中文.wav> --whisper-pack dist\Handy-Whisper-base-int8.zip`。两段素材均为 16 kHz、单声道、16 位 PCM，每段不超过 25 秒。测试副本中运行 `& $adb @guest shell am instrument -w -e fixture speech org.handy.fixture/.HandyAppProbe`。会导入、识别和移除测试模型，输出包含转写文字。仅使用可公开的测试语句。
 - 一次性签名不能跨批覆盖安装。再次从头生成测试包时使用新的空白模拟器。测试产物、签名、转写和原始记录留在本地。
+
+## 输入、授权和语音设置
+
+仅使用本节指定的空白 HandyPure013 和测试签名。已有的 HandyPure012 可继续运行普通画面基准，不能运行新的整机输入探针。先安装上一步生成的两份测试 APK，再使用相同的显式目标。
+
+```powershell
+& $adb @guest shell wm size 1080x1920
+& $adb @guest shell wm density 420
+python -m tests.office_input_probe @lab
+& $adb @guest shell wm size 720x1280
+& $adb @guest shell wm density 340
+python -m tests.office_input_probe @lab
+& $adb @guest shell wm size 1280x720
+& $adb @guest shell wm density 240
+python -m tests.office_input_probe @lab
+& $adb @guest shell am instrument -w -e fixture vault org.handy.fixture/.HandyAppProbe
+```
+
+- 每次等待布局稳定，再执行下一项。运行前确保空白来宾的系统软键盘可用。如果使用外接键盘，打开「显示虚拟键盘」。测试构造本地 `InputConnection` 回调，复现组词和提交。键盘窗口真实弹出，不自动点系统候选。
+- 检查 `committed=5`（汉字、A、表情，切换目标后输入“新”）、`buttons=8`、`key_events=8`、`batches=2`、`declined=1`。检查 `zoom_percent` 大于 100，在拼音未确认时切换局部放大与全图不能提前提交。模拟电脑先拒绝一份格式化草稿，再确认手动重试。另一份草稿的回执在窗口关闭后才到达，先失败保留再成功清空。键盘上方的功能栏不能与输入法窗口或桌面内容重叠。授权页先选择「暂不开启」，再次发起后模拟主机保持待授权，检查手动输出时暂时中止同步，自动重新请求后由模拟主机明确拒绝。测试不能发出 `sync_ready`，也不接入系统剪贴板。
+- 只将合成视图的绘制结果存到测试应用的私有目录，不捕获系统画面、设置密钥或真实桌面。语音设置仅打开、返回，不会录音或访问服务。双向剪贴板内容传输另外由 `tests/test_android_mobile_sync.py` 在 JVM 和回环接收端之间使用内存数据验证。
+- `vault` 在应用自己的 Android Keystore 和私有目录内检查虚构数据的保存、换地址拒绝、密文篡改和清除。存在同名密钥或密文时拒绝触碰。只有空白测试机允许执行，预期为 `vault=verified`。测试结束后丢弃整个测试环境。
 
 ## 限速、往返延迟和用途切换
 

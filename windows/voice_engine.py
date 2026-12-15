@@ -1,11 +1,13 @@
 """Offline CPU inference. Only the private helper process loads the pinned runtime."""
 import array
+import base64
 import ctypes as c
 import hashlib
 import os
 from pathlib import Path
 import stat
 import sys
+import tempfile
 
 SAMPLE_RATE = 16000
 MAX_SECONDS = 25
@@ -36,6 +38,62 @@ def verify(folder):
                 digest.update(chunk)
         if digest.hexdigest() != expected:
             raise ValueError('语音组件校验失败')
+
+
+def _token_bytes(raw):
+    """sherpa-onnx 1.13.2 drops incomplete UTF-8 before joining Whisper tokens."""
+    try:
+        text = raw.decode('utf-8')
+        if '\0' not in text and not any(0xe000 <= ord(ch) < 0xe100 for ch in text):
+            return raw
+    except UnicodeDecodeError:
+        pass
+    # Escape the entire token, including naturally occurring marker characters.
+    return ''.join(chr(0xe000 + byte) for byte in raw).encode('utf-8')
+
+
+def _vocabulary(folder):
+    # Verify the precise bytes being transformed, even after verify(folder).
+    path = folder / 'base-tokens.txt'
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or getattr(info, 'st_file_attributes', 0) & 0x400:
+        raise ValueError('语音组件无效')
+    with path.open('rb') as stream:
+        source = stream.read(1024 * 1024 + 1)
+    if hashlib.sha256(source).hexdigest() != ASSETS[path.name]:
+        raise ValueError('语音组件校验失败')
+    result = bytearray()
+    for index, line in enumerate(source.splitlines()):
+        token, number = line.split()
+        if number != str(index).encode('ascii'):
+            raise ValueError('语音组件词表无效')
+        if token != b'=':
+            raw = base64.b64decode(token, validate=True)
+            safe = _token_bytes(raw)
+            if safe != raw:
+                token = base64.b64encode(safe)
+        result.extend(token + b' ' + number + b'\n')
+    # Identical to apple_vocabulary for the locked multilingual base model.
+    if hashlib.sha256(result).hexdigest() != 'c99f344caec505d16c7691993d5cfee88c69c9d488fd8bb15a6421f60857d4cb':
+        raise ValueError('语音组件词表无效')
+    return bytes(result)
+
+
+def _restore_text(message):
+    """Undo escapes exactly once. Decode the joined byte stream without dropping malformed bytes."""
+    restored = bytearray()
+    try:
+        for ch in message.decode('utf-8'):
+            if 0xe000 <= ord(ch) < 0xe100:
+                restored.append(ord(ch) - 0xe000)
+            else:
+                restored.extend(ch.encode('utf-8'))
+        text = restored.decode('utf-8').strip()
+    except UnicodeDecodeError:
+        raise ValueError('识别结果无效') from None
+    if 0 in restored or not text or len(text.encode('utf-8')) > 16384:
+        raise ValueError('识别结果无效')
+    return text
 
 
 # C ABI from sherpa-onnx v1.13.2, sherpa-onnx/c-api/c-api.h (Apache-2.0).
@@ -295,6 +353,7 @@ def transcribe(folder, pcm):
         raise ValueError('没有检测到语音')
     folder = Path(folder).resolve()
     verify(folder)
+    table = _vocabulary(folder)
     api = _api(folder)
     config = _RecognizerConfig()
     config.feat_config = _FeatureConfig(SAMPLE_RATE, 80)
@@ -304,16 +363,23 @@ def transcribe(folder, pcm):
     model.whisper.language = b''
     model.whisper.task = b'transcribe'
     model.whisper.tail_paddings = -1
-    model.tokens = os.fsencode(folder / 'base-tokens.txt')
     model.num_threads = 2
     model.provider, model.model_type = b'cpu', b'whisper'
     config.decoding_method = b'greedy_search'
     floats = array.array('f', (v/32768.0 for v in audio))
     buf = (c.c_float * len(audio)).from_buffer(floats)
-    recognizer = api.CreateOfflineRecognizer(c.byref(config))
-    if not recognizer:
-        raise ValueError('无法初始化离线模型')
+    recognizer = None
     try:
+        # The pinned runtime reads the table during construction. Remove it
+        # before decoding, when cancelling may terminate this helper outright.
+        with tempfile.TemporaryDirectory(prefix='handy-voice-') as work:
+            tokens = Path(work) / 'base-tokens-utf8.txt'
+            with tokens.open('xb') as output:
+                output.write(table)
+            model.tokens = os.fsencode(tokens)
+            recognizer = api.CreateOfflineRecognizer(c.byref(config))
+            if not recognizer:
+                raise ValueError('无法初始化离线模型')
         stream = api.CreateOfflineStream(recognizer)
         if not stream:
             raise ValueError('无法初始化录音')
@@ -324,13 +390,14 @@ def transcribe(folder, pcm):
             if not result:
                 raise ValueError('没有识别结果')
             try:
-                return (result[0] or b'').decode('utf8').strip()
+                return _restore_text(result[0] or b'')
             finally:
                 api.DestroyOfflineRecognizerResult(result)
         finally:
             api.DestroyOfflineStream(stream)
     finally:
-        api.DestroyOfflineRecognizer(recognizer)
+        if recognizer:
+            api.DestroyOfflineRecognizer(recognizer)
 
 
 def recognize_once(sender, folder, pcm, check=False):

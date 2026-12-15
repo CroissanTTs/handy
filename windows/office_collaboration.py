@@ -149,6 +149,12 @@ class _InputOwner:
                 return 'busy'
             return self.arbiter.target.paste(value, lambda: self.cancelled.is_set() or cancelled())
 
+    def output(self, value, authorize, cancelled):
+        with self.arbiter._lock:
+            if self.arbiter._keys or self.arbiter._buttons or self.cancelled.is_set() or cancelled():
+                return 'busy'
+            return self.arbiter.target.output(value, authorize, lambda: self.cancelled.is_set() or cancelled())
+
     def _forget(self, press):
         """Remove only this connection's claim, including during failed cleanup."""
         shared = self.arbiter

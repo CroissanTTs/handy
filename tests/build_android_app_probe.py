@@ -8,6 +8,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import tempfile
 import wave
@@ -45,7 +46,7 @@ def digest(path):
     return h.hexdigest()
 
 
-def build(source, out, sdk, java, tools, samples):
+def build(source, out, sdk, java, tools, samples, pack=None):
     jar = sdk/'platforms/android-37.0/android.jar'
     bt = sdk/'build-tools'/tools
     sign = bt/'lib/apksigner.jar'
@@ -61,10 +62,14 @@ def build(source, out, sdk, java, tools, samples):
         classes.mkdir()
         for wav, name in zip(samples, ('en', 'zh')):
             pcm(wav, assets/(name+'.pcm'))
+        if pack:
+            if len(samples) != 2 or not pack.is_file() or pack.stat().st_size > 170 * 1024 * 1024:
+                raise ValueError("Provide the reviewed model pack and both synthetic samples.")
+            shutil.copyfile(pack, assets/'handy-model.zip')
         manifest = tmp/'AndroidManifest.xml'
         manifest.write_text(MANIFEST, encoding='utf8')
         call(java/'bin/javac', '--release', 17, '-encoding', 'UTF-8', '-cp', jar,
-             '-d', classes, ROOT/'tests/android/HandyAppProbe.java')
+             '-d', classes, ROOT/'tests/android/HandyAppProbe.java', ROOT/'tests/android/HandyInputProbe.java')
         call(java/'bin/java', '-cp', bt/'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', 29,
              '--lib', jar, '--output', tmp, *classes.rglob('*.class'))
         apk = tmp/'unsigned.apk'
@@ -96,6 +101,7 @@ if __name__ == '__main__':
     parser.add_argument('--apk', type=Path, default=DEBUG)
     parser.add_argument('--tools', default='36.1.0')
     parser.add_argument('--samples', nargs=2, type=Path, metavar=('EN_WAV', 'ZH_WAV'), default=())
+    parser.add_argument('--whisper-pack', type=Path)
     args = parser.parse_args()
     build(args.apk.resolve(), args.directory.resolve(), Path(os.environ['ANDROID_HOME']),
-          Path(os.environ['JAVA_HOME']), args.tools, args.samples)
+          Path(os.environ['JAVA_HOME']), args.tools, args.samples, args.whisper_pack)

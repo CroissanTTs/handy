@@ -142,9 +142,9 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.12.0-rc.1'
-    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.12.0-rc.1'
-    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.12.0-rc.1'
+    assert release.BUILD == '0.13.0-rc.1'
+    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.13.0-rc.1'
+    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.13.0-rc.1'
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
         assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
 
@@ -178,7 +178,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.12.0-rc.1.md', b'new release')
+    put(tmp_path/'docs/release-0.13.0-rc.1.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -194,7 +194,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.12.0-rc.1.md']}
+            'source/' + name for name in files + ['docs/release-0.13.0-rc.1.md']}
         if not pc:
             assert {'start.cmd', 'firewall.ps1'} <= entries
             assert z.read(prefix + 'README.md') == b'new release'
@@ -223,17 +223,23 @@ def test_manifest_cannot_reintroduce_private_paths(tmp_path, name):
 
 
 @pytest.mark.parametrize('include_voice', [False, True])
-def test_optional_android_bundle_cannot_reuse_an_apk_from_other_mode(tmp_path, include_voice):
+def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_voice):
     apk = tmp_path/'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk'
     apk.parent.mkdir(parents=True)
-    with zipfile.ZipFile(apk, 'x') as z:
-        z.writestr('fixture.txt', b'fixture')
-        if include_voice:
-            for name in release.MODELS + release.NOTICES:
-                z.writestr('assets/voice/' + name, b'fixture')
     stage = tmp_path/'stage'
-    with pytest.raises(ValueError):
-        release.copy_apk(tmp_path, stage, release.BUILD, not include_voice)
-    assert not stage.exists()
+    for kind in ('lite', 'bundled', 'unified'):
+        with zipfile.ZipFile(apk, 'w') as z:
+            z.writestr('fixture.txt', b'fixture')
+            if kind != 'lite':
+                for name in release.NOTICES:
+                    z.writestr('assets/voice/' + name, b'fixture')
+                z.writestr('lib/arm64-v8a/libsherpa-onnx-jni.so', b'fixture')
+            if kind == 'bundled':
+                for name in release.MODELS:
+                    z.writestr('assets/voice/' + name, b'fixture')
+        if kind != 'unified':
+            with pytest.raises(ValueError):
+                release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
+            assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

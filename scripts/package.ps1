@@ -1,7 +1,7 @@
 ﻿param(
     [string]$Python = 'python',
     [ValidatePattern('^\d+\.\d+(\.\d+)?(-rc\.\d+)?$')]
-    [string]$Version = '0.12.0-rc.1',
+    [string]$Version = '0.13.0-rc.1',
     [switch]$SkipBuildWindows,
     [switch]$BuildAndroid,
     [switch]$WindowsOnly,
@@ -17,7 +17,7 @@ Push-Location $projectRoot
 try {
     if ($WindowsOnly -and $BuildAndroid) { throw 'WindowsOnly cannot be combined with BuildAndroid.' }
     if ($BuildAndroid) {
-        $buildArgs = @{Python=$Python; JavaHome=$JavaHome; Voice=$Voice}
+        $buildArgs = @{Python=$Python; JavaHome=$JavaHome}
         if ($Clang) { $buildArgs.Clang = $Clang }
         & (Join-Path $PSScriptRoot 'build-android.ps1') @buildArgs
     }

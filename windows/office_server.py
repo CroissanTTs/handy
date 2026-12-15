@@ -20,12 +20,13 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from windows import diagnostics, file_grants, file_transfer, mobile_paste, pc_pairing
+from windows import diagnostics, file_grants, file_transfer, mobile_clipboard, mobile_paste, mobile_sync, pc_pairing
 from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
 from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
 from windows.office_input_queue import LatestInputQueue
 
+MOBILE_EDIT_ALPN = 'handy-mobile-edit-v1'
 MAX_JSON = 32768
 MAX_LOG = 262144
 IO_TIMEOUT = 5
@@ -604,8 +605,16 @@ class _InputWorker:
         try:
             event['authorize']()
             def cancelled():
-                return self.closed.is_set() or event['cancel'].is_set() or event['retired'].is_set()
-            result = 'failed' if cancelled() else target.paste(event['content'], cancelled)
+                return (self.closed.is_set() or event['cancel'].is_set() or event['retired'].is_set()
+                        or event['disconnected']())
+            if cancelled():
+                result = 'failed'
+            elif event.get('output'):
+                result = target.output(event['content'], event['authorize'], cancelled)
+                if result in ('typed', 'plain', 'rich') and self.interaction is not None:
+                    self.interaction.submitted({'type':'text'})
+            else:
+                result = target.paste(event['content'], cancelled)
         except PermissionError:
             result = 'revoked'
         except Exception:
@@ -613,12 +622,12 @@ class _InputWorker:
             result = 'failed'
         done.set_result(result)
 
-    async def paste(self, content, authorize):
+    async def paste(self, content, authorize, disconnected, *, output=False):
         done = concurrent.futures.Future()
         cancel = threading.Event()
         try:
             self.apply(dict(type='_mobile_paste', content=content, done=done, cancel=cancel,
-                            retired=self.retired, authorize=authorize))
+                            retired=self.retired, authorize=authorize, disconnected=disconnected, output=output))
             return await asyncio.wait_for(asyncio.wrap_future(done), 3)
         finally:
             cancel.set()
@@ -666,7 +675,11 @@ class OfficeReceiver:
         self._ephemeral = port == 0
         self.pc_pairs = pc_pairing.PcPairs(data)
         self.file_grants = file_grants.FileGrants()
+        self.clipboard_grants = mobile_sync.ClipboardGrants(data)
+        # A synthetic host does not inherit access to the real clipboard.
+        self.mobile_clipboard = mobile_clipboard if input_factory is None else None
         self.pc_viewer = None
+        self._pc_clipboard_view = None
         self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
         self.input_factory = input_factory or _default_input
         self.pc_input_totals = None
@@ -718,7 +731,7 @@ class OfficeReceiver:
             if ssl.HAS_SNI:
                 context.sni_callback = _note_client_hello
             if ssl.HAS_ALPN:
-                protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN, SPATIAL_ALPN]
+                protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
                              if self.pc_split else [SPATIAL_ALPN])
                 context.set_alpn_protocols(protocols)
             context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
@@ -757,6 +770,7 @@ class OfficeReceiver:
     def stop(self):
         with self._lifecycle:
             self.file_grants.revoke()
+            self.clipboard_grants.revoke(forget=False)
             if self._thread is None:
                 return
             loop, thread = self._loop, self._thread
@@ -819,7 +833,8 @@ class OfficeReceiver:
                 delay = 0
             # Keep four slots for incoming handshakes and file transfers in
             # addition to established displays, input streams and controllers.
-            if len(self._connections) >= 4 + len(self._collaborators) + sum(
+            clip_slot = int(self.clipboard_grants.current() is not None)
+            if len(self._connections) >= 4 + clip_slot + len(self._collaborators) + sum(
                     split.bound.is_set() for split in self._split_sessions.values()):
                 raw.close()
             else:
@@ -986,7 +1001,49 @@ class OfficeReceiver:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _mobile_paste(self, reader, writer, lock, cert, session):
+    async def _mobile_sync(self, reader, writer, lock, cert, session):
+        active = self._mobile_sessions.get(session)
+        split = self._split_sessions.get(session)
+        if (self.mobile_clipboard is None or not active or active[0] != cert or split is None or
+                not active[1].is_set() or not split.bound.is_set() or split.blocked or
+                split.finished.is_set() or active[2].closed.is_set()):
+            raise _SessionError(-4, 'Inactive input session')
+        worker = active[2]
+        retired = worker.retired
+
+        def cancelled():
+            return (retired.is_set() or worker.closed.is_set() or reader.at_eof() or
+                    writer.is_closing() or reader.exception() is not None or
+                    self._mobile_sessions.get(session) is not active or split.blocked or split.finished.is_set())
+
+        async def send(note):
+            await self._write(writer, lock, b'J', note)
+
+        def authorize():
+            if cancelled():
+                raise PermissionError()
+            self._authorize(cert)
+
+        try:
+            name = diagnostics.authorized_client_name(self.data, cert)
+            ticket = self.clipboard_grants.attach(cert, self._host_hash, name)
+        except PermissionError as exc:
+            raise _SessionError(-4, 'Clipboard unavailable') from exc
+        try:
+            await mobile_sync.serve(reader, writer, lambda: self._read(reader), send, ticket,
+                                    self.mobile_clipboard, authorize, cancelled)
+        except (asyncio.IncompleteReadError, ConnectionError):
+            return
+        except PermissionError:
+            pass
+        finally:
+            self.clipboard_grants.detach(ticket)
+        # Android clears its saved opt-in on sync_closed. An input or canvas
+        # replacement only retires this transport, so let the client retry it.
+        if not cancelled():
+            await send(dict(type='sync_closed'))
+
+    async def _mobile_paste(self, reader, writer, lock, cert, session, *, output=False):
         # The original desktop/controller challenge binds this separate, pinned
         # TLS transfer to one live input worker. No clipboard read operation.
         active = self._mobile_sessions.get(session) if isinstance(session, str) else None
@@ -996,7 +1053,8 @@ class OfficeReceiver:
             raise _SessionError(-4, 'Inactive input session')
         worker = active[2]
         retired = worker.retired
-        await self._write(writer, lock, b'J', dict(type='paste'))
+        verb = 'output' if output else 'paste'
+        await self._write(writer, lock, b'J', dict(type=verb))
         sizes = await _timed(reader.readexactly(8), IO_TIMEOUT)
         text_size, html_size = struct.unpack('!II', sizes)
         if not 0 < text_size <= mobile_paste.MAX_TEXT or html_size > mobile_paste.MAX_HTML:
@@ -1007,10 +1065,18 @@ class OfficeReceiver:
         except ValueError:
             result = 'invalid'
         else:
-            if self._mobile_sessions.get(session) is not active or retired.is_set() or reader.at_eof():
+            def disconnected():
+                return (reader.at_eof() or reader.exception() is not None or writer.is_closing() or
+                        retired.is_set() or self._mobile_sessions.get(session) is not active or
+                        not active[1].is_set() or (split is not None and (split.blocked or split.finished.is_set())))
+            if disconnected():
                 raise _SessionError(-4, 'Inactive input session')
-            result = await worker.paste(content, lambda: self._authorize(cert))
-        await self._write(writer, lock, b'J', dict(type='paste_result', result=result))
+            def authorize():
+                if disconnected():
+                    raise PermissionError()
+                self._authorize(cert)
+            result = await worker.paste(content, authorize, disconnected, output=output)
+        await self._write(writer, lock, b'J', dict(type=verb+'_result', result=result))
 
     async def _accept_tls(self, raw, protocol):
         # Match the Apple client's ten-second handshake window only
@@ -1078,6 +1144,7 @@ class OfficeReceiver:
             writer = asyncio.StreamWriter(transport, protocol, reader, loop)
             stage = 'hello'
             proof_started = time.perf_counter()
+            viewer_at_hello = self.pc_viewer
             nonce = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip('=')
             await self._write(writer, lock, b'J', {'type': 'hello', 'host': self._host_hash, 'nonce': nonce})
             stage = 'auth'
@@ -1107,6 +1174,10 @@ class OfficeReceiver:
             files = has_codec and auth['codec'] in ('files-v1', 'files-v2')
             paste = (not pc and fields == {'type','cert','signature','codec','session'}
                      and auth['codec'] == 'paste-v1')
+            edit = (not pc and fields == {'type','cert','signature','codec','session'}
+                    and auth['codec'] in ('mobile-output-v1','mobile-sync-v1')
+                    and isinstance(auth['session'], str) and auth['session'] != nonce
+                    and re.fullmatch(r'[A-Za-z0-9_-]{43}', auth['session']) is not None)
             side = (not pc and fields == {'type','cert','signature','codec','session'}
                     and auth['codec'] == 'input-v1' and isinstance(auth['session'], str)
                     and re.fullmatch(r'[A-Za-z0-9_-]{43}', auth['session']) is not None)
@@ -1119,7 +1190,7 @@ class OfficeReceiver:
                                     auth['codec'] in {'adaptive-v1','adaptive-v2','adaptive-v3'})
             version3 = version4 or (adaptive and auth['codec'] == 'adaptive-v3')
             version2 = version3 or (adaptive and auth['codec'] == 'adaptive-v2')
-            if not pc and ((fields != {'type', 'cert', 'signature'} and not (adaptive or files or paste or side)) or auth['type'] != 'auth'):
+            if not pc and ((fields != {'type', 'cert', 'signature'} and not (adaptive or files or paste or side or edit)) or auth['type'] != 'auth'):
                 raise ProtocolError('Invalid authentication')
             try:
                 if not pc:
@@ -1131,6 +1202,8 @@ class OfficeReceiver:
                     challenge = 'LRO1\n' + self._host_hash + '\n' + nonce
                     if side:
                         challenge += '\ninput-v1\n' + auth['session']
+                    elif edit:
+                        challenge += '\n' + auth['codec'] + '\n' + auth['session']
                     elif files and auth['codec'] == 'files-v2':
                         challenge += '\nfiles-v2'
                     key.verify(signature, challenge.encode('ascii'), padding.PKCS1v15(), hashes.SHA256())
@@ -1147,9 +1220,13 @@ class OfficeReceiver:
                 stage = 'split_input'
                 await self._side_input(reader, writer, lock, cert, auth['session'])
                 return
-            if paste:
-                stage = 'paste'
-                await self._mobile_paste(reader, writer, lock, cert, auth['session'])
+            if paste or edit:
+                if edit and auth['codec'] == 'mobile-sync-v1':
+                    stage = 'mobile_sync'
+                    await self._mobile_sync(reader, writer, lock, cert, auth['session'])
+                else:
+                    stage = 'mobile_output' if edit else 'paste'
+                    await self._mobile_paste(reader, writer, lock, cert, auth['session'], output=edit)
                 writer.close()
                 await _timed(writer.wait_closed(), 2)
                 return
@@ -1186,7 +1263,29 @@ class OfficeReceiver:
                 if clipboard:
                     from windows import pc_clipboard
                     authorize()
-                    operation = pc_clipboard.serve(self.data, writer, receive, send, authorize, check_active=check_active)
+                    source = self._pc_clipboard_view
+                    owner = source.worker if source is not None else None
+                    retired = owner.retired if owner else None
+
+                    def authorize_styled():
+                        # This off-thread check also runs immediately before
+                        # EmptyClipboard, after any wait for the native lock.
+                        authorize()
+                        if (not (access.view and access.control and access.files and access.clipboard)
+                                or viewer is not viewer_at_hello or source is None
+                                or self._pc_clipboard_view is not source or source.claim is not viewer[1]
+                                or source.pc_lease.cancelled.is_set() or not source.first_packet
+                                or not source.config['display'] or owner is None or not owner.ready.is_set()
+                                or owner.closed.is_set() or owner.failed.is_set() or retired.is_set()
+                                or reader.at_eof() or reader.exception() is not None or writer.is_closing()):
+                            raise _SessionError(-8, 'Clipboard session no longer active')
+                        side = source.split
+                        if source.split_control and (not side or not side.bound.is_set()
+                                                     or side.finished.is_set() or side.blocked):
+                            raise _SessionError(-8, 'Clipboard input no longer active')
+
+                    operation = pc_clipboard.serve(self.data, writer, receive, send, authorize,
+                                                   check_active=check_active, authorize_styled=authorize_styled)
                 else:
                     operation = file_transfer.serve(self.data, reader, writer, receive, send, authorize,
                                                     check_active=check_active, codec=auth['codec'],
@@ -1199,7 +1298,7 @@ class OfficeReceiver:
                 writer.close()
                 await _timed(writer.wait_closed(), 2)
                 return
-            spatial = version3 and alpn == SPATIAL_ALPN
+            spatial = version3 and alpn in (SPATIAL_ALPN, MOBILE_EDIT_ALPN)
             configuration = None
             timing = False
             if version2:
@@ -1268,6 +1367,9 @@ class OfficeReceiver:
                         features.append('h264')
                         if access.clipboard and split_control is not False:
                             features.append('clipboard-v1')
+                            if access.view and access.control and access.files:
+                                features.append('clipboard-runs-v1')
+                                self._pc_clipboard_view = view
                     view.pc_ready = dict(platform='windows', capabilities=features)
                 view.spatial = spatial
                 view.split_control = split_control
@@ -1356,6 +1458,7 @@ class OfficeReceiver:
                 self._mobile_sessions.pop(mobile_session, None)
             if self.pc_viewer and self.pc_viewer[1] is claim:
                 self.pc_viewer = None
+                self._pc_clipboard_view = None
             if capture is not None:
                 capture.close()
             if encoder is not None:

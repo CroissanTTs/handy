@@ -19,7 +19,7 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.12.0-rc.1'
+BUILD = '0.13.0-rc.1'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -30,7 +30,7 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
 PRIVATE = {
     '.cache', '.git', '.gradle', '.pytest_cache', '__pycache__', 'config', 'voice',
     'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'connection.json',
-    'paired-state.json', 'pc-authorized.json', 'pc-peers.json',
+    'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json',
     'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
 }
 OMIT = ('.pyc', '.pyo', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',
@@ -261,10 +261,11 @@ def copy_apk(root, stage, version, voice):
     apk = checked_file(root, 'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk')
     with zipfile.ZipFile(apk) as z:
         contents = {name for name in z.namelist() if name.startswith('assets/voice/')}
-    expected = {'assets/voice/' + name for name in MODELS + NOTICES} if voice else set()
-    if contents != expected:
-        raise ValueError('Rebuild the Android APK with matching -Voice settings.')
-    standalone = stage.parent/f'LANRemote-v{version}.apk'
+        expected = {'assets/voice/' + name for name in NOTICES}
+        if (contents != expected or any(f.endswith('.onnx') for f in z.namelist()) or
+                not any(f.startswith('lib/') and f.endswith('/libsherpa-onnx-jni.so') for f in z.namelist())):
+            raise ValueError('Rebuild the unified Android APK without model weights.')
+    standalone = stage.parent/f'Handy-Android-{version}.apk'
     copy(apk, standalone)
     copy(standalone, stage/'Android'/standalone.name)
     return standalone
@@ -279,7 +280,7 @@ def package(*, pc=False, version=BUILD, windows_only=True, voice=False,
     dist = ROOT/'dist'
     names = [name, name + '.zip']
     if not windows_only:
-        names.append(f'LANRemote-v{version}.apk')
+        names.append(f'Handy-Android-{version}.apk')
     for filename in names:
         if (dist/filename).exists():
             raise FileExistsError('Existing delivery retained: ' + filename)

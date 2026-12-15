@@ -1,7 +1,7 @@
 """Measure an installed Handy lab build. See tests/android/README.md.
 
 No device discovery, installation, system input, real desktop or shared folders.
-All host state is local and disposable. Only target an empty HandyPure012 AVD.
+All host state is local and disposable. Only target an empty HandyPure012 or HandyPure013 AVD.
 """
 import argparse
 import asyncio
@@ -50,8 +50,8 @@ class Lab:
         self.adb = [str(Path(os.environ['ANDROID_HOME'])/'platform-tools/adb'),
                     '-H', '127.0.0.1', '-P', str(port), '-s', serial]
         if (self.execute('shell','getprop','ro.kernel.qemu') != '1'
-                or self.execute('shell','getprop','ro.boot.qemu.avd_name') != 'HandyPure012'):
-            raise RuntimeError('Only a HandyPure012 test AVD is accepted.')
+                or self.execute('shell','getprop','ro.boot.qemu.avd_name') not in ('HandyPure012','HandyPure013')):
+            raise RuntimeError('Only a HandyPure012 or HandyPure013 test AVD is accepted.')
 
     def execute(self, *args):
         result = subprocess.run(self.adb + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -70,7 +70,8 @@ class Lab:
         result = self.execute(*command, PROBE)
         values = dict(re.findall(r'INSTRUMENTATION_RESULT:\s+([A-Za-z0-9]+)=([^\r\n]+)',result))
         if 'INSTRUMENTATION_CODE: -1' not in result or 'failure' in values:
-            raise RuntimeError('Fixture did not complete: '+fixture+' '+values.get('failure','unknown')[:64])
+            detail = {k: values[k][:110] for k in ('failure','stage','location','imeGap','keyTop','draftHeight') if k in values}
+            raise RuntimeError('Fixture did not complete: '+fixture+' '+repr(detail))
         return values
 
 
@@ -283,6 +284,8 @@ class Capture:
 
 
 class Loopback(OfficeReceiver):
+    fixture_codecs = ('adaptive-v3','adaptive-v4','input-v1')
+
     def __init__(self, path, scene, link=None, *, avatar_fps=12, fixed_pointer=False, echo=False):
         self.link = link
         self.packets, self.feedback, self.events = [], [], []
@@ -318,7 +321,7 @@ class Loopback(OfficeReceiver):
     async def _read(self, reader):
         request = await super()._read(reader)
         command = request['type']
-        if command in ('auth','pc_auth') and request.get('codec') not in ('adaptive-v3','adaptive-v4','input-v1'):
+        if command in ('auth','pc_auth') and request.get('codec') not in self.fixture_codecs:
             raise ValueError('This host only accepts synthetic desktop and input sessions.')
         self.commands[command] += 1
         if command == 'config':

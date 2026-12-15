@@ -25,6 +25,7 @@ def voice_classes(tmp_path_factory):
         "android.content.Context": '''public class Context {
             public Context getApplicationContext() { return this; }
             public int checkCallingOrSelfPermission(String value) { return 0; }
+            public java.io.File getNoBackupFilesDir() { return null; }
         }''',
         "android.content.pm.PackageManager": 'public class PackageManager {public static int PERMISSION_GRANTED=0;}',
         "android.media.AudioFormat": 'public class AudioFormat {public static int CHANNEL_IN_MONO=1,ENCODING_PCM_16BIT=16;}',
@@ -77,10 +78,16 @@ def voice_classes(tmp_path_factory):
                 }
                 public void release() {closes.incrementAndGet();released.countDown();}
             }''',
+        "com.limelight.control.WhisperPack": '''class WhisperPack {
+            static final class InvalidModel extends IllegalStateException {}
+            static boolean present = true;
+            static boolean installed(java.io.File root) {return present;}
+        }''',
         "com.limelight.control.WhisperModel": '''import java.util.concurrent.*;
         class WhisperModel {
             static final boolean AVAILABLE=true;
             static volatile int calls;
+            static volatile boolean interrupted;
             static volatile float[] decoded;
             static final CountDownLatch decoding=new CountDownLatch(1), complete=new CountDownLatch(1);
             static String decode(android.content.Context context,float[] data) {
@@ -90,7 +97,14 @@ def voice_classes(tmp_path_factory):
                 decoding.countDown();
                 try {
                     if (!complete.await(3,TimeUnit.SECONDS)) throw new AssertionError("decode never resumed");
-                } catch (InterruptedException error) {throw new AssertionError(error);}
+                } catch (InterruptedException error) {
+                    interrupted=true;
+                    // A native call may ignore the interrupt and return a result later.
+                    if (Boolean.getBoolean("inNative")) {
+                        try {complete.await(3,TimeUnit.SECONDS);}
+                        catch(InterruptedException ignored) {}
+                    }
+                }
                 return "synthetic";
             }
         }''',
@@ -105,8 +119,18 @@ def voice_classes(tmp_path_factory):
                 public void onError(String error) {result=error;callback.countDown();}
                 public static void main(String[] args)throws Exception {
                     VoiceProbe probe=new VoiceProbe();
+                    if(args[0].equals("noPack")) {
+                        WhisperPack.present=false;
+                        android.content.Context app = new android.content.Context();
+                        if (OfflineVoice.available(app)) throw new AssertionError("no model");
+                        OfflineVoice.start(app,probe);
+                        if (probe.result==null || !probe.result.contains("离线语音包") ||
+                                AudioRecord.reader!=null || AudioRecord.active || WhisperModel.calls!=0)
+                            throw new AssertionError("capture before import");
+                        return;
+                    }
                     boolean cancel=args[0].equals("cancel"), timeout=args[0].equals("timeout");
-                    boolean late=args[0].equals("cancelDuringDecode");
+                    boolean late=args[0].equals("cancelDuringDecode") || args[0].equals("cancelDuringVerify");
                     if (!late) WhisperModel.complete.countDown();
                     long start=System.nanoTime();
                     OfflineVoice voice=OfflineVoice.start(new android.content.Context(),probe);
@@ -124,6 +148,10 @@ def voice_classes(tmp_path_factory):
                         if (!WhisperModel.decoding.await(2,TimeUnit.SECONDS))
                             throw new AssertionError("decode did not begin");
                         voice.cancel();
+                        if (!Boolean.getBoolean("inNative")) {
+                            AudioRecord.reader.join(1000);
+                            if (!WhisperModel.interrupted) throw new AssertionError("verification still running");
+                        }
                         WhisperModel.complete.countDown();
                     }
                     AudioRecord.reader.join(2000);
@@ -153,10 +181,12 @@ def voice_classes(tmp_path_factory):
 
 
 @pytest.mark.parametrize("mode,throws", [
-    ("cancel", False), ("cancel", True), ("cancelDuringDecode", False),
+    ("noPack", False),
+    ("cancel", False), ("cancel", True), ("cancelDuringDecode", False), ("cancelDuringVerify", False),
     ("stop", False), ("stop", True), ("timeout", False),
 ])
 def test_stalled_voice_driver(voice_classes, mode, throws):
     java, classes = voice_classes
-    subprocess.run([java, f"-DdriverThrows={str(throws).lower()}", "-cp", classes,
+    subprocess.run([java, f"-DdriverThrows={str(throws).lower()}",
+                    f"-DinNative={str(mode == 'cancelDuringDecode').lower()}", "-cp", classes,
                     "com.limelight.control.VoiceProbe", mode], check=True, timeout=38)

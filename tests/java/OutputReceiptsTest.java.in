@@ -1,0 +1,260 @@
+import java.util.*;
+
+/** The Python fixture inserts the production methods at the indicated sites. */
+public final class OutputReceiptsTest {
+    static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    static class AlertDialog {
+        boolean cancelable = true;
+        java.util.function.Consumer<Object> dismiss;
+        void setOnDismissListener(java.util.function.Consumer<Object> listener) { dismiss = listener; }
+        void setCancelable(boolean v) { cancelable = v; }
+        void setCanceledOnTouchOutside(boolean v) {}
+        void dismiss() { dismiss.accept(this); }
+    }
+    static class BatchEditor {
+        static class Draft {
+            final String text;
+            final String html = null;
+            Draft() { this(""); }
+            Draft(String text) { this.text = text; }
+            String formatted() { return ""; }
+        }
+        String text = "draft", error;
+        boolean disabled;
+        Draft draft() { return new Draft(text); }
+        void pending(boolean b) { disabled = b; }
+        void error(String value) { error = value; }
+    }
+    static class OfficeAuth {
+        static void utf8(String value, int size) throws java.io.IOException {}
+    }
+    static class MobileSyncLink {
+        int version = 42;
+        interface Listener { void status(String value); void received(String text, String html); }
+        long copyStamp() { return 0; }
+        boolean unchanged(long stamp) { return true; }
+        int settledRevision() { return version; }
+        void close() { version = 0; }
+    }
+    static class MobileClipboard {
+        boolean start() { return true; }
+        void receive(String text, String html) {}
+        void stop() {}
+    }
+    static class ClipboardReturn {}
+    static class Host {
+        interface Reply { void result(boolean success, String message); }
+        interface Message { void result(String message); }
+        Reply reply;
+        Message manual;
+        boolean inline, fail, legacy;
+        int sent, opened;
+        boolean canOutput() { return !legacy; }
+        String clipboardPeer() { return "peer"; }
+        void batchOutput(String text, String html, Reply response) {
+            if (fail) throw new IllegalArgumentException("not ready");
+            sent++; reply = response;
+            if (inline) response.result(false,"busy");
+        }
+        void pastePhone(String text, String html, Message response) {
+            check("synthetic".equals(text) && html.isEmpty());
+            if (fail) throw new IllegalArgumentException("not ready");
+            sent++; manual = response;
+            if (inline) response.result("delivered");
+        }
+        void stopClipboard() {}
+        MobileSyncLink startClipboard(MobileSyncLink.Listener listener) { opened++; return new MobileSyncLink(); }
+    }
+    static class Main {
+        ClipboardManager getSystemService(String service) {return new ClipboardManager();}
+        void post(Runnable task) { task.run(); }
+        void runOnUiThread(Runnable task) { task.run(); }
+        void removeCallbacks(Runnable task) {}
+        void setEnabled(boolean enabled) {}
+        void setVisibility(int visible) {}
+        void close() {}
+        void changed(boolean value) {}
+        void text(String text) {}
+    }
+    static class Context { static final String CLIPBOARD_SERVICE = "fake"; }
+    static class ClipData {
+        static class Item {
+            String getText(){return "synthetic";}
+            String getHtmlText(){return "";}
+            String getUri(){return null;}
+            String getIntent(){return null;}
+        }
+        int getItemCount(){return 1;}
+        Item getItemAt(int index){return new Item();}
+    }
+    static class ClipboardManager { ClipData getPrimaryClip(){return new ClipData();} }
+    static class CharacterStyle {}
+    static class ParagraphStyle {}
+    interface Spanned { Object[] getSpans(int start, int end, Class<?> style); }
+    static class android {static class os {static class Build {static class VERSION { static int SDK_INT=37; }}}}
+    static class Html {
+        static int TO_HTML_PARAGRAPH_LINES_INDIVIDUAL=1;
+        static String toHtml(Spanned spans,int... flags){return "";}
+    }
+    static class View { static final int VISIBLE = 0, GONE = 8; }
+    final Main activity = new Main(), editorListener = new Main(), input = new Main();
+    final Host phonePaste = new Host();
+    final class Sharing {
+        Host office = phonePaste;
+        boolean closed, enabled = true, allowed = true;
+        int blurredRevision;
+        ClipboardReturn pending;
+        Object consent;
+        MobileSyncLink link = new MobileSyncLink();
+        MobileClipboard clipboard = new MobileClipboard();
+        long generation;
+        interface Focus { boolean allowed(); }
+        Focus focus = () -> allowed;
+        Main main = activity, button = activity;
+        Runnable retry = this::refresh;
+        boolean available() { return !closed; }
+        void state(long ticket,String value) {}
+        void interrupted() { throw new AssertionError(); }
+        void label(String message, boolean active) {}
+        ClipboardReturn leave() { return null; }
+        void returning(ClipboardReturn trip,long returned) {}
+        /*SYNC*/
+        /*STOP*/
+    }
+    final Sharing sharing = new Sharing();
+    Main voice;
+    AlertDialog dialog;
+    BatchEditor batch;
+    BatchEditor.Draft draft = new BatchEditor.Draft();
+    String voiceRetry;
+    boolean closed, requestingVoice, pasting, paused, discardDraft;
+    Runnable afterDismiss;
+    boolean usable() { return !closed && !paused; }
+    boolean clipboardFocused() {return usable() && sharing.allowed;}
+    void cancel() {}
+    void updatePasteButton() {}
+    void refreshUi() { sharing.refresh(); }
+    void toast(String message) {}
+    /*RETAIN*/
+    /*DELIVER*/
+    /*PASTE*/
+    void open() {
+        AlertDialog own = dialog = new AlertDialog();
+        BatchEditor ownBatch = batch = new BatchEditor();
+        Main ownVoice = null;
+        /*DISMISS*/
+    }
+    void send() { deliver(batch.draft(),batch); }
+    void delayed(boolean success) {
+        open(); send();
+        check(pasting && batch.disabled && !dialog.cancelable);
+        dialog.dismiss(); // readiness lost before the receipt
+        check(dialog == null && draft.text.equals("draft"));
+        phonePaste.reply.result(success,"receipt");
+        check(draft.text.equals(success ? "" : "draft") && !pasting);
+        check(phonePaste.sent == 1);
+    }
+    void immediate() {
+        open();
+        phonePaste.inline=true;
+        send();
+        check(!pasting && !batch.disabled && dialog.cancelable && "busy".equals(batch.error));
+        Host.Reply first = phonePaste.reply;
+        phonePaste.inline=false;
+        send();
+        first.result(true,"duplicate");
+        check(pasting && dialog != null);
+        phonePaste.reply.result(true,"success");
+        check(dialog == null && draft.text.isEmpty() && !pasting && phonePaste.sent == 2);
+    }
+    void unrelated() {
+        open(); send();
+        batch.text="new text";
+        dialog.dismiss();
+        phonePaste.reply.result(true,"delivered");
+        check(draft.text.equals("new text"));
+    }
+    void pause(boolean beforeRestore) {
+        open(); send(); dialog.dismiss();
+        ResumeState state=leave();
+        closed=true;
+        OutputReceiptsTest next=new OutputReceiptsTest();
+        if(beforeRestore)phonePaste.reply.result(true,"success");
+        next.restore(state,1);
+        if(!beforeRestore)phonePaste.reply.result(true,"success");
+        check(next.savedDraft().text.isEmpty() && next.phonePaste.sent==0);
+    }
+    void sync(boolean waiting) {
+        open();
+        if(waiting) sharing.clipboard=null;
+        MobileSyncLink old=sharing.link;
+        send();
+        check(sharing.link==null && sharing.clipboard==null && old.version==0);
+        sharing.refresh();
+        check(sharing.link==null);
+        phonePaste.reply.result(false,"busy");
+        check(sharing.link!=null && sharing.link!=old && !pasting && !batch.disabled);
+        check("busy".equals(batch.error));
+        sharing.link.version=0;
+        sharing.clipboard=new MobileClipboard();
+        try {send(); throw new AssertionError();}
+        catch (IllegalArgumentException busy) {check(!batch.disabled && !pasting && phonePaste.sent==1);}
+        sharing.link.version=43;
+        send();
+        sharing.enabled=false; // a decision while pending still wins
+        phonePaste.reply.result(true,"success");
+        check(!pasting && sharing.link==null);
+    }
+    void rejected() {
+        open(); phonePaste.fail=true;
+        try {send(); throw new AssertionError();}
+        catch (IllegalArgumentException expected) {
+            check(sharing.link!=null && !pasting && !batch.disabled && dialog.cancelable);
+        }
+        phonePaste.fail=false;
+        phonePaste.legacy=true;
+        MobileSyncLink original=sharing.link;
+        send();
+        check(dialog==null && !pasting && sharing.link==original && phonePaste.sent==0);
+    }
+    void explicitPaste() {
+        MobileSyncLink original=sharing.link;
+        original.version=0; // just copied, awaiting result
+        pastePhone();
+        check(!pasting && phonePaste.sent==0 && sharing.link==original);
+        original.version=44;
+        pastePhone();
+        check(pasting && sharing.link==null && original.version==0 && phonePaste.sent==1);
+        pastePhone();
+        check(phonePaste.sent==1);
+        sharing.allowed=false;
+        phonePaste.manual.result("done");
+        check(!pasting && sharing.link==null);
+        sharing.allowed=true;
+        sharing.refresh();
+        check(sharing.link!=null && sharing.link!=original);
+        phonePaste.inline=true;
+        pastePhone();
+        check(!pasting && phonePaste.sent==2 && sharing.link!=null);
+        phonePaste.fail=true;
+        pastePhone();
+        check(!pasting && phonePaste.sent==2 && sharing.link!=null);
+        sharing.enabled=false;
+        sharing.refresh();
+        phonePaste.fail=false; phonePaste.legacy=true;
+        pastePhone();
+        check(!pasting && phonePaste.sent==3 && sharing.link==null);
+    }
+    public static void main(String[] args) {
+        new OutputReceiptsTest().delayed(true);
+        new OutputReceiptsTest().delayed(false);
+        new OutputReceiptsTest().immediate();
+        new OutputReceiptsTest().unrelated();
+        new OutputReceiptsTest().pause(false);
+        new OutputReceiptsTest().pause(true);
+        new OutputReceiptsTest().rejected();
+        new OutputReceiptsTest().sync(true);
+        new OutputReceiptsTest().sync(false);
+        new OutputReceiptsTest().explicitPaste();
+    }
+}

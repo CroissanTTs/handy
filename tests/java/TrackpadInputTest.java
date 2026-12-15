@@ -36,6 +36,48 @@ public final class TrackpadInputTest {
     }
 
     public static void main(String[] args) {
+        test("full screen tap ignores small finger movement, another tap makes a double click", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,50,60,0); p.one(51,59,70); p.input.end(80);
+            p.input.begin(7,50,60,130); p.input.end(200);
+            p.expect("button 1 true","button 1 false","button 1 true","button 1 false");
+        });
+        test("full screen two finger tap is one right click after both fingers lift", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,20,50,0); p.addSecond(20,50,60,70,42);
+            p.two(21,49,62,69,81); p.one(21,49,125); p.expect(); p.input.end(148);
+            p.expect("button 3 true","button 3 false");
+            p.input.begin(7,5,50,200);p.addSecond(5,50,20,60,232);
+            p.two(15,50,30,60,266);p.one(15,50,270);p.input.end(280);p.expect();
+        });
+        test("full screen two finger wheel suppresses clicks and trailing finger motion", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);
+            p.input.begin(7,20,50,0);p.addSecond(20,50,60,70,32);
+            p.two(20,74,60,94,50);p.two(20,54,60,74,62);p.one(20,54,95);p.one(150,150,100);p.input.end(125);
+            p.expect("scroll 120 0","scroll -120 0");
+        });
+        test("full screen hold arms drag, movement presses before first delta, cancel releases", () -> {
+            Pad p=new Pad(); p.input.setFullScreen(true);p.input.begin(7,0,0,100);
+            p.input.advanceTime(280);p.one(.5f,1,285);p.expect();
+            p.one(10,0,290);p.one(12,3,330);p.input.cancelAll();p.input.end(360);
+            p.expect("button 1 true","move 20 0","move 4 6","button 1 false");
+            p.input.begin(7,0,0,500);p.one(9,0,680);p.input.end(990);
+            p.expect("button 1 true","move 18 0","button 1 false");
+            p.input.begin(7,5,5,1200);p.input.advanceTime(2100);p.input.end(2400);p.expect();
+        });
+        test("full screen movement before the hold threshold never latches later", () -> {
+            Pad p=new Pad();p.input.setFullScreen(true);p.input.begin(7,0,0,0);
+            p.one(5,0,179);p.one(15,3,500);p.input.end(700);
+            p.expect("move 10 0","move 20 6");
+        });
+        test("full screen invalid extra fingers and revocation release without tap", () -> {
+            Pad p=new Pad();p.input.setFullScreen(true);
+            p.input.begin(7,0,0,0);p.addSecond(0,0,4,0,32);
+            p.input.changePointers(new int[]{7,8,9},new float[]{0,4,8},new float[]{0,0,0},41);
+            p.two(1,20,5,20,52);p.one(1,20,80);p.input.end(110);p.expect();
+            p.input.begin(7,0,0,200);p.one(5,0,390);p.input.setReady(false);p.input.end(440);
+            p.expect("button 1 true","move 10 0","button 1 false");
+        });
         test("right corner tap and double tap use right button without long press drag", () -> {
             Pad p=new Pad(); p.input.begin(7,0,0,0,TrackpadInput.RIGHT); p.input.end(10);
             p.input.begin(7,0,0,20,TrackpadInput.RIGHT); p.input.end(30);

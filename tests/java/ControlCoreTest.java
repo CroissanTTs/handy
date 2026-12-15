@@ -119,6 +119,22 @@ public class ControlCoreTest {
         input.run(Macro.parse("key ALT+F4\nwait 5000\ntext NEVER"));
         Thread.sleep(100); input.cancel(); Thread.sleep(50);
         check(!events.contains("NEVER"), "cancel interrupts wait and next step");
+        // Input and a new target supersede delayed shortcuts. Internal macro
+        // steps still execute in sequence (the 100-step test above).
+        for (Runnable manual : new Runnable[]{input::cancelMacro, () -> input.text("typing"),
+                () -> input.tap("TAB"), () -> input.toggle("CTRL")}) {
+            events.clear();
+            input.run(Macro.parse("text started\nwait 120\ntext NEVER"));
+            long deadline=System.nanoTime()+1_000_000_000L;
+            while(!events.contains("started")&&System.nanoTime()<deadline)Thread.sleep(1);
+            check(events.contains("started"),"macro must begin before manual takeover");
+            manual.run();
+            Thread.sleep(235);
+            check(!events.contains("NEVER"),"manual action must interrupt delayed text");
+        }
+        input.cancelMacro();
+        check(input.isHeld("CTRL"),"pointer click must preserve an explicit Ctrl latch");
+        input.cancel();
         input.close();
         int closedCount = events.size(); input.setReady(true); input.tap("A"); input.run(m);
         check(events.size() == closedCount, "closed input cannot resume");

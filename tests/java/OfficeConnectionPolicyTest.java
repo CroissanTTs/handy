@@ -26,7 +26,7 @@ public final class OfficeConnectionPolicyTest {
             }
             Path source = Path.of("android/app/src/main/java/com/limelight");
             for (String file : new String[]{"control/OfficeConnection.java", "control/OfficePacketReader.java", "control/OfficeInputQueue.java",
-                    "control/OfficeFrame.java", "control/OfficeVideoFrame.java", "control/OfficeAuth.java", "control/OfficeStatus.java", "control/RemoteInput.java", "control/FileTransfer.java",
+                    "control/OfficeFrame.java", "control/OfficeVideoFrame.java", "control/OfficeAuth.java", "control/OfficeStatus.java", "control/RemoteInput.java", "control/FileTransfer.java", "control/MobileSyncLink.java",
                     "nvstream/input/KeyboardPacket.java", "nvstream/http/LimelightCryptoProvider.java"})
                 compile.add(source.resolve(file).toString());
             compile.add("tests/java/OfficePacketReaderTest.java");

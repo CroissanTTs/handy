@@ -64,7 +64,7 @@ class Companion:
         self.qr_image = None
         self.logs_window = None
         self.pc_hub = None
-        title = 'Handy  ·  Windows 0.12.0 RC 1'
+        title = 'Handy  ·  Windows 0.13.0 RC 1'
         if runtime.connection_timeout_ms != 10000:
             title += f' · {runtime.connection_timeout_ms // 1000} 秒连接对照'
         root.title(title)
@@ -86,7 +86,7 @@ class Companion:
         heading = tk.Frame(outer, bg='#0b1220')
         heading.pack(fill='x')
         self.label(heading, 'Handy', 24).pack(side='left')
-        self.label(heading, '  Windows   /   0.12.0 RC 1', 10, '#96a9c4').pack(side='left', pady=(8,0))
+        self.label(heading, '  Windows   /   0.13.0 RC 1', 10, '#96a9c4').pack(side='left', pady=(8,0))
         ttk.Button(heading, text='连接电脑', style='Accent.TButton', command=self.connect_pc).pack(side='right', padx=(10, 0))
         ttk.Button(heading, text='传输目录', command=self.open_transfers).pack(side='right')
         self.grant_button = ttk.Button(heading, text='文件访问', command=self.manage_files)
@@ -149,6 +149,8 @@ class Companion:
                                  padx=6, pady=6, font=('Segoe UI', 10))
         self.qr_label.pack(pady=(14, 10))
         self.label(right, '在安卓 App 扫码，再在此处允许。', 10, '#b3c5d4', '#111d30').pack()
+        self.clipboard_button = ttk.Button(right, text='手机剪贴板', command=self.manage_clipboard)
+        self.clipboard_button.pack(fill='x', pady=(12, 0))
         ttk.Button(right, text='已授权的电脑', command=self.trusted_pcs).pack(fill='x', pady=(14, 0))
         self.desktop_mode = tk.BooleanVar(value=runtime.stream_mode == 'desktop')
         self.saved_stream_mode = runtime.stream_mode
@@ -305,6 +307,15 @@ class Companion:
             self.saved_stream_mode = mode
             self.status.set('空闲省流模式已保存，下次启动接收端生效；当前连接不受影响')
 
+    def manage_clipboard(self):
+        from windows.mobile_sync_ui import manage
+        window = getattr(self, 'clipboard_window', None)
+        if window is not None and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+        else:
+            self.clipboard_window = manage(self.root, self.runtime)
+
     def manage_files(self):
         from windows.file_grants_ui import manage
         window = getattr(self, 'grants_window', None)
@@ -318,6 +329,11 @@ class Companion:
         if self.closed or self.closing:
             return
         office = getattr(self.runtime, 'office', None)
+        from windows.mobile_sync_ui import summary
+        caption, active = summary(self.runtime.clipboard_grants, online=self.runtime.clipboard_receiver is not None)
+        self.clipboard_button.config(text=caption, style='Accent.TButton' if active else 'TButton')
+        if 1 < self.clipboard_button.winfo_width() < self.clipboard_button.winfo_reqwidth():
+            self.clipboard_button.config(text=caption.replace(' · ', '\n'))
         grants = getattr(office, 'file_grants', None)
         count = len(grants.summary()) if grants else 0
         self.grant_button.config(text=f'磁盘开放 · {count}' if count else '文件访问',

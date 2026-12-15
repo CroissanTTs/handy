@@ -59,17 +59,17 @@ public final class HandyAppProbe extends Instrumentation {
         start();
     }
 
-    private static Object get(Object instance,String name) throws Exception {
+    static Object get(Object instance,String name) throws Exception {
         Field field=instance.getClass().getDeclaredField(name);
         field.setAccessible(true);
         return field.get(instance);
     }
-    private static Object call(Object instance,String name,Class<?>[] types,Object... args) throws Exception {
+    static Object call(Object instance,String name,Class<?>[] types,Object... args) throws Exception {
         Method method=(instance instanceof Class ? (Class<?>) instance : instance.getClass()).getDeclaredMethod(name,types);
         method.setAccessible(true);
         return method.invoke(Modifier.isStatic(method.getModifiers()) ? null : instance,args);
     }
-    private static Object call(Object instance,String name) throws Exception {
+    static Object call(Object instance,String name) throws Exception {
         return call(instance,name,new Class<?>[0]);
     }
     private byte[] asset(String name) throws Exception {
@@ -80,6 +80,49 @@ public final class HandyAppProbe extends Instrumentation {
             return dest.toByteArray();
         }
     }
+    private void checkVault(Context context) throws Exception {
+        // A newly, separately signed test APK must not have any credentials.
+        java.security.KeyStore store=java.security.KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        String alias="Handy.Speech.v1";
+        java.io.File file=new java.io.File(context.getNoBackupFilesDir(),"handy-speech-v1");
+        if(store.containsAlias(alias)||file.exists())throw new IllegalStateException("Use a fresh fixture");
+        Class<?> vault=Class.forName("com.limelight.control.SpeechVault");
+        String[] addresses={"https://a.invalid/asr","wss://b.invalid/rt","https://c.invalid/edit"};
+        String[] values={"fixture-a1","fixture-b2","fixture-c3","只做本机合成测试"};
+        Class<?>[] read={Context.class,String[].class};
+        try {
+            call(vault,"save",new Class<?>[]{Context.class,String[].class,String[].class},context,addresses,values);
+            if(!file.isFile()||!store.containsAlias(alias)||store.getKey(alias,null).getEncoded()!=null)
+                throw new IllegalStateException("Key isolation");
+            if(!java.util.Arrays.equals(values,(String[])call(vault,"load",read,context,addresses)))
+                throw new IllegalStateException("Round trip");
+            byte[] bytes=java.nio.file.Files.readAllBytes(file.toPath());
+            String encoded=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+            for(String value:values)if(encoded.contains(value))throw new IllegalStateException("Cleartext");
+            String[] changed=addresses.clone();
+            changed[0]="https://replaced.invalid/asr";
+            try {
+                call(vault,"load",read,context,changed);
+                throw new IllegalStateException("Origin mismatch");
+            } catch(java.lang.reflect.InvocationTargetException expected) {
+                if(!(expected.getCause() instanceof java.io.IOException))throw expected;
+            }
+            bytes[bytes.length-1]^=1;
+            java.nio.file.Files.write(file.toPath(),bytes);
+            try {
+                call(vault,"load",read,context,addresses);
+                throw new IllegalStateException("Authentication failure");
+            } catch(java.lang.reflect.InvocationTargetException expected) {
+                if(!(expected.getCause() instanceof java.io.IOException))throw expected;
+            }
+        } finally {
+            call(vault,"clear",new Class<?>[]{Context.class},context);
+        }
+        if(file.exists()||store.containsAlias(alias))throw new IllegalStateException("Cleanup");
+        output.putString("vault","verified");
+    }
+
     @Override public void onStart() {
         Context ctx=getTargetContext();
         int result=Activity.RESULT_CANCELED;
@@ -96,7 +139,22 @@ public final class HandyAppProbe extends Instrumentation {
                 output.putString("testPublic",Base64.encodeToString(cert.getEncoded(),Base64.NO_WRAP));
             } else if (scenario.equals("pcIdentity") || scenario.equals("pcForget")) {
                 pcFixture(ctx,scenario.equals("pcIdentity"));
+            } else if (scenario.equals("vault")) {
+                checkVault(ctx);
             } else if (scenario.equals("speech")) {
+                // Only the temporary test APK supplies this pack, never the user APK.
+                Class<?> pack=Class.forName("com.limelight.control.WhisperPack");
+                Class<?> progress=Class.forName(pack.getName()+"$Progress");
+                java.io.File base=ctx.getNoBackupFilesDir();
+                if((boolean)call(pack,"present",new Class<?>[]{java.io.File.class},base))
+                    throw new IllegalStateException("Use a fresh emulator with no model");
+                try(InputStream archive=getContext().getAssets().open("handy-model.zip")) {
+                    Object listener=java.lang.reflect.Proxy.newProxyInstance(progress.getClassLoader(),
+                        new Class<?>[]{progress},(proxy,method,arguments)->method.getName().equals("cancelled")?Boolean.FALSE:null);
+                    call(pack,"install",new Class<?>[]{java.io.File.class,InputStream.class,progress},base,archive,listener);
+                }
+                if(!(boolean)call(pack,"installed",new Class<?>[]{java.io.File.class},base))
+                    throw new IllegalStateException("Test pack failed to install");
                 // Only PCM bundled with the separate fixture. Never request or open a microphone.
                 for(String name:new String[]{"en","zh"}) {
                     ByteBuffer pcm=ByteBuffer.wrap(asset(name+".pcm")).order(ByteOrder.LITTLE_ENDIAN);
@@ -108,6 +166,8 @@ public final class HandyAppProbe extends Instrumentation {
                     output.putLong(name+"Ms",SystemClock.elapsedRealtime()-before);
                     output.putString(name+"Result", text.trim());
                 }
+                call(pack,"remove",new Class<?>[]{java.io.File.class},base);
+                output.putBoolean("removed",!(boolean)call(pack,"present",new Class<?>[]{java.io.File.class},base));
             } else {
                 exerciseView(ctx);
             }
@@ -258,6 +318,10 @@ public final class HandyAppProbe extends Instrumentation {
         long before=SystemClock.elapsedRealtime();
         view=startActivitySync(i);
         output.putString("activity",view.getClass().getSimpleName());
+        if("input".equals(options.getString("fixture"))) {
+            new HandyInputProbe(this,view,output).run();
+            return;
+        }
         final boolean[] state={false,false,false};
         long start=-1;
         long[] inputAt={0};

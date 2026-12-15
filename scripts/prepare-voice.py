@@ -1,4 +1,4 @@
-"""Opt-in build-time voice assets. The installed apps never download an engine."""
+"""Build-time voice assets. The unified Android app imports optional weights separately."""
 import argparse
 import hashlib
 import json
@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((Path(__file__).parent/'voice.lock.json').read_text('utf8'))
@@ -141,20 +142,55 @@ def apple(ios,mac,models,root):
     populate(root/'ipad/Sources/OfficeDisplayCore/VoiceAssets',models)
 
 
+def android_pack(records, destination):
+    """Export only the seven verified inputs. Fixed names, no build paths."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    expected = (*MODELS, *NOTICES)
+    if set(records) != set(expected) or not all(verified(records[name], LOCK[name]) for name in expected):
+        raise ValueError('Invalid Whisper pack inputs')
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        out = Path(temp) / 'whisper.zip'
+        with zipfile.ZipFile(out, 'x') as archive:
+            for name in expected:
+                entry = zipfile.ZipInfo(name)
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                with records[name].open('rb') as source, archive.open(entry, 'w') as stream:
+                    shutil.copyfileobj(source, stream, 1024 * 1024)
+        with zipfile.ZipFile(out) as archive:
+            if archive.testzip() or archive.namelist() != list(expected):
+                raise ValueError('Whisper pack check failed')
+            for name in expected:
+                with archive.open(name) as stream:
+                    digest = hashlib.sha256()
+                    for block in iter(lambda: stream.read(1024 * 1024), b''):
+                        digest.update(block)
+                if digest.hexdigest() != LOCK[name]['sha256']:
+                    raise ValueError('Whisper pack changed during packaging')
+        if destination.exists():
+            raise FileExistsError('Existing pack retained')
+        out.rename(destination)
+
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('--platform', choices=('android','windows','apple'),required=True)
+    parser.add_argument('--platform', choices=('android','android-pack','windows','apple'),required=True)
     parser.add_argument('--cache', type=Path, default=ROOT/'.cache/voice')
     parser.add_argument('--offline', action='store_true')
     parser.add_argument('--apple-root',type=Path,default=ROOT)
     args=parser.parse_args()
     def fetch(name):
         return asset(name,args.cache,args.offline)
-    records={n:fetch(n) for n in (*MODELS,*NOTICES)}
     if args.platform=='android':
-        folder=ROOT/'android/app/build/handy-voice'
+        folder=ROOT/'android/app/build/handy-runtime'
         populate(folder,{'sherpa-onnx.aar':fetch(AAR)})
-        populate(folder/'assets/voice',records)
+        populate(folder/'assets/voice',{name:fetch(name) for name in NOTICES})
+        print('Verified Android runtime and notices (no model weights)')
+        return
+    records={n:fetch(n) for n in (*MODELS,*NOTICES)}
+    if args.platform=='android-pack':
+        destination = ROOT/'dist/Handy-Whisper-base-int8.zip'
+        android_pack(records, destination)
+        print(destination)
     elif args.platform=='windows':
         required={'onnxruntime.dll','sherpa-onnx-c-api.dll'}
         with tempfile.TemporaryDirectory(dir=args.cache) as tmp:

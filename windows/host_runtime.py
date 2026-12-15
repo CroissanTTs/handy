@@ -14,6 +14,7 @@ from pathlib import Path
 
 from windows.host_core import PinnedLocalClient, config_text, validate_pin
 from windows.approval import ApprovalInbox
+from windows.mobile_sync import ClipboardGrants
 from windows.stream_policy import load_stream_mode, validate_stream_mode
 from windows.pairing_state import (read_pairing_file, repair_pairing_file,
                                    duplicate_client_ids, duplicate_groups, backup_pairing_file)
@@ -33,6 +34,8 @@ class HostRuntime:
         self.diagnostics_error = ''
         self.office = None
         self.office_error = ''
+        # Keep revocation and its retry state available even while stopped.
+        self.clipboard_grants = ClipboardGrants(self.data)
         self.discovery = None
         self.discovery_error = ''
         self._log = None
@@ -145,6 +148,15 @@ class HostRuntime:
             self._generation += 1
             self._cancel.set()
 
+    @property
+    def clipboard_receiver(self):
+        # The Stop button invalidates pending approval immediately, even if
+        # the background thread is still shutting down other services.
+        receiver = self.office
+        if self._cancel.is_set() or getattr(receiver, 'clipboard_grants', None) is not self.clipboard_grants:
+            return None
+        return receiver
+
     def _start_diagnostics(self):
         if self.diagnostics is not None:
             return
@@ -178,6 +190,7 @@ class HostRuntime:
         try:
             from windows.office_server import OfficeReceiver
             receiver = OfficeReceiver(self.data)
+            receiver.clipboard_grants = self.clipboard_grants
             receiver.start()
         except Exception as error:
             self.office_error = str(error)[:500]
@@ -308,10 +321,21 @@ class HostRuntime:
         if self.client is None:
             raise RuntimeError('请先启动接收端')
         from windows.pc_pairing import PcPairs
+        grants = getattr(self.office, 'clipboard_grants', None) or self.clipboard_grants
+        steps = [grants.revoke]
         if getattr(self.office, 'file_grants', None):
-            self.office.file_grants.revoke()
-        (self.office.pc_pairs if self.office else PcPairs(self.data)).revoke()
-        return self.client.request('POST', '/api/clients/unpair-all', {}).get('status') is True
+            steps.append(self.office.file_grants.revoke)
+        steps.append((self.office.pc_pairs if self.office else PcPairs(self.data)).revoke)
+        error = None
+        for step in steps:
+            try:
+                step()
+            except OSError as failure:
+                error = error or failure
+        phones = self.client.request('POST', '/api/clients/unpair-all', {}).get('status') is True
+        if error is not None:
+            raise OSError('部分授权记录无法清除，请检查目录写入权限后重试') from error
+        return phones
 
     def cancel_pairing(self, pairing_id):
         if not isinstance(pairing_id, str) or not re.fullmatch(r'[a-fA-F0-9]{32}', pairing_id):
