@@ -1,6 +1,9 @@
 import CryptoKit
 import SwiftUI
 import OfficeDisplayCore
+#if os(macOS)
+import AppKit
+#endif
 
 protocol ClientDeviceStore {
     static func read(_ account: String) throws -> Data?
@@ -11,6 +14,49 @@ protocol ClientDeviceStore {
 }
 
 extension Devices: ClientDeviceStore {}
+
+/// Pure per-window state. The editor receives a short-lived capability for this
+/// focus interval only. It never looks up a global "current" remote.
+struct RemoteInputContext {
+    private(set) var generation = UUID()
+    private(set) var actionToken: UUID?
+
+    mutating func reset() {
+        generation = UUID()
+        actionToken = nil
+    }
+
+    mutating func beginActions() -> UUID {
+        let token = UUID()
+        generation = UUID()
+        actionToken = token
+        return token
+    }
+
+    func draftInput(_ text: String, generation: UUID, textOnly: Bool) throws -> PCInput? {
+        guard self.generation == generation, actionToken == nil else { return nil }
+        return try ActionRecipe.textInput(text, textOnly: textOnly)
+    }
+
+    func permits(_ events: [PCInput], token: UUID, textOnly: Bool) -> Bool {
+        guard token == actionToken, (1...32).contains(events.count) else { return false }
+        var held: [Int] = []
+        for event in events {
+            switch event {
+            case let .key(code, down):
+                guard !textOnly, (1...254).contains(code) else { return false }
+                if down {
+                    guard !held.contains(code) else { return false }
+                    held.append(code)
+                } else if held.popLast() != code { return false }
+            case let .text(text):
+                guard held.isEmpty, (try? ActionRecipe.textInput(text, textOnly: textOnly)) != nil else { return false }
+            default: return false
+            }
+        }
+        return held.isEmpty
+    }
+}
 
 @MainActor
 final class Remote: ObservableObject {
@@ -50,9 +96,29 @@ final class Remote: ObservableObject {
     @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
     @Published private var inputPaused = false
+    @Published private var routing = RemoteInputContext()
+    var inputGeneration: UUID { routing.generation }
+    var actionToken: UUID? { routing.actionToken }
+    #if os(macOS)
+    weak var controllerWindow: NSWindow?
+    private var foreground: Bool {
+        guard let window = controllerWindow else { return false }
+        return window.isKeyWindow && window.attachedSheet == nil
+    }
+    #else
+    private var foreground = false
+
+    func sceneActivity(_ active: Bool) {
+        foreground = active
+        if active { refreshSavedHosts() } else { releaseInputs() }
+    }
+    #endif
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
     private var supportsInput: Bool { ready && !waitingForDisplay && mode != .view && features?.input == true }
     var canInput: Bool { supportsInput && !inputPaused }
+    private var acceptsInput: Bool {
+        canInput && foreground && fileTarget == nil && target == address && session != nil
+    }
     var needsResume: Bool { supportsInput && inputPaused }
     var canOpenFiles: Bool { ready && !isTemporary && features?.files == true }
     @Published private(set) var isTemporary = false
@@ -87,6 +153,9 @@ final class Remote: ObservableObject {
     private var check: PCHelloCheck?
     private var pairingKey: Curve25519.Signing.PrivateKey?
     private var target: String?
+    private var activePin: String?
+    private var activePublicKey: Data?
+    private var connectionID = UUID()
     private var began: TimeInterval = 0
     private var retryNumber: String?
     private let store: ClientDeviceStore.Type
@@ -101,23 +170,33 @@ final class Remote: ObservableObject {
         self.port = port
         self.limits = limits
         // An address is only a form default. Never load credentials or dial on launch.
+        devices = []
+        preferredHost = nil
+        refreshSavedHosts()
+        address = preferredHost ?? devices.first ?? ""
+    }
+
+    /// Windows share only saved addresses. Never overwrite another window's
+    /// recent entries, or change the destination being edited in this one.
+    func refreshSavedHosts() {
         var seen = Set<String>()
         let known = (preferences.stringArray(forKey: "devices") ?? [])
             .compactMap(PCDestination.validated).filter { seen.insert($0).inserted }
         let preferred = preferences.string(forKey: "preferredHost").flatMap(PCDestination.validated)
-        devices = known
-        preferredHost = preferred
-        address = preferred ?? known.first ?? ""
+        if devices != known { devices = known }
+        if preferredHost != preferred { preferredHost = preferred }
     }
 
     func togglePreferredHost() {
         guard !busy, fileTarget == nil, let host = selectedHost else { return }
+        refreshSavedHosts()
         address = host
         preferredHost = preferredHost == host ? nil : host
         preferences.set(preferredHost, forKey: "preferredHost")
     }
 
     private func rememberPairedHost(_ host: String) {
+        refreshSavedHosts()
         guard devices.first != host else { return }
         devices = [host] + devices.filter { $0 != host }
         preferences.set(devices, forKey: "devices")
@@ -184,10 +263,16 @@ final class Remote: ObservableObject {
         }
         beginTimeline()
         busy = true
-        let check = PCHelloCheck(progress: { [weak self] in self?.record($0) },
-                                 attemptEnded: { [weak self] in self?.comparison.append($0) },
-                                 completed: { [weak self] reason in
-            guard let self else { return }
+        let id = UUID()
+        connectionID = id
+        let check = PCHelloCheck(progress: { [weak self] step in
+            guard let self, self.connectionID == id else { return }
+            self.record(step)
+        }, attemptEnded: { [weak self] attempt in
+            guard let self, self.connectionID == id else { return }
+            self.comparison.append(attempt)
+        }, completed: { [weak self] reason in
+            guard let self, self.connectionID == id else { return }
             self.disconnect(self.comparison.count == 2 ? "两次对照已结束，未发起配对" : reason)
             #if os(macOS)
             if publishLocally { self.publishComparisonSummary() }
@@ -263,6 +348,7 @@ final class Remote: ObservableObject {
             start(host: host, pin: nil, identity: Curve25519.Signing.PrivateKey(), pair: true)
             return
         }
+        refreshSavedHosts()
         record(.identity)
         do {
             let pin = try store.pin(host)
@@ -292,7 +378,12 @@ final class Remote: ObservableObject {
     }
 
     private func start(host: String, pin: String?, identity: Curve25519.Signing.PrivateKey, pair: Bool) {
+        let id = UUID()
+        connectionID = id
+        routing.reset()
         target = host
+        activePin = pin
+        activePublicKey = identity.publicKey.rawRepresentation
         busy = true
         pairingKey = pair ? identity : nil
         var validate: (() -> Bool)?
@@ -307,11 +398,13 @@ final class Remote: ObservableObject {
         }
         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
                                 strategy: strategy, rate: displayRate, preference: activePreference,
-                                validateBinding: validate,
+                                split: !isTemporary, validateBinding: validate,
                                 limits: limits, progress: { [weak self] step in
-            if step != .ready { self?.record(step) }
+            guard let self, self.connectionID == id else { return }
+            if step != .ready { self.record(step) }
         }) { [weak self] event in
-            self?.accept(event)
+            guard let self, self.connectionID == id else { return }
+            self.accept(event)
         }
         session = link
         link.start()
@@ -322,14 +415,18 @@ final class Remote: ObservableObject {
         case .check(let check): code = check; status = "请在被控电脑核对安全码并点击允许"
         case .paired(let pin): pending = pin; status = "被控电脑已批准，请确认双方安全码一致"
         case .controlsReady: becameReady()
-        case .features(let value): features = value
+        case .features(let value):
+            if !value.input { releaseInputs() }
+            features = value
         case .metrics(let value): metrics = value
         case .displayPending:
+            releaseInputs()
             frame = nil
         case .frame(let picture):
             frame = picture
             becameReady()
         case .reconnecting(let attempt, let limit, let reason):
+            releaseInputs()
             ready = false
             frame = nil
             features = nil
@@ -337,6 +434,7 @@ final class Remote: ObservableObject {
             retryNumber = "重连 \(attempt)/\(limit) · "
             status = "\(reason)，正在重连（\(attempt)/\(limit)）"
         case .restored(let report):
+            releaseInputs()
             inputPaused = true
             retryNumber = nil
             recovery = report
@@ -374,6 +472,7 @@ final class Remote: ObservableObject {
 
     func forget() {
         guard !busy, fileTarget == nil, let host = selectedHost else { return }
+        refreshSavedHosts()
         do {
             try store.forget(host)
             devices.removeAll { $0 == host }
@@ -389,6 +488,8 @@ final class Remote: ObservableObject {
 
     func disconnect(_ reason: String = "已断开") {
         if busy { endMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
+        connectionID = UUID()
+        routing.reset()
         check?.cancel()
         check = nil
         session?.stop()
@@ -398,6 +499,8 @@ final class Remote: ObservableObject {
         pairingKey = nil
         isTemporary = false
         target = nil
+        activePin = nil
+        activePublicKey = nil
         activePreference = .system
         retryNumber = nil
         busy = false
@@ -413,25 +516,74 @@ final class Remote: ObservableObject {
     }
 
     func openFiles() {
-        guard canOpenFiles, address == target, fileTarget == nil else { return }
+        guard canOpenFiles, address == target, fileTarget == nil, actionToken == nil else { return }
         do {
-            guard let pin = try store.pin(address) else { return disconnect("本地配对已移除") }
+            guard let pin = try store.pin(address), pin == activePin,
+                  let bytes = try store.read("ed25519"),
+                  let identity = try? Curve25519.Signing.PrivateKey(rawRepresentation: bytes),
+                  identity.publicKey.rawRepresentation == activePublicKey else {
+                return disconnect("本地配对已更改，请核对设备后重新连接")
+            }
             releaseInputs()
             fileTarget = FileTarget(address: address,
-                                    client: PCFiles(host: address, pin: pin, identity: try store.identity(),
-                                                    port: port, preference: activePreference))
+                                    client: PCFiles(host: address, pin: pin, identity: identity,
+                                                    port: port, preference: activePreference,
+                                                    browser: features?.fileBrowser ?? false))
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 
+    /// Keep the draft in its owning window until this session can accept the encoded event.
+    func sendDraft(_ text: String, generation: UUID) throws -> Bool {
+        guard acceptsInput, !isTemporary, let session,
+              let event = try routing.draftInput(text, generation: generation, textOnly: mode == .text)
+        else { return false }
+        session.input(event)
+        return true
+    }
+
     func input(_ event: PCInput) {
-        guard canInput else { return }
+        guard acceptsInput, actionToken == nil else { return }
         session?.input(event)
     }
 
-    func releaseInputs() { session?.releaseInputs() }
+    /// Keep callbacks from an old canvas or touch sequence out of a new link.
+    var routedInput: (PCInput) -> Void {
+        let generation = inputGeneration
+        return { [weak self] event in
+            guard let self, self.routing.generation == generation else { return }
+            self.input(event)
+        }
+    }
+
+    func releaseInputs() {
+        routing.reset()
+        session?.releaseInputs()
+    }
+
+    @discardableResult
+    func beginActions() -> UUID? {
+        guard acceptsInput, actionToken == nil, !isTemporary else { return nil }
+        #if os(macOS)
+        guard controllerWindow?.makeFirstResponder(nil) == true, acceptsInput else { return nil }
+        #endif
+        session?.releaseInputs()
+        return routing.beginActions()
+    }
+
+    func sendActions(_ events: [PCInput], token: UUID) -> Bool {
+        guard acceptsInput, !isTemporary, let session,
+              routing.permits(events, token: token, textOnly: mode == .text) else { return false }
+        events.forEach(session.input)
+        return true
+    }
+
+    func endActions(token: UUID) {
+        guard actionToken == token else { return }
+        releaseInputs()
+    }
 
     func resumeInput() {
-        guard needsResume else { return }
+        guard needsResume, foreground, fileTarget == nil else { return }
         session?.resumeInput()
         inputPaused = false
     }

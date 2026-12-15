@@ -6,12 +6,14 @@ extension Sequence where Element == UInt8 {
 }
 
 public enum PCChannel: String, Codable {
-    case pair, desktop = "adaptive-v3", files = "files-v1", clipboard = "clipboard-v1"
+    case pair, desktop = "adaptive-v3", files = "files-v1", fileBrowser = "files-v2", clipboard = "clipboard-v1"
+    case splitDesktop = "adaptive-v4", splitInput = "input-v1"
 }
 
 public struct PCProof: Codable {
     public let type, key, name, signature: String
     public let codec: PCChannel
+    public let session: String?
 
     private static func bytes(_ value: String, count: Int) throws -> Data {
         guard value.utf8.count == count * 2,
@@ -27,30 +29,38 @@ public struct PCProof: Codable {
     }
 
     private static func challenge(_ host: String, _ nonce: String, _ channel: PCChannel,
-                                  _ name: String) throws -> Data {
+                                  _ name: String, _ session: String?) throws -> Data {
         _ = try bytes(host, count: 32)
         guard nonce.utf8.count == 43, nonce.utf8.allSatisfy({
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
         }), (1...63).contains(name.unicodeScalars.count),
             name.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "_. -".unicodeScalars.contains($0) }),
             !name.allSatisfy({ $0 == " " }) else { throw OfficeWire.Failure.invalidIdentity }
-        return Data("LRPC1\n\(host)\n\(nonce)\n\(channel.rawValue)\n\(name)".utf8)
+        var fields = ["LRPC1", host, nonce, channel.rawValue, name]
+        if channel == .splitInput {
+            guard let session, session.utf8.count == 43, session.utf8.allSatisfy({
+                (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+            }) else { throw OfficeWire.Failure.invalidIdentity }
+            fields.append(session)
+        } else if session != nil { throw OfficeWire.Failure.invalidIdentity }
+        return Data(fields.joined(separator: "\n").utf8)
     }
 
     public init(identity: Curve25519.Signing.PrivateKey, host: String, nonce: String,
-                channel: PCChannel, name: String) throws {
+                channel: PCChannel, name: String, session: String? = nil) throws {
         type = "pc_auth"
         key = identity.publicKey.rawRepresentation.hex
         self.name = name
         codec = channel
-        signature = try identity.signature(for: Self.challenge(host, nonce, channel, name)).hex
+        self.session = session
+        signature = try identity.signature(for: Self.challenge(host, nonce, channel, name, session)).hex
     }
 
     public func verify(host: String, nonce: String) throws -> Data {
         guard type == "pc_auth" else { throw OfficeWire.Failure.invalidIdentity }
         let publicKey = try Curve25519.Signing.PublicKey(rawRepresentation: Self.bytes(key, count: 32))
         guard try publicKey.isValidSignature(Self.bytes(signature, count: 64),
-                                             for: Self.challenge(host, nonce, codec, name)) else {
+                                             for: Self.challenge(host, nonce, codec, name, session)) else {
             throw OfficeWire.Failure.invalidIdentity
         }
         return publicKey.rawRepresentation

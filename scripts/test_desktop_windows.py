@@ -1,0 +1,82 @@
+"""Portable source checks. AppKit's actual two-window cases run in MacEntryCheck."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'AppleApp' / 'Handy'
+UI = (APP / 'HandyApp.swift').read_text(encoding='utf-8')
+MODEL = (APP / 'Remote.swift').read_text(encoding='utf-8')
+KEYS = (APP / 'MacKeyboard.swift').read_text(encoding='utf-8')
+POINTER = (APP / 'PointerSurface.swift').read_text(encoding='utf-8')
+ENTRY = (ROOT / 'scripts' / 'MacEntryCheck.swift').read_text(encoding='utf-8')
+
+
+class WindowContracts(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('swiftc'), 'swiftc is required for the pure Swift action test')
+    def test_action_context_without_apple_frameworks(self):
+        """Execute the same action test used by the hidden AppKit check."""
+        core = ROOT / 'ipad' / 'Sources' / 'OfficeDisplayCore'
+        inputs = (core / 'PCSession.swift').read_text(encoding='utf-8')
+        # Compile the real message encoder and size validation as well as
+        # routing. No Network, CryptoKit or UI calls are needed in this test.
+        inputs = inputs[inputs.index('public enum PCStrategy:'):inputs.index('public struct PCMetrics')]
+        wire = (core / 'OfficeWire.swift').read_text(encoding='utf-8')
+        recipes = (core / 'ActionRecipe.swift').read_text(encoding='utf-8')
+        keys = (core / 'PCKeys.swift').read_text(encoding='utf-8')
+        routing = MODEL[MODEL.index('struct RemoteInputContext'):MODEL.index('@MainActor\nfinal class Remote')]
+        method = ENTRY[ENTRY.index('    private static func checkActionOwnership()'):
+                       ENTRY.index('    private static func checkWindowIsolation()')]
+        wrapper = '''@main struct Check {
+    struct Failure: Error { let message: String; init(_ value: String) { message = value } }
+    static func main() throws { try checkActionOwnership() }
+''' + method + '}'
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'InputContextTests.swift'
+            binary = Path(tmp) / ('check.exe' if shutil.which('swiftc').endswith('.exe') else 'check')
+            source.write_text('\n'.join(['import Foundation', wire, inputs, keys, recipes, routing, wrapper]), encoding='utf-8')
+            subprocess.run(['swiftc', '-j', '1', '-parse-as-library', str(source), '-o', str(binary)], check=True, timeout=90)
+            subprocess.run([str(binary)], check=True, timeout=15)
+
+    def test_only_the_primary_window_hosts_mac_sharing(self):
+        scenes, home = UI.split('struct Home: View', 1)
+        self.assertTrue('Window("Handy · Mac", id: "desktop")' in scenes)
+        self.assertTrue('WindowGroup("连接电脑"' in scenes and 'Home(controllerOnly: true)' in scenes)
+        self.assertTrue('@StateObject private var remote = Remote()' in home)
+        self.assertTrue('openWindow(' in home and 'value: UUID()' in home)
+        self.assertTrue('if controllerOnly' in home and home.count('MacHome(connected:') == 1)
+        self.assertTrue('static let shared' not in MODEL and 'static var session' not in MODEL)
+
+    def test_close_and_resign_are_scoped_to_the_owning_window(self):
+        self.assertTrue('NSWindow.willCloseNotification' in UI)
+        self.assertTrue('NSWindow.didResignKeyNotification' in UI and 'object: window' in UI)
+        self.assertTrue('controllerWindow ===' in UI and 'window.isKeyWindow' in MODEL)
+        self.assertTrue('belongsHere(event)' in KEYS and 'belongsHere(event)' in POINTER)
+        self.assertTrue('checkWindowIsolation()' in ENTRY)
+
+    def test_action_overlay_has_an_expiring_target_and_never_captures_the_canvas(self):
+        self.assertTrue('RemoteActions(remote: remote, token: token' in UI)
+        self.assertTrue('remote.beginActions()' in UI and 'remote.endActions(token: token)' in UI)
+        self.assertTrue('remote.actionToken == nil' in UI)
+        self.assertTrue('func sendActions(' in MODEL and 'RemoteInputContext' in MODEL)
+        self.assertTrue('checkActionOwnership()' in ENTRY)
+
+    def test_draft_is_validated_before_it_can_be_cleared(self):
+        sender = UI.split('private var textSender: some View', 1)[1].split('private var statistics', 1)[0]
+        self.assertNotIn('remote.input(.text(draft))', sender)
+        self.assertIn('if try remote.sendDraft(draft, generation: generation)', sender)
+        self.assertLess(sender.index('remote.sendDraft('), sender.index('draft = ""'))
+        self.assertIn('error.localizedDescription', sender)
+        self.assertIn('routing.draftInput(', MODEL)
+
+    def test_file_identity_and_recent_hosts_are_not_replaced_by_another_window(self):
+        self.assertTrue('refreshSavedHosts()' in MODEL)
+        self.assertTrue('pin == activePin' in MODEL and 'identity.publicKey.rawRepresentation == activePublicKey' in MODEL)
+        self.assertTrue('generation == ' in MODEL and 'routedInput' in UI)
+
+
+if __name__ == '__main__':
+    unittest.main()

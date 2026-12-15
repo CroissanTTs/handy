@@ -4,6 +4,74 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCSessionTests: XCTestCase {
+    func testInputFenceEchoesExactUUIDOnlyOnSidePings() throws {
+        func reply(_ fields: [String: Any]) throws -> [String: String] {
+            let ping = try JSONSerialization.data(withJSONObject: fields)
+            let response = try OfficeWire.inputPong(ping)
+            XCTAssertEqual(try OfficeWire.header(response.prefix(5)).kind, .json)
+            return try JSONDecoder().decode([String: String].self, from: response.dropFirst(5))
+        }
+        XCTAssertEqual(try reply(["type": "ping"]), ["type": "pong"])
+        let id = UUID().uuidString
+        for token in [id, id.lowercased()] {
+            XCTAssertEqual(try reply(["type": "ping", "fence": token]), ["type": "pong", "fence": token])
+        }
+        for invalid: Any in [true, 1, NSNull(), id + " ", "", "fake", String(repeating: "-", count: 36)] {
+            XCTAssertThrowsError(try reply(["type": "ping", "fence": invalid]))
+        }
+        XCTAssertThrowsError(try reply(["type": "ping", "fence": id, "extra": "x"]))
+        XCTAssertThrowsError(try reply(["type": "ack", "fence": id]))
+    }
+
+    func testSplitIsConfinedToPairedDisplayLinks() throws {
+        for mode in PCMode.allCases {
+            XCTAssertEqual(mode.offersSplit(enabled: true, pair: false), mode.displays)
+            XCTAssertFalse(mode.offersSplit(enabled: false, pair: false))
+            XCTAssertFalse(mode.offersSplit(enabled: true, pair: true))
+            func fields(_ data: Data) throws -> NSDictionary {
+                let header = try OfficeWire.header(data.prefix(5))
+                XCTAssertEqual(header.kind, .json)
+                XCTAssertEqual(header.payloadBytes, data.count - 5)
+                return try XCTUnwrap(JSONSerialization.jsonObject(with: data.dropFirst(5)) as? NSDictionary)
+            }
+            let legacy = try fields(mode.configuration(.video, rate: .kbps512))
+            XCTAssertNil(legacy["input"])
+            if !mode.displays {
+                XCTAssertThrowsError(try mode.configuration(split: true))
+                continue
+            }
+            let split = try fields(mode.configuration(.video, rate: .kbps512, split: true))
+            let expected = try XCTUnwrap(legacy.mutableCopy() as? NSMutableDictionary)
+            expected["input"] = mode == .desktop
+            XCTAssertEqual(split, expected)
+            XCTAssertNil(split["tile_codec"])
+        }
+    }
+
+    func testSplitControlRequiresBothGrantsAndAnExplicitDesktopRequest() throws {
+        for platform in ["windows", "macos"] {
+            for names: [String]? in [nil, [], ["input"], ["input-v1"], ["input", "input-v1"]] {
+                let desktop = try PCFeatures(platform: platform, capabilities: names, splitMode: .desktop)
+                XCTAssertTrue(desktop.splitDesktop)
+                XCTAssertFalse(desktop.files)
+                XCTAssertEqual(desktop.input, names?.count == 2)
+                XCTAssertEqual(desktop.splitInput, desktop.input)
+                XCTAssertEqual(desktop.macOS, platform == "macos")
+                let view = try PCFeatures(platform: platform, capabilities: names, splitMode: .view)
+                XCTAssertTrue(view.splitDesktop)
+                XCTAssertFalse(view.input || view.splitInput)
+                let legacy = try PCFeatures(platform: platform, capabilities: names)
+                XCTAssertFalse(legacy.splitDesktop || legacy.splitInput)
+                XCTAssertEqual(legacy.input, names?.contains("input") ?? true)
+            }
+            let files = try PCFeatures(platform: platform, capabilities: ["files-v2"], splitMode: .view)
+            XCTAssertTrue(files.files && files.fileBrowser)
+            XCTAssertFalse(files.input)
+        }
+        XCTAssertThrowsError(try PCFeatures(platform: nil, capabilities: ["input", "input-v1"], splitMode: .desktop))
+        XCTAssertThrowsError(try PCFeatures(platform: "windows", capabilities: ["input", "input-v1"], splitMode: .text))
+    }
+
     func testDisplayRateOnlyChangesTheDisplayBudget() throws {
         XCTAssertEqual(PCDisplayRate.allCases.map(\.rawValue), [256, 512, 1024, 2048, 4096])
         func fields(_ wire: Data) throws -> NSDictionary {
@@ -152,7 +220,8 @@ final class PCSessionTests: XCTestCase {
             switch event {
             case .features(let features):
                 if viewOnly {
-                    XCTAssertTrue(features.input)
+                    XCTAssertEqual(features.input, !features.splitDesktop)
+                    XCTAssertFalse(features.splitInput)
                     XCTAssertEqual(features.canReconfigure, false)
                 }
                 sawFeatures = true

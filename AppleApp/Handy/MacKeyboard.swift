@@ -4,6 +4,16 @@ import IOKit.hidsystem
 import OfficeDisplayCore
 import SwiftUI
 
+extension NSView {
+    /// AppKit can deliver a late event after focus moves. Some synthesized
+    /// scroll events have no window number, so also require the local key view.
+    func belongsHere(_ event: NSEvent) -> Bool {
+        guard let window, window.isKeyWindow, window.attachedSheet == nil,
+              !isHiddenOrHasHiddenAncestor else { return false }
+        return event.windowNumber <= 0 || event.windowNumber == window.windowNumber
+    }
+}
+
 struct MacKeyboard: NSViewRepresentable {
     let command: PCKeyboard.Command
     let macHost: Bool
@@ -63,11 +73,14 @@ final class MacKeyboardButton: NSButton {
     }
 
     override var acceptsFirstResponder: Bool { true }
-    private var focused: Bool { forwarding && window?.isKeyWindow == true && window?.firstResponder === self }
+    private var focused: Bool {
+        forwarding && window?.isKeyWindow == true && window?.firstResponder === self
+            && window?.attachedSheet == nil && !isHiddenOrHasHiddenAncestor
+    }
 
     @objc private func toggleForwarding() {
         if forwarding { return stopForwarding() }
-        guard let window, window.isKeyWindow, window.makeFirstResponder(self),
+        guard let window, window.isKeyWindow, window.attachedSheet == nil, window.makeFirstResponder(self),
               window.firstResponder === self else { return }
         forwarding = true
         refreshTitle()
@@ -109,6 +122,7 @@ final class MacKeyboardButton: NSButton {
     ]
 
     override func flagsChanged(with event: NSEvent) {
+        guard belongsHere(event) else { return }
         guard focused else { return super.flagsChanged(with: event) }
         guard let (family, side, other) = Self.modifiers[event.keyCode] else { return }
         let flags = event.modifierFlags
@@ -118,7 +132,7 @@ final class MacKeyboardButton: NSButton {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard focused, event.type == .keyDown, event.modifierFlags.contains(.command),
+        guard focused, belongsHere(event), event.type == .keyDown, event.modifierFlags.contains(.command),
               keyboard.holds(54) || keyboard.holds(55),
               !Self.localCommandKeys.contains(event.keyCode),
               PCKeys.scanCode(event.keyCode) != nil else { return false }
@@ -134,6 +148,7 @@ final class MacKeyboardButton: NSButton {
     private static let localCommandKeys = PCCanvasKeyboard.localCommandKeys
 
     override func keyDown(with event: NSEvent) {
+        guard belongsHere(event) else { return }
         guard focused else { return super.keyDown(with: event) }
         if event.keyCode == 53 { return stopForwarding() }
         if event.modifierFlags.contains(.command) {
@@ -144,6 +159,7 @@ final class MacKeyboardButton: NSButton {
     }
 
     override func keyUp(with event: NSEvent) {
+        guard belongsHere(event) else { return }
         guard focused else { return super.keyUp(with: event) }
         keyboard.change(event.keyCode, down: false).forEach(send)
     }
@@ -201,7 +217,9 @@ class MacCanvasInput: NSView, NSTextInputClient {
                 return
             }
             let notify = focus
-            DispatchQueue.main.async { notify(true) }
+            DispatchQueue.main.async { [weak self] in
+                if self?.focused == true { notify(true) }
+            }
         }
         discardComposition()
         anchor = point
@@ -216,7 +234,9 @@ class MacCanvasInput: NSView, NSTextInputClient {
         keyboard.release().forEach(send)
         discardComposition()
         let notify = focus
-        DispatchQueue.main.async { notify(false) }
+        DispatchQueue.main.async { [weak self] in
+            if self?.armed != true { notify(false) }
+        }
     }
 
     override func resignFirstResponder() -> Bool {
@@ -237,6 +257,7 @@ class MacCanvasInput: NSView, NSTextInputClient {
     }
 
     override func flagsChanged(with event: NSEvent) {
+        guard belongsHere(event) else { return }
         guard focused else { return super.flagsChanged(with: event) }
         guard let (family, side, other) = MacKeyboardButton.modifiers[event.keyCode] else { return }
         let flags = event.modifierFlags
@@ -277,7 +298,9 @@ class MacCanvasInput: NSView, NSTextInputClient {
         guard text != hint else { return }
         hint = text
         let notify = inputHint
-        DispatchQueue.main.async { notify(text) }
+        DispatchQueue.main.async { [weak self] in
+            if self?.hint == text { notify(text) }
+        }
     }
 
     func configureOneKey(_ request: UInt) {
@@ -300,7 +323,8 @@ class MacCanvasInput: NSView, NSTextInputClient {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard focused, event.type == .keyDown, event.modifierFlags.contains(.command) else { return false }
+        guard focused, belongsHere(event), event.type == .keyDown,
+              event.modifierFlags.contains(.command) else { return false }
         switch route(event) {
         case .exit:
             endTyping()
@@ -326,6 +350,7 @@ class MacCanvasInput: NSView, NSTextInputClient {
     }
 
     override func keyDown(with event: NSEvent) {
+        guard belongsHere(event) else { return }
         guard focused else { return super.keyDown(with: event) }
         if event.modifierFlags.contains(.command) {
             if !performKeyEquivalent(with: event) { super.keyDown(with: event) }
@@ -345,6 +370,7 @@ class MacCanvasInput: NSView, NSTextInputClient {
     }
 
     override func keyUp(with event: NSEvent) {
+        guard belongsHere(event) else { return }
         guard focused else { return super.keyUp(with: event) }
         keyboard.change(event.keyCode, down: false).forEach(send)
     }

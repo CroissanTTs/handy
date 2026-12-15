@@ -36,13 +36,13 @@ public final class MacReceiver {
     private let allowDisplay: Bool
     private let allowInput: Bool
     private let controllerSize: ControllerSize?
-    private let shared: TransferDirectory?
+    private let shared: MacFileShare?
     private var fileSessions = 0
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
     private var stopped = false
     private var ownership = MacInputOwnership()
     private lazy var primary = MacPeer(
-        allowDisplay: allowDisplay, allowInput: allowInput, files: shared != nil,
+        allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
         controllerSize: controllerSize, readCursor: readCursor, capture: capture,
         input: { [weak self] in self?.route($0, from: .primary) },
         event: { [weak self] in self?.primaryEvent($0) })
@@ -52,14 +52,17 @@ public final class MacReceiver {
     private var inviteDeadline: ContinuousClock.Instant?
 
     public init(identity: MacHostIdentity, loopback: Bool = false,
-                sharedFolder: URL? = nil, allowDisplay: Bool = true, allowInput: Bool = false,
+                sharedFolder: URL? = nil, deviceFiles: Bool = false, fileWrite: Bool? = nil,
+                allowDisplay: Bool = true, allowInput: Bool = false,
                 controllerSize: ControllerSize? = nil, readCursor: ReadCursor? = nil,
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
-        guard allowDisplay || (allowInput && controllerSize != nil) || sharedFolder != nil else {
+        guard allowDisplay || (allowInput && controllerSize != nil) || sharedFolder != nil || deviceFiles else {
             throw TransferError.permission
         }
-        shared = try sharedFolder.map(TransferDirectory.init)
+        if sharedFolder != nil || deviceFiles {
+            shared = try MacFileShare(folder: sharedFolder, device: deviceFiles, writable: fileWrite ?? !deviceFiles)
+        } else { shared = nil }
         self.allowDisplay = allowDisplay
         self.allowInput = allowInput
         self.controllerSize = allowInput ? controllerSize : nil
@@ -72,7 +75,10 @@ public final class MacReceiver {
         guard let local = sec_identity_create(try identity.identity()) else { throw MacHostIdentity.Failure.credentials }
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, local)
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
-        let params = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, PCTransport.splitALPN)
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let params = NWParameters(tls: tls, tcp: tcp)
         if loopback { params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any) }
         listener = try NWListener(using: params, on: loopback ? .any : NWEndpoint.Port(rawValue: OfficeWire.port)!)
     }
@@ -114,7 +120,7 @@ public final class MacReceiver {
                 guard let self, let link else { return }
                 switch state {
                 case .failed, .cancelled:
-                    if self.primary.active === link { self.primary.close() }
+                    if self.primary.owns(link) { self.primary.close() }
                     else if self.companion?.active === link { self.companion?.close() }
                 default: break
                 }
@@ -130,13 +136,21 @@ public final class MacReceiver {
             try await channel.send(OfficeWire.message(["type": "hello", "host": host, "nonce": nonce]), timeout: 10)
             let data = try await channel.json(timeout: 10)
             let fields = try JSONDecoder().decode([String: String].self, from: data)
-            guard Set(fields.keys) == ["type", "key", "signature", "codec", "name"] else {
+            var required: Set<String> = ["type", "key", "signature", "codec", "name"]
+            if fields["codec"] == PCChannel.splitInput.rawValue { required.insert("session") }
+            guard Set(fields.keys) == required else {
                 throw OfficeWire.Failure.invalidIdentity
             }
             let proof = try JSONDecoder().decode(PCProof.self, from: data)
             _ = try proof.verify(host: host, nonce: nonce)
             guard !stopped, !Task.isCancelled else { return }
-            if proof.codec == .pair {
+            if proof.codec == .splitInput {
+                guard proof.key == allowed, PCTransport.isSplit(link), allowInput, let parent = proof.session
+                else { throw TransferError.permission }
+                guard primary.attach(link, parent: parent) else {
+                    return try await channel.message(["type": "error", "code": -4])
+                }
+            } else if proof.codec == .pair {
                 let id = UUID()
                 let check = try proof.checkCode()
                 if primary.active == nil, allowed == nil || allowed == proof.key {
@@ -159,25 +173,34 @@ public final class MacReceiver {
                 if proof.codec == .clipboard {
                     return try await channel.message(["type": "error", "code": -8])
                 }
-                if proof.codec == .files, let shared {
+                if let shared, proof.codec == .fileBrowser || (proof.codec == .files && shared.legacy) {
                     fileSessions += 1
                     event(.fileSessions(fileSessions))
                     defer {
                         fileSessions -= 1
                         if !stopped { event(.fileSessions(fileSessions)) }
                     }
-                    do { try await channel.serveFiles(shared) }
+                    do { try await channel.serveFiles(shared, tree: proof.codec == .fileBrowser) }
+                    catch is CancellationError { return }
+                    catch TransferError.permission {
+                        try? await channel.message(["type": "error", "code": -2, "message": "permission"])
+                    }
                     catch TransferError.checksum {
                         try? await channel.message(["type": "error", "code": -7, "message": "checksum"])
                     }
                     catch { try? await channel.message(["type": "error", "code": -7]) }
                     return
                 }
-                guard proof.codec == .desktop, allowDisplay || controllerSize != nil else {
-                    throw TransferError.permission
+                let split = proof.codec == .splitDesktop
+                if split {
+                    guard allowDisplay, PCTransport.isSplit(link) else { throw TransferError.permission }
+                } else {
+                    guard proof.codec == .desktop, allowDisplay || controllerSize != nil else {
+                        throw TransferError.permission
+                    }
                 }
                 guard primary.active == nil else { return try await channel.message(["type": "error", "code": -3]) }
-                primary.begin(link)
+                primary.begin(link, splitSession: split ? nonce : nil)
             }
             handedOff = true
         } catch {
@@ -299,13 +322,19 @@ public final class MacReceiver {
 /// grant permissions or route file channels. Only the primary receives a capture closure.
 @MainActor
 private final class MacPeer {
-    private let allowDisplay, allowInput, files: Bool
+    private let allowDisplay, allowInput, files, fileBrowser: Bool
     private let controllerSize: MacReceiver.ControllerSize?
     private let readCursor: MacReceiver.ReadCursor?
     private let capture: MacReceiver.Capture
     private let input: MacReceiver.Input
     private let event: (MacHostEvent) -> Void
     private(set) var active: NWConnection?
+    private var inputLink: NWConnection?
+    private var split = MacSplitState()
+    private var inputWatch: Task<Void, Never>?
+    private var awaitingInputPong = false
+    private var inputWindowStart: TimeInterval = 0
+    private var inputMessageCount = 0
     private var pending: (UUID, String)?
     private enum Stage { case review, config, stream, controller, closing }
     private var stage = Stage.closing
@@ -318,19 +347,25 @@ private final class MacPeer {
     private var rateKbps = 4096
     private var lastInput: TimeInterval?
     private var geometry: (Int, Int)?
-    private enum Resize: Equatable { case idle, resampling, awaiting(UInt32) }
+    private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
     private var resize = Resize.idle
+    private var waitingForInput: Bool {
+        if case .awaitingInput = resize { return true }
+        return false
+    }
     private var awaitingControllerPong = false
     private var windowStart: TimeInterval = 0
     private var messageCount = 0
 
-    init(allowDisplay: Bool, allowInput: Bool, files: Bool, controllerSize: MacReceiver.ControllerSize?,
+    init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false,
+         controllerSize: MacReceiver.ControllerSize?,
          readCursor: MacReceiver.ReadCursor? = nil,
          capture: @escaping MacReceiver.Capture, input: @escaping MacReceiver.Input,
          event: @escaping (MacHostEvent) -> Void) {
         self.allowDisplay = allowDisplay
         self.allowInput = allowInput
         self.files = files
+        self.fileBrowser = fileBrowser
         self.controllerSize = controllerSize
         self.readCursor = readCursor
         self.capture = capture
@@ -344,14 +379,54 @@ private final class MacPeer {
 
     var review: (UUID, String)? { stage == .review ? pending : nil }
 
-    func begin(_ link: NWConnection, review: (UUID, String)? = nil) {
+    func owns(_ link: NWConnection) -> Bool { active === link || inputLink === link }
+
+    func begin(_ link: NWConnection, review: (UUID, String)? = nil, splitSession: String? = nil) {
         active = link
+        split = MacSplitState(parent: splitSession)
         pending = review
         stage = review == nil ? .config : .review
         windowStart = ProcessInfo.processInfo.systemUptime
         messageCount = 0
         timeout(review == nil ? 10 : 90)
-        read()
+        read(link, isInput: false)
+    }
+
+    // MainActor owns both links. Claim the nonce synchronously so a second
+    // handshake cannot replace an attached channel or terminate the first.
+    func attach(_ link: NWConnection, parent: String) -> Bool {
+        guard allowInput, let main = active, stage == .stream, inputLink == nil,
+              split.bind(parent: parent) else { return false }
+        inputWatch?.cancel()
+        inputLink = link
+        awaitingInputPong = false
+        inputWindowStart = ProcessInfo.processInfo.systemUptime
+        inputMessageCount = 0
+        sideMessage("input_ready", to: link)
+        read(link, isInput: true)
+        inputWatch = Task { [weak self, weak main, weak link] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
+                guard let self, let main, let link, self.active === main, self.inputLink === link,
+                      self.stage == .stream else { return }
+                if self.awaitingInputPong { self.close(); return }
+                self.awaitingInputPong = true
+                self.sideMessage("ping", to: link)
+            }
+        }
+        return true
+    }
+
+    private func sideMessage(_ kind: String, to link: NWConnection, fence: String? = nil) {
+        var message = ["type": kind]
+        if let fence { message["fence"] = fence }
+        guard let data = try? OfficeWire.message(message) else { return close() }
+        link.send(content: data, completion: .contentProcessed { [weak self, weak link] error in
+            MainActor.assumeIsolated {
+                guard let self, let link, self.inputLink === link, error != nil else { return }
+                self.close()
+            }
+        })
     }
 
     func answer(_ allow: Bool) {
@@ -374,6 +449,13 @@ private final class MacPeer {
         guard let link = active else { return }
         active = nil
         stage = .closing
+        let oldInput = inputLink
+        inputLink = nil
+        split = MacSplitState()
+        inputWatch?.cancel()
+        inputWatch = nil
+        awaitingInputPong = false
+        oldInput?.cancel()
         link.cancel()
         work?.cancel()
         work = nil
@@ -410,24 +492,25 @@ private final class MacPeer {
         })
     }
 
-    private func read() {
-        guard let link = active, stage != .closing else { return }
+    private func read(_ link: NWConnection, isInput: Bool) {
+        guard owns(link), stage != .closing else { return }
         link.receive(minimumIncompleteLength: 5, maximumLength: 5) { [weak self, weak link] data, _, _, _ in
             MainActor.assumeIsolated {
-                guard let self, let link, self.active === link, self.stage != .closing else { return }
+                guard let self, let link, self.owns(link), self.stage != .closing else { return }
                 guard let data, let header = try? OfficeWire.header(data), header.kind == .json else {
                     return self.close()
                 }
                 link.receive(minimumIncompleteLength: header.payloadBytes, maximumLength: header.payloadBytes) {
                     [weak self, weak link] body, _, _, _ in
                     MainActor.assumeIsolated {
-                        guard let self, let link, self.active === link, self.stage != .closing else { return }
+                        guard let self, let link, self.owns(link), self.stage != .closing else { return }
                         guard let body, body.count == header.payloadBytes else { return self.close() }
                         do {
-                            try self.handle(body)
-                            self.read()
+                            try self.handle(body, isInput: isInput)
+                            self.read(link, isInput: isInput)
                         } catch {
-                            self.send(["type": "error", "code": -1], final: true)
+                            if isInput { self.close() }
+                            else { self.send(["type": "error", "code": -1], final: true) }
                         }
                     }
                 }
@@ -439,8 +522,8 @@ private final class MacPeer {
         let type: String
         let sequence: UInt32?
         let x, y, dx, dy, button, vertical, horizontal, code: Int?
-        let down, display, adapt, video: Bool?
-        let text, role, strategy, display_target, video_scale: String?
+        let down, display, adapt, video, input: Bool?
+        let text, role, strategy, display_target, video_scale, fence: String?
         let width, height, rate_kbps: Int?
 
         func configuration(controller: Bool) throws -> Int {
@@ -463,17 +546,26 @@ private final class MacPeer {
         }
     }
 
-    private func handle(_ data: Data) throws {
+    private func handle(_ data: Data, isInput: Bool) throws {
         let invalid = MacHostIdentity.Failure.protocolError
         let now = ProcessInfo.processInfo.systemUptime
-        if now - windowStart >= 1 { windowStart = now; messageCount = 0 }
-        messageCount += 1
-        guard messageCount <= 500 else { throw invalid }
+        if isInput {
+            if now - inputWindowStart >= 1 { inputWindowStart = now; inputMessageCount = 0 }
+            inputMessageCount += 1
+            guard inputMessageCount <= 500, stage == .stream else { throw invalid }
+        } else {
+            if now - windowStart >= 1 { windowStart = now; messageCount = 0 }
+            messageCount += 1
+            guard messageCount <= 500 else { throw invalid }
+        }
         let r = try JSONDecoder().decode(Request.self, from: data)
+        guard split.accepts(r.type, fromInput: isInput),
+              r.fence == nil || (isInput && r.type == "pong") else { throw invalid }
         switch stage {
         case .config:
             let controller = r.role == "controller"
             rateKbps = try r.configuration(controller: controller)
+            guard split.configure(controller: controller, request: r.input, allowed: allowInput) else { throw invalid }
             if controller { return startController() }
             guard allowDisplay else { throw invalid }
             let requested = r.video == true ? PCStrategy(rawValue: r.strategy ?? "") ?? .office : .office
@@ -488,6 +580,15 @@ private final class MacPeer {
         case .stream, .controller:
             if r.type == "stop" { return close() }
             if r.type == "pong" {
+                if isInput {
+                    if let fence = r.fence {
+                        guard resize == .awaitingInput(fence) else { return }
+                        resize = .idle
+                        event(.resizing(false))
+                        nextFrame()
+                    } else { awaitingInputPong = false }
+                    return
+                }
                 if stage == .controller {
                     if awaitingControllerPong {
                         awaitingControllerPong = false
@@ -500,6 +601,8 @@ private final class MacPeer {
                 // Both viewers omit the ACK on decode failure. Sample a fresh JPEG even
                 // if the desktop has stopped moving, keeping this session on office media.
                 guard frames.rejectVideo(at: now) else { return }
+                // A rejected replacement will never be acknowledged. Wait for its new JPEG.
+                if case .awaiting = resize { resize = .resampling }
                 strategy = .office
                 encoder = MacFrameEncoder(rateKbps: rateKbps)
                 metrics.videoRejected()
@@ -511,13 +614,26 @@ private final class MacPeer {
             }
             // Older viewers re-send config on every quality or display-mode change. The current
             // Mac sender keeps its original size, bitrate and codec, without resetting the canvas.
-            if r.type == "config" { _ = try r.configuration(controller: stage == .controller); return }
+            if r.type == "config" {
+                _ = try r.configuration(controller: stage == .controller)
+                guard split.configure(controller: stage == .controller, request: r.input, allowed: allowInput)
+                else { throw invalid }
+                return
+            }
             if r.type == "ack" {
                 guard stage == .stream else { throw invalid }
                 guard let sent = try frames.acknowledge(r.sequence, at: now) else { return }
                 if case .awaiting(let sequence) = resize, r.sequence == sequence {
-                    resize = .idle
-                    event(.resizing(false))
+                    if let inputLink {
+                        // A display ACK cannot order commands on the other TCP stream. Queue a
+                        // unique marker behind the old input and ignore plain or stale pongs.
+                        let token = UUID().uuidString
+                        resize = .awaitingInput(token)
+                        sideMessage("ping", to: inputLink, fence: token)
+                    } else {
+                        resize = .idle
+                        event(.resizing(false))
+                    }
                 }
                 // Never extend another frame's life by accepting a partial or repeated ACK.
                 if let deadline = frames.ackDeadline { timeout(deadline - now) }
@@ -578,14 +694,27 @@ private final class MacPeer {
 
     private var capabilities: [String] {
         var result = [String]()
-        if allowInput { result.append("input") }
+        if allowInput && (!split.enabled || split.control) {
+            result.append("input")
+            if split.enabled { result.append("input-v1") }
+        }
         if files { result.append("files-v1") }
+        if fileBrowser { result.append("files-v2") }
         if stage == .stream, strategy != .office { result.append("h264") }
         return result
     }
 
     private func ready(width: Int, height: Int) {
-        send(["type": "ready", "width": width, "height": height, "codec": "adaptive-v3",
+        split.announce()
+        if split.control {
+            inputWatch = Task { [weak self, weak link = active] in
+                do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
+                guard let self, let link, self.active === link, self.inputLink == nil else { return }
+                self.close()
+            }
+        }
+        let codec: PCChannel = split.enabled ? .splitDesktop : .desktop
+        send(["type": "ready", "width": width, "height": height, "codec": codec.rawValue,
               "tile": 64, "fps_limit": MacFrameWindow.fpsLimit,
               "platform": "macos", "capabilities": capabilities])
     }
@@ -618,7 +747,7 @@ private final class MacPeer {
 
     // A write completion or a cumulative ACK can free space. Both converge on a single sampler.
     private func nextFrame() {
-        guard let current = active, stage == .stream, work == nil, frames.canSample else { return }
+        guard let current = active, stage == .stream, !waitingForInput, work == nil, frames.canSample else { return }
         work = Task { [weak self] in
             guard let self else { return }
             // An ACK may arrive while capture or the encoder is suspended. There must
@@ -626,7 +755,7 @@ private final class MacPeer {
             defer { if self.active === current { self.work = nil } }
             do {
                 var nextPing = ProcessInfo.processInfo.systemUptime + 3
-                while self.active === current, self.stage == .stream, self.frames.canSample {
+                while self.active === current, self.stage == .stream, !self.waitingForInput, self.frames.canSample {
                     try Task.checkCancellation()
                     let now = ProcessInfo.processInfo.systemUptime
                     let remaining = self.frames.remaining(at: now)
@@ -658,7 +787,13 @@ private final class MacPeer {
 
     private func sampleFeedback(_ current: NWConnection, started: TimeInterval) async throws {
         if let readCursor {
-            guard let size = displayedSize, let pointer = readCursor(), size == (pointer.width, pointer.height) else {
+            guard let size = displayedSize, let pointer = readCursor() else {
+                return frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
+            }
+            guard size == (pointer.width, pointer.height) else {
+                // The next full capture may still be waiting on its bitrate budget.
+                resize = .resampling
+                event(.resizing(true))
                 return frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
             }
             let number = frames.sequence &+ 1

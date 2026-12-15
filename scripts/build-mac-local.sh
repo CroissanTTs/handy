@@ -29,7 +29,7 @@ nice -n 15 xcodebuild -project AppleApp/Handy.xcodeproj -scheme HandyMac \
 app="$derived/Build/Products/Release/HandyMac.app"
 [[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.lanremote.handy.mac ]]
-codesign --force --options runtime --timestamp=none --sign "$identity" "$app"
+codesign --force --options runtime --entitlements AppleApp/HandyMac.entitlements --timestamp=none --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 requirement="$(codesign -d -r- "$app" 2>&1)"
 [[ "$requirement" == *'anchor apple generic'* && "$requirement" != *cdhash* ]]

@@ -14,15 +14,32 @@ public enum PCDisplayRate: Int, CaseIterable, Sendable {
 /// Optional PC ready hints. The host still checks the signed identity on every channel.
 public struct PCFeatures {
     public let macOS, input, files: Bool
+    /// A v4 display may be view-only and therefore have no input TLS stream.
+    public let splitDesktop: Bool
+    /// True only after the session has bound its separately authenticated input channel.
+    public let splitInput: Bool
+    public let fileBrowser: Bool
     /// Nil when the host predates capability announcements.
     public let canReconfigure: Bool?
 
-    init(platform: String?, capabilities: [String]?) throws {
+    init(platform: String?, capabilities: [String]?, splitMode: PCMode? = nil) throws {
         guard (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
         else { throw OfficeWire.Failure.invalidConfiguration }
         macOS = platform == "macos"
-        input = capabilities?.contains("input") ?? true
-        files = capabilities?.contains("files-v1") ?? true
+        splitDesktop = splitMode != nil
+        if let splitMode {
+            guard splitMode.displays, platform == "windows" || platform == "macos" else {
+                throw OfficeWire.Failure.invalidConfiguration
+            }
+            splitInput = splitMode == .desktop && capabilities?.contains("input") == true &&
+                capabilities?.contains("input-v1") == true
+            input = splitInput
+        } else {
+            splitInput = false
+            input = capabilities?.contains("input") ?? true
+        }
+        fileBrowser = capabilities?.contains("files-v2") == true
+        files = fileBrowser || (capabilities?.contains("files-v1") ?? !splitDesktop)
         canReconfigure = capabilities?.contains("reconfigure")
     }
 }
@@ -31,8 +48,15 @@ public enum PCMode: String, CaseIterable {
     case desktop = "显示与控制", view = "仅显示", control = "仅控制", text = "纯文字输入"
     public var displays: Bool { self == .desktop || self == .view }
 
-    func configuration(_ strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096) throws -> Data {
-        if displays { return try OfficeWire.displayConfiguration(rateKbps: rate.rawValue, strategy: strategy) }
+    func offersSplit(enabled: Bool, pair: Bool) -> Bool { enabled && !pair && displays }
+
+    func configuration(_ strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
+                       split: Bool = false) throws -> Data {
+        if displays {
+            return try OfficeWire.displayConfiguration(rateKbps: rate.rawValue, strategy: strategy,
+                                                       input: split ? self == .desktop : nil)
+        }
+        guard !split else { throw OfficeWire.Failure.invalidConfiguration }
         return try OfficeWire.message(["type": "config", "width": 1920, "height": 1080,
             "role": "controller", "strategy": "office", "rate_kbps": 4096,
             "display": false, "adapt": false, "video": false])
@@ -106,13 +130,16 @@ public enum PCEvent {
     case closed(String)
 }
 
-/// All protocol state and callbacks are serialized. Each connection owns exactly one TLS channel.
+/// All protocol state and callbacks are serialized. Each attempt owns its desktop and optional
+/// input TLS streams. A stream, certificate check or signed challenge never crosses attempts.
 public final class PCSession {
-    private enum Stage { case opening, hello, approval, ready, state, streaming, closing, ended }
+    private enum Stage { case opening, hello, approval, ready, binding, state, streaming, closing, ended }
+    private enum Lane { case desktop, input }
     private let queue = DispatchQueue(label: "handy.pc.session", qos: .userInitiated)
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
+    private let offerSplit: Bool
     private let event: (PCEvent) -> Void
     private let onEnd: (String, PCEndCause) -> Void
     private let limits: PCStartLimits
@@ -124,6 +151,13 @@ public final class PCSession {
     private let mediaStream: PCMediaStream
     private var stage = Stage.opening
     private var connection: NWConnection?
+    private var split = false
+    private var inputTarget: (host: String, port: NWEndpoint.Port, preference: PCPathPreference)?
+    private var desktopNonce: String?
+    private var inputConnection: NWConnection?
+    private var inputVerified = false
+    private var inputDeadline: DispatchSourceTimer?
+    private let inputWrites = DispatchGroup()
     private var fingerprint: String?
     private var deadline: DispatchSourceTimer?
     private var geometry: (Int, Int)?
@@ -138,19 +172,20 @@ public final class PCSession {
     private var started = ProcessInfo.processInfo.systemUptime
 
     public convenience init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
-                            strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
+                            strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096, split: Bool = true,
                             event: @escaping (PCEvent) -> Void) {
-        self.init(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate,
+        self.init(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate, split: split,
                   onEnd: { reason, _ in event(.closed(reason)) }, event: event)
     }
 
     init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy,
-         rate: PCDisplayRate = .kbps4096,
+         rate: PCDisplayRate = .kbps4096, split: Bool = true,
          limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
          onEnd: @escaping (String, PCEndCause) -> Void, event: @escaping (PCEvent) -> Void) {
         self.identity = identity
         self.mode = mode
         self.pair = pair
+        self.offerSplit = mode.offersSplit(enabled: split, pair: pair)
         self.strategy = strategy
         self.rate = rate
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
@@ -191,8 +226,9 @@ public final class PCSession {
             }
             self.started = ProcessInfo.processInfo.systemUptime
             self.reached(.tcp)
+            if self.offerSplit { self.inputTarget = (destination, endpoint, preference) }
             let link = PCTransport.client(host: destination, port: endpoint, pin: pin, pair: self.pair,
-                                          preference: preference, queue: self.queue) { [weak self] result in
+                                          split: self.offerSplit, preference: preference, queue: self.queue) { [weak self] result in
                 guard let self, self.stage == .opening else { return }
                 switch result {
                 case .accepted(let fingerprint):
@@ -215,16 +251,17 @@ public final class PCSession {
                 guard let self, self.stage != .ended else { return }
                 switch state {
                 case .ready:
-                    guard self.fingerprint != nil else {
+                    guard self.stage == .opening, self.fingerprint != nil, let primary = self.connection else {
                         self.reached(.certificateRejected)
                         return self.finish("未核对 TLS 主机证书，已停止连接")
                     }
+                    self.split = self.offerSplit && PCTransport.isSplit(primary)
                     self.stage = .hello
                     self.reached(.hello)
                     self.receive()
                 case .waiting(let error) where self.stage == .opening: self.openingError(error, waiting: true)
                 case .failed(let error) where self.stage == .opening: self.openingError(error, waiting: false)
-                case .failed(let error): self.finish(self.interrupted, .transport(error))
+                case .failed(let error): self.finish(self.interrupted, self.stage == .binding ? .terminal : .transport(error))
                 case .cancelled: self.finish("连接已取消")
                 default: break
                 }
@@ -232,7 +269,9 @@ public final class PCSession {
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
-                if let repair = self.repairDeadline, repair <= (self.firstFrameDeadline ?? .distantFuture) {
+                if self.stage == .binding {
+                    self.finish("独立输入通道验证超时，已停止连接")
+                } else if let repair = self.repairDeadline, repair <= (self.firstFrameDeadline ?? .distantFuture) {
                     self.finish("等待无损恢复超时")
                 } else {
                     self.finish(self.step.timeout, self.step.blocksRetry ? .terminal : .network)
@@ -251,7 +290,7 @@ public final class PCSession {
             do {
                 let data = try value.packet(self.mode)
                 guard self.held.record(value) else { return }
-                self.write(data)
+                self.write(data, lane: self.inputLane)
             }
             catch { self.finish("输入格式或长度无效") }
         }
@@ -262,7 +301,7 @@ public final class PCSession {
             guard self.stage == .streaming else { return }
             do {
                 let data = try self.releases()
-                if !data.isEmpty { self.write(data) }
+                if !data.isEmpty { self.write(data, lane: self.inputLane) }
             } catch { self.finish("无法释放按键，已断开") }
         }
     }
@@ -317,7 +356,7 @@ public final class PCSession {
         interactive = false
         presentation.invalidate()
         let data = try releases()
-        if !data.isEmpty { write(data) }
+        if !data.isEmpty { write(data, lane: inputLane) }
         if metrics.frames > 0 { event(.displayPending) }
     }
 
@@ -325,37 +364,68 @@ public final class PCSession {
         queue.async {
             guard self.stage != .closing && self.stage != .ended else { return }
             guard self.stage == .streaming, let link = self.connection,
-                  var data = try? self.releases(), let stop = try? OfficeWire.jsonPacket(["type": "stop"]) else {
+                  let releases = try? self.releases(), let stop = try? OfficeWire.jsonPacket(["type": "stop"]) else {
                 return self.finish("已断开")
             }
-            data.append(stop)
+            if self.split && !releases.isEmpty {
+                self.write(releases, lane: .input)
+                guard self.stage == .streaming else { return }
+            }
             self.stage = .closing
             self.interactive = false
+            self.inputDeadline?.cancel()
             self.deadline?.schedule(deadline: .now() + 1)
-            link.send(content: data, completion: .contentProcessed { _ in self.finish("已断开") })
+            if self.split {
+                // Focus loss may already have cleared the held set while its releases are still
+                // queued on the other socket. Wait for them without blocking either stream.
+                self.inputWrites.notify(queue: self.queue) {
+                    guard self.stage == .closing else { return }
+                    link.send(content: stop, completion: .contentProcessed { _ in self.finish("已断开") })
+                }
+            } else {
+                link.send(content: releases + stop, completion: .contentProcessed { _ in self.finish("已断开") })
+            }
         }
     }
 
-    deinit { connection?.cancel(); deadline?.cancel() }
+    deinit {
+        connection?.cancel()
+        inputConnection?.cancel()
+        deadline?.cancel()
+        inputDeadline?.cancel()
+    }
 
     private func finish(_ reason: String, _ cause: PCEndCause = .terminal) {
         guard stage != .ended else { return }
         let stopping = stage == .closing
         stage = .ended
         deadline?.cancel()
+        inputDeadline?.cancel()
+        inputConnection?.cancel()
+        inputConnection = nil
         connection?.cancel()
         connection = nil
         onEnd(stopping ? "已断开" : reason, stopping ? .terminal : cause)
     }
 
-    private func write(_ data: Data) {
-        guard stage != .ended else { return }
+    private var inputLane: Lane { split ? .input : .desktop }
+
+    private func channel(_ lane: Lane) -> NWConnection? {
+        lane == .desktop ? connection : inputConnection
+    }
+
+    private func write(_ data: Data, lane: Lane = .desktop) {
+        guard stage != .ended, stage != .closing else { return }
+        guard let link = channel(lane) else { return finish("连接未就绪，已停止发送") }
         guard metrics.pendingWrites < 128 else { return finish("发送积压，已断开以释放按键") }
         metrics.pendingWrites += 1
-        connection?.send(content: data, completion: .contentProcessed { [weak self] error in
+        let group = lane == .input ? inputWrites : nil
+        group?.enter()
+        link.send(content: data, completion: .contentProcessed { [weak self] error in
+            defer { group?.leave() }
             guard let self else { return }
             self.metrics.pendingWrites -= 1
-            if let error { self.finish("发送失败", .transport(error)) }
+            if let error { self.finish("发送失败", self.stage == .binding ? .terminal : .transport(error)) }
             else {
                 self.startSampling()
                 self.metrics.sent += data.count
@@ -367,13 +437,15 @@ public final class PCSession {
         stage == .hello ? "TLS 已建立，连接在收到完整 hello 前中断" : "远端连接中断"
     }
 
-    private func read(_ count: Int, media: Bool = false, then: @escaping (PCSession, Data) throws -> Void) {
-        connection?.receive(minimumIncompleteLength: media ? min(8192, count) : count, maximumLength: count) {
+    private func read(_ count: Int, media: Bool = false, lane: Lane = .desktop,
+                      then: @escaping (PCSession, Data) throws -> Void) {
+        guard let link = channel(lane) else { return finish("连接未就绪，已停止接收") }
+        link.receive(minimumIncompleteLength: media ? min(8192, count) : count, maximumLength: count) {
             [weak self] data, _, complete, error in
             guard let self, self.stage != .ended, self.stage != .closing else { return }
             guard error == nil, let data, !data.isEmpty, data.count <= count,
                   data.count == count || (media && !complete) else {
-                return self.finish(self.interrupted, .transport(error))
+                return self.finish(self.interrupted, self.stage == .binding ? .terminal : .transport(error))
             }
             self.startSampling()
             self.metrics.received += data.count
@@ -386,7 +458,7 @@ public final class PCSession {
                 return self.read(count - data.count, media: true, then: then)
             }
             do {
-                if self.partialMedia.isEmpty { try then(self, data) }
+                if !media || self.partialMedia.isEmpty { try then(self, data) }
                 else {
                     self.partialMedia.append(data)
                     let payload = self.partialMedia
@@ -398,7 +470,7 @@ public final class PCSession {
     }
 
     private func receive() {
-        guard stage != .ended else { return }
+        guard stage != .ended, stage != .closing, stage != .binding else { return }
         let timeout = stage == .approval ? limits.approval : (stage == .hello ? 10 : 35)
         let cutoff = min(firstFrameDeadline ?? .distantFuture, repairDeadline ?? .distantFuture)
         deadline?.schedule(deadline: min(cutoff, .now() + .seconds(timeout)))
@@ -422,12 +494,100 @@ public final class PCSession {
         let display: Bool?
     }
 
+    private func accept(_ features: PCFeatures) {
+        inputAvailable = features.input
+        event(.features(features))
+        stage = .state
+        reached(mode.displays ? .firstFrame : .controls)
+    }
+
+    /// Keep the primary paused at ready until both TLS streams have authenticated. No frame,
+    /// action button or input is exposed for a partially bound desktop.
+    private func bindInput(_ features: PCFeatures) throws {
+        guard split, mode == .desktop, let target = inputTarget, let fingerprint, let desktopNonce else {
+            throw OfficeWire.Failure.invalidConfiguration
+        }
+        stage = .binding
+        deadline?.schedule(deadline: min(firstFrameDeadline ?? .distantFuture, .now() + 10))
+        let side = PCTransport.client(host: target.host, port: target.port, pin: fingerprint, split: true,
+                                      preference: target.preference, queue: queue) { [weak self] result in
+            guard let self, self.stage == .binding else { return }
+            guard result.fingerprint == fingerprint else {
+                self.reached(.certificateRejected)
+                return self.finish("独立输入通道证书与主机不一致，已停止连接")
+            }
+            self.inputVerified = true
+        }
+        inputConnection = side
+        side.stateUpdateHandler = { [weak self] state in
+            guard let self, self.stage != .ended, self.stage != .closing else { return }
+            switch state {
+            case .ready:
+                guard self.stage == .binding, self.inputVerified, let side = self.inputConnection,
+                      PCTransport.isSplit(side) else { return self.finish("独立输入通道验证失败，已停止连接") }
+                self.readInput { session, hello in
+                    let nonce = try OfficeWire.validatedHello(hello, fingerprint: fingerprint)
+                    guard nonce != desktopNonce else { throw OfficeWire.Failure.invalidHello }
+                    let proof = try PCProof(identity: session.identity, host: fingerprint, nonce: nonce,
+                                            channel: .splitInput, name: "Handy Apple", session: desktopNonce)
+                    session.write(try OfficeWire.jsonPacket(proof), lane: .input)
+                    session.readInput { session, data in
+                        guard try JSONDecoder().decode([String: String].self, from: data) == ["type": "input_ready"]
+                        else { return session.finish("主机未批准独立输入通道，已停止连接") }
+                        session.accept(features)
+                        session.startInputHeartbeat()
+                        session.receive()
+                    }
+                }
+            case .failed(let error):
+                self.finish("独立输入通道中断", self.stage == .binding ? .terminal : .transport(error))
+            case .cancelled: self.finish("独立输入通道已关闭")
+            default: break
+            }
+        }
+        side.start(queue: queue)
+    }
+
+    private func readInput(_ then: @escaping (PCSession, Data) throws -> Void) {
+        read(5, lane: .input) { session, prefix in
+            let header = try OfficeWire.header(prefix)
+            guard header.kind == .json else { throw OfficeWire.Failure.invalidHeader }
+            session.read(header.payloadBytes, lane: .input, then: then)
+        }
+    }
+
+    private func startInputHeartbeat() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.setEventHandler { [weak self] in self?.finish("独立输入通道超时", .network) }
+        inputDeadline = timer
+        timer.resume()
+        receiveInput()
+    }
+
+    private func receiveInput() {
+        guard stage == .state || stage == .streaming else { return }
+        inputDeadline?.schedule(deadline: .now() + 35)
+        readInput { session, data in
+            let message = try JSONDecoder().decode(Control.self, from: data)
+            switch message.type {
+            case "ping":
+                // The same serial queue submits all input. A resize response must follow the
+                // last old-canvas command already submitted on this TLS connection.
+                session.write(try OfficeWire.inputPong(data), lane: .input)
+            case "keepalive": break
+            case "stop", "disconnect", "error": return session.finish("主机已关闭独立输入通道")
+            default: throw OfficeWire.Failure.invalidConfiguration
+            }
+            session.receiveInput()
+        }
+    }
+
     private func message(_ data: Data) throws {
         let value = try JSONDecoder().decode(Control.self, from: data)
         if value.type == "error" {
             return finish([-2: "设备未授权，请重新配对", -3: "远端显示已占用", -4: "对方已撤销授权",
                            -5: "对方连接超时", -6: "对方输入不可用", -7: "远端传输中断"][value.code ?? 0] ?? "远端拒绝请求",
-                          .peer(value.code, streaming: stage == .streaming))
+                          split && stage != .streaming ? .terminal : .peer(value.code, streaming: stage == .streaming))
         }
         let invalid = OfficeWire.Failure.invalidConfiguration
         func size() throws -> (Int, Int) {
@@ -441,8 +601,10 @@ public final class PCSession {
                 return finish("主机身份与 TLS 证书不一致，已停止连接")
             }
             guard let nonce = value.nonce else { throw OfficeWire.Failure.invalidHello }
+            if split { desktopNonce = try OfficeWire.validatedHello(data, fingerprint: fingerprint) }
+            let channel: PCChannel = pair ? .pair : (split ? .splitDesktop : .desktop)
             let proof = try PCProof(identity: identity, host: fingerprint, nonce: nonce,
-                                    channel: pair ? .pair : .desktop, name: "Handy Apple")
+                                    channel: channel, name: "Handy Apple")
             write(try OfficeWire.jsonPacket(proof))
             if pair {
                 stage = .approval
@@ -451,7 +613,7 @@ public final class PCSession {
             } else {
                 stage = .ready
                 reached(.authorization)
-                write(try mode.configuration(strategy, rate: rate))
+                write(try mode.configuration(strategy, rate: rate, split: split))
                 if mode.displays { metrics.requestedRate = rate }
             }
         case (.approval, "denied"): finish("授权被拒绝或已超时")
@@ -461,15 +623,15 @@ public final class PCSession {
             event(.paired(fingerprint))
             finish("对方已批准")
         case (.ready, "ready"):
-            guard value.codec == "adaptive-v3", value.tile == 64 else { throw invalid }
+            let channel: PCChannel = split ? .splitDesktop : .desktop
+            guard value.codec == channel.rawValue, value.tile == 64 else { throw invalid }
             _ = try size()
-            let features = try PCFeatures(platform: value.platform, capabilities: value.capabilities)
+            let features = try PCFeatures(platform: value.platform, capabilities: value.capabilities,
+                                          splitMode: split ? mode : nil)
             guard mode.displays || features.input else { return finish("对方只允许查看，请选择显示模式") }
-            inputAvailable = features.input
-            event(.features(features))
-            stage = .state
             firstFrameDeadline = .now() + .seconds(limits.firstFrame)
-            reached(mode.displays ? .firstFrame : .controls)
+            if features.splitInput { try bindInput(features) }
+            else { accept(features) }
         case (.state, "state"), (.streaming, "state"):
             guard value.display == mode.displays else { throw invalid }
             let updated = try size()

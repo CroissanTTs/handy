@@ -138,7 +138,7 @@ final class MacFrameWindowTests: XCTestCase {
         var w = MacFrameWindow(rateKbps: 256)
         XCTAssertEqual(w.remaining(at: 0), 0)
         try w.sent(start: 1, now: 1.01, bytes: 512, delta: false)
-        XCTAssertEqual(w.remaining(at: 1.02), 1.0 / 24 - 0.02, accuracy: 0.000001)
+        XCTAssertEqual(w.remaining(at: 1.02), 1.0 / Double(MacFrameWindow.fpsLimit) - 0.02, accuracy: 0.000001)
         XCTAssertEqual(w.remaining(at: 1.09), 0)
         XCTAssertFalse(w.written(1))
         XCTAssertEqual(try w.acknowledge(1, at: 1.1), 1.01)
@@ -360,11 +360,12 @@ final class MacFrameWindowTests: XCTestCase {
             let old = try run(delay: delay, serial: true)
             let current = try run(delay: delay, serial: false)
             let grouped = try run(delay: delay, serial: false, coalesce: true)
-            XCTAssertEqual(old.sent.count, (9999 / max(42, delay)) + 1)
+            let tickMS = (1000 + MacFrameWindow.fpsLimit - 1) / MacFrameWindow.fpsLimit
+            XCTAssertEqual(old.sent.count, (9999 / max(tickMS, delay)) + 1)
             for measured in [current, grouped] {
                 XCTAssertGreaterThanOrEqual(measured.sent[1], delay)
                 XCTAssertGreaterThanOrEqual(measured.recovered, 70)
-                XCTAssertLessThanOrEqual(measured.steadyGap, max(42, delay / 4))
+                XCTAssertLessThanOrEqual(measured.steadyGap, max(tickMS, delay / 4))
                 if delay == 20 { XCTAssertEqual(measured.sent, old.sent) }
                 else { XCTAssertGreaterThanOrEqual(measured.sent.count, old.sent.count * 4) }
             }

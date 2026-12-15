@@ -18,11 +18,77 @@ final class PCFileTests: XCTestCase {
                      ".LanRemote-tmp-hidden", String(repeating: "😀", count: 128)] {
             XCTAssertThrowsError(try PCFileEntry(name, size: 0), name)
         }
-        for name in ["文件 01.txt", "CONtext.md", "资料 😀.png", String(repeating: "x", count: 255)] {
+        for name in ["文件 01.txt", "CONtext.md", " AUX.txt", "资料 😀.png", String(repeating: "x", count: 255)] {
             XCTAssertNoThrow(try PCFileEntry(name, size: 0), name)
         }
         XCTAssertThrowsError(try PCFileEntry("x", size: -1))
     }
+
+    func testBrowserUsesSeparateSignedChannelAndBoundedComponents() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let pin = String(repeating: "a", count: 64), nonce = String(repeating: "B", count: 43)
+        let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: .fileBrowser, name: "test")
+        XCTAssertEqual(proof.codec.rawValue, "files-v2")
+        XCTAssertEqual(try proof.verify(host: pin, nonce: nonce), key.publicKey.rawRepresentation)
+        let features = try PCFeatures(platform: "macos", capabilities: ["files-v2"])
+        XCTAssertTrue(features.files && features.fileBrowser)
+        let drive = try PCFileLocation(root: "V", label: "V:\\", writable: true)
+        let nested = try drive.child("工作 资料").child("A 📷")
+        XCTAssertEqual(nested.path, ["工作 资料", "A 📷"])
+        XCTAssertEqual(try nested.ancestor(0), drive)
+        XCTAssertThrowsError(try nested.ancestor(3))
+        for invalid in ["", "C:", "../x", "folder/file", String(repeating: "a", count: 49)] {
+            XCTAssertThrowsError(try PCFileLocation(root: invalid, label: "V", writable: true))
+        }
+        for invalid in [[".."], ["/"], ["bad\\name"], ["A:stream"], ["a."], ["COM1.txt"],
+                        Array(repeating: "ok", count: 65),
+                        Array(repeating: String(repeating: "界", count: 250), count: 11)] {
+            XCTAssertThrowsError(try PCFileLocation(root: "V", label: "V", writable: true, path: invalid))
+        }
+    }
+
+    #if os(macOS)
+    func testDeviceRootsRemainPinnedAndCannotFollowLinksOrBypassReadOnly() throws {
+        let fm = FileManager.default
+        let volume = folder.appendingPathComponent("fixture")
+        let nested = volume.appendingPathComponent("folder")
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data([1]).write(to: nested.appendingPathComponent("allowed"))
+        try Data([2]).write(to: folder.appendingPathComponent("outside"))
+        try fm.createSymbolicLink(at: volume.appendingPathComponent("alias"), withDestinationURL: folder)
+        try fm.linkItem(at: folder.appendingPathComponent("outside"), to: volume.appendingPathComponent("linked"))
+        let closed = try MacFileShare(folder: volume, device: false, writable: false) {
+            XCTFail("No device grant"); return []
+        }
+        XCTAssertEqual(try closed.roots().map(\.root), ["transfer"])
+        XCTAssertThrowsError(try closed.directory(root: "other", path: [], writing: false))
+        XCTAssertThrowsError(try closed.directory(root: "transfer", path: [], writing: true))
+        var discoveryCount = 0
+        let share = try MacFileShare(folder: nil, device: true, writable: false) {
+            discoveryCount += 1
+            return [volume]
+        }
+        XCTAssertEqual(discoveryCount, 0)
+        let root = try XCTUnwrap(share.roots().first)
+        XCTAssertFalse(root.writable)
+        XCTAssertTrue(share.device)
+        let directory = try share.directory(root: root.root, path: [], writing: false)
+        let rows = try directory.page(0, tree: true).entries
+        XCTAssertEqual(rows.map(\.name), ["folder"])
+        XCTAssertTrue(try XCTUnwrap(rows.first).isDirectory)
+        for path in [["alias"], [".."], ["/"], ["folder", ".."]] {
+            XCTAssertThrowsError(try share.directory(root: root.root, path: path, writing: false))
+        }
+        XCTAssertThrowsError(try share.directory(root: root.root, path: ["folder"], writing: true))
+        XCTAssertThrowsError(try share.directory(root: "transfer", path: [], writing: false))
+        let relocated = folder.appendingPathComponent("moved")
+        try fm.moveItem(at: volume, to: relocated)
+        try fm.createSymbolicLink(at: volume, withDestinationURL: folder)
+        let stillPinned = try share.directory(root: root.root, path: ["folder"], writing: false)
+        XCTAssertEqual(try stillPinned.page(0).entries.map(\.name), ["allowed"])
+        XCTAssertEqual(discoveryCount, 1)
+    }
+    #endif
 
     func testInvalidTransferIsNeverPublished() throws {
         let directory = try TransferDirectory(folder)
@@ -46,6 +112,29 @@ final class PCFileTests: XCTestCase {
         XCTAssertThrowsError(try TransferSink(directory: directory, name: "../outside", size: 0))
         XCTAssertThrowsError(try TransferSink(directory: directory, name: "huge", size: Int64.max))
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    func testCleanupDoesNotDeleteAReplacedTemporaryFile() throws {
+        let fm = FileManager.default
+        let directory = try TransferDirectory(folder)
+        var sink: TransferSink? = try TransferSink(directory: directory, name: "saved", size: 0)
+        let temporary = try XCTUnwrap(fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
+        try fm.moveItem(at: temporary, to: folder.appendingPathComponent("moved"))
+        try Data([42]).write(to: temporary)
+        XCTAssertThrowsError(try sink?.finish(size: 0, hash: SHA256.hash(data: Data()).hex))
+        sink = nil
+        XCTAssertEqual(try Data(contentsOf: temporary), Data([42]))
+        XCTAssertFalse(fm.fileExists(atPath: folder.appendingPathComponent("saved").path))
+    }
+
+    func testFullLengthCollisionPreservesExtensionAndOriginal() throws {
+        let directory = try TransferDirectory(folder)
+        let name = String(repeating: "a", count: 251) + ".txt"
+        try Data([7]).write(to: folder.appendingPathComponent(name))
+        let sink = try TransferSink(directory: directory, name: name, size: 0)
+        let saved = try sink.finish(size: 0, hash: SHA256.hash(data: Data()).hex)
+        XCTAssertEqual(saved, String(repeating: "a", count: 247) + " (1).txt")
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(name)), Data([7]))
     }
 
     func testEmptyAndConcurrentWritersNeverReplaceEachOther() async throws {

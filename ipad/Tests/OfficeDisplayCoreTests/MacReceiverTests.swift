@@ -1,8 +1,45 @@
 #if os(macOS)
+import Network
 import XCTest
 @testable import OfficeDisplayCore
 
 final class MacReceiverTests: XCTestCase {
+    @MainActor
+    func testSplitALPNRequiresAPinnedOptInAndNeverStartsAHostSession() async throws {
+        let identity = try MacHostIdentity()
+        let ready = expectation(description: "Local TLS listener ready")
+        var port: UInt16?
+        let host = try MacReceiver(identity: identity, loopback: true, capture: {
+            XCTFail("An unauthenticated TLS hello cannot start capture")
+            throw CancellationError()
+        }, input: { if $0 != nil { XCTFail("Unexpected input") } }, event: { event in
+            switch event {
+            case .listening(let value): port = value; ready.fulfill()
+            case .failed, .sharing, .controlling, .review: XCTFail("Unexpected authorization or listener failure")
+            default: break
+            }
+        })
+        host.start()
+        defer { host.stop() }
+        await fulfillment(of: [ready], timeout: 4)
+        let endpoint = try XCTUnwrap(NWEndpoint.Port(rawValue: XCTUnwrap(port)))
+        let queue = DispatchQueue(label: "test.macos.protocol")
+        let pin = identity.fingerprint
+        for (pair, offer, known) in [(false, false, true), (true, true, false),
+                                     (true, true, true), (false, true, true)] {
+            let link = PCTransport.client(host: "127.0.0.1", port: endpoint, pin: known ? pin : nil,
+                                          pair: pair, split: offer, queue: queue) {
+                XCTAssertEqual($0.fingerprint, pin)
+            }
+            defer { link.cancel() }
+            let stream = PCStream(link)
+            link.start(queue: queue)
+            let hello = try await stream.json(timeout: 3)
+            _ = try OfficeWire.validatedHello(hello, fingerprint: pin)
+            XCTAssertEqual(PCTransport.isSplit(link), offer && known && !pair)
+        }
+    }
+
     @MainActor
     private func checkLoopback(_ check: String, folder: URL, id: UUID, host: MacReceiver?) {
         Task { @MainActor [weak host] in

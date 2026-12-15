@@ -40,26 +40,226 @@ final class TransferPermissionTests: XCTestCase {
         defer { receiver.stop() }
         do { _ = try await client.list(); XCTFail("Missing explicit folder permission") }
         catch TransferError.permission {}
+        do { _ = try await client.browse(nil); XCTFail("Missing browser permission") }
+        catch TransferError.permission {}
+    }
+
+    func testBrowserTreeRoundTripAndReadOnlyLegacyDenied() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = base.appendingPathComponent("share")
+        let child = root.appendingPathComponent("nested")
+        try fm.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let original = base.appendingPathComponent("测试 01.bin")
+        let data = Data(repeating: 0x72, count: 65537)
+        try data.write(to: original)
+        for writable in [true, false] {
+            let (receiver, files, _, _, _) = try await fixture(folder: root, display: false, fileWrite: writable)
+            defer { receiver.stop() }
+            let listing = try await files.browse(nil)
+            XCTAssertEqual(listing.writable, writable)
+            XCTAssertEqual(listing.page.entries.map(\.name), ["nested"])
+            XCTAssertTrue(try XCTUnwrap(listing.page.entries.first).isDirectory)
+            // Refresh the location cached under an earlier device grant. The transfer-only
+            // greeting now carries the authoritative permission, including for descendants.
+            let cached = try PCFileLocation(root: "transfer", label: "传输目录", writable: !writable)
+            let refreshed = try await files.browse(cached)
+            XCTAssertFalse(refreshed.device)
+            XCTAssertEqual(refreshed.location, listing.location)
+            XCTAssertEqual(refreshed.writable, writable)
+            let previous = try cached.child("nested")
+            let nested = try await files.browse(previous)
+            let destination = try XCTUnwrap(nested.location)
+            XCTAssertEqual(destination, try XCTUnwrap(listing.location).child("nested"))
+            XCTAssertEqual(nested.writable, writable)
+            let other = try PCFileLocation(root: "C", label: "C:", writable: true)
+            do { _ = try await files.browse(other); XCTFail("Revoked drive redirected to transfer") }
+            catch TransferError.permission {}
+            let flat = try await files.list()
+            XCTAssertTrue(flat.entries.isEmpty)
+            if writable {
+                let saved = try await files.upload(original, in: destination)
+                XCTAssertEqual(saved, original.lastPathComponent)
+                let duplicate = try await files.upload(original, in: destination)
+                XCTAssertNotEqual(saved, duplicate)
+            } else {
+                do { _ = try await files.upload(original); XCTFail("Legacy bypass") }
+                catch TransferError.permission {}
+                do { _ = try await files.upload(original, in: destination); XCTFail("Read-only bypass") }
+                catch TransferError.permission {}
+                do { _ = try await files.upload(original, in: previous); XCTFail("Cached write permission bypass") }
+                catch TransferError.permission {}
+            }
+            let page = try await files.browse(destination)
+            XCTAssertEqual(page.page.entries.count, 2)
+            let copy = try await files.download(original.lastPathComponent, from: destination, to: base)
+            XCTAssertNotEqual(copy, original.lastPathComponent)
+            XCTAssertEqual(try Data(contentsOf: base.appendingPathComponent(copy)), data)
+        }
     }
 
     private func channel(_ codec: PCChannel, key: Curve25519.Signing.PrivateKey,
                          port: UInt16, pin: String, check: ((String) -> Void)? = nil) async throws -> PCStream {
+        let (stream, _) = try await authenticated(codec, key: key, port: port, pin: pin, check: check)
+        return stream
+    }
+
+    private func authenticated(_ codec: PCChannel, key: Curve25519.Signing.PrivateKey,
+                               port: UInt16, pin: String, session: String? = nil, offer: Bool? = nil,
+                               check: ((String) -> Void)? = nil) async throws -> (PCStream, String) {
         let queue = DispatchQueue(label: "test.macos.channel")
+        let split = offer ?? (codec == .splitDesktop || codec == .splitInput)
         let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
-                                      pin: pin, queue: queue) { XCTAssertEqual($0.fingerprint, pin) }
+                                      pin: pin, split: split, queue: queue) { XCTAssertEqual($0.fingerprint, pin) }
         let transport = PCStream(link)
         link.start(queue: queue)
         do {
             let data = try await transport.json(timeout: 3)
-            let hello = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
-            XCTAssertEqual(hello["type"], "hello")
-            XCTAssertEqual(hello["host"], pin)
-            let proof = try PCProof(identity: key, host: pin, nonce: XCTUnwrap(hello["nonce"]),
-                                    channel: codec, name: "Handy Loopback")
+            XCTAssertEqual(PCTransport.isSplit(link), split)
+            let nonce = try OfficeWire.validatedHello(data, fingerprint: pin)
+            let proof = try PCProof(identity: key, host: pin, nonce: nonce,
+                                    channel: codec, name: "Handy Loopback", session: session)
             try check?(proof.checkCode())
             try await transport.send(OfficeWire.jsonPacket(proof))
-            return transport
+            return (transport, nonce)
         } catch { link.cancel(); throw error }
+    }
+
+    func testBoundInputRequiresTheApprovedKeyAndActiveDisplayChallenge() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        var inputs = [PCInput?](), disconnected = false
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { picture }, input: { if $0 != nil || !inputs.isEmpty { inputs.append($0) } },
+            observe: { if case .disconnected = $0, !inputs.isEmpty { disconnected = true } })
+        defer { receiver.stop() }
+        let (missing, _) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin, offer: false)
+        let refused = try await controllerReply(missing, "error")
+        missing.link.cancel()
+        XCTAssertEqual(refused["code"] as? Int, -2)
+        let (display, parent) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.desktop.configuration(split: true))
+        let ready = try await controllerReply(display, "ready")
+        XCTAssertEqual(ready["codec"] as? String, "adaptive-v4")
+        XCTAssertEqual(ready["fps_limit"] as? Int, 30)
+        let flags = try XCTUnwrap(ready["capabilities"] as? [String])
+        XCTAssertTrue(flags.contains("input") && flags.contains("input-v1"))
+        func rejected(_ identity: Curve25519.Signing.PrivateKey, _ session: String, _ code: Int,
+                      offer: Bool = true) async throws {
+            let (side, _) = try await authenticated(.splitInput, key: identity, port: port, pin: pin,
+                                                     session: session, offer: offer)
+            defer { side.link.cancel() }
+            let response = try await controllerReply(side, "error")
+            XCTAssertEqual(response["code"] as? Int, code)
+        }
+        try await rejected(key, parent, -2, offer: false)
+        try await rejected(Curve25519.Signing.PrivateKey(), parent, -2)
+        let wrong = (parent.first == "A" ? "B" : "A") + String(parent.dropFirst())
+        try await rejected(key, wrong, -4)
+        let (input, nonce) = try await authenticated(.splitInput, key: key, port: port, pin: pin, session: parent)
+        defer { input.link.cancel() }
+        XCTAssertNotEqual(nonce, parent)
+        _ = try await controllerReply(input, "input_ready")
+        _ = try await controllerReply(display, "state")
+        // Leave media and its first ACK blocked. A second claimant cannot own or drop the first socket.
+        try await rejected(key, parent, -4)
+        try await input.send(PCInput.key(65, true).packet(.desktop))
+        try await waitForHost { !inputs.isEmpty }
+        XCTAssertEqual(inputs, [.key(65, true)])
+        input.link.cancel()
+        try await waitForHost { disconnected }
+        XCTAssertEqual(inputs, [.key(65, true), nil])
+        try await rejected(key, parent, -4)
+    }
+
+    func testSplitResizeWaitsForOrderedInputAndRejectsStalePongs() async throws {
+        var picture = try MacTestPicture.draw(128, 64)
+        var inputs = [PCInput](), changes = [Bool]()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { picture }, input: { if let value = $0 { inputs.append(value) } },
+            observe: { if case .resizing(let paused) = $0 { changes.append(paused) } })
+        defer { receiver.stop() }
+        let (display, parent) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.desktop.configuration(split: true))
+        _ = try await controllerReply(display, "ready")
+        let (side, _) = try await authenticated(.splitInput, key: key, port: port, pin: pin, session: parent)
+        defer { side.link.cancel() }
+        _ = try await controllerReply(side, "input_ready")
+        func acknowledge(_ number: Int) async throws {
+            _ = try await controllerReply(display, "state")
+            let header = try OfficeWire.header(await display.read(5, timeout: 3))
+            XCTAssertEqual(header.kind, .visual)
+            _ = try await display.read(header.payloadBytes, timeout: 3)
+            try await display.message(["type": "ack", "sequence": number])
+        }
+        try await acknowledge(1)
+        try await side.send(PCInput.key(17, true).packet(.desktop))
+        try await waitForHost { inputs == [.key(17, true)] }
+        var stale = UUID().uuidString
+        for sequence in 2...3 {
+            picture = sequence == 2 ? try MacTestPicture.draw(64, 128) : try MacTestPicture.draw(128, 64)
+            try await acknowledge(sequence)
+            let data = try await side.json(timeout: 3)
+            let ping = try JSONDecoder().decode([String: String].self, from: data)
+            let fresh = try XCTUnwrap(ping["fence"])
+            XCTAssertEqual(ping["type"], "ping")
+            XCTAssertNotEqual(fresh, stale)
+            XCTAssertEqual(changes.last, true)
+            // All coordinates are valid in both orientations. Only the stream order distinguishes them.
+            try await side.message(["type": "pong"])
+            try await side.message(["type": "pong", "fence": stale])
+            try await side.send(PCInput.click(12, 15, 1, true).packet(.desktop))
+            try await side.send(PCInput.text("old").packet(.desktop))
+            try await side.send(OfficeWire.inputPong(data))
+            try await side.send(PCInput.move(sequence, 12).packet(.desktop))
+            try await waitForHost { inputs.last == .move(sequence, 12) }
+            XCTAssertEqual(changes.last, false)
+            stale = fresh
+        }
+        XCTAssertEqual(inputs, [.key(17, true), .key(17, false), .move(2, 12), .move(3, 12)])
+        XCTAssertEqual(changes, [true, false, true, false])
+        try await display.message(["type": "stop"])
+    }
+
+    func testPairedDisplayModesKeepInputOnTheirNegotiatedLink() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        var inputs = [PCInput](), connected = false
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: { picture },
+            input: { if let value = $0 { inputs.append(value) } }, observe: { event in
+                if case .sharing = event { connected = true }
+                if case .disconnected = event { connected = false }
+            })
+        defer { receiver.stop() }
+        for (mode, offer) in [(PCMode.view, true), (.desktop, false), (.desktop, true)] {
+            inputs.removeAll()
+            var features: PCFeatures?, hasFrame = false
+            let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                      mode: mode, pair: false, split: offer) { event in
+                switch event {
+                case .features(let value): features = value
+                case .frame: hasFrame = true
+                case .closed(let reason): XCTFail(reason)
+                default: break
+                }
+            }
+            defer { client.stop() }
+            client.start()
+            client.input(.text("before-ready"))
+            try await waitForHost { hasFrame && connected }
+            let approved = try XCTUnwrap(features)
+            XCTAssertTrue(approved.macOS)
+            XCTAssertEqual(approved.splitDesktop, offer)
+            XCTAssertEqual(approved.splitInput, offer && mode == .desktop)
+            XCTAssertEqual(approved.input, mode == .desktop)
+            client.input(.key(65, true))
+            client.releaseInputs()
+            if mode == .desktop { try await waitForHost { inputs.count >= 2 } }
+            client.stop()
+            try await waitForHost { !connected }
+            XCTAssertEqual(inputs, mode == .desktop ? [.key(65, true), .key(65, false)] : [])
+        }
     }
 
     func testInterruptedUploadDoesNotBlockDesktopOrExposePartialFile() async throws {
@@ -77,6 +277,7 @@ final class TransferPermissionTests: XCTestCase {
         var cursor = 0
         let desktop = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
                                    mode: .desktop, pair: false) { event in
+            if case .features(let features) = event { XCTAssertTrue(features.splitInput && features.files) }
             if case .frame(let frame) = event, frame.x != cursor {
                 cursor = frame.x
                 if cursor == 17 { initial.fulfill() }
@@ -396,7 +597,12 @@ final class TransferPermissionTests: XCTestCase {
         receiver.decide(id, allow: true)
         _ = try await controllerReply(pair, "paired")
         try await denied(Curve25519.Signing.PrivateKey())
-        for codec in [PCChannel.files, .clipboard, .desktop] {
+        let (side, _) = try await authenticated(.splitInput, key: guest, port: port, pin: pin,
+                                                 session: String(repeating: "A", count: 43))
+        defer { side.link.cancel() }
+        let rejected = try await controllerReply(side, "error")
+        XCTAssertEqual(rejected["code"] as? Int, -2)
+        for codec in [PCChannel.files, .clipboard, .splitDesktop, .desktop] {
             let other = try await channel(codec, key: guest, port: port, pin: pin)
             defer { other.link.cancel() }
             if codec == .desktop { try await other.send(PCMode.view.configuration()) }
@@ -531,7 +737,7 @@ final class TransferPermissionTests: XCTestCase {
         let control = try await channel(.desktop, key: key, port: port, pin: pin)
         try await control.send(PCMode.control.configuration())
         let ready = try await controllerReply(control, "ready")
-        XCTAssertEqual(ready["capabilities"] as? [String], ["input", "files-v1"])
+        XCTAssertEqual(ready["capabilities"] as? [String], ["input", "files-v1", "files-v2"])
         _ = try await controllerReply(control, "state")
         try await control.send(PCInput.button(1, true).packet(.control))
         await fulfillment(of: [down], timeout: 2)
@@ -949,6 +1155,7 @@ final class TransferPermissionTests: XCTestCase {
         try await stream.message(["type": "ack", "sequence": 1])
         _ = try await controllerReply(stream, "ping", timeout: 5)
         XCTAssertTrue((3...61).contains(checks))
+        XCTAssertTrue(resizing, "A changed cursor coordinate space must suspend input before the next capture")
         XCTAssertEqual(captures, 1)
         try await stream.message(["type": "pong"])
         let state = try await controllerReply(stream, "state")
@@ -1320,7 +1527,7 @@ final class TransferPermissionTests: XCTestCase {
         let ready = try await message("ready")
         XCTAssertEqual(ready["platform"] as? String, "macos")
         XCTAssertEqual(ready["capabilities"] as? [String], [])
-        XCTAssertEqual(ready["fps_limit"] as? Int, 24)
+        XCTAssertEqual(ready["fps_limit"] as? Int, 30)
         let state = try await message("state")
         XCTAssertEqual(state["adapted"] as? Bool, false)
         let decoder = PCDecoder()
@@ -1359,7 +1566,8 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
-    private func fixture(folder: URL?, display: Bool, readCursor: MacReceiver.ReadCursor? = nil,
+    private func fixture(folder: URL?, display: Bool, fileWrite: Bool = true,
+                         readCursor: MacReceiver.ReadCursor? = nil,
                          capture: MacReceiver.Capture? = nil,
                          input: MacReceiver.Input? = nil,
                          controllerSize: MacReceiver.ControllerSize? = { (128, 64) },
@@ -1376,7 +1584,8 @@ final class TransferPermissionTests: XCTestCase {
         func match() {
             if let review, let check, review.1 == check { accepting?.decide(review.0, allow: true) }
         }
-        let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder, allowDisplay: display,
+        let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder,
+                                     fileWrite: fileWrite, allowDisplay: display,
                                      allowInput: input != nil, controllerSize: controllerSize,
                                      readCursor: readCursor,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },

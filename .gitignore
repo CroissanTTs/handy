@@ -46,3 +46,5 @@ pc-authorized.json
 pc-peers.json
 sunshine.conf
 sunshine_state.json
+/ipad/Vendor/HandyWhisperRuntime.xcframework/
+/ipad/Sources/OfficeDisplayCore/VoiceAssets/

@@ -4,7 +4,7 @@ import Foundation
 /// One ordered media write. Keep metadata, never captured pixels or queued packets, until presentation.
 struct MacFrameWindow {
     enum EarlyUpdate: Sendable { case cursor, edit }
-    static let fpsLimit = 24
+    static let fpsLimit = 30
     static let maxFrames = 8
     private static let maxDelta = 24 * 1024
     private struct Flight {

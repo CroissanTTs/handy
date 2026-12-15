@@ -17,11 +17,13 @@
 		6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */; };
 		A4410B3DDDAEDFB5EC30D935 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = E7AB810A699E674330794FF3 /* OfficeDisplayCore */; };
 		AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
+		4685C0ECFA12643DFF9940E2 /* RemoteActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EEBBEFEAFEC1EA6D00721F4 /* RemoteActions.swift */; };
 		B049D560F2D0A627F87633D7 /* MacCheckSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */; };
 		B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93EB6D253710838EE893A8 /* Devices.swift */; };
 		C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
 		C18E48017A4885BEE847026B /* MacKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 588F6EF430205698AB0CB58A /* MacKeyboard.swift */; };
 		DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
+		1C15BCB38C3E479BE74BC7D2 /* RemoteActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EEBBEFEAFEC1EA6D00721F4 /* RemoteActions.swift */; };
 		E6B3A6D30F70AC3C52D58D03 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1CFEB712F6462093B9C533A0 /* OfficeDisplayCore */; };
 		ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
 		EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
@@ -32,6 +34,7 @@
 		4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCheckSummary.swift; sourceTree = "<group>"; };
 		51F8408D367C8BE0B01F3114 /* MacSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSharing.swift; sourceTree = "<group>"; };
 		54F11031FBC36722CAD2E370 /* HandyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandyApp.swift; sourceTree = "<group>"; };
+		1EEBBEFEAFEC1EA6D00721F4 /* RemoteActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteActions.swift; sourceTree = "<group>"; };
 		588F6EF430205698AB0CB58A /* MacKeyboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacKeyboard.swift; sourceTree = "<group>"; };
 		7F89F96FCAECE0119E73E1FF /* HandyMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HandyMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		852B2A7455F939A6867B43C6 /* PointerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerSurface.swift; sourceTree = "<group>"; };
@@ -84,6 +87,7 @@
 				BF93EB6D253710838EE893A8 /* Devices.swift */,
 				9287C9756D5A5327E700388C /* FileBrowser.swift */,
 				54F11031FBC36722CAD2E370 /* HandyApp.swift */,
+				1EEBBEFEAFEC1EA6D00721F4 /* RemoteActions.swift */,
 				4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */,
 				588F6EF430205698AB0CB58A /* MacKeyboard.swift */,
 				51F8408D367C8BE0B01F3114 /* MacSharing.swift */,
@@ -185,6 +189,7 @@
 				2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */,
 				1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */,
 				AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */,
+				4685C0ECFA12643DFF9940E2 /* RemoteActions.swift in Sources */,
 				B049D560F2D0A627F87633D7 /* MacCheckSummary.swift in Sources */,
 				0E8D5791D4687E617F4FC241 /* MacKeyboard.swift in Sources */,
 				C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */,
@@ -200,6 +205,7 @@
 				B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */,
 				ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */,
 				DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */,
+				1C15BCB38C3E479BE74BC7D2 /* RemoteActions.swift in Sources */,
 				6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */,
 				C18E48017A4885BEE847026B /* MacKeyboard.swift in Sources */,
 				EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */,
@@ -235,6 +241,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				CODE_SIGN_ENTITLEMENTS = HandyMac.entitlements;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -278,7 +285,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -297,7 +304,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "LAN Remote";
+				INFOPLIST_KEY_CFBundleDisplayName = Handy;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点按录音时在本机识别语音，核对后仅发送文字。";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你选择的局域网电脑并传输桌面画面和操作。";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
@@ -346,7 +354,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 29;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -359,7 +367,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "LAN Remote";
+				INFOPLIST_KEY_CFBundleDisplayName = Handy;
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "点按录音时在本机识别语音，核对后仅发送文字。";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接你选择的局域网电脑并传输桌面画面和操作。";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				MACOSX_DEPLOYMENT_TARGET = 13.0;
@@ -397,6 +406,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				CODE_SIGN_ENTITLEMENTS = HandyMac.entitlements;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

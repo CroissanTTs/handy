@@ -47,6 +47,8 @@ struct MacEntryCheck {
         try checkScroll()
         try checkPointer()
         try checkCanvasKeyboard()
+        try checkWindowIsolation()
+        try checkActionOwnership()
         try checkFileResults()
         try checkRateLabels()
         try checkControllerAccess()
@@ -131,6 +133,41 @@ struct MacEntryCheck {
     }
 
     private static func checkFileResults() throws {
+        final class BrowserProbe: DeviceFileBrowserClient {
+            let browser = true
+            var legacyRequests = 0
+            var writes = [PCFileLocation]()
+            var revoked = false
+            func browse(_ location: PCFileLocation?, offset: Int) async throws -> PCFileListing {
+                guard !revoked else { throw TransferError.permission }
+                guard offset == 0 else { throw TransferError.protocolViolation }
+                let entries: [PCFileEntry]
+                if let location {
+                    entries = location.path.isEmpty ? [try PCFileEntry("目录", size: 0, directory: true)] : []
+                } else {
+                    entries = try ["X", "Y"].map {
+                        PCFileEntry(root: try PCFileLocation(root: $0, label: $0, writable: $0 == "Y"))
+                    }
+                }
+                return PCFileListing(location: location, page: PCFilePage(entries: entries, more: false),
+                                     device: true, writable: location?.writable == true)
+            }
+            func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String {
+                writes.append(location)
+                return "测试.bin"
+            }
+            func download(_ name: String, from location: PCFileLocation, to folder: URL,
+                          progress: @escaping FileProgress) async throws -> String {
+                throw TransferError.permission
+            }
+            func list(offset: Int) async throws -> PCFilePage { legacyRequests += 1; throw TransferError.permission }
+            func upload(_ url: URL, progress: @escaping FileProgress) async throws -> String {
+                legacyRequests += 1; throw TransferError.permission
+            }
+            func download(_ name: String, to folder: URL, progress: @escaping FileProgress) async throws -> String {
+                legacyRequests += 1; throw TransferError.permission
+            }
+        }
         func waitUntil(_ ready: () -> Bool) throws {
             let limit = ProcessInfo.processInfo.systemUptime + 2
             while !ready(), ProcessInfo.processInfo.systemUptime < limit {
@@ -139,6 +176,38 @@ struct MacEntryCheck {
             guard ready() else { throw Failure("File state did not settle") }
         }
         let selection = FileManager.default.temporaryDirectory.appendingPathComponent("测试.bin")
+        let probe = BrowserProbe()
+        let browser = FileBrowserModel(probe)
+        browser.load(0)
+        try waitUntil { !browser.busy }
+        guard browser.entries.count == 2, !browser.canUpload else { throw Failure("File root chooser") }
+        browser.open(browser.entries[0])
+        try waitUntil { !browser.busy }
+        browser.transfer(selected: selection, download: nil)
+        guard !browser.busy, !browser.canUpload, probe.writes.isEmpty, browser.status.contains("只读") else {
+            throw Failure("Read-only permission was not clear")
+        }
+        browser.goUp()
+        try waitUntil { !browser.busy }
+        guard browser.entries.count == 2 else { throw Failure("Return to volumes") }
+        browser.open(browser.entries[1])
+        try waitUntil { !browser.busy }
+        guard let child = browser.entries.first else { throw Failure("Missing folder") }
+        browser.open(child)
+        try waitUntil { !browser.busy }
+        browser.transfer(selected: selection, download: nil)
+        try waitUntil { !browser.busy }
+        guard probe.writes.count == 1, probe.writes[0].root == "Y", probe.writes[0].path == ["目录"],
+              browser.location == probe.writes[0], probe.legacyRequests == 0 else {
+            throw Failure("File operation changed target")
+        }
+        probe.revoked = true
+        browser.transfer(selected: selection, download: nil)
+        try waitUntil { !browser.busy }
+        guard probe.writes.count == 2, !browser.canUpload, browser.hasError,
+              browser.status.contains("已校验并保存"), browser.status.contains("列表尚未刷新") else {
+            throw Failure("Refresh failure hid the receipt or kept a stale write grant")
+        }
         for (outcome, cancelTitle) in [(FileProbe.interrupted, "取消"), (.lostReceipt, "停止等待"), (.saved, "停止刷新")] {
             let model = FileBrowserModel(outcome)
             model.transfer(selected: selection, download: nil)
@@ -153,12 +222,16 @@ struct MacEntryCheck {
             guard model.progress == nil else { throw Failure("Stale file progress") }
             switch outcome {
             case .interrupted:
-                guard model.status.contains("已取消上传") else { throw Failure("Early cancellation was ambiguous") }
+                guard model.status.contains("已取消上传"), !model.hasError else {
+                    throw Failure("Early cancellation was ambiguous")
+                }
             case .lostReceipt:
-                guard model.status.contains("可能已保存") else { throw Failure("Late cancellation hid a possible save") }
+                guard model.status.contains("可能已保存"), model.hasError else {
+                    throw Failure("Late cancellation hid a possible save")
+                }
                 model.load(0)
                 try waitUntil { !model.busy }
-                guard model.entries.count == 1, model.unconfirmedName == "测试.bin",
+                guard model.entries.count == 1, model.unconfirmedName == "测试.bin", !model.hasError,
                       model.status.contains("不会重新上传") else {
                     throw Failure("Lost the filename during manual refresh")
                 }
@@ -220,6 +293,115 @@ struct MacEntryCheck {
     private final class TestWindow: NSWindow {
         var focused = true
         override var isKeyWindow: Bool { focused }
+    }
+
+    private static func checkActionOwnership() throws {
+        var first = RemoteInputContext()
+        var second = RemoteInputContext()
+        let draftGeneration = first.generation
+        let sample = "中英 😀\n\t\""
+        for textOnly in [true, false] {
+            guard try first.draftInput(sample, generation: draftGeneration, textOnly: textOnly) == .text(sample),
+                  try second.draftInput(sample, generation: draftGeneration, textOnly: textOnly) == nil else {
+                throw Failure("Draft escaped its own window")
+            }
+            do {
+                _ = try first.draftInput(String(repeating: "\"", count: 16384),
+                                         generation: draftGeneration, textOnly: textOnly)
+                throw Failure("Escaped draft exceeds the JSON packet limit")
+            } catch ActionRecipe.Failure.largePacket(_) { }
+        }
+        first.reset()
+        guard try first.draftInput(sample, generation: draftGeneration, textOnly: true) == nil else {
+            throw Failure("A delayed button press sent a stale draft")
+        }
+        let grant = first.beginActions()
+        guard try first.draftInput(sample, generation: first.generation, textOnly: true) == nil else {
+            throw Failure("Draft submitted while a different editor held the input grant")
+        }
+        let other = second.beginActions()
+        let chord = PCKeys.chord([17, 67])
+        guard first.permits(chord, token: grant, textOnly: false),
+              !first.permits(chord, token: grant, textOnly: true),
+              !second.permits(chord, token: grant, textOnly: false),
+              second.permits([.text("合成输入")], token: other, textOnly: true)
+        else { throw Failure("Action grant crossed windows or control modes") }
+        let invalid: [[PCInput]] = [
+            [], [.move(1, 2)], [.key(17, true)], [.key(17, false)], [.text("")], [.text("\u{0}")],
+            [.key(17, true), .text("held"), .key(17, false)], PCKeys.chord([17, 17]),
+            Array(repeating: .text("long"), count: 33)
+        ]
+        for step in invalid where first.permits(step, token: grant, textOnly: false) {
+            throw Failure("Unbalanced or unsafe action step")
+        }
+        let previous = first.generation
+        first.reset()
+        guard previous != first.generation, !first.permits(chord, token: grant, textOnly: false),
+              second.permits(chord, token: other, textOnly: false) else {
+            throw Failure("Focus loss interrupted another window or replayed old actions")
+        }
+        let current = first.beginActions()
+        guard current != grant, !first.permits(chord, token: grant, textOnly: false) else {
+            throw Failure("Old local editor could submit to a new session")
+        }
+        print("Action batches stayed bound to their owning window and focus generation")
+    }
+
+    private static func checkWindowIsolation() throws {
+        let suite = "HandyWindowCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure("Missing isolated preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let left = Remote(preferences: defaults), right = Remote(preferences: defaults)
+        left.address = "left.invalid"
+        right.address = "right.invalid"
+        let bounds = NSRect(x: 0, y: 0, width: 400, height: 300)
+        func makeWindow(_ remote: Remote) -> TestWindow {
+            let window = TestWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+            let content = NSView(frame: bounds)
+            window.contentView = content
+            content.addSubview(RemoteWindowLink(remote: remote))
+            return window
+        }
+        let a = makeWindow(left), b = makeWindow(right)
+        defer { a.contentView = nil; b.contentView = nil }
+        guard !a.isVisible, !b.isVisible, left.controllerWindow === a, right.controllerWindow === b else {
+            throw Failure("Remote window association")
+        }
+        defaults.set(["left.invalid", "right.invalid"], forKey: "devices")
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: b)
+        guard right.devices.count == 2, right.address == "right.invalid", left.address == "left.invalid" else {
+            throw Failure("Updating saved hosts changed the selected target")
+        }
+        var events = [PCInput]()
+        let surface = MacPointerCanvas(width: 800, height: 400) { events.append($0) }
+        surface.frame = bounds
+        surface.configureKeyboard(command: .control, physical: false, enabled: true, focus: { _ in })
+        surface.pasteSource = { nil }
+        a.contentView?.addSubview(surface)
+        func click(_ owner: TestWindow) throws -> NSEvent {
+            guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 100, y: 200),
+                modifierFlags: [], timestamp: 1, windowNumber: owner.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: 1) else { throw Failure("Missing local click") }
+            return event
+        }
+        surface.mouseDown(with: try click(b))
+        guard events.isEmpty else { throw Failure("Accepted a click belonging to another window") }
+        surface.mouseDown(with: try click(a))
+        guard events == [.click(200, 100, 1, true)] else { throw Failure("Missing local drag") }
+        left.ready = true
+        right.ready = true
+        let generation = right.inputGeneration
+        a.focused = false
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: a)
+        guard !surface.acceptsFirstResponder, events.last == .button(1, false),
+              left.ready, right.ready, generation == right.inputGeneration else {
+            throw Failure("Focus release affected the wrong desktop")
+        }
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: a)
+        guard !left.ready, right.ready, right.controllerWindow === b, generation == right.inputGeneration else {
+            throw Failure("Closing one desktop affected another")
+        }
+        print("Two hidden controller windows kept independent targets, input, and close lifecycles")
     }
 
     /// Synthetic NSEvents are passed directly to the hidden button. Never enqueue system input.
@@ -588,6 +770,12 @@ struct MacEntryCheck {
         entry.performClick(nil)
         settle(home)
         _ = try visible(home, "synthetic.start", "开始接收")
+        let secondary = show(Home(controllerOnly: true).frame(minWidth: 600, minHeight: 490))
+        settle(secondary)
+        _ = try visible(secondary, "connection.connect", "连接")
+        guard find(secondary, "home.synthetic") == nil, find(secondary, "home.share") == nil else {
+            throw Failure("A secondary controller created another listener UI")
+        }
         // The toolbar uses an unconnected model. The input trigger must also disappear
         // when state or capabilities change without recreating the desktop.
         let model = Remote()

@@ -57,6 +57,15 @@ private final class PCTransportMarker: NWProtocolFramerImplementation {
 
 /// A fresh certificate check is required on every PC channel, including file connections.
 enum PCTransport {
+    static let splitALPN = "handy-pc-v4"
+
+    static func isSplit(_ link: NWConnection) -> Bool {
+        guard let tls = link.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
+              let name = sec_protocol_metadata_get_negotiated_protocol(tls.securityProtocolMetadata)
+        else { return false }
+        return String(cString: name) == splitALPN
+    }
+
     enum Verification {
         case unavailable, mismatch, accepted(String)
 
@@ -66,12 +75,15 @@ enum PCTransport {
         }
     }
 
-    static func client(host: String, port: NWEndpoint.Port, pin: String?, pair: Bool = false,
+    static func client(host: String, port: NWEndpoint.Port, pin: String?, pair: Bool = false, split: Bool = false,
                        preference: PCPathPreference = .system, queue: DispatchQueue, connected: (() -> Void)? = nil,
                        verified: @escaping (Verification) -> Void) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
+        if split && !pair && pin != nil {
+            sec_protocol_options_add_tls_application_protocol(options, splitALPN)
+        }
         sec_protocol_options_set_tls_resumption_enabled(options, false)
         sec_protocol_options_set_tls_tickets_enabled(options, false)
         sec_protocol_options_set_verify_block(options, { _, trust, done in

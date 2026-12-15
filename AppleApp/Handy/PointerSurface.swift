@@ -187,8 +187,7 @@ final class MacPointerCanvas: MacCanvasInput {
     }
 
     private func down(_ event: NSEvent, _ button: Int) {
-        guard let window, window.isKeyWindow, window.attachedSheet == nil,
-              !isHiddenOrHasHiddenAncestor, let p = pixel(event) else { return }
+        guard belongsHere(event), let p = pixel(event) else { return }
         let controlClick = quickRight && usesLocalText && (button == 1 || button == 3)
             && event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control
         let actions = buttons.begin(button, x: p.x, y: p.y, quickRight: quickRight, controlClick: controlClick)
@@ -201,6 +200,7 @@ final class MacPointerCanvas: MacCanvasInput {
     }
 
     private func up(_ event: NSEvent, _ button: Int) {
+        guard belongsHere(event) else { return }
         buttons.end(button, at: pixel(event)).forEach(send)
         if let (contact, stamp, dispatch, quick) = rightStart, button == contact {
             rightStart = nil
@@ -212,7 +212,7 @@ final class MacPointerCanvas: MacCanvasInput {
     }
 
     private func move(_ event: NSEvent, dragging button: Int? = nil) {
-        guard window?.isKeyWindow == true, button.map(buttons.drags) ?? buttons.isEmpty,
+        guard belongsHere(event), button.map(buttons.drags) ?? buttons.isEmpty,
               let p = pixel(event) else { return }
         send(.move(p.x, p.y))
     }
@@ -229,7 +229,7 @@ final class MacPointerCanvas: MacCanvasInput {
     override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { up(event, 2) } }
 
     override func scrollWheel(with event: NSEvent) {
-        guard window?.isKeyWindow == true, let p = pixel(event), event.momentumPhase.isEmpty,
+        guard belongsHere(event), let p = pixel(event), event.momentumPhase.isEmpty,
               !event.phase.contains(.cancelled) else { lastWheel = nil; return }
         let continuing = lastWheel.map { (0...0.25).contains(event.timestamp - $0) } ?? false
         if !event.hasPreciseScrollingDeltas || event.phase.contains(.began) || !continuing {

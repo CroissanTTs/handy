@@ -6,9 +6,10 @@ public typealias FileProgress = @Sendable (_ completed: Int64, _ total: Int64) -
 
 private struct FileMessage: Decodable {
     let type: String
-    let name, sha256, host, nonce: String?
+    let name, sha256, host, nonce, scope, id, root, message: String?
+    let path: [String]?
     let size: Int64?
-    let more: Bool?
+    let more, writable: Bool?
     let offset, code: Int?
 
     func file() throws -> PCFileEntry {
@@ -18,20 +19,28 @@ private struct FileMessage: Decodable {
 }
 
 private extension PCStream {
-    func receive(_ types: String..., timeout: Int = 30) async throws -> FileMessage {
+    func receive(_ types: String..., timeout: Int = 30, tree: Bool = false) async throws -> FileMessage {
         let data = try await json(timeout: timeout)
         let value = try JSONDecoder().decode(FileMessage.self, from: data)
         if value.type == "error" {
             guard let code = value.code, code < 0 else { throw TransferError.protocolViolation }
             switch code {
             case -2, -4: throw TransferError.permission
+            case -7 where value.message == "read_only": throw TransferError.permission
             default: throw TransferError.peer
             }
         }
         guard types.contains(value.type) else { throw TransferError.protocolViolation }
-        let keys: Set<String>
+        var keys: Set<String>
         switch value.type {
         case "hello": keys = ["type", "host", "nonce"]
+        case "files" where tree:
+            guard value.scope == "device" || value.scope == "transfer", value.writable != nil else {
+                throw TransferError.protocolViolation
+            }
+            keys = ["type", "scope", "writable"]
+        case "root": keys = ["type", "id", "name", "writable"]
+        case "dir": keys = ["type", "name"]
         case "list": keys = ["type", "offset"]
         case "file", "upload": keys = ["type", "name", "size"]
         case "end": keys = ["type", "more"]
@@ -40,9 +49,34 @@ private extension PCStream {
         case "download": keys = value.name == nil ? ["type", "size"] : ["type", "name"]
         default: keys = ["type"]
         }
+        if tree && ["list", "download", "upload"].contains(value.type) {
+            guard value.root != nil, value.path != nil else { throw TransferError.protocolViolation }
+            keys.formUnion(["root", "path"])
+        }
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               Set(object.keys) == keys else { throw TransferError.protocolViolation }
         return value
+    }
+
+    func page(tree: Bool) async throws -> PCFilePage {
+        var entries = [PCFileEntry]()
+        var names = Set<Data>()
+        while true {
+            let response = try await receive("file", "dir", "end")
+            if response.type == "end" {
+                guard let more = response.more, !more || !entries.isEmpty else { throw TransferError.protocolViolation }
+                return PCFilePage(entries: entries, more: more)
+            }
+            let entry: PCFileEntry
+            if response.type == "dir" {
+                guard tree, let name = response.name else { throw TransferError.protocolViolation }
+                entry = try PCFileEntry(name, size: 0, directory: true)
+            } else { entry = try response.file() }
+            guard entries.count < PCFilePage.limit, names.insert(entry.id).inserted else {
+                throw TransferError.protocolViolation
+            }
+            entries.append(entry)
+        }
     }
 
     /// Send the chunks and their terminator. The peer cannot publish until it receives
@@ -103,24 +137,28 @@ private extension PCStream {
     }
 }
 
-/// One signed files-v1 connection per operation. No display, clipboard or input connection is needed.
+/// One signed connection per operation. The legacy methods always target the flat transfer folder.
 public struct PCFiles {
     private let identity: Curve25519.Signing.PrivateKey
     private let host, pin: String
     private let port: UInt16
     private let preference: PCPathPreference
+    public let browser: Bool
 
     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
-                preference: PCPathPreference = .system) {
+                preference: PCPathPreference = .system, browser: Bool = true) {
         self.host = host
         self.pin = pin
         self.identity = identity
         self.port = port
         self.preference = preference
+        self.browser = browser
     }
 
-    private func withChannel<T>(_ operation: (PCStream) async throws -> T) async throws -> T {
+    private func withChannel<T>(_ codec: PCChannel = .files,
+                                _ operation: (PCStream, FileMessage) async throws -> T) async throws -> T {
         try Task.checkCancellation()
+        if codec == .fileBrowser && !browser { throw TransferError.permission }
         guard let port = NWEndpoint.Port(rawValue: port), !host.isEmpty, pin.utf8.count == 64 else {
             throw TransferError.identity
         }
@@ -136,10 +174,10 @@ public struct PCFiles {
             return try await withTaskCancellationHandler {
                 let hello = try await channel.receive("hello", timeout: 10)
                 guard trust.verified, hello.host == pin, let nonce = hello.nonce else { throw TransferError.identity }
-                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: .files, name: "Handy Apple")
+                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: codec, name: "Handy Apple")
                 try await channel.send(OfficeWire.jsonPacket(proof))
-                _ = try await channel.receive("files")
-                return try await operation(channel)
+                let grant = try await channel.receive("files", tree: codec == .fileBrowser)
+                return try await operation(channel, grant)
             } onCancel: { link.cancel() }
         } catch TransferError.uploadUnconfirmed {
             // Preserve the uncertain outcome even if the user cancelled the wait for "saved".
@@ -161,32 +199,82 @@ public struct PCFiles {
 
     public func list(offset: Int = 0) async throws -> PCFilePage {
         guard (0...Int(Int32.max)).contains(offset) else { throw TransferError.protocolViolation }
-        return try await withChannel { channel in
+        return try await withChannel { channel, _ in
             try await channel.message(["type": "list", "offset": offset])
-            var entries: [PCFileEntry] = []
-            var names = Set<Data>()
-            while true {
-                let response = try await channel.receive("file", "end")
-                if response.type == "end" {
-                    guard let more = response.more, !more || !entries.isEmpty else { throw TransferError.protocolViolation }
-                    return PCFilePage(entries: entries, more: more)
+            return try await channel.page(tree: false)
+        }
+    }
+
+    /// Nil requests the root chooser, or the transfer directory when that is the sole grant.
+    public func browse(_ location: PCFileLocation?, offset: Int = 0) async throws -> PCFileListing {
+        guard (0...Int(Int32.max)).contains(offset) else { throw TransferError.protocolViolation }
+        return try await withChannel(.fileBrowser) { channel, grant in
+            let device = grant.scope == "device"
+            let write = grant.writable == true
+            if location == nil && device {
+                guard offset == 0 else { throw TransferError.protocolViolation }
+                try await channel.message(["type": "roots"])
+                var entries = [PCFileEntry]()
+                var ids = Set<String>()
+                while true {
+                    let item = try await channel.receive("root", "end")
+                    if item.type == "end" {
+                        guard item.more == false, !entries.isEmpty else { throw TransferError.protocolViolation }
+                        return PCFileListing(location: nil, page: PCFilePage(entries: entries, more: false),
+                                             device: true, writable: false)
+                    }
+                    guard let id = item.id, let label = item.name, let writable = item.writable,
+                          entries.count < PCFilePage.limit, ids.insert(id).inserted else {
+                        throw TransferError.protocolViolation
+                    }
+                    let root = try PCFileLocation(root: id, label: label, writable: write && writable)
+                    entries.append(PCFileEntry(root: root))
                 }
-                let entry = try response.file()
-                guard entries.count < PCFilePage.limit, names.insert(entry.id).inserted else {
-                    throw TransferError.protocolViolation
-                }
-                entries.append(entry)
             }
+            let folder: PCFileLocation
+            if device, let location {
+                // A device grant may include individual read-only roots.
+                folder = location
+            } else {
+                guard location == nil || location?.root == "transfer" else { throw TransferError.permission }
+                // After temporary device access ends, the fresh transfer-only grant
+                // describes this entire root, including the current subdirectory.
+                folder = try PCFileLocation(root: "transfer", label: location?.label ?? "传输目录",
+                                            writable: write, path: location?.path ?? [])
+            }
+            var fields = folder.request("list")
+            fields["offset"] = offset
+            try await channel.message(fields)
+            let page = try await channel.page(tree: true)
+            return PCFileListing(location: folder, page: page, device: device, writable: write && folder.writable)
         }
     }
 
     /// Progress reports payload bytes. Only a valid "saved" response confirms publication.
     /// Do not automatically retry an uploadUnconfirmed result, including after cancellation.
     public func upload(_ url: URL, progress: @escaping FileProgress = { _, _ in }) async throws -> String {
+        try await sendFile(url, to: nil, progress: progress)
+    }
+
+    public func upload(_ url: URL, in location: PCFileLocation,
+                       progress: @escaping FileProgress = { _, _ in }) async throws -> String {
+        try await sendFile(url, to: location, progress: progress)
+    }
+
+    private func sendFile(_ url: URL, to location: PCFileLocation?, progress: @escaping FileProgress) async throws -> String {
         try Task.checkCancellation()
+        guard location?.writable != false else { throw TransferError.permission }
         let source = try TransferSource(selected: url)
-        return try await withChannel { channel in
-            try await channel.message(["type": "upload", "name": source.entry.name, "size": source.entry.size])
+        return try await withChannel(location == nil ? .files : .fileBrowser) { channel, grant in
+            if let location {
+                guard grant.writable == true, grant.scope == "device" || location.root == "transfer" else {
+                    throw TransferError.permission
+                }
+            }
+            var fields = location?.request("upload") ?? ["type": "upload"]
+            fields["name"] = source.entry.name
+            fields["size"] = source.entry.size
+            try await channel.message(fields)
             _ = try await channel.receive("accept")
             let finish = try await channel.sendChunks(source, progress: progress)
             return try await channel.confirmUpload(finish)
@@ -194,11 +282,24 @@ public struct PCFiles {
     }
 
     public func download(_ name: String, to folder: URL, progress: @escaping FileProgress = { _, _ in }) async throws -> String {
+        try await receiveFile(name, from: nil, to: folder, progress: progress)
+    }
+
+    public func download(_ name: String, from location: PCFileLocation, to folder: URL,
+                         progress: @escaping FileProgress = { _, _ in }) async throws -> String {
+        try await receiveFile(name, from: location, to: folder, progress: progress)
+    }
+
+    private func receiveFile(_ name: String, from location: PCFileLocation?, to folder: URL,
+                             progress: @escaping FileProgress) async throws -> String {
         try Task.checkCancellation()
         guard PCFileEntry.valid(name) else { throw TransferError.invalidName }
         let directory = try TransferDirectory(folder)
-        return try await withChannel { channel in
-            try await channel.message(["type": "download", "name": name])
+        return try await withChannel(location == nil ? .files : .fileBrowser) { channel, grant in
+            if let location, grant.scope != "device", location.root != "transfer" { throw TransferError.permission }
+            var fields = location?.request("download") ?? ["type": "download"]
+            fields["name"] = name
+            try await channel.message(fields)
             guard let size = try await channel.receive("download").size, size >= 0 else { throw TransferError.size }
             let sink = try TransferSink(directory: directory, name: name, size: size)
             return try await channel.receiveFile(sink, size: size, progress: progress)
@@ -208,16 +309,32 @@ public struct PCFiles {
 
 #if os(macOS)
 extension PCStream {
-    /// Called only after signature verification and explicit approval of both the device and folder.
-    func serveFiles(_ directory: TransferDirectory) async throws {
-        try await message(["type": "files"])
-        let request = try await receive("list", "upload", "download")
+    /// Called only after the listener verifies the primary key and its signed codec.
+    func serveFiles(_ share: MacFileShare, tree: Bool) async throws {
+        if tree {
+            try await message(["type": "files", "scope": share.device ? "device" : "transfer",
+                               "writable": share.writable])
+        } else {
+            guard share.legacy else { throw TransferError.permission }
+            try await message(["type": "files"])
+        }
+        let request = try await receive("roots", "list", "upload", "download", tree: tree)
+        if request.type == "roots" {
+            guard tree else { throw TransferError.protocolViolation }
+            for root in try share.roots() {
+                try await message(["type": "root", "id": root.root, "name": root.label, "writable": root.writable])
+            }
+            return try await message(["type": "end", "more": false])
+        }
+        let directory = try share.directory(root: request.root ?? "transfer", path: request.path ?? [],
+                                             writing: request.type == "upload")
         switch request.type {
         case "list":
             guard let offset = request.offset else { throw TransferError.protocolViolation }
-            let page = try directory.page(offset)
+            let page = try directory.page(offset, tree: tree)
             for entry in page.entries {
-                try await message(["type": "file", "name": entry.name, "size": entry.size])
+                if entry.isDirectory { try await message(["type": "dir", "name": entry.name]) }
+                else { try await message(["type": "file", "name": entry.name, "size": entry.size]) }
             }
             try await message(["type": "end", "more": page.more])
         case "download":

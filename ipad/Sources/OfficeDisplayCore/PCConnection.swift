@@ -14,6 +14,7 @@ public final class PCConnection {
     private let strategy: PCStrategy
     private let rate: PCDisplayRate
     private let preference: PCPathPreference
+    private let split: Bool
     private let limits: PCStartLimits
     private let progress: (PCStep) -> Void
     private let validateBinding: (() -> Bool)?
@@ -35,7 +36,7 @@ public final class PCConnection {
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
                 strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
-                preference: PCPathPreference = .system,
+                preference: PCPathPreference = .system, split: Bool = true,
                 validateBinding: (() -> Bool)? = nil,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
                 event: @escaping (PCEvent) -> Void) {
@@ -48,6 +49,7 @@ public final class PCConnection {
         self.strategy = strategy
         self.rate = rate
         self.preference = preference
+        self.split = split
         self.limits = limits
         self.progress = progress
         self.validateBinding = pair || pin == nil ? nil : validateBinding
@@ -104,7 +106,7 @@ public final class PCConnection {
         let buffer = PCDisplayBuffer()
         display = buffer
         let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate,
-                             limits: limits, progress: { [weak self] step in
+                             split: split, limits: limits, progress: { [weak self] step in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.progress(step)

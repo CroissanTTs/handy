@@ -1,5 +1,8 @@
 import OfficeDisplayCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 #if !HANDY_ENTRY_CHECK
 @main
@@ -10,6 +13,11 @@ struct HandyApp: App {
         Window("Handy · Mac", id: "desktop") {
             Home().frame(minWidth: 600, minHeight: 490)
         }.defaultSize(width: 960, height: 640)
+        // Each window gets a fresh Home and Remote. Only the primary window
+        // creates MacHome, so another controller cannot start a second listener.
+        WindowGroup("连接电脑", id: "controller", for: UUID.self) { _ in
+            Home(controllerOnly: true).frame(minWidth: 600, minHeight: 490)
+        }.defaultSize(width: 960, height: 640)
         #else
         WindowGroup { Home() }
         #endif
@@ -19,14 +27,24 @@ struct HandyApp: App {
 struct Home: View {
     @StateObject private var remote = Remote()
     @Environment(\.scenePhase) private var phase
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
+    private let controllerOnly: Bool
     @State private var forget = false
     @State private var trial: Remote.Trial?
+
+    init(controllerOnly: Bool = false) {
+        self.controllerOnly = controllerOnly
+    }
 
     var body: some View {
         // Keep lifecycle handlers attached while switching between desktop and connection form.
         ZStack {
             #if os(macOS)
-            if #available(macOS 14, *) {
+            if controllerOnly {
+                client
+            } else if #available(macOS 14, *) {
                 MacHome(connected: remote.ready) { client }
             } else {
                 VStack(spacing: 0) {
@@ -49,13 +67,16 @@ struct Home: View {
                 remote.startTrial(target, publishLocally: publishLocally)
             }
         }
-        .onChange(of: phase) { value in
-            if value == .inactive { remote.releaseInputs() }
-            if value == .background && (remote.busy || remote.fileTarget != nil) { remote.disconnect("已进入后台，连接结束") }
-        }
         #if os(macOS)
+        .background { RemoteWindowBinding(remote: remote).frame(width: 0, height: 0) }
+        .navigationTitle(remote.busy ? "Handy · \(remote.address)" : (controllerOnly ? "连接电脑" : "Handy · Mac"))
+        .onChange(of: phase) { value in
+            // A hidden Mac window or tab is still a live desktop.
+            if value != .active { remote.releaseInputs() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             remote.clearComparisonSummary()
+            remote.disconnect()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
             remote.clearComparisonSummary()
@@ -65,13 +86,16 @@ struct Home: View {
             remote.clearComparisonSummary()
             if remote.busy || remote.fileTarget != nil { remote.disconnect("用户已切换，连接结束") }
         }
-        #endif
+        #else
+        .onAppear { remote.sceneActivity(phase == .active) }
+        .onChange(of: phase) { value in
+            remote.sceneActivity(value == .active)
+            if value == .background && (remote.busy || remote.fileTarget != nil) { remote.disconnect("已进入后台，连接结束") }
+        }
         .onDisappear {
-            #if os(macOS)
-            remote.clearComparisonSummary()
-            #endif
             if remote.busy || remote.fileTarget != nil { remote.disconnect() }
         }
+        #endif
     }
 
     @ViewBuilder private var client: some View {
@@ -187,7 +211,7 @@ struct Home: View {
                     }
                 }
                 .formStyle(.grouped)
-                .navigationTitle("LAN Remote")
+                .navigationTitle(remote.busy ? "Handy · \(remote.address)" : "连接电脑")
                 .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
                     Button("移除", role: .destructive) { remote.forget() }
                 }
@@ -229,6 +253,13 @@ struct Home: View {
             #endif
             Button("文件传输") { remote.connect(files: true) }
                 .buttonStyle(.bordered).disabled(remote.address.isEmpty)
+            #if os(macOS)
+            Button {
+                openWindow(id: "controller", value: UUID())
+            } label: { Label("新建连接窗口", systemImage: "plus.rectangle.on.rectangle") }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("connection.newWindow")
+            #endif
             Spacer(minLength: 0)
             if !remote.devices.isEmpty || remote.preferredHost != nil {
                 Menu("切换设备") {
@@ -266,6 +297,121 @@ struct Home: View {
         #endif
     }
 }
+
+#if os(macOS)
+private struct RemoteWindowBinding: NSViewRepresentable {
+    let remote: Remote
+    func makeNSView(context: Context) -> RemoteWindowLink { RemoteWindowLink(remote: remote) }
+    func updateNSView(_ view: RemoteWindowLink, context: Context) {}
+}
+
+/// Listen only to the exact window containing this Home. The weak list is used
+/// for arranging our own windows, never for resolving an input destination.
+final class RemoteWindowLink: NSView {
+    private static let links = NSHashTable<RemoteWindowLink>.weakObjects()
+    private weak var remote: Remote?
+
+    init(remote: Remote) {
+        self.remote = remote
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewWillMove(toWindow next: NSWindow?) {
+        if window !== next {
+            let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                         NSWindow.willCloseNotification]
+            Self.links.remove(self)
+            if let previous = window {
+                for name in names {
+                    NotificationCenter.default.removeObserver(self, name: name, object: previous)
+                }
+                if remote?.controllerWindow === previous { remote?.controllerWindow = nil }
+            }
+            if let window = next {
+                remote?.controllerWindow = window
+                Self.links.add(self)
+                for name in names {
+                    NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)),
+                                                           name: name, object: window)
+                }
+            }
+        }
+        super.viewWillMove(toWindow: next)
+    }
+
+    @objc private func changed(_ note: Notification) {
+        guard let remote, let owner = note.object as? NSWindow,
+              owner === window, remote.controllerWindow === owner else { return }
+        switch note.name {
+        case NSWindow.didBecomeKeyNotification: remote.refreshSavedHosts()
+        case NSWindow.didResignKeyNotification: remote.releaseInputs()
+        case NSWindow.willCloseNotification:
+            remote.controllerWindow = nil
+            Self.links.remove(self)
+            remote.clearComparisonSummary()
+            remote.disconnect()
+        default: break
+        }
+    }
+
+    static func tile(from current: Remote) -> Bool {
+        guard let owner = current.controllerWindow, let screen = owner.screen else { return false }
+        let panes = links.allObjects.compactMap { link -> (NSWindow, Remote)? in
+            guard let target = link.remote, target.ready, let window = link.window,
+                  target.controllerWindow === window, window.isVisible, window.attachedSheet == nil,
+                  !window.styleMask.contains(.fullScreen) else { return nil }
+            return (window, target)
+        }.sorted { $0.0.windowNumber < $1.0.windowNumber }
+        guard panes.count >= 2, panes.contains(where: { $0.0 === owner }) else { return false }
+        let columns = Int(ceil(sqrt(Double(panes.count))))
+        let rows = (panes.count + columns - 1) / columns
+        let bounds = screen.visibleFrame
+        let width = floor(bounds.width / CGFloat(columns))
+        let height = floor(bounds.height / CGFloat(rows))
+        guard width >= 606, height >= 528 else { return false }
+        for (index, pane) in panes.enumerated() {
+            let (window, target) = pane
+            target.releaseInputs()
+            let rect = NSRect(x: bounds.minX + width * CGFloat(index % columns),
+                              y: bounds.maxY - height * CGFloat(index / columns + 1),
+                              width: width, height: height)
+            window.setFrame(rect.insetBy(dx: 3, dy: 3), display: true)
+            window.orderFront(nil)
+        }
+        owner.makeKeyAndOrderFront(nil)
+        return true
+    }
+}
+
+private struct ControllerMenu: View {
+    @Environment(\.openWindow) private var openWindow
+    @State private var tileHelp = false
+    let remote: Remote
+    var body: some View {
+        Menu {
+            Button("连接另一台电脑…") {
+                remote.releaseInputs()
+                openWindow(id: "controller", value: UUID())
+            }
+            Button("并排显示已连接的窗口") {
+                tileHelp = !RemoteWindowLink.tile(from: remote)
+            }
+        } label: {
+            Label("连接与并排显示", systemImage: "rectangle.on.rectangle")
+        }
+        .help("在新窗口连接其他电脑，或并排显示各个远程桌面")
+        .accessibilityIdentifier("desktop.connections")
+        .alert("暂时无法并排显示", isPresented: $tileHelp) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("请打开至少两个已连接的窗口，退出全屏并关闭弹窗。屏幕较小时可在「窗口」菜单切换电脑。")
+        }
+    }
+}
+#endif
 
 struct ConnectionComparison: View {
     let attempt: PCCheckAttempt
@@ -410,6 +556,7 @@ struct DesktopRateLabels {
 struct Desktop: View {
     @ObservedObject var remote: Remote
     @State private var draft = ""
+    @State private var draftHint = ""
     @State private var expanded = true
     @State private var stats = false
     @State private var pad = false
@@ -433,18 +580,23 @@ struct Desktop: View {
                 #if os(macOS)
                 .allowsHitTesting(false)
                 #endif
-                if remote.canInput && remote.mode == .desktop {
+                if remote.canInput && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
                     #if os(iOS)
                     MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height),
-                                       send: remote.input)
+                                       send: remote.routedInput)
+                        .id(remote.inputGeneration)
                         .accessibilityLabel("桌面，轻点单击，单指拖动，双指滚动")
                     #else
+                    let generation = remote.inputGeneration
                     PointerSurface(width: frame.image.width, height: frame.image.height,
                                    command: remote.features?.macOS == true || !commandAsControl ? .system : .control,
                                    physical: physicalKeys, keyboardEnabled: !remote.isTemporary && remote.fileTarget == nil,
                                    quickRight: quickRight && !remote.isTemporary, oneKeyRequest: oneKeyRequest,
-                                   inputHint: { inputHint = $0 }, rightTiming: { rightTiming = $0 },
-                                   focus: { typing = $0 }, send: remote.input)
+                                   inputHint: { if generation == remote.inputGeneration { inputHint = $0 } },
+                                   rightTiming: { if generation == remote.inputGeneration { rightTiming = $0 } },
+                                   focus: { if generation == remote.inputGeneration { typing = $0 } },
+                                   send: remote.routedInput)
+                        .id(remote.inputGeneration)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     #endif
                 }
@@ -453,17 +605,33 @@ struct Desktop: View {
                 Text(remote.waitingForDisplay ? "正在等待新画面…" : remote.mode.rawValue)
                     .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if remote.canInput && (remote.mode == .control || pad) {
+            if remote.canInput && remote.actionToken == nil && remote.fileTarget == nil && (remote.mode == .control || pad) {
                 Trackpad(remote: remote)
+                    .id(remote.inputGeneration)
                     .frame(maxWidth: 320, maxHeight: 210)
                     .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             VStack(alignment: .trailing) {
+                #if os(macOS)
+                Text(verbatim: remote.address)
+                    .font(.caption.bold()).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: 275, alignment: .trailing).privacySensitive()
+                #endif
                 HStack {
                     if remote.isTemporary {
                         Text("临时联调").font(.caption.bold()).foregroundStyle(.secondary)
                     }
                     if expanded {
+                        #if os(macOS)
+                        ControllerMenu(remote: remote)
+                        #endif
+                        if remote.canInput && !remote.isTemporary {
+                            Button { remote.beginActions() } label: {
+                                Label("组合与语音", systemImage: "waveform")
+                            }
+                            .accessibilityIdentifier("desktop.actions")
+                            .help("组合操作与语音输入")
+                        }
                         if remote.canInput && remote.mode == .desktop {
                             Button { pad.toggle() } label: { Label("触控板", systemImage: "hand.draw") }
                         }
@@ -497,7 +665,7 @@ struct Desktop: View {
                         Button("测试按键") { remote.chord([65]) }
                         Button("测试文字") { remote.input(.text("Handy test")) }
                     }
-                } else if expanded && remote.canInput {
+                } else if expanded && remote.canInput && remote.actionToken == nil && remote.fileTarget == nil {
                     if remote.mode != .text {
                         let mac = remote.features?.macOS == true
                         let modifier = mac ? 91 : 17
@@ -522,7 +690,8 @@ struct Desktop: View {
                             .allowsHitTesting(false)
                         } else {
                             MacKeyboard(command: mac || !commandAsControl ? .system : .control,
-                                        macHost: mac, send: remote.input)
+                                        macHost: mac, send: remote.routedInput)
+                                .id(remote.inputGeneration)
                                 .frame(width: 184, height: 28)
                         }
                         #endif
@@ -563,16 +732,57 @@ struct Desktop: View {
             .buttonStyle(.bordered)
             .padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).padding(8)
         }
+        .disabled(remote.actionToken != nil)
+        .allowsHitTesting(remote.actionToken == nil)
+        .overlay {
+            if let token = remote.actionToken {
+                ZStack {
+                    Color.black.opacity(0.42).ignoresSafeArea()
+                        .onTapGesture { remote.endActions(token: token) }
+                    ScrollView {
+                        RemoteActions(remote: remote, token: token, onClose: { remote.endActions(token: token) })
+                            .padding(16)
+                    }
+                    .frame(maxWidth: 530, maxHeight: 570)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                    .padding(12)
+                }
+                .id(token)
+            }
+        }
+        .onDisappear { remote.releaseInputs() }
+        #if os(macOS)
+        .onChange(of: remote.inputGeneration) { _ in
+            typing = false
+            inputHint = ""
+        }
+        #endif
     }
 
     private var textSender: some View {
-        HStack {
-            TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(1...3)
-            Button("发送") {
-                remote.input(.text(draft))
-                draft = ""
-            }.disabled(draft.isEmpty || draft.utf8.count > 16384)
+        let generation = remote.inputGeneration
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).lineLimit(1...3)
+                    .onChange(of: draft) { _ in draftHint = "" }
+                Button("发送") {
+                    do {
+                        if try remote.sendDraft(draft, generation: generation) {
+                            draft = ""
+                            draftHint = ""
+                        } else {
+                            draftHint = "输入目标已变化，请核对连接后重试"
+                        }
+                    } catch {
+                        draftHint = error.localizedDescription
+                    }
+                }.disabled(draft.isEmpty)
+            }
+            if !draftHint.isEmpty {
+                Text(draftHint).font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }.frame(maxWidth: 310)
     }
 
@@ -648,7 +858,7 @@ struct Trackpad: View {
             Text("单指移动 · 双指滚动")
                 .font(.callout)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay { MobileTouchSurface(surface: .trackpad, send: remote.input) }
+                .overlay { MobileTouchSurface(surface: .trackpad, send: remote.routedInput) }
             #else
             Text("滑动移动光标").frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())

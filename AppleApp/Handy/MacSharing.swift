@@ -29,16 +29,20 @@ extension MacReceiver: MacListener {}
 struct MacSharingAccess {
     let display, control: Bool
     let folder: URL?
+    var deviceFiles = false
+    var fileWrite = false
 
     func canStart(screen: @autoclosure () -> Bool, input: @autoclosure () -> Bool) -> Bool {
-        (display || control || folder != nil) && (!display || screen()) && (!control || input())
+        (display || control || folder != nil || deviceFiles) && (!display || screen()) && (!control || input())
     }
 
     var permissions: String {
         var access = [String]()
         if display { access.append("查看主屏幕") }
         if control { access.append(display ? "使用键鼠和文字输入（可单独控制）" : "使用键鼠和文字输入（不共享画面）") }
-        if let folder { access.append("列出、下载和新增「\(folder.lastPathComponent)」中的文件") }
+        let permission = fileWrite ? "浏览、下载并新增文件" : "浏览和下载文件（只读）"
+        if deviceFiles { access.append("在本机可访问的卷中" + permission) }
+        if let folder { access.append("在「\(folder.lastPathComponent)」及子目录中" + permission) }
         return access.joined(separator: "，")
     }
 
@@ -53,6 +57,8 @@ struct MacSharingAccess {
 
 struct MacHostSetup {
     let sharedFolder: URL?
+    var deviceFiles = false
+    var fileWrite = false
     let allowDisplay: Bool
     let allowInput: Bool
     let controllerSize: MacReceiver.ControllerSize
@@ -70,7 +76,8 @@ struct MacHostSetup {
             identity = try MacHostIdentity()
             try Devices.add("host-tls", JSONEncoder().encode(identity))
         }
-        return try MacReceiver(identity: identity, sharedFolder: sharedFolder, allowDisplay: allowDisplay,
+        return try MacReceiver(identity: identity, sharedFolder: sharedFolder,
+                               deviceFiles: deviceFiles, fileWrite: fileWrite, allowDisplay: allowDisplay,
                                allowInput: allowInput, controllerSize: controllerSize,
                                readCursor: readCursor, capture: capture, input: input, event: event)
     }
@@ -86,6 +93,8 @@ private final class Sharing: ObservableObject {
     @Published var control = false
     @Published var display = true
     @Published var folder: URL?
+    @Published var deviceFiles = false
+    @Published var fileWrite = false
     @Published var transfers = 0
     @Published private(set) var metrics: MacHostMetrics?
     @Published private(set) var synthetic = false
@@ -102,7 +111,10 @@ private final class Sharing: ObservableObject {
 
     init(open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) { self.open = open }
 
-    var access: MacSharingAccess { MacSharingAccess(display: display, control: control, folder: folder) }
+    var access: MacSharingAccess {
+        MacSharingAccess(display: display, control: control, folder: folder,
+                         deviceFiles: deviceFiles, fileWrite: fileWrite)
+    }
 
     var indicator: String {
         if resizing { return "正在等待主设备确认新画面" }
@@ -143,10 +155,11 @@ private final class Sharing: ObservableObject {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "选择传输文件夹"
-        panel.message = "已批准的电脑可以列出和下载此目录的普通文件，也可以上传。建议新建空文件夹。"
+        panel.message = "本轮批准的主设备可浏览此目录及子目录，下载普通文件。上传需另行开启。"
         panel.begin { [weak self] result in
             guard result == .OK, self?.receiver == nil else { return }
             self?.folder = panel.url
+            self?.fileWrite = false
         }
     }
 
@@ -155,6 +168,8 @@ private final class Sharing: ObservableObject {
         if synthetic {
             control = false
             folder = nil
+            deviceFiles = false
+            fileWrite = false
         }
         self.synthetic = synthetic
         guard synthetic || access.canStart(screen: CGPreflightScreenCaptureAccess(), input: AXIsProcessTrusted()) else {
@@ -162,7 +177,9 @@ private final class Sharing: ObservableObject {
             return
         }
         do {
-            let setup = MacHostSetup(sharedFolder: synthetic ? nil : folder, allowDisplay: synthetic || display,
+            let setup = MacHostSetup(sharedFolder: synthetic ? nil : folder,
+                                     deviceFiles: !synthetic && deviceFiles, fileWrite: !synthetic && fileWrite,
+                                     allowDisplay: synthetic || display,
                                      allowInput: synthetic || control,
                                      controllerSize: { [weak self] in self?.controllerSize() },
                                      readCursor: { [weak self] in self?.readCursor() },
@@ -222,6 +239,8 @@ private final class Sharing: ObservableObject {
         synthetic = false
         control = false
         folder = nil
+        deviceFiles = false
+        fileWrite = false
         transfers = 0
         metrics = nil
         note = "接收已关闭"
@@ -279,12 +298,17 @@ private final class Sharing: ObservableObject {
             controllerOnly = false
             return
         }
-        guard approved, control, AXIsProcessTrusted(),
-              controllerOnly || (display && CGPreflightScreenCaptureAccess()),
-              displayID == CGMainDisplayID(), dimensions.width > 0 else { return }
-        let bounds = CGDisplayBounds(CGMainDisplayID())
-        // The physical display may change before the next sample reaches MacReceiver.
-        if !controllerOnly, bounds != capturedBounds { return releaseHeldInputs() }
+        guard approved, control, AXIsProcessTrusted() else { return }
+        let current = CGMainDisplayID()
+        guard controllerOnly || (display && CGPreflightScreenCaptureAccess()),
+              displayID == current, dimensions.width > 0, dimensions.height > 0 else { return releaseHeldInputs() }
+        let bounds = CGDisplayBounds(current)
+        // Equal logical bounds can conceal a changed Retina pixel mode before the next capture.
+        if !controllerOnly {
+            guard bounds == capturedBounds, let mode = CGDisplayCopyDisplayMode(current),
+                  dimensions == CGSize(width: mode.pixelWidth, height: mode.pixelHeight)
+            else { return releaseHeldInputs() }
+        }
         func point(_ x: Int, _ y: Int) -> CGPoint {
             CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / dimensions.width,
                     y: bounds.minY + CGFloat(y) * bounds.height / dimensions.height)
@@ -524,7 +548,8 @@ private struct ActiveSharing: View {
                 Text(sharing.permissions).font(.headline)
                 Text((sharing.resizing ? sharing.indicator : sharing.note) + " · TCP 47993")
                 if let folder = sharing.folder, !sharing.synthetic {
-                    Text("传输目录  \(folder.path)").lineLimit(2).truncationMode(.middle)
+                    Label("传输目录  \(folder.path)", systemImage: "folder")
+                        .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                 }
                 if sharing.synthetic {
                     if sharing.metrics?.firstAckMS != nil {
@@ -543,7 +568,10 @@ private struct ActiveSharing: View {
                     Text("对方选择「纯文字输入」时也拥有键鼠权限，请只批准可信设备。").font(.caption)
                 }
                 if sharing.transfers > 0 {
-                    Label("正在进行 \(sharing.transfers) 个文件操作", systemImage: "arrow.up.arrow.down")
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("文件传输 · 正在处理 \(sharing.transfers) 个请求").monospacedDigit()
+                    }
                 }
             }
             if let (id, name, code) = sharing.review {
@@ -679,12 +707,32 @@ private struct HostPermissions: View {
                 if !sharing.display {
                     Text("只需控制时请勾选键鼠和文字输入。对方能操作此 Mac，收不到屏幕画面。").font(.caption)
                 }
+            }
+            Section("文件传输") {
+                Text("仅本轮批准的主设备可访问。停止接收后，文件授权随即失效。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Button(sharing.folder == nil ? "选择传输文件夹…" : "更换传输文件夹…") { sharing.chooseFolder() }
                 if let folder = sharing.folder {
-                    Button("关闭文件共享") { sharing.folder = nil }
-                    Text("传输目录  \(folder.path)").lineLimit(2).truncationMode(.middle)
-                    Text("对方可以列出、下载和新增普通文件。不会共享隐藏文件和子目录。").font(.caption)
+                    Button("移除传输文件夹") { sharing.folder = nil; sharing.fileWrite = false }
+                    Label("传输目录  \(folder.path)", systemImage: "folder")
+                        .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
+                    Text("允许浏览所选目录及子目录。旧版仅能访问该目录第一层的普通文件。").font(.caption)
                 }
+                Toggle("允许本轮浏览此 Mac 的本地卷", isOn: $sharing.deviceFiles)
+                    .onChange(of: sharing.deviceFiles) { _ in sharing.fileWrite = false }
+                if sharing.deviceFiles {
+                    Label("主设备可浏览和下载当前用户能访问的个人文件。隐藏项、链接和网络卷不开放。",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+                if sharing.deviceFiles || sharing.folder != nil {
+                    Toggle("允许上传新文件", isOn: $sharing.fileWrite)
+                    Label(sharing.fileWrite ? "允许在可写目录新增文件。同名文件自动编号，保留原件。" :
+                          "当前只读，可浏览和下载文件。", systemImage: sharing.fileWrite ? "arrow.up.doc" : "lock")
+                        .font(.caption)
+                } else { Text("文件传输已关闭。").font(.caption).foregroundStyle(.secondary) }
+            }
+            Section {
                 Button("开始接收") { sharing.start(synthetic: false) }
                     .disabled(!sharing.access.canStart(screen: screen, input: input))
                 Text("仅在可信网络开启。授权持续到停止接收，期间该设备可重新连接。").font(.caption)

@@ -32,13 +32,24 @@ public enum TransferError: LocalizedError, Equatable {
 public struct PCFileEntry: Identifiable, Equatable, Sendable {
     public let name: String
     public let size: Int64
-    public var id: Data { Data(name.utf8) }
+    public let isDirectory: Bool
+    public let root: PCFileLocation?
+    public var id: Data { Data((root?.root ?? name).utf8) }
 
-    init(_ name: String, size: Int64) throws {
+    init(_ name: String, size: Int64, directory: Bool = false) throws {
         guard Self.valid(name) else { throw TransferError.invalidName }
-        guard size >= 0 else { throw TransferError.size }
+        guard size >= 0, !directory || size == 0 else { throw TransferError.size }
         self.name = name
         self.size = size
+        isDirectory = directory
+        root = nil
+    }
+
+    init(root: PCFileLocation) {
+        name = root.label
+        size = 0
+        isDirectory = true
+        self.root = root
     }
 
     static let temporaryPrefix = ".lanremote-tmp-"
@@ -55,8 +66,9 @@ public struct PCFileEntry: Identifiable, Equatable, Sendable {
               last != " ", last != ".", !name.lowercased().hasPrefix(temporaryPrefix),
               !name.unicodeScalars.contains(where: { $0.value < 32 || "<>:\"/\\|?*".unicodeScalars.contains($0) })
         else { return false }
-        let stem = String(name.unicodeScalars.prefix(while: { $0 != "." }))
-        return !reserved.contains(stem.trimmingCharacters(in: .whitespaces).lowercased())
+        var stem = name.unicodeScalars.prefix(while: { $0 != "." })
+        while let last = stem.last, CharacterSet.whitespacesAndNewlines.contains(last) { stem.removeLast() }
+        return !reserved.contains(String(stem).lowercased())
     }
 }
 
@@ -64,6 +76,47 @@ public struct PCFilePage: Sendable {
     public let entries: [PCFileEntry]
     public let more: Bool
     static let limit = 64
+}
+
+/// Opaque root ID plus individual validated names. Display labels are never parsed as paths.
+public struct PCFileLocation: Equatable, Sendable {
+    public let root: String
+    public let label: String
+    public let writable: Bool
+    public let path: [String]
+
+    init(root: String, label: String, writable: Bool, path: [String] = []) throws {
+        guard (1...48).contains(root.utf8.count), root.utf8.allSatisfy({
+            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
+        }), (1...255).contains(label.utf16.count), !label.unicodeScalars.contains(where: {
+            CharacterSet.controlCharacters.contains($0)
+        }), path.count <= 64, path.allSatisfy(PCFileEntry.valid),
+        path.joined(separator: "/").utf8.count <= 8192 else { throw TransferError.invalidName }
+        self.root = root
+        self.label = label
+        self.writable = writable
+        self.path = path
+    }
+
+    public func child(_ name: String) throws -> PCFileLocation {
+        try PCFileLocation(root: root, label: label, writable: writable, path: path + [name])
+    }
+
+    public func ancestor(_ count: Int) throws -> PCFileLocation {
+        guard (0...path.count).contains(count) else { throw TransferError.invalidName }
+        return try PCFileLocation(root: root, label: label, writable: writable, path: Array(path.prefix(count)))
+    }
+
+    func request(_ type: String) -> [String: Any] {
+        ["type": type, "root": root, "path": path]
+    }
+}
+
+public struct PCFileListing: Sendable {
+    public let location: PCFileLocation?
+    public let page: PCFilePage
+    public let device: Bool
+    public let writable: Bool
 }
 
 private func regular(_ info: stat) -> Bool {
@@ -77,8 +130,7 @@ private func matches(_ lhs: stat, _ rhs: stat) -> Bool {
         lhs.st_mtimespec.tv_nsec == rhs.st_mtimespec.tv_nsec
 }
 
-/// The directory descriptor stays pinned across every read, write and publish.
-/// Nothing in a protocol message can select a parent folder.
+/// All peer-supplied components are opened relative to an already pinned descriptor.
 final class TransferDirectory: @unchecked Sendable {
     let fd: Int32
 
@@ -102,8 +154,38 @@ final class TransferDirectory: @unchecked Sendable {
     }
 
     #if os(macOS)
-    func page(_ offset: Int) throws -> PCFilePage {
+    private init(owning descriptor: Int32) { fd = descriptor }
+
+    func volumeAccess() throws -> (local: Bool, writable: Bool) {
+        var info = statfs()
+        guard fstatfs(fd, &info) == 0 else { throw TransferError.unavailable }
+        return (info.f_flags & UInt32(MNT_LOCAL) != 0, info.f_flags & UInt32(MNT_RDONLY) == 0)
+    }
+
+    private func folder(_ info: stat, parent: stat, name: String) -> Bool {
+        // Bound each tree to one file system. Other local volumes have their own grant.
+        info.st_mode & S_IFMT == S_IFDIR && info.st_dev == parent.st_dev &&
+            info.st_flags & UInt32(UF_HIDDEN) == 0 && name.lowercased() != "keychains"
+    }
+
+    func child(_ name: String) throws -> TransferDirectory {
+        guard PCFileEntry.shareable(name) else { throw TransferError.invalidName }
+        var parent = stat(), before = stat(), after = stat()
+        guard fstat(fd, &parent) == 0,
+              fstatat(fd, name, &before, AT_SYMLINK_NOFOLLOW) == 0,
+              folder(before, parent: parent, name: name) else { throw TransferError.unavailable }
+        let descriptor = openat(fd, name, O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY)
+        guard descriptor >= 0 else { throw TransferError.unavailable }
+        let opened = TransferDirectory(owning: descriptor)
+        guard fstat(opened.fd, &after) == 0, folder(after, parent: parent, name: name),
+              before.st_ino == after.st_ino else { throw TransferError.modified }
+        return opened
+    }
+
+    func page(_ offset: Int, tree: Bool = false) throws -> PCFilePage {
         guard (0...Int(Int32.max)).contains(offset) else { throw TransferError.protocolViolation }
+        var parent = stat()
+        guard fstat(fd, &parent) == 0 else { throw TransferError.unavailable }
         // Use an independent open file description so simultaneous pages don't share a seek offset.
         let copy = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard copy >= 0 else { throw TransferError.unavailable }
@@ -122,10 +204,20 @@ final class TransferDirectory: @unchecked Sendable {
             }
             guard let name, PCFileEntry.shareable(name) else { continue }
             var info = stat()
-            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, regular(info) else { continue }
-            items.append((try PCFileEntry(name, size: info.st_size), info.st_mtimespec))
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            if tree && folder(info, parent: parent, name: name) {
+                items.append((try PCFileEntry(name, size: 0, directory: true), info.st_mtimespec))
+            } else if regular(info) {
+                items.append((try PCFileEntry(name, size: info.st_size), info.st_mtimespec))
+            }
         }
         items.sort { a, b in
+            if tree {
+                if a.entry.isDirectory != b.entry.isDirectory { return a.entry.isDirectory }
+                let first = a.entry.name.lowercased(), second = b.entry.name.lowercased()
+                if first != second { return first.utf8.lexicographicallyPrecedes(second.utf8) }
+                return a.entry.name.utf8.lexicographicallyPrecedes(b.entry.name.utf8)
+            }
             if a.date.tv_sec != b.date.tv_sec { return a.date.tv_sec > b.date.tv_sec }
             if a.date.tv_nsec != b.date.tv_nsec { return a.date.tv_nsec > b.date.tv_nsec }
             return a.entry.name.utf8.lexicographicallyPrecedes(b.entry.name.utf8)
@@ -135,6 +227,93 @@ final class TransferDirectory: @unchecked Sendable {
     }
     #endif
 }
+
+#if os(macOS)
+/// Created for a single listener, never persisted. Device roots are discovered
+/// lazily after a signed request from the primary approved key.
+final class MacFileShare: @unchecked Sendable {
+    private struct Root {
+        let location: PCFileLocation
+        let directory: TransferDirectory
+    }
+
+    let device: Bool
+    let writable: Bool
+    private let transfer: Root?
+    var legacy: Bool { transfer != nil }
+    private let volumes: () -> [URL]
+    private let lock = NSLock()
+    private var pinned: [Root]?
+
+    init(folder: URL?, device: Bool, writable: Bool,
+         volumes: @escaping () -> [URL] = MacFileShare.localVolumes) throws {
+        guard device || folder != nil else { throw TransferError.permission }
+        self.device = device
+        self.volumes = volumes
+        if let folder {
+            let directory = try TransferDirectory(folder)
+            let access = try directory.volumeAccess()
+            let location = try PCFileLocation(root: "transfer", label: "传输目录",
+                                              writable: writable && access.writable)
+            transfer = Root(location: location, directory: directory)
+        } else { transfer = nil }
+        // A transfer-only client lists the directory immediately and relies on the greeting.
+        self.writable = writable && (device || transfer?.location.writable == true)
+    }
+
+    private static func localVolumes() -> [URL] {
+        let fm = FileManager.default
+        let mounted = fm.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsLocalKey],
+                                           options: [.skipHiddenVolumes]) ?? []
+        let local = mounted.filter { (try? $0.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true }
+        return [fm.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/", isDirectory: true)] + local
+    }
+
+    private func catalog() throws -> [Root] {
+        try lock.withLock {
+            if let pinned { return pinned }
+            var roots = [Root]()
+            if let transfer { roots.append(transfer) }
+            if device {
+                for url in volumes() {
+                    try Task.checkCancellation()
+                    if roots.count == PCFilePage.limit { break }
+                    let path = url.standardizedFileURL.path
+                    let id = "mac_" + SHA256.hash(data: Data(path.utf8)).prefix(16).hex
+                    guard !roots.contains(where: { $0.location.root == id }),
+                          let directory = try? TransferDirectory(url),
+                          let access = try? directory.volumeAccess(), access.local else { continue }
+                    let label = path == "/" ? "Mac 启动磁盘" : url.lastPathComponent
+                    guard let location = try? PCFileLocation(root: id, label: label,
+                                                            writable: writable && access.writable) else { continue }
+                    roots.append(Root(location: location, directory: directory))
+                }
+            }
+            guard !roots.isEmpty else { throw TransferError.unavailable }
+            pinned = roots
+            return roots
+        }
+    }
+
+    func roots() throws -> [PCFileLocation] { try catalog().map(\.location) }
+
+    func directory(root: String, path: [String], writing: Bool) throws -> TransferDirectory {
+        try Task.checkCancellation()
+        _ = try PCFileLocation(root: root, label: root, writable: false, path: path)
+        let choice: Root?
+        if root == "transfer" { choice = transfer }
+        else if device { choice = try catalog().first { $0.location.root == root } }
+        else { choice = nil }
+        guard let choice, !writing || choice.location.writable else { throw TransferError.permission }
+        var directory = choice.directory
+        for component in path {
+            try Task.checkCancellation()
+            directory = try directory.child(component)
+        }
+        return directory
+    }
+}
+#endif
 
 final class TransferSource {
     let entry: PCFileEntry
@@ -203,7 +382,14 @@ final class TransferSink {
     }
 
     deinit {
-        if !published { unlinkat(directory.fd, temporary, 0) }
+        // If the local user replaced the name while this transfer was running,
+        // cancellation must not remove that unrelated file.
+        var held = stat(), path = stat()
+        if !published, fstat(file.fileDescriptor, &held) == 0,
+           fstatat(directory.fd, temporary, &path, AT_SYMLINK_NOFOLLOW) == 0,
+           held.st_dev == path.st_dev, held.st_ino == path.st_ino {
+            unlinkat(directory.fd, temporary, 0)
+        }
     }
 
     func append(_ data: Data) throws {
@@ -228,12 +414,9 @@ final class TransferSink {
         guard fstat(file.fileDescriptor, &held) == 0, held.st_size == size,
               fstatat(directory.fd, temporary, &path, AT_SYMLINK_NOFOLLOW) == 0, matches(held, path)
         else { throw TransferError.modified }
-        let ext = (name as NSString).pathExtension
-        let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
-        let suffix = ext.isEmpty ? "" : "." + ext
         for index in 0..<10000 {
             try Task.checkCancellation()
-            let candidate = index == 0 ? name : "\(stem) (\(index))\(suffix)"
+            let candidate = index == 0 ? name : numbered(index)
             guard PCFileEntry.valid(candidate) else { throw TransferError.invalidName }
             if renameatx_np(directory.fd, temporary, directory.fd, candidate, UInt32(RENAME_EXCL)) == 0 {
                 published = true
@@ -242,5 +425,16 @@ final class TransferSink {
             if errno != EEXIST { throw TransferError.storage }
         }
         throw TransferError.conflict
+    }
+
+    private func numbered(_ index: Int) -> String {
+        let marker = " (\(index))"
+        let ext = (name as NSString).pathExtension
+        var suffix = ext.isEmpty ? "" : "." + ext
+        if marker.utf16.count + suffix.utf16.count > 253 { suffix = "" }
+        var stem = suffix.isEmpty ? name : (name as NSString).deletingPathExtension
+        let available = 255 - marker.utf16.count - suffix.utf16.count
+        while stem.utf16.count > available { stem.unicodeScalars.removeLast() }
+        return stem + marker + suffix
     }
 }
