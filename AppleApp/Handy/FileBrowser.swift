@@ -45,6 +45,7 @@ final class FileBrowserModel: ObservableObject {
     @Published private var phase = Phase.idle
     @Published private(set) var unconfirmedName: String?
     @Published private(set) var status = ""
+    @Published private(set) var certificateChange: PCFingerprintChange?
     @Published private(set) var hasError = false
     @Published private(set) var progress: (completed: Int64, total: Int64)?
     private var operation: Task<Void, Never>?
@@ -195,6 +196,7 @@ final class FileBrowserModel: ObservableObject {
             catch {
                 if let transfer = error as? TransferError, transfer == .permission { model.writable = false }
                 model.hasError = !Task.isCancelled
+                if !model.closed && !Task.isCancelled { model.certificateChange = error as? PCFingerprintChange }
                 return receipt + "。列表尚未刷新。"
             }
             return receipt
@@ -205,6 +207,7 @@ final class FileBrowserModel: ObservableObject {
                      action: @escaping @MainActor (FileBrowserModel, @escaping FileProgress) async throws -> String) {
         guard !busy, !closed else { return }
         self.phase = phase
+        certificateChange = nil
         progress = nil
         hasError = false
         status = title
@@ -238,12 +241,17 @@ final class FileBrowserModel: ObservableObject {
                 }
             } catch {
                 self.hasError = true
-                self.status = (error as? TransferError)?.errorDescription ?? "文件不可用或连接失败，请刷新重试"
+                if !self.closed && !Task.isCancelled { self.certificateChange = error as? PCFingerprintChange }
+                self.status = self.certificateChange?.description ?? (error as? TransferError)?.errorDescription
+                    ?? "文件不可用或连接失败，请刷新重试"
             }
         }
     }
 
-    func cancel() { operation?.cancel() }
+    func cancel() {
+        certificateChange = nil
+        operation?.cancel()
+    }
 
     func close() {
         closed = true
@@ -380,6 +388,9 @@ struct FileBrowser: View {
             }
             .font(.callout)
             .foregroundStyle(model.hasError ? warning : muted)
+            if let change = model.certificateChange {
+                FingerprintReview(change: change)
+            }
             if model.busy { transferProgress }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

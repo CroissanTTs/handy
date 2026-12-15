@@ -11,6 +11,7 @@ public final class PCHelloCheck {
     private var link: NWConnection?
     private var timeout: Task<Void, Never>?
     private var reportTimeout: Task<Void, Never>?
+    private var terminalReport: String?
     private var attempt: PCCheckAttempt?
     private var preference = PCPathPreference.system
     private var began: TimeInterval = 0
@@ -89,7 +90,7 @@ public final class PCHelloCheck {
         began = ProcessInfo.processInfo.systemUptime
         connection.pathUpdateHandler = { [weak self, weak connection] path in
             MainActor.assumeIsolated {
-                guard let self, let connection, self.link === connection else { return }
+                guard let self, let connection, self.link === connection, self.terminalReport == nil else { return }
                 self.attempt?.observe(path, requested: connection.endpoint)
                 guard !self.hasTCP, self.step != .hello, self.step != .checkedHello else { return }
                 self.reached(self.openingStep.pathUpdate(path.status, reason: path.unsatisfiedReason))
@@ -151,8 +152,8 @@ public final class PCHelloCheck {
         }
     }
 
-    // The report is optional and available only after readiness. Bound the wait so a
-    // missing callback cannot hold the plain socket open or extend the hello deadline.
+    // A report is normally only available after readiness. Treat a missing one
+    // as unknown. Bound the wait even for a connection that has already failed.
     private func requestReport(_ connection: NWConnection) {
         reportTimeout = Task { [weak self, weak connection] in
             do { try await Task.sleep(nanoseconds: 200_000_000) }
@@ -176,7 +177,8 @@ public final class PCHelloCheck {
             attempt?.established(usedProxy: report.usedProxy, proxyConfigured: report.proxyConfigured,
                                  previousAttempts: report.previousAttemptCount)
         }
-        if attempt?.kind == .plain { finish("本机普通 TCP 已建立，尚未验证对端服务") }
+        if let reason = terminalReport { finish(reason) }
+        else if attempt?.kind == .plain { finish("本机普通 TCP 已建立，尚未验证对端服务") }
         else { readHello(connection) }
     }
 
@@ -203,7 +205,15 @@ public final class PCHelloCheck {
         if case .posix(.ECONNREFUSED) = error { attempt?.refused = true }
         if waiting { attempt?.waiting(issue.step, error: error) }
         reached(issue.step)
-        if let reason = issue.failure { finish(reason) }
+        if let reason = issue.failure {
+            guard !waiting, let link, attempt?.kind == .secure, attempt?.refused == false,
+                  step == .beforeCertificate || step == .tcp || step == .waiting else { return finish(reason) }
+            // The failed TLS connection cannot proceed to hello. Ask only this
+            // connection, never the preceding plain TCP socket or a new one.
+            timeout?.cancel()
+            terminalReport = reason
+            requestReport(link)
+        }
     }
 
     private func readHeader(_ data: Data?, error: NWError?) {
@@ -266,6 +276,7 @@ public final class PCHelloCheck {
         timeout = nil
         reportTimeout?.cancel()
         reportTimeout = nil
+        terminalReport = nil
         link?.cancel()
         link = nil
         fingerprint = nil

@@ -55,6 +55,42 @@ private final class PCTransportMarker: NWProtocolFramerImplementation {
     func cleanup(framer: NWProtocolFramer.Instance) {}
 }
 
+/// Transient evidence, never a trust decision. Keep both values out of logs,
+/// status messages, retry summaries and Codable state.
+public struct PCFingerprintChange: LocalizedError, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let saved: String
+    public let received: String
+
+    public init?(saved: String, received: String) {
+        func fullDigest(_ value: String) -> Bool {
+            value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
+        guard fullDigest(saved), fullDigest(received), saved != received else { return nil }
+        self.saved = saved
+        self.received = received
+    }
+
+    public var description: String { "证书指纹已变更，已停止连接" }
+    public var debugDescription: String { description }
+    public var errorDescription: String? { description }
+}
+
+/// The Network queue completes certificate checks before the async channel
+/// can exchange application messages. Never return the rejected leaf as valid.
+final class PCLeafCheck {
+    private let lock = NSLock()
+    private var result: PCTransport.Verification?
+    var verified: Bool { lock.withLock { result?.fingerprint != nil } }
+    var rejected: Bool { lock.withLock { result != nil && result?.fingerprint == nil } }
+    var change: PCFingerprintChange? {
+        lock.withLock {
+            guard case .mismatch(let value) = result else { return nil }
+            return value
+        }
+    }
+    func verify(_ value: PCTransport.Verification) { lock.withLock { result = value } }
+}
+
 /// A fresh certificate check is required on every PC channel, including file connections.
 enum PCTransport {
     static let splitALPN = "handy-pc-v4"
@@ -67,7 +103,7 @@ enum PCTransport {
     }
 
     enum Verification {
-        case unavailable, mismatch, accepted(String)
+        case unavailable, mismatch(PCFingerprintChange), accepted(String)
 
         var fingerprint: String? {
             if case .accepted(let fingerprint) = self { return fingerprint }
@@ -91,9 +127,17 @@ enum PCTransport {
             guard let chain = SecTrustCopyCertificateChain(reference) as? [SecCertificate],
                   let leaf = chain.first else { verified(.unavailable); return done(false) }
             let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).hex
-            let valid = actual == pin || (pair && pin == nil)
-            verified(valid ? .accepted(actual) : .mismatch)
-            done(valid)
+            if actual == pin || (pair && pin == nil) {
+                verified(.accepted(actual))
+                done(true)
+            } else {
+                if let pin, let change = PCFingerprintChange(saved: pin, received: actual) {
+                    verified(.mismatch(change))
+                } else {
+                    verified(.unavailable)
+                }
+                done(false)
+            }
         }, queue)
         let parameters = preference.parameters(host: host, tls: tls)
         if let connected {

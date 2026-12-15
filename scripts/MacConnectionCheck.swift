@@ -1,4 +1,10 @@
+import AppKit
 import CryptoKit
+
+/// A hidden, in-process window for the same focus checks as the production client.
+private final class ProbeWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+}
 import Foundation
 import OfficeDisplayCore
 
@@ -101,7 +107,13 @@ struct MacConnectionCheck {
         let remote = Remote(store: MemoryStore.self, preferences: preferences, port: port,
                             limits: .init(approvalSeconds: test == "approval" ? 1 : 10,
                                           firstFrameSeconds: test == "first_frame" ? 1 : 10))
-        defer { remote.disconnect() }
+        let application = NSApplication.shared
+        application.setActivationPolicy(.prohibited)
+        application.finishLaunching()
+        let window = ProbeWindow(contentRect: NSRect(x: 0, y: 0, width: 80, height: 80),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+        remote.controllerWindow = window
+        defer { remote.disconnect(); withExtendedLifetime(window) {} }
         let temporary = !["pin", "pin_port", "pin_preferred", "permanent", "wrong_port"].contains(test)
         if test == "permanent" { MemoryStore.saved = nil }
         let oldBinding = MemoryStore.saved
@@ -319,6 +331,12 @@ struct MacConnectionCheck {
                         MemoryStore.reads == reads + 2, "Reopening required a second pair or duplicate lookup")
         } else {
             try require(MemoryStore.writes == 0 && MemoryStore.saved == oldBinding, "Mismatched pin overwritten")
+            if test == "pin" {
+                try require(remote.certificateChange?.saved == oldBinding &&
+                            remote.certificateChange?.received.count == 64, "Missing local comparison")
+                remote.address = "changed.invalid"
+                try require(remote.certificateChange == nil, "Stale certificate comparison")
+            }
             if test == "wrong_port" {
                 try require(MemoryStore.reads == 0 && steps == [.address], "Unsupported port reached identity")
             } else {
@@ -341,6 +359,9 @@ struct MacConnectionCheck {
             return
         }
         let firstOnly = test == "compare_cancel"
+        if test.hasPrefix("compare_cancel") {
+            try require(!remote.canRetryDirect && remote.prepareDirectRetry() == nil, "Cancelled comparison offered a retry")
+        }
         try require(attempts.map(\.kind) == (firstOnly ? [.plain] : [.plain, .secure]), "Wrong attempt order")
         if !test.hasPrefix("compare_cancel") {
             try require(remote.status.contains("两次对照已结束"), "Missing final count")

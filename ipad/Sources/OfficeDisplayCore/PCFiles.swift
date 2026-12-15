@@ -144,15 +144,18 @@ public struct PCFiles {
     private let port: UInt16
     private let preference: PCPathPreference
     public let browser: Bool
+    private let reportCertificateChanges: Bool
 
     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
-                preference: PCPathPreference = .system, browser: Bool = true) {
+                preference: PCPathPreference = .system, browser: Bool = true,
+                reportCertificateChanges: Bool = false) {
         self.host = host
         self.pin = pin
         self.identity = identity
         self.port = port
         self.preference = preference
         self.browser = browser
+        self.reportCertificateChanges = reportCertificateChanges
     }
 
     private func withChannel<T>(_ codec: PCChannel = .files,
@@ -163,9 +166,9 @@ public struct PCFiles {
             throw TransferError.identity
         }
         let queue = DispatchQueue(label: "handy.files", qos: .utility)
-        let trust = LeafCheck()
+        let trust = PCLeafCheck()
         let link = PCTransport.client(host: host, port: port, pin: pin, preference: preference, queue: queue) {
-            trust.verify($0.fingerprint)
+            trust.verify($0)
         }
         let channel = PCStream(link)
         link.start(queue: queue)
@@ -184,17 +187,10 @@ public struct PCFiles {
             throw TransferError.uploadUnconfirmed
         } catch {
             try Task.checkCancellation()
+            if reportCertificateChanges, let change = trust.change { throw change }
             if trust.rejected { throw TransferError.identity }
             throw error
         }
-    }
-
-    private final class LeafCheck {
-        private let lock = NSLock()
-        private var result: Bool?
-        var verified: Bool { lock.withLock { result == true } }
-        var rejected: Bool { lock.withLock { result == false } }
-        func verify(_ fingerprint: String?) { lock.withLock { result = fingerprint != nil } }
     }
 
     public func list(offset: Int = 0) async throws -> PCFilePage {

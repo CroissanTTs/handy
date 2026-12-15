@@ -42,6 +42,21 @@ public struct PCCheckAttempt: Sendable, Identifiable {
         self.preference = preference
     }
 
+    /// Only a positive report from this exact TLS attempt can offer a retry.
+    /// An unavailable report, a configured proxy or a TCP-only proxy is insufficient.
+    public static func canRetryDirect(_ attempts: [Self], address: String, comparedHost: String?,
+                                      preference: PCPathPreference) -> Bool {
+        guard preference == .system, let comparedHost, PCDestination.validated(address) == comparedHost,
+              PCPathPreference.supportsDirect(comparedHost), attempts.count == 2,
+              attempts.allSatisfy({ !$0.cancelled && !$0.refused && $0.preference == .system }),
+              attempts[0].kind == .plain, attempts[0].lastStep == .plainConnected,
+              attempts[1].kind == .secure, attempts[1].proxy == .used else { return false }
+        switch attempts[1].lastStep {
+        case .tcp, .waiting, .connectedTCP, .beforeCertificate: return true
+        default: return false
+        }
+    }
+
     /// The plain connection's establishment report cannot establish the route of the TLS one.
     public static func explanation(_ attempts: [Self]) -> String? {
         guard attempts.count == 2, attempts[0].kind == .plain, attempts[1].kind == .secure,

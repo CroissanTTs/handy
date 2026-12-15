@@ -1,5 +1,6 @@
 #if os(macOS)
 import Network
+import CryptoKit
 import XCTest
 @testable import OfficeDisplayCore
 
@@ -154,6 +155,61 @@ final class MacReceiverTests: XCTestCase {
         XCTAssertEqual([sent.fullFrames, sent.earlyCursorFrames, sent.earlyEditFrames, sent.tileFrames], [1, 1, 1, 1])
         XCTAssertEqual(sent.mediaBytes, sent.lastJPEGBytes + 24 + sent.earlyEditBytes)
         XCTAssertEqual(sent.peakPendingFrames, 1)
+    }
+
+    @MainActor
+    func testChangedCertificateStopsBeforeApprovalAndKeepsOnlyLocalComparison() async throws {
+        let identity = try MacHostIdentity()
+        var previous = Array(identity.fingerprint.utf8)
+        previous[32] = previous[32] == 48 ? 49 : 48
+        let expected = String(decoding: previous, as: UTF8.self)
+        let listening = expectation(description: "Local listener")
+        var port: UInt16?
+        let host = try MacReceiver(identity: identity, loopback: true, capture: {
+            XCTFail("Certificate mismatch started capture")
+            throw CancellationError()
+        }, input: { if $0 != nil { XCTFail("Unexpected input") } }, event: {
+            switch $0 {
+            case .listening(let p): port = p; listening.fulfill()
+            case .failed, .review, .authorized, .sharing, .controlling: XCTFail("Unexpected session")
+            default: break
+            }
+        })
+        host.start()
+        defer { host.stop() }
+        await fulfillment(of: [listening], timeout: 4)
+        let end = expectation(description: "Fail closed")
+        var change: PCFingerprintChange?
+        var count = 0
+        let client = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(port), pin: expected,
+                                  identity: Curve25519.Signing.PrivateKey(), mode: .desktop, pair: false,
+                                  validateBinding: { XCTFail("Unexpected recovery"); return false },
+                                  certificateChanged: { change = $0; count += 1 }) { event in
+            guard case .closed(let reason) = event else { return XCTFail("Unexpected authorization or retry") }
+            XCTAssertFalse(reason.contains(expected))
+            XCTAssertFalse(reason.contains(identity.fingerprint))
+            end.fulfill()
+        }
+        client.start()
+        defer { client.stop() }
+        await fulfillment(of: [end], timeout: 5)
+        let value = try XCTUnwrap(change)
+        XCTAssertEqual(count, 1)
+        XCTAssertTrue(value.saved == expected)
+        XCTAssertTrue(value.received == identity.fingerprint && host.certificateFingerprint == value.received)
+        XCTAssertFalse(String(reflecting: value).contains(value.received))
+        XCTAssertFalse(String(describing: value).contains(value.saved))
+        XCTAssertNil(PCFingerprintChange(saved: expected, received: expected))
+        XCTAssertNil(PCFingerprintChange(saved: String(expected.dropFirst()), received: identity.fingerprint))
+        let browser = PCFiles(host: "127.0.0.1", pin: expected, identity: Curve25519.Signing.PrivateKey(),
+                              port: try XCTUnwrap(port), reportCertificateChanges: true)
+        do {
+            _ = try await browser.browse(nil)
+            XCTFail("Files opened without the saved identity")
+        } catch let evidence as PCFingerprintChange {
+            XCTAssertTrue(evidence.saved == expected && evidence.received == identity.fingerprint)
+        }
+
     }
 
     func testCertificateRoundTrip() throws {

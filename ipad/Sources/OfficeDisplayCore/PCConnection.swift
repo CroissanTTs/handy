@@ -17,6 +17,7 @@ public final class PCConnection {
     private let split: Bool
     private let limits: PCStartLimits
     private let progress: (PCStep) -> Void
+    private let certificateChanged: (PCFingerprintChange) -> Void
     private let validateBinding: (() -> Bool)?
     private let event: (PCEvent) -> Void
     private var plan = PCRecoveryPlan()
@@ -39,6 +40,7 @@ public final class PCConnection {
                 preference: PCPathPreference = .system, split: Bool = true,
                 validateBinding: (() -> Bool)? = nil,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
+                certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
                 event: @escaping (PCEvent) -> Void) {
         self.host = host
         self.port = port
@@ -52,6 +54,7 @@ public final class PCConnection {
         self.split = split
         self.limits = limits
         self.progress = progress
+        self.certificateChanged = certificateChanged
         self.validateBinding = pair || pin == nil ? nil : validateBinding
         self.event = event
     }
@@ -110,6 +113,11 @@ public final class PCConnection {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.progress(step)
+            }
+        }, certificateChanged: { [weak self] change in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == token, self.pin == change.saved else { return }
+                self.certificateChanged(change)
             }
         }, onEnd: { [weak self] reason, cause in
             buffer.close()

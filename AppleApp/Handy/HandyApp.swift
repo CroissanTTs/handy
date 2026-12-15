@@ -148,6 +148,9 @@ struct Home: View {
                             if remote.busy && remote.pending == nil { ProgressView().controlSize(.small) }
                             Text(remote.status)
                         }
+                        if let change = remote.certificateChange, !remote.busy {
+                            FingerprintReview(change: change)
+                        }
                         if let code = remote.code {
                             Text(code).font(.title.monospacedDigit()).textSelection(.enabled).privacySensitive()
                         }
@@ -164,6 +167,12 @@ struct Home: View {
                                 .font(.callout).fixedSize(horizontal: false, vertical: true)
                         }
                         #if os(macOS)
+                        if remote.canRetryDirect {
+                            Text("第二次 TLS 连接使用了代理，未取得证书。网络允许时，可只为此地址优先直连。")
+                                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                            Button("优先直连并重新对照…") { trial = remote.prepareDirectRetry() }
+                                .accessibilityIdentifier("connection.retryDirect")
+                        }
                         if remote.comparisonPublished {
                             HStack {
                                 Text("本机可读取两次对照的阶段，最长 30 分钟").font(.callout)
@@ -413,6 +422,55 @@ private struct ControllerMenu: View {
 }
 #endif
 
+/// Reveal the complete hashes only on a deliberate local action.
+struct FingerprintReview: View {
+    private let change: PCFingerprintChange?
+    private let current: String
+    @State private var expanded = false
+
+    init(change: PCFingerprintChange) {
+        self.change = change
+        current = change.received
+    }
+
+    init(current: String) {
+        change = nil
+        self.current = current
+    }
+
+    private func digest(_ title: String, _ value: String) -> some View {
+        let bytes = Array(value.uppercased().utf8)
+        let groups = stride(from: 0, to: bytes.count, by: 16).map { start in
+            String(decoding: bytes[start..<min(start + 16, bytes.count)], as: UTF8.self)
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption.bold())
+            Text(verbatim: groups.joined(separator: "\n"))
+                .font(.system(.callout, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.disabled)
+                .privacySensitive()
+        }
+    }
+
+    var body: some View {
+        DisclosureGroup("核对证书指纹 · SHA-256", isExpanded: $expanded) {
+            if expanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let change { digest("已保存", change.saved) }
+                    digest(change == nil ? "此 Mac 当前证书" : "本次收到", current)
+                    Text(change == nil ? "请与控制端逐行核对全部 64 位。" :
+                        "连接已停止。请与机主逐行核对全部 64 位。不会自动信任或覆盖已保存的证书。")
+                        .font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .accessibilityIdentifier("certificate.review")
+        .onDisappear { expanded = false }
+    }
+}
+
 struct ConnectionComparison: View {
     let attempt: PCCheckAttempt
 
@@ -491,7 +549,10 @@ struct TrialConfirmation: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
             Text("请确认 Windows 已开启 HandyCheck，且目标与 Windows 窗口中的本机地址一致。")
-            if target.preference == .preferDirect {
+            if target.retryDirect {
+                Text("确认后，本窗口对照与后续连接都将为此地址优先直连。切换地址后恢复默认方式。")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            } else if target.preference == .preferDirect {
                 Text("已选优先直连。系统仍可能使用代理，TLS 与主机验证要求保持不变。")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
@@ -855,6 +916,9 @@ struct Trackpad: View {
     var body: some View {
         VStack {
             #if os(iOS)
+            if !remote.isTemporary {
+                MotionHold(send: remote.routedInput).frame(height: 44)
+            }
             Text("单指移动 · 双指滚动")
                 .font(.callout)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

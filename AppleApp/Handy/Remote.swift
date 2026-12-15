@@ -66,6 +66,7 @@ final class Remote: ObservableObject {
         let action: Action
         let host: String
         let preference: PCPathPreference
+        var retryDirect = false
         var endpoint: String {
             let display = host.contains(":") ? "[\(host)]" : host
             return "\(display):\(OfficeWire.port)"
@@ -80,8 +81,14 @@ final class Remote: ObservableObject {
 
     @Published var address = "" {
         didSet {
-            if preferDirect && PCDestination.validated(oldValue) != PCDestination.validated(address) {
+            if PCDestination.validated(oldValue) != PCDestination.validated(address) {
                 preferDirect = false
+                comparedHost = nil
+                certificateChange = nil
+                comparison.removeAll()
+                #if os(macOS)
+                clearComparisonSummary()
+                #endif
             }
         }
     }
@@ -124,11 +131,22 @@ final class Remote: ObservableObject {
     @Published private(set) var isTemporary = false
     @Published private(set) var diagnostics: [Milestone] = []
     @Published private(set) var comparison: [PCCheckAttempt] = []
+    private var comparedHost: String?
+    var canRetryDirect: Bool {
+        !busy && fileTarget == nil && PCCheckAttempt.canRetryDirect(
+            comparison, address: address, comparedHost: comparedHost, preference: preference)
+    }
+
+    func prepareDirectRetry() -> Trial? {
+        guard canRetryDirect, let host = comparedHost else { return nil }
+        return Trial(action: .compare, host: host, preference: .preferDirect, retryDirect: true)
+    }
     #if os(macOS)
     @Published private(set) var comparisonPublished = false
     private var publication: MacCheckSummary.Publication?
     private var publicationExpiry: Task<Void, Never>?
     #endif
+    @Published private(set) var certificateChange: PCFingerprintChange?
     @Published private(set) var endMS: Int?
     @Published private(set) var devices: [String]
     @Published private(set) var preferredHost: String?
@@ -228,6 +246,8 @@ final class Remote: ObservableObject {
         #endif
         began = ProcessInfo.processInfo.systemUptime
         diagnostics.removeAll()
+        certificateChange = nil
+        comparedHost = nil
         comparison.removeAll()
         endMS = nil
         record(.address)
@@ -252,6 +272,13 @@ final class Remote: ObservableObject {
             status = "地址已更改，请重新核对目标"
             return
         }
+        if trial.retryDirect {
+            guard trial.action == .compare, trial.preference == .preferDirect, canRetryDirect else {
+                status = "对照结果或连接方式已变化，请重新核对"
+                return
+            }
+            preferDirect = true
+        }
         guard preference == trial.preference else {
             beginTimeline()
             status = "连接方式已更改，请重新核对目标"
@@ -265,11 +292,13 @@ final class Remote: ObservableObject {
         busy = true
         let id = UUID()
         connectionID = id
+        if trial.action == .compare { comparedHost = trial.host }
         let check = PCHelloCheck(progress: { [weak self] step in
             guard let self, self.connectionID == id else { return }
             self.record(step)
         }, attemptEnded: { [weak self] attempt in
             guard let self, self.connectionID == id else { return }
+            guard self.comparedHost == trial.host, self.selectedHost == trial.host else { return }
             self.comparison.append(attempt)
         }, completed: { [weak self] reason in
             guard let self, self.connectionID == id else { return }
@@ -368,7 +397,8 @@ final class Remote: ObservableObject {
             }
             if files, let pin, !renew {
                 fileTarget = FileTarget(address: host, client: PCFiles(host: host, pin: pin, identity: identity,
-                                                                       port: port, preference: activePreference))
+                                                                       port: port, preference: activePreference,
+                                                                       reportCertificateChanges: true))
                 status = "文件传输独立连接，无需开启桌面"
                 return
             }
@@ -402,6 +432,10 @@ final class Remote: ObservableObject {
                                 limits: limits, progress: { [weak self] step in
             guard let self, self.connectionID == id else { return }
             if step != .ready { self.record(step) }
+        }, certificateChanged: { [weak self] change in
+            guard let self, self.connectionID == id, !self.isTemporary, self.selectedHost == host,
+                  self.activePin == change.saved else { return }
+            self.certificateChange = change
         }) { [weak self] event in
             guard let self, self.connectionID == id else { return }
             self.accept(event)
@@ -440,7 +474,11 @@ final class Remote: ObservableObject {
             recovery = report
             status = "连接已恢复"
         case .closed(let reason):
-            if pending == nil { disconnect(reason) }
+            if pending == nil {
+                let change = certificateChange
+                disconnect(reason)
+                certificateChange = change
+            }
         }
     }
 
@@ -472,6 +510,7 @@ final class Remote: ObservableObject {
 
     func forget() {
         guard !busy, fileTarget == nil, let host = selectedHost else { return }
+        certificateChange = nil
         refreshSavedHosts()
         do {
             try store.forget(host)
@@ -488,10 +527,13 @@ final class Remote: ObservableObject {
 
     func disconnect(_ reason: String = "已断开") {
         if busy { endMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
-        connectionID = UUID()
-        routing.reset()
+        // Cancellation synchronously records the unfinished diagnostic. Invalidate
+        // callbacks immediately afterwards, before stopping the desktop transport.
         check?.cancel()
         check = nil
+        connectionID = UUID()
+        certificateChange = nil
+        routing.reset()
         session?.stop()
         session = nil
         code = nil
@@ -528,7 +570,8 @@ final class Remote: ObservableObject {
             fileTarget = FileTarget(address: address,
                                     client: PCFiles(host: address, pin: pin, identity: identity,
                                                     port: port, preference: activePreference,
-                                                    browser: features?.fileBrowser ?? false))
+                                                    browser: features?.fileBrowser ?? false,
+                                                    reportCertificateChanges: true))
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 

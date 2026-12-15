@@ -69,6 +69,42 @@ final class PCCheckAttemptTests: XCTestCase {
         XCTAssertNil(PCCheckAttempt.explanation([first, second]))
     }
 
+    func testRetryIsOfferedOnlyForTheSameUnresolvedProxiedTLSAttempt() {
+        let host = "127.0.0.1"
+        var tcp = PCCheckAttempt(kind: .plain)
+        tcp.lastStep = .plainConnected
+        var tls = PCCheckAttempt(kind: .secure)
+        tls.lastStep = .beforeCertificate
+        func offered(_ address: String = "127.0.0.1", _ compared: String = "127.0.0.1",
+                     preference: PCPathPreference = .system) -> Bool {
+            PCCheckAttempt.canRetryDirect([tcp, tls], address: address, comparedHost: compared, preference: preference)
+        }
+        tcp.established(usedProxy: true, proxyConfigured: true, previousAttempts: 0)
+        XCTAssertFalse(offered())
+        tls.established(usedProxy: false, proxyConfigured: true, previousAttempts: 0)
+        XCTAssertFalse(offered())
+        tls.established(usedProxy: true, proxyConfigured: true, previousAttempts: 0)
+        XCTAssertTrue(offered())
+        XCTAssertFalse(offered("127.0.0.2", host))
+        XCTAssertFalse(offered("example.invalid", "example.invalid"))
+        XCTAssertFalse(offered("203.0.113.42", "203.0.113.42"))
+        XCTAssertFalse(offered(preference: .preferDirect))
+        tcp.cancelled = true
+        XCTAssertFalse(offered())
+        tcp.cancelled = false
+        tls.cancelled = true
+        XCTAssertFalse(offered())
+        tls.cancelled = false
+        for step in [PCStep.certificateRejected, .tls, .hello, .checkedHello, .localNetworkDenied] {
+            tls.lastStep = step
+            XCTAssertFalse(offered())
+        }
+        tls = PCCheckAttempt(kind: .secure, preference: .preferDirect)
+        tls.lastStep = .beforeCertificate
+        tls.established(usedProxy: true, proxyConfigured: true, previousAttempts: 0)
+        XCTAssertFalse(offered())
+    }
+
     func testRequestAndObservedRouteAreSeparate() {
         let requested = endpoint("127.0.0.1")
         XCTAssertEqual(PCCheckAttempt.compare(requested, nil), .unknown)

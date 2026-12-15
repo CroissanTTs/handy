@@ -2,6 +2,99 @@ import SwiftUI
 import OfficeDisplayCore
 
 #if os(iOS)
+import CoreMotion
+
+/// Tie sensing to a physical hold in this scene, even on a multi-window iPad.
+struct MotionHold: UIViewRepresentable {
+    let send: (PCInput) -> Void
+
+    func makeUIView(context: Context) -> MotionButton { MotionButton(send: send) }
+    func updateUIView(_ view: MotionButton, context: Context) { view.send = send }
+    static func dismantleUIView(_ view: MotionButton, coordinator: ()) { view.stop() }
+}
+
+final class MotionButton: UIButton {
+    private static let sensor = CMMotionManager()
+    private static weak var owner: MotionButton?
+    private var pointer = PCMotionPointer()
+    private var hold: UUID?
+    var send: (PCInput) -> Void
+
+    init(send: @escaping (PCInput) -> Void) {
+        self.send = send
+        super.init(frame: .zero)
+        configuration = .tinted()
+        configuration?.cornerStyle = .capsule
+        configuration?.image = UIImage(systemName: "gyroscope")
+        configuration?.imagePadding = 5
+        configuration?.buttonSize = .small
+        accessibilityIdentifier = "trackpad.motion"
+        accessibilityHint = "按住并转动设备移动鼠标，松手即停"
+        isEnabled = Self.sensor.isDeviceMotionAvailable
+        configuration?.title = isEnabled ? "按住体感移动" : "体感不可用"
+        addTarget(self, action: #selector(start), for: .touchDown)
+        addTarget(self, action: #selector(stop), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
+                                               name: UIScene.willDeactivateNotification, object: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func willMove(toWindow next: UIWindow?) {
+        if next !== window { stop() }
+        super.willMove(toWindow: next)
+    }
+
+    @objc private func deactivate(_ note: Notification) {
+        if let scene = note.object as? UIScene, scene === window?.windowScene { stop() }
+    }
+
+    @objc private func start() {
+        guard isEnabled, window?.windowScene?.activationState == .foregroundActive else { return }
+        Self.owner?.stop()
+        Self.owner = self
+        let token = UUID()
+        hold = token
+        pointer.begin()
+        configuration?.title = "松开停止"
+        Self.sensor.deviceMotionUpdateInterval = 1.0 / 40.0
+        Self.sensor.startDeviceMotionUpdates(to: .main) { [weak self] motion, error in
+            guard let self, self.hold == token else { return }
+            guard let motion, error == nil, let scene = self.window?.windowScene,
+                  scene.activationState == .foregroundActive else {
+                self.stop()
+                self.configuration?.title = "体感不可用"
+                return
+            }
+            let orientation: PCMotionPointer.Orientation
+            switch scene.interfaceOrientation {
+            case .portrait: orientation = .portrait
+            case .portraitUpsideDown: orientation = .upsideDown
+            case .landscapeLeft: orientation = .landscapeLeft
+            case .landscapeRight: orientation = .landscapeRight
+            default: return self.stop()
+            }
+            let rate = motion.rotationRate, gravity = motion.gravity
+            if let move = self.pointer.sample(time: motion.timestamp, rate: (rate.x, rate.y, rate.z),
+                                              gravity: (gravity.x, gravity.y, gravity.z), orientation: orientation) {
+                self.send(move)
+            }
+        }
+    }
+
+    @objc func stop() {
+        guard hold != nil else { return }
+        hold = nil
+        pointer.stop()
+        configuration?.title = "按住体感移动"
+        if Self.owner === self {
+            Self.sensor.stopDeviceMotionUpdates()
+            Self.owner = nil
+        }
+    }
+}
+
 /// Both the full desktop and the floating trackpad use the same contact sequence rules.
 struct MobileTouchSurface: UIViewRepresentable {
     let surface: PCTouchGesture.Surface

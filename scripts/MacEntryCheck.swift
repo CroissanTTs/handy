@@ -15,6 +15,7 @@ struct MacEntryCheck {
 
     @MainActor
     private final class TestListener: MacListener {
+        let certificateFingerprint = String(repeating: "a", count: 64)
         var starts = 0, stops = 0, decisions = 0
         var invites = 0, revocations = 0
         var setup: MacHostSetup?

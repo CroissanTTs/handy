@@ -144,6 +144,7 @@ public final class PCSession {
     private let onEnd: (String, PCEndCause) -> Void
     private let limits: PCStartLimits
     private let progress: (PCStep) -> Void
+    private let certificateChanged: (PCFingerprintChange) -> Void
     private var step: PCStep = .address
     private var firstFrameDeadline: DispatchTime?
     private let strategy: PCStrategy
@@ -181,6 +182,7 @@ public final class PCSession {
     init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy,
          rate: PCDisplayRate = .kbps4096, split: Bool = true,
          limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
+         certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
          onEnd: @escaping (String, PCEndCause) -> Void, event: @escaping (PCEvent) -> Void) {
         self.identity = identity
         self.mode = mode
@@ -191,6 +193,7 @@ public final class PCSession {
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
         self.event = event
         self.onEnd = onEnd
+        self.certificateChanged = certificateChanged
         self.progress = progress
         self.limits = limits
     }
@@ -234,9 +237,10 @@ public final class PCSession {
                 case .accepted(let fingerprint):
                     self.fingerprint = fingerprint
                     self.reached(.tls)
-                case .mismatch:
+                case .mismatch(let change):
                     self.reached(.certificateRejected)
-                    self.finish("证书指纹已变更，已停止连接")
+                    self.certificateChanged(change)
+                    self.finish(change.description)
                 case .unavailable:
                     self.reached(.certificateRejected)
                     self.finish("无法读取主机证书，已停止连接")
@@ -514,6 +518,7 @@ public final class PCSession {
             guard let self, self.stage == .binding else { return }
             guard result.fingerprint == fingerprint else {
                 self.reached(.certificateRejected)
+                if case .mismatch(let change) = result { self.certificateChanged(change) }
                 return self.finish("独立输入通道证书与主机不一致，已停止连接")
             }
             self.inputVerified = true

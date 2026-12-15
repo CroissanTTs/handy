@@ -17,6 +17,7 @@ enum MacScroll {
 
 @MainActor
 protocol MacListener: AnyObject {
+    var certificateFingerprint: String { get }
     func start()
     func stop()
     func inviteController()
@@ -591,6 +592,9 @@ private struct ActiveSharing: View {
             Section {
                 Button("停止接收并撤销授权", role: .destructive) { sharing.stop() }
                 Text("主设备可在停止接收前重新连接。切换共享权限需先手动停止。").font(.caption)
+                if let receiver = sharing.receiver {
+                    FingerprintReview(current: receiver.certificateFingerprint)
+                }
             }
             if let metrics = sharing.metrics {
                 Section {

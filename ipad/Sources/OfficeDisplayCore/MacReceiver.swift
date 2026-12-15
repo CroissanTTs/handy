@@ -28,6 +28,7 @@ public final class MacReceiver {
     public typealias ControllerSize = () -> (Int, Int)?
     private let listener: NWListener
     private let host: String
+    public var certificateFingerprint: String { host }
     private let event: (MacHostEvent) -> Void
     private let capture: Capture
     private let readCursor: ReadCursor?
