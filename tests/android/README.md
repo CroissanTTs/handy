@@ -23,6 +23,7 @@ $guest = @('-H','127.0.0.1','-P','5188','-s','emulator-5670')
 & $adb @guest shell am instrument -w -e fixture homeLayout -e widthDp 602 -e heightDp 291 -e render true org.handy.fixture/.HandyAppProbe
 python -m tests.office_input_probe @lab --layouts --rotate
 python -m tests.android_file_probe @lab --render
+python -m tests.android_file_probe @lab --render --preauthorized
 & $adb @guest shell wm size 1220x716
 & $adb @guest shell wm density 368
 python -m tests.office_input_probe @lab
@@ -33,7 +34,7 @@ python -m tests.office_input_probe @lab
 - `--layouts` 在 340 dpi 下自动检查 10 组首页尺寸和 30 组鼠标布局，包括 480 × 220 和 488 × 235 dp 的极矮横屏窗口。单独使用 `homeLayout` 可用生成的数据检查首页、两种图标、手动输入和键盘遮挡。旋转换列后原首项应在首行，地址保留，操作目标至少 48 dp。
 - `mouseLayout` 在没有可用证书的情况下检查 6 组容器和 5 种页面状态，结果为 30。通过画布直接绘制应用控件树，不采集系统界面。不能据此断言某台手机的传感器精度。
 - `office_input_probe` 仅和临时回环测试端通信，检查实时指针数据包、两次捏放、手势分流、仅一个配置请求、输入法确认文本、草稿、键盘遮挡、语音编辑、拒绝剪贴板同步等。`--rotate` 还检查旋转来回后会话未更换。需使用允许应用请求方向的手机模拟器。
-- `android_file_probe` 为合成文档提供方和本机回环文件夹生成不同的样例，实测触控点到列表、文件勾选、目录、确认和结果。不要用真实文档替换测试数据。
+- `android_file_probe` 使用合成文档提供方和临时回环文件夹。默认从仅传输目录开始，由测试主机保存权限，实测刷新、跨页下载和指定目录上传。`--preauthorized` 会在首次打开前保存并重新读取授权，检查无需刷新即可访问磁盘。测试主机在已选上传目标后撤销授权，手机刷新必须清空选择。主机再授权后，需重选文件和目录才能上传。两种模式都核对收发内容、同名文件和每次操作的独立认证，不使用真实文档。
 
 ## 纹理输出和像素
 

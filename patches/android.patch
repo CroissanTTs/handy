@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..0bd5718e84e82b1ae8afb4394f93060801ded55e 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..35bfa7dc3ed20ebd1cbe2b423b5f55c684807f5a 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,9 @@
@@ -20,8 +20,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..0bd5718e84e82b1ae8afb4394f930608
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.13.0-rc.2"
-+        versionCode = 35
++        versionName "0.13.0-rc.3"
++        versionCode = 36
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -4751,10 +4751,10 @@ index 0000000000000000000000000000000000000000..d7d28bc565d7cfc29fb050f2c6fb5191
 +}
 diff --git a/app/src/main/java/com/limelight/control/FileBrowser.java b/app/src/main/java/com/limelight/control/FileBrowser.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa73e4ad36ffbc294663521c98142ad4ae62ede1
+index 0000000000000000000000000000000000000000..6016248229b1840dffac46cf08eb46734188a488
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/FileBrowser.java
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,276 @@
 +package com.limelight.control;
 +
 +import com.limelight.control.FileTransfer.Entry;
@@ -4802,10 +4802,41 @@ index 0000000000000000000000000000000000000000..fa73e4ad36ffbc294663521c98142ad4
 +    static Location resolve(Page roots, Location previous) throws Problem {
 +        for (Entry item:roots.files) {
 +            Location root=item.root;
-+            if (root!=null && root.id.equals(previous.id) && root.label.equals(previous.label))
++            if (sameRoot(root,previous))
 +                return new Location(root.id,root.label,root.writable,previous.path);
 +        }
 +        throw new Problem("root_unavailable");
++    }
++
++    private static boolean sameRoot(Location root,Location previous) {
++        return root!=null && root.id.equals(previous.id) && root.label.equals(previous.label);
++    }
++
++    static boolean hasDisks(Page roots) {
++        for (Entry item:roots.files) if (!"transfer".equals(item.root.id)) return true;
++        return false;
++    }
++
++    /** A writable location elsewhere cannot enable uploads inside a read-only volume. */
++    static boolean canUpload(Page roots,Location folder) {
++        if (folder!=null && !folder.writable) return false;
++        for (Entry item:roots.files) {
++            if (item.root.writable && (folder==null || sameRoot(item.root,folder))) return true;
++        }
++        return false;
++    }
++
++    static String browsingHint(FileTransfer.Protocol protocol,Page roots,Location folder) {
++        if (protocol==FileTransfer.Protocol.V1) return "旧版电脑仅支持传输目录，请升级后再浏览磁盘";
++        boolean write=canUpload(roots,folder);
++        if (!hasDisks(roots)) {
++            return "要浏览磁盘，请在电脑「文件访问」中为本机授权后刷新。当前仅开放传输目录"+(write?"":"（只读）");
++        }
++        if (folder!=null) return write?"勾选文件下载到本机，或上传本机文件":"此位置只读，可勾选多个文件下载到本机";
++        if (!write) return "当前只读，可浏览电脑目录并下载文件";
++        for (Entry item:roots.files) if (!item.root.writable)
++            return "请选择电脑上的位置。只读位置仅支持浏览和下载";
++        return "选择电脑上的磁盘或文件夹，也可先选择本机文件上传";
 +    }
 +
 +    static final class Download {
@@ -5170,10 +5201,10 @@ index 0000000000000000000000000000000000000000..865d3765c95cdddac7bb1d417f76073d
 +}
 diff --git a/app/src/main/java/com/limelight/control/FileTransfer.java b/app/src/main/java/com/limelight/control/FileTransfer.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f028d153ce8a5ad7686a102602dc3de54010bc7e
+index 0000000000000000000000000000000000000000..b79bc52260c64e8b8018bb7d68ad41b260278997
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/FileTransfer.java
-@@ -0,0 +1,541 @@
+@@ -0,0 +1,505 @@
 +package com.limelight.control;
 +
 +import java.io.BufferedInputStream;
@@ -5199,7 +5230,6 @@ index 0000000000000000000000000000000000000000..f028d153ce8a5ad7686a102602dc3de5
 +import java.util.Set;
 +import java.util.concurrent.Executors;
 +import java.util.concurrent.ScheduledExecutorService;
-+import java.util.concurrent.ScheduledFuture;
 +import java.util.concurrent.TimeUnit;
 +import java.util.regex.Pattern;
 +import javax.net.ssl.SSLSocket;
@@ -5478,41 +5508,6 @@ index 0000000000000000000000000000000000000000..f028d153ce8a5ad7686a102602dc3de5
 +        return fields.append(']').toString();
 +    }
 +
-+    enum Access { READ_ONLY, WRITABLE, DENIED, EXPIRED, BUSY }
-+
-+    /** One explicit user request. Even a grant cannot change this connection's scope. */
-+    Access requestAccess(boolean upload, Runnable waiting) throws IOException {
-+        if (protocol!=Protocol.V2) throw new Problem("upgrade");
-+        // Bound both a peer that floods waiting frames and one that trickles partial frames.
-+        ScheduledFuture<?> deadline=watchdog.schedule(this::abort,65,TimeUnit.SECONDS);
-+        try {
-+            send("{\"type\":\"request_access\",\"writable\":"+upload+"}");
-+            for (int count=0;;count++) {
-+                if (aborted) throw new Problem("cancelled");
-+                Map<String,Object> message=read();
-+                if ("waiting".equals(message.get("type"))) {
-+                    if (message.size()!=1 || count>=120) throw new Problem("protocol");
-+                    waiting.run();
-+                    continue;
-+                }
-+                if (!"access".equals(message.get("type")) || message.size()!=3 ||
-+                        !(message.get("writable") instanceof Boolean)) throw new Problem("protocol");
-+                boolean write=(Boolean)message.get("writable");
-+                String result=text(message,"result");
-+                if (write && (!upload || !"granted".equals(result))) throw new Problem("protocol");
-+                switch (result) {
-+                    case "granted": return write?Access.WRITABLE:Access.READ_ONLY;
-+                    case "denied": return Access.DENIED;
-+                    case "expired": return Access.EXPIRED;
-+                    case "busy": return Access.BUSY;
-+                    default: throw new Problem("protocol");
-+                }
-+            }
-+        } finally {
-+            deadline.cancel(false);
-+        }
-+    }
-+
 +    Page roots() throws IOException {
 +        if (protocol!=Protocol.V2) throw new Problem("root_unavailable");
 +        send("{\"type\":\"roots\"}");
@@ -5717,10 +5712,10 @@ index 0000000000000000000000000000000000000000..f028d153ce8a5ad7686a102602dc3de5
 +}
 diff --git a/app/src/main/java/com/limelight/control/FileTransferActivity.java b/app/src/main/java/com/limelight/control/FileTransferActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b6a997d37
+index 0000000000000000000000000000000000000000..3f3ef99996f74946422e68f638bf29ae12012f99
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/FileTransferActivity.java
-@@ -0,0 +1,1052 @@
+@@ -0,0 +1,1002 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -5778,7 +5773,7 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +    private final FilesAdapter adapter=new FilesAdapter();
 +    private FileBrowser.Selection selected=new FileBrowser.Selection();
 +    private ArrayList<Uri> uploads;
-+    private Button close, upload, download, selectPage, clear, access, refresh, cancel, previous, next, up, details;
++    private Button close, upload, download, selectPage, clear, refresh, cancel, previous, next, up, details;
 +    private LinearLayout header, heading, path, feedback, navigation, actions, footer;
 +    private TextView title, peer, status, empty, target, pageNumber;
 +    private ProgressBar progress;
@@ -5933,7 +5928,6 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +        target.setSingleLine();
 +        target.setEllipsize(TextUtils.TruncateAt.MIDDLE);
 +        target.setOnClickListener(v->chooseAncestor());
-+        access=action("申请浏览磁盘",true,this::chooseAccess);
 +        root.addView(path,spacing(6));
 +
 +        feedback=row();
@@ -6018,12 +6012,10 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +            heading.addView(horizontal?target:peer,new LinearLayout.LayoutParams(-1,-2));
 +            header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
 +            if (horizontal) {
-+                header.addView(access);
 +                header.addView(details);
 +            } else {
 +                path.addView(up);
 +                path.addView(target,new LinearLayout.LayoutParams(0,-2,1));
-+                path.addView(access);
 +                feedback.addView(details);
 +            }
 +            header.addView(refresh);
@@ -6052,7 +6044,7 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +            group.setDividerDrawable(gap);
 +            group.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
 +        }
-+        for (Button button:new Button[]{close,up,refresh,access,cancel,details,previous,next,
++        for (Button button:new Button[]{close,up,refresh,cancel,details,previous,next,
 +                selectPage,clear,upload,download}) {
 +            button.setMinWidth(dp(size.tight?44:52));
 +            button.setMinimumWidth(dp(size.tight?44:52));
@@ -6117,7 +6109,7 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +            try (FileTransfer session=job.connect()) {
 +                if (wanted==null || !sameGrant(session)) {
 +                    FileTransfer.Page locations=FileBrowser.roots(session);
-+                    return display(session,locations,null,locations,0,wanted==null?notice:"权限已变化，请重新选择位置");
++                    return display(session,locations,null,locations,0,notice);
 +                }
 +                if (!refreshRoots || session.protocol==FileTransfer.Protocol.V1) {
 +                    FileTransfer.Location bound=FileBrowser.resolve(available,wanted);
@@ -6125,6 +6117,8 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +                }
 +                // Refresh per-volume write flags too, not just the scope in the hello message.
 +                available=FileBrowser.roots(session);
++                if (FileBrowser.hasDisks(available)!=FileBrowser.hasDisks(roots))
++                    return display(session,available,null,available,0,notice);
 +                try { FileBrowser.resolve(available,wanted); }
 +                catch (FileTransfer.Problem lost) {
 +                    return display(session,available,null,available,0,"原位置已失效，请重新选择");
@@ -6133,7 +6127,7 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +            try (FileTransfer session=job.connect()) {
 +                if (!sameGrant(session)) {
 +                    FileTransfer.Page locations=FileBrowser.roots(session);
-+                    return display(session,locations,null,locations,0,"权限已变化，请重新选择位置");
++                    return display(session,locations,null,locations,0,notice);
 +                }
 +                FileTransfer.Location bound=FileBrowser.resolve(available,wanted);
 +                return display(session,available,bound,session.list(bound,start),start,notice);
@@ -6144,6 +6138,10 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +    private Runnable display(FileTransfer session,FileTransfer.Page available,FileTransfer.Location location,
 +                             FileTransfer.Page loaded,int start,String notice) {
 +        return ()->{
++            // Discard local source URIs if the chosen destination lost access, even when
++            // some other location is still writable. Never redirect an upload.
++            boolean lostUploads=uploads!=null && (!session.writable || !FileBrowser.canUpload(available,null)
++                    || (folder!=null && folder.writable && !FileBrowser.canUpload(available,folder)));
 +            if (start==0) previousOffsets.clear();
 +            else if (start>offset) previousOffsets.add(offset);
 +            else if (start<offset && !previousOffsets.isEmpty()) previousOffsets.remove(previousOffsets.size()-1);
@@ -6157,70 +6155,25 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +            writable=folder!=null && folder.writable && grantWritable;
 +            int before=selected.size();
 +            selected.reconcile(roots,folder,page);
-+            boolean lostUploads=uploads!=null && !canUpload();
 +            if (lostUploads) uploads=null;
 +            adapter.notifyDataSetChanged();
 +            list.setSelection(0);
 +            busy(false);
-+            if (lostUploads) showStatus("上传权限已失效，授权后请重新选择本机文件",true);
-+            else if (before>selected.size()) showStatus("已移除位置或大小发生变化的选择，请核对文件",true);
++            if (lostUploads) showStatus("目标权限已变，已清空本机选择。"+hint(),true);
++            else if (before>selected.size()) showStatus("已移除失效的选择。"+hint(),true);
 +            else showStatus(notice.isEmpty()?hint():notice,false);
 +        };
 +    }
 +
 +    private boolean canUpload() {
-+        if (grantWritable) for (FileTransfer.Entry root:roots.files) if (root.root.writable) return true;
-+        return false;
++        return grantWritable && FileBrowser.canUpload(roots,folder);
 +    }
 +
 +    private String hint() {
 +        if (uploads!=null) return "已选 "+uploads.size()+" 个本机文件 · "+
-+                (folder!=null && !writable?"此位置只读，请选择其他位置":
-+                        !device && protocol==FileTransfer.Protocol.V2?"可申请访问磁盘，或选择传输目录":"请选择电脑上的上传目录");
++                (folder!=null && !writable?"此位置只读，请选择其他位置":"请选择电脑上的上传目录");
 +        if (selected.size()>0) return "已选 "+selected.size()+" 个文件，可跨页或进入其他文件夹继续勾选";
-+        if (protocol==FileTransfer.Protocol.V1) return "旧版电脑仅支持传输目录，请升级后再浏览磁盘";
-+        if (!device) return "当前仅开放传输目录，申请后可浏览电脑磁盘";
-+        if (folder==null) return canUpload()?"选择电脑上的磁盘或文件夹，也可先选择本机文件上传":"选择电脑上的位置浏览和下载 · 当前只读";
-+        return writable?"勾选文件下载到本机，或上传本机文件":"此位置只读，可勾选多个文件下载到本机";
-+    }
-+
-+    private void chooseAccess() {
-+        if (active!=null || picking!=0 || protocol!=FileTransfer.Protocol.V2) return;
-+        AlertDialog.Builder dialog=new AlertDialog.Builder(this)
-+                .setTitle(device?"申请上传权限":"申请浏览电脑磁盘")
-+                .setMessage("需要在「"+computer+"」上确认。只读可浏览并下载文件，允许上传还可在可写目录中新建文件。\n\n"+
-+                        "也可以在 Windows 的「文件访问」或 Mac 的「共享此 Mac」中手动开放，再回到这里刷新。")
-+                .setPositiveButton("申请上传",(d,id)->requestAccess(true))
-+                .setNegativeButton("取消",null);
-+        if (!device) dialog.setNeutralButton("只读浏览",(d,id)->requestAccess(false));
-+        dialog.show();
-+    }
-+
-+    private void requestAccess(boolean uploadRequested) {
-+        if (protocol!=FileTransfer.Protocol.V2 || active!=null || picking!=0) return;
-+        runJob(Kind.ACCESS,"正在向电脑申请"+(uploadRequested?"浏览和上传":"只读浏览")+"权限…","",job->{
-+            FileTransfer.Access result;
-+            try (FileTransfer session=job.connect()) {
-+                long since=SystemClock.elapsedRealtime();
-+                result=session.requestAccess(uploadRequested,()->runOnUiThread(()->{
-+                    if (active!=job || job.cancelled) return;
-+                    long remaining=Math.max(0,60-(SystemClock.elapsedRealtime()-since)/1000);
-+                    showStatus("请在电脑上确认申请 · 还剩约 "+remaining+" 秒",false);
-+                }));
-+            }
-+            return ()->{
-+                switch (result) {
-+                    case WRITABLE: case READ_ONLY:
-+                        openPage(null,0,result==FileTransfer.Access.WRITABLE?
-+                                (uploads==null?"已获准浏览和上传，请选择电脑上的位置":"已获准上传，请选择电脑上的目标目录"):
-+                                "已获准只读浏览，可勾选文件下载");
-+                        break;
-+                    case DENIED: showStatus("电脑未同意本次申请，原有权限不变",true); break;
-+                    case EXPIRED: showStatus("申请已超时，请在电脑上检查文件访问权限",true); break;
-+                    case BUSY: showStatus("电脑正在处理其他申请，请稍后再试",true); break;
-+                }
-+            };
-+        });
++        return FileBrowser.browsingHint(protocol,roots,folder);
 +    }
 +
 +    private void selectionChanged() {
@@ -6396,7 +6349,7 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +                .setTitle("传输结果").setMessage(receipts).setPositiveButton("知道了",null).show();
 +    }
 +
-+    private enum Kind { BROWSE, ACCESS, BATCH }
++    private enum Kind { BROWSE, BATCH }
 +
 +    /** One cancellable operation, with a fresh authenticated socket for every request and file. */
 +    private final class FileJob {
@@ -6501,11 +6454,7 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +                    if (invalidatesLocation(error)) resetLocations();
 +                    if (!notice.isEmpty()) showStatus(notice+" · 列表尚未刷新",!job.cancelled);
 +                    else if (job.cancelled) showStatus("已取消",false);
-+                    else if (kind==Kind.ACCESS && error instanceof FileTransfer.Problem &&
-+                            ("invalid_request".equals(error.getMessage()) || "storage_error".equals(error.getMessage()) ||
-+                                    "upgrade".equals(error.getMessage()))) {
-+                        showStatus("请在 Windows「文件访问」或 Mac「共享此 Mac」中手动授权，再点刷新",true);
-+                    } else showStatus(failure(error),true);
++                    else showStatus(failure(error),true);
 +                });
 +            }
 +        },"Handy files").start();
@@ -6587,7 +6536,7 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +        if (error instanceof FileTransfer.Problem) {
 +            switch (error.getMessage()) {
 +                case "upgrade": return "接收端不支持此文件操作，请检查版本并重新打开文件页";
-+                case "authorization": return "电脑未允许本次文件访问，请在电脑上检查授权";
++                case "authorization": return "请在电脑「文件访问」或 Mac「共享此 Mac」中为本机开启文件权限，再点刷新";
 +                case "upload_unconfirmed": return "未收到保存确认，请先刷新当前目录核对，避免重复上传";
 +                case "grant_changed": return "电脑的文件权限已变化，请刷新并重新选择目录";
 +                case "invalid_path": case "root_unavailable": return "此位置已失效，请刷新后重新选择位置";
@@ -6617,10 +6566,6 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +        title.setText((choosing?"选择上传目录":"电脑文件")+(layout.horizontal?" · "+computer:""));
 +        up.setText(folder!=null && folder.path.isEmpty()?"位置":brief?"上级":"上一级");
 +        up.setContentDescription(folder!=null && folder.path.isEmpty()?"所有位置":"上一级");
-+        access.setVisibility(protocol==FileTransfer.Protocol.V2 && (!device || !grantWritable)
-+                && !roots.files.isEmpty()?View.VISIBLE:View.GONE);
-+        access.setText(layout.tight?(device?"申请上传":"申请浏览"):(device?"申请上传权限":"申请浏览磁盘"));
-+        access.setContentDescription(device?"申请上传权限":"申请浏览磁盘");
 +        details.setContentDescription("查看上次传输结果");
 +        refresh.setContentDescription(folder==null?"刷新位置":"刷新当前文件夹及权限");
 +        selectPage.setVisibility(hasFiles && !choosing?View.VISIBLE:View.GONE);
@@ -6629,10 +6574,11 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +        selectPage.setContentDescription(all?"取消本页全选":"选择本页的全部文件");
 +        clear.setVisibility(choosing || marked?View.VISIBLE:View.GONE);
 +        clear.setText(choosing?"取消上传":"清空");
-+        upload.setVisibility(!marked && canUpload()?View.VISIBLE:View.GONE);
++        boolean showUpload=!marked && canUpload();
++        upload.setVisibility(showUpload?View.VISIBLE:View.GONE);
 +        upload.setText(choosing?"上传到这里":brief && hasFiles?"上传":"上传本机文件");
 +        upload.setContentDescription(choosing?"上传到当前电脑目录":"选择本机文件上传");
-+        upload.setEnabled(!choosing || writable);
++        upload.setEnabled(showUpload && (!choosing || writable));
 +        download.setVisibility(!choosing && (marked || hasFiles)?View.VISIBLE:View.GONE);
 +        download.setText(marked?"下载 ("+selected.size()+")":"下载");
 +        download.setContentDescription("下载到本机，已选择 "+selected.size()+" 个文件");
@@ -6651,7 +6597,6 @@ index 0000000000000000000000000000000000000000..debed87c93667a338615783b32ec960b
 +        heading.setClickable(layout.horizontal && !working && folder!=null);
 +        up.setVisibility(folder!=null?View.VISIBLE:View.GONE);
 +        up.setEnabled(!working);
-+        access.setEnabled(!working);
 +        updateActions();
 +        empty.setText(working?"":folder==null?"点刷新以读取电脑上的位置":
 +                offset>0?"本页已空，可返回上一页":"此文件夹为空");

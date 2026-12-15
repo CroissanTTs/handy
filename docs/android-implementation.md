@@ -8,7 +8,7 @@
 - `OfficeToolbar` 在窄屏把放不下的完整按钮放进「更多」。横屏收起后保留恢复工具入口和已获授权的输入菜单。系统栏的控制只针对当前手机窗口。
 - `DesktopViewport` 和 `TypingZoom` 只改变本地视图。用统一变换绘制桌面、视频与光标。手势按两指距离相对于平移量的变化判定缩放或滚动，缩放时不会注入移动、点击和滚轮。实时移动默认开启，持久开关独立于旧版其他鼠标偏好。
 - `InputDock` 保持系统输入连接，横向空间不足时用滚动功能键行，剩余高度不足时将键盘操作与桌面预览并排显示。`BatchEditor` 与 `SpeechUi` 按实测可用高度排列草稿和确认键。详情见[手机输入](mobile-input-013.md)。
-- `FileTransferActivity` 在独立 TLS 通道上浏览位置、分页、申请权限和传输，详见[文件请求](files-v2.md)及[模拟器验收](../tests/android/README.md)。
+- `FileTransferActivity` 通过独立 TLS 连接读取被控端已授权的位置、浏览分页目录和传输文件。权限变化后刷新位置，目标失效时丢弃待上传选择。详见[文件授权](files-v2.md)及[模拟器验收](../tests/android/README.md)。
 
 ## Initial Game prototype (historical)
 

@@ -28,76 +28,93 @@ class Hidden(tk.Toplevel):
 
 
 def check_file_grants(app):
-    """Exercise the local controls with synthetic, same-name peers and a manual clock."""
+    """Exercise local device selection, saved permissions, expiry and stale rows."""
     from tkinter import ttk
-    from windows import file_grants as grants, file_grants_ui
-
-    clock = [10.]
-    devices = [grants.Device(bytes([i])*32, '同名设备') for i in (1, 2)]
-    leases = {device.cert: SimpleNamespace(public=device.cert, access=SimpleNamespace(files=True),
-                                           check=lambda **kwargs: None) for device in devices}
-    book = grants.FileGrants(lambda: clock[0])
-    receiver = SimpleNamespace(file_grants=book, pc_pairs=SimpleNamespace(lease=leases.__getitem__))
-    runtime = SimpleNamespace(office=receiver)
-    timers = []
+    from cryptography.hazmat.primitives.serialization import Encoding
+    from tests.test_office_server import identity
+    from windows import file_grants as grants, pc_pairing
 
     def widgets(parent):
         for child in parent.winfo_children():
             yield child
             yield from widgets(child)
 
-    with patch.object(file_grants_ui, 'paired_devices', return_value=devices), \
-            patch.object(Hidden, 'after', lambda self, ms, callback: timers.append(callback)):
-        with patch.object(app, 'runtime', runtime):
+    clock = [10.]
+    timers = []
+    with tempfile.TemporaryDirectory() as folder:
+        data = Path(folder)
+        (data/'credentials').mkdir()
+        (data/'credentials/cert.pem').write_bytes(identity()[1].public_bytes(Encoding.PEM))
+        keys = [bytes([i])*32 for i in (1,2)]
+        pc_pairing.write_map(data/'pc-authorized.json', {k.hex():dict(name='同名设备') for k in keys})
+        runtime = host.HostRuntime(data/'unused.exe', data)
+        book = runtime.file_grants
+        book._clock = lambda: clock[0]
+        assert runtime.office is None
+        with patch.object(Hidden, 'after', lambda self, ms, callback: timers.append(callback)), \
+                patch.object(Hidden,'grab_set'), patch.object(app,'runtime',runtime):
             app.manage_files()
-        window = app.grants_window
-        assert window.state() == 'withdrawn'
-        controls = list(widgets(window))
-        buttons = {item['text']: item for item in controls if isinstance(item, ttk.Button)}
-        picker, = [item for item in controls if isinstance(item, ttk.Combobox) and not item.get()]
-        defaults = {item.get() for item in controls if isinstance(item, ttk.Combobox)}
-        assert defaults == {'', '本机磁盘 · 只读', '15 分钟'}
-        active, = [item for item in controls if isinstance(item, ttk.Treeview)]
-        remove = buttons['收回所选']
-        assert remove.instate(['disabled']) and buttons['全部收回'].instate(['disabled'])
-        for index in range(2):
-            picker.current(index)
-            buttons['临时开放'].invoke()
-        assert book.summary() == [(device.label, False, 900) for device in devices]
-        first, second = active.get_children()
-        active.selection_set(first)
-        window.update()
-        assert not remove.instate(['disabled'])
-        clock[0] += 1
-        timers.pop(0)()
-        assert active.selection() == (first,) and active.set(first, 'remaining') == '14:59'
-        assert picker.current() == 1
-        remove.invoke()
-        assert active.get_children() == (second,) and remove.instate(['disabled'])
-        assert book.summary() == [(devices[1].label, False, 899)]
-
-        # A replacement between selection and click must survive the stale action.
-        active.selection_set(second)
-        window.update()
-        assert not remove.instate(['disabled'])
-        grants.authorize_device(receiver, devices[1], writable=True)
-        remove.invoke()
-        assert book.summary() == [(devices[1].label, True, 900)]
-        assert not active.selection() and remove.instate(['disabled'])
-        buttons['刷新设备'].invoke()
-        assert not picker.get()
-        buttons['全部收回'].invoke()
-        assert not book.summary() and not active.get_children()
-
-        picker.current(0)
-        buttons['临时开放'].invoke()
-        active.selection_set(active.get_children()[0])
-        window.update()
-        runtime.office = None
-        timers.pop(0)()
-        assert not active.get_children() and remove.instate(['disabled'])
-        assert buttons['临时开放'].instate(['disabled'])
-        buttons['完成'].invoke()
+            window = app.grants_window
+            assert window.state() == 'withdrawn' and book.reviewing.is_set()
+            controls = list(widgets(window))
+            buttons = {str(item['text']): item for item in controls if isinstance(item,ttk.Button)}
+            menu = {item.get():item for item in controls if isinstance(item,ttk.Combobox)}
+            assert set(menu)=={'只读 · 浏览和下载','长期记住'}, set(menu)
+            active, = [item for item in controls if isinstance(item,ttk.Treeview)]
+            def select(index):
+                target=active.get_children()[index]
+                active.selection_set(target)
+                window.update()
+                return target
+            save, remove = buttons['保存授权'], buttons['收回所选']
+            assert len(active.get_children()) == 2 and save.instate(['disabled'])
+            assert remove.instate(['disabled']) and buttons['全部收回'].instate(['disabled'])
+            first=select(0)
+            assert not save.instate(['disabled']) and remove.instate(['disabled'])
+            save.invoke()
+            assert len(book.entries())==1 and book.entries()[0][2] is None
+            assert grants.RememberedGrants(data).bind(keys[0],'files-v2').scope=='device'
+            second=select(1)
+            menu['长期记住'].current(1)
+            menu['只读 · 浏览和下载'].current(1)
+            save.invoke()
+            assert book.bind(keys[1],'files-v2').writable
+            assert not book.bind(keys[0],'files-v2').writable
+            clock[0] += 1
+            timers.pop(0)()
+            assert active.selection()==(second,) and active.set(second,'remaining')=='14:59'
+            assert active.set(first,'remaining')=='长期记住'
+            assert not remove.instate(['disabled'])
+            remove.invoke()
+            assert book.bind(keys[1],'files-v2').scope=='transfer'
+            assert len(book.entries())==1
+            select(0)
+            # Selecting one generation and then clicking must never revoke its replacement.
+            original=grants.paired_devices(runtime)[0]
+            grants.authorize_device(runtime,original,writable=True,seconds=None)
+            remove.invoke()
+            assert book.bind(keys[0],'files-v2').writable
+            buttons['刷新设备'].invoke()
+            assert len(active.get_children())==2
+            buttons['全部收回'].invoke()
+            assert not book.entries() and not grants.RememberedGrants(data).entries()
+            runtime.pc_pairs.update_access(keys[1].hex(), pc_pairing.Access())
+            buttons['刷新设备'].invoke()
+            assert len(active.get_children()) == 2
+            disabled = select(1)
+            assert '关闭' in active.set(disabled,'mode')
+            assert save['text'] == '开启文件传输' and menu['长期记住'].instate(['disabled'])
+            save.invoke()
+            window.update()
+            assert runtime.pc_pairs.require(keys[1]) == pc_pairing.Access(files=True)
+            assert save['text'] == '保存授权' and not menu['长期记住'].instate(['disabled'])
+            assert active.selection() == (disabled,) and active.set(disabled,'mode') == '仅传输目录'
+            assert not book.entries()
+            save.invoke()
+            assert len(book.entries()) == 1 and not book.bind(keys[1], 'files-v2').writable
+            buttons['全部收回'].invoke()
+            buttons['完成'].invoke()
+            assert not book.reviewing.is_set()
 
 
 def check_file_picker(win, data):
@@ -116,19 +133,18 @@ def check_file_picker(win, data):
         assert box.state() == 'withdrawn'
         return box, {item['text']: item for item in children(box, ttk.Button)}
 
+    buttons = {item['text']: item for item in children(win.window, ttk.Button)}
+    assert all('申请' not in text for text in buttons)
     roots = (FileRoot('V', '模拟盘', True), FileRoot('transfer', '传输目录', True))
+    win.display(FilePage(None, roots[1:], [], False, False))
+    assert '被控端' in win.note.get() and '刷新位置' in win.note.get()
+    with patch.object(win, 'navigate') as navigate:
+        buttons['刷新位置'].invoke()
+        navigate.assert_called_once_with(None, places=True)
     win.display(FilePage(None, roots, [], False, False))
     win.window.update()
     assert not win.window.winfo_viewable() and win.upload_btn.instate(['disabled'])
     assert win.items.set(win.items.get_children()[0], 'name') == '模拟盘'
-    with patch.object(Hidden, 'grab_set'), patch.object(win, 'request_access') as request:
-        win.access_btn.invoke()
-        box, buttons = popup()
-        read, write = children(box, ttk.Radiobutton)
-        assert read.instate(['selected']) and not write.instate(['selected'])
-        write.invoke()
-        buttons['发送申请'].invoke()
-        request.assert_called_once_with(True)
     with patch.object(win, 'navigate') as navigate:
         win.items.selection_set(win.items.get_children()[0])
         win.download_btn.invoke()
@@ -138,6 +154,12 @@ def check_file_picker(win, data):
         win.pick()
     assert win.pending == sources and win.upload_btn.instate(['disabled'])
     location = Location('V', ('工作 资料',))
+    readonly = (FileRoot('V', '模拟盘', False),)
+    win.display(FilePage(None, readonly, [], False, False))
+    assert '只读' in win.note.get() and '上传' not in win.tip.get()
+    win.display(FilePage(location, readonly, [('只读.txt', 2)], False, False))
+    assert '只读' in win.volume.get() and '被控端' in win.note.get()
+    assert win.upload_btn.instate(['disabled']) and win.pending == sources
     win.display(FilePage(location, roots, [('子项', None), ('01.txt', 2), ('02.txt', 0)], False, True))
     win.all_btn.invoke()
     win.window.update()
@@ -166,7 +188,7 @@ def check_file_picker(win, data):
         buttons['关闭'].invoke()
     win.invalidate()
     assert not win.items.get_children() and win.download_btn.instate(['disabled'])
-    assert win.upload_btn.instate(['disabled']) and not win.access_btn.instate(['disabled'])
+    assert win.upload_btn.instate(['disabled']) and win.volume.instate(['disabled'])
 
 
 def main():

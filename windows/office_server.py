@@ -675,7 +675,6 @@ class OfficeReceiver:
         self._ephemeral = port == 0
         self.pc_pairs = pc_pairing.PcPairs(data)
         self.file_grants = file_grants.FileGrants()
-        self.file_requests = None  # Opt-in only for the full host with a local approval UI.
         self._control_workers = set()
         self.clipboard_grants = mobile_sync.ClipboardGrants(data)
         # A synthetic host does not inherit access to the real clipboard.
@@ -788,9 +787,7 @@ class OfficeReceiver:
 
     def stop(self):
         with self._lifecycle:
-            if self.file_requests:
-                self.file_requests.cancel(stop=True)
-            self.file_grants.revoke()
+            self.file_grants.disconnect()
             self.clipboard_grants.revoke(forget=False)
             if self._reservation is not None:
                 self._reservation[0].close()
@@ -982,8 +979,17 @@ class OfficeReceiver:
             await asyncio.gather(task, return_exceptions=True)
 
     def reviewing_files(self):
-        inbox = self.file_requests
-        return inbox is not None and inbox.blocked.is_set()
+        return self.file_grants.reviewing.is_set()
+
+    def begin_file_review(self):
+        self.file_grants.reviewing.set()
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            try:
+                loop.call_soon_threadsafe(self.pause_for_file_review)
+            except RuntimeError:
+                # A concurrent stop already retires these workers.
+                pass
 
     def pause_for_file_review(self):
         for worker in self._control_workers:
@@ -1268,12 +1274,12 @@ class OfficeReceiver:
                 stage = 'clipboard' if clipboard else 'files'
                 viewer = self.pc_viewer
                 ticket = self.file_grants.bind(cert, auth['codec']) if files else None
-                def check_active():
+                def check_active(*, refresh=False):
                     try:
                         if lease is not None:
                             lease.check()
                         if ticket is not None:
-                            ticket.check()
+                            ticket.check(refresh=refresh)
                         if clipboard and (not access.clipboard or not viewer or
                                           self.pc_viewer is not viewer or viewer[0] != cert or not viewer[3]):
                             raise PermissionError()
@@ -1281,7 +1287,7 @@ class OfficeReceiver:
                         raise _SessionError(-8 if clipboard else -4, 'Authorization revoked') from exc
 
                 def authorize():
-                    check_active()
+                    check_active(refresh=True)
                     try:
                         if lease is not None:
                             lease.check(refresh=True)
@@ -1320,25 +1326,11 @@ class OfficeReceiver:
                     operation = pc_clipboard.serve(self.data, writer, receive, send, authorize,
                                                    check_active=check_active, authorize_styled=authorize_styled)
                 else:
-                    inbox = self.file_requests
-
-                    def watch_receipt(updated):
-                        # request_access is terminal. Keep revocation live until the
-                        # final reply drains, now against the approved generation.
-                        # No file operation can run on this request connection.
-                        nonlocal ticket
-                        ticket = updated
-
-                    async def request_access(writable):
-                        return await inbox.ask(self, ticket, cert, lease, writable, reader, writer, send,
-                                               authorize, watch_receipt)
-
                     operation = file_transfer.serve(self.data, reader, writer, receive, send, authorize,
                                                     check_active=check_active, codec=auth['codec'],
-                                                    scope=ticket.scope, writable=ticket.writable,
-                                                    request_access=request_access if inbox is not None else None)
+                                                    scope=ticket.scope, writable=ticket.writable)
                 tasks = [loop.create_task(operation),
-                         loop.create_task(self._revocation(cert, None, check_active, lease=lease))]
+                         loop.create_task(self._revocation(cert, None, lambda: check_active(refresh=True), lease=lease))]
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     task.result()

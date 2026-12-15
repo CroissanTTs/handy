@@ -98,7 +98,7 @@ def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
     src = tmp_path/'old'
     stage = tmp_path/'new'
     for name in ('LANRemote.exe', '_internal/base_library.zip', 'voice/onnxruntime.dll',
-                 'connection.json', 'old.log', 'pc-authorized.json', '_internal/.cache/notes.txt',
+                 'connection.json', 'old.log', 'pc-authorized.json', '_internal/file-access.json', '_internal/.cache/notes.txt',
                  '_internal/voice/unknown.txt', '_internal/some.onnx', '_internal/__pycache__/x.pyc',
                  '_internal/secret.key', '_internal/recording.wav', '_internal/paired-state.json',
                  '_internal/paired-state.backup-abcd.json', '_internal/state.json',
@@ -119,6 +119,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'tests/android/HandyAppProbe.java', 'tests/native/capture.c', 'windows/file_access.py',
             'windows/pc_actions.py', 'windows/voice_engine.py', 'windows/codec_check.py', 'docs/files-v2.md',
             'native/include/stdio.h', 'patches/android.patch', 'ipad/Package.swift', 'docs/combo-012.md'} <= wanted
+    assert 'windows/file_permissions.py' in wanted and 'windows/file_requests.py' not in wanted
     for name in wanted:
         assert (release.ROOT/name).is_file()
         assert not name.startswith('android/')
@@ -142,9 +143,9 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.13.0-rc.2'
-    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.13.0-rc.2'
-    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.13.0-rc.2'
+    assert release.BUILD == '0.13.0-rc.3'
+    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.13.0-rc.3'
+    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.13.0-rc.3'
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
         assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
 
@@ -183,7 +184,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.13.0-rc.2.md', b'new release')
+    put(tmp_path/'docs/release-0.13.0-rc.3.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -199,7 +200,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.13.0-rc.2.md']}
+            'source/' + name for name in files + ['docs/release-0.13.0-rc.3.md']}
         if not pc:
             assert {'start.cmd', 'firewall.ps1'} <= entries
             assert z.read(prefix + 'README.md') == b'new release'
@@ -220,7 +221,7 @@ def test_unexpected_voice_file_blocks_archive(tmp_path, voice):
 
 
 @pytest.mark.parametrize('name', ['../outside.py', 'android/local.properties', 'windows/.cache/old.py',
-                                  'windows/handy-actions.json', 'voice/base-tokens.txt'])
+                                  'windows/handy-actions.json', 'windows/file-access.json', 'voice/base-tokens.txt'])
 def test_manifest_cannot_reintroduce_private_paths(tmp_path, name):
     put(tmp_path/'scripts/package-sources.txt', name.encode())
     with pytest.raises(ValueError):

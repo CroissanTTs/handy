@@ -15,6 +15,7 @@ from pathlib import Path
 from windows.host_core import PinnedLocalClient, config_text, validate_pin
 from windows.approval import ApprovalInbox
 from windows.mobile_sync import ClipboardGrants
+from windows.file_grants import RememberedGrants
 from windows.stream_policy import load_stream_mode, validate_stream_mode
 from windows.pairing_state import (read_pairing_file, repair_pairing_file,
                                    duplicate_client_ids, duplicate_groups, backup_pairing_file)
@@ -36,6 +37,8 @@ class HostRuntime:
         self.office_error = ''
         # Keep revocation and its retry state available even while stopped.
         self.clipboard_grants = ClipboardGrants(self.data)
+        self.file_grants = RememberedGrants(self.data)
+        self.pc_pairs = self.file_grants.pc_pairs
         self.discovery = None
         self.discovery_error = ''
         self._log = None
@@ -144,8 +147,6 @@ class HostRuntime:
             raise
 
     def request_stop(self):
-        if getattr(self.office, 'file_requests', None):
-            self.office.file_requests.cancel(stop=True)
         with self._generation_lock:
             self._generation += 1
             self._cancel.set()
@@ -193,9 +194,7 @@ class HostRuntime:
             from windows.office_server import OfficeReceiver
             receiver = OfficeReceiver(self.data)
             receiver.clipboard_grants = self.clipboard_grants
-            if getattr(self, 'local_file_review', False):
-                from windows.file_requests import Inbox
-                receiver.file_requests = Inbox()
+            receiver.file_grants = self.file_grants
             receiver.start()
         except Exception as error:
             self.office_error = str(error)[:500]
@@ -327,11 +326,10 @@ class HostRuntime:
             raise RuntimeError('请先启动接收端')
         from windows.pc_pairing import PcPairs
         grants = getattr(self.office, 'clipboard_grants', None) or self.clipboard_grants
-        if getattr(self.office, 'file_requests', None):
-            self.office.file_requests.cancel()
         steps = [grants.revoke]
-        if getattr(self.office, 'file_grants', None):
-            steps.append(self.office.file_grants.revoke)
+        files = getattr(self.office, 'file_grants', None) or getattr(self, 'file_grants', None)
+        if files is not None:
+            steps.append(files.revoke)
         steps.append((self.office.pc_pairs if self.office else PcPairs(self.data)).revoke)
         error = None
         for step in steps:

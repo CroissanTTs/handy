@@ -55,9 +55,7 @@ class Companion:
         self.tray_actions = queue.Queue()
         self.seen_requests = set()
         self.approval_prompt = False
-        runtime.local_file_review = True
         self.network = (network_access.NetworkAccess(runtime.data) if network_access.packaged() else None)
-        self.disk_prompt = None
         self.approval_window = None
         self.approval_timer = None
         self.pending = []
@@ -68,7 +66,7 @@ class Companion:
         self.qr_image = None
         self.logs_window = None
         self.pc_hub = None
-        title = 'Handy  ·  Windows 0.13.0 RC 2'
+        title = 'Handy  ·  Windows 0.13.0 RC 3'
         if runtime.connection_timeout_ms != 10000:
             title += f' · {runtime.connection_timeout_ms // 1000} 秒连接对照'
         root.title(title)
@@ -90,13 +88,12 @@ class Companion:
         heading = tk.Frame(outer, bg='#0b1220')
         heading.pack(fill='x')
         self.label(heading, 'Handy', 24).pack(side='left')
-        self.label(heading, '  Windows   /   0.13.0 RC 2', 10, '#96a9c4').pack(side='left', pady=(8,0))
+        self.label(heading, '  Windows   /   0.13.0 RC 3', 10, '#96a9c4').pack(side='left', pady=(8,0))
         ttk.Button(heading, text='连接电脑', style='Accent.TButton', command=self.connect_pc).pack(side='right', padx=(10, 0))
         ttk.Button(heading, text='传输目录', command=self.open_transfers).pack(side='right')
         self.grant_button = ttk.Button(heading, text='文件访问', command=self.manage_files)
         self.grant_button.pack(side='right', padx=8)
         root.after(1000, self.update_files)
-        root.after(300, self.poll_disk_requests)
         self.pc_banner = self.label(outer, '本机接收  /  电脑与移动设备', 11, '#b3c5d4')
         self.pc_banner.pack(anchor='w', pady=(4, 0))
         self.status = tk.StringVar(value='准备启动接收端…')
@@ -395,25 +392,6 @@ class Companion:
         else:
             self.clipboard_window = manage(self.root, self.runtime)
 
-    def poll_disk_requests(self):
-        if self.closed or self.closing:
-            return
-        self.root.after(250, self.poll_disk_requests)
-        inbox = getattr(self.runtime.office, 'file_requests', None)
-        if not inbox or self.approval_prompt or (self.disk_prompt and self.disk_prompt.winfo_exists()):
-            return
-        try:
-            if self.root.grab_current():
-                return
-        except (KeyError, tk.TclError):
-            # ttk can own the grab through a native dropdown with no Tkinter wrapper.
-            return
-        review = inbox.current()
-        if review is not None:
-            from windows.file_grants_ui import confirm
-            self.on_tray_action('open')
-            self.disk_prompt = confirm(self.root, inbox, review)
-
     def manage_files(self):
         from windows.file_grants_ui import manage
         window = getattr(self, 'grants_window', None)
@@ -426,16 +404,17 @@ class Companion:
     def update_files(self):
         if self.closed or self.closing:
             return
-        office = getattr(self.runtime, 'office', None)
         from windows.mobile_sync_ui import summary
         caption, active = summary(self.runtime.clipboard_grants, online=self.runtime.clipboard_receiver is not None)
         self.clipboard_button.config(text=caption, style='Accent.TButton' if active else 'TButton')
         if 1 < self.clipboard_button.winfo_width() < self.clipboard_button.winfo_reqwidth():
             self.clipboard_button.config(text=caption.replace(' · ', '\n'))
-        grants = getattr(office, 'file_grants', None)
-        count = len(grants.summary()) if grants else 0
-        self.grant_button.config(text=f'磁盘开放 · {count}' if count else '文件访问',
-                                 style='Accent.TButton' if count else 'TButton')
+        grants = self.runtime.file_grants
+        count = len(grants.summary())
+        warning = grants.pending_revoke()
+        text = ('文件访问 · 重试' if warning else '文件访问 · 检查' if grants.unavailable else
+                f'文件访问 · {count}' if count else '文件访问')
+        self.grant_button.config(text=text, style='Accent.TButton' if count or warning or grants.unavailable else 'TButton')
         self.root.after(1000, self.update_files)
 
     def open_transfers(self):
@@ -487,8 +466,7 @@ class Companion:
             self.requests.current(next((i for i, item in enumerate(items) if item['id'] == selected_id), 0))
         else:
             self.selection.set('等待设备发起连接')
-        disk = getattr(self, 'disk_prompt', None)
-        if disk is not None and disk.winfo_exists():
+        if self.runtime.file_grants.reviewing.is_set():
             return
         for item in items:
             if item.get('legacy') or item['id'] in self.seen_requests:
@@ -510,7 +488,7 @@ class Companion:
         body.pack(fill='both', expand=True)
         check = f"\n请核对两边的安全码  {item['check']}" if item.get('check') else ''
         note = ('默认仅显示。请只选择需要的权限，稍后可在「已授权的电脑」中更改。' if check else
-                '允许后可查看和控制电脑、收发传输目录的文件。浏览本机磁盘需要另行确认。')
+                '允许后可查看和控制电脑、收发传输目录的文件。要开放磁盘，请在本机「文件访问」里授权。')
         tk.Label(body, text=f"设备：{item['name']}\n来源：{item['address']}{check}\n\n{note}\n请只允许您刚刚发起连接的设备。",
                  justify='left', wraplength=420, font=('Segoe UI', 11)).pack(anchor='w')
         self.pc_access = None
@@ -604,6 +582,9 @@ class Companion:
         if self.closing or self.closed:
             return
         if self.tray.is_ready():
+            panel = getattr(self, 'grants_window', None)
+            if panel is not None and panel.winfo_exists():
+                panel.destroy()
             self.root.withdraw()
         else:
             self.status.set('托盘尚未就绪，窗口保持打开；请稍候再关闭')

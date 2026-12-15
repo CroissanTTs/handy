@@ -19,7 +19,7 @@ from windows.pc_share_rule import TemporaryRule
 
 NETWORK = ipaddress.IPv4Network('100.64.0.0/10')
 DURATION = 420
-BUILD = 'RC 2'
+BUILD = 'RC 3'
 BG, PANEL, TEXT, MUTED, ACCENT, WARN = '#0a1322','#152338','#f2f6fc','#b2c4d7','#7fe2c4','#ffbf82'
 
 
@@ -198,10 +198,7 @@ class OneSessionReceiver(ViewReceiver):
                 self.scope.files and value.get('codec') in ('files-v1','files-v2'))
         if kind in ('move', 'move_abs', 'key', 'button', 'wheel', 'pointer_button', 'pointer_wheel', 'text'):
             return self.scope.control
-        # Let the file service give a compatibility response for request_access.
-        # Dedicated PC sharing has no remote grant handler. Only options() can
-        # authorize volumes for the selected key before the session starts.
-        if kind in ('roots', 'list', 'upload', 'download', 'finish', 'request_access'):
+        if kind in ('roots', 'list', 'upload', 'download', 'finish'):
             return self.scope.files
         return super().allows(value, reader=reader)
 

@@ -44,6 +44,7 @@ docs/release-0.11.0-rc.1.md
 docs/release-0.12.0-rc.1.md
 docs/release-0.13.0-rc.1.md
 docs/release-0.13.0-rc.2.md
+docs/release-0.13.0-rc.3.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -318,7 +319,7 @@ windows/diagnostics.py
 windows/file_access.py
 windows/file_grants.py
 windows/file_grants_ui.py
-windows/file_requests.py
+windows/file_permissions.py
 windows/file_transfer.py
 windows/firewall.ps1
 windows/host.py

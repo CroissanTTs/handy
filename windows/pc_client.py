@@ -37,7 +37,9 @@ MESSAGES = {
 }
 
 
+FILE_PERMISSION = '尚未获准传输文件。请在被控端为这台电脑开启「文件传输」后重试。'
 FILE_ERRORS = {
+    'invalid_request': '接收端不支持这项文件操作，请核对双方版本',
     'invalid_name': '对方不接受这个文件名，请修改后再试',
     'file_unavailable': '远端文件已变化或不可用，请刷新文件列表',
     'folder_unavailable': '远端目录不可用，请检查访问权限或返回上一级',
@@ -66,10 +68,6 @@ class AccessRevoked(RemoteRejection):
 
 class LegacyFiles(RemoteRejection):
     """Pinned older receiver explicitly reports an unknown protocol."""
-
-
-class UnsupportedFileRequest(RemoteRejection):
-    """The files channel exists but does not implement this operation."""
 
 
 @dataclass(frozen=True)
@@ -226,7 +224,6 @@ class Channel:
         self.traffic = traffic
         self.codec = self.nonce = None
         self.dict_tiles = False
-        self.deadline = None
 
     def __enter__(self):
         return self
@@ -244,11 +241,6 @@ class Channel:
     def exact(self, length):
         data = bytearray()
         while len(data) < length:
-            if self.deadline is not None:
-                remaining = self.deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError()
-                self.sock.settimeout(min(remaining, 35))
             block = self.sock.recv(length - len(data))
             if not block:
                 raise StreamLost('对方已断开连接')
@@ -300,8 +292,6 @@ class Channel:
             if code == -4:
                 raise AccessRevoked(MESSAGES[code])
             if code == -7:
-                if reason == 'invalid_request':
-                    raise UnsupportedFileRequest('接收端不支持这项文件操作，请核对双方版本')
                 if reason in ('read_only', 'root_unavailable'):
                     raise AccessRevoked(FILE_ERRORS[reason])
                 # File operations share -7. Only an established desktop can
@@ -649,57 +639,17 @@ class Peer:
     def places(self, *, legacy=True):
         """Start on the host's volumes without listing or selecting a default folder."""
         try:
-            roots = self.roots()
+            try:
+                roots = self.roots()
+            except LegacyFiles:
+                if not legacy:
+                    raise
+                rows, more = self.listing()
+                return FilePage(None, (), rows, more, True, len(rows) if more else None)
         except AuthorizationRequired:
-            raise AuthorizationRequired('尚未获准传输文件。请在被控端为此设备开启「文件传输」，'
-                                        '或重新授权时勾选此项。') from None
-        except LegacyFiles:
-            if not legacy:
-                raise
-            rows, more = self.listing()
-            return FilePage(None, (), rows, more, True, len(rows) if more else None)
+            raise AuthorizationRequired(FILE_PERMISSION) from None
         ordered = tuple(sorted(roots, key=lambda root: root.key == 'transfer'))
         return FilePage(None, ordered, [], False, False)
-
-    def request_access(self, writable, progress=lambda note: None):
-        """Request local approval once. A fresh roots probe determines actual access."""
-        if type(writable) is not bool:
-            raise PeerError('请选择磁盘访问权限')
-        denied = {'denied': '对方未同意磁盘访问', 'expired': '磁盘访问申请已过期',
-                  'busy': '对方正在处理其他申请，请稍后手动申请'}
-        with self.connect('files-v2') as channel:
-            already_writable = channel.file_scope == 'device' and channel.file_write is True
-            started = time.monotonic()
-            channel.deadline = started + 65  # 60 seconds for approval plus delivery time.
-            channel.send({'type': 'request_access', 'writable': writable})
-            progress('已发送申请，等待被控端确认，最长 60 秒…')
-            for _ in range(120):
-                if self.cancelled.is_set():
-                    raise PeerError('已取消申请')
-                try:
-                    reply = channel.receive('waiting', 'access')
-                except TimeoutError:
-                    raise PeerError('等待磁盘授权超时，请刷新位置核对结果') from None
-                except UnsupportedFileRequest:
-                    raise RemoteRejection('此版本不支持远程申请。请在被控端的「文件访问」、'
-                                          'Handy PC「本次权限」或 Mac「共享此 Mac」中开放磁盘，再刷新位置。') from None
-                elapsed = time.monotonic() - started
-                if elapsed > 65:
-                    break
-                if reply == {'type': 'waiting'}:
-                    progress(f'等待被控端确认磁盘访问，已等待 {int(elapsed)} 秒…')
-                    continue
-                result, allowed = reply.get('result'), reply.get('writable')
-                if (set(reply) != {'type', 'result', 'writable'} or reply['type'] != 'access'
-                        or type(allowed) is not bool or not isinstance(result, str)
-                        or (allowed and (not (writable or already_writable) or result != 'granted'))):
-                    raise PeerError('磁盘授权回复无效，请刷新位置核对结果')
-                if result == 'granted':
-                    return allowed
-                if result in denied:
-                    raise RemoteRejection(denied[result])
-                raise PeerError('未知的磁盘授权回复，请刷新位置核对结果')
-            raise PeerError('磁盘授权等待超限，请刷新位置核对结果')
 
     def _file_channel(self, location, *, writing=False):
         if location is None:
@@ -731,6 +681,12 @@ class Peer:
             raise AccessRevoked('文件位置已收回，请刷新位置后重新选择')
         with self._file_channel(location) as ch:
             rows, more = self._listing(ch, offset, location)
+            # A host can narrow the grant between the picker and this listing.
+            # Prune stale rights immediately. Only a fresh roots reply can add any.
+            if ch.file_scope == 'transfer':
+                roots = (root,)
+            if not ch.file_write:
+                roots = tuple(FileRoot(r.key, r.name, False) for r in roots)
             return FilePage(location, roots, rows, more, root.writable and ch.file_write,
                             offset + len(rows) if more else None)
 

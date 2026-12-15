@@ -1,6 +1,5 @@
 package com.limelight.control;
 
-import com.limelight.control.FileTransfer.Access;
 import com.limelight.control.FileTransfer.Entry;
 import com.limelight.control.FileTransfer.Location;
 import com.limelight.control.FileTransfer.Page;
@@ -26,7 +25,7 @@ public final class FileBrowserTest {
     static final String TRANSFER="{\"type\":\"root\",\"id\":\"transfer\",\"name\":\"传输目录\",\"writable\":true}";
     static final String WIN="{\"type\":\"root\",\"id\":\"V\",\"name\":\"V:\\\\\",\"writable\":true}";
     static final String MAC="{\"type\":\"root\",\"id\":\"mac_1\",\"name\":\"本地卷\",\"writable\":false}";
-    static final String WAIT="{\"type\":\"waiting\"}";
+    static final String ROOTS="{\"type\":\"roots\"}";
 
     static byte[] frames(String... messages) throws IOException {
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
@@ -60,55 +59,98 @@ public final class FileBrowserTest {
         return channel(new ByteArrayOutputStream(),frames(responses));
     }
 
-    static void access() throws Exception {
-        for (String result:List.of("granted","denied","expired","busy")) {
-            for (boolean write:List.of(false,true)) {
-                boolean allowed=result.equals("granted") && write;
-                String receipt="{\"type\":\"access\",\"result\":\""+result+"\",\"writable\":"+allowed+"}";
-                ByteArrayOutputStream wire=new ByteArrayOutputStream();
-                try (FileTransfer transfer=channel(wire,frames(WAIT,WAIT,receipt))) {
-                    transfer.device=false;
-                    transfer.writable=false;
-                    int[] waiting={0};
-                    Access answer=transfer.requestAccess(write,()->waiting[0]++);
-                    check(waiting[0]==2 && !transfer.device && !transfer.writable);
-                    check(answer==(result.equals("granted")?(write?Access.WRITABLE:Access.READ_ONLY):
-                            Access.valueOf(result.toUpperCase(java.util.Locale.ROOT))));
-                    check(Arrays.equals(wire.toByteArray(),frames("{\"type\":\"request_access\",\"writable\":"+write+"}")));
-                }
-            }
-        }
-        try (FileTransfer transfer=channel("{\"type\":\"access\",\"result\":\"granted\",\"writable\":false}")) {
-            check(transfer.requestAccess(true,()->{})==Access.READ_ONLY);
-        }
-        for (String invalid:List.of("{\"type\":\"access\",\"result\":\"denied\",\"writable\":true}",
-                "{\"type\":\"access\",\"result\":\"granted\",\"writable\":true}",
-                "{\"type\":\"waiting\",\"name\":\"ignored\"}",
-                "{\"type\":\"access\",\"result\":\"granted\"}",
-                "{\"type\":\"access\",\"result\":\"granted\",\"writable\":\"false\"}",
-                "{\"type\":\"access\",\"result\":\"ok\",\"writable\":false}")) {
-            try (FileTransfer transfer=channel(invalid)) {
-                rejected("protocol",()->transfer.requestAccess(false,()->{}));
-            }
-        }
-        try (FileTransfer transfer=channel(WAIT,WAIT)) {
-            rejected("cancelled",()->transfer.requestAccess(true,transfer::abort));
-        }
-        String[] flood=new String[121];
-        Arrays.fill(flood,WAIT);
-        try (FileTransfer transfer=channel(flood)) {
-            rejected("protocol",()->transfer.requestAccess(false,()->{}));
-        }
+    static void locations() throws Exception {
+        // File permission is set by the host. A phone must never be able to ask for a wider grant.
+        for (var method:FileTransfer.class.getDeclaredMethods())
+            if ("requestAccess".equals(method.getName())) throw new AssertionError("Remote permission request API still present");
+
         ByteArrayOutputStream wire=new ByteArrayOutputStream();
-        try (FileTransfer transfer=channel(wire,frames("{\"type\":\"error\",\"code\":-7,\"message\":\"invalid_request\"}"))) {
-            rejected("invalid_request",()->transfer.requestAccess(true,()->{}));
-            check(Arrays.equals(wire.toByteArray(),frames("{\"type\":\"request_access\",\"writable\":true}")));
+        for (boolean write:List.of(false,true)) {
+            wire.reset();
+            try (FileTransfer session=channel(wire,frames(TRANSFER,END))) {
+                session.device=false;
+                session.writable=write;
+                Page available=FileBrowser.roots(session);
+                check(available.files.size()==1 && available.files.get(0).root.writable==write);
+                check(FileBrowser.canUpload(available,null)==write);
+                String restricted=FileBrowser.browsingHint(Protocol.V2,available,null);
+                check(restricted.contains("磁盘") && restricted.contains("授权"));
+                if (!write) check(restricted.contains("只读") && !restricted.contains("上传"));
+                check(Arrays.equals(wire.toByteArray(),frames(ROOTS)));
+            }
+            wire.reset();
+            try (FileTransfer session=channel(wire,frames(TRANSFER,MAC,WIN,END))) {
+                session.writable=write;
+                Page available=FileBrowser.roots(session);
+                check(available.files.size()==3 && available.files.get(0).root.id.equals("mac_1"));
+                check(!available.files.get(0).root.writable && available.files.get(1).root.writable==write);
+                check(available.files.get(2).root.id.equals("transfer"));
+                check(Arrays.equals(wire.toByteArray(),frames(ROOTS)));
+            }
+        }
+        for (String invalid:List.of("{\"type\":\"waiting\"}",
+                "{\"type\":\"access\",\"result\":\"granted\",\"writable\":true}",WIN,END)) {
+            wire.reset();
+            try (FileTransfer session=channel(wire,frames(invalid,END))) {
+                session.device=false;
+                rejected("protocol",()->FileBrowser.roots(session));
+                check(Arrays.equals(wire.toByteArray(),frames(ROOTS)));
+            }
         }
         wire.reset();
-        try (FileTransfer transfer=channel(wire,new byte[0])) {
-            transfer.protocol=Protocol.V1;
-            rejected("upgrade",()->transfer.requestAccess(true,()->{}));
-            check(wire.size()==0 && FileBrowser.roots(transfer).files.get(0).root==Location.TRANSFER);
+        try (FileTransfer session=channel(wire,new byte[0])) {
+            session.protocol=Protocol.V1;
+            check(FileBrowser.roots(session).files.get(0).root==Location.TRANSFER);
+            check(wire.size()==0);
+        }
+    }
+
+    static void permissions() throws Exception {
+        Page limited,devices,readOnly,mixed,volumes;
+        try (FileTransfer session=channel(TRANSFER,END)) {
+            session.device=false;
+            limited=FileBrowser.roots(session);
+        }
+        try (FileTransfer session=channel(TRANSFER,WIN,END)) { devices=FileBrowser.roots(session); }
+        try (FileTransfer session=channel(TRANSFER,WIN,END)) {
+            session.writable=false;
+            readOnly=FileBrowser.roots(session);
+        }
+        try (FileTransfer session=channel(TRANSFER,MAC,END)) { mixed=FileBrowser.roots(session); }
+        try (FileTransfer session=channel(MAC,END)) { volumes=FileBrowser.roots(session); }
+        Location transfer=limited.files.get(0).root, drive=devices.files.get(0).root.child("收件箱");
+        check(!FileBrowser.hasDisks(limited) && FileBrowser.hasDisks(devices) && FileBrowser.hasDisks(volumes));
+        String hint=FileBrowser.browsingHint(Protocol.V2,limited,null);
+        check(hint.contains("文件访问") && hint.contains("本机") && hint.contains("刷新") && hint.contains("传输目录"));
+        check(FileBrowser.browsingHint(Protocol.V1,limited,null).contains("旧版"));
+        check(FileBrowser.canUpload(limited,transfer) && FileBrowser.canUpload(devices,drive));
+        check(!FileBrowser.canUpload(limited,drive) && !FileBrowser.canUpload(volumes,transfer));
+        check(!FileBrowser.canUpload(devices,new Location("V","别的卷",true,List.of())));
+        check(!FileBrowser.canUpload(devices,FileBrowser.resolve(readOnly,drive)));
+        check(FileBrowser.canUpload(mixed,null) && FileBrowser.canUpload(mixed,transfer));
+        check(!FileBrowser.canUpload(mixed,mixed.files.get(0).root));
+        for (Page page:List.of(readOnly,volumes)) {
+            check(!FileBrowser.canUpload(page,null));
+            String top=FileBrowser.browsingHint(Protocol.V2,page,null);
+            check(top.contains("只读") && !top.contains("上传"));
+            for (Entry entry:page.files) {
+                String folder=FileBrowser.browsingHint(Protocol.V2,page,entry.root);
+                check(folder.contains("只读") && !folder.contains("上传"));
+            }
+        }
+        String onlyMac=FileBrowser.browsingHint(Protocol.V2,mixed,mixed.files.get(0).root);
+        check(onlyMac.contains("只读") && !onlyMac.contains("上传"));
+        check(!FileBrowser.browsingHint(Protocol.V2,mixed,null).contains("上传"));
+
+        // Refresh must not carry an old write permission or substitute a new destination.
+        Location changed=FileBrowser.resolve(readOnly,drive);
+        check(!changed.writable && changed.path.equals(drive.path) && !FileBrowser.canUpload(readOnly,drive));
+        rejected("root_unavailable",()->FileBrowser.resolve(limited,drive));
+        ByteArrayOutputStream wire=new ByteArrayOutputStream();
+        try (FileTransfer session=channel(wire,new byte[0])) {
+            rejected("read_only",()->session.upload(changed,new ByteArrayInputStream(new byte[0]),
+                    "空文件.txt",0,(a,b)->{}));
+            check(wire.size()==0);
         }
     }
 
@@ -215,7 +257,8 @@ public final class FileBrowserTest {
     }
 
     public static void main(String[] args) throws Exception {
-        access();
+        locations();
+        permissions();
         selection();
         names();
         batches();

@@ -19,7 +19,7 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.13.0-rc.2'
+BUILD = '0.13.0-rc.3'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -30,7 +30,7 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
 PRIVATE = {
     '.cache', '.git', '.gradle', '.pytest_cache', '__pycache__', 'config', 'voice',
     'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'connection.json',
-    'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json',
+    'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json', 'file-access.json',
     'network-manual', 'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
 }
 OMIT = ('.pyc', '.pyo', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',

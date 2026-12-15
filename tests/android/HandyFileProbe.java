@@ -18,6 +18,7 @@ import android.util.Base64;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inspector.WindowInspector;
 import android.widget.Button;
 import android.widget.ListView;
@@ -45,7 +46,7 @@ final class HandyFileProbe {
     private Activity page;
     private final Picker picker=new Picker();
     private final Set<String> clipped=new LinkedHashSet<>();
-    private int taps,swipes,scrollDistance,renders;
+    private int taps,swipes,scrollDistance,renders,refreshes;
     private int minTouch=Integer.MAX_VALUE,minList=Integer.MAX_VALUE;
 
     HandyFileProbe(Instrumentation lab,Bundle options,Bundle output) {
@@ -55,7 +56,7 @@ final class HandyFileProbe {
     }
 
     private static final class Picker extends Instrumentation.ActivityMonitor {
-        int downloads,uploads;
+        int downloads,uploads,expectedUploads=1;
         boolean unexpected;
         @Override public Instrumentation.ActivityResult onStartActivity(Intent request) {
             if (Intent.ACTION_OPEN_DOCUMENT_TREE.equals(request.getAction()) &&
@@ -63,7 +64,7 @@ final class HandyFileProbe {
                 return new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(TREE));
             }
             if (Intent.ACTION_OPEN_DOCUMENT.equals(request.getAction()) && request.hasCategory(Intent.CATEGORY_OPENABLE)
-                    && request.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE,false) && ++uploads==1) {
+                    && request.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE,false) && ++uploads<=expectedUploads) {
                 Uri first=document(IDS[0]);
                 ClipData clip=new ClipData("fixture",new String[]{"application/octet-stream"},new ClipData.Item(first));
                 clip.addItem(new ClipData.Item(document(IDS[1])));
@@ -270,7 +271,7 @@ final class HandyFileProbe {
                 !"Handy Synthetic".equals(get(page,"computer"))) throw new IllegalStateException("Untrusted page");
         List<?> files=entries();
         int expected=switch (stage) {
-            case "limited", "destination" -> 1;
+            case "limited", "revoked", "destination" -> 1;
             case "roots" -> 2;
             case "selected" -> 64;
             case "receipt" -> 3;
@@ -280,7 +281,7 @@ final class HandyFileProbe {
         for (int i=0;i<files.size();i++) {
             String name=(String)get(files.get(i),"name");
             boolean known=switch (stage) {
-                case "limited" -> name.equals("传输目录");
+                case "limited", "revoked" -> name.equals("传输目录");
                 case "roots" -> name.equals(i==0?"V:\\":"传输目录");
                 case "selected" -> name.equals(i==0?"收件箱":i==1?NAMES[2]:
                         String.format(java.util.Locale.ROOT,"10-%02d.txt",i-2));
@@ -315,17 +316,41 @@ final class HandyFileProbe {
         });
     }
 
-    private void permission(boolean writable) throws Exception {
-        click("access");
-        dialog(writable?"request-upload":"request-read",writable?android.R.id.button1:android.R.id.button3,
-                writable?"申请上传":"只读浏览",null);
-        onUi(writable?"upload-granted":"read-granted",()->{
+    private void noRequestButton(View view) {
+        if (view.getVisibility()!=View.VISIBLE) return;
+        if (view instanceof Button button && (button.getText().toString().contains("申请") ||
+                String.valueOf(button.getContentDescription()).contains("申请")))
+            throw new IllegalStateException("File access must be managed on the host");
+        if (view instanceof ViewGroup group)
+            for (int i=0;i<group.getChildCount();i++) noRequestButton(group.getChildAt(i));
+    }
+
+    private boolean location(int index,String id,boolean writable) throws Exception {
+        Object root=get(entries().get(index),"root");
+        return id.equals(get(root,"id")) && (boolean)get(root,"writable")==writable;
+    }
+
+    private boolean readOnly() throws Exception {
+        Button upload=(Button)get(page,"upload");
+        return !(boolean)get(page,"grantWritable") && !upload.isShown() && !upload.isEnabled();
+    }
+
+    private void refreshPermission(boolean writable) throws Exception {
+        // Only refresh the authenticated listing. The synthetic host changed
+        // its own local grant after the previous operation finished.
+        click("refresh");
+        verifyPermission(writable);
+        output.putInt("hostRefreshes",++refreshes);
+    }
+
+    private void verifyPermission(boolean writable) throws Exception {
+        onUi(writable?"verify-write":"verify-read",()->{
             if (!idle() || !(boolean)get(page,"device") || get(page,"folder")!=null || entries().size()!=2)
                 return false;
-            return (boolean)get(page,"grantWritable")==writable &&
-                    ((Button)get(page,"upload")).isShown()==writable &&
-                    "V".equals(get(get(entries().get(0),"root"),"id")) &&
-                    "transfer".equals(get(get(entries().get(1),"root"),"id"));
+            noRequestButton(page.findViewById(android.R.id.content));
+            if (!location(0,"V",writable) || !location(1,"transfer",writable)) return false;
+            if (writable) return (boolean)get(page,"grantWritable") && visible((Button)get(page,"upload"))!=null;
+            return readOnly() && ((TextView)get(page,"status")).getText().toString().contains("只读");
         });
     }
 
@@ -347,6 +372,8 @@ final class HandyFileProbe {
 
     private void download(Context context) throws Exception {
         entry(0,"V:\\");
+        onUi("readonly-volume",()->idle() && get(page,"folder")!=null && readOnly() &&
+                !(boolean)get(page,"writable") && entries().size()==64);
         scrollDirectory();
         click("selectPage");
         onUi("files-without-directories",()->idle() && count()==63);
@@ -362,16 +389,16 @@ final class HandyFileProbe {
         render("selected");
         click("download");
         dialog("local-folder",android.R.id.button1,"选择本机目录",NAMES[4]);
-        onUi("downloaded",()->idle() && count()==0 && picker.downloads==1 &&
+        onUi("downloaded",()->idle() && count()==0 && picker.downloads==1 && readOnly() &&
                 get(page,"receipts") instanceof String receipt && receipt.contains("已下载 2 个") &&
                 receipt.contains(NAMES[3]) && receipt.contains(NAMES[4]));
         validateDocuments(context);
         output.putInt("downloads",2);
     }
 
-    private void upload() throws Exception {
+    private void chooseDestination(int attempt) throws Exception {
         click("upload");
-        onUi("local-selection",()->idle() && picker.uploads==1 &&
+        onUi("local-selection",()->idle() && picker.uploads==attempt &&
                 get(page,"uploads") instanceof List<?> selected && selected.size()==2 &&
                 !((Button)get(page,"upload")).isEnabled());
         entry(0,"V:\\");
@@ -379,6 +406,23 @@ final class HandyFileProbe {
         onUi("destination",()->idle() && get(page,"folder")!=null &&
                 List.of("收件箱").equals(get(get(page,"folder"),"path")) &&
                 ((Button)get(page,"upload")).isEnabled());
+    }
+
+    private void upload(boolean revokeTarget) throws Exception {
+        chooseDestination(1);
+        if (revokeTarget) {
+            // The local receiver revoked this folder after the last page.
+            // Do not reuse source URIs or redirect files to the transfer root.
+            click("refresh");
+            output.putInt("hostRefreshes",++refreshes);
+            onUi("drop-revoked-target",()->idle() && get(page,"uploads")==null &&
+                    get(page,"folder")==null && !(boolean)get(page,"device") &&
+                    entries().size()==1 && location(0,"transfer",true) &&
+                    ((TextView)get(page,"status")).getText().toString().contains("已清空本机选择"));
+            render("revoked");
+            refreshPermission(true);
+            chooseDestination(2);
+        }
         render("destination");
         click("upload");
         dialog("remote-confirmation",android.R.id.button1,"确认上传","V:\\  ›  收件箱");
@@ -403,8 +447,18 @@ final class HandyFileProbe {
         output.putString("stage","launch-files");
         page=lab.startActivitySync(launch);
         try {
-            onUi("limited-roots",()->idle() && get(page,"folder")==null && !(boolean)get(page,"device") &&
-                    entries().size()==1 && "transfer".equals(get(get(entries().get(0),"root"),"id")));
+            boolean saved="true".equals(options.getString("preauthorized"));
+            if (saved) {
+                picker.expectedUploads=2;
+                verifyPermission(false);
+            }
+            else onUi("limited-roots",()->{
+                if (!idle() || get(page,"folder")!=null || (boolean)get(page,"device") ||
+                        entries().size()!=1 || !location(0,"transfer",true)) return false;
+                noRequestButton(page.findViewById(android.R.id.content));
+                String hint=((TextView)get(page,"status")).getText().toString();
+                return hint.contains("文件访问") && hint.contains("刷新") && hint.contains("传输目录");
+            });
             lab.runOnMainSync(()->page.startActivityForResult(new Intent().setClassName(PACKAGE,
                     HandyFileProvider.Grant.class.getName()),181));
             onUi("fixture-grant",()->idle() && context.checkUriPermission(document(ROOT),Process.myPid(),
@@ -415,14 +469,16 @@ final class HandyFileProbe {
             }
             lab.addMonitor(picker);
             try {
-                render("limited");
-                permission(false);
+                if (!saved) {
+                    render("limited");
+                    refreshPermission(false);
+                }
                 render("roots");
                 download(context);
-                permission(true);
-                upload();
+                refreshPermission(true);
+                upload(saved);
                 validateDocuments(context);
-                if (picker.unexpected || picker.downloads!=1 || picker.uploads!=1)
+                if (picker.unexpected || picker.downloads!=1 || picker.uploads!=picker.expectedUploads)
                     throw new IllegalStateException("Unexpected picker");
                 output.putInt("fileRenders",renders);
                 output.putInt("touches",taps);

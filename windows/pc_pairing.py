@@ -13,6 +13,8 @@ import time
 import uuid
 import weakref
 
+from windows.file_permissions import forget_pc
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
@@ -172,7 +174,7 @@ class PcPairs:
             if lease.pairs.path == self.path and (key is None or lease.public.hex() == key):
                 lease.cancelled.set()
 
-    def _store(self, records, key, name, access):
+    def _store(self, records, key, name, access, *, preserve_files=False):
         if not isinstance(access, Access):
             raise ValueError('无效的设备权限')
         # Old releases grant input and files to every bare key. Never put a
@@ -183,8 +185,13 @@ class PcPairs:
             records[key] = dict(name=name, clipboard=access.clipboard)
         else:
             records[_SCOPED + key] = dict(name=name, **vars(access))
+        if access.files and not preserve_files:
+            # Never let a new pairing reuse a disk grant for the same public key.
+            forget_pc(self.path.parent, key)
         write_map(self.path, records)
         self._invalidate(key)
+        if not access.files:
+            forget_pc(self.path.parent, key, revoked=True)
 
     @staticmethod
     def _read(records, key):
@@ -240,7 +247,7 @@ class PcPairs:
             if expected is not None and previous != expected:
                 raise ValueError('设备权限已经改变，请刷新后重试')
             if previous != access:
-                self._store(records, key, name, access)
+                self._store(records, key, name, access, preserve_files=previous.files and access.files)
 
     def revoke(self):
         with LOCK:
@@ -248,6 +255,7 @@ class PcPairs:
                 entry[2] = False
             write_map(self.path, {})
             self._invalidate()
+            forget_pc(self.path.parent, revoked=True)
 
     def devices(self):
         with LOCK:
@@ -266,3 +274,4 @@ class PcPairs:
             records.pop(_SCOPED + public, None)
             write_map(self.path, records)
             self._invalidate(public)
+            forget_pc(self.path.parent, public, revoked=True)

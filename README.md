@@ -2,9 +2,9 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上并排打开不同主机。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**开发候选版 0.13.0-rc.2**　这次更新集中在 Android 横屏、鼠标和本地缩放、文字清晰度、远程选盘传文件和 Windows 接收授权。本分支的 Apple 构建脚本保留构建 29，[Apple 分支](https://github.com/CroissanTTs/handy/tree/codex/apple) 另行开发，需在 Mac 上生成工程、签名并验证。本分支提供源码和构建脚本。
+**开发候选版 0.13.0-rc.3**　文件访问改为由被控电脑直接授权。Windows 完整版能为每台设备记住磁盘权限。Android 和 Windows 控制端打开文件页即可看到已开放的位置。本分支的 Apple 构建脚本保留构建 29，[Apple 分支](https://github.com/CroissanTTs/handy/tree/codex/apple) 另行开发，需在 Mac 上生成工程、签名并验证。本分支提供源码和构建脚本。
 
-[本版说明](docs/release-0.13.0-rc.2.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.13.0-rc.3.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -90,8 +90,9 @@ Android 状态卡显示实际更新频率、操作或画面心跳往返、本次
 
 ## 文件与权限
 
-- 在新版 Android「文件传输」点「申请浏览磁盘」，或在 Windows 控制端点「申请磁盘访问」。Windows 完整版的本机用户可批准只读或上传和下载，时长可选 15、30 或 60 分钟。电脑原本的文件权限仍然生效。批准后从「所有位置」选择磁盘，勾选多个文件下载。上传时先选本机文件，进入电脑端目标目录后再点「上传到这里」。
-- 初始只见 Handy 传输目录时，Windows 完整版也可在「文件访问」中主动开放磁盘。独立 Handy PC 在接收前选「本次权限」，Mac 在「共享此 Mac」中开放本地卷。未经扩展授权时继续使用传输目录，Windows 的默认路径是 `%LOCALAPPDATA%\LANRemote\Transfers`。
+- **在被控电脑设置一次**　打开 Windows 完整版的「文件访问」，选中已配对的设备，核对名称和身份摘要。选「只读」或「读写」和「长期记住」，点「保存授权」。需要短期访问也可选 15、30 或 60 分钟。若该电脑的文件传输已关闭，可先在同一页点「开启文件传输」。
+- **在控制端直接打开**　Android 或 Windows 打开「文件传输」，从已开放的磁盘选择目录和多个文件下载。上传时先选本机文件，进入被控电脑的目标目录，再点「上传到这里」。已打开的页面在权限变化后点「刷新」或「刷新位置」。
+- **收回磁盘权限**　回到「文件访问」，选择设备并点「收回所选」。仍有文件传输权限的设备可继续收发传输目录中的文件。Windows 默认位置为 `%LOCALAPPDATA%\LANRemote\Transfers`。独立 Handy PC 在「本次权限」中设置范围，Mac 在「共享此 Mac」中设置。
 - 目录、上传和下载分别使用独立的 TLS 连接，数据与画面、操作分开。使用 Handy 的 files-v2 协议，无需架设 FTP 或 SFTP 服务。上传同名文件自动编号，完成后核对 SHA-256。详见[路径限制和旧版回退](docs/files-v2.md)。
 - 双向剪贴板默认关闭。Android 10 及以上与 Windows 完整版双方允许后，同步前台控制期间新复制的文字和部分格式。跨应用复制还可单独开启「返回时同步」。口令等内容也可能被复制，使用共享电脑前请关闭并收回授权。电脑之间的剪贴板选项独立。Mac 本地输入支持手动发送纯文本。与支持样式的 Apple 客户端配合时，Windows 完整版可[接收手动富文本](docs/handy-pc.md#电脑之间的手动富文本)。文件走文件入口。
 - 扫码和发现仅添加设备。只批准由自己发起、地址与设备均已核对的请求。两端提供安全码时应逐组比对，证书变化时先停止并核实原因。避免把授权码、屏幕、私钥或配对记录发到公开仓库。
@@ -149,7 +150,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python .\scripts\package-handy-pc.py
 ```
 
-完整版输出到 `dist\Handy-Windows-0.13.0-rc.2.zip`，独立版输出到 `dist\HandyPC-0.13.0-rc.2.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
+完整版输出到 `dist\Handy-Windows-0.13.0-rc.3.zip`，独立版输出到 `dist\HandyPC-0.13.0-rc.3.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
 
 </details>
 

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from windows.host import Companion
+from windows.file_grants import FileGrants
 
 
 def companion(ready=True):
@@ -11,7 +12,7 @@ def companion(ready=True):
                                lift=lambda: events.append('lift'), destroy=lambda: events.append('destroy'))
     app.status = SimpleNamespace(set=lambda text: events.append(('status', text)))
     app.tray = SimpleNamespace(is_ready=lambda: ready, stop=lambda: events.append('tray-stop'))
-    app.runtime = SimpleNamespace(request_stop=lambda: events.append('cancel'), stop=lambda: events.append('stop'))
+    app.runtime = SimpleNamespace(file_grants=FileGrants(), request_stop=lambda: events.append('cancel'), stop=lambda: events.append('stop'))
     app.background = lambda work, complete, **kwargs: complete(work())
     return app, events
 
@@ -54,7 +55,12 @@ def test_approval_prompt_returns_to_event_loop_so_tray_can_exit(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('Blocking dialog would prevent tray exit')
     monkeypatch.setattr('windows.host.messagebox.askyesno', forbidden)
-    app.update_requests([{'id': 'a'*32, 'name': 'Android', 'address': '192.0.2.21', 'expires': 2000}])
+    pending = [{'id': 'a'*32, 'name': 'Android', 'address': '192.0.2.21', 'expires': 2000}]
+    app.runtime.file_grants.reviewing.set()
+    app.update_requests(pending)
+    assert 'nonblocking-prompt' not in events
+    app.runtime.file_grants.reviewing.clear()
+    app.update_requests(pending)
     assert 'nonblocking-prompt' in events
     assert ('allow-state', ['!disabled']) in events
     app.update_requests([])

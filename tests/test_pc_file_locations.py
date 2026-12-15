@@ -6,17 +6,16 @@ import pytest
 
 from tests.test_office_server import service
 from tests.test_pc_browser import browser
-from tests.test_pc_permissions import scoped
-from tests.test_pc_remote import wait_for
+from tests.test_pc_permissions import change, scoped
 from tests.test_pc_upload_confirmation import complete, dialog
-from windows import file_grants, file_requests, file_transfer, pc_client, pc_pairing, pc_share, pc_ui
+from windows import file_grants, file_transfer, pc_client, pc_pairing, pc_share, pc_ui
 from windows.pc_client import Channel, Location, Peer, PeerError
 
 
 def controller(peer, monkeypatch):
     win = dialog(peer, monkeypatch)
     win.expected_pin, win.expected_public_id = peer.fingerprint, peer.public_id
-    for name in ('access_btn', 'upload_btn', 'clear_btn', 'source', 'tip', 'path', 'volume', 'up',
+    for name in ('upload_btn', 'clear_btn', 'source', 'tip', 'path', 'volume', 'up',
                  'breadcrumb', 'download_btn', 'add_btn', 'all_btn', 'queue_btn', 'result_btn'):
         setattr(win, name, Mock())
     win.items.selection_set.side_effect = lambda *ids: setattr(win.items.selection, 'return_value', ids)
@@ -33,11 +32,12 @@ def enter(win, ident):
     complete(win)
 
 
-def test_request_then_pick_local_files_and_choose_nested_upload_target(browser, monkeypatch, service):
-    host, peer, _, _, root = browser
-    inbox = host.file_requests = file_requests.Inbox()
+def test_local_grant_then_refresh_keeps_staged_files_and_requires_upload_target(browser, monkeypatch, service):
+    host, peer, _, device, root = browser
     win = controller(peer, monkeypatch)
     assert [r.key for r in win.roots] == ['transfer']
+    hint = win.note.set.call_args.args[0]
+    assert '被控端' in hint and '刷新位置' in hint and '申请' not in hint
     local = [peer.data / name for name in ('测试.txt', '备份 📄.dat')]
     for path in local:
         path.write_bytes(path.name.encode() * 8000)
@@ -47,10 +47,9 @@ def test_request_then_pick_local_files_and_choose_nested_upload_target(browser, 
     win.pick()
     win.confirm_upload()
     confirm.assert_not_called()
-    win.request_access(True)
-    wait_for(lambda: inbox.current() and '等待' in win.job.note)
-    assert inbox.current().writable and inbox.decide(inbox.current(), 'write', 900)
-    assert '已批准' in complete(win)
+    file_grants.authorize_device(host, device, writable=True)
+    win.refresh()
+    complete(win)
     assert [r.key for r in win.roots] == ['V', 'transfer'] and win.pending == tuple(local)
     assert win.page.is_places and not win.writable and not (host.data / 'Transfers').exists()
     enter(win, 'place0')
@@ -72,39 +71,77 @@ def test_request_then_pick_local_files_and_choose_nested_upload_target(browser, 
     assert not (host.data/'Transfers').exists() and not service[3] and not service[4]
 
 
-def test_read_only_approval_cannot_submit_a_staged_file(browser, monkeypatch):
-    host, peer, _, _, _ = browser
-    inbox = host.file_requests = file_requests.Inbox()
+def test_read_only_grant_is_visible_on_open_and_cannot_submit_a_staged_file(browser, monkeypatch):
+    host, peer, _, device, _ = browser
+    file_grants.authorize_device(host, device, writable=False)
     win = controller(peer, monkeypatch)
+    assert [r.key for r in win.roots] == ['V', 'transfer'] and not any(r.writable for r in win.roots)
+    assert '只读' in win.note.set.call_args.args[0] and '上传' not in win.tip.set.call_args.args[0]
     win.drop([str(peer.data/'staged.txt')])
-    win.request_access(True)
-    wait_for(inbox.current)
-    assert inbox.decide(inbox.current(), 'read', 900)
-    assert '只读' in complete(win)
+    assert '只读' in win.note.set.call_args.args[0]
     enter(win, 'place0')
     assert not win.writable
+    win.drop([str(peer.data/'other.txt')])
+    for call in win.note.set.call_args_list[-2:]:
+        hint = call.args[0]
+        assert '只读' in hint and '被控端' in hint and '申请' not in hint
     win.upload = Mock()
     win.confirm_upload()
     win.upload.assert_not_called()
     win.parent()
     complete(win)
-    assert win.page.is_places
-    assert not peer.request_access(False) and not inbox.current()
+    assert win.page.is_places and len(win.pending) == 2
 
 
-def test_cancel_access_wait_does_not_grant_or_replay(browser, monkeypatch):
-    host, peer, _, _, _ = browser
-    inbox = host.file_requests = file_requests.Inbox()
+def test_reopen_reads_current_roots_and_drops_keep_the_chosen_target(browser, monkeypatch):
+    host, peer, _, device, _ = browser
     win = controller(peer, monkeypatch)
-    win.request_access(False)
-    wait_for(inbox.current)
-    request = inbox.current()
-    assert not request.writable
-    win.cancel()
-    assert '取消' in complete(win)
-    wait_for(lambda: not inbox.blocked.is_set())
-    assert not inbox.decide(request, 'read', 900) and not host.file_grants.summary()
-    assert [r.key for r in win.roots] == ['transfer']
+    win.hub.closed = False
+    win.hub.transfers[peer.address] = win
+    source = peer.data/'待选目录.txt'
+    win.drop([source])
+    file_grants.authorize_device(host, device, writable=True)
+    pc_ui.Hub.files(win.hub, peer.address)
+    complete(win)
+    assert win.page.is_places and [r.key for r in win.roots] == ['V', 'transfer']
+    assert win.pending == (source,) and not win.writable
+    enter(win, 'place0')
+    win.items.selection_set('file0')
+    pc_ui.Hub.files(win.hub, peer.address, paths=[peer.data/'另一个.txt'])
+    assert not win.job and win.location == Location('V') and len(win.pending) == 2
+    file_grants.authorize_device(host, device, writable=False)
+    pc_ui.Hub.files(win.hub, peer.address)
+    complete(win)
+    assert win.page.is_places and [r.key for r in win.roots] == ['V', 'transfer']
+    assert not any(r.writable for r in win.roots) and not win.writable and len(win.pending) == 2
+    assert not (host.data/'Transfers').exists()
+
+
+def test_new_handshake_restricts_cached_locations_when_host_changes_permissions(browser, monkeypatch):
+    host, peer, _, device, _ = browser
+    file_grants.authorize_device(host, device, writable=True)
+    win = controller(peer, monkeypatch)
+    file_grants.authorize_device(host, device, writable=False)
+    enter(win, 'place0')
+    assert win.location == Location('V') and not win.writable
+    assert not any(r.writable for r in win.roots)
+    assert all('只读' in name for name in win.volume.configure.call_args.kwargs['values'])
+    host.file_grants.revoke(device.cert)
+    win.navigate(Location('transfer'))
+    complete(win)
+    assert [root.key for root in win.roots] == ['transfer'] and not win.writable
+    assert '只读' in win.note.set.call_args.args[0]
+
+
+def test_removing_file_permission_in_an_open_window_gives_host_instructions(browser, service, monkeypatch):
+    host, peer, _, device, _ = browser
+    file_grants.authorize_device(host, device, writable=True)
+    win = controller(peer, monkeypatch)
+    change(service, pc_pairing.Access(files=False))
+    win.navigate(Location('V'))
+    hint = complete(win)
+    assert '被控端' in hint and '重新授权' not in hint and '文件传输' in hint
+    assert not win.page and not win.roots and not win.writable and not host.pc_pairs.reviews()
 
 
 def test_expired_grant_clears_old_destination_without_moving_pending_files(browser, monkeypatch):
@@ -254,48 +291,66 @@ def test_revoked_batch_keeps_receipts_and_never_redirects_to_transfer(browser, m
     assert [file.name for file in (root if upload else peer.data).glob('*.dat')] == ['a.dat']
 
 
-@pytest.mark.parametrize('result', ('busy', 'expired', 'denied'))
-def test_refused_request_never_downgrades_or_retries(tmp_path, result):
+@pytest.mark.parametrize('writable', [False, True])
+def test_open_sends_only_roots_and_lists_exact_per_volume_rights(tmp_path, writable):
     client = Peer(tmp_path, 'test.invalid')
-    channel = MagicMock()
+    channel = MagicMock(file_scope='device', file_write=writable)
     channel.__enter__.return_value = channel
     client.connect = Mock(return_value=channel)
-    channel.receive.side_effect = [{'type':'waiting'}, {'type':'access', 'result':result, 'writable':False}]
-    with pytest.raises(pc_client.RemoteRejection):
-        client.request_access(True)
+    channel.receive.side_effect = [
+        dict(type='root', id='transfer', name='传输目录', writable=writable),
+        dict(type='root', id='V', name='V:/', writable=False),
+        dict(type='root', id='W', name='W:/', writable=writable),
+        dict(type='end', more=False)]
+    page = client.places()
+    assert page.is_places and not page.writable and not page.rows
+    assert [(r.key, r.writable) for r in page.roots] == [('V', False), ('W', writable), ('transfer', writable)]
     client.connect.assert_called_once_with('files-v2')
-    channel.send.assert_called_once_with({'type':'request_access', 'writable':True})
+    channel.send.assert_called_once_with({'type':'roots'})
 
 
-@pytest.mark.parametrize('response', [
-    {'type':'access', 'result':'granted', 'writable':True},
-    {'type':'access', 'result':'granted', 'writable':1},
-    {'type':'access', 'result':'denied', 'writable':True},
-    {'type':'access', 'result':'granted'},
-    {'type':'access', 'result':'unknown', 'writable':False},
-    {'type':'waiting', 'extra':'untrusted'},
-    {'type':'waiting'},
+@pytest.mark.parametrize('scope, root, writable', [
+    ('transfer', 'V', False), ('device', 'V', True), ('device', 'V', 1),
+    ('device', 'transfer', True), ('device', '../V', False),
 ])
-def test_bad_or_unbounded_reply_is_never_treated_as_permission(tmp_path, response):
+def test_inconsistent_roots_never_open_a_folder_or_fall_back(tmp_path, scope, root, writable):
     client = Peer(tmp_path, 'test.invalid')
-    channel = MagicMock(file_scope='transfer', file_write=True)
+    channel = MagicMock(file_scope=scope, file_write=False)
     channel.__enter__.return_value = channel
-    channel.receive.return_value = response
+    channel.receive.side_effect = [
+        dict(type='root', id=root, name='模拟位置', writable=writable), dict(type='end', more=False)]
     client.connect = Mock(return_value=channel)
     with pytest.raises(PeerError):
-        client.request_access(False)
-    assert 1 <= channel.receive.call_count <= 120
+        client.places()
+    client.connect.assert_called_once_with('files-v2')
+    channel.send.assert_called_once_with({'type':'roots'})
+
+
+def test_no_file_permission_points_to_host_without_retry_or_repairing(tmp_path):
+    client = Peer(tmp_path, 'test.invalid')
+    client.connect = Mock(side_effect=pc_client.AuthorizationRequired('denied'))
+    with pytest.raises(pc_client.AuthorizationRequired) as failure:
+        client.places()
+    hint = str(failure.value)
+    assert '被控端' in hint and '文件传输' in hint and '重新授权' not in hint and '申请' not in hint
     client.connect.assert_called_once_with('files-v2')
 
 
-def test_deadline_cannot_be_extended_by_partial_frames(monkeypatch):
-    channel = Channel(Mock())
-    channel.deadline = 10
-    channel.sock.recv.return_value = bytes(1)
-    monkeypatch.setattr(pc_client.time, 'monotonic', Mock(side_effect=[9, 10]))
-    with pytest.raises(TimeoutError):
-        channel.exact(4)
-    channel.sock.recv.assert_called_once()
+def test_revoked_download_queue_points_to_host_and_stays_intact(browser, monkeypatch):
+    host, peer, _, device, _ = browser
+    file_grants.authorize_device(host, device, writable=False)
+    win = controller(peer, monkeypatch)
+    win.queued[Location('V'), '旧文件.txt'] = '旧文件.txt'
+    host.file_grants.revoke(device.cert)
+    win.reload()
+    complete(win)
+    choose = Mock()
+    monkeypatch.setattr(pc_ui.filedialog, 'askdirectory', choose)
+    win.download_files(dict(win.queued))
+    choose.assert_not_called()
+    hint = win.note.set.call_args.args[0]
+    assert '申请' not in hint and '被控端' in hint and '刷新位置' in hint
+    assert len(win.queued) == 1 and not win.job
 
 
 def test_device_key_replaced_between_file_operations_stops_before_connect(browser, monkeypatch):
@@ -305,7 +360,7 @@ def test_device_key_replaced_between_file_operations_stops_before_connect(browse
     key.write_bytes(bytes(32))
     create = Mock(side_effect=AssertionError('no connection expected'))
     monkeypatch.setattr(pc_client.socket, 'create_connection', create)
-    win.request_access(True)
+    win.reload()
     assert '本机设备身份已变化' in complete(win)
     create.assert_not_called()
 
@@ -324,8 +379,23 @@ def test_only_unknown_pc_codec_at_handshake_can_open_legacy_listing(tmp_path):
     assert not isinstance(failure.value, pc_client.LegacyFiles)
 
 
+def test_explicit_legacy_receiver_keeps_flat_listing_only_on_first_probe(tmp_path):
+    peer = Peer(tmp_path, 'test.invalid')
+    peer.connect = Mock(side_effect=pc_client.LegacyFiles('old'))
+    peer.listing = Mock(return_value=([('旧版.txt', 3)], False))
+    page = peer.places()
+    assert page.rows == [('旧版.txt', 3)] and not page.is_places and not page.roots
+    peer.listing.assert_called_once_with()
+    with pytest.raises(pc_client.LegacyFiles):
+        peer.places(legacy=False)
+    peer.listing.assert_called_once_with()
+    peer.listing.side_effect = pc_client.AuthorizationRequired('denied')
+    with pytest.raises(pc_client.AuthorizationRequired, match='被控端'):
+        peer.places()
+
+
 @pytest.mark.parametrize('scope', ('transfer', 'read', 'write'))
-def test_pc_only_host_requires_local_choice_and_rejects_remote_upgrade(service, monkeypatch, scope):
+def test_pc_only_host_shows_only_the_local_session_choice(service, monkeypatch, scope):
     previous, *_, data = service
     paired = scoped(service, pc_pairing.Access())
     selected, = previous.pc_pairs.devices()
@@ -343,8 +413,6 @@ def test_pc_only_host_requires_local_choice_and_rejects_remote_upgrade(service, 
         assert [r.key for r in page.roots] == (['transfer'] if scope == 'transfer' else ['V', 'transfer'])
         if scope != 'transfer':
             assert page.roots[0].writable is (scope == 'write')
-        with pytest.raises(pc_client.RemoteRejection, match='本次权限'):
-            peer.request_access(True)
         assert peer.places() == page
         assert not service[3] and not service[4]
     finally:

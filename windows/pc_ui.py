@@ -12,8 +12,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from windows import file_transfer, pc_fingerprint, pc_pairing
 from windows.office_budget import ALLOWED_RATES
-from windows.pc_client import (AccessRevoked, AuthorizationRequired, CertificateChanged, FilePage, IdentityChanged,
-                               Location, Peer, PeerError, RemoteRejection, StreamLost, UploadUnconfirmed,
+from windows.pc_client import (FILE_PERMISSION, AccessRevoked, AuthorizationRequired, CertificateChanged,
+                               FilePage, IdentityChanged, Location, Peer, PeerError, RemoteRejection, StreamLost, UploadUnconfirmed,
                                address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
@@ -133,7 +133,7 @@ class AccessForm:
         for key, label in (
             ('view', '共享主屏幕'),
             ('control', '允许键鼠、文字输入与显示适配'),
-            ('files', '文件传输（默认仅传输目录，浏览本机磁盘须另行批准）'),
+            ('files', '文件传输（磁盘权限由被控端「文件访问」管理）'),
             ('clipboard', '允许桌面连接期间读写剪贴板（含文件）'),
         ):
             value = self.flags[key] = tk.BooleanVar(parent, getattr(access, key))
@@ -754,6 +754,10 @@ class Hub:
                 return
             if paths:
                 dialog.drop(paths)
+            elif not dialog.job:
+                # Reopening shows all current locations. A drop into this
+                # window keeps the explicitly selected destination above.
+                dialog.reload()
 
     def cancel(self):
         self._clear_offer()
@@ -859,9 +863,7 @@ class Transfers:
         heading = row(body)
         line(heading, '被控端文件', 18, TEXT).pack(side='left')
         button(heading, '新窗口', self.duplicate, side='right')
-        button(heading, '刷新位置', self.reload, side='right')
-        self.access_btn = button(heading, '申请磁盘访问…', self.ask_access, True, side='right')
-        self.access_btn.state(['disabled'])
+        button(heading, '刷新位置', self.reload, True, side='right')
         line(heading, '     ' + address).pack(side='left', fill='x', expand=True)
         nav = row(body, 10)
         self.volume = ttk.Combobox(nav, state='disabled', width=20)
@@ -937,8 +939,8 @@ class Transfers:
         rows, more = listing.rows, listing.more
         places = listing.is_places
         count = sum(r.key != 'transfer' for r in self.roots)
+        can_upload = any(r.writable for r in self.roots)
         if hasattr(self, 'volume'):
-            self.access_btn.state(['!disabled' if self.roots else 'disabled'])
             self.upload_btn.state(['!disabled' if self.pending and self.writable else 'disabled'])
             self.volume.configure(values=[item.name + ('' if item.writable else ' · 只读') for item in self.roots],
                                   state='readonly' if self.roots else 'disabled')
@@ -949,9 +951,12 @@ class Transfers:
             self.items.heading('name', text='被控端位置' if places else '名称')
             self.items.heading('size', text='权限' if places else '大小')
             page = len(self.previous_offsets) + 1 if self.previous_offsets else self.offset // file_transfer.PAGE_SIZE + 1
-            self.tip.set('双击位置或选中后点「打开位置」。选择本地文件后，进入目标文件夹即可上传。'
-                         if places else f'第 {page} 页  ·  {len(rows)} 项'
-                         '     双击进入文件夹，Ctrl / Shift 多选文件。跨页或跨目录下载请先加入清单。')
+            if places:
+                self.tip.set('双击位置或选中后点「打开位置」。' +
+                             ('上传前请选择可写位置和目标文件夹。' if can_upload else '可浏览文件夹并多选文件下载。'))
+            else:
+                self.tip.set(f'第 {page} 页  ·  {len(rows)} 项'
+                             '     双击进入文件夹，Ctrl / Shift 多选文件。跨页或跨目录下载请先加入清单。')
         self.items.delete(*self.items.get_children())
         self.entries = {}
         self.directories = {name for name, size in rows if size is None}
@@ -971,14 +976,20 @@ class Transfers:
         if not self.roots:
             hint = '兼容模式仅支持传输目录。浏览磁盘需要接收端支持新版文件访问。'
         elif not count:
-            hint = '目前仅开放传输目录。请点「申请磁盘访问」，或在被控端手动开放磁盘后刷新位置。'
+            mode = '（只读）' if not can_upload else ''
+            hint = f'目前仅开放传输目录{mode}。请在被控端为这台电脑开放磁盘，再点「刷新位置」。'
         elif places:
-            hint = f'已开放 {count} 个磁盘或位置。请选择要浏览的磁盘。'
+            hint = f'已开放 {count} 个磁盘或位置。' + ('请选择要浏览的位置。' if can_upload else self.read_only_hint())
         elif self.writable:
             hint = '可下载，也可上传到当前目录。同名文件自动编号，保留原件。'
         else:
-            hint = '本位置只读，可下载。上传请切换可写位置或申请上传权限。'
+            hint = self.read_only_hint()
         self.note.set(hint)
+
+    def read_only_hint(self):
+        scope = '当前位置' if self.location else '所有位置'
+        other = '切换到可写位置，或' if any(r.writable for r in self.roots) else ''
+        return f'{scope}只读，可浏览和下载。上传请{other}在被控端调整权限后点「刷新位置」。'
 
     def show_volume(self):
         if self.location:
@@ -1114,69 +1125,6 @@ class Transfers:
             self.tip.set('文件权限或设备身份已变化。请刷新位置，未完成的文件不会自动重传。')
         self.selection_changed()
 
-    def ask_access(self):
-        if self.closed or self.job or not self.has_v2:
-            return
-        box = tk.Toplevel(self.window, bg=BG, padx=22, pady=18)
-        box.title('申请磁盘访问')
-        box.transient(self.window)
-        box.resizable(False, False)
-        line(box, '申请访问被控端磁盘', 15, TEXT).pack(fill='x')
-        line(box, self.address, wraplength=420).pack(fill='x', pady=(4, 12))
-        mode = tk.BooleanVar(box, False)
-        for writable, label in ((False, '只读，浏览和下载文件'),
-                                (True, '也可将本地文件上传到被控端的可写目录')):
-            ttk.Radiobutton(box, text=label, variable=mode, value=writable).pack(anchor='w', pady=4)
-        line(box, '需在被控端确认。批准后只刷新位置，上传仍需选择目录并确认。', wraplength=420).pack(
-            fill='x', pady=(12, 4))
-        line(box, '若不支持申请，请在 Windows「文件访问」、Handy PC「本次权限」或 Mac「共享此 Mac」中开放磁盘。',
-             wraplength=420).pack(fill='x')
-
-        def send():
-            writable = mode.get()
-            box.destroy()
-            self.request_access(writable)
-
-        actions = row(box, (16, 0))
-        button(actions, '发送申请', send, True, side='right')
-        button(actions, '取消', box.destroy, side='right')
-        box.bind('<Escape>', lambda _: box.destroy())
-        box.grab_set()
-
-    def request_access(self, writable):
-        if self.closed or self.job or not self.has_v2:
-            return
-        granted = None
-
-        def operation(job):
-            nonlocal granted
-            job.stop_text = '取消申请'
-            granted = job.peer.request_access(writable, job.report)
-            job.stop_text = '停止刷新'
-            job.report('对方已批准，正在重新读取位置…')
-            if not job.peer.cancelled.is_set():
-                return job.peer.places(legacy=False)
-
-        def done(job):
-            if granted is None:
-                self.succeeded(job)
-                if job.peer.cancelled.is_set() and not job.rejected:
-                    self.note.set('已取消等待。请刷新位置核对当前授权。')
-                return
-            if job.result is None:
-                self.invalidate()
-                self.note.set('对方已批准，请重新刷新位置。' + (job.error or ''))
-                return
-            self.offset = 0
-            self.display(job.result)
-            if any(r.key != 'transfer' for r in self.roots):
-                mode = '浏览、下载和上传' if granted else '只读访问'
-                self.note.set(f'被控端已批准{mode}。请选择磁盘和目录。')
-            else:
-                self.note.set('被控端已批准，但暂未列出磁盘。请核对被控端的可用磁盘并刷新位置。')
-
-        self.run(operation, done)
-
     def pick(self):
         if not self.job and not self.closed:
             paths = filedialog.askopenfilenames(parent=self.window, title='选择要上传的本地文件（可多选）')
@@ -1192,8 +1140,12 @@ class Transfers:
             self.drops.put(paths)
         elif paths:
             self.stage_upload(tuple(dict.fromkeys(self.pending + tuple(map(Path, paths)))))
-            self.note.set('请进入被控端的目标目录，再点「上传到此目录」。' if self.writable or not self.location else
-                          '当前位置只读，请选择可写目录或申请上传权限。')
+            if self.writable or (not self.location and any(r.writable for r in self.roots)):
+                self.note.set('请进入被控端的可写目录，再点「上传到此目录」。')
+            elif self.roots:
+                self.note.set(self.read_only_hint())
+            else:
+                self.note.set('请在被控端核对文件访问权限，再点「刷新位置」选择目标目录。')
 
     def stage_upload(self, paths):
         self.pending = paths
@@ -1383,7 +1335,7 @@ class Transfers:
         available = {root.key for root in self.roots}
         if (any(location and location.root not in available for location, _ in choices)
                 or (not self.page and not self.writable)):
-            self.note.set('清单中有未开放的位置。请刷新位置、重新申请访问或移除对应文件。')
+            self.note.set('清单中有未开放的位置。请在被控端核对权限后点「刷新位置」，或移除对应文件。')
             return
         total = len(choices)
         folder = filedialog.askdirectory(parent=self.window, title=f'选择本地保存目录（{total} 个文件）', mustexist=True)
@@ -1465,6 +1417,8 @@ class Transfers:
                 self.stop.config(text='取消')
                 self.stop.state(['disabled'])
                 complete, self.complete = self.complete, None
+                if job.authorization_required:
+                    job.error = FILE_PERMISSION
                 complete(job)
                 if job.access_changed:
                     self.invalidate()

@@ -43,6 +43,7 @@ credentials/
 Transfers/
 paired-state*.json
 pc-authorized.json
+file-access.json
 mobile-clipboard.json
 pc-peers.json
 targets.json
