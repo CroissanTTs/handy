@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 52,
+  "revision": 53,
   "phase": "paused",
-  "tested_commit": "ad897810f28056d409b5d4649ed2cd2ebcebff25",
+  "tested_commit": "abafce2782a32315a6cba542851eca2ed0cf8e63",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -87,7 +87,10 @@
     "已按 1de03b6 的逐条回复整理 A-009 第二稿和离线交互稿，见 docs/collaboration/handy-ui-alignment.md。确认 H1–H3、S1–S8 和 I1–I3 的共同操作，保留手势、方向、授权等明确差异。构建 40 已接入右下输入菜单、直输、草稿与语音入口，Mac 单列手动剪贴板。",
     "A-010 对照见 docs/apple-mobile-acceptance.md 和 docs/benchmarks/apple-mobile-40.json。已在协商成功的 PC 画面连接启用字典图块和有界视频窗口。A-011 已确认可选局部视频方向，正式 PC 仍未启用。建议真机功能试用，不能据模拟器签收性能。",
     "Apple 41 ad89781 先独立验证 W-026 补丁，再保留构建 40 的协议、界面和性能改动合入。设备包支持 iOS 和 iPadOS 15.0 起，已验证 Mac 与移动端本地开发签名。未安装真机。",
-    "采纳 A-009 的 14 项共同操作，合并指针轮廓、状态色、工具入口与桌面窄窗行为。docs/collaboration/handy-ui-alignment.md 逐按钮列出四端实际位置。A-012 只跟进展开输入、菜单中断和桌面窄窗。离线真机记录页区分六个连接方向。"
+    "采纳 A-009 的 14 项共同操作，合并指针轮廓、状态色、工具入口与桌面窄窗行为。docs/collaboration/handy-ui-alignment.md 逐按钮列出四端实际位置。A-012 只跟进展开输入、菜单中断和桌面窄窗。离线真机记录页区分六个连接方向。",
+    "Apple 41 的标准版和可选离线语音版均已在本机导出并复核。iPhone、iPad 支持系统 15.0 起，Mac 两版分别为 13.0 和 13.4 起。新增 --check-devices standard 或 voice，仅在本机按设备族统计签名覆盖和 Xcode 可用状态。不安装或配对。",
+    "按 A-010 反馈的 60 Hz 代码页设置，使用构建 41 产品代码 ad89781，每台模拟器在正式 30 和实验 60 两档发送上限各跑三次。iPhone、iPad 发送中位数分别为每秒 27.38、27.44 次和 51.13、51.38 次。尚未达到 Android 常规入口参考 59.88 次。正式包没有提高发送上限。",
+    "按 A-011 的 Windows 0.14 RC 1 时序，在 Mac 上复用其编码器和 Apple 解码器。8 个 H3 和 1 个 V2 与对方的遮罩计数吻合。仅离线合成，未启用协议。复现步骤和限制见 scripts/mobile-lab/README.md。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -109,10 +112,12 @@
     "两台 iOS 26.5 模拟器串行测量 12 组，每台 81 次点击均回显。受限小窗各发送 25.67 次/秒，0.14 安卓常规入口为 29。播放中窗外像素仍有差异，停播后恢复。Apple 40 发送上限为 30 次/秒，未达到 60。",
     "构建 41 的 Swift 默认检查 273 项，254 项通过，19 项依赖专项环境。签名、打包等脚本 32 项，测量工具 12 项，另有离线语音专项 4 项通过。AppKit 离屏检查通过，UIKit 两套布局分别覆盖 6 种文件页尺寸、10 种桌面尺寸和 4 种用途。离线原型 308 组与记录页 36 组通过。",
     "Windows 0.14 RC 1 ef2c237 的 --rc14 22 项、原始 v3 重连 3 项通过。iPhone 和 iPad 模拟器各跑 --rc14-mobile 6 项和原生界面 16 项通过。旧用例覆盖主机能力使测试未触发断线，修正后分别中断画面和输入，均重新鉴权、释放按键、恢复前拒绝旧输入。iPad 兼容草稿框定位已修正并复测。",
-    "iOS 26.5 模拟器在 4 ms、10 Mbps 合成回环连接 Mac。iPhone、iPad 从核对指纹到首帧分别为 189.31、179.45 ms，两路中断后分别用 1145、1153 ms 恢复。见 docs/benchmarks/apple-mobile-41.json。构建 40 的持续更新率、点击和弱网视频另见 docs/apple-mobile-acceptance.md，未达成 60 Hz 或真机性能验收。"
+    "iOS 26.5 模拟器在 4 ms、10 Mbps 合成回环连接 Mac。iPhone、iPad 从核对指纹到首帧分别为 189.31、179.45 ms，两路中断后分别用 1145、1153 ms 恢复。见 docs/benchmarks/apple-mobile-41.json。构建 40 的持续更新率、点击和弱网视频另见 docs/apple-mobile-acceptance.md，未达成 60 Hz 或真机性能验收。",
+    "abafce2 的移动端打包和设备预检 22 项、清理 11 项、测量工具 14 项通过。标准版和语音版签名复核通过。旧版回环 --rc13-4 20 项，--rc 6 项，--rc-media 14 项，--rc-rate 3 项通过，各组有交集。",
+    "60 Hz 代码页 12 次独立回环均通过静态区校验。普通 PC 解码器拒绝全部 9 个未协商区域消息。实验中原始框外每帧有 84,992 个像素不同，声明区外无差异，另给精确范围时原始框外无差异，6 个 F 包修复后整张画面无差异。见 docs/benchmarks/apple-mobile-lab-41.json 和 docs/apple-mobile-acceptance.md。"
   ],
   "next": [
-    "W-026 已按要求验证独立补丁与 iPad 直连 Windows 的合成流程。由机主在真机核对 iPadOS 15、安装授权、扫码、原始分辨率与真实控制。A-012 等待交互差异反馈。定时任务继续暂停。",
+    "真机功能可试用，性能仍待验。由机主在 iPhone、iPad 上分开核对授权、连接 Mac、控制和重连，再验证 Windows 真实会话。A-012 等待对方在下一次 UI 工作中核对输入入口、断线菜单和窄窗。局部视频上线前需共同确定文字保真覆盖范围。定时任务继续暂停。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],

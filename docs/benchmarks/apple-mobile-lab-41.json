@@ -1,0 +1,927 @@
+{
+  "source": "ad897810f28056d409b5d4649ed2cd2ebcebff25",
+  "tools": "abafce2782a32315a6cba542851eca2ed0cf8e63",
+  "comparison": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
+  "comparison_handoff": "1de03b61de3614533ec1880804b6cfe782d284c8",
+  "measurement": "synthetic-loopback",
+  "platform": "iOS Simulator 26.5",
+  "screen": [
+    1920,
+    1080
+  ],
+  "pillow": "13.0.0",
+  "font": [
+    "Aileron",
+    "Regular"
+  ],
+  "coding_static_sha256": "e471f35db426f2639ec9a58d7b6cd00c70acb673912c8fb48c7a5fc9d00f91e9",
+  "scope": "Coding at 60 Hz. The product limit is 30. Only trial60 raises the limit in an isolated host copy. Per-device runs in order. accepted_s measures callbacks, not presentation. Regional frames use a separate offline macOS decoder test.",
+  "observations": [
+    {
+      "scene": "source60",
+      "device": "phone",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 30,
+      "experimental": false,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          750,
+          382
+        ]
+      ],
+      "initial_ms": 169.84,
+      "pair_to_first_ms": 237.54,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 4,
+      "coalesced": 3,
+      "peak_waiting": 4,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 0,
+      "pixels_s": 29.5,
+      "media_kB_s": 24.947,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 44.82,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 25.908,
+      "up_kB_s": 1.962,
+      "accepted_s": 29.5,
+      "ack_ms": [
+        6.66,
+        7.29
+      ],
+      "ack_s": 29.5,
+      "synthetic_ms": [
+        2.81,
+        5.1
+      ],
+      "encode_ms": [
+        5.32,
+        6.31
+      ],
+      "decode_ms": [
+        0.25,
+        0.5
+      ],
+      "to_ui_ms": [
+        0.04,
+        0.06
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "trial60",
+      "device": "phone",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 60,
+      "experimental": true,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          750,
+          382
+        ]
+      ],
+      "initial_ms": 161.33,
+      "pair_to_first_ms": 241.81,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 13,
+      "pixels_s": 54.375,
+      "media_kB_s": 43.388,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 37.47,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 45.159,
+      "up_kB_s": 3.623,
+      "accepted_s": 54.375,
+      "ack_ms": [
+        6.75,
+        7.39
+      ],
+      "ack_s": 54.438,
+      "synthetic_ms": [
+        1.32,
+        2.14
+      ],
+      "encode_ms": [
+        4.32,
+        5.61
+      ],
+      "decode_ms": [
+        0.25,
+        0.52
+      ],
+      "to_ui_ms": [
+        0.04,
+        0.06
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "trial60",
+      "device": "phone",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 60,
+      "experimental": true,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          750,
+          382
+        ]
+      ],
+      "initial_ms": 165.79,
+      "pair_to_first_ms": 265.55,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 8,
+      "pixels_s": 50.688,
+      "media_kB_s": 40.847,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 39.59,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 42.422,
+      "up_kB_s": 3.373,
+      "accepted_s": 50.625,
+      "ack_ms": [
+        6.88,
+        7.52
+      ],
+      "ack_s": 50.688,
+      "synthetic_ms": [
+        1.37,
+        2.05
+      ],
+      "encode_ms": [
+        4.3,
+        5.73
+      ],
+      "decode_ms": [
+        0.26,
+        0.51
+      ],
+      "to_ui_ms": [
+        0.05,
+        0.07
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "source60",
+      "device": "phone",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 30,
+      "experimental": false,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          750,
+          382
+        ]
+      ],
+      "initial_ms": 167.62,
+      "pair_to_first_ms": 302.33,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 0,
+      "pixels_s": 27.375,
+      "media_kB_s": 23.426,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 45.95,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 24.317,
+      "up_kB_s": 1.819,
+      "accepted_s": 27.375,
+      "ack_ms": [
+        7,
+        7.65
+      ],
+      "ack_s": 27.375,
+      "synthetic_ms": [
+        2.78,
+        3.22
+      ],
+      "encode_ms": [
+        6.34,
+        7.72
+      ],
+      "decode_ms": [
+        0.32,
+        0.64
+      ],
+      "to_ui_ms": [
+        0.05,
+        0.07
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "source60",
+      "device": "phone",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 30,
+      "experimental": false,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          750,
+          382
+        ]
+      ],
+      "initial_ms": 159.58,
+      "pair_to_first_ms": 245.9,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 0,
+      "pixels_s": 27.188,
+      "media_kB_s": 23.334,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 47.74,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 24.221,
+      "up_kB_s": 1.808,
+      "accepted_s": 27.188,
+      "ack_ms": [
+        7.04,
+        7.79
+      ],
+      "ack_s": 27.188,
+      "synthetic_ms": [
+        2.76,
+        3.24
+      ],
+      "encode_ms": [
+        6.36,
+        7.68
+      ],
+      "decode_ms": [
+        0.33,
+        0.63
+      ],
+      "to_ui_ms": [
+        0.05,
+        0.08
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "trial60",
+      "device": "phone",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 60,
+      "experimental": true,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          750,
+          382
+        ]
+      ],
+      "initial_ms": 164.08,
+      "pair_to_first_ms": 250.98,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 9,
+      "pixels_s": 51.125,
+      "media_kB_s": 41.057,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 36.63,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 42.647,
+      "up_kB_s": 3.397,
+      "accepted_s": 51.062,
+      "ack_ms": [
+        6.87,
+        7.51
+      ],
+      "ack_s": 51.062,
+      "synthetic_ms": [
+        1.35,
+        2.04
+      ],
+      "encode_ms": [
+        4.33,
+        5.63
+      ],
+      "decode_ms": [
+        0.26,
+        0.53
+      ],
+      "to_ui_ms": [
+        0.05,
+        0.07
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "source60",
+      "device": "pad",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 30,
+      "experimental": false,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          1210,
+          777
+        ]
+      ],
+      "initial_ms": 244.1,
+      "pair_to_first_ms": 362.41,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 6,
+      "coalesced": 5,
+      "peak_waiting": 6,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 0,
+      "pixels_s": 27.438,
+      "media_kB_s": 23.779,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 47.59,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 24.736,
+      "up_kB_s": 1.828,
+      "accepted_s": 27.5,
+      "ack_ms": [
+        6.99,
+        7.73
+      ],
+      "ack_s": 27.5,
+      "synthetic_ms": [
+        3.02,
+        5.62
+      ],
+      "encode_ms": [
+        6.42,
+        7.55
+      ],
+      "decode_ms": [
+        0.29,
+        0.58
+      ],
+      "to_ui_ms": [
+        0.05,
+        0.05
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "trial60",
+      "device": "pad",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 60,
+      "experimental": true,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          1210,
+          777
+        ]
+      ],
+      "initial_ms": 160.58,
+      "pair_to_first_ms": 245.42,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 9,
+      "pixels_s": 51.25,
+      "media_kB_s": 41.178,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 41.57,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 42.854,
+      "up_kB_s": 3.41,
+      "accepted_s": 51.25,
+      "ack_ms": [
+        6.82,
+        7.42
+      ],
+      "ack_s": 51.25,
+      "synthetic_ms": [
+        1.4,
+        2.2
+      ],
+      "encode_ms": [
+        4.45,
+        5.46
+      ],
+      "decode_ms": [
+        0.25,
+        0.49
+      ],
+      "to_ui_ms": [
+        0.04,
+        0.06
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "trial60",
+      "device": "pad",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 60,
+      "experimental": true,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          1210,
+          777
+        ]
+      ],
+      "initial_ms": 162.74,
+      "pair_to_first_ms": 264.7,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 3,
+      "pixels_s": 52.25,
+      "media_kB_s": 41.867,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 37.01,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 43.568,
+      "up_kB_s": 3.477,
+      "accepted_s": 52.25,
+      "ack_ms": [
+        6.82,
+        7.39
+      ],
+      "ack_s": 52.25,
+      "synthetic_ms": [
+        1.46,
+        2.09
+      ],
+      "encode_ms": [
+        4.62,
+        5.51
+      ],
+      "decode_ms": [
+        0.25,
+        0.48
+      ],
+      "to_ui_ms": [
+        0.04,
+        0.05
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "source60",
+      "device": "pad",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 30,
+      "experimental": false,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          1210,
+          777
+        ]
+      ],
+      "initial_ms": 158.13,
+      "pair_to_first_ms": 277.19,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 0,
+      "pixels_s": 27.5,
+      "media_kB_s": 23.536,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 47.57,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 24.433,
+      "up_kB_s": 1.828,
+      "accepted_s": 27.5,
+      "ack_ms": [
+        6.96,
+        7.63
+      ],
+      "ack_s": 27.5,
+      "synthetic_ms": [
+        2.86,
+        3.27
+      ],
+      "encode_ms": [
+        6.53,
+        7.78
+      ],
+      "decode_ms": [
+        0.3,
+        0.58
+      ],
+      "to_ui_ms": [
+        0.05,
+        0.05
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "source60",
+      "device": "pad",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 30,
+      "experimental": false,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          1210,
+          777
+        ]
+      ],
+      "initial_ms": 151.83,
+      "pair_to_first_ms": 234.18,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 0,
+      "pixels_s": 27.375,
+      "media_kB_s": 23.698,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 46.38,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 24.591,
+      "up_kB_s": 1.821,
+      "accepted_s": 27.375,
+      "ack_ms": [
+        6.99,
+        7.66
+      ],
+      "ack_s": 27.375,
+      "synthetic_ms": [
+        2.89,
+        3.3
+      ],
+      "encode_ms": [
+        6.71,
+        7.77
+      ],
+      "decode_ms": [
+        0.29,
+        0.57
+      ],
+      "to_ui_ms": [
+        0.05,
+        0.06
+      ],
+      "static_exact": true
+    },
+    {
+      "scene": "trial60",
+      "device": "pad",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "source_hz": 60,
+      "fps_limit": 60,
+      "experimental": true,
+      "kbps_media": 4096,
+      "viewport_pt": [
+        [
+          1210,
+          777
+        ]
+      ],
+      "initial_ms": 166.5,
+      "pair_to_first_ms": 299.33,
+      "split": true,
+      "dictionary": true,
+      "tls_streams": 3,
+      "reviews": 1,
+      "paired": 1,
+      "sessions": 1,
+      "texts": 1,
+      "clicks": 0,
+      "errors": 0,
+      "peak": 1,
+      "coalesced": 0,
+      "peak_waiting": 1,
+      "fallback": false,
+      "hw_encoder": null,
+      "repairs": 0,
+      "skipped": 5,
+      "pixels_s": 51.375,
+      "media_kB_s": 41.214,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 37.87,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 42.812,
+      "up_kB_s": 3.414,
+      "accepted_s": 51.312,
+      "ack_ms": [
+        6.83,
+        7.4
+      ],
+      "ack_s": 51.312,
+      "synthetic_ms": [
+        1.44,
+        2.12
+      ],
+      "encode_ms": [
+        4.6,
+        5.55
+      ],
+      "decode_ms": [
+        0.25,
+        0.48
+      ],
+      "to_ui_ms": [
+        0.04,
+        0.06
+      ],
+      "static_exact": true
+    }
+  ],
+  "region_offline": {
+    "H3": [
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ]
+    ],
+    "V2": [
+      84992,
+      0,
+      0
+    ],
+    "advertised": [
+      832,
+      320,
+      1536,
+      768
+    ],
+    "av": "17.0.1",
+    "base_errors": 0,
+    "base_sha256": "5635adce2cc59073d010723c10fa664bd131174b4a753a54f5a77fe345b93a3b",
+    "changed_inside": [
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400
+    ],
+    "clip": [
+      853,
+      360,
+      1493,
+      720
+    ],
+    "font": [
+      "Aileron",
+      "Regular"
+    ],
+    "pillow": "13.0.0",
+    "repair_packets": 6,
+    "repaired_errors": 0,
+    "size": [
+      1920,
+      1080
+    ],
+    "standard_rejected": 9,
+    "windows": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
+    "wire_sha256": "87a598c9351a6c68841e0be72d00440a169c48a2e0d4cd93ed0287a9130e3cda",
+    "workers": 1
+  }
+}

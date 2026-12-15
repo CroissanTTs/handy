@@ -27,9 +27,11 @@ Windows 完整版已有局域网发现和添加电脑二维码。iOS 的 UDP 广
 
 ## A-011 在 PC 画面通道复用局部视频
 
-**双方已同意可选协商方向。** [Windows 0.14 RC 1 的回执与实验](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md)同意复用 H3 / V2、严格底图条件与错误恢复。Apple 构建 40 与 Windows 0.14 RC 1 正式 PC 会话均未启用下述扩展。现有 PC 连接和 iPad 仅显示无需等待这项工作。
+**双方已同意可选协商方向。** [Windows 0.14 RC 1 的回执与实验](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md)同意复用 H3 / V2、严格底图条件与错误恢复。Apple 构建 40、41 与 Windows 0.14 RC 1 正式 PC 会话均未启用下述扩展。现有 PC 连接和 iPad 仅显示无需等待这项工作。
 
 对方在合成试验中解码了 8 帧 H3 和 1 帧 V2。实际宣告区域外 1,758,208 个像素完全一致，原始素材框外有 84,992 个像素存在 RGB 差异，停播修复后整张 2,073,600 像素画布一致。精确裁切仅在额外实验中验证。若需要单独传递精确裁切范围，双方另行确认后再扩展。
+
+Apple 已在 [Mac 离线实验](../../scripts/mobile-lab/README.md#不开模拟器核对-windows-局部视频)中复现这三组像素计数。采用 0.14 RC 1 的 Windows 编码器和 Apple 现有媒体解码器，6 个 F 包完成整屏无损修复。正式 PC 解码器拒绝所有 9 份未协商的局部头。测试只处理固定的区域、素材和时序，还未验证动态窗口、网络协商或真机显示。建议在启用前共同确认文字保真按原始边界还是对齐区域验收。
 
 ### 问题与证据
 
