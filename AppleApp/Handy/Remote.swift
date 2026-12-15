@@ -83,6 +83,7 @@ final class Remote: ObservableObject {
         didSet {
             if PCDestination.validated(oldValue) != PCDestination.validated(address) {
                 preferDirect = false
+                invitation = nil
                 comparedHost = nil
                 certificateChange = nil
                 comparison.removeAll()
@@ -92,6 +93,31 @@ final class Remote: ObservableObject {
             }
         }
     }
+    @Published private(set) var invitation: PCInvitation?
+
+    /// Selecting an address only edits the form. Connecting and approving are separate user actions.
+    func useNearby(_ host: String) {
+        guard !busy, fileTarget == nil,
+              let host = PCNearby.destination(host, port: Int(OfficeWire.port)) else { return }
+        address = host
+        invitation = nil
+        status = "已填入附近电脑地址，请核对后连接"
+    }
+
+    func useInvitation(_ invite: PCInvitation) {
+        guard !busy, fileTarget == nil else { return }
+        address = invite.host
+        certificateChange = nil
+        invitation = invite
+        status = "已填入二维码地址，请核对后连接"
+    }
+
+    func clearInvitation() {
+        guard !busy, fileTarget == nil else { return }
+        invitation = nil
+        status = "已取消二维码，请核对目标地址"
+    }
+
     @Published var preferDirect = false
     var supportsDirect: Bool { PCPathPreference.supportsDirect(address) }
     private var preference: PCPathPreference { preferDirect && supportsDirect ? .preferDirect : .system }
@@ -381,6 +407,14 @@ final class Remote: ObservableObject {
         record(.identity)
         do {
             let pin = try store.pin(host)
+            let expected: String?
+            if let invitation {
+                guard invitation.host == host, let verified = try? invitation.checkedFingerprint(saved: pin) else {
+                    status = "二维码与已保存的设备不一致，已停止。请向机主核对"
+                    return
+                }
+                expected = verified
+            } else { expected = pin }
             if !renew, pin == nil, devices.contains(host) {
                 status = "找不到已保存的配对，请核实目标后选择「重新请求授权」"
                 return
@@ -403,11 +437,13 @@ final class Remote: ObservableObject {
                 return
             }
             fileIntent = files
-            start(host: host, pin: pin, identity: identity, pair: pin == nil || renew)
+            start(host: host, pin: expected, identity: identity, pair: pin == nil || renew,
+                  qrOnly: pin == nil && invitation != nil)
         } catch { status = "无法读取本机钥匙串，请检查 Handy 的钥匙串访问权限" }
     }
 
-    private func start(host: String, pin: String?, identity: Curve25519.Signing.PrivateKey, pair: Bool) {
+    private func start(host: String, pin: String?, identity: Curve25519.Signing.PrivateKey, pair: Bool,
+                       qrOnly: Bool = false) {
         let id = UUID()
         connectionID = id
         routing.reset()
@@ -435,7 +471,8 @@ final class Remote: ObservableObject {
         }, certificateChanged: { [weak self] change in
             guard let self, self.connectionID == id, !self.isTemporary, self.selectedHost == host,
                   self.activePin == change.saved else { return }
-            self.certificateChange = change
+            // A QR constraint is not a saved binding. Never present it as a prior device identity.
+            if !qrOnly { self.certificateChange = change }
         }) { [weak self] event in
             guard let self, self.connectionID == id else { return }
             self.accept(event)
@@ -476,7 +513,9 @@ final class Remote: ObservableObject {
         case .closed(let reason):
             if pending == nil {
                 let change = certificateChange
+                let constraint = invitation
                 disconnect(reason)
+                if constraint?.host == selectedHost { invitation = constraint }
                 certificateChange = change
             }
         }
@@ -491,7 +530,11 @@ final class Remote: ObservableObject {
                 guard try store.read("ed25519") == pairingKey.rawRepresentation else {
                     return disconnect("本地设备身份已更改，请重新配对")
                 }
+                guard (try store.pin(host) ?? pending) == pending else {
+                    return disconnect("其他窗口的设备绑定已改变，请核实后重新连接")
+                }
                 try store.remember(host, fingerprint: pending)
+                invitation = nil
                 rememberPairedHost(host)
             } catch { return disconnect("未保存配对，请核实设备和钥匙串权限") }
         }
@@ -513,6 +556,7 @@ final class Remote: ObservableObject {
         certificateChange = nil
         refreshSavedHosts()
         do {
+            invitation = nil
             try store.forget(host)
             devices.removeAll { $0 == host }
             preferences.set(devices, forKey: "devices")
@@ -532,6 +576,7 @@ final class Remote: ObservableObject {
         check?.cancel()
         check = nil
         connectionID = UUID()
+        invitation = nil
         certificateChange = nil
         routing.reset()
         session?.stop()

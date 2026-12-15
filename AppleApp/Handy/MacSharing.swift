@@ -27,6 +27,19 @@ protocol MacListener: AnyObject {
 
 extension MacReceiver: MacListener {}
 
+/// Keep the host app and both approval prompts local. A click on a different
+/// application can still move focus away from Handy after approval.
+struct MacInputBoundary {
+    var primaryReview = false
+    var companion: MacCompanionState = .closed
+    var keyWindow = false
+    var blocksPointer: Bool {
+        if case .review = companion { return true }
+        return primaryReview
+    }
+    var blocksKeyboard: Bool { blocksPointer || keyWindow }
+}
+
 struct MacSharingAccess {
     let display, control: Bool
     let folder: URL?
@@ -88,6 +101,8 @@ struct MacHostSetup {
 @MainActor
 private final class Sharing: ObservableObject {
     @Published private(set) var receiver: (any MacListener)?
+    @Published private(set) var listening = false
+    let announcement = NearbyAnnouncement()
     @Published var review: (UUID, String, String)?
     @Published private(set) var companion: MacCompanionState = .closed
     @Published private(set) var resizing = false
@@ -195,9 +210,15 @@ private final class Sharing: ObservableObject {
             }, event: { [weak self] event in
                 guard let self else { return }
                 switch event {
-                case .listening: self.note = "正在等待设备连接"
-                case .review(let id, let name, let code): self.review = (id, name, code)
-                case .companion(let state): self.companion = state
+                case .listening:
+                    self.listening = true
+                    self.note = "正在等待设备连接"
+                case .review(let id, let name, let code):
+                    self.releaseHeldInputs()
+                    self.review = (id, name, code)
+                case .companion(let state):
+                    if case .review = state { self.releaseHeldInputs() }
+                    self.companion = state
                 case .resizing(let pending): self.resizing = pending
                 case .authorized: self.approved = true; self.review = nil
                 case .sharing:
@@ -231,6 +252,8 @@ private final class Sharing: ObservableObject {
     }
 
     func stop() {
+        announcement.stop()
+        listening = false
         receiver?.stop()
         receiver = nil
         review = nil
@@ -260,7 +283,8 @@ private final class Sharing: ObservableObject {
 
     private func capture() async throws -> HostPicture {
         guard approved, display, !controllerOnly, CGPreflightScreenCaptureAccess() else { throw CancellationError() }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        // Keep the process filter available even when all Handy windows are minimized.
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let current = CGMainDisplayID()
         guard displayID == nil || displayID == current,
               let display = content.displays.first(where: { $0.displayID == current }),
@@ -273,7 +297,15 @@ private final class Sharing: ObservableObject {
             throw PCDecoder.Failure.header
         }
         config.showsCursor = false
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        // Local approvals, invitation codes, credentials and other Handy sessions
+        // must not be copied into a remote desktop frame.
+        let handy = content.applications.filter {
+            $0.processID == ProcessInfo.processInfo.processIdentifier ||
+                ($0.bundleIdentifier == Bundle.main.bundleIdentifier && !$0.bundleIdentifier.isEmpty)
+        }
+        guard handy.contains(where: { $0.processID == ProcessInfo.processInfo.processIdentifier })
+        else { throw CancellationError() }
+        let filter = SCContentFilter(display: display, excludingApplications: handy, exceptingWindows: [])
         try Task.checkCancellation()
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         try Task.checkCancellation()
@@ -300,6 +332,9 @@ private final class Sharing: ObservableObject {
             return
         }
         guard approved, control, AXIsProcessTrusted() else { return }
+        let boundary = MacInputBoundary(primaryReview: review != nil, companion: companion,
+                                        keyWindow: NSApp.isActive && NSApp.keyWindow != nil)
+        guard !boundary.blocksPointer else { return releaseHeldInputs() }
         let current = CGMainDisplayID()
         guard controllerOnly || (display && CGPreflightScreenCaptureAccess()),
               displayID == current, dimensions.width > 0, dimensions.height > 0 else { return releaseHeldInputs() }
@@ -313,6 +348,21 @@ private final class Sharing: ObservableObject {
         func point(_ x: Int, _ y: Int) -> CGPoint {
             CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / dimensions.width,
                     y: bounds.minY + CGFloat(y) * bounds.height / dimensions.height)
+        }
+        func overHandy(_ location: CGPoint) -> Bool {
+            let position = CGPoint(x: location.x, y: CGDisplayBounds(CGMainDisplayID()).height - location.y)
+            let top = NSWindow.windowNumber(at: position, belowWindowWithWindowNumber: 0)
+            return top > 0 && NSApp.window(withWindowNumber: top) != nil
+        }
+        // Release events must always be able to reach the system.
+        switch input {
+        case .text, .key(_, true):
+            if boundary.blocksKeyboard { return releaseHeldInputs() }
+        case .click(let x, let y, _, true), .scrollAt(let x, let y, _, _):
+            if overHandy(point(x, y)) { return releaseHeldInputs() }
+        case .button(_, true), .scroll:
+            guard let cursor = CGEvent(source: nil)?.location, !overHandy(cursor) else { return releaseHeldInputs() }
+        default: break
         }
         switch input {
         case .move(let x, let y):
@@ -534,10 +584,26 @@ private struct SyntheticEntry: View {
     }
 }
 
+private struct DiscoveryToggle: View {
+    @ObservedObject var announcement: NearbyAnnouncement
+
+    var body: some View {
+        Toggle("允许局域网内的 Handy 查找此 Mac", isOn: Binding(
+            get: { announcement.active },
+            set: { if $0 { announcement.start() } else { announcement.stop() } }
+        ))
+        .accessibilityIdentifier("share.discoverable")
+        if !announcement.message.isEmpty {
+            Text(announcement.message).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 @available(macOS 14, *)
 private struct ActiveSharing: View {
     @ObservedObject var sharing: Sharing
     let requestedSynthetic: Bool
+    @State private var showInvitation = false
 
     var body: some View {
         Form {
@@ -594,6 +660,19 @@ private struct ActiveSharing: View {
                 Text("主设备可在停止接收前重新连接。切换共享权限需先手动停止。").font(.caption)
                 if let receiver = sharing.receiver {
                     FingerprintReview(current: receiver.certificateFingerprint)
+                    if !sharing.synthetic && sharing.listening {
+                        DiscoveryToggle(announcement: sharing.announcement)
+                        Button { showInvitation = true } label: {
+                            Label("显示添加设备二维码", systemImage: "qrcode")
+                        }
+                        .disabled(sharing.review != nil)
+                        .accessibilityIdentifier("share.qrcode")
+                        .sheet(isPresented: $showInvitation) {
+                            MacInvitationSheet(fingerprint: receiver.certificateFingerprint)
+                        }
+                        .onChange(of: sharing.review?.0) { if $0 != nil { showInvitation = false } }
+                        .onChange(of: sharing.companion) { if case .review = $0 { showInvitation = false } }
+                    }
                 }
             }
             if let metrics = sharing.metrics {

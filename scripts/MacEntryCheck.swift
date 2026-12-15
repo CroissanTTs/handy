@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import IOKit.hidsystem
 @testable import OfficeDisplayCore
 import SwiftUI
@@ -43,6 +44,7 @@ struct MacEntryCheck {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        try checkInvitationCode()
         try checkLocalSummary()
         try checkKeyboard()
         try checkScroll()
@@ -81,6 +83,29 @@ struct MacEntryCheck {
               abs(large.0 * 9 - large.1 * 16) < 16,
               MacSharingAccess.inputSize(.zero) == nil else { throw Failure("Controller coordinate space") }
         print("Independent controller permission and input coordinate checks passed")
+    }
+
+    private static func checkInvitationCode() throws {
+        let access = MacInputBoundary()
+        guard !access.blocksKeyboard, !access.blocksPointer,
+              MacInputBoundary(primaryReview: true).blocksPointer,
+              MacInputBoundary(companion: .review(UUID(), "Controller", "Code")).blocksKeyboard,
+              !MacInputBoundary(companion: .connected).blocksKeyboard,
+              MacInputBoundary(keyWindow: true).blocksKeyboard,
+              !MacInputBoundary(keyWindow: true).blocksPointer else {
+            throw Failure("Remote input must not operate a local authorization window")
+        }
+        let digest = String(repeating: "b4", count: 32)
+        guard let invitation = PCInvitation(host: "desk.invalid", fingerprint: digest),
+              let image = MacInvitationCode.image(for: invitation),
+              let reader = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [
+                CIDetectorAccuracy: CIDetectorAccuracyHigh
+              ]),
+              let qr = reader.features(in: CIImage(cgImage: image)).first as? CIQRCodeFeature,
+              let contents = qr.messageString, let decoded = PCInvitation(uri: contents),
+              decoded.host == invitation.host, try decoded.checkedFingerprint(saved: digest) == digest
+        else { throw Failure("Synthetic invitation barcode round trip") }
+        print("Synthetic invitation decoded with matching certificate and host")
     }
 
     private static func checkRateLabels() throws {

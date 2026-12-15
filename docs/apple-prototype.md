@@ -2,9 +2,9 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机需在本地选择自己的签名团队。
 
-## 构建 30 的日常连接
+## 构建 31 的日常连接
 
-Windows 启动正式接收端后，打开 `build/Apple-030/HandyMac.app`。首页优先显示手动固定的地址，其次显示最近使用的已配对设备。核对目标后点「连接」。用地址旁的图钉固定或取消固定某个目标，用「切换设备」选择其他目标。地址仅保存在本机。启动、固定和切换目标都不发起网络连接，也不读取钥匙串。
+Windows 启动正式接收端后，打开 `build/Apple-031/HandyMac.app`。首页优先显示手动固定的地址，其次显示最近使用的已配对设备。核对目标后点「连接」。用地址旁的图钉固定或取消固定某个目标，用「切换设备」选择其他目标。地址仅保存在本机。启动、固定和切换目标都不发起网络连接，也不读取钥匙串。
 
 旧版保存的地址会自动沿用。固定地址不授予控制权。首次正式配对需双方核对安全码。已授权时仍校验证书和签名，缺少已保存的身份或指纹时会停止。核实设备后可在「管理配对」里重新请求授权。测试工具的临时配对不能用作正式授权。
 
@@ -15,6 +15,16 @@ Mac 开发版可运行 `bash scripts/build-mac-local.sh`，使用本地唯一可
 从构建 30 起，桌面或文件连接遇到证书变更时会先停止。请手动展开「核对证书指纹 · SHA-256」，逐行比较已保存和本次收到的全部 64 个十六进制字符。机主可在 Mac 正式接收窗口展开当前证书，或在 Windows 的接收窗口选择「核对指纹」。未核实前请保持断开。取消或切换目标会清除本次对照，已保存的身份仍然有效。
 
 iPhone 和 iPad 在已授权控制的正式会话打开触控板，按住「按住体感移动」转动手腕。松手、滑出按钮、关闭触控板或离开当前场景都会停止采样。横竖屏切换时重新定位。体感不可用时仍可单指移动、双指滚动。只有相对鼠标位移发往受控端。
+
+### 添加电脑与查找附近设备
+
+从构建 31 起，点地址旁的二维码图标。连接前请先核对被控电脑。扫码、查找和选择都只会填入地址，只有手动连接才会开始设备核验。已固定的 Windows 地址仍可直接使用。
+
+- **iPhone 和 iPad** 可扫描 Windows 完整版接收窗口或 Mac「显示添加设备二维码」里的二维码。点「使用此地址」后再连接。相机不可用时可以直接填地址或粘贴添加链接。Apple 控制端始终使用 PC 桌面端口，Windows 二维码中的旧服务端口不改变它。二维码中的指纹会额外限制首次配对，不能替换已保存的指纹。
+- **Mac 接收端** 在正式接收后可选择显示二维码，或者开启「允许局域网内的 Handy 查找此 Mac」。二维码只在当前窗口生成，不写入文件。可发现默认关闭。停止共享会撤销发布。合成测试图没有这些入口。Handy 自己的窗口从共享画面中过滤，建议授权后收起接收窗口，在控制端点击目标应用再输入。
+- **查找附近电脑** 每次持续最多 6 秒，仅处理指定的 Bonjour 服务。Mac 还会发送一次兼容 Windows 的 LANREMOTE/1 局域网请求。仅将来自合法本地地址、端口和匹配请求的答复列为候选。手机和平板查找 Windows 需要对端发布兼容的 Bonjour 服务。不能广播的网络可使用二维码或固定地址。
+
+实现参考 [Apple 相机扫描](https://developer.apple.com/documentation/visionkit/scanning-data-with-the-camera)、[局域网权限](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) 和 [ScreenCaptureKit 应用过滤](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28display%3Aexcludingapplications%3Aexceptingwindows%3A%29)。
 
 ### 另开窗口和组合操作
 
@@ -334,4 +344,4 @@ xcodebuild test -jobs 1 -parallel-testing-enabled NO -scheme OfficeDisplayCore-P
 
 Swift 测试使用 [合成画面](protocol/pc-v3-fixture.json)、[五段合成会话](protocol/pc-v3-sessions.json)、[键盘样例](protocol/pc-v3-keys.json)、[视频样例](protocol/pc-v3-video.json) 和 [文件样例](protocol/pc-v3-files.json)。构建 26 的 macOS 测试中有 17 项 XCTest 需要测试对端。Python 脚本会单独启动这些用例，视频用例覆盖正常播放和故障恢复。[断线测试](protocol/apple-pc-v3-interop.md#apple-控制端断线测试)也可以在 iOS 模拟器运行。测试只使用回环地址、临时身份、合成画面与模拟输入。脚本不读取真实屏幕、剪贴板或钥匙串。HandyPreview 仍是离线校准工具。
 
-客户端逐包解码，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。设备发现、更多键盘布局和移动端实体键盘转发、跨设备剪贴板和 Mac 端高延迟网络下的视频优化仍在开发计划中。
+客户端逐包解码，界面只保留最新待显示完整帧。ACK 表示主线程已接收完整画面。诊断值区分首帧解码完成、最近一包解码、服务端编码和应用层累计字节，不代表屏幕实际呈现时刻或端到端延迟。真机权限、网络中断、物理键位、拖拽、滚动、清晰度、实际帧率和延迟仍需独立验收。跨设备实网发现验证、更多键盘布局和移动端实体键盘转发、跨设备剪贴板和 Mac 端高延迟网络下的视频优化仍在开发计划中。

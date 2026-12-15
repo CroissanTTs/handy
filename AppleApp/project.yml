@@ -10,11 +10,12 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_FILE: Handy-Info.plist
     INFOPLIST_KEY_CFBundleDisplayName: Handy
     INFOPLIST_KEY_NSMicrophoneUsageDescription: 点按录音时在本机识别语音，核对后仅发送文字。
-    INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接你选择的局域网电脑并传输桌面画面和操作。
+    INFOPLIST_KEY_NSLocalNetworkUsageDescription: 按你的选择查找或显示局域网中的 Handy 电脑，传输桌面画面和操作。
     MARKETING_VERSION: "0.1"
-    CURRENT_PROJECT_VERSION: 30
+    CURRENT_PROJECT_VERSION: 31
 targets:
   HandyMac:
     platform: macOS
@@ -35,6 +36,7 @@ targets:
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: org.lanremote.handy.mobile
       TARGETED_DEVICE_FAMILY: "1,2"
+      INFOPLIST_KEY_NSCameraUsageDescription: 点按扫码时读取 Handy 接收端的添加设备二维码。
       INFOPLIST_KEY_NSMotionUsageDescription: 按住体感按钮时用本机转动控制远端光标，松开即停。
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

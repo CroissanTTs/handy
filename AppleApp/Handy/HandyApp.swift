@@ -32,6 +32,7 @@ struct Home: View {
     #endif
     private let controllerOnly: Bool
     @State private var forget = false
+    @State private var adding = false
     @State private var trial: Remote.Trial?
 
     init(controllerOnly: Bool = false) {
@@ -59,6 +60,9 @@ struct Home: View {
             #else
             client
             #endif
+        }
+        .sheet(isPresented: $adding) {
+            DeviceSetup(use: remote.useInvitation, select: remote.useNearby)
         }
         .sheet(item: $remote.fileTarget) { FileBrowser(target: $0) }
         .sheet(item: $trial) { target in
@@ -239,6 +243,12 @@ struct Home: View {
                 .keyboardType(.asciiCapable)
                 #endif
                 .onSubmit { remote.connect() }
+            Button { adding = true } label: {
+                Label("添加电脑", systemImage: "qrcode.viewfinder").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("connection.add")
+            .help("添加电脑")
             Button { remote.togglePreferredHost() } label: {
                 Label(remote.isPreferred ? "取消固定" : "固定地址",
                       systemImage: remote.isPreferred ? "pin.fill" : "pin")
@@ -248,6 +258,14 @@ struct Home: View {
             .accessibilityIdentifier("connection.pinHost")
             .disabled(remote.selectedHost == nil)
             .help(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
+        }
+        if remote.invitation != nil {
+            HStack {
+                Label("将核对二维码证书", systemImage: "qrcode")
+                Spacer()
+                Button("取消二维码") { remote.clearInvitation() }.buttonStyle(.borderless)
+            }
+            .font(.caption)
         }
         HStack {
             #if os(macOS)

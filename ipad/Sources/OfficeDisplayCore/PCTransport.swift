@@ -61,11 +61,12 @@ public struct PCFingerprintChange: LocalizedError, Sendable, CustomStringConvert
     public let saved: String
     public let received: String
 
+    static func isDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     public init?(saved: String, received: String) {
-        func fullDigest(_ value: String) -> Bool {
-            value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-        }
-        guard fullDigest(saved), fullDigest(received), saved != received else { return nil }
+        guard Self.isDigest(saved), Self.isDigest(received), saved != received else { return nil }
         self.saved = saved
         self.received = received
     }

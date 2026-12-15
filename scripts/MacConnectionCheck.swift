@@ -85,7 +85,31 @@ struct MacConnectionCheck {
                     "Missing identity was replaced on connect")
         remaining.forget()
         try require(launch().address.isEmpty, "Last forgotten device returned")
-        print("Verified shortcuts, migration, removal and missing credentials")
+        let saved = String(repeating: "7", count: 64)
+        MemoryStore.saved = saved
+        let reads = MemoryStore.reads, writes = MemoryStore.writes
+        guard let invite = PCInvitation(host: "demo.invalid", fingerprint: String(repeating: "8", count: 64))
+        else { throw Failure(reason: "Missing synthetic invitation") }
+        remaining.useInvitation(invite)
+        try require(remaining.address == "demo.invalid" && !remaining.busy && remaining.invitation != nil &&
+                    MemoryStore.reads == reads && launch().address.isEmpty,
+                    "Previewing an invite read credentials or persisted an unpaired destination")
+        remaining.connect(renew: true)
+        remaining.connect(files: true)
+        try require(!remaining.busy && remaining.fileTarget == nil && remaining.status.contains("二维码") &&
+                    MemoryStore.saved == saved && MemoryStore.writes == writes && MemoryStore.reads == reads + 2,
+                    "A different QR certificate was allowed to override a binding")
+        remaining.address = "new.invalid"
+        try require(remaining.invitation == nil, "Changed host retained QR constraint")
+        remaining.useNearby("not-a-numeric-peer.invalid")
+        try require(remaining.address == "new.invalid", "Unresolved discovery result was accepted")
+        remaining.useNearby("fd00:1234::a")
+        try require(remaining.address == "fd00:1234::a" && !remaining.busy && launch().address.isEmpty &&
+                    MemoryStore.reads == reads + 2, "Selecting discovery result read identity or started a connection")
+        remaining.useInvitation(invite)
+        remaining.disconnect()
+        try require(remaining.invitation == nil, "Cancelled invite stayed active")
+        print("Verified shortcuts, invitations, migration, removal and missing credentials")
     }
 
     private static func check() async throws {
