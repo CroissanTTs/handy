@@ -12,7 +12,21 @@ def bundle(target, version, identity="org.lanremote.handy.mac"):
     p = target / "HandyMac.app/Contents"
     p.mkdir(parents=True)
     (p / "Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion": str(version),
-                                                  "CFBundleIdentifier": identity}))
+                                                  "CFBundleIdentifier": identity,
+                                                  "CFBundleExecutable": "HandyMac"}))
+    (p / "MacOS").mkdir()
+    (p / "MacOS/HandyMac").write_bytes(b"Mac")
+    (p / "MacOS/HandyMac").chmod(0o755)
+
+
+def mobile(target, version):
+    p = target / "HandyMobile.app"
+    p.mkdir()
+    (p / "Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion": str(version),
+                                                  "CFBundleIdentifier": "org.lanremote.handy.mobile",
+                                                  "CFBundleExecutable": "HandyMobile"}))
+    (p / "HandyMobile").write_bytes(b"iOS")
+    (p / "HandyMobile").chmod(0o755)
 
 
 def test_retention_skips_running_unrecognized_and_extra_files(tmp_path):
@@ -62,3 +76,32 @@ def test_old_phone_and_tablet_results_have_to_match_their_staging_project(tmp_pa
         (location / "info.plist").write_bytes(plistlib.dumps({"WorkspacePath": str(project / "FileChecks.xcodeproj")}))
     (folder / "keep.swift").touch()
     assert cleanup.plan(root) == {folder / "Build-iPad": "xcode"}
+
+
+def test_partial_release_cannot_displace_last_two_mobile_or_mac_exports(tmp_path):
+    root = tmp_path.resolve()
+    for version in range(1, 6):
+        path = root / f"build/Apple-{version:03d}"
+        bundle(path, version)
+        if version < 4:
+            mobile(path, version)
+    (root / "build/Apple-005/HandyMac.app/Contents/MacOS/HandyMac").write_bytes(b"")
+    assert cleanup.plan(root) == {root / "build/Apple-001": "release"}
+
+
+def test_staging_requires_a_matching_copy_of_every_app_and_its_contents(tmp_path):
+    root = tmp_path.resolve()
+    exported = root / "build/Apple-006-Voice"
+    staged = root / "build/HandyApple-Voice.sample/build/Apple-006"
+    bundle(exported, 6)
+    bundle(staged, 6)
+    mobile(staged, 6)
+    assert not cleanup.plan(root)
+    mobile(exported, 6)
+    assert cleanup.plan(root) == {staged: "duplicate"}
+    executable = staged / "HandyMobile.app/HandyMobile"
+    executable.write_bytes(b"iPS")
+    assert not cleanup.plan(root)
+    executable.write_bytes(b"iOS")
+    (staged / "HandyMobile.app/user-data").touch()
+    assert not cleanup.plan(root)

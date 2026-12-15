@@ -47,9 +47,31 @@ def release(path, version):
         info = plist(path / name / ("Contents/Info.plist" if mac else "Info.plist"))
         if info.get("CFBundleIdentifier") != "org.lanremote.handy." + ("mac" if mac else "mobile"):
             return False
-        if info.get("CFBundleVersion") != str(version):
+        if info.get("CFBundleVersion") != str(version) or info.get("CFBundleExecutable") != Path(name).stem:
+            return False
+        binary = path / name / ("Contents/MacOS/HandyMac" if mac else "HandyMobile")
+        if (not binary.is_file() or binary.resolve() != binary
+                or not os.access(binary, os.X_OK) or not binary.stat().st_size):
             return False
     return True
+
+
+def identical_tree(a, b):
+    """Never classify another build with the same version as a byte-identical export."""
+    if a.is_symlink() or b.is_symlink():
+        return False
+    if a.is_dir() and b.is_dir():
+        names = {p.name for p in a.iterdir()}
+        return names == {p.name for p in b.iterdir()} and all(identical_tree(a / n, b / n) for n in sorted(names))
+    if not a.is_file() or not b.is_file() or a.stat().st_size != b.stat().st_size:
+        return False
+    with a.open("rb") as x, b.open("rb") as y:
+        while True:
+            chunk = x.read(262144)
+            if chunk != y.read(262144):
+                return False
+            if not chunk:
+                return True
 
 
 def no_checkouts(path):
@@ -97,8 +119,11 @@ def plan(root, preserve=(), processes=(), current=False):
             match = re.fullmatch(r"Apple-(\d{3,})" + suffix, path.name)
             if match and release(path, int(match[1])):
                 variants[int(match[1])] = path
-        for version in sorted(variants, reverse=True)[2:]:
-            if version not in preserve:
+        recent = sorted(variants, reverse=True)
+        mobile = [v for v in recent if (variants[v] / "HandyMobile.app").is_dir()]
+        keep = set(preserve).union(recent[:2], mobile[:2])
+        for version in recent:
+            if version not in keep:
                 paths[variants[version]] = "release"
     for path in builds:
         early = re.fullmatch(r"W-00([2-7])", path.name)
@@ -138,7 +163,8 @@ def plan(root, preserve=(), processes=(), current=False):
                 if m and release(d, int(m[1])):
                     # Staging may contain the only copy of an unfinished build.
                     copy = root / "build" / (d.name + ("-Voice" if voice else ""))
-                    if directory(copy) and release(copy, int(m[1])):
+                    if (directory(copy) and release(copy, int(m[1])) and not in_use(d, processes)
+                            and all(identical_tree(app, copy / app.name) for app in d.iterdir())):
                         paths[d] = "duplicate"
     return {p: kind for p, kind in paths.items() if not in_use(p, processes)}
 
