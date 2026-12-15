@@ -1,7 +1,13 @@
 """All cleanup fixtures live in pytest's temporary directory."""
 import importlib.util
+import os
 from pathlib import Path
 import plistlib
+import shutil
+import subprocess
+import sys
+
+import pytest
 
 spec = importlib.util.spec_from_file_location("clean_apple", Path(__file__).with_name("clean-apple-local.py"))
 cleanup = importlib.util.module_from_spec(spec)
@@ -105,3 +111,41 @@ def test_staging_requires_a_matching_copy_of_every_app_and_its_contents(tmp_path
     executable.write_bytes(b"iOS")
     (staged / "HandyMobile.app/user-data").touch()
     assert not cleanup.plan(root)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac shell entry points")
+@pytest.mark.parametrize("script,binary", [("check-mac-entry.sh", "handy-entry-check"),
+                                            ("read-mac-comparison.sh", "handy-read-comparison")])
+@pytest.mark.parametrize("compile_exit,run_exit", [(0, 0), (23, 0), (0, 17)])
+def test_short_lived_mac_checks_only_remove_their_own_output(tmp_path, script, binary, compile_exit, run_exit):
+    # Test the shell's cleanup paths without launching AppKit or reading a comparison.
+    root = tmp_path / "test project"
+    tools = root / "scripts"
+    tools.mkdir(parents=True)
+    source = Path(__file__).with_name(script)
+    shutil.copyfile(source, tools / script)
+    folder = root / ".tmp"
+    folder.mkdir()
+    original = folder / binary
+    original.write_text("unrelated")
+    swift = tools / "swift"
+    swift.write_text("""#!/bin/sh
+test "$1 $2 $3" = "build -j 1" || exit 3
+echo fake-products
+""")
+    compiler = tools / "xcrun"
+    compiler.write_text("""#!/bin/sh
+test "$1 $2 $3" = "swiftc -j 1" || exit 4
+while test "$#" -gt 0 && test "$1" != "-o"; do shift; done
+test "$#" = 2 || exit 5
+printf '#!/bin/sh\\nexit %s\\n' "$RUN_EXIT" > "$2" || exit 6
+chmod +x "$2" || exit 7
+exit "$COMPILE_EXIT"
+""")
+    for tool in (swift, compiler):
+        tool.chmod(0o700)
+    environment = dict(os.environ, PATH=f"{tools}:/usr/bin:/bin", COMPILE_EXIT=str(compile_exit), RUN_EXIT=str(run_exit))
+    result = subprocess.run(["/bin/bash", tools / script], cwd=root, env=environment, timeout=10)
+    assert result.returncode == (compile_exit or run_exit)
+    assert original.read_text() == "unrelated"
+    assert list(folder.iterdir()) == [original]
