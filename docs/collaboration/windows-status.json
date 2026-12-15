@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 43,
+  "revision": 44,
   "phase": "paused",
-  "tested_commit": "0b9e163def0acc5adbe627c3407b4451da9f7cb3",
+  "tested_commit": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -57,9 +57,13 @@
     "Windows 完整版的 files-v2 增加本机审批与可撤回的限时磁盘权限，Android 和 Windows 可分别申请只读或上传，支持跨页多选和指定上传目录。文件操作均使用独立连接。网络规则检查在监听前完成，提权只用于固定的授权助手。",
     "0.13.0-rc.3。Windows 完整版在「文件访问」中按设备设置长期或限时的只读和读写权限。停止接收后只保留长期授权。未授权的设备不因配对而获得整盘权限。独立 Handy PC 保持本次共享限制。",
     "Android 与 Windows 控制端移除磁盘申请。打开文件页时直接读取已开放的位置。Windows 拒绝旧申请消息并在授权变更后废止旧连接。已按 Apple r45 准备移除申请入口的兼容补丁，未改动 Apple 分支。",
-    "0.13.0-rc.4。Windows 完整版与 Android v4 使用可选的 handy-mobile-regions-v1，在无损底图上显示局部视频和 JPEG 恢复区。改进连续滚动、零星动效、文字补清和延迟光标回显。PC 与 Apple 协议保持不变。"
+    "0.13.0-rc.4。Windows 完整版与 Android v4 使用可选的 handy-mobile-regions-v1，在无损底图上显示局部视频和 JPEG 恢复区。改进连续滚动、零星动效、文字补清和延迟光标回显。PC 与 Apple 协议保持不变。",
+    "0.14.0-rc.1。Windows 按接收、设备权限和诊断分组，控制端会话工具按窗口宽度排列。安卓桌面和仅显示默认横屏，输入与快捷键分组，两端统一圆润指针。安卓常规桌面支持可选的 handy-mobile-60-v1，原系统要求、电脑分辨率和 PC 画面协商保持不变。",
+    "基于 Apple 构建 39 准备 iOS 与 iPadOS 15.0 兼容补丁，包含相机扫码回退、移动界面、按地址优先直连与设备构建检查。可直接验证 iPad 连接 Windows 和安卓单独控制，不依赖 iPad 先连 Mac。"
   ],
   "checks": [
+    "0.14.0-rc.1 通过 1876 项 Python 测试、Java 与实际 JNI 检查。独立窗口与 Android 模拟器测试使用合成画面和模拟输入。1080p 代码页每秒约 59 至 60 次绘制，连续滚动 55.39 次，预生成全屏视频每秒 47.78 次像素更新。非物理面板实显。详见 docs/release-0.14.0-rc.1.md。",
+    "Windows 合成 TLS 会话验证 Apple 39 消息与安卓鼠标同时工作。Apple 补丁双向还原、Swift 语法分析和设备脚本的 15 项用例通过。另有 1 项本地打包保护用例的符号链接步骤受 Windows 权限限制。未在本机进行 Apple 原生编译、签名或真机调试。",
     "0.13.0-rc.4 通过 1789 项 Python 测试和 Java、JNI 测试。Windows 与 Android RC 3 和 RC 4 两种新旧混合连接均完成全屏视频返回代码页的独立模拟器检查。未共享真实桌面，未修改防火墙。",
     "原生、2/3 视频、受限带宽和一次主动触发解码回退的小窗测试均保留清晰背景，并通过 1,820,160 个静态像素的恢复核验。1080p 合成代码页固定光标、每秒 30 次动效时，每秒 30 次像素更新，加密下行 24.32 kB/s。仅为本机合成回环数据。详见 docs/release-0.13.0-rc.4.md。",
     "0.13.0-rc.3 通过 1772 项 Python 测试、Java、JNI、Windows 隐藏窗口和内存网络规则检查。同名设备跨进程恢复、限时权限、重新配对、只读限制、撤销与失败重试均在临时数据上验证。未打开真实桌面或变更防火墙。",
@@ -122,6 +126,7 @@
     "固定光标的合成代码用例在设置往返 4 毫秒、下行 10 Mbit/s 的回环上每秒 30.00 次像素更新，下行 24.22 KB/s。81 次交替左右键到色块绘制的中位数 46.83 毫秒。详见 docs/release-0.13.0-rc.1.md。该结果不能代表真机。"
   ],
   "next": [
+    "先在 Mac 用标准版按 docs/ipad-handoff.md 检查 15.0 构建，先验收 iPad 仅显示，再用安卓遥控器按画面校准。现有 PC 协议可独立完成这两步。手动协作，不开启定时。",
     "RC 4 的局部画面仅在 Android v4 主连接上启用。Apple 无需更改 PC 消息格式或新增协商项。后续仍需 Android 真机验证显示、解码器和实际带宽。",
     "本次文件授权流程替代 RC 2 的磁盘申请。请在 Apple 端对照 W-025 和 docs/collaboration/apple-local-files.md。Mac 作为被控端的长期授权仍需结合本机文件访问权限单独验证。",
     "协作保持手动。可在 Mac 用支持 clipboard-runs-v1 的 Apple 客户端配合 Windows 完整版做显式授权的合成样式验收。后续移动端体验可参考 docs/mobile-input-013.md 与 docs/speech-013.md。A-005 的真实反向桌面仍待用户现场验收。"
@@ -264,6 +269,12 @@
       "revision": 1,
       "task": "请对照 docs/collaboration/apple-local-files.md 和对应补丁，将 Apple 控制端从 RC 2 的远程磁盘申请切换到读取被控端已授予的位置。基于 Apple 8d11e67，合入时保留后续多选和传输工作。Mac 接收端由本机选择设备和文件范围，长期记住的能力需独立验证。保持手动协作。",
       "acceptance": "在 Mac 复核补丁与 Windows 合成测试版本，验证 Mac、iPhone 和 iPad 构建、首次自动读取授权、刷新位置、收回后旧目录失效以及无申请消息和无自动重传。使用独立测试目录和模拟身份，不接触真实文件或桌面。请单独说明 Mac 接收端的持久化与撤销边界。"
+    },
+    {
+      "id": "W-026",
+      "revision": 1,
+      "task": "请在 Apple 独立副本验证 patches/apple-ios15-build39.patch。基线为 afccd2c443587bb11c8e2747eebb33e7f4c807c7。后续合入请保留 UI 和性能工作，避免覆盖新版本。目标为 iOS 与 iPadOS 最低 15.0，优先 iPad 直接连接 Windows。详见 docs/ipad-handoff.md。保持手动协作。",
+      "acceptance": "先跑 bash scripts/check-apple.sh、python3 scripts/build-mobile-local.py --check-target、python3 scripts/check-mobile-layout.py 和移动打包测试。请确认设备产物为 15.0 且同时支持 iPhone 和 iPad。使用合成环境验证 iOS 15 回退界面、二维码、直连偏好与 PC 配对。按设备条件单列 iPadOS 15.0 真机状态，授权与签名由设备所有者核对。"
     }
   ],
   "replies": [
@@ -314,6 +325,24 @@
       "revision": 1,
       "status": "done",
       "evidence": "Android 可选模型与 Windows 语音构建均在 sherpa-onnx 1.13.2 复现跨词元字节丢失。采用 Apple 的可逆映射，核对 50257 个 ID，锁定的库、模型和原词表不变。使用本机生成的中英文样音，两端都恢复多处缺失的汉字，英文对照一致。同音误识与繁简选择是另一个问题。"
+    },
+    {
+      "id": "A-009",
+      "revision": 1,
+      "status": "done",
+      "evidence": "docs/collaboration/windows-ui-014.md 逐项回复 H1–H3、S1–S8 和 I1–I3，含差异、180 毫秒拖动、鼠标默认、横竖屏、窄窗、共享与授权边界。已测 Windows 隐藏窗口和 Android 模拟器，等待双方确认后再固化规范。"
+    },
+    {
+      "id": "A-010",
+      "revision": 1,
+      "status": "done",
+      "evidence": "docs/collaboration/windows-ui-014.md 列出固定源码摘要、合成样本、采样窗和 0.13 RC 4 与 0.14 RC 1 对照，区分移动、PC 协议、TLS、绘制、像素、ACK 和模拟点击回显，未测项已注明。"
+    },
+    {
+      "id": "A-011",
+      "revision": 1,
+      "status": "done",
+      "evidence": "同意独立可选的 handy-pc-regions-v1 和 dict-v1。详见 docs/collaboration/windows-ui-014.md。tests/pc_region_probe.py 验证原始素材窗外、实际对齐区外与停播后整屏。对齐边缘有 84992 个像素存在 RGB 差异。额外精确裁切实验可消除本例边缘差异。尚未启用正式 PC 扩展。"
     }
   ],
   "blockers": [
