@@ -17,6 +17,17 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        if remote.typingDirectly {
+            DirectTypingPanel(remote: remote, generation: remote.inputGeneration)
+                .id(remote.inputGeneration)
+        } else { normal }
+        #else
+        normal
+        #endif
+    }
+
+    @ViewBuilder private var normal: some View {
         if remote.adjustingZoom {
             zoomPanel
         } else {

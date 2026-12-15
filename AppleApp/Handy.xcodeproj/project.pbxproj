@@ -15,12 +15,14 @@
 		2DC969B946A830E77FC93A70 /* RemoteActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */; };
 		2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
 		36B9C0425F90A74C79AC2692 /* HardwareKeyboardButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */; };
+		37AD21896C7EAD86108A5D7F /* DirectTyping.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A52213D84659C3562B0FDD /* DirectTyping.swift */; };
 		466854E4AAA203A68DB7316E /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
 		4675A68EBAF784CE6C79A1BD /* DeviceSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45242C54C8B49719F971CD0 /* DeviceSetup.swift */; };
 		4D33BC20B294AAF3CFEEACE7 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */; };
 		4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
 		4FA1DC8E32A9BD08F281E8C0 /* HardwareKeyboardButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */; };
 		5A217F423877F4381936FCF0 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
+		62CD591C132CCD78543C1312 /* DirectTyping.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A52213D84659C3562B0FDD /* DirectTyping.swift */; };
 		6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */; };
 		89E3D6FD56824D665FAF6B16 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */; };
 		92FD02E242A3A0F30103461C /* NearbyComputers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */; };
@@ -55,6 +57,7 @@
 		C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteActions.swift; sourceTree = "<group>"; };
 		C45242C54C8B49719F971CD0 /* DeviceSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSetup.swift; sourceTree = "<group>"; };
 		D00F217B04D6CF147551C93F /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
+		D2A52213D84659C3562B0FDD /* DirectTyping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectTyping.swift; sourceTree = "<group>"; };
 		E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyComputers.swift; sourceTree = "<group>"; };
 		F81FFBA634E45E90FB410393 /* ipad */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ipad; path = ../ipad; sourceTree = SOURCE_ROOT; };
 		FCCB0EFE5C7E1B9C7AD5E5AC /* MobileControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileControls.swift; sourceTree = "<group>"; };
@@ -113,6 +116,7 @@
 				3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */,
 				BF93EB6D253710838EE893A8 /* Devices.swift */,
 				C45242C54C8B49719F971CD0 /* DeviceSetup.swift */,
+				D2A52213D84659C3562B0FDD /* DirectTyping.swift */,
 				9287C9756D5A5327E700388C /* FileBrowser.swift */,
 				54F11031FBC36722CAD2E370 /* HandyApp.swift */,
 				BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */,
@@ -220,6 +224,7 @@
 				4D33BC20B294AAF3CFEEACE7 /* ClipboardPanel.swift in Sources */,
 				4675A68EBAF784CE6C79A1BD /* DeviceSetup.swift in Sources */,
 				2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */,
+				37AD21896C7EAD86108A5D7F /* DirectTyping.swift in Sources */,
 				1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */,
 				AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */,
 				4FA1DC8E32A9BD08F281E8C0 /* HardwareKeyboardButton.swift in Sources */,
@@ -241,6 +246,7 @@
 				89E3D6FD56824D665FAF6B16 /* ClipboardPanel.swift in Sources */,
 				0DA23090B61EBADBECFB226B /* DeviceSetup.swift in Sources */,
 				B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */,
+				62CD591C132CCD78543C1312 /* DirectTyping.swift in Sources */,
 				ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */,
 				DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */,
 				36B9C0425F90A74C79AC2692 /* HardwareKeyboardButton.swift in Sources */,
@@ -330,7 +336,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -400,7 +406,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

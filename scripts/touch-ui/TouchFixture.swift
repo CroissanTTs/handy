@@ -89,10 +89,13 @@ private struct RotationFixture: View {
 @MainActor
 private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
     @Published var accepted = false
+    @Published var direct = false
     @Published var pointerEvents = 0
     func input(_ value: PCInput) {
-        if case .text(let draft) = value { accepted = draft == "Handy" }
-        else { pointerEvents += 1 }
+        if case .text(let draft) = value {
+            accepted = draft == "Handy"
+            direct = draft == "x"
+        } else { pointerEvents += 1 }
     }
     func releaseInputs() {}
     @Published var requested: PCDisplayRate?
@@ -116,6 +119,8 @@ private struct RateFixture: View {
                 Text(verbatim: "\(sink.pointerEvents)").accessibilityIdentifier("fixture.events").allowsHitTesting(false)
             } else if let requested = sink.requested {
                 Text(verbatim: "\(requested.rawValue)").accessibilityIdentifier("fixture.rate").allowsHitTesting(false)
+            } else if sink.direct {
+                Text("OK").accessibilityIdentifier("fixture.directAccepted").allowsHitTesting(false)
             } else if sink.accepted {
                 Text("OK").accessibilityIdentifier("fixture.textAccepted").allowsHitTesting(false)
             }

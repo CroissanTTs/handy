@@ -20,7 +20,11 @@ struct MobileLayoutMarker: UIViewRepresentable {
 
 @MainActor
 private final class LayoutInput: DesktopInputLink {
-    func input(_ value: PCInput) { assertionFailure("No input expected in a layout test") }
+    var edits: [PCInput]?
+    func input(_ value: PCInput) {
+        guard edits != nil else { return assertionFailure("No input expected in a layout test") }
+        edits?.append(value)
+    }
     func stop() {}
     var releases = 0
     func releaseInputs() { releases += 1 }
@@ -38,7 +42,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        DispatchQueue.main.async {
+        // Let the run loop drain pending UIKit callbacks inside each fixture.
+        // Running the whole suite on the main dispatch queue blocks its own callbacks.
+        RunLoop.main.perform {
             do { try Self.check(); exit(0) }
             catch { print("Layout check failed", error); exit(1) }
         }
@@ -48,6 +54,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private struct Failure: Error { let detail: String }
 
     private static func check() throws {
+        try directKeyboard()
         let cases: [(Int, Int, PCMode)] = [
             (320, 480, .desktop), (390, 763, .control), (568, 276, .desktop),
             (744, 320, .control), (507, 730, .desktop), (834, 1194, .desktop),
@@ -62,6 +69,82 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try measure(CGSize(width: 844, height: 390), mode, production: true)
             print("UIKit desktop input surface \(mode.rawValue) passed")
         }
+    }
+
+    private static func directKeyboard() throws {
+        // Drive UIKit's own marked range, deletion and insertion APIs without
+        // an actual keyboard, first responder, system clipboard or key window.
+        var edits: [DirectEdit] = []
+        var active = true
+        let field = DirectTextField(allowDeletion: true, onFocusLost: {}, active: { _ in active }) {
+            edits.append($0)
+            return true
+        }
+        field.frame = CGRect(x: 0, y: 0, width: 240, height: 44)
+        func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        func mark(_ text: String) {
+            field.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
+            field.sendActions(for: .editingChanged)
+            settle()
+        }
+        mark("zhong")
+        guard field.markedTextRange != nil, edits.isEmpty else { throw Failure(detail: "Pinyin escaped") }
+        field.deleteBackward()
+        settle()
+        guard edits.isEmpty else { throw Failure(detail: "Composing backspace escaped") }
+        mark("中文🙂")
+        field.unmarkText()
+        field.sendActions(for: .editingChanged)
+        settle()
+        guard edits == [.commit("中文🙂")], field.text == "" else {
+            throw Failure(detail: "Candidate submission \(edits.count), marked \(field.markedTextRange != nil), units \(field.text?.utf16.count ?? -1)")
+        }
+        mark("quxiao")
+        mark("")
+        field.unmarkText()
+        settle()
+        guard edits.count == 1 else { throw Failure(detail: "Cancellation leaked") }
+        for _ in 0..<2 { field.insertText("a"); settle() }
+        field.deleteBackward()
+        field.insertText("b")
+        _ = field.delegate?.textFieldShouldReturn?(field)
+        settle()
+        guard edits == [.commit("中文🙂"), .commit("a"), .commit("a"), .backward, .commit("b"), .enter]
+        else { throw Failure(detail: "Repeated characters or return changed order") }
+        field.insertText("discard")
+        active = false
+        settle()
+        active = true
+        field.insertText("new")
+        settle()
+        guard edits.last == .commit("new"), edits.count == 7 else { throw Failure(detail: "Lost focus retained text") }
+        field.insertText("late")
+        field.finish()
+        field.unmarkText()
+        field.deleteBackward()
+        settle()
+        guard edits.count == 7, field.text == "" else { throw Failure(detail: "Late keyboard callback") }
+        var rejected = [DirectEdit]()
+        let invalid = DirectTextField(allowDeletion: true, onFocusLost: {}, active: { _ in true }) { edit in
+            rejected.append(edit)
+            if case .commit(let text) = edit {
+                return (try? ActionRecipe.textInput(text, textOnly: false)) != nil
+            }
+            return true
+        }
+        invalid.insertText(String(repeating: "x", count: 16_385))
+        _ = invalid.delegate?.textFieldShouldReturn?(invalid)
+        settle()
+        invalid.deleteBackward()
+        _ = invalid.delegate?.textFieldShouldReturn?(invalid)
+        guard rejected.count == 1, !rejected.contains(.enter) else {
+            throw Failure(detail: "Editing key followed an oversized submission")
+        }
+        invalid.insertText("OK")
+        settle()
+        (invalid.rightView as? UIButton)?.sendActions(for: .touchUpInside)
+        guard rejected.suffix(2) == [.commit("OK"), .backward] else { throw Failure(detail: "Delete button") }
+        print("UIKit marked text, confirmed insertion, cancellation, deletion and focus passed")
     }
 
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false) throws {
@@ -122,9 +205,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         root.layoutIfNeeded()
         var frames: [String: CGRect] = [:]
         var canvases: [TouchCanvas] = []
+        var fields: [DirectTextField] = []
         var editors: [LocalZoomCanvas] = []
         func collect(_ node: UIView) {
             if let canvas = node as? TouchCanvas { canvases.append(canvas) }
+            if let field = node as? DirectTextField { fields.append(field) }
             if let editor = node as? LocalZoomCanvas { editors.append(editor) }
             if let name = node.accessibilityIdentifier, name.hasPrefix("fixture.") {
                 frames[String(name.dropFirst("fixture.".count))] = node.convert(node.bounds, to: root)
@@ -266,6 +351,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               let bar = frames["toolbar"], bar.height >= 44, bar.width > 0,
               let panel = frames["panel"], tolerance.contains(panel), panel.insetBy(dx: -1, dy: -1).contains(bar),
               (frames["sender"] != nil) == (mode != .view),
+              (frames["directStart"] != nil) == (mode != .view),
               (frames["rate"] != nil) == mode.displays,
               (frames["zoom"] != nil) == mode.displays,
               (frames["pad"] != nil) == wantsPad, (frames["keyboard"] != nil) == permitsKeys,
@@ -274,11 +360,78 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard tolerance.contains(pad), pad.width >= 248, !panel.intersects(pad) else { throw error }
         }
         if let sender = frames["sender"] {
-            guard tolerance.contains(sender), !bar.intersects(sender), sender.height >= 24 else { throw error }
+            guard tolerance.contains(sender), !bar.intersects(sender), sender.height >= 24,
+                  let direct = frames["directStart"], direct.width >= 43, direct.height >= 43,
+                  sender.insetBy(dx: -1, dy: -1).contains(direct) else { throw error }
         }
         if let keyboard = frames["keyboard"] {
             guard tolerance.contains(keyboard), keyboard.width >= 43, !bar.intersects(keyboard),
                   !(frames["sender"]?.intersects(keyboard) ?? true) else { throw error }
+        }
+        let initial = remote.inputGeneration
+        let touch = remote.routedInput
+        guard remote.beginDirectTyping(generation: initial) == (mode != .view) else {
+            throw Failure(detail: "Direct keyboard offered in wrong mode")
+        }
+        if mode != .view {
+            let key = remote.inputGeneration
+            RunLoop.current.run(until: Date().addingTimeInterval(0.07))
+            root.layoutIfNeeded()
+            frames.removeAll()
+            canvases.removeAll()
+            collect(root)
+            guard let panel = frames["directPanel"], tolerance.contains(panel),
+                  let field = frames["directField"], let finish = frames["directFinish"],
+                  field.height >= 43, field.width >= 124, finish.width >= 43, finish.height >= 43,
+                  fields.count == 1, (fields.first?.rightView != nil) == (mode != .text),
+                  panel.contains(field), panel.contains(finish), !field.intersects(finish),
+                  frames["keyboard"] == nil, frames["pad"] == nil, frames["sender"] == nil, canvases.isEmpty
+            else { throw Failure(detail: "Direct keyboard layout \(size) \(frames)") }
+            guard key != initial, remote.typingDirectly, !remote.canInput, !remote.canOpenFiles,
+                  !remote.canChangeDisplayRate, !remote.canExchangeClipboard, remote.beginActions() == nil,
+                  !remote.beginZoom(generation: key), !remote.beginDirectTyping(generation: key),
+                  try !remote.sendDraft("draft", generation: key),
+                  try !remote.sendDirect(.commit("stale"), generation: initial) else {
+                throw Failure(detail: "Input isolation")
+            }
+            touch(.click(9, 9, 1, true))
+            remote.routedInput(.button(1, true))
+            sink.edits = []
+            guard try remote.sendDirect(.commit("中文🙂"), generation: key),
+                  try remote.sendDirect(.enter, generation: key) else { throw Failure(detail: "Direct input grant") }
+            if mode == .text {
+                do {
+                    _ = try remote.sendDirect(.backward, generation: key)
+                    throw Failure(detail: "Text-only backspace")
+                } catch ActionRecipe.Failure.textOnly {}
+                guard sink.edits == [.text("中文🙂"), .text("\n")] else { throw Failure(detail: "Text-only packets") }
+            } else {
+                guard try remote.sendDirect(.backward, generation: key),
+                      sink.edits == [.text("中文🙂"), .key(13, true), .key(13, false), .key(8, true), .key(8, false)]
+                else { throw Failure(detail: "Direct typing packets") }
+            }
+            sink.edits = nil
+            do {
+                _ = try remote.sendDirect(.commit(String(repeating: "中", count: 5462)), generation: key)
+                throw Failure(detail: "Oversize edit accepted")
+            } catch ActionRecipe.Failure.textTooLong {}
+            remote.endDirectTyping(generation: initial)
+            guard remote.typingDirectly else { throw Failure(detail: "Stale exit") }
+            remote.endDirectTyping(generation: key)
+            guard !remote.typingDirectly, remote.canInput,
+                  try !remote.sendDirect(.commit("late"), generation: key),
+                  remote.beginDirectTyping(generation: remote.inputGeneration)
+            else { throw Failure(detail: "Keyboard did not release input") }
+            let second = remote.inputGeneration
+            remote.sceneActivity(false)
+            remote.sceneActivity(true)
+            guard !remote.typingDirectly, try !remote.sendDirect(.commit("late"), generation: second) else {
+                throw Failure(detail: "Delayed keyboard after scene change")
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.07))
+            root.layoutIfNeeded()
+            frames.removeAll()
+            collect(root)
         }
         if mode.displays {
             guard let tool = frames["zoom"], tolerance.contains(tool), tool.width >= 43, tool.height >= 43,

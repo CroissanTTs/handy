@@ -31,15 +31,17 @@ extension PCConnection: DesktopInputLink {}
 struct RemoteInputContext {
     private(set) var generation = UUID()
     private(set) var actionToken: UUID?
+    private(set) var directMode: PCMode?
 
-    mutating func reset() {
+    mutating func reset(directMode: PCMode? = nil) {
         generation = UUID()
         actionToken = nil
+        self.directMode = directMode
     }
 
     mutating func beginActions() -> UUID {
         let token = UUID()
-        generation = UUID()
+        reset()
         actionToken = token
         return token
     }
@@ -159,12 +161,13 @@ final class Remote: ObservableObject {
     #endif
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
     private var supportsInput: Bool { ready && !waitingForDisplay && mode != .view && features?.input == true }
-    var canInput: Bool { supportsInput && !inputPaused && !adjustingZoom }
-    private var acceptsInput: Bool {
-        canInput && foreground && fileTarget == nil && target == address && session != nil
-    }
+    var typingDirectly: Bool { routing.directMode != nil }
+    private var interactive: Bool { supportsInput && !inputPaused && !adjustingZoom }
+    var canInput: Bool { interactive && !typingDirectly }
+    private var currentTarget: Bool { foreground && fileTarget == nil && target == address && session != nil }
+    private var acceptsInput: Bool { canInput && currentTarget }
     var needsResume: Bool { supportsInput && inputPaused }
-    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom }
+    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom && !typingDirectly }
     @Published private(set) var isTemporary = false
     @Published private(set) var diagnostics: [Milestone] = []
     @Published private(set) var comparison: [PCCheckAttempt] = []
@@ -199,7 +202,7 @@ final class Remote: ObservableObject {
     @Published private(set) var adjustingZoom = false
     @Published var frame: PCFrame? {
         didSet {
-            if (adjustingZoom || desktopZoom.scale > 1),
+            if (adjustingZoom || desktopZoom.scale > 1 || typingDirectly),
                oldValue?.image.width != frame?.image.width || oldValue?.image.height != frame?.image.height {
                 adjustingZoom = false
                 desktopZoom = DesktopZoom()
@@ -637,7 +640,7 @@ final class Remote: ObservableObject {
     @discardableResult
     func beginZoom(generation: UUID) -> Bool {
         guard generation == inputGeneration, ready, foreground, session != nil, target == address,
-              mode.displays, frame != nil, !adjustingZoom, !needsResume,
+              mode.displays, frame != nil, !adjustingZoom, !needsResume, !typingDirectly,
               actionToken == nil, fileTarget == nil else { return false }
         releaseInputs()
         adjustingZoom = true
@@ -666,7 +669,7 @@ final class Remote: ObservableObject {
     }
 
     var canChangeDisplayRate: Bool {
-        ready && !adjustingZoom && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
+        ready && !adjustingZoom && !typingDirectly && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
             && features?.canReconfigure == true && actionToken == nil && fileTarget == nil
     }
 
@@ -713,6 +716,38 @@ final class Remote: ObservableObject {
                                                     reportCertificateChanges: true))
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
+
+    #if os(iOS)
+    /// A short-lived keyboard target. Old touches, draft callbacks and IME
+    /// operations must not cross either edge of a direct typing interval.
+    @discardableResult
+    func beginDirectTyping(generation: UUID) -> Bool {
+        guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil else { return false }
+        session?.releaseInputs()
+        routing.reset(directMode: mode)
+        return true
+    }
+
+    func endDirectTyping(generation: UUID) {
+        guard typingDirectly, generation == inputGeneration else { return }
+        releaseInputs()
+    }
+
+    func sendDirect(_ edit: DirectEdit, generation: UUID) throws -> Bool {
+        guard routing.directMode == mode, generation == inputGeneration, interactive, currentTarget,
+              !isTemporary, actionToken == nil, let session else { return false }
+        switch edit {
+        case let .commit(text):
+            session.input(try ActionRecipe.textInput(text, textOnly: mode == .text))
+        case .enter where mode == .text:
+            session.input(.text("\n"))
+        case .enter, .backward:
+            guard mode != .text else { throw ActionRecipe.Failure.textOnly }
+            PCKeys.chord([edit == .enter ? 13 : 8]).forEach(session.input)
+        }
+        return true
+    }
+    #endif
 
     /// Keep the draft in its owning window until this session can accept the encoded event.
     func sendDraft(_ text: String, generation: UUID) throws -> Bool {

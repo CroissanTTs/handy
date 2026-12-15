@@ -876,6 +876,18 @@ struct Desktop: View {
         let generation = remote.inputGeneration
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
+                #if os(iOS)
+                Button {
+                    remote.beginDirectTyping(generation: generation)
+                } label: {
+                    Text("直输").fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("直接打字")
+                .accessibilityHint("输入法确认的文字立即发送到电脑，保留原草稿")
+                .accessibilityIdentifier("desktop.directStart")
+                .measuredForLayoutCheck("directStart")
+                #endif
                 TextField("发送至 \(remote.address)", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder).lineLimit(1...3)
                     .onChange(of: draft) { _ in draftHint = "" }

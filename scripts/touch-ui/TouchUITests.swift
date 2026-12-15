@@ -56,6 +56,34 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testDirectTypingKeepsSeparateDraft() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--text"]
+        app.launch()
+        let start = app.buttons["desktop.directStart"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        let draft = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        draft.tap()
+        draft.typeText("Handy")
+        XCTAssertFalse(app.staticTexts["fixture.textAccepted"].exists)
+        start.tap()
+        let live = app.textFields["desktop.directField"].firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["desktop.directBackward"].exists)
+        live.tap()
+        live.typeText("x")
+        XCTAssertTrue(app.staticTexts["fixture.directAccepted"].firstMatch.waitForExistence(timeout: 3))
+        app.buttons["desktop.directFinish"].firstMatch.tap()
+        let send = app.buttons["发送"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["fixture.textAccepted"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+    }
+
+    @MainActor
     func testDesktopRatesAndToolbarRemainReachable() {
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         if phone { XCUIDevice.shared.orientation = .portrait }
