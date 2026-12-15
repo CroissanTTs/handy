@@ -58,6 +58,7 @@ def main():
         os.environ.pop(key, None)
     for key in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
         os.environ[key] = "1"
+    sys.dont_write_bytecode = True
     import pytest
 
     source = subprocess.check_output(
@@ -82,8 +83,8 @@ def main():
             from windows import file_requests, file_grants, file_transfer
             modules.extend([file_requests, file_grants, file_transfer])
         if styled:
-            from windows import mobile_clipboard, pc_clipboard
-            modules.extend([mobile_clipboard, pc_clipboard])
+            from windows import mobile_clipboard, pc_clipboard, pc_pairing
+            modules.extend([mobile_clipboard, pc_clipboard, pc_pairing])
         for module in modules:
             if not Path(module.__file__).resolve().is_relative_to(peer):
                 raise RuntimeError("Unexpected receiver source")
@@ -105,9 +106,19 @@ def main():
                      "scripts/test_apple_loopback.py::test_windows_mac_live_video"]
         if args.rc or args.rc_rate or styled:
             cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
+        if styled:
+            cases.extend(f"scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[{name}]"
+                         for name in ("file_pair", "file_identity_changed"))
         if args.rc_media or styled:
             cases.append("scripts/test_apple_loopback.py::test_mac_scroll_replay")
-        return pytest.main(["-q", "--import-mode=importlib", "--tb=short", *cases])
+        # Keep the probe binary, synthetic credentials, receipts and media
+        # under the same disposable parent as the reviewed sources. Pytest
+        # normally retains the last three sessions in the shared temp root.
+        scratch = peer / "test-data"
+        if scratch.exists() or scratch.is_symlink():
+            raise RuntimeError("Test data path must be fresh")
+        return pytest.main(["-q", "-p", "no:cacheprovider", "--basetemp", str(scratch),
+                            "--import-mode=importlib", "--tb=short", *cases])
 
 
 if __name__ == "__main__":

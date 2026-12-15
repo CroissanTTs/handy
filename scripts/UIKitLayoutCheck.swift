@@ -42,6 +42,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        setbuf(stdout, nil)
         // Let the run loop drain pending UIKit callbacks inside each fixture.
         // Running the whole suite on the main dispatch queue blocks its own callbacks.
         RunLoop.main.perform {
@@ -55,6 +56,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     private static func check() throws {
         try directKeyboard()
+        for (width, height) in [(320, 568), (390, 763), (507, 730), (744, 320), (834, 1194), (1194, 834)] {
+            print("Checking UIKit file controls at \(width) × \(height)")
+            try fileControls(CGSize(width: width, height: height))
+        }
+        print("UIKit file listing, access and multi-select controls passed at 6 sizes")
         let cases: [(Int, Int, PCMode)] = [
             (320, 480, .desktop), (390, 763, .control), (568, 276, .desktop),
             (744, 320, .control), (507, 730, .desktop), (834, 1194, .desktop),
@@ -69,6 +75,88 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try measure(CGSize(width: 844, height: 390), mode, production: true)
             print("UIKit desktop input surface \(mode.rawValue) passed")
         }
+    }
+
+    private struct FileFixture: DeviceFileBrowserClient {
+        let browser = true
+        func browse(_ location: PCFileLocation?, offset: Int, requiringDevice: Bool) async throws -> PCFileListing {
+            guard location == nil, offset == 0, !requiringDevice else { throw TransferError.permission }
+            let folder = try PCFileLocation(root: "transfer", label: "传输目录", writable: true)
+            let files = try ["合成目录", "很长的文件名称-中英文混合-001.bin", "样本.bin"].enumerated().map {
+                try PCFileEntry($0.element, size: 0, directory: $0.offset == 0)
+            }
+            return PCFileListing(location: folder, page: PCFilePage(entries: files, more: false),
+                                 device: false, deviceWritable: false, writable: true)
+        }
+        func list(offset: Int) async throws -> PCFilePage { throw TransferError.permission }
+        func requestDiskAccess(writable: Bool) async throws -> PCDiskAccess { throw TransferError.permission }
+        func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String {
+            throw TransferError.permission
+        }
+        func upload(_ url: URL, progress: @escaping FileProgress) async throws -> String { throw TransferError.permission }
+        func download(_ item: PCDownload, to folder: URL, progress: @escaping FileProgress) async throws -> String {
+            throw TransferError.permission
+        }
+    }
+
+    private static func fileControls(_ size: CGSize) throws {
+        let bounds = CGRect(origin: .zero, size: size)
+        let container = UIWindow(frame: bounds)
+        let target = FileTarget(address: "测试电脑 · 合成的长设备名称", client: FileFixture())
+        let overlay = FileBrowser(target: target)
+            .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
+            .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .frame(width: size.width, height: size.height)
+            .ignoresSafeArea()
+        let host = UIHostingController(rootView: overlay)
+        guard let root = host.view else { throw Failure(detail: "No file browser") }
+        root.frame = bounds
+        container.rootViewController = host
+        if root.superview == nil { container.addSubview(root) }
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer {
+            target.model.close()
+            host.beginAppearanceTransition(false, animated: false)
+            host.endAppearanceTransition()
+            root.removeFromSuperview()
+            container.rootViewController = nil
+        }
+        func check(_ required: [String]) throws {
+            root.setNeedsLayout()
+            root.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.13))
+            root.layoutIfNeeded()
+            var frames: [String: CGRect] = [:]
+            func collect(_ view: UIView) {
+                guard !view.isHidden, view.alpha > 0.1 else { return }
+                if let name = view.accessibilityIdentifier, name.hasPrefix("fixture.file") {
+                    frames[String(name.dropFirst("fixture.".count))] = view.convert(view.bounds, to: root)
+                }
+                view.subviews.forEach(collect)
+            }
+            collect(root)
+            guard container.isHidden, Set(frames.keys) == Set(required) else {
+                throw Failure(detail: "File controls \(size), got \(frames), expected \(required), \(target.model.status)")
+            }
+            for (name, frame) in frames {
+                guard frame.minX >= -1, frame.maxX <= size.width + 1, frame.width >= 26, frame.height >= 18,
+                      frame.minY >= -1, frame.maxY <= size.height + 1 else {
+                    throw Failure(detail: "File control \(name) outside \(size): \(frame)")
+                }
+                for (other, rect) in frames where name != other {
+                    if frame.insetBy(dx: 1, dy: 1).intersects(rect) {
+                        throw Failure(detail: "Overlapping file controls \(name), \(other) at \(size)")
+                    }
+                }
+            }
+        }
+        try check(["fileSelect", "fileUpload", "fileRefresh", "fileAccess"])
+        target.model.beginSelection()
+        target.model.togglePage()
+        guard target.model.selection.items.count == 2 else { throw Failure(detail: "File listing failed") }
+        try check(["fileSelect", "fileSelectPage", "fileDownloadSelection"])
     }
 
     private static func directKeyboard() throws {

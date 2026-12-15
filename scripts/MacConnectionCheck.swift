@@ -78,6 +78,25 @@ struct MacConnectionCheck {
         let bytes = try Data(contentsOf: output.appendingPathComponent(sample.name))
         try require(!model.hasError && bytes == Data("read-me".utf8), "Download failed")
 
+        model.beginSelection()
+        model.toggleFile(sample)
+        model.goUp()
+        try await idle()
+        guard let other = model.entries.first(where: { $0.name == sample.name }),
+              let changed = model.entries.first(where: { $0.name == "changed.bin" }) else {
+            throw Failure(reason: "Missing second folder")
+        }
+        model.toggleFile(other)
+        try require(model.selection.items.count == 2 && !model.canRequestDisk, "Cross-folder selection lost")
+        model.downloadSelected(model.selection.items, to: output)
+        try await idle()
+        try require(!model.hasError && model.report?.completed == 2 &&
+                    model.report?.rows.last?.outcome == .saved("样本 (2).bin"), "Collision replaced a download")
+        model.transfer(selected: output, download: changed)
+        try await idle()
+        try require(model.hasError && model.status.contains("文件已改变") && !model.busy,
+                    "Changed file size went unnoticed")
+
         model.requestDiskAccess(writable: true)
         try await idle()
         try require(!model.hasError && model.device && model.location == nil && !model.canUpload,
@@ -89,8 +108,10 @@ struct MacConnectionCheck {
         try await open(root: "V")
         try await open(name: "项目")
         try require(model.canUpload, "Fresh write approval unavailable")
-        model.transfer(selected: upload, download: nil)
+        model.upload([upload, URL(fileURLWithPath: "other/upload.bin")])
         try await idle()
+        try require(model.report?.completed == 2 && model.report?.rows.last?.outcome == .saved("upload (1).bin"),
+                    "Lost the Windows batch receipts")
         try require(model.hasError && model.status.contains("已校验并保存") && model.entries.isEmpty &&
                     !model.canUpload && !model.offerLegacy, "Withdrawal lost the receipt or retained access")
         model.load(0)
@@ -195,7 +216,8 @@ struct MacConnectionCheck {
         guard let preferences = UserDefaults(suiteName: suite) else { throw Failure(reason: "Missing fixture") }
         defer { preferences.removePersistentDomain(forName: suite) }
         if test == "shortcuts" { try checkShortcuts(preferences); return }
-        let prior = test == "permanent" ? ["example.invalid"] : ["example.invalid", "127.0.0.1"]
+        let filesOnly = test == "file_pair" || test == "file_identity_changed"
+        let prior = test == "permanent" || filesOnly ? ["example.invalid"] : ["example.invalid", "127.0.0.1"]
         preferences.register(defaults: ["devices": prior])
         let remote = Remote(store: MemoryStore.self, preferences: preferences, port: port,
                             limits: .init(approvalSeconds: test == "approval" ? 1 : 10,
@@ -207,8 +229,8 @@ struct MacConnectionCheck {
                                  styleMask: [.titled], backing: .buffered, defer: false)
         remote.controllerWindow = window
         defer { remote.disconnect(); withExtendedLifetime(window) {} }
-        let temporary = !["pin", "pin_port", "pin_preferred", "permanent", "wrong_port"].contains(test)
-        if test == "permanent" { MemoryStore.saved = nil }
+        let temporary = !filesOnly && !["pin", "pin_port", "pin_preferred", "permanent", "wrong_port"].contains(test)
+        if test == "permanent" || filesOnly { MemoryStore.saved = nil }
         let oldBinding = MemoryStore.saved
         switch test {
         case "address": remote.address = "host:wrong"
@@ -262,7 +284,7 @@ struct MacConnectionCheck {
                 remote.startTrial(trial)
             }
         } else {
-            remote.connect()
+            remote.connect(files: filesOnly)
         }
         try await waitFor(seconds: comparing ? 34 : 15) { !remote.busy || remote.code != nil }
         if checking { try require(remote.code == nil, "Check attempted to pair") }
@@ -273,6 +295,7 @@ struct MacConnectionCheck {
             if remote.pending != nil {
                 try require(!remote.ready && remote.frame == nil && !remote.canInput, "Control before confirmation")
                 if test == "address_change" { remote.address = "other.invalid" }
+                if test == "file_identity_changed" { MemoryStore.hasKey = false }
                 remote.confirm()
                 try await waitFor { !remote.busy || remote.ready }
             }
@@ -334,6 +357,29 @@ struct MacConnectionCheck {
             if ["probe_unanswered", "probe_silent", "probe_wait"].contains(test) {
                 guard let total = remote.endMS else { throw Failure(reason: "Missing timeout") }
                 try require((9_500...13_000).contains(total), "Unexpected check timeout")
+            }
+        } else if filesOnly {
+            try require(!remote.ready && remote.frame == nil && !remote.canInput, "Files opened a desktop")
+            if test == "file_identity_changed" {
+                try require(remote.fileTarget == nil && MemoryStore.writes == 0 && MemoryStore.reads == 3 &&
+                            remote.status.contains("身份已更改"), "File approval ignored an identity change")
+            } else {
+                guard let model = remote.fileTarget?.model else { throw Failure(reason: "No independent file page") }
+                try require(MemoryStore.reads == 3 && MemoryStore.writes == 1 && remote.isListed,
+                            "First file approval repeated identity or pin lookup")
+                model.load(0)
+                try await waitFor { !model.busy }
+                try require(!model.hasError && model.entries.map(\.name) == ["example.txt"] &&
+                            MemoryStore.reads == 3, "Opening the approved folder re-read the key")
+                remote.fileTarget = nil
+                remote.connect(files: true)
+                guard let second = remote.fileTarget?.model else { throw Failure(reason: "Missing saved file page") }
+                try require(MemoryStore.reads == 5 && MemoryStore.writes == 1 && remote.code == nil,
+                            "A new file session must recheck both bindings exactly once")
+                second.load(0)
+                try await waitFor { !second.busy }
+                try require(!second.hasError && second.entries.map(\.name) == ["example.txt"], "File reopen failed")
+                remote.fileTarget = nil
             }
         } else if pattern || ["success", "default_port", "permanent", "drop"].contains(test) {
             let expected: [PCStep] = [.address, temporary ? .temporaryIdentity : .identity, .tcp, .tls, .hello, .approval, .confirmation,
@@ -471,6 +517,8 @@ struct MacConnectionCheck {
                         "Production credentials touched")
             try require(remote.devices == prior && preferences.persistentDomain(forName: suite)?["devices"] == nil,
                         "Device preferences changed")
+        } else if test == "file_pair" {
+            try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "File pairing was not persisted")
         } else if test == "permanent" {
             try require(MemoryStore.writes == 1 && MemoryStore.saved != nil, "Normal pin not saved")
             try await waitFor(seconds: 4) { FileManager.default.fileExists(atPath: "session-closed") }

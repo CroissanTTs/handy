@@ -56,6 +56,7 @@ struct MacEntryCheck {
         try checkWindowIsolation()
         try checkActionOwnership()
         try checkFileResults()
+        try checkFileBatches()
         try checkRateLabels()
         try checkControllerAccess()
         try checkCaptureFilters()
@@ -286,7 +287,7 @@ struct MacEntryCheck {
             return PCFilePage(entries: [try PCFileEntry("测试.bin", size: 65537)], more: false)
         }
 
-        func download(_ name: String, to folder: URL, progress: @escaping FileProgress) async throws -> String {
+        func download(_ item: PCDownload, to folder: URL, progress: @escaping FileProgress) async throws -> String {
             progress(65536, 65537)
             try await Task.sleep(nanoseconds: 5_000_000_000)
             throw Failure("The download should have been cancelled")
@@ -298,6 +299,7 @@ struct MacEntryCheck {
             let browser = true
             var legacyRequests = 0
             var writes = [PCFileLocation]()
+            var lostReceipt = false
             var revoked = false
             var device = true
             var allowWrite = true
@@ -315,7 +317,8 @@ struct MacEntryCheck {
                 guard !revoked, !requiringDevice || device else { throw TransferError.permission }
                 if !device {
                     return PCFileListing(location: try PCFileLocation(root: "transfer", label: "示例", writable: true),
-                                         page: PCFilePage(entries: [], more: false), device: false, deviceWritable: false, writable: true)
+                                         page: PCFilePage(entries: [try PCFileEntry("样本.bin", size: 17)], more: false),
+                                         device: false, deviceWritable: false, writable: true)
                 }
                 guard offset == 0 else { throw TransferError.protocolViolation }
                 let entries: [PCFileEntry]
@@ -331,17 +334,14 @@ struct MacEntryCheck {
             }
             func upload(_ url: URL, in location: PCFileLocation, progress: @escaping FileProgress) async throws -> String {
                 writes.append(location)
+                if lostReceipt { throw TransferError.uploadUnconfirmed }
                 return "测试.bin"
-            }
-            func download(_ name: String, from location: PCFileLocation, to folder: URL,
-                          progress: @escaping FileProgress) async throws -> String {
-                throw TransferError.permission
             }
             func list(offset: Int) async throws -> PCFilePage { legacyRequests += 1; throw TransferError.permission }
             func upload(_ url: URL, progress: @escaping FileProgress) async throws -> String {
                 legacyRequests += 1; throw TransferError.permission
             }
-            func download(_ name: String, to folder: URL, progress: @escaping FileProgress) async throws -> String {
+            func download(_ item: PCDownload, to folder: URL, progress: @escaping FileProgress) async throws -> String {
                 legacyRequests += 1; throw TransferError.permission
             }
         }
@@ -352,6 +352,43 @@ struct MacEntryCheck {
             }
             guard ready() else { throw Failure("File state did not settle") }
         }
+        // Exercise the same controls inside a real, hidden Mac file page.
+        for size in [CGSize(width: 500, height: 420), CGSize(width: 820, height: 600)] {
+            let peer = BrowserProbe()
+            peer.device = false
+            let page = FileTarget(address: "本机合成接收端 · 长设备名称", client: peer)
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            defer { page.model.close(); window.contentView = nil }
+            var frames = [String: CGRect]()
+            let content = FileBrowser(target: page).coordinateSpace(name: "mobileRoot")
+                .onPreferenceChange(MobileWidgetFrames.self) { frames = $0 }
+            let view = NSHostingView(rootView: content)
+            window.contentView = view
+            window.setContentSize(size)
+            func checkFrames(_ required: [String]) throws {
+                view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.16))
+                view.layoutSubtreeIfNeeded()
+                let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -1, dy: -1)
+                guard !window.isVisible, Set(frames.keys) == Set(required),
+                      frames.values.allSatisfy({ $0.width >= 20 && $0.height >= 14 && bounds.contains($0) })
+                else { throw Failure("Mac file actions at \(size) \(frames)") }
+                for (name, frame) in frames {
+                    for (other, rect) in frames where name != other && frame.insetBy(dx: 1, dy: 1).intersects(rect) {
+                        throw Failure("File buttons overlapped: \(name), \(other)")
+                    }
+                }
+            }
+            try checkFrames(["fileAccess", "fileSelect", "fileRefresh", "fileUpload"])
+            page.model.beginSelection()
+            page.model.togglePage()
+            try checkFrames(["fileSelect", "fileSelectPage", "fileDownloadSelection"])
+            guard page.model.selection.items.count == 1, !page.model.canRequestDisk, peer.requests.isEmpty,
+                  peer.writes.isEmpty else { throw Failure("File selection performed a network operation") }
+        }
+        print("Hidden Mac file controls passed at minimum and regular window sizes")
+
         let selection = FileManager.default.temporaryDirectory.appendingPathComponent("测试.bin")
         let request = BrowserProbe()
         request.device = false
@@ -457,10 +494,21 @@ struct MacEntryCheck {
               browser.location == probe.writes[0], probe.legacyRequests == 0 else {
             throw Failure("File operation changed target")
         }
+        probe.lostReceipt = true
+        browser.upload([selection, selection])
+        try waitUntil { !browser.busy }
+        browser.goUp()
+        try waitUntil { !browser.busy }
+        guard browser.unconfirmedName == "测试.bin", !browser.canUpload, probe.writes.count == 2,
+              browser.status.contains("不会重新上传") else {
+            throw Failure("Navigation cleared an unconfirmed save")
+        }
+        browser.finishReview()
+        probe.lostReceipt = false
         probe.revoked = true
         browser.transfer(selected: selection, download: nil)
         try waitUntil { !browser.busy }
-        guard probe.writes.count == 2, !browser.canUpload, browser.hasError,
+        guard probe.writes.count == 3, !browser.canUpload, browser.hasError,
               browser.status.contains("已校验并保存"), browser.status.contains("列表尚未刷新") else {
             throw Failure("Refresh failure hid the receipt or kept a stale write grant")
         }
@@ -519,6 +567,128 @@ struct MacEntryCheck {
             throw Failure("A late picker callback reopened a dismissed transfer")
         }
         print("File cancellation, missing receipt, interrupted refresh and dismissal passed")
+    }
+
+    private static func checkFileBatches() throws {
+        final class BatchProbe: FileBrowserClient {
+            var calls = [String]()
+            var listings = 0
+            var current = 0, peak = 0
+            var failure: TransferError?
+            var delaySecond = false
+            func list(offset: Int) async throws -> PCFilePage {
+                listings += 1
+                let directory = try PCFileEntry("目录", size: 0, directory: true)
+                let items = try (0..<3).map { try PCFileEntry("\($0).bin", size: 11) }
+                return PCFilePage(entries: [directory] + items, more: false)
+            }
+            func upload(_ url: URL, progress: @escaping FileProgress) async throws -> String {
+                try await process(url.lastPathComponent, progress)
+            }
+            func download(_ item: PCDownload, to folder: URL, progress: @escaping FileProgress) async throws -> String {
+                guard item.location == nil else { throw Failure("Legacy selection acquired a device path") }
+                return try await process(item.entry.name, progress)
+            }
+            func process(_ name: String, _ progress: @escaping FileProgress) async throws -> String {
+                current += 1
+                peak = max(peak, current)
+                defer { current -= 1 }
+                calls.append(name)
+                if calls.count == 2 {
+                    progress(3, 11)
+                    if delaySecond { try await Task.sleep(nanoseconds: 4_000_000_000) }
+                    if let failure { throw failure }
+                }
+                progress(11, 11)
+                try await Task.sleep(nanoseconds: 8_000_000)
+                return name + ".saved"
+            }
+        }
+        func until(_ ready: () -> Bool) throws {
+            let limit = ProcessInfo.processInfo.systemUptime + 2
+            while !ready(), ProcessInfo.processInfo.systemUptime < limit {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            guard ready() else { throw Failure("Batch did not settle") }
+        }
+        let folder = FileManager.default.temporaryDirectory
+        let files = (0..<3).map { folder.appendingPathComponent("\($0).bin") }
+        do {
+            let peer = BatchProbe()
+            let model = FileBrowserModel(peer)
+            model.upload([])
+            guard !model.busy else { throw Failure("Empty upload started") }
+            model.upload(files)
+            model.upload(files)
+            try until { !model.busy }
+            guard !model.hasError, peer.peak == 1, peer.listings == 1, peer.calls == files.map(\.lastPathComponent),
+                  model.report?.completed == 3, model.report?.rows.last?.outcome == .saved("2.bin.saved"),
+                  model.status.contains("3") else { throw Failure("Serial upload receipts or final refresh") }
+        }
+        for error in [TransferError.permission, .uploadUnconfirmed, .transport] {
+            let peer = BatchProbe()
+            peer.failure = error
+            let model = FileBrowserModel(peer)
+            model.upload(files)
+            try until { !model.busy }
+            guard model.hasError, peer.peak == 1, peer.calls == ["0.bin", "1.bin"], peer.listings == 0,
+                  model.report?.completed == 1, model.report?.rows[0].outcome == .saved("0.bin.saved"),
+                  model.report?.rows[2].outcome == .notStarted, model.status.contains("1/3") else {
+                throw Failure("Upload failure was hidden or subsequent files started")
+            }
+            if error == .uploadUnconfirmed {
+                guard !model.canUpload, model.unconfirmedName == "1.bin", model.report?.rows[1].outcome == .unconfirmed
+                else { throw Failure("Missing upload receipt lost") }
+                model.upload(files)
+                model.load(0)
+                try until { !model.busy }
+                guard peer.calls.count == 2, !model.canUpload else { throw Failure("Retried unconfirmed batch") }
+                model.finishReview()
+                guard model.canUpload else { throw Failure("Upload locked after explicit review") }
+            } else if error == .permission {
+                guard !model.canUpload else { throw Failure("Revoked upload remained enabled") }
+            }
+        }
+        for cancel in [false, true] {
+            let peer = BatchProbe()
+            peer.delaySecond = cancel
+            let model = FileBrowserModel(peer)
+            model.load(0)
+            try until { !model.busy }
+            model.beginSelection()
+            model.toggleFile(model.entries[0])
+            model.toggleFile(model.entries[3])
+            model.togglePage()
+            guard model.selecting, model.selection.items.count == 3, !model.canUpload else {
+                throw Failure("Wrong batch selection")
+            }
+            model.upload(files)
+            let approved = model.selection.items
+            model.removeSelected(id: approved.last!.id)
+            model.downloadSelected(approved, to: folder)
+            guard !model.busy, peer.calls.isEmpty else { throw Failure("Stale picker used a changed selection") }
+            model.togglePage()
+            model.downloadSelected(model.selection.items, to: folder)
+            if cancel {
+                try until { model.progress?.completed == 3 }
+                guard !model.awaitingReceipt, model.status.contains("2/3") else { throw Failure("Stale file progress") }
+                model.cancel()
+            }
+            try until { !model.busy }
+            guard peer.peak == 1, peer.listings == 1, !model.hasError, model.selection.items.isEmpty, !model.selecting,
+                  peer.calls == (cancel ? ["2.bin", "0.bin"] : ["2.bin", "0.bin", "1.bin"]) else {
+                throw Failure("Download order, exclusivity or cancellation")
+            }
+            if cancel {
+                guard model.report?.rows[1].outcome == .cancelled, model.report?.rows.last?.outcome == .notStarted,
+                      model.status.contains("1/3"), !model.status.contains("未保存新文件") else {
+                    throw Failure("Cancellation hid earlier downloads")
+                }
+            } else {
+                guard model.report?.completed == 3 else { throw Failure("Lost saved downloads") }
+            }
+        }
+        print("File selection, serial batches, receipts, permission loss and partial cancellation passed")
     }
 
     private static func checkLocalSummary() throws {

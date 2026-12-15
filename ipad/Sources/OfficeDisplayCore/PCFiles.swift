@@ -307,8 +307,15 @@ public struct PCFiles {
         try await receiveFile(name, from: location, to: folder, progress: progress)
     }
 
+    /// Check the freshly announced size before creating any local file. The
+    /// usual stream length and digest checks still apply to the actual bytes.
+    public func download(_ item: PCDownload, to folder: URL,
+                         progress: @escaping FileProgress = { _, _ in }) async throws -> String {
+        try await receiveFile(item.entry.name, from: item.location, to: folder, selected: item, progress: progress)
+    }
+
     private func receiveFile(_ name: String, from location: PCFileLocation?, to folder: URL,
-                             progress: @escaping FileProgress) async throws -> String {
+                             selected: PCDownload? = nil, progress: @escaping FileProgress) async throws -> String {
         try Task.checkCancellation()
         guard PCFileEntry.valid(name) else { throw TransferError.invalidName }
         let directory = try TransferDirectory(folder)
@@ -318,6 +325,7 @@ public struct PCFiles {
             fields["name"] = name
             try await channel.message(fields)
             guard let size = try await channel.receive("download").size, size >= 0 else { throw TransferError.size }
+            try selected?.checkSize(size)
             let sink = try TransferSink(directory: directory, name: name, size: size)
             return try await channel.receiveFile(sink, size: size, progress: progress)
         }

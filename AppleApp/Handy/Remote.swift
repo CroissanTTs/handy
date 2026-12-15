@@ -473,16 +473,21 @@ final class Remote: ObservableObject {
                 identity = try store.identity()
             }
             if files, let pin, !renew {
-                fileTarget = FileTarget(address: host, client: PCFiles(host: host, pin: pin, identity: identity,
-                                                                       port: port, preference: activePreference,
-                                                                       reportCertificateChanges: true))
-                status = "文件传输独立连接，无需开启桌面"
+                openPairedFiles(host: host, pin: pin, identity: identity, preference: activePreference)
                 return
             }
             fileIntent = files
             start(host: host, pin: expected, identity: identity, pair: pin == nil || renew,
                   qrOnly: pin == nil && invitation != nil)
         } catch { status = "无法读取本机钥匙串，请检查 Handy 的钥匙串访问权限" }
+    }
+
+    private func openPairedFiles(host: String, pin: String, identity: Curve25519.Signing.PrivateKey,
+                                 preference: PCPathPreference) {
+        let client = PCFiles(host: host, pin: pin, identity: identity, port: port, preference: preference,
+                             reportCertificateChanges: true)
+        fileTarget = FileTarget(address: host, client: client)
+        status = "文件传输独立连接，无需开启桌面"
     }
 
     private func start(host: String, pin: String?, identity: Curve25519.Signing.PrivateKey, pair: Bool,
@@ -585,8 +590,14 @@ final class Remote: ObservableObject {
         self.pairingKey = nil
         code = nil
         if fileIntent {
+            // A permanent approval has just checked both bindings on this
+            // actor. Hand them to this file page once, without a second read.
+            // Future pages and reconnects still go through fresh validation.
+            let route = activePreference
+            let permanent = !isTemporary
             disconnect()
-            connect(files: true)
+            guard permanent else { return }
+            openPairedFiles(host: host, pin: pending, identity: pairingKey, preference: route)
         } else {
             start(host: host, pin: pending, identity: pairingKey, pair: false)
         }
