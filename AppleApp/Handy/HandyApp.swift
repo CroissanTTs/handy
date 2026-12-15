@@ -650,12 +650,12 @@ struct Desktop: View {
     @State private var typing = false
     #endif
 
-    #if HANDY_ENTRY_CHECK && os(macOS)
+    #if HANDY_ENTRY_CHECK && (os(macOS) || targetEnvironment(macCatalyst))
     var checkMobileLayout = false
     #endif
 
     var body: some View {
-        #if HANDY_ENTRY_CHECK && os(macOS)
+        #if HANDY_ENTRY_CHECK && (os(macOS) || targetEnvironment(macCatalyst))
         if checkMobileLayout {
             MobileControls(remote: remote, stretch: $stretch, statistics: statistics,
                            textSender: textSender, showStatistics: true, showPad: true)

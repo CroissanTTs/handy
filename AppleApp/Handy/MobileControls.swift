@@ -178,7 +178,9 @@ struct MobileWidgetFrames: PreferenceKey {
 
 private extension View {
     @ViewBuilder func measuredForLayoutCheck(_ id: String) -> some View {
-        #if HANDY_ENTRY_CHECK && os(macOS)
+        #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+        background(MobileLayoutMarker(name: id))
+        #elseif HANDY_ENTRY_CHECK && os(macOS)
         background {
             GeometryReader { proxy in
                 Color.clear.preference(key: MobileWidgetFrames.self, value: [id: proxy.frame(in: .named("mobileRoot"))])

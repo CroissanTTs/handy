@@ -1,7 +1,7 @@
 import OfficeDisplayCore
 import SwiftUI
 
-#if os(iOS)
+#if os(iOS) && !targetEnvironment(macCatalyst)
 import AVFoundation
 import VisionKit
 
@@ -76,7 +76,7 @@ struct DeviceSetup: View {
     @State private var link = ""
     @State private var message = ""
     @State private var candidate: PCInvitation?
-    #if os(iOS)
+    #if os(iOS) && !targetEnvironment(macCatalyst)
     @State private var scanning = false
     @State private var requesting: UUID?
     #endif
@@ -99,7 +99,7 @@ struct DeviceSetup: View {
                         .accessibilityIdentifier("setup.use")
                         Button("重新选择") { self.candidate = nil }
                     } else {
-                        #if os(iOS)
+                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         if scanning {
                             Text("对准 Handy 接收端的加设备二维码").font(.headline)
                             InvitationScanner { value in
@@ -120,7 +120,7 @@ struct DeviceSetup: View {
                             .disabled(requesting != nil)
                         }
                         #endif
-                        #if os(iOS)
+                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         if !scanning { manual }
                         #else
                         manual
@@ -143,7 +143,7 @@ struct DeviceSetup: View {
         }
         #if os(macOS)
         .frame(minWidth: 410, minHeight: 360)
-        #else
+        #elseif os(iOS) && !targetEnvironment(macCatalyst)
         .onChange(of: phase) { phase in
             if phase == .background { scanning = false; requesting = nil; link = ""; candidate = nil }
         }
@@ -179,7 +179,7 @@ struct DeviceSetup: View {
         candidate = value
     }
 
-    #if os(iOS)
+    #if os(iOS) && !targetEnvironment(macCatalyst)
     private func start() {
         guard DataScannerViewController.isSupported else {
             message = "本机不支持扫码，可以粘贴添加链接或手动填写地址。"
