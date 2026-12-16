@@ -85,12 +85,19 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
     }
 
+    private func visibleDesktop(in size: CGSize) -> CGRect? {
+        guard remote.mode.displays, let image = remote.frame?.image else { return nil }
+        return DesktopViewport(desktopWidth: image.width, desktopHeight: image.height,
+                               in: CGRect(origin: .zero, size: size),
+                               stretch: stretch, zoom: remote.desktopZoom)?.visibleRect
+    }
+
     private var controls: some View {
         GeometryReader { proxy in
             let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
                                         pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)),
                                         reserveExpandedInput: quickEnabled, compactDesktop: compactDesktop,
-                                        showRates: showRates)
+                                        showRates: showRates, visibleDesktop: visibleDesktop(in: proxy.size))
             #if os(iOS)
             if let box = layout.inputButton, quickEnabled {
                 inputMenu(size: box.size, generation: remote.inputGeneration)

@@ -2,6 +2,43 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCMobileLayoutTests: XCTestCase {
+    func testLandscapeControlsLeaveOneTouchAtTheVisibleDesktopOrigin() throws {
+        // Same local bounds, different remote aspect ratios and local crops.
+        for (width, height, pixels, stretch, scale, strip, meter) in [
+            (750, 382, 1920, false, 1, true, 76),
+            (596, 300, 1920, false, 1, false, 164),
+            (744, 320, 1920, false, 1, true, 76),
+            (844, 390, 1920, false, 1, true, 164),
+            (844, 390, 1440, false, 1, true, 76),
+            (844, 390, 1440, true, 1, true, 164),
+            (844, 390, 1440, false, 2, true, 164),
+            (844, 188, 1920, false, 1, false, 164),
+            (716, 360, 1920, false, 1, true, 76),
+            (716, 360, 3200, false, 1, true, 164),
+            (476, 900, 1920, false, 1, false, 164)
+        ] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            let viewport = try XCTUnwrap(DesktopViewport(desktopWidth: pixels, desktopHeight: 1080, in: bounds,
+                                                        stretch: stretch, zoom: DesktopZoom(scale: CGFloat(scale))))
+            let corner = CGRect(origin: viewport.visibleRect.origin, size: CGSize(width: 44, height: 44))
+            for rates in [true, false] {
+                let layout = PCMobileLayout(size: bounds.size, expanded: true, pad: false,
+                                            reserveExpandedInput: true, compactDesktop: true, showRates: rates,
+                                            visibleDesktop: viewport.visibleRect)
+                let input = try XCTUnwrap(layout.inputButton)
+                XCTAssertEqual(layout.singleRow, strip, "\(bounds) \(viewport.visibleRect)")
+                XCTAssertEqual(layout.statusWidth, rates ? CGFloat(meter) : 44, "\(bounds) \(viewport.visibleRect)")
+                let occupied = CGRect(origin: layout.panel.origin,
+                                      size: CGSize(width: layout.panel.width, height: strip ? 48 : 108))
+                XCTAssertFalse(occupied.intersects(corner), "\(bounds) \(viewport.visibleRect)")
+                XCTAssertFalse(layout.panel.intersects(input))
+                XCTAssertEqual(layout.panel.maxX, bounds.maxX - 8)
+                XCTAssertEqual(input.maxX, bounds.maxX - 8)
+                XCTAssertEqual(input.height, 48)
+            }
+        }
+    }
+
     func testSummaryUsesOnlySpareWidthAndKeepsEveryInputTarget() throws {
         for (w, h, pad, expected) in [
             (320, 568, false, 44), (341, 748, false, 44), (342, 748, false, 76),

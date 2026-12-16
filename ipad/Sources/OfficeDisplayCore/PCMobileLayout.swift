@@ -18,7 +18,7 @@ public struct PCMobileLayout {
 
     public init(size: CGSize, expanded: Bool, pad requested: Bool,
                 reserveExpandedInput: Bool = false, compactDesktop: Bool = false,
-                showRates: Bool = false) {
+                showRates: Bool = false, visibleDesktop: CGRect? = nil) {
         let margin: CGFloat = 8
         let gap: CGFloat = 8
         let w = max(0, size.width - 2 * margin)
@@ -28,7 +28,15 @@ public struct PCMobileLayout {
         // a 64 pt mode label. Never fold away the only input route.
         let compact = compactDesktop && expanded && reserveExpandedInput && !requested &&
             shortLandscape && w >= 496 && h >= 164
-        let strip = compact && w >= 580
+        // Letterboxing can move the first usable desktop point well inside
+        // the window. Leave a touch target there when choosing wider rows.
+        let corner = visibleDesktop.map {
+            CGRect(origin: $0.origin, size: CGSize(width: 44, height: 44)).intersection($0)
+        } ?? .null
+        func coversCorner(width: CGFloat, height: CGFloat) -> Bool {
+            CGRect(x: margin + w - width, y: margin, width: width, height: height).intersects(corner)
+        }
+        let strip = compact && w >= 580 && !coversCorner(width: 580, height: 48)
         foldDraft = compact
         singleRow = strip
         let minPanelWidth: CGFloat = expanded ? 270 : 48
@@ -67,7 +75,7 @@ public struct PCMobileLayout {
         let reserve = w >= 48 && (!expanded || reserveExpandedInput) && available >= minPanelHeight
         if reserve { panelHeight = min(panelHeight, available) }
         // Choose the input button and trackpad before offering spare horizontal
-        // space to the meter. Preserve the existing landscape row thresholds.
+        // space to the meter. Toggling rates must not rearrange the rows.
         let normal = CGRect(x: margin + w - panelWidth, y: margin, width: panelWidth, height: panelHeight)
         let extra = Status.summary.rawValue - Status.icon.rawValue
         let wide = CGRect(x: normal.minX - extra, y: margin, width: panelWidth + extra, height: panelHeight)
@@ -76,7 +84,8 @@ public struct PCMobileLayout {
         let controls: CGFloat = 5 * 44 + 30 + (strip ? 252 : 0)
         let fitsTraffic = expanded && showRates && h >= 164 && panelWidth >= controls + Status.traffic.rawValue
         let fitsSummary = fitsTraffic && panelWidth >= 340 &&
-            wide.minX >= margin && pad?.intersects(wide.insetBy(dx: -gap, dy: -gap)) != true
+            wide.minX >= margin && !coversCorner(width: wide.width, height: minPanelHeight) &&
+            pad?.intersects(wide.insetBy(dx: -gap, dy: -gap)) != true
         panel = fitsSummary ? wide : normal
         status = fitsSummary ? .summary : (fitsTraffic ? .traffic : .icon)
         inputButton = reserve ? button : nil

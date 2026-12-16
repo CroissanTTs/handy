@@ -78,10 +78,17 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try measure(CGSize(width: 844, height: 390), mode, production: true)
             print("UIKit desktop input surface \(mode.rawValue) passed")
         }
-        for (w, h) in [(568, 276), (595, 300), (596, 300), (750, 382), (844, 188)] {
-            try measure(CGSize(width: w, height: h), .desktop, production: true, shortWindow: true)
+        // The compact meter cannot trade away the first touch on a fitted
+        // desktop. Include the four safe-area sizes used by the mobile lab.
+        let desktopCases: [(Int, Int, Int, CGFloat)] = [
+            (750, 382, 1, 76), (402, 778, 0, 76), (834, 1153, 0, 164), (1210, 777, 0, 164),
+            (568, 276, 2, 164), (595, 300, 2, 164), (596, 300, 2, 164), (715, 360, 1, 76),
+            (716, 360, 1, 76), (744, 320, 1, 76), (844, 188, 2, 164), (844, 390, 1, 164)
+        ]
+        for (w, h, rows, status) in desktopCases {
+            try measure(CGSize(width: w, height: h), .desktop, production: true, expectedToolbar: (rows, status))
         }
-        print("UIKit compact landscape toolbar passed at 5 sizes")
+        print("UIKit compact landscape toolbar passed at 9 sizes, visible and tappable desktop corner passed at \(desktopCases.count) sizes")
         for category in [ContentSizeCategory.extraLarge, .accessibilityLarge] {
             for width in [341, 342, 390, 475, 476, 834] {
                 try measure(CGSize(width: width, height: 730), .desktop, production: true, category: category)
@@ -492,8 +499,30 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit one direct editor survived 7 keyboard inset and rotation layouts")
     }
 
+    private static func checkCorner(in root: UIView, panel: CGRect) throws {
+        let bounds = root.bounds
+        guard root.window?.isHidden == true,
+              let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: bounds),
+              let point = viewport.position(x: 32, y: 32),
+              let pixel = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let rgb = pixel.data?.assumingMemoryBound(to: UInt8.self)
+        else { throw Failure(detail: "Missing hidden desktop fixture") }
+        // Keep the same remote coordinate and threshold as MobileProbe.
+        // Only render this hidden synthetic view into a one-pixel buffer.
+        pixel.translateBy(x: -point.x, y: -point.y)
+        root.layer.render(in: pixel)
+        let corner = CGRect(origin: viewport.visibleRect.origin, size: CGSize(width: 44, height: 44))
+        guard rgb[2] > 155, rgb[0] < 95, rgb[1] < 95, !corner.intersects(panel),
+              root.hitTest(point, with: nil) is TouchCanvas else {
+            throw Failure(detail: "Obscured desktop corner \(bounds.size), panel \(panel), RGB \(rgb[0]) \(rgb[1]) \(rgb[2])")
+        }
+    }
+
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
-                                shortWindow: Bool = false, category: ContentSizeCategory = .large) throws {
+                                expectedToolbar: (rows: Int, status: CGFloat)? = nil,
+                                category: ContentSizeCategory = .large) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let remote = Remote()
@@ -504,9 +533,16 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                                                                     "clipboard-v1", "reconfigure"],
                                          splitMode: mode.displays ? mode : nil)
         if mode.displays {
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 64)).image { context in
+            let format = UIGraphicsImageRendererFormat()
+            if expectedToolbar != nil { format.scale = 1 }
+            let frameSize = expectedToolbar == nil ? CGSize(width: 128, height: 64) : CGSize(width: 1920, height: 1080)
+            let image = UIGraphicsImageRenderer(size: frameSize, format: format).image { context in
                 UIColor.darkGray.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 128, height: 64))
+                context.fill(CGRect(origin: .zero, size: frameSize))
+                if expectedToolbar != nil {
+                    UIColor.blue.setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+                }
             }
             guard let cg = image.cgImage else { throw Failure(detail: "Synthetic image unavailable") }
             remote.frame = PCFrame(sequence: 1, image: cg, x: cg.width - 1, y: 0, visible: mode == .desktop)
@@ -575,9 +611,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             node.subviews.forEach(collect)
         }
         collect(root)
+        if expectedToolbar != nil {
+            guard let panel = frames["panel"], canvases.count == 1 else { throw Failure(detail: "No desktop") }
+            try checkCorner(in: root, panel: panel)
+        }
         let sidePad = frames["pad"] != nil && size.height < 526 && size.width >= 542
-        let roomForRates = mode.displays && category <= .extraLarge &&
-            (shortWindow && size.width >= 596 ? size.width >= 716 : size.width >= (sidePad ? 804 : 476))
+        let roomForRates = expectedToolbar.map { $0.status == 164 } ??
+            (mode.displays && category <= .extraLarge && size.width >= (sidePad ? 804 : 476))
         let stacked = mode.displays && category <= .extraLarge && !roomForRates && size.width >= (sidePad ? 598 : 342)
         guard let meter = frames["statusButton"], let statusBar = frames["toolbar"],
               statusBar.insetBy(dx: -1, dy: -1).contains(meter), meter.height >= 43,
@@ -596,9 +636,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Status button collided with another control at \(size) \(frames)")
         }
         if category != .large { return }
-        if shortWindow {
+        if let expectedToolbar {
+            if expectedToolbar.rows == 0 { return }
             let failure = Failure(detail: "Short landscape \(size) \(frames)")
-            let single = size.width >= 596
+            let single = expectedToolbar.rows == 1
             let limit = bounds.insetBy(dx: -1, dy: -1)
             guard frames["ambiguousKeyboard"] == nil, let pane = frames["panel"],
                   pane.height <= (single ? 48 : 108), limit.contains(pane),
