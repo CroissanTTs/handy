@@ -257,7 +257,40 @@ final class HandyInputProbe {
             t+=180;
         }
         pointerAt(1032,572);verifyCrop(1,0);
-        move(surface,t,16.25f,-8.25f,180);pointerAt(1064,556);
+        if((Boolean)get(get(get(activity,"overlay"),"padTouch"),"signalled"))
+            throw new IllegalStateException("Two-finger tap or scroll triggered a hold");
+    }
+
+    private void timedHold() throws Exception {
+        long[] start={0};
+        float[] point={0,0};
+        onUi("press",()->{
+            View surface=(View)get(activity,"chrome");
+            point[0]=surface.getWidth()*.31f;
+            point[1]=surface.getHeight()*.55f;
+            start[0]=SystemClock.uptimeMillis();
+            touch(surface,start[0],0,MotionEvent.ACTION_DOWN,0,point[0],point[1]);
+            if((Boolean)get(get(get(activity,"overlay"),"padTouch"),"signalled"))
+                throw new IllegalStateException("Hold already signalled on down");
+            return true;
+        });
+        // Leave the UI thread free: the real View timer must arm without any MOVE.
+        SystemClock.sleep(200);
+        onUi("held",()->{
+            if(!(Boolean)get(get(get(activity,"overlay"),"padTouch"),"signalled"))return false;
+            if((Boolean)call(get(activity,"pointer"),"isHeld"))
+                throw new IllegalStateException("Long press sent LEFT before moving");
+            output.putBoolean("holdFeedback",true);
+            render("hold",root);
+            View surface=(View)get(activity,"chrome");
+            float u=activity.getResources().getDisplayMetrics().density;
+            float x=point[0]+16.25f*u,y=point[1]-8.25f*u;
+            int elapsed=(int)(SystemClock.uptimeMillis()-start[0]);
+            touch(surface,start[0],elapsed,MotionEvent.ACTION_MOVE,0,x,y);
+            touch(surface,start[0],elapsed+1,MotionEvent.ACTION_UP,0,x,y);
+            pointerAt(1064,556);
+            return true;
+        });
     }
 
     private void rotate(boolean toWide, Object originalSession) throws Exception {
@@ -320,7 +353,18 @@ final class HandyInputProbe {
             bar.getLocationInWindow(barAt);desk.getLocationInWindow(screenAt);pad.getLocationInWindow(padAt);
             if(screenAt[1]<barAt[1]+bar.getHeight()||padAt[1]!=screenAt[1]||pad.getHeight()!=desk.getHeight())
                 throw new IllegalStateException("Toolbar covers the desktop or offsets the gesture plane");
-            if(wide&&bar.getWidth()>=getDp(625)) {
+            boolean compact=wide&&activity.getResources().getConfiguration().fontScale<=1.25f;
+            int expectedHeight=getDp(compact?40:48);
+            Button entry=find(root,"展开输入菜单");
+            if(bar.getHeight()!=expectedHeight || ((View)get(panel,"expand")).getHeight()!=expectedHeight ||
+                    ((View)get(bar,"focus")).getHeight()!=expectedHeight)
+                throw new IllegalStateException("Session buttons must share a compact toolbar baseline");
+            if(!clickable(entry)||entry.getWidth()<getDp(44)||entry.getHeight()<getDp(44)
+                    ||compact&&entry.getWidth()>getDp(50))throw new IllegalStateException("Oversized input launcher");
+            if(compact&&find(bar,"文件")!=null)throw new IllegalStateException("Files should be under More");
+            output.putInt("toolbarPx",bar.getHeight());
+            output.putInt("launcherPx",entry.getWidth());
+            if(wide&&root.getWidth()>=getDp(460)) {
                 View meter=(View)get(get(activity,"overlay"),"stats");
                 Rect r=new Rect();
                 if(!meter.getGlobalVisibleRect(r)||r.width()!=meter.getWidth()||r.bottom>screenAt[1])
@@ -348,12 +392,30 @@ final class HandyInputProbe {
                             throw new IllegalStateException("Common shortcuts must align across rows");
                 }
             }
+            if(find(root,"停止").getLineCount()!=1)throw new IllegalStateException("Stop label wrapped");
+            View tray=(View)get(panel,"tray");
+            if(wide&&activity.getResources().getConfiguration().fontScale<=1.25f&&
+                    (tray.getWidth()>getDp(348)||tray.getHeight()>getDp(202)))
+                throw new IllegalStateException("Shortcut tray still obscures the preview");
+            if(clickable(find(root,"展开输入菜单")))throw new IllegalStateException("Overlapping control layers");
+            output.putInt("trayWidthPx",tray.getWidth());
+            output.putInt("trayHeightPx",tray.getHeight());
             render("shortcuts",root);
             return true;
         });
         click("navigateKeys","按键");
         onUi("keyboardKeys",()->{
             if(!clickable(find(root,"控制 Ctrl"))||find(root,"F12")==null||find(root,"编辑配置")!=null)return false;
+            View desk=(View)get(activity,"desktop");
+            if(wide&&desk.getHeight()>=getDp(222)&&activity.getResources().getConfiguration().fontScale<=1.25f) {
+                View last=find(root,"F12");
+                Rect r=new Rect();
+                if(!last.getGlobalVisibleRect(r)||r.width()!=last.getWidth()||r.height()!=last.getHeight())
+                    throw new IllegalStateException("Bottom function row must be completely visible");
+                if(last.getHeight()<getDp(32))throw new IllegalStateException("Function keys too small");
+                if(((android.widget.ScrollView)get(panel,"viewport")).canScrollVertically(1))
+                    throw new IllegalStateException("Unexpected clipped key row");
+            }
             render("keys",root);
             return true;
         });
@@ -404,9 +466,12 @@ final class HandyInputProbe {
             if(!activity.hasWindowFocus())return false;
             verifyCrop(1,0);pointerAt(1032,572);
             output.putBoolean("resetZoom",true);
-            mouseGestures((View)get(activity,"chrome"));render("desktop",root);
+            mouseGestures((View)get(activity,"chrome"));
             return true;
         });
+        timedHold();
+        SystemClock.sleep(175);
+        onUi("snapshotDesktop",()->{render("desktop",root);return true;});
         onUi("disable",()->{
             View button=(View)get(get(activity,"overlay"),"mouseSwitch");
             button.performClick();
@@ -422,6 +487,9 @@ final class HandyInputProbe {
                 if(!clickable(b)||b.getLeft()<=last)return false;
                 last=b.getLeft();
             }
+            View menu=(View)get(dock,"menu");
+            if(wide&&activity.getResources().getConfiguration().fontScale<=1.25f&&menu.getWidth()>getDp(344))
+                throw new IllegalStateException("Input menu obscures the desktop");
             render("menu",root);
             return true;
         });
@@ -461,6 +529,15 @@ final class HandyInputProbe {
             ime=live.onCreateInputConnection(new EditorInfo());
             if(ime==null||!ime.setComposingText("han",1)||!ime.setComposingText("hanzi",1))
                 throw new IllegalStateException("Cannot compose");
+            if(wide&&activity.getResources().getConfiguration().fontScale<=1.25f) {
+                ViewGroup caps=(ViewGroup)get(dock,"quick");
+                Rect visible=new Rect();
+                for(int i=0;i<caps.getChildCount();i++) {
+                    View b=caps.getChildAt(i);
+                    if(b.getGlobalVisibleRect(visible)&&visible.width()!=b.getWidth())
+                        throw new IllegalStateException("Partially visible IME key");
+                }
+            }
             render("keyboard",root);
             return true;
         });

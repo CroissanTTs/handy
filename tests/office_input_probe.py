@@ -150,6 +150,8 @@ def check(host, info):
     events = host.keys.events
     if ''.join(e['text'] for e in events if e['type'] == 'text') != '汉字A🙂新':
         raise RuntimeError('Uncommitted, missing or duplicated text.')
+    if info.get('holdFeedback') != 'true':
+        raise RuntimeError('No hold feedback request before drag.')
     mouse = check_mouse(host, info)
     keys = [(e['code'] & 255, e['down']) for e in events if e['type'] == 'key']
     if keys != [(key, down) for letter in (67,86) for key,down in (
@@ -158,6 +160,8 @@ def check(host, info):
     if any(e['type'] not in ('button','text','wheel','move','move_abs','key') for e in events):
         raise RuntimeError('Unexpected key in fixture.')
     return dict(ime_gap_px=int(info['imeGap']), function_row_px=int(info['keyTop']),
+                hold_feedback=True, toolbar_px=int(info['toolbarPx']), launcher_px=int(info['launcherPx']),
+                tray_px=[int(info['trayWidthPx']), int(info['trayHeightPx'])],
                 editor_height_px=int(info['draftHeight']), voice_height_px=int(info['voiceHeight']), **mouse,
                 preview=[int(info['previewWidthPx']), int(info['previewPx'])],
                 side_keys=info.get('sideKeys')=='true', focus=info.get('focusDesktop')=='true',

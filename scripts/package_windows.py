@@ -21,6 +21,7 @@ from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
 BUILD = '0.14.0-rc.1'
+ANDROID_BUILD = '0.14.0-rc.2'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -303,6 +304,12 @@ def write_archive(stage, voice):
     return archive
 
 
+def android_filename(version):
+    # The Android UI update ships independently from the Windows binaries.
+    android = ANDROID_BUILD if version == BUILD else version
+    return f'Handy-Android-{android}.apk'
+
+
 def copy_apk(root, stage, version, voice):
     apk = checked_file(root, 'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk')
     with zipfile.ZipFile(apk) as z:
@@ -311,7 +318,7 @@ def copy_apk(root, stage, version, voice):
         if (contents != expected or any(f.endswith('.onnx') for f in z.namelist()) or
                 not any(f.startswith('lib/') and f.endswith('/libsherpa-onnx-jni.so') for f in z.namelist())):
             raise ValueError('Rebuild the unified Android APK without model weights.')
-    standalone = stage.parent/f'Handy-Android-{version}.apk'
+    standalone = stage.parent/android_filename(version)
     copy(apk, standalone)
     copy(standalone, stage/'Android'/standalone.name)
     return standalone
@@ -326,7 +333,7 @@ def package(*, pc=False, version=BUILD, windows_only=True, voice=False,
     dist = ROOT/'dist'
     names = [name, name + '.zip']
     if not windows_only:
-        names.append(f'Handy-Android-{version}.apk')
+        names.append(android_filename(version))
     for filename in names:
         if (dist/filename).exists():
             raise FileExistsError('Existing delivery retained: ' + filename)

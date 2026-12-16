@@ -238,6 +238,8 @@ public final class OfficeActivityLifecycleTest {
             public class ConnectionScreen extends android.widget.FrameLayout {
                 public static final int BACKGROUND=0,ACCENT=1,MUTED=2,SURFACE=3,BORDER=4,TEXT=5;
                 public static void styleAction(android.widget.Button button,boolean primary){}
+                public static int barDp(android.content.Context c){return c.getResources().getConfiguration().orientation==2?40:48;}
+                public static int shortcutDp(android.content.Context c){return c.getResources().getConfiguration().orientation==2?72:86;}
                 public String phase,stage; public Integer code; public boolean retryEnabled;
                 public final Runnable retry,back;
                 public ConnectionScreen(android.app.Activity a,String name,String mode,Runnable retry,Runnable back){super(a);this.retry=retry;this.back=back;}
@@ -269,10 +271,12 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean requesting,paused;public boolean isRequestingVoicePermission(){return requesting;}public void onHostFocus(){}public boolean onPermissionsResult(int id,String[] names,int[] values){requesting=false;return true;}public void pause(){paused=true;}public void resume(){paused=false;}public void close(){}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean hidden,mac;public void setMacPeer(boolean v){mac=v;}public void setHidden(boolean h){hidden=h;}public void close()"));
         sources.compute("android/content/SharedPreferences.java",(key,s)->s
+                .replace("public int getInt(String k,int d){return d;}","public static int cursorSize=-1;public int getInt(String k,int d){return \"desktop_cursor_size\".equals(k)&&cursorSize>=0?cursorSize:d;}")
+                .replace("public Editor putInt(String k,int v){return this;}","public Editor putInt(String k,int v){if(\"desktop_cursor_size\".equals(k))cursorSize=v;return this;}")
                 .replace("public static String resolution;", "public static String resolution; public static Boolean hover; public boolean getBoolean(String k,boolean d){return hover==null?d:hover;}")
                 .replace("public void apply()", "public Editor putBoolean(String k,boolean v){hover=v;return this;}public void apply()"));
         sources.compute("com/limelight/control/OfficeCursorOverlay.java",(key,s)->s
-                .replace("void reading(android.view.View layer,boolean enabled)", "void setVideoLayer(android.view.View layer){}void reading(boolean enabled)"));
+                .replace("void reading(android.view.View layer,boolean enabled)", "int size=-1;int pointerSize(){return size;}void setPointerSize(int value){size=value;}void setVideoLayer(android.view.View layer){}void reading(boolean enabled)"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s
                 .replace("public void close()", "interface Zoom{void zoom(float x,float y,float u,float v,float k);} Zoom pinch;void setPinchListener(Zoom z){pinch=z;}public void pause(){}public void resume(){}public void close()"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public String info;",
@@ -765,6 +769,13 @@ public final class OfficeActivityLifecycleTest {
                     check(controlled.getX()==61 && c.inputs.size()==9,"an unconfirmed point cannot suppress a host forever");
                     report.invoke(a,s,800,400,10,20,true,true);
                     check(controlled.getX()==10 && controlled.getY()==20 && c.inputs.size()==9,"physical host motion follows without echo");
+                    OfficeCursorOverlay localCursor=(OfficeCursorOverlay)get(a,"cursor");
+                    check(localCursor.size==1,"desktop opens at the standard compact size");
+                    call(a,"showPointerSettings");android.app.AlertDialog.choose(4);
+                    check(android.app.AlertDialog.selected==1,"size choice should reflect current preference");
+                    android.app.AlertDialog.choose(0);
+                    check(localCursor.size==0&&android.content.SharedPreferences.cursorSize==0,"small size applied and saved");
+                    check(controlled.getX()==10&&controlled.getY()==20&&c.inputs.size()==9,"appearance cannot change remote input");
                     call(a,"showPointerSettings");android.app.AlertDialog.choose(1);
                     check(!((LocalPointer)get(a,"pointer")).isHover() && !android.content.SharedPreferences.hover,"user may select and save local-only motion");
                     c.inputs.clear();overlay.input.sendMouseMove((short)8,(short)2);
@@ -875,6 +886,7 @@ public final class OfficeActivityLifecycleTest {
                     check(viewConnection.screenHz>59 && viewConnection.screenHz<=60,"viewer should advertise actual screen cadence");
                     OfficeDesktopView viewPng=(OfficeDesktopView)get(viewer,"desktop");
                     OfficeCursorOverlay viewCursor=(OfficeCursorOverlay)get(viewer,"cursor");
+                    check(viewCursor.size==0,"a new session should restore local cursor size");
                     SessionOverlay viewOverlay=(SessionOverlay)get(viewer,"overlay");
                     check(viewConnection.configs.equals(java.util.List.of("1920,1080,true,false,true"))&&!viewConnection.controllerOnly,"view-only starts with display role and no host mode change");
                     check(viewConnection.displayOnly,"transport must know view-only before it can request a secondary input connection");

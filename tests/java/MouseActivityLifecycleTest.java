@@ -79,6 +79,7 @@ public final class MouseActivityLifecycleTest {
                 public float getX(int index){return points[index*2];}public float getY(int index){return points[index*2+1];}
             }
             """);
+        sources.put("android/view/HapticFeedbackConstants.java","package android.view;public class HapticFeedbackConstants {public static final int LONG_PRESS=0;}");
         sources.put("android/view/View.java","""
             package android.view;public class View {
               public static final int VISIBLE=0,INVISIBLE=4,GONE=8;public interface OnClickListener{void onClick(View v);}public interface OnTouchListener{boolean onTouch(View v,MotionEvent e);}
@@ -87,10 +88,14 @@ public final class MouseActivityLifecycleTest {
               public void setBackgroundColor(int c){}public void setPadding(int a,int b,int c,int d){}public void setOnClickListener(OnClickListener l){click=l;}public void setOnTouchListener(OnTouchListener l){touch=l;}
               public boolean enabled=true,pressed,selected;public void setPressed(boolean b){pressed=b;}public void setEnabled(boolean b){enabled=b;}public void setSelected(boolean b){selected=b;}public Object getLayoutParams(){return layout;}public void setLayoutParams(Object v){layout=v;}public View getParent(){return parent;}
               public boolean performClick(){if(click!=null)click.onClick(this);return true;}
-              public Runnable timer; public int frames;
+              public Runnable timer; public int frames,haptics;public long delay;
+              public boolean performHapticFeedback(int effect) {
+                if(effect!=HapticFeedbackConstants.LONG_PRESS)throw new AssertionError("Respect system long press feedback");
+                haptics++;return false;
+              }
               public void requestUnbufferedDispatch(MotionEvent e){}
               public void postInvalidateOnAnimation(){frames++;}
-              public boolean postDelayed(Runnable r,long ms){timer=r;return true;}
+              public boolean postDelayed(Runnable r,long ms){timer=r;delay=ms;return true;}
               public boolean removeCallbacks(Runnable r){if(timer==r)timer=null;return true;}
               public boolean onTouchEvent(MotionEvent e){return false;}protected void onDraw(android.graphics.Canvas c){}protected void onDetachedFromWindow(){}
               public int getWidth(){return 400;}public int getHeight(){return 600;}public void invalidate(){}public void setContentDescription(String text){}
@@ -174,6 +179,57 @@ public final class MouseActivityLifecycleTest {
                 touch.touch(new MotionEvent(MotionEvent.ACTION_POINTER_UP,110,170,150,170),1);
                 touch.touch(new MotionEvent(MotionEvent.ACTION_UP,110,170),1);
                 check(events.equals(java.util.List.of("3:true","3:false","click")),"the following two-finger tap must still work");
+                check(view.haptics==0,"no haptic for pinch or right click");
+                events.clear();
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
+                check(view.delay==180&&view.timer!=null,"desktop haptic must use the actual drag threshold");
+                Runnable old=view.timer;
+                android.os.SystemClock.now+=179;
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,51,50),1);
+                check(view.haptics==0&&events.isEmpty(),"no early feedback");
+                android.os.SystemClock.now++;
+                old.run();
+                check(view.haptics==1&&events.isEmpty(),"stationary desktop hold gives feedback without pressing");
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,64,50),1);
+                old.run();
+                touch.touch(new MotionEvent(MotionEvent.ACTION_UP,64,50),1);
+                check(view.haptics==1&&events.equals(java.util.List.of("1:true","move","1:false")),
+                    "feedback once including devices declining vibration, button ordering preserved");
+                events.clear();
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
+                android.os.SystemClock.now+=185;
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,75,50),1);
+                check(view.haptics==2,"drag must still signal when UI timer is late");
+                touch.touch(new MotionEvent(MotionEvent.ACTION_CANCEL),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
+                android.os.SystemClock.now+=60;
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,75,50),1);
+                android.os.SystemClock.now+=320;old.run();
+                touch.touch(new MotionEvent(MotionEvent.ACTION_UP,75,50),1);
+                check(view.haptics==2,"an ordinary swipe must never vibrate");
+                for(int event:new int[]{MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_UP,MotionEvent.ACTION_POINTER_DOWN}) {
+                    touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
+                    touch.touch(event==MotionEvent.ACTION_POINTER_DOWN ?
+                            new MotionEvent(event,50,50,170,50):new MotionEvent(event,50,50),1);
+                    android.os.SystemClock.now+=300;old.run();
+                    touch.cancel();
+                    check(view.haptics==2,"released, cancelled or second finger");
+                }
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
+                input.setReady(false);android.os.SystemClock.now+=600;old.run();
+                check(view.haptics==2,"offline cancellation must silence even a stale timer");
+                input.setReady(true);input.setFullScreen(false);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),3);
+                android.os.SystemClock.now+=600;old.run();
+                check(view.haptics==2,"right-button corner is not a long press");
+                touch.cancel();events.clear();
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
+                check(view.timer!=null&&view.delay==500,"dedicated pad retains its long press delay");
+                android.os.SystemClock.now+=500;view.timer.run();
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,90,50),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_UP,90,50),1);
+                check(view.haptics==3&&events.equals(java.util.List.of("1:true","move","1:false")),
+                        "dedicated pad drag haptic is also one-shot");
               }
               static android.graphics.Canvas frame(MousePadView pad){
                 var canvas=new android.graphics.Canvas();pad.onDraw(canvas);return canvas;

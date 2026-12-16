@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..c44cece88000357e29158a494a5404bd0f079962 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..793848ae01243831263dcef1697bcb49239a397d 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,9 @@
@@ -20,8 +20,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..c44cece88000357e29158a494a5404bd
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.14.0-rc.1"
-+        versionCode = 38
++        versionName "0.14.0-rc.2"
++        versionCode = 39
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -2915,10 +2915,10 @@ index 0000000000000000000000000000000000000000..09222f3f3eb59b923c28f4ae75db1dca
 +}
 diff --git a/app/src/main/java/com/limelight/control/ClipboardSharing.java b/app/src/main/java/com/limelight/control/ClipboardSharing.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab9376c4dba818443885354b472fc01f16c79a35
+index 0000000000000000000000000000000000000000..e1c5da3f541fddfcba6be4595d18fd6e715dc9b3
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ClipboardSharing.java
-@@ -0,0 +1,303 @@
+@@ -0,0 +1,304 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -2987,10 +2987,11 @@ index 0000000000000000000000000000000000000000..ab9376c4dba818443885354b472fc01f
 +
 +    private void drawLabel() {
 +        float density=activity.getResources().getDisplayMetrics().density;
-+        int inset=Math.round((compact?4:10)*density);
++        boolean small=ConnectionScreen.compactTools(activity);
++        int inset=Math.round((small?6:compact?4:10)*density);
 +        button.setPadding(inset,0,inset,0);
-+        button.setTextSize(compact?12:13);
-+        button.setText("剪贴板"+(compact?"\n":" · ")+state);
++        button.setTextSize(compact||small?12:13);
++        button.setText("剪贴板"+(compact&&!small?"\n":" · ")+state);
 +        button.setContentDescription("双向剪贴板，"+state+"，点击管理");
 +    }
 +
@@ -3369,13 +3370,15 @@ index 0000000000000000000000000000000000000000..d24f56dc482997568ac92e431ad299ff
 +}
 diff --git a/app/src/main/java/com/limelight/control/ConnectionScreen.java b/app/src/main/java/com/limelight/control/ConnectionScreen.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a3c08edab0654ad6cfb3a0d3e4b1394dc7ba9a4d
+index 0000000000000000000000000000000000000000..0fb68a033a5cd49d98531e2d5828c01cc55b3d36
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ConnectionScreen.java
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,231 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
++import android.content.Context;
++import android.content.res.Configuration;
 +import android.content.res.ColorStateList;
 +import android.graphics.Typeface;
 +import android.graphics.drawable.GradientDrawable;
@@ -3536,16 +3539,18 @@ index 0000000000000000000000000000000000000000..a3c08edab0654ad6cfb3a0d3e4b1394d
 +        return button;
 +    }
 +
-+    static void styleAction(Button button,boolean primary) {
++    static void styleAction(Button button,boolean primary) { styleAction(button,primary,false); }
++
++    static void styleAction(Button button,boolean primary,boolean compact) {
 +        button.setAllCaps(false);
 +        button.setStateListAnimator(null);
 +        button.setElevation(0);
 +        button.setTextColor(new ColorStateList(new int[][]{
 +                new int[]{-android.R.attr.state_enabled},new int[0]},
 +                new int[]{0xff95a9b7,primary?BACKGROUND:TEXT}));
-+        button.setTextSize(14);
++        button.setTextSize(compact?12:14);
 +        float density=button.getResources().getDisplayMetrics().density;
-+        int radius=Math.round(13*density);
++        int radius=Math.round((compact?9:13)*density);
 +        android.graphics.drawable.StateListDrawable states=new android.graphics.drawable.StateListDrawable();
 +        states.addState(new int[]{-android.R.attr.state_enabled},shape(0xff21323e,radius,0,0));
 +        states.addState(new int[]{android.R.attr.state_focused},shape(primary?0xff93f2db:0xff254151,radius,ACCENT,Math.max(1,Math.round(2*density))));
@@ -3554,20 +3559,35 @@ index 0000000000000000000000000000000000000000..a3c08edab0654ad6cfb3a0d3e4b1394d
 +                states,shape(0xffffffff,radius,0,0)));
 +    }
 +
-+    // Keep a full 48 dp touch target around the lighter toolbar surface.
++    // Use the same density for the media origin, the tap plane, status and
++    // shortcut slots. Leave extra vertical space when system text is enlarged.
++    static boolean compactTools(Context context) {
++        Configuration c = context.getResources().getConfiguration();
++        return c.orientation == Configuration.ORIENTATION_LANDSCAPE && c.fontScale <= 1.25f;
++    }
++
++    static int barDp(Context context) { return compactTools(context) ? 40 : 48; }
++    static int shortcutDp(Context context) { return compactTools(context) ? 72 : 86; }
++
++    // The painted surface is smaller than the button hit area.
 +    static void styleTool(Button button,boolean active) {
 +        button.setAllCaps(false);
 +        button.setStateListAnimator(null);
 +        button.setElevation(0);
 +        float scale=button.getResources().getDisplayMetrics().density;
-+        int inset=Math.round(5*scale), radius=Math.round(11*scale);
++        boolean compact=compactTools(button.getContext());
++        int inset=Math.round((compact?6:5)*scale), radius=Math.round((compact?8:11)*scale);
++        button.setActivated(active);
++        button.setIncludeFontPadding(false);
++        button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
++        button.setTextSize(compact?12:13);
 +        button.setTextColor(new ColorStateList(new int[][]{
 +                new int[]{-android.R.attr.state_enabled},new int[0]},
-+                new int[]{0xff8197a5,active?0xff8af2da:TEXT}));
++                new int[]{0xff8197a5,active?0xff8af2da:compact?0xffd1e0e9:TEXT}));
 +        android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
 +        bg.addState(new int[]{-android.R.attr.state_enabled},shape(0xff182932,radius,0,0));
 +        bg.addState(new int[]{android.R.attr.state_focused},shape(0xff284352,radius,ACCENT,Math.max(1,Math.round(scale))));
-+        bg.addState(new int[0],shape(active?0xff1b403d:0xff1c2c38,radius,0,0));
++        bg.addState(new int[0],shape(active?0xff1b403d:compact?0x00101820:0xff1c2c38,radius,0,0));
 +        RippleDrawable ripple=new RippleDrawable(ColorStateList.valueOf(0x4463dfc1),
 +                bg,shape(0xffffffff,radius,0,0));
 +        int start=button.getPaddingStart(),end=button.getPaddingEnd();
@@ -3587,10 +3607,10 @@ index 0000000000000000000000000000000000000000..a3c08edab0654ad6cfb3a0d3e4b1394d
 +}
 diff --git a/app/src/main/java/com/limelight/control/ControlPanel.java b/app/src/main/java/com/limelight/control/ControlPanel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6fe122726
+index 0000000000000000000000000000000000000000..f3fef9dacd1f137e378b92bb992a1e1c0fc2ea2c
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ControlPanel.java
-@@ -0,0 +1,804 @@
+@@ -0,0 +1,915 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -3646,7 +3666,9 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +    private boolean macPeer;
 +    private final FrameLayout parent;
 +    private final View.OnLayoutChangeListener resize=(v,l,t,r,b,oldL,oldT,oldR,oldB)->sizeViewport();
-+    private final Button expand;
++    private final Button expand,stop,createCombo;
++    private final LinearLayout tabsRow;
++    private boolean compactKeys;
 +    private final ScrollView viewport;
 +    private final EditorListener editorListener;
 +    private final List<Button> sendButtons = new ArrayList<>();
@@ -3663,6 +3685,7 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +                 OfficeConnection phonePaste) {
 +        this.phonePaste = phonePaste;
 +        this.parent = parent;
++        compactKeys=ConnectionScreen.compactTools(activity);
 +        this.activity = activity;
 +        this.editorListener = editorListener;
 +        input = new PanelInput(new PanelInput.Sink() {
@@ -3706,16 +3729,17 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +            tray.setVisibility(tray.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
 +            updateToggle();cancel();
 +        });
-+        ConnectionScreen.styleTool(expand,false);expand.setTextSize(13);expand.setMaxLines(2);
++        ConnectionScreen.styleTool(expand,false);expand.setMaxLines(2);
 +        expand.setPadding(dp(4),0,dp(4),0);
-+        LinearLayout.LayoutParams toggle=new LinearLayout.LayoutParams(dp(86),dp(48));
++        LinearLayout.LayoutParams toggle=new LinearLayout.LayoutParams(dp(ConnectionScreen.shortcutDp(activity)),dp(ConnectionScreen.barDp(activity)));
 +        toggle.setMarginEnd(dp(4));
 +        root.addView(expand,toggle);
-+        tray.setPadding(dp(8),dp(8),dp(8),dp(8));
++        int inset=dp(compactKeys?6:8);
++        tray.setPadding(inset,inset,inset,inset);
 +        tray.setClickable(true);
-+        tray.setBackground(ConnectionScreen.shape(0xFA14242F,dp(18),ConnectionScreen.BORDER,dp(1)));
-+        LinearLayout tabsRow=new LinearLayout(activity);
-+        tray.addView(tabsRow,new LinearLayout.LayoutParams(-1,dp(48)));
++        tray.setBackground(ConnectionScreen.shape(0xFA14242F,dp(14),ConnectionScreen.BORDER,dp(1)));
++        tabsRow=new LinearLayout(activity);
++        tray.addView(tabsRow,new LinearLayout.LayoutParams(-1,dp(ConnectionScreen.barDp(activity))));
 +        String[] titles={"常用","按键","组合"};
 +        for(int i=0;i<titles.length;i++) {
 +            final int group=i;
@@ -3730,12 +3754,15 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +            pages[i]=page;
 +            body.addView(page,new LinearLayout.LayoutParams(-1,-2));
 +        }
-+        Button stop=button("停止", this::cancel);
++        stop=button("停止", this::cancel);
 +        stop.setContentDescription("停止组合操作并释放按键");
-+        stop.setTextColor(0xffffb7a4);
-+        tabsRow.addView(stop,new LinearLayout.LayoutParams(dp(60),-1));
-+        LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(-1,0,1);
-+        content.topMargin=dp(6);
++        stop.setSingleLine();
++        tabsRow.addView(stop,new LinearLayout.LayoutParams(-2,-1));
++        styleStop();
++        // Measure the actual rows. The ScrollView only clips when the available
++        // height is exhausted (e.g. large accessibility fonts or split screen).
++        LinearLayout.LayoutParams content=new LinearLayout.LayoutParams(-1,-2);
++        content.topMargin=dp(4);
 +        tray.addView(viewport,content);
 +        LinearLayout.LayoutParams popup=new LinearLayout.LayoutParams(-2,-2);
 +        popup.setMarginEnd(dp(4));popup.topMargin=dp(4);
@@ -3763,7 +3790,8 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +        }
 +        customRow=row(2);
 +        LinearLayout extras=row(2);
-+        add(extras,"组合操作",()->edit(-1),false).setTextColor(ConnectionScreen.ACCENT);
++        createCombo=add(extras,"组合操作",()->edit(-1),false);
++        createCombo.setTextColor(ConnectionScreen.ACCENT);
 +        add(extras,"编辑收藏",this::chooseFavorite,false);
 +        add(extras,"编辑配置",this::jsonDialog,false);
 +        loadLayout();showGroup(0);setReady(false);
@@ -3775,8 +3803,9 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +            boolean selected=i==which;
 +            pages[i].setVisibility(selected?View.VISIBLE:View.GONE);
 +            tabs[i].setSelected(selected);
-+            ConnectionScreen.styleAction(tabs[i],selected);
++            ConnectionScreen.styleAction(tabs[i],selected,compactKeys);
 +        }
++        sizeViewport();
 +        viewport.scrollTo(0,0);
 +    }
 +    void setMacPeer(boolean value) {
@@ -3800,6 +3829,7 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +    private int dp(int value) { return (int)(activity.getResources().getDisplayMetrics().density * value + .5f); }
 +    private void updateToggle() {
 +        boolean open=tray.getVisibility()==View.VISIBLE;
++        dock.shortcuts(open);
 +        if(expand.isSelected()!=open) {
 +            expand.setSelected(open);
 +            ConnectionScreen.styleTool(expand,open);
@@ -3807,20 +3837,112 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +        expand.setText(ready?(open?"收起 ▴":"快捷键 ▾"):"等待中");
 +        expand.setContentDescription(open?"收起快捷键":"展开快捷键和组合操作");
 +    }
++    private void styleKey(Button b) {
++        ConnectionScreen.styleAction(b,b.isSelected(),compactKeys);
++        b.setTextSize(compactKeys?12:13);
++        int min=dp(compactKeys?44:52), height=dp(ConnectionScreen.barDp(activity));
++        b.setMinWidth(min);b.setMinimumWidth(min);
++        b.setMinHeight(height);b.setMinimumHeight(height);
++        b.setIncludeFontPadding(!compactKeys);
++        int horizontal=dp(compactKeys?5:8),vertical=dp(compactKeys?2:4);
++        b.setPadding(horizontal,vertical,horizontal,vertical);
++    }
++
++    private int commonWidth(Button b) {
++        return Math.max(dp(80),Math.round(b.getTextSize()*6)+dp(compactKeys?10:16));
++    }
++
++    private void styleStop() {
++        styleKey(stop);
++        stop.setTextColor(0xffffb7a4);
++        stop.setPadding(dp(3),0,dp(3),0);
++        int target=Math.max(dp(52),(int)Math.ceil(stop.getPaint().measureText("停止"))+dp(12));
++        stop.setMinWidth(target);
++        stop.setMinimumWidth(target);
++    }
++
++    private void reflowKeys() {
++        int height=dp(ConnectionScreen.barDp(activity)),inset=dp(compactKeys?6:8);
++        tray.setPadding(inset,inset,inset,inset);
++        LinearLayout.LayoutParams toggle=(LinearLayout.LayoutParams)expand.getLayoutParams();
++        toggle.width=dp(ConnectionScreen.shortcutDp(activity));toggle.height=height;
++        expand.setLayoutParams(toggle);
++        ConnectionScreen.styleTool(expand,expand.isSelected());
++        tabsRow.setLayoutParams(new LinearLayout.LayoutParams(-1,height));
++        for(Button tab:tabs)ConnectionScreen.styleAction(tab,tab.isSelected(),compactKeys);
++        styleStop();
++        for(LinearLayout page:pages)for(int i=0;i<page.getChildCount();i++) {
++            HorizontalScrollView scroller=(HorizontalScrollView)page.getChildAt(i);
++            LinearLayout row=(LinearLayout)scroller.getChildAt(0);
++            for(int j=0;j<row.getChildCount();j++) {
++                if(!(row.getChildAt(j) instanceof Button))continue;
++                Button b=(Button)row.getChildAt(j);
++                styleKey(b);
++                if(b==createCombo)b.setTextColor(ConnectionScreen.ACCENT);
++                if(row==combos||row==moreCombos||row==tools) {
++                    LinearLayout.LayoutParams cell=(LinearLayout.LayoutParams)b.getLayoutParams();
++                    cell.width=commonWidth(b);
++                    b.setLayoutParams(cell);
++                }
++            }
++        }
++    }
++
 +    private void sizeViewport() {
++        if(compactKeys!=ConnectionScreen.compactTools(activity)) {
++            compactKeys=!compactKeys;
++            reflowKeys();
++        }
 +        int width=parent.getWidth()>0?parent.getWidth()-parent.getPaddingLeft()-parent.getPaddingRight():
 +                activity.getResources().getDisplayMetrics().widthPixels;
 +        int height=parent.getHeight()>0?parent.getHeight()-parent.getPaddingTop()-parent.getPaddingBottom():
 +                activity.getResources().getDisplayMetrics().heightPixels;
 +        if(sharing!=null)sharing.resize(width);
-+        int w=Math.max(1,Math.min(dp(416),width-dp(12)));
-+        int h=Math.max(1,Math.min(dp(234),height-dp(60)));
++        int w=Math.max(1,Math.min(dp(compactKeys?336:416),width-dp(12)));
 +        LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)tray.getLayoutParams();
-+        if(p.width!=w||p.height!=h){p.width=w;p.height=h;tray.setLayoutParams(p);}
++        if(p.width!=w){p.width=w;tray.setLayoutParams(p);}
++        fitKeyRows(height);
++    }
++
++    private void fitKeyRows(int height) {
++        // The five single-line keyboard rows can use shorter keys on narrow
++        // phones, but never compress the two-line shortcuts or large fonts.
++        int count=pages[1].getChildCount();
++        if(count==0)return;
++        int bar=dp(ConnectionScreen.barDp(activity));
++        int room=height-bar-2*dp(4); // top margin, then gap below the tabs
++        int header=bar, padding=dp(compactKeys?6:8);
++        int inset=dp(2);
++        if(compactKeys&&pages[1].getVisibility()==View.VISIBLE) {
++            if(room-header-2*padding<count*(bar+2*inset))inset=dp(1);
++            int minimum=count*(dp(32)+2*inset);
++            if(room-header-2*padding<minimum) {
++                padding=dp(3);
++                header=Math.max(dp(34),Math.min(bar,room-2*padding-minimum));
++            }
++        }
++        if(tray.getPaddingTop()!=padding)
++            tray.setPadding(tray.getPaddingLeft(),padding,tray.getPaddingRight(),padding);
++        if(tabsRow.getLayoutParams().height!=header)
++            tabsRow.setLayoutParams(new LinearLayout.LayoutParams(-1,header));
++        int key=compactKeys?Math.max(dp(32),Math.min(bar,(room-header-2*padding)/count-2*inset)):-2;
++        for(int i=0;i<count;i++) {
++            HorizontalScrollView scroll=(HorizontalScrollView)pages[1].getChildAt(i);
++            if(scroll.getPaddingTop()!=inset)scroll.setPadding(0,inset,0,inset);
++            LinearLayout row=(LinearLayout)scroll.getChildAt(0);
++            for(int n=0;n<row.getChildCount();n++){
++                View b=row.getChildAt(n);
++                LinearLayout.LayoutParams cell=(LinearLayout.LayoutParams)b.getLayoutParams();
++                int base=compactKeys&&row.getChildCount()==4?dp(68):-2;
++                if(cell.height!=key||cell.width!=base){
++                    cell.height=key;cell.width=base;
++                    b.setLayoutParams(cell);
++                }
++            }
++        }
 +    }
 +    private Button button(String title, Runnable action) {
-+        Button b = new Button(activity);ConnectionScreen.styleAction(b,false);b.setText(title);b.setTextSize(13);
-+        b.setMinWidth(dp(52));b.setMinimumWidth(dp(52));b.setMinimumHeight(dp(48));b.setPadding(dp(8),dp(4),dp(8),dp(4));
++        Button b = new Button(activity);styleKey(b);b.setText(title);
 +        b.setOnClickListener(v -> { try { action.run(); } catch (IllegalArgumentException e) { toast(e.getMessage()); } });
 +        b.setOnTouchListener((v, event) -> { if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) cancel(); return false; });
 +        return b;
@@ -3840,14 +3962,24 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +        // Use one measured base for the three common rows. Wider displays
 +        // share surplus width equally, while large fonts keep a scrollable minimum.
 +        boolean common=row==combos||row==moreCombos||row==tools;
-+        int min=common?Math.max(dp(80),Math.round(b.getTextSize()*5)+dp(16)):-2;
++        int min=common?commonWidth(b):-2;
 +        LinearLayout.LayoutParams position=new LinearLayout.LayoutParams(min,-2,1);
 +        if(row.getChildCount()>0)position.setMarginStart(dp(4));
 +        row.addView(b,position);
 +        if(sends){sendButtons.add(b);b.setEnabled(ready);b.setAlpha(ready?1f:.55f);}
 +        return b;
 +    }
-+    private void key(LinearLayout row, String name) { add(row, ChineseUi.keyLabel(name), () -> { input.tap(name); refreshModifiers(); }, true); }
++    private void key(LinearLayout row, String name) {
++        String title=ChineseUi.keyLabel(name);
++        Button key=add(row,title,()->{input.tap(name);refreshModifiers();},true);
++        int hint=title.indexOf('\n')+1;
++        if(hint>0) {
++            android.text.SpannableString caption=new android.text.SpannableString(title);
++            caption.setSpan(new android.text.style.RelativeSizeSpan(.86f),hint,title.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++            caption.setSpan(new android.text.style.ForegroundColorSpan(0xffb3cbd8),hint,title.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++            key.setText(caption);
++        }
++    }
 +    private void refreshModifiers() {
 +        for(Map.Entry<String,Button> item:modifiers.entrySet()) {
 +            String key=item.getKey();
@@ -3857,10 +3989,9 @@ index 0000000000000000000000000000000000000000..c494b6364fc52b029b54604ca0a686a6
 +            Button button=item.getValue();
 +            if(button.isSelected()!=held) {
 +                button.setSelected(held);
-+                ConnectionScreen.styleAction(button,held);
-+                button.setTextSize(13);
++                styleKey(button);
 +            }
-+            button.setText(label+(held?" ●":""));
++            button.setText(label+(held&&!compactKeys?" ●":""));
 +        }
 +    }
 +    private boolean usable() {
@@ -6906,10 +7037,10 @@ index 0000000000000000000000000000000000000000..52ce47bb52825f6ef100b2f49b837fa3
 +}
 diff --git a/app/src/main/java/com/limelight/control/InputDock.java b/app/src/main/java/com/limelight/control/InputDock.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380380c3741
+index 0000000000000000000000000000000000000000..32421cf9141fa618159aff37b1106d22dbc12139
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/InputDock.java
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,453 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -6955,13 +7086,14 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +    private final HorizontalScrollView keys;
 +    private final Button launch;
 +    private final LiveImeView ime;
-+    private boolean available, composing, expanded;
++    private boolean available, composing, expanded, shortcuts, slim;
 +    private final boolean office;
 +    private int keyboardInset;
 +
 +    InputDock(Activity activity,FrameLayout parent,Host host) {
 +        this.activity=activity;this.parent=parent;this.host=host;
 +        office=activity instanceof OfficeActivity;
++        slim=ConnectionScreen.compactTools(activity);
 +        dock=new LinearLayout(activity);
 +        dock.setOrientation(LinearLayout.VERTICAL);
 +        dock.setGravity(Gravity.END);
@@ -6970,11 +7102,9 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +        dock.setElevation(dp(5));
 +        parent.addView(dock,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END));
 +        launch=button("输入",true,()->{expanded=true;render();});
-+        launch.setCompoundDrawablesRelativeWithIntrinsicBounds(new Glyph(false),null,null,null);
-+        launch.setCompoundDrawablePadding(dp(6));
-+        launch.setPadding(dp(15),0,dp(15),0);
 +        launch.setContentDescription("展开输入菜单");
-+        dock.addView(launch,new LinearLayout.LayoutParams(dp(98),dp(50)));
++        dock.addView(launch);
++        sizeLauncher();
 +
 +        menu=row();dock.addView(menu,new LinearLayout.LayoutParams(-1,-2));
 +        menu.addView(button("虚拟键盘",true,this::keyboard),item(1));
@@ -7014,9 +7144,16 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +        pop.setCompoundDrawablesRelativeWithIntrinsicBounds(new Glyph(true),null,null,null);
 +        pop.setPadding(dp(12),0,dp(12),0);
 +        pop.setContentDescription("放大编辑，打开批量输出");
-+        strip.addView(pop,new LinearLayout.LayoutParams(dp(48),dp(46)));
-+        keys=new HorizontalScrollView(activity);
-+        keys.setHorizontalScrollBarEnabled(false);
++        strip.addView(pop,new LinearLayout.LayoutParams(dp(48),keyHeight()));
++        keys=new HorizontalScrollView(activity) {
++            @Override protected void onMeasure(int widthSpec,int heightSpec) {
++                if(MeasureSpec.getMode(widthSpec)==MeasureSpec.EXACTLY)
++                    fitQuickKeys(MeasureSpec.getSize(widthSpec));
++                super.onMeasure(widthSpec,heightSpec);
++            }
++        };
++        keys.setHorizontalScrollBarEnabled(true);
++        keys.setScrollBarSize(dp(2));
 +        keys.setHorizontalFadingEdgeEnabled(true);
 +        keys.setFadingEdgeLength(dp(5));
 +        keys.setContentDescription("左右滑动查看更多快捷键");
@@ -7055,18 +7192,18 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +        return row;
 +    }
 +    private LinearLayout.LayoutParams item(int weight) {
-+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(weight>0?0:dp(44),dp(46),weight);
++        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(weight>0?0:dp(44),keyHeight(),weight);
 +        p.setMarginStart(dp(4));
 +        return p;
 +    }
 +    private Button button(String label,boolean primary,Runnable click) {
 +        Button b=new Button(activity);
-+        ConnectionScreen.styleAction(b,primary);
-+        b.setText(label);b.setTextSize(14);b.setSingleLine(true);
-+        b.setPadding(dp(4),0,dp(4),0);
-+        if(Build.VERSION.SDK_INT>=26 && label.length()>=4)
-+            b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
++        b.setActivated(primary);
++        b.setText(label);b.setSingleLine(true);
++        b.setMinimumHeight(0);b.setMinHeight(0);
 +        b.setMinimumWidth(0);b.setMinWidth(0);
++        styleKey(b);
++        b.setPadding(dp(4),0,dp(4),0);
 +        b.setFocusable(false);
 +        b.setOnClickListener(v->{
 +            if(!available || !host.active())return;
@@ -7074,17 +7211,67 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +        });
 +        return b;
 +    }
++    private int keyHeight() { return dp(slim?40:46); }
++
++    private void styleKey(Button b) {
++        ConnectionScreen.styleAction(b,b.isActivated(),slim);
++        b.setIncludeFontPadding(!slim);
++        if(Build.VERSION.SDK_INT>=26 && b.getText().length()>=4)
++            b.setAutoSizeTextTypeUniformWithConfiguration(10,slim?12:14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
++        if("⌄".contentEquals(b.getText()))b.setTextSize(slim?18:22);
++    }
++
++    private void resizeRow(LinearLayout row) {
++        for(int i=0;i<row.getChildCount();i++) {
++            if(!(row.getChildAt(i) instanceof Button))continue;
++            Button b=(Button)row.getChildAt(i);
++            LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)b.getLayoutParams();
++            p.height=keyHeight();b.setLayoutParams(p);
++            styleKey(b);
++            if(row==favorites)b.setTextColor(ConnectionScreen.ACCENT);
++        }
++    }
++
 +    private Button foldButton(String description) {
 +        Button b=button("⌄",false,this::fold);
-+        b.setTextSize(22);b.setContentDescription(description);
++        b.setContentDescription(description);
 +        return b;
 +    }
 +    private Button cap(String label,Runnable action) {
 +        Button b=button(label,false,action);
-+        b.setMinWidth(dp(44));b.setPadding(dp(10),0,dp(10),0);
++        b.setMinWidth(dp(44));b.setPadding(dp(6),0,dp(6),0);
 +        LinearLayout.LayoutParams params=item(0);params.width=-2;quick.addView(b,params);
 +        return b;
 +    }
++    // Fill the first screen with whole keys. Remaining keys and custom
++    // favorites stay reachable by horizontal swipe. Size the cells before
++    // measuring the strip, including when rotation or the IME changes its width.
++    private void fitQuickKeys(int width) {
++        if(quick==null||quick.getChildCount()==0||width<=0)return;
++        int gap=dp(4);
++        float text=((Button)quick.getChildAt(0)).getTextSize();
++        int min=gap+Math.max(dp(44),(int)Math.ceil(2*text)+dp(14));
++        int extra=magnifier!=null&&magnifier.getVisibility()==View.VISIBLE?
++                Math.max(0,gap+(int)Math.ceil(3*text)+dp(14)-min):0;
++        int slots=Math.max(1,(width-extra)/min);
++        int available=Math.max(min,width-extra);
++        int index=0;
++        boolean changed=false;
++        for(int i=0;i<quick.getChildCount();i++) {
++            View child=quick.getChildAt(i);
++            if(!(child instanceof Button)||child.getVisibility()==View.GONE)continue;
++            int n=index++%slots;
++            int cell=(n+1)*available/slots-n*available/slots-gap+(child==magnifier?extra:0);
++            LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)child.getLayoutParams();
++            if(p.width!=cell) {
++                p.width=cell;
++                child.forceLayout();
++                changed=true;
++            }
++        }
++        if(changed)quick.forceLayout();
++    }
++
 +    private void showMagnifier() {
 +        if(magnifier==null)return;
 +        magnifier.setVisibility(composing && host.canMagnify()?View.VISIBLE:View.GONE);
@@ -7184,16 +7371,40 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +        focusPreview();
 +        render();
 +    }
++    void shortcuts(boolean open) {
++        if(shortcuts==open)return;
++        shortcuts=open;
++        render();
++    }
 +    void immersive(boolean value) {
 +        if(value==immersive)return;
 +        immersive=value;
-+        launch.setText(value?"":"输入");
-+        launch.setCompoundDrawablePadding(dp(value?0:6));
-+        launch.setPadding(dp(value?13:15),0,dp(value?13:15),0);
-+        launch.setLayoutParams(new LinearLayout.LayoutParams(dp(value?50:98),dp(50)));
++        sizeLauncher();
++    }
++    private void sizeLauncher() {
++        boolean icon=slim||immersive;
++        int size=dp(icon?48:50), glyph=dp(icon?20:24);
++        int horizontal=icon?(size-glyph)/2:dp(15);
++        ConnectionScreen.styleAction(launch,true,slim);
++        launch.setText(icon?"":"输入");
++        launch.setCompoundDrawablesRelativeWithIntrinsicBounds(new Glyph(false,glyph),null,null,null);
++        launch.setCompoundDrawablePadding(icon?0:dp(6));
++        if(icon) {
++            int inset=dp(5);
++            launch.setBackground(new android.graphics.drawable.InsetDrawable(launch.getBackground(),inset));
++        }
++        launch.setPadding(horizontal,0,icon?size-horizontal-glyph:horizontal,0);
++        launch.setLayoutParams(new LinearLayout.LayoutParams(icon?size:dp(98),size));
 +    }
 +    private void render() {
-+        dock.setVisibility(available?View.VISIBLE:View.GONE);
++        boolean next=ConnectionScreen.compactTools(activity);
++        if(slim!=next) {
++            slim=next;
++            sizeLauncher();
++            resizeRow(menu);resizeRow(strip);resizeRow(quick);resizeRow(favorites);
++            showMagnifier();
++        }
++        dock.setVisibility(available&&(!shortcuts||composing)?View.VISIBLE:View.GONE);
 +        launch.setVisibility(!expanded&&!composing?View.VISIBLE:View.GONE);
 +        menu.setVisibility(expanded?View.VISIBLE:View.GONE);
 +        typing.setVisibility(composing?View.VISIBLE:View.GONE);
@@ -7210,9 +7421,8 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +        // At extreme IME heights a 48 dp strip stacked above the keyboard
 +        // can consume the entire desktop. Use the adjacent space instead.
 +        side=shortHeight;
-+        // Header (30 dp), shortcuts (46 dp) and padding (2 dp) fit together
-+        // at 80 dp. Below that, widen the side panel for copy and paste.
-+        boolean oneLine=ready<dp(80);
++        // Use both rows when the header, keys and padding actually fit.
++        boolean oneLine=ready<dp(34)+keyHeight();
 +        int sideWidth=Math.min(room-dp(118),Math.max(dp(oneLine?376:306),Math.round(room*.53f)));
 +        int span=side?sideWidth:room;
 +        boolean inline=side?oneLine:(horizontal||room>=dp(540));
@@ -7229,20 +7439,20 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +        } else label.setContentDescription(null);
 +        header.setLayoutParams(new LinearLayout.LayoutParams(inline?headerWidth:-1,-2));
 +        strip.setLayoutParams(new LinearLayout.LayoutParams(inline?0:-1,-2,inline?1:0));
-+        int margin=composing?0:dp(10);
++        int margin=composing?0:dp(slim?6:10);
 +        int readyWidth=room-2*margin;
-+        pos.width=composing?(side?sideWidth:-1):expanded?Math.min(dp(440),Math.max(dp(1),readyWidth)):-2;
++        pos.width=composing?(side?sideWidth:-1):expanded?Math.min(dp(slim?324:440),Math.max(dp(1),readyWidth)):-2;
 +        pos.setMarginEnd(margin);
 +        pos.bottomMargin=margin+keyboardInset;
 +        dock.setLayoutParams(pos);
 +        if(expanded||composing) {
 +            GradientDrawable bg=new GradientDrawable();
 +            bg.setColor(0xf9122232);
-+            bg.setCornerRadius(composing?0:dp(16));
++            bg.setCornerRadius(composing?0:dp(slim?12:16));
 +            if(!composing)bg.setStroke(dp(1),ConnectionScreen.BORDER);
 +            dock.setBackground(bg);
 +            boolean tight=composing&&horizontal;
-+            dock.setPadding(dp(4),dp(tight?1:4),dp(6),dp(tight?1:6));
++            dock.setPadding(dp(slim?0:4),dp(tight?1:4),dp(slim?4:6),dp(tight?1:slim?4:6));
 +        } else {
 +            dock.setBackground(null);dock.setPadding(0,0,0,0);
 +        }
@@ -7252,14 +7462,17 @@ index 0000000000000000000000000000000000000000..03902406a8f423c4e42c07c6cb3c1380
 +    private final class Glyph extends Drawable {
 +        private final boolean expand;
 +        private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
-+        Glyph(boolean expand) {
++        private final int pixels;
++        Glyph(boolean expand){this(expand,dp(24));}
++        Glyph(boolean expand,int pixels) {
 +            this.expand=expand;
++            this.pixels=pixels;
 +            pen.setColor(ConnectionScreen.BACKGROUND);
 +            pen.setStrokeCap(Paint.Cap.ROUND);
 +            pen.setStrokeWidth(1.8f);pen.setStyle(Paint.Style.STROKE);
 +        }
-+        public int getIntrinsicHeight(){return dp(24);}
-+        public int getIntrinsicWidth(){return dp(24);}
++        public int getIntrinsicHeight(){return pixels;}
++        public int getIntrinsicWidth(){return pixels;}
 +        public void setAlpha(int alpha){pen.setAlpha(alpha);}
 +        public void setColorFilter(ColorFilter filter){pen.setColorFilter(filter);}
 +        public int getOpacity(){return PixelFormat.TRANSLUCENT;}
@@ -10084,10 +10297,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b07b8fb20d
+index 0000000000000000000000000000000000000000..f833bb18c607164137c90a24a06ea6f93e5a237e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,1454 @@
+@@ -0,0 +1,1469 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -10162,6 +10375,8 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +    private boolean pointerFrameInitialized;
 +    private boolean desktopHover;
 +    private static final String DESKTOP_HOVER = "desktop_hover";
++    private static final String DESKTOP_CURSOR_SIZE = "desktop_cursor_size";
++    private static final String[] POINTER_SIZES = {"精细（小）","标准","醒目（大）"};
 +    // The display stream can be seconds behind the independent input stream.
 +    // Keep only this session's outstanding targets. An old sample on that path
 +    // cannot move the local pointer or change where the next tap lands.
@@ -10347,6 +10562,7 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +        desktop = new OfficeDesktopView(this);
 +        root.addView(desktop, mediaLayout());
 +        cursor = new OfficeCursorOverlay(this, desktop);
++        cursor.setPointerSize(getSharedPreferences("remote_panel",MODE_PRIVATE).getInt(DESKTOP_CURSOR_SIZE,1));
 +        cursor.setVideoLayer(videoLayer);
 +        root.addView(cursor, mediaLayout());
 +        chrome = new FrameLayout(this);
@@ -10416,7 +10632,7 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +        },pcClient==null?connection:null);
 +        if(panel!=null)panel.restore(returningInput,returnedAt);
 +        returningInput=null;
-+        overlay.setStatsOffset(dp(48));
++        overlay.setStatsOffset(dp(ConnectionScreen.barDp(this)));
 +        overlay.setInfo("正在安全连接 " + pcName + "…");
 +        LinearLayout toolbar = new LinearLayout(this);
 +        toolbar.setBackgroundColor(0xF0101820);
@@ -10451,16 +10667,17 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +        configureDesktop(current); // Desired initial config is stored before TLS/auth, never sent to v1.
 +    }
 +    private void attachToolbar(LinearLayout toolbar) {
-+        toolbarScroll=new OfficeToolbar(this,toolbar,displayOnly||controllerOnly?null:modeButton);
-+        FrameLayout.LayoutParams tools=new FrameLayout.LayoutParams(-1,dp(48),Gravity.TOP|Gravity.START);
++        // Keep infrequent actions together under More, even on wide phones.
++        toolbarScroll=new OfficeToolbar(this,toolbar,displayOnly||controllerOnly?null:filesButton);
++        FrameLayout.LayoutParams tools=new FrameLayout.LayoutParams(-1,dp(ConnectionScreen.barDp(this)),Gravity.TOP|Gravity.START);
 +        // Let the inset-adjusted parent, including split-screen, own the width.
-+        if(!displayOnly)tools.setMarginEnd(dp(94));
++        if(!displayOnly)tools.setMarginEnd(dp(ConnectionScreen.shortcutDp(this)+8));
 +        chrome.addView(toolbarScroll,tools);
 +        toolbarScroll.bind(chrome,overlay,panel,displayOnly,controllerOnly,desktop,videoLayer,cursor);
 +    }
 +    private FrameLayout.LayoutParams mediaLayout() {
 +        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(-1,-1);
-+        if (!controllerOnly) layout.topMargin = dp(48);
++        if (!controllerOnly) layout.topMargin = dp(ConnectionScreen.barDp(this));
 +        return layout;
 +    }
 +    private void rotate() {
@@ -10723,7 +10940,8 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +        cancelInput();
 +        String[] labels={cursor.isShownLocally()?"隐藏光标":"显示光标",
 +                pointer.isHover()?"实时同步中 · 切换为本地光标省流":"本地光标省流中 · 恢复实时同步",
-+                tiltEnabled?"停用倾斜体感":"启用倾斜体感","校准倾斜体感"};
++                tiltEnabled?"停用倾斜体感":"启用倾斜体感","校准倾斜体感",
++                "光标大小 · "+POINTER_SIZES[cursor.pointerSize()]};
 +        Runnable[] actions={()->cursor.setShown(!cursor.isShownLocally()),()->{
 +            if (session==null || !session.connection.isVersion2()) {showUpgradeNotice();return;}
 +            pointer.setHover(!pointer.isHover());
@@ -10732,8 +10950,18 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +                getSharedPreferences("remote_panel",MODE_PRIVATE).edit().putBoolean(DESKTOP_HOVER,desktopHover).apply();
 +            }
 +            updatePointerLabel();
-+        },this::toggleTilt,()->{if(tilt!=null)tilt.calibrate();}};
-+        showActions("光标与输入",labels,actions);
++        },this::toggleTilt,()->{if(tilt!=null)tilt.calibrate();},this::choosePointerSize};
++        showActions("光标与体感",labels,actions);
++    }
++    private void choosePointerSize() {
++        Session current=session;
++        new AlertDialog.Builder(this).setTitle("光标大小")
++                .setSingleChoiceItems(POINTER_SIZES,cursor.pointerSize(),(dialog,index)->{
++                    dialog.dismiss();
++                    if(current==null||current!=session||current.closed||cursor==null)return;
++                    cursor.setPointerSize(index);
++                    getSharedPreferences("remote_panel",MODE_PRIVATE).edit().putInt(DESKTOP_CURSOR_SIZE,index).apply();
++                }).setNegativeButton("取消",null).show();
 +    }
 +    private void showActions(String title,String[] labels,Runnable[] actions) {
 +        Session current=session;
@@ -10917,7 +11145,7 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +        if(session==null||overlay==null)return;
 +        String help=displayOnly?"此设备仅显示。另一台手机可从电脑菜单选择「加入控制器」，不接收画面。":
 +                controllerOnly?"此设备只发送操作。在「控制器」中切换鼠标或文字。「光标与体感」可校准倾斜操作。":
-+                "文字看不清时，在「画面 → 画面策略」选「办公优先」。「更多 → 显示＋控制」可临时停传画面。文件页会暂停桌面和键鼠，返回后自动恢复。";
++                "文字看不清时，在「画面 → 画面策略」选「办公优先」。「更多 → 显示＋控制」可临时停传画面。「更多 → 文件」会暂停桌面和键鼠，返回后自动恢复。";
 +        if(pcClient!=null) {
 +            if(!session.connection.canUseInput())help=displayOnly?"此设备仅显示。":"电脑未授权键鼠，本次只接收画面。";
 +            else if(!controllerOnly)help=session.connection.canReconfigure()?"点「画面」调整限速。「更多 → 显示＋控制」可暂时停传画面。":
@@ -10925,9 +11153,9 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +        }
 +        if(!controllerOnly)help+="\n\n双指捏合或张开只缩放手机画面，按「画面」可重置。横屏点「全屏」隐藏面板，点右边的「工具」恢复。";
 +        if(session.connection.canUseInput()) {
-+            help+="\n\n鼠标模式下单指移动或左击，按住 180 毫秒再移动可拖拽，双指轻触右击，平行上下滑动滚屏。";
++            help+="\n\n鼠标模式下单指移动或左击，按住 180 毫秒有轻振提示，再移动可拖拽，双指轻触右击，平行上下滑动滚屏。";
 +            if(!controllerOnly)help+="关闭鼠标后单指可平移画面。「更多 → 光标与体感」可切换实时同步或本地省流。本地模式在点击、拖拽和滚动时同步位置。";
-+            help+="右下角「输入」支持实时打字、批量输出和语音。右上角「快捷键」可切换常用、按键和组合。";
++            help+="右下角键盘图标支持实时打字、批量输出和语音。右上角「快捷键」可切换常用、按键和组合。";
 +        }
 +        String traffic="用量为本次连接期间的应用总流量，含画面、键鼠、同期文件传输与协议开销。文件未单列，媒体限速只作用于画面。";
 +        if(!controllerOnly)traffic+="\n更新次数统计手机近一秒已显示的画面和光标变化，静止时可为零。";
@@ -11017,7 +11245,7 @@ index 0000000000000000000000000000000000000000..8a3499fe0a09136e72fc25d43af2a3b0
 +    }
 +    @Override public void onConfigurationChanged(Configuration config) {
 +        super.onConfigurationChanged(config);stopTilt();cancelInput();
-+        if (overlay != null) { overlay.refreshLayout(); overlay.setStatsOffset(dp(48)); }
++        if (overlay != null) { overlay.refreshLayout(); overlay.setStatsOffset(dp(ConnectionScreen.barDp(this))); }
 +        if (panel != null) panel.refreshLayout();
 +        if (toolbarScroll != null) toolbarScroll.refresh();
 +        if (session != null && !session.closed && session.connection.isVersion2() && configureDesktop(session)) {
@@ -12789,10 +13017,10 @@ index 0000000000000000000000000000000000000000..915d7fe7f3b6c6821a315d82d1a9ac57
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java b/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..96d28bd4431a464aff3d17e8357f50bbe043be83
+index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb7911818a1e61ef
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeCursorOverlay.java
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,123 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -12810,6 +13038,7 @@ index 0000000000000000000000000000000000000000..96d28bd4431a464aff3d17e8357f50bb
 +    private final OfficeDesktopView png;
 +    private int width = 1, height = 1, x, y;
 +    private boolean shown = true, active, edgeMarker;
++    private int pointerSize = 1;
 +    private TypingZoom reading;
 +    private View videoLayer;
 +
@@ -12828,6 +13057,13 @@ index 0000000000000000000000000000000000000000..96d28bd4431a464aff3d17e8357f50bb
 +    public void setPosition(int x, int y) {
 +        if (this.x == x && this.y == y) return;
 +        this.x = x; this.y = y; updateReading(); invalidate();
++    }
++    int pointerSize() { return pointerSize; }
++    void setPointerSize(int size) {
++        if (size != 0 && size != 2) size = 1;
++        if (size == pointerSize) return;
++        pointerSize = size;
++        invalidate();
 +    }
 +    public void setShown(boolean shown) {
 +        if (this.shown == shown) return;
@@ -12895,7 +13131,10 @@ index 0000000000000000000000000000000000000000..96d28bd4431a464aff3d17e8357f50bb
 +            canvas.drawCircle(cx,cy,6*unit,paint);
 +            return;
 +        }
-+        OfficeDesktopView.drawPointer(canvas,path,paint,cx,cy,unit);
++        // Change only the outline around the mapped hotspot. Video scale,
++        // pan, host cursor coordinates and the display-only marker stay intact.
++        float scale = pointerSize == 0 ? .8f : pointerSize == 2 ? 1.33f : 1;
++        OfficeDesktopView.drawPointer(canvas,path,paint,cx,cy,unit*scale);
 +    }
 +    public void close() {
 +        png.setTransformListener(null);
@@ -12907,10 +13146,10 @@ index 0000000000000000000000000000000000000000..96d28bd4431a464aff3d17e8357f50bb
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..146ee2a2412fc2649f8dc51a5eadd6932c14e2ff
+index 0000000000000000000000000000000000000000..f5928a76d74d04e86e6e664a39ac3b8f64603614
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,553 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -13272,27 +13511,32 @@ index 0000000000000000000000000000000000000000..146ee2a2412fc2649f8dc51a5eadd693
 +        canvas.drawBitmap(desktop,0,0,sample);
 +    }
 +
-+    // Same fixed-size silhouette above lossless tiles and decoded video. Keep the
-+    // original point on the rounded nose, including while zooming and panning.
++    // Draw the two filled contours without a centred stroke. The outer point
++    // is the exact hotspot even on fractional pixels and at any local zoom.
 +    static void drawPointer(Canvas canvas, Path p, Paint paint, float x, float y, float u) {
++        paint.setStyle(Paint.Style.FILL);
++        paint.setColor(0xFF08151E);
 +        p.reset();
 +        p.moveTo(x,y);
-+        p.quadTo(x+1.2f*u,y-1.0f*u,x+3.2f*u,y+0.6f*u);
-+        p.lineTo(x+15.2f*u,y+10.4f*u);
-+        p.quadTo(x+18.8f*u,y+13.5f*u,x+14.3f*u,y+14.3f*u);
-+        p.lineTo(x+10.3f*u,y+15.0f*u);
-+        p.quadTo(x+8.9f*u,y+15.2f*u,x+8.0f*u,y+16.2f*u);
-+        p.lineTo(x+5.0f*u,y+19.2f*u);
-+        p.quadTo(x+1.1f*u,y+23.0f*u,x+0.6f*u,y+17.9f*u);
-+        p.lineTo(x-0.8f*u,y+2.9f*u);
-+        p.quadTo(x-1.0f*u,y+0.8f*u,x,y);
++        p.lineTo(x+11.45f*u,y+8.65f*u);
++        p.quadTo(x+13.1f*u,y+10.0f*u,x+11.1f*u,y+10.48f*u);
++        p.lineTo(x+7.48f*u,y+11.20f*u);
++        p.quadTo(x+6.83f*u,y+11.33f*u,x+6.38f*u,y+11.8f*u);
++        p.lineTo(x+3.52f*u,y+14.62f*u);
++        p.quadTo(x+1.98f*u,y+15.98f*u,x+1.77f*u,y+13.89f*u);
 +        p.close();
-+        paint.setStyle(Paint.Style.STROKE);
-+        paint.setStrokeWidth(3.2f*u);
-+        paint.setColor(0xF20C1924);
 +        canvas.drawPath(p,paint);
-+        paint.setStyle(Paint.Style.FILL);
++
 +        paint.setColor(Color.WHITE);
++        p.reset();
++        p.moveTo(x+1.25f*u,y+2.19f*u);
++        p.lineTo(x+10.64f*u,y+9.24f*u);
++        p.quadTo(x+11.02f*u,y+9.55f*u,x+10.51f*u,y+9.61f*u);
++        p.lineTo(x+7.30f*u,y+10.26f*u);
++        p.quadTo(x+6.37f*u,y+10.44f*u,x+5.7f*u,y+11.10f*u);
++        p.lineTo(x+3.1f*u,y+13.71f*u);
++        p.quadTo(x+2.75f*u,y+14.04f*u,x+2.70f*u,y+13.56f*u);
++        p.close();
 +        canvas.drawPath(p,paint);
 +    }
 +
@@ -14046,10 +14290,10 @@ index 0000000000000000000000000000000000000000..679e770f351f5075f1fb61e0b20686e7
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeToolbar.java b/app/src/main/java/com/limelight/control/OfficeToolbar.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959e9e3e736
+index 0000000000000000000000000000000000000000..219c9712d46172990b38c3b2ac1333afca767b5b
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeToolbar.java
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,390 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -14075,7 +14319,7 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +    private final Button more;
 +    private final int primaryCount;
 +    private final ArrayList<Button> decorations=new ArrayList<>();
-+    private boolean marked;
++    private boolean marked, light, styled, smallFocus;
 +    private final int gap;
 +    private PopupMenu menu;
 +    private Button pending;
@@ -14106,7 +14350,6 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +        }
 +        more = new Button(activity);
 +        ConnectionScreen.styleTool(more,false);
-+        more.setTextSize(13);
 +        more.setText("更多");
 +        more.setContentDescription("更多桌面操作");
 +        int size = Math.round(48 * getResources().getDisplayMetrics().density);
@@ -14173,12 +14416,21 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +    }
 +
 +    private void decorate(boolean wide) {
-+        if(marked==wide)return;
-+        marked=wide;
++        boolean small=ConnectionScreen.compactTools(getContext());
++        if(styled&&marked==wide&&light==small)return;
++        marked=wide; light=small; styled=true;
++        for(Button b:actions) {
++            ConnectionScreen.styleTool(b,b.isActivated());
++            int padding=dp(small?6:9);
++            b.setPadding(padding,0,padding,0);
++        }
++        ConnectionScreen.styleTool(more,false);
 +        for(Button b:decorations) {
-+            b.setPadding(dp(wide?8:5),0,dp(wide?8:5),0);
-+            b.setCompoundDrawablesRelativeWithIntrinsicBounds(wide?new ToolMark(b.getText().toString(),dp(18)):null,null,null,null);
-+            b.setCompoundDrawablePadding(wide?dp(5):0);
++            int padding=dp(small?5:wide?8:5);
++            b.setPadding(padding,0,padding,0);
++            boolean icon=wide&&(!small||b!=more);
++            b.setCompoundDrawablesRelativeWithIntrinsicBounds(icon?new ToolMark(b.getText().toString(),dp(small?15:18)):null,null,null,null);
++            b.setCompoundDrawablePadding(icon?dp(small?4:5):0);
 +        }
 +    }
 +
@@ -14198,7 +14450,7 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +        this.host=host;
 +        barSurface=new View(getContext());
 +        barSurface.setBackgroundColor(ConnectionScreen.BACKGROUND);
-+        host.addView(barSurface,0,new FrameLayout.LayoutParams(-1,dp(48),Gravity.TOP|Gravity.START));
++        host.addView(barSurface,0,new FrameLayout.LayoutParams(-1,dp(ConnectionScreen.barDp(getContext())),Gravity.TOP|Gravity.START));
 +        host.addOnLayoutChangeListener((v,l,t,r,b,pl,pt,pr,pb)->{
 +            if(entered && r-l!=pr-pl)post(()->{if(entered)arrange();});
 +        });
@@ -14211,7 +14463,6 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +        focus=new Button(getContext());
 +        ConnectionScreen.styleTool(focus,false);
 +        focus.setSingleLine(true);
-+        focus.setTextSize(13);
 +        focus.setMinWidth(0);
 +        focus.setMinimumWidth(0);
 +        focus.setPadding(0,0,0,0);
@@ -14222,7 +14473,7 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +            arrange();
 +        });
 +        focus.setVisibility(GONE);
-+        host.addView(focus,new FrameLayout.LayoutParams(dp(50),dp(48)));
++        host.addView(focus,new FrameLayout.LayoutParams(dp(50),dp(ConnectionScreen.barDp(getContext()))));
 +    }
 +
 +    private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -14259,31 +14510,55 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +        barSurface.setVisibility(quiet?GONE:VISIBLE);
 +        if(panel!=null)panel.collapseTools(full);
 +        overlay.compactCard(landscape&&!controller);
++        int height=dp(ConnectionScreen.barDp(getContext()));
++        boolean small=ConnectionScreen.compactTools(getContext());
++        FrameLayout.LayoutParams background=(FrameLayout.LayoutParams)barSurface.getLayoutParams();
++        if (background.height!=height) { background.height=height;barSurface.setLayoutParams(background); }
 +        if(!controller)for(View layer:media) {
 +            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)layer.getLayoutParams();
-+            int top=quiet?0:dp(48);
++            int top=quiet?0:height;
 +            if(p.topMargin!=top){p.topMargin=top;layer.setLayoutParams(p);}
 +        }
 +        boolean showFocus=entered&&landscape&&!controller&&!typing;
 +        focus.setVisibility(showFocus?VISIBLE:GONE);
-+        int actionSpace=viewOnly?0:dp(94);
++        int actionSpace=viewOnly?0:dp(ConnectionScreen.shortcutDp(getContext())+8);
 +        FrameLayout.LayoutParams bar=(FrameLayout.LayoutParams)getLayoutParams();
 +        int controls=actionSpace+(showFocus?dp(54):0);
 +        int space=host.getWidth()-host.getPaddingLeft()-host.getPaddingRight()-controls;
-+        int meter=showFocus&&!full&&space>=dp(550)?dp(180):0;
-+        overlay.desktopInsets(quiet||controller?0:dp(48),controls,meter);
++        // Give up detail fields before covering an editor with a floating card.
++        int meter=0;
++        if(showFocus&&!full) {
++            int remaining=space-dp(small?291:336);
++            if(remaining>=dp(90))meter=Math.min(dp(small?274:206),remaining);
++            else if(space>=dp(274))meter=dp(86);
++            else if(space>=dp(184))meter=Math.min(dp(86),space-dp(116));
++        }
++        overlay.desktopInsets(quiet||controller?0:height,controls,meter);
 +        int margin=controls+meter;
-+        if(bar.getMarginEnd()!=margin) {bar.setMarginEnd(margin);setLayoutParams(bar);}
++        if(bar.getMarginEnd()!=margin||bar.height!=height) {
++            bar.setMarginEnd(margin);
++            bar.height=height;
++            setLayoutParams(bar);
++        }
 +        if(!showFocus)return;
 +        FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)focus.getLayoutParams();
++        p.height=full?dp(48):height;
++        p.width=full&&small?dp(48):dp(50);
 +        p.gravity=Gravity.END|(full?Gravity.CENTER_VERTICAL:Gravity.TOP);
 +        p.setMarginEnd(full?dp(6):actionSpace);
 +        focus.setLayoutParams(p);
-+        if(full!=focus.isSelected()) {
++        if(full!=focus.isSelected() || smallFocus!=small) {
 +            focus.setSelected(full);
-+            if(full)ConnectionScreen.styleAction(focus,false);
-+            else ConnectionScreen.styleTool(focus,false);
-+            focus.setTextSize(13);
++            smallFocus=small;
++            if(full) {
++                ConnectionScreen.styleAction(focus,false,small);
++                if(small) {
++                    int h=dp(5),v=dp(9);
++                    focus.setBackground(new android.graphics.drawable.InsetDrawable(focus.getBackground(),h,v,h,v));
++                }
++            } else ConnectionScreen.styleTool(focus,false);
++            focus.setPadding(0,0,0,0);
++            focus.setTextSize(small?12:13);
 +        }
 +        focus.setText(full?"工具":"全屏");
 +        focus.setContentDescription(full?"展开桌面工具栏":"全屏，收起工具栏和状态卡");
@@ -14325,7 +14600,7 @@ index 0000000000000000000000000000000000000000..5452a4f7211ae11be18a49af4410b959
 +    @Override protected void onMeasure(int widthSpec, int heightSpec) {
 +        int available = MeasureSpec.getMode(widthSpec) == MeasureSpec.UNSPECIFIED
 +                ? Integer.MAX_VALUE : MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
-+        decorate(available>=dp(492));
++        decorate(available>=dp(ConnectionScreen.compactTools(getContext())?330:492));
 +        int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
 +        more.measure(natural, heightSpec);
 +        int total = -gap;
@@ -16381,10 +16656,10 @@ index 0000000000000000000000000000000000000000..e7b3f4f71fbb712a2b0a81bd85c1b08f
 +}
 diff --git a/app/src/main/java/com/limelight/control/SessionOverlay.java b/app/src/main/java/com/limelight/control/SessionOverlay.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..cbd3d39382f796fb93eb2bf67c4d03e97692adec
+index 0000000000000000000000000000000000000000..a395fb30c2b30aea4922406b8216adc999cb3aac
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/SessionOverlay.java
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,356 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -16412,7 +16687,7 @@ index 0000000000000000000000000000000000000000..cbd3d39382f796fb93eb2bf67c4d03e9
 +    private final SessionTraffic traffic=new SessionTraffic();
 +    private final TrackpadInput mouse;
 +    private final TextView stats, pad;
-+    private int statsOffset,inlineMeterEnd=-1,inlineMeterWidth;
++    private int statsOffset,inlineMeterEnd=-1,inlineMeterWidth,inlineMeterHeight;
 +    private final Button mouseSwitch;
 +    private boolean fullMode;
 +    private final boolean customStats;
@@ -16621,10 +16896,26 @@ index 0000000000000000000000000000000000000000..cbd3d39382f796fb93eb2bf67c4d03e9
 +        compact=value;
 +        stats.setMaxLines(compact?2:Integer.MAX_VALUE);
 +        stats.setEllipsize(compact?android.text.TextUtils.TruncateAt.END:null);
-+        stats.setMinHeight(compact?dp(42):0);
++        stats.setMinHeight(compact?dp(34):0);
 +        stats.setGravity(Gravity.CENTER_VERTICAL);
 +        render(traffic.snapshot());
 +    }
++    private String inlineSummary(SessionTraffic.Snapshot value,String timing) {
++        String down="↓ "+rate(value.downBytesPerSecond).replace(" ","");
++        String up="↑ "+rate(value.upBytesPerSecond).replace(" ","");
++        String total="共 "+SessionTraffic.formatBytes((double)value.upBytes+value.downBytes).replace(" ","");
++        String refresh=timing.split(" · ",2)[0].replace("更新 ","").replace(" 次/秒","次/秒");
++        int limit=inlineMeterWidth-stats.getPaddingLeft()-stats.getPaddingRight()-dp(2);
++        String rates=down+"   "+up;
++        String all=rates+"    "+total+(refresh.isEmpty()?"":"    "+refresh);
++        // Preserve the two rates on short phones. All details are available
++        // from a tap and from accessibility, regardless of the current width.
++        if(stats.getPaint().measureText(all)<=limit)return all;
++        if(stats.getPaint().measureText(rates+"    "+total)<=limit)return rates+"    "+total;
++        if(stats.getPaint().measureText(rates)<=limit)return rates;
++        return down+"\n"+up;
++    }
++
 +    private void render(SessionTraffic.Snapshot value) {
 +        trafficInfo="↓ "+rate(value.downBytesPerSecond)+"    ↑ "+rate(value.upBytesPerSecond)+
 +                "\n累计 ↓ "+SessionTraffic.formatBytes(value.downBytes)+"    ↑ "+SessionTraffic.formatBytes(value.upBytes);
@@ -16632,7 +16923,9 @@ index 0000000000000000000000000000000000000000..cbd3d39382f796fb93eb2bf67c4d03e9
 +            String timing=delivery==null?"":delivery.sample();
 +            if(!timing.isEmpty())trafficInfo=timing+"\n"+trafficInfo;
 +            String first=summary.isEmpty()?info:summary;
-+            if (compact && !summary.isEmpty()) {
++            if(compact && inlineMeterWidth>0) {
++                stats.setText(summary.isEmpty()&&!first.isEmpty()?first:inlineSummary(value,timing));
++            } else if (compact && !summary.isEmpty()) {
 +                // Keep the desktop readable, including the top-left of an editor.
 +                // The full format, latency and cumulative split remain in details().
 +                String current="↓ "+rate(value.downBytesPerSecond)+"   ↑ "+rate(value.upBytesPerSecond);
@@ -16643,7 +16936,8 @@ index 0000000000000000000000000000000000000000..cbd3d39382f796fb93eb2bf67c4d03e9
 +            stats.setText(trafficInfo+"\n"+(value.running?"本次应用流量":started?"本次已结束":"等待连接")+
 +                    " · 点选流量方案"+(info.isEmpty()?"":"\n"+info)+(transportInfo.isEmpty()?"":"\n"+transportInfo));
 +        }
-+        stats.setContentDescription(stats.getText()+(customStats?"。点击查看连接状态及用量明细":"。点击选择下次连接的流量方案"));
++        stats.setContentDescription(customStats?details()+"。点击查看连接状态及用量明细":
++                stats.getText()+"。点击选择下次连接的流量方案");
 +    }
 +    String details() {
 +        return (summary.isEmpty()?"":summary+"\n")+(info.isEmpty()?"":info+"\n")+
@@ -16681,19 +16975,24 @@ index 0000000000000000000000000000000000000000..cbd3d39382f796fb93eb2bf67c4d03e9
 +    void desktopInsets(int top,int meterEnd,int meterWidth) {
 +        FrameLayout.LayoutParams target=(FrameLayout.LayoutParams)pad.getLayoutParams();
 +        if(target.topMargin!=top){target.topMargin=top;pad.setLayoutParams(target);}
-+        if(inlineMeterEnd==meterEnd&&inlineMeterWidth==meterWidth)return;
++        if(inlineMeterEnd==meterEnd&&inlineMeterWidth==meterWidth&&inlineMeterHeight==top)return;
++        inlineMeterHeight=top;
 +        inlineMeterEnd=meterEnd;
 +        inlineMeterWidth=meterWidth;
 +        boolean inline=meterWidth>0;
-+        FrameLayout.LayoutParams slot=new FrameLayout.LayoutParams(inline?meterWidth:-2,inline?dp(48):-2,
++        FrameLayout.LayoutParams slot=new FrameLayout.LayoutParams(inline?meterWidth:-2,inline?top:-2,
 +                Gravity.TOP|(inline?Gravity.END:Gravity.START));
 +        slot.setMarginStart(inline?0:dp(8));
 +        slot.setMarginEnd(inline?meterEnd:0);
 +        slot.topMargin=inline?0:dp(8)+statsOffset;
 +        stats.setLayoutParams(slot);
 +        stats.setBackground(inline?new android.graphics.drawable.ColorDrawable(0xff101820):background(0xDF12212C));
-+        stats.setTextColor(inline?0xffd6ecef:Color.WHITE);
++        stats.setTextColor(inline?0xffb0c5d2:Color.WHITE);
++        stats.setIncludeFontPadding(!inline);
++        int px=dp(inline?4:8), py=dp(inline?0:5);
++        stats.setPadding(px,py,px,py);
 +        stats.setGravity(Gravity.CENTER_VERTICAL|(inline?Gravity.END:Gravity.START));
++        render(traffic.snapshot());
 +    }
 +    public void setHidden(boolean value) {
 +        if (closed) return;
@@ -19929,10 +20228,10 @@ index 0000000000000000000000000000000000000000..bd2889a963ee095a3550b13c4c7e2e8a
 +}
 diff --git a/app/src/main/java/com/limelight/control/TrackpadInput.java b/app/src/main/java/com/limelight/control/TrackpadInput.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..375bbcdceb5b836dc5f3f7f0e6f43b03ccf29687
+index 0000000000000000000000000000000000000000..2887fc5530fd7de39edf794b865be584e740ad7c
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TrackpadInput.java
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,302 @@
 +package com.limelight.control;
 +
 +/** UI-thread-only relative trackpad state, with coordinates expressed in dp. */
@@ -19957,6 +20256,7 @@ index 0000000000000000000000000000000000000000..375bbcdceb5b836dc5f3f7f0e6f43b03
 +    private int[] pointers = new int[0];
 +    private boolean multiTouch, scrolling;
 +    private static final int DRAG_ARM_MS = 180;
++    private static final int PAD_HOLD_MS = 500;
 +    private static final float FULL_SLOP_DP = 4f;
 +    private static final float WHEEL_START_DP = 8f;
 +    private boolean fullScreen, rightTap, pinching;
@@ -19997,6 +20297,7 @@ index 0000000000000000000000000000000000000000..375bbcdceb5b836dc5f3f7f0e6f43b03
 +    /** Whether a long-press gesture or explicit drag latch currently owns LEFT. */
 +    public boolean isDragging() { return latchDrag || gestureDrag; }
 +    boolean isActive() { return active; }
++    boolean isFullScreen() { return fullScreen; }
 +    int trackedFingers() {
 +        return suppressed || (multiTouch && pointers.length == 1) ? 0 : pointers.length;
 +    }
@@ -20065,7 +20366,7 @@ index 0000000000000000000000000000000000000000..375bbcdceb5b836dc5f3f7f0e6f43b03
 +                // at the first significant delta, before moving the host cursor.
 +                if (dx * dx + dy * dy <= FULL_SLOP_DP * FULL_SLOP_DP) return;
 +                tapEligible = false;
-+                if (timeMs - startTime >= DRAG_ARM_MS && tapButton == LEFT) {
++                if (timeMs - startTime >= longPressDelayMs() && tapButton == LEFT) {
 +                    gestureDrag = true;
 +                    syncButtons();
 +                }
@@ -20165,11 +20466,23 @@ index 0000000000000000000000000000000000000000..375bbcdceb5b836dc5f3f7f0e6f43b03
 +        return tap;
 +    }
 +
++    int longPressDelayMs() { return fullScreen ? DRAG_ARM_MS : PAD_HOLD_MS; }
++
++    boolean waitingForHold() {
++        return ready && active && !suppressed && tapEligible && tapButton == LEFT
++                && pointers.length == 1 && !anyHeld();
++    }
++
++    // The desktop arms on a quiet hold. It still presses LEFT only on movement.
++    // A motion event can commit the drag before the UI timer is dispatched.
++    boolean holdRecognized(long timeMs) {
++        return gestureDrag || (waitingForHold() && timeMs >= startTime
++                && timeMs - startTime >= longPressDelayMs());
++    }
++
 +    /** Called by the View's long-press timer as well as movement events. */
 +    public void advanceTime(long timeMs) {
-+        if (fullScreen) return;
-+        if (!ready || !active || suppressed || !tapEligible || tapButton != LEFT || pointers.length != 1
-+                || timeMs < startTime || timeMs - startTime < 500 || gestureDrag) return;
++        if (fullScreen || gestureDrag || !holdRecognized(timeMs)) return;
 +        tapEligible = false;
 +        gestureDrag = true;
 +        syncButtons();
@@ -20223,15 +20536,16 @@ index 0000000000000000000000000000000000000000..375bbcdceb5b836dc5f3f7f0e6f43b03
 +}
 diff --git a/app/src/main/java/com/limelight/control/TrackpadTouch.java b/app/src/main/java/com/limelight/control/TrackpadTouch.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4177be323bbdfb2563ced40ccb558ea65c33346
+index 0000000000000000000000000000000000000000..a0d29b5f0af5a8acf284392ffbbd35cfb413057b
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/TrackpadTouch.java
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,199 @@
 +package com.limelight.control;
 +
 +import android.graphics.Canvas;
 +import android.graphics.Paint;
 +import android.os.SystemClock;
++import android.view.HapticFeedbackConstants;
 +import android.view.MotionEvent;
 +import android.view.View;
 +
@@ -20242,6 +20556,7 @@ index 0000000000000000000000000000000000000000..e4177be323bbdfb2563ced40ccb558ea
 +    private final TrackpadInput input;
 +    private final float density;
 +    private final Runnable longPress;
++    private boolean signalled;
 +    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 +    private final Trace[] traces = {new Trace(), new Trace(), new Trace()};
 +    private int visible;
@@ -20254,12 +20569,25 @@ index 0000000000000000000000000000000000000000..e4177be323bbdfb2563ced40ccb558ea
 +        this.input = input;
 +        density = view.getResources().getDisplayMetrics().density;
 +        paint.setStrokeCap(Paint.Cap.ROUND);
-+        longPress = () -> input.advanceTime(SystemClock.uptimeMillis());
++        longPress = () -> {
++            long now = SystemClock.uptimeMillis();
++            input.advanceTime(now);
++            signalHold(now);
++        };
++    }
++
++    private void signalHold(long time) {
++        if (signalled || !input.holdRecognized(time)) return;
++        signalled = true;
++        // Use the platform preference. Do not retry when haptics are disabled.
++        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
++        view.invalidate();
 +    }
 +
 +    void cancel() {
 +        view.removeCallbacks(longPress);
 +        input.cancelAll();
++        signalled = false;
 +        visible = 0;
 +        view.invalidate();
 +    }
@@ -20277,7 +20605,11 @@ index 0000000000000000000000000000000000000000..e4177be323bbdfb2563ced40ccb558ea
 +            case MotionEvent.ACTION_DOWN:
 +                view.requestUnbufferedDispatch(event);
 +                input.begin(event.getPointerId(0), event.getX()/density, event.getY()/density, time, button);
-+                view.postDelayed(longPress, 500);
++                signalled = false;
++                if (input.waitingForHold()) {
++                    long elapsed = Math.max(0, SystemClock.uptimeMillis() - time);
++                    view.postDelayed(longPress, Math.max(0, input.longPressDelayMs() - elapsed));
++                }
 +                break;
 +            case MotionEvent.ACTION_POINTER_DOWN:
 +                pass(event, -1, true);
@@ -20289,6 +20621,7 @@ index 0000000000000000000000000000000000000000..e4177be323bbdfb2563ced40ccb558ea
 +                break;
 +            case MotionEvent.ACTION_MOVE:
 +                pass(event, -1, false);
++                signalHold(time);
 +                break;
 +            case MotionEvent.ACTION_UP:
 +                pass(event, -1, false);
@@ -20368,6 +20701,8 @@ index 0000000000000000000000000000000000000000..e4177be323bbdfb2563ced40ccb558ea
 +        }
 +
 +        boolean draw(Canvas canvas, long now, int color, float opacity) {
++            boolean desktop = input.isFullScreen();
++            boolean armed = signalled && visible == 1;
 +            paint.setStyle(Paint.Style.STROKE);
 +            paint.setColor(color);
 +            int cur = head;
@@ -20376,22 +20711,29 @@ index 0000000000000000000000000000000000000000..e4177be323bbdfb2563ced40ccb558ea
 +                if (weight <= 0) { size = i; break; }
 +                int prev = (cur + CAPACITY - 1) % CAPACITY;
 +                paint.setAlpha((int)(170 * weight * opacity));
-+                paint.setStrokeWidth((2 + 6 * weight) * density);
++                paint.setStrokeWidth((desktop ? 1.5f + 3.5f * weight : 2 + 6 * weight) * density);
 +                canvas.drawLine(x[cur], y[cur], x[prev], y[prev], paint);
 +                cur = prev;
 +            }
-+            float radius = (visible == 1 ? 24 : 20) * density;
-+            paint.setStrokeWidth(4 * density);
++            float radius = (desktop ? (visible == 1 ? 15 : 12) : (visible == 1 ? 24 : 20)) * density;
++            paint.setStrokeWidth((desktop ? 3 : 4) * density);
 +            paint.setColor(0xff0c1721);
 +            paint.setAlpha((int)(112 * opacity));
 +            canvas.drawCircle(x[head], y[head], radius, paint);
 +            paint.setColor(color);
 +            paint.setAlpha((int)(245 * opacity));
-+            paint.setStrokeWidth(2 * density);
++            paint.setStrokeWidth((desktop && !armed ? 1.5f : 2) * density);
 +            canvas.drawCircle(x[head], y[head], radius, paint);
++            // A second ring is the same one-shot cue for devices with haptics off.
++            if (armed) {
++                paint.setColor(0xffffffff);
++                paint.setStrokeWidth(1.5f * density);
++                canvas.drawCircle(x[head], y[head], radius - 4 * density, paint);
++            }
 +            paint.setStyle(Paint.Style.FILL);
-+            canvas.drawCircle(x[head], y[head], 4 * density, paint);
-+            paint.setAlpha((int)(42 * opacity));
++            canvas.drawCircle(x[head], y[head], (desktop ? 2.5f : 4) * density, paint);
++            paint.setColor(color);
++            paint.setAlpha((int)((desktop ? 25 : 42) * opacity));
 +            canvas.drawCircle(x[head], y[head], radius, paint);
 +            return size > 1;
 +        }

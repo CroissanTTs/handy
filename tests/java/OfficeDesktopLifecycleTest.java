@@ -28,7 +28,17 @@ public final class OfficeDesktopLifecycleTest {
                 public void setColor(int value) {} public void setStrokeWidth(float value) {}
             }
             """);
-        sources.put("android/graphics/Path.java", "package android.graphics; public class Path { public float x,y; public int curves;public void reset() {curves=0;} public void quadTo(float a,float b,float c,float d){curves++;} public void moveTo(float x,float y) {this.x=x;this.y=y;} public void lineTo(float x,float y) {} public void close() {} }");
+        sources.put("android/graphics/Path.java", """
+            package android.graphics; public class Path {
+                public float x,y,left,top,right,bottom;public int curves,segments;public boolean straight;
+                public void reset(){curves=segments=0;straight=false;}
+                public void moveTo(float x,float y){this.x=left=right=x;this.y=top=bottom=y;}
+                private void add(float a,float b){left=Math.min(left,a);top=Math.min(top,b);right=Math.max(right,a);bottom=Math.max(bottom,b);}
+                public void quadTo(float a,float b,float c,float d){segments++;curves++;add(a,b);add(c,d);}
+                public void lineTo(float a,float b){if(segments++==0)straight=true;add(a,b);}
+                public void close(){}
+            }
+            """);
         sources.put("android/graphics/Rect.java", "package android.graphics; public class Rect { public final int left,top,right,bottom; public Rect(int l,int t,int r,int b) { left=l;top=t;right=r;bottom=b; } }");
         sources.put("android/graphics/Bitmap.java", """
             package android.graphics;
@@ -116,9 +126,18 @@ public final class OfficeDesktopLifecycleTest {
                     for(int y=0;y<target.getHeight();y++)for(int x=0;x<target.getWidth();x++)
                         if(visible(x,y)) target.pixels[y*target.getWidth()+x]=color;
                 }
-                public float cursorX,cursorY;public int curves;
+                public float cursorX,cursorY,cursorWidth,cursorHeight;public int curves;
                 public boolean filtered;
-                public void drawPath(Path path,Paint paint) {cursorX=path.x;cursorY=path.y;curves=path.curves;}
+                public int shapes;
+                public void drawPath(Path path,Paint paint) {
+                    if(shapes++%2==0){
+                        cursorX=path.x;cursorY=path.y;curves=path.curves;
+                        if(!path.straight||path.left!=path.x||path.top!=path.y)
+                            throw new AssertionError("outer tip must start exactly at the hotspot with a straight edge");
+                        cursorWidth=path.right-path.x;cursorHeight=path.bottom-path.y;
+                    } else if(!path.straight||path.x<=cursorX||path.y<=cursorY)
+                        throw new AssertionError("white core should follow tip inside the dark rim");
+                }
                 public void drawCircle(float x,float y,float radius,Paint paint) {}
                 public void drawBitmap(Bitmap source,float x,float y,Paint paint) {
                     filtered=paint.filtered;
@@ -225,7 +244,21 @@ public final class OfficeDesktopLifecycleTest {
                     near(video.tx+300*video.sx,325);near(video.ty+250*video.sy,278);
                     Canvas trace=new Canvas(null);
                     cursor.onDraw(trace);near(trace.cursorX,325);near(trace.cursorY,278);
-                    if(trace.curves<5)throw new AssertionError("arrow tip, shoulders and heel need rounded corners at the original hotspot");
+                    check(trace.curves>=3&&trace.shapes==2,"sharp tip, curved shoulders and heel, with a high contrast rim");
+                    float baseWidth=trace.cursorWidth,baseHeight=trace.cursorHeight;
+                    check(baseWidth>10&&baseWidth<=13.25f&&baseHeight>13&&baseHeight<=16&&cursor.pointerSize()==1,"compact default size");
+                    int stableSize=cursor.invalidations;
+                    cursor.setPointerSize(1);
+                    check(cursor.invalidations==stableSize,"same size is not a frame change");
+                    for(int option:new int[]{0,2,-1,99,1}) {
+                        cursor.setPointerSize(option);
+                        cursor.onDraw(trace);
+                        float factor=option==0?.8f:option==2?1.33f:1;
+                        near(trace.cursorX,325);near(trace.cursorY,278);
+                        near(trace.cursorWidth,baseWidth*factor);near(trace.cursorHeight,baseHeight*factor);
+                        check(cursor.pointerSize()==(option==0||option==2?option:1),"unknown preference uses default");
+                        near(video.sx,2);near(video.sy,2);
+                    }
                     cursor.reading(true);
                     cursor.onDraw(trace);
                     near(trace.cursorX,video.tx+300*video.sx);near(trace.cursorY,video.ty+250*video.sy);
