@@ -1,6 +1,54 @@
 import SwiftUI
 import OfficeDisplayCore
 
+/// Same order as the Android input dock. Copy and paste are shortcuts
+/// *on the target*, never an implicit local clipboard transfer.
+enum RemoteEditingKey: String, CaseIterable {
+    case copy, paste, escape, tab, undo, left, right, up, down
+    case selectAll, cut, save, backward, delete, enter
+
+    var title: String {
+        switch self {
+        case .copy: return "复制"
+        case .paste: return "粘贴"
+        case .escape: return "Esc"
+        case .tab: return "Tab"
+        case .undo: return "撤销"
+        case .left: return "←"
+        case .right: return "→"
+        case .up: return "↑"
+        case .down: return "↓"
+        case .selectAll: return "全选"
+        case .cut: return "剪切"
+        case .save: return "保存"
+        case .backward: return "退格"
+        case .delete: return "删除"
+        case .enter: return "回车"
+        }
+    }
+
+    func codes(mac: Bool) -> [Int] {
+        let modifier = mac ? 91 : 17
+        switch self {
+        case .copy: return [modifier, 67]
+        case .paste: return [modifier, 86]
+        case .escape: return [27]
+        case .tab: return [9]
+        case .undo: return [modifier, 90]
+        case .left: return [37]
+        case .right: return [39]
+        case .up: return [38]
+        case .down: return [40]
+        case .selectAll: return [modifier, 65]
+        case .cut: return [modifier, 88]
+        case .save: return [modifier, 83]
+        case .backward: return [8]
+        case .delete: return [46]
+        case .enter: return [13]
+        }
+    }
+}
+
 /// Keep shortcut names and the actual wire keys together for both Apple clients.
 private struct RemoteShortcut: Identifiable {
     let id, title, hint: String
@@ -15,12 +63,11 @@ private struct RemoteShortcut: Identifiable {
 
     static func common(mac: Bool) -> [Self] {
         let key = mac ? "⌘" : "Ctrl+"
-        let modifier = mac ? 91 : 17
         return [
-            Self("copy", "远端复制", key + "C", [modifier, 67]),
-            Self("paste", "远端粘贴", key + "V", [modifier, 86]),
-            Self("undo", "撤销", key + "Z", [modifier, 90]),
-            Self("save", "保存", key + "S", [modifier, 83]),
+            Self("copy", "远端复制", key + "C", RemoteEditingKey.copy.codes(mac: mac)),
+            Self("paste", "远端粘贴", key + "V", RemoteEditingKey.paste.codes(mac: mac)),
+            Self("undo", "撤销", key + "Z", RemoteEditingKey.undo.codes(mac: mac)),
+            Self("save", "保存", key + "S", RemoteEditingKey.save.codes(mac: mac)),
             Self("switch", mac ? "切换应用" : "切换窗口", mac ? "⌘Tab" : "Alt+Tab", [mac ? 91 : 18, 9]),
             mac ? Self("search", "系统搜索", "⌘Space", [91, 32]) : Self("desktop", "显示桌面", "Win+D", [91, 68])
         ]

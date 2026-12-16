@@ -855,11 +855,11 @@ final class Remote: ObservableObject {
         switch edit {
         case let .commit(text):
             session.input(try ActionRecipe.textInput(text, textOnly: mode == .text))
-        case .enter where mode == .text:
+        case .key(.enter) where mode == .text:
             session.input(.text("\n"))
-        case .enter, .backward:
+        case let .key(key):
             guard mode != .text else { throw ActionRecipe.Failure.textOnly }
-            PCKeys.chord([edit == .enter ? 13 : 8]).forEach(session.input)
+            PCKeys.chord(key.codes(mac: features?.macOS == true)).forEach(session.input)
         }
         return true
     }

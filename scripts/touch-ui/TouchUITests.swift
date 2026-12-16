@@ -444,6 +444,59 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testDirectKeysStayAttachedAcrossRotation() throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let original = device.orientation
+        device.orientation = .portrait
+        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 8))
+        quick.tap()
+        app.buttons["虚拟键盘"].firstMatch.tap()
+        let live = app.textFields["desktop.directField"].firstMatch
+        let finish = app.buttons["desktop.directFinish"].firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: 4))
+        live.tap()
+        let tab = app.buttons["directKey.tab"].firstMatch
+        let events = app.staticTexts["fixture.events"].firstMatch
+        if !tab.waitForExistence(timeout: 4) && !app.keyboards.firstMatch.exists {
+            throw XCTSkip("Software keyboard unavailable. Check the accessory on a device.")
+        }
+        XCTAssertTrue(tab.isHittable)
+        XCTAssertFalse(events.exists)
+        XCTAssertFalse(quick.exists)
+        for (landscape, count) in [(true, "2"), (false, "4")] {
+            device.orientation = landscape ? .landscapeLeft : .portrait
+            let ready = NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == landscape && tab.isHittable &&
+                    live.isHittable && finish.isHittable && app.frame.contains(finish.frame)
+            }
+            let settled = XCTNSPredicateExpectation(predicate: ready, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 7), .completed)
+            XCTAssertFalse(tab.frame.intersects(finish.frame))
+            XCTAssertGreaterThanOrEqual(tab.frame.height, 44)
+            tab.tap()
+            XCTAssertTrue(events.waitForExistence(timeout: 3))
+            XCTAssertEqual(events.label, count)
+        }
+        let row = app.scrollViews["desktop.directKeys"].firstMatch
+        let enter = app.buttons["directKey.enter"].firstMatch
+        for _ in 0..<4 where !enter.isHittable { row.swipeLeft() }
+        XCTAssertTrue(enter.isHittable)
+        enter.tap()
+        XCTAssertEqual(events.label, "6")
+        finish.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 4))
+        XCTAssertFalse(live.exists)
+        XCTAssertFalse(tab.exists)
+        XCTAssertEqual(events.label, "6")
+    }
+
+    @MainActor
     func testDirectTypingKeepsSeparateDraft() {
         directTyping(ios15: false)
     }
@@ -470,6 +523,8 @@ final class TouchUITests: XCTestCase {
         let live = app.textFields["desktop.directField"].firstMatch
         XCTAssertTrue(live.waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["desktop.directBackward"].exists)
+        XCTAssertFalse(app.buttons["directKey.tab"].exists)
+        XCTAssertFalse(app.scrollViews["desktop.directKeys"].exists)
         live.tap()
         live.typeText("x")
         XCTAssertTrue(app.staticTexts["fixture.directAccepted"].firstMatch.waitForExistence(timeout: 3))

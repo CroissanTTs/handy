@@ -58,6 +58,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkInvitationAndRouting()
         try checkInterruptedInputMenu()
         try directKeyboard()
+        try directPanel()
         for (width, height) in [(320, 568), (390, 763), (507, 730), (744, 320), (834, 1194), (1194, 834)] {
             print("Checking UIKit file controls at \(width) × \(height)")
             try fileControls(CGSize(width: width, height: height))
@@ -145,6 +146,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   !remote.sendShortcut([17, 67], generation: menu),
                   remote.prepareBatch(generation: menu) == nil,
                   remote.beginActions(at: .voice, generation: menu) == nil,
+                  try !remote.sendDirect(.key(.paste), generation: menu),
                   try !remote.sendDraft("stale", generation: menu),
                   sink.edits?.isEmpty == true else {
                 throw Failure(detail: "An old input menu crossed the authorization boundary")
@@ -153,6 +155,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.fixtureEvent(.features(granted))
         remote.fixtureEvent(.frame(frame))
         guard remote.canInput else { throw Failure(detail: "Missing initial input grant") }
+        guard remote.beginDirectTyping(generation: remote.inputGeneration) else {
+            throw Failure(detail: "Missing direct keyboard grant")
+        }
+        let interruptedKeys = remote.inputGeneration
+        remote.fixtureEvent(.features(revoked))
+        try blocked(interruptedKeys)
+        remote.fixtureEvent(.features(granted))
+        try blocked(interruptedKeys)
+        guard remote.beginDirectTyping(generation: remote.inputGeneration) else {
+            throw Failure(detail: "Could not restart direct editor after authorization")
+        }
+        let replacedDisplay = remote.inputGeneration
+        remote.fixtureEvent(.displayPending)
+        try blocked(replacedDisplay)
+        remote.fixtureEvent(.frame(frame))
+        try blocked(replacedDisplay)
         let firstMenu = remote.inputGeneration
         guard remote.beginShortcuts(generation: firstMenu) else { throw Failure(detail: "No shortcut panel") }
         let firstPanel = remote.inputGeneration
@@ -174,8 +192,21 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard remote.needsResume else { throw Failure(detail: "Recovered without confirmation") }
         try blocked(remote.inputGeneration)
         remote.resumeInput()
+        try blocked(interruptedKeys)
         try blocked(secondMenu)
         try blocked(secondPanel)
+        guard remote.beginDirectTyping(generation: remote.inputGeneration) else {
+            throw Failure(detail: "No new editor after resume")
+        }
+        let beforeDrop = remote.inputGeneration
+        remote.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "editor interrupted"))
+        try blocked(beforeDrop)
+        remote.fixtureEvent(.features(granted))
+        remote.fixtureEvent(.frame(frame))
+        remote.fixtureEvent(.restored(PCRecoveryReport(interruptions: 2, attempts: 2, elapsedMS: 2020)))
+        try blocked(beforeDrop)
+        remote.resumeInput()
+        try blocked(beforeDrop)
         guard let fresh = remote.prepareBatch(generation: remote.inputGeneration),
               try remote.sendDraft("fresh", generation: fresh), sink.edits == [.text("fresh")] else {
             throw Failure(detail: "Expected exactly one confirmed edit after resuming")
@@ -272,6 +303,39 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             return true
         }
         field.frame = CGRect(x: 0, y: 0, width: 240, height: 44)
+        guard let strip = field.inputAccessoryView as? UIScrollView else {
+            throw Failure(detail: "Missing direct keyboard shortcuts")
+        }
+        let plain = DirectTextField(allowDeletion: false, onFocusLost: {}, active: { _ in true }) { _ in false }
+        guard plain.inputAccessoryView == nil, plain.rightView == nil else {
+            throw Failure(detail: "Editing keys exposed in text-only mode")
+        }
+        guard strip.bounds.height >= 44 else { throw Failure(detail: "Direct shortcut bar is too short") }
+        func buttons(_ field: DirectTextField) throws -> [UIButton] {
+            let row = field.inputAccessoryView?.subviews.compactMap { $0 as? UIStackView }.first
+            let keys = row?.arrangedSubviews.compactMap { $0 as? UIButton } ?? []
+            guard keys.map({ $0.configuration?.title }) == ["复制", "粘贴", "Esc", "Tab", "撤销", "←", "→", "↑", "↓",
+                                                          "全选", "剪切", "保存", "退格", "删除", "回车"] else {
+                throw Failure(detail: "Wrong editing key order")
+            }
+            return keys
+        }
+        let keys = try buttons(field)
+        for width: CGFloat in [320, 568, 390, 844, 507, 834, 1194, 320] {
+            strip.frame.size.width = width
+            strip.layoutIfNeeded()
+            strip.setContentOffset(.zero, animated: false)
+            let rects = keys.map { $0.convert($0.bounds, to: strip) }
+            guard let first = rects.first, let last = rects.last, strip.bounds.contains(first),
+                  last.maxX >= width - 12,
+                  rects.allSatisfy({ $0.width >= 48 && $0.height >= 44 && $0.maxY <= strip.bounds.height }),
+                  zip(rects, rects.dropFirst()).allSatisfy({ $0.maxX < $1.minX }),
+                  strip.contentSize.width >= last.maxX, strip.contentSize.height <= strip.bounds.height
+            else { throw Failure(detail: "Shortcut hit areas at \(width) \(rects) \(strip.contentSize)") }
+            strip.scrollRectToVisible(last, animated: false)
+            guard strip.bounds.contains(last) else { throw Failure(detail: "Return scrolled out of reach") }
+        }
+        strip.setContentOffset(.zero, animated: false)
         func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         func mark(_ text: String) {
             field.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
@@ -280,9 +344,22 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         mark("zhong")
         guard field.markedTextRange != nil, edits.isEmpty else { throw Failure(detail: "Pinyin escaped") }
-        field.deleteBackward()
+        guard keys.filter(\.isEnabled).map(\.accessibilityIdentifier) == ["directKey.backward"] else {
+            throw Failure(detail: "Composing did not disable remote actions")
+        }
+        for button in keys {
+            let before = "enabled \(button.isEnabled), marked \(field.markedTextRange != nil), remaining \(field.text?.count ?? -1)"
+            button.sendActions(for: .touchUpInside)
+            guard edits.isEmpty else {
+                throw Failure(detail: "Composing action \(button.accessibilityIdentifier ?? "?") escaped, \(before), edits \(edits.count)")
+            }
+        }
         settle()
-        guard edits.isEmpty else { throw Failure(detail: "Composing backspace escaped") }
+        // UIKit may remove one character or the entire marked candidate.
+        guard edits.isEmpty, (field.text?.count ?? 0) < 5,
+              field.markedTextRange != nil || (field.text ?? "").isEmpty else {
+            throw Failure(detail: "Backspace edits \(edits.count), remaining \(field.text?.count ?? -1), marked \(field.markedTextRange != nil)")
+        }
         mark("中文🙂")
         field.unmarkText()
         field.sendActions(for: .editingChanged)
@@ -290,6 +367,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard edits == [.commit("中文🙂")], field.text == "" else {
             throw Failure(detail: "Candidate submission \(edits.count), marked \(field.markedTextRange != nil), units \(field.text?.utf16.count ?? -1)")
         }
+        guard keys.allSatisfy(\.isEnabled) else { throw Failure(detail: "Confirmed input still locked") }
         mark("quxiao")
         mark("")
         field.unmarkText()
@@ -300,10 +378,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         field.insertText("b")
         _ = field.delegate?.textFieldShouldReturn?(field)
         settle()
-        guard edits == [.commit("中文🙂"), .commit("a"), .commit("a"), .backward, .commit("b"), .enter]
+        guard edits == [.commit("中文🙂"), .commit("a"), .commit("a"), .key(.backward), .commit("b"), .key(.enter)]
         else { throw Failure(detail: "Repeated characters or return changed order") }
         field.insertText("discard")
         active = false
+        keys[1].sendActions(for: .touchUpInside)
         settle()
         active = true
         field.insertText("new")
@@ -311,6 +390,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard edits.last == .commit("new"), edits.count == 7 else { throw Failure(detail: "Lost focus retained text") }
         field.insertText("late")
         field.finish()
+        keys[3].sendActions(for: .touchUpInside)
         field.unmarkText()
         field.deleteBackward()
         settle()
@@ -327,15 +407,83 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         _ = invalid.delegate?.textFieldShouldReturn?(invalid)
         settle()
         invalid.deleteBackward()
+        let invalidKeys = try buttons(invalid)
+        invalidKeys[1].sendActions(for: .touchUpInside)
         _ = invalid.delegate?.textFieldShouldReturn?(invalid)
-        guard rejected.count == 1, !rejected.contains(.enter) else {
+        guard rejected.count == 1, invalidKeys.allSatisfy({ !$0.isEnabled }) else {
             throw Failure(detail: "Editing key followed an oversized submission")
         }
         invalid.insertText("OK")
         settle()
         (invalid.rightView as? UIButton)?.sendActions(for: .touchUpInside)
-        guard rejected.suffix(2) == [.commit("OK"), .backward] else { throw Failure(detail: "Delete button") }
+        guard rejected.suffix(2) == [.commit("OK"), .key(.backward)] else { throw Failure(detail: "Delete button") }
+        rejected.removeAll()
+        invalid.insertText("汉字")
+        for button in invalidKeys { button.sendActions(for: .touchUpInside) }
+        settle()
+        guard rejected == [.commit("汉字")] + RemoteEditingKey.allCases.map(DirectEdit.key) else {
+            throw Failure(detail: "Late candidate, missing or duplicate key")
+        }
+        print("UIKit 15 direct keys, 8 width changes, marked text, rejected edits and focus passed")
         print("UIKit marked text, confirmed insertion, cancellation, deletion and focus passed")
+    }
+
+    // The system keyboard, its candidate row and accessory can leave only
+    // one line for the app. Rotate a single editor without re-creating it.
+    private static func directPanel() throws {
+        let remote = Remote()
+        let sink = LayoutInput()
+        sink.edits = []
+        remote.attachFixture(sink)
+        remote.mode = .control
+        remote.features = try PCFeatures(platform: "macos", capabilities: ["input"])
+        remote.ready = true
+        guard remote.beginDirectTyping(generation: remote.inputGeneration) else {
+            throw Failure(detail: "No controller keyboard")
+        }
+        let generation = remote.inputGeneration
+        let host = UIHostingController(rootView: DirectTypingPanel(remote: remote, generation: generation)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .environment(\.sizeCategory, HandyLayout.exerciseIOS15 ? .accessibilityLarge : .large)
+            .ignoresSafeArea())
+        let container = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 410))
+        container.rootViewController = host
+        let root = host.view!
+        if root.superview == nil { container.addSubview(root) }
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer { root.removeFromSuperview(); container.rootViewController = nil }
+        var original: DirectTextField?
+        for (width, height) in [(390, 410), (844, 104), (568, 52), (320, 60), (744, 74), (834, 420), (390, 410)] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            container.frame = bounds
+            root.frame = bounds
+            root.setNeedsLayout()
+            root.layoutIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+            root.layoutIfNeeded()
+            var fields: [DirectTextField] = []
+            var frames: [String: CGRect] = [:]
+            func collect(_ view: UIView) {
+                if let field = view as? DirectTextField { fields.append(field) }
+                if let name = view.accessibilityIdentifier, name.hasPrefix("fixture.direct") {
+                    frames[name] = view.convert(view.bounds, to: root)
+                }
+                view.subviews.forEach(collect)
+            }
+            collect(root)
+            let limit = bounds.insetBy(dx: -1, dy: -1)
+            guard fields.count == 1, let input = fields.first, original == nil || original === input,
+                  let panel = frames["fixture.directPanel"], limit.contains(panel),
+                  let field = frames["fixture.directField"], let finish = frames["fixture.directFinish"],
+                  field.width >= 124, field.height >= 43, finish.height >= 43, finish.width >= 43,
+                  limit.contains(field), limit.contains(finish), !field.intersects(finish),
+                  remote.inputGeneration == generation, sink.edits?.isEmpty == true else {
+                throw Failure(detail: "Keyboard inset \(bounds.size), controls \(frames)")
+            }
+            original = input
+        }
+        print("UIKit one direct editor survived 7 keyboard inset and rotation layouts")
     }
 
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
@@ -716,6 +864,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   let field = frames["directField"], let finish = frames["directFinish"],
                   field.height >= 43, field.width >= 124, finish.width >= 43, finish.height >= 43,
                   fields.count == 1, (fields.first?.rightView != nil) == (mode != .text),
+                  (fields.first?.inputAccessoryView != nil) == (mode != .text),
                   panel.contains(field), panel.contains(finish), !field.intersects(finish),
                   frames["keyboard"] == nil, frames["pad"] == nil, frames["sender"] == nil, canvases.isEmpty
             else { throw Failure(detail: "Direct keyboard layout \(size) \(frames)") }
@@ -730,17 +879,35 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             remote.routedInput(.button(1, true))
             sink.edits = []
             guard try remote.sendDirect(.commit("中文🙂"), generation: key),
-                  try remote.sendDirect(.enter, generation: key) else { throw Failure(detail: "Direct input grant") }
+                  try remote.sendDirect(.key(.enter), generation: key) else { throw Failure(detail: "Direct input grant") }
             if mode == .text {
-                do {
-                    _ = try remote.sendDirect(.backward, generation: key)
-                    throw Failure(detail: "Text-only backspace")
-                } catch ActionRecipe.Failure.textOnly {}
+                for action in RemoteEditingKey.allCases where action != .enter {
+                    do {
+                        _ = try remote.sendDirect(.key(action), generation: key)
+                        throw Failure(detail: "Editing key accepted in text-only mode")
+                    } catch ActionRecipe.Failure.textOnly {}
+                }
                 guard sink.edits == [.text("中文🙂"), .text("\n")] else { throw Failure(detail: "Text-only packets") }
             } else {
-                guard try remote.sendDirect(.backward, generation: key),
+                guard try remote.sendDirect(.key(.backward), generation: key),
                       sink.edits == [.text("中文🙂"), .key(13, true), .key(13, false), .key(8, true), .key(8, false)]
                 else { throw Failure(detail: "Direct typing packets") }
+                for target in ["windows", "macos"] {
+                    remote.features = try PCFeatures(platform: target, capabilities: ["input", "input-v1"],
+                                                     splitMode: mode.displays ? mode : nil)
+                    let m = target == "macos" ? 91 : 17
+                    let codes = [[m, 67], [m, 86], [27], [9], [m, 90], [37], [39], [38], [40],
+                                 [m, 65], [m, 88], [m, 83], [8], [46], [13]]
+                    sink.edits = []
+                    for action in RemoteEditingKey.allCases {
+                        guard try remote.sendDirect(.key(action), generation: key) else {
+                            throw Failure(detail: "Direct editing key rejected")
+                        }
+                    }
+                    guard sink.edits == codes.flatMap(PCKeys.chord) else {
+                        throw Failure(detail: "Incorrect editing sequence for " + target)
+                    }
+                }
             }
             sink.edits = nil
             do {
@@ -752,12 +919,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             remote.endDirectTyping(generation: key)
             guard !remote.typingDirectly, remote.canInput,
                   try !remote.sendDirect(.commit("late"), generation: key),
+                  try !remote.sendDirect(.key(.paste), generation: key),
                   remote.beginDirectTyping(generation: remote.inputGeneration)
             else { throw Failure(detail: "Keyboard did not release input") }
             let second = remote.inputGeneration
             remote.sceneActivity(false)
             remote.sceneActivity(true)
-            guard !remote.typingDirectly, try !remote.sendDirect(.commit("late"), generation: second) else {
+            guard !remote.typingDirectly, try !remote.sendDirect(.commit("late"), generation: second),
+                  try !remote.sendDirect(.key(.save), generation: second) else {
                 throw Failure(detail: "Delayed keyboard after scene change")
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.07))
