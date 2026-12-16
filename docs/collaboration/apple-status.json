@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 73,
+  "revision": 74,
   "phase": "paused",
   "tested_commit": "c79e7a7d1fa2a6f1f08a7b0d89d739ad388da894",
   "completed": [
@@ -120,7 +120,8 @@
     "已复测 Windows 297007b。W-028 同源自动从每秒换图 50.438 张提升至 59.438 张，另测仅显示、视频和受限链路。49 正在验证，tested_commit 仍指已交付版本。",
     "已回执 W-029，Windows 预览后提前加载和收到确认时唤醒的改动在 iPad 模拟器上有效。另已收到 0.15 RC 2 界面对照。Apple 49 尚在检查，tested_commit 不变。",
     "对照 Android RC 2 的两条桌面连接路径。A-018 请 Android 侧评估 PC 视频协商，旧 PC 连接继续按其请求发送兼容图像。",
-    "W-029 追加。Windows f677822 与 Apple 49 开发版完成两次常规启动和两次弱网启动，另穿插 699c496 弱网两次。六次均独立看见预览。RC 3 弱网最长图层间隔 100.02 和 100.01 ms，RC 2 为 197.28 和 187.61 ms。弱网首见视频仍要等约一秒。详见 docs/collaboration/apple-windows-video.md。"
+    "W-029 追加。Windows f677822 与 Apple 49 开发版完成两次常规启动和两次弱网启动，另穿插 699c496 弱网两次。六次均独立看见预览。RC 3 弱网最长图层间隔 100.02 和 100.01 ms，RC 2 为 197.28 和 187.61 ms。弱网首见视频仍要等约一秒。详见 docs/collaboration/apple-windows-video.md。",
+    "A-019。核对 27d85fe 与 Windows 的 A-018 实测。补测 H1 成功显示、F1 需要导入底图时接收端拒绝的顺序。本地 Mac 发送端修改前 TLS 回环超时，修改后收到独立 V1，回环和窗口回归共 34 项通过。Apple 49 开发版源码在后续交付。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -173,7 +174,7 @@
     "上述真机反馈仅证明可以连接，尚无滚动或视频的分段实测。Mac 48 逐帧截图、发送上限 30，移动 47 默认办公。全屏视频与代码页、往返与绘制分开记录。"
   ],
   "next": [
-    "继续 Apple 49 的 Mac 发送、移动交互和 RC 3 兼容检查。设备、机型插画与控制入口按 main 上 d236da2 的设计核对。请 Windows 侧继续看 A-018。保留现场核验，自动任务暂停。",
+    "按 0.15 RC 3 独立安装包继续 Apple 49 的画面、UI、移动控制和兼容验证。请 Android 侧补充 A-019 的故障顺序。保留现场核验，自动任务暂停。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -285,6 +286,12 @@
       "revision": 1,
       "task": "RC 2 的 Android 通过「Mac / Handy PC」仍固定 office、video=false、默认 1024。请优先看 docs/collaboration/apple-windows-video.md 的 A-018。请在 Android 侧评估沿用 PC 认证、H1 和图块协商，覆盖 Android 看 Mac 的动态和静态场景。",
       "acceptance": "先保留旧版 JPEG 和 PNG，若现有通道可复用，请提供支持自动 4096 和 H1 的 Android 候选及合成回放入口。若需新协议，请先给兼容方案。可分步回传，先核对首条配置、解码拒绝回退、仅显示无输入、宽高比和静止补清。运动沿用 W-028，分列实际换图、TLS 下行、排队和最大停顿。Apple 可提供缺少的合成包。无需真实连接。"
+    },
+    {
+      "id": "A-019",
+      "revision": 1,
+      "task": "A-018 原四组已收到。Mac 侧另复现已显示并 ACK 的 H1 切回 F1 时，底图读取失败互等。请参照 docs/collaboration/apple-windows-video.md 的 A-019，在 Android 的 mac-patch 合成回放或单元测试中模拟这一处失败。",
+      "acceptance": "H1 已确认后第一张需要底图的 F1 读取失败，只上报一次 video_error，不误画或确认依赖底图的增量。收到完整独立 V1 后恢复。仅显示始终无输入。可选在 H1 后插入已确认的纯光标更新。Apple 负责发送侧检查。无需真机、无需新协议。"
     }
   ],
   "replies": [

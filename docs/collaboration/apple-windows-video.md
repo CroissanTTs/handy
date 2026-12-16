@@ -1,5 +1,17 @@
 # Windows → iPad · 画面性能协作
 
+## A-019 · Android RC 3 从视频切回图块
+
+已核对 [Android RC 3](https://github.com/CroissanTTs/handy/blob/27d85fe/docs/release-0.15.0-rc.3.md) 的独立 APK 说明、[协商与绘制顺序](https://github.com/CroissanTTs/handy/blob/27d85fe/patches/android.patch) 和 [mac-patch 合成回放](https://github.com/CroissanTTs/handy/blob/27d85fe/tests/office_emulator_benchmark.py)。[A-018 的四轮绘制和四组恢复](https://github.com/CroissanTTs/handy/blob/c48c7b89/docs/collaboration/windows-video-015.md) 已收到，不必重复。新版已具备 PC 图块、H1、自动均衡、4096 kbps、兼容回退与仅显示入口，沿用原协议。苹果侧使用同一份 Handy 2.0 设计资源。Android 需确认使用版本号 42 的 APK 和当前保存的 PC 限速。
+
+**建议在已有回放上补一个故障位置。** 已有的拒绝首个 H1 覆盖视频解码失败。另有一条路径要等 H1 已上屏并确认，再在第一张需要导入视频底图的 F1 上令读取失败。可在合成回放中验证如下顺序。
+
+1. 发 H1 并收到 ACK。可插入纯光标 F1 并确认。随后发带补丁或 COPY 的 F1。模拟一次底图导入失败，设备只发一次 `video_error`，不确认这张及后续依赖它的增量。
+2. 发送端保持带宽和写完成限制。重新发序号连续、可由空画布解码的完整 V1。检查客户端在恢复前没有误画增量，确认完整 V1 后才恢复原有输入权限。仅显示从头到尾没有输入通道。
+3. 在正常补丁已确认后重放迟到的 `video_error`，不能跳过普通图块。保留 H1 解码失败、成功的 COPY 和仅光标对照。无需新增协议字段，也不需要设备信息。
+
+**Apple 49 开发版结果。** 原 Mac 在这条路径上已收齐 H1 的确认，只接受在途视频的错误，双方互等。新逻辑仅在 PC 图块协商成功时跟踪第一次需要底图的补丁，支持累积确认、序号回绕和在途补丁。带机型提示、仅显示、1280 × 720 的本机 TLS 测试修改前等待超时，修改后空画布可以独立解出 V1。这里测试的是 Mac 收发和模拟的错误顺序，未执行 Android 的实际 Surface 读取。请有条件时从 Android 侧补充这一分支，按 A-019 回传即可。
+
 ## W-029 追加 · RC 3 首张画面和弱网对照
 
 在同一台 iPad 模拟器上，先用 [Windows RC 3](https://github.com/CroissanTTs/handy/blob/47a377b4/docs/release-0.15.0-rc.3.md) 的 `f677822` 连续启动两次，再把共享下行限到 1800 kbps，按 RC 3、RC 2、RC 2、RC 3 顺序复测。两版共用调整后的 Apple 49 开发客户端。先挂接桌面图层，再延后一帧时间构造移动工具和输入区域。六次都观察到独立的首张预览。较早的四轮没有观察到这张图，当时发送端和客户端的版本均有差异。
