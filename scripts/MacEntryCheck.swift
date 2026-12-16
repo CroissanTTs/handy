@@ -1259,16 +1259,58 @@ struct MacEntryCheck {
         // when state or capabilities change without recreating the desktop.
         let model = Remote()
         model.address = "example.invalid"
-        model.features = try PCFeatures(platform: "windows", capabilities: ["input", "clipboard-v1", "files-v1"])
+        model.features = try PCFeatures(platform: "windows", capabilities: ["input", "clipboard-v1", "files-v1", "reconfigure"])
         model.ready = true
         model.mode = .control
         model.controllerWindow = window
-        var toolbar: CGRect?
+        var controls = [String: CGRect]()
+        var toolbar: CGRect? { controls["macSessionBar"] }
         let desktop = show(Desktop(remote: model)
             .coordinateSpace(name: "mobileRoot")
-            .onPreferenceChange(MobileWidgetFrames.self) { toolbar = $0["macSessionBar"] })
+            .onPreferenceChange(MobileWidgetFrames.self) { controls = $0 })
+        func checkRow(_ expected: [String]) throws {
+            guard let bar = toolbar, desktop.bounds.insetBy(dx: -1, dy: -1).contains(bar) else {
+                throw Failure("Session row outside \(desktop.bounds): \(String(describing: toolbar))")
+            }
+            let names = controls.keys.filter { $0.hasPrefix("session.") }
+                .sorted { controls[$0]!.minX < controls[$1]!.minX }
+                .map { String($0.dropFirst("session.".count)) }
+            guard expected == names else {
+                throw Failure("Session row at \(desktop.bounds.width) pt: \(names), expected \(expected)")
+            }
+            guard let header = controls["macSessionHeader"], header.maxY <= bar.minY,
+                  desktop.bounds.insetBy(dx: -1, dy: -1).contains(header),
+                  let target = controls["header.target"], let status = controls["header.status"],
+                  status.width >= 54, status.maxX < target.minX, target.width >= 40 else {
+                throw Failure("Missing session status or target above the tools")
+            }
+            if let pad = controls["header.pad"] {
+                guard model.mode == .desktop, model.canInput, pad.width >= 45, pad.maxX < status.minX else {
+                    throw Failure("Unexpected or clipped local trackpad")
+                }
+            } else if model.mode == .desktop && model.canInput {
+                throw Failure("Missing local trackpad")
+            }
+            var last = bar.minX
+            // A compressed SwiftUI button can fit the row but render just an ellipsis.
+            let namedWidths: [String: CGFloat] = ["clipboard": 52, "files": 65, "computers": 46]
+            for item in names {
+                let titleWidth = desktop.bounds.width >= 800 ? namedWidths[item] ?? 20 : 20
+                let minimum: CGFloat = item == "disconnect" ? 42 : titleWidth
+                guard let rect = controls["session." + item],
+                      rect.minX >= last - 0.5, rect.width >= minimum, rect.height >= 18,
+                      bar.insetBy(dx: -1, dy: -1).contains(rect) else {
+                    throw Failure("Session row clipped \(item) at \(desktop.bounds.width) pt: \(String(describing: controls["session." + item]))")
+                }
+                last = rect.maxX
+            }
+        }
+        let common = ["files", "computers"]
+        let end = ["disconnect", "collapse"]
+        let desktopRow = ["picture", "keys", "clipboard", "actions"] + common + ["fullScreen"] + end
         settle(desktop)
         let button = try visible(desktop, "desktop.keyboard", "转发键盘 · ⌘ 对应 Ctrl")
+        try checkRow(["keys", "actions"] + common + end)
         guard button.intrinsicContentSize.width <= button.frame.width + 1 else {
             throw Failure("Clipped keyboard button")
         }
@@ -1276,16 +1318,19 @@ struct MacEntryCheck {
             model.mode = mode
             settle(desktop)
             guard find(desktop, "desktop.keyboard") == nil else { throw Failure("Restricted keyboard mode") }
+            try checkRow(mode == .view ? ["picture"] + common + ["fullScreen"] + end : ["actions"] + common + end)
         }
         model.mode = .desktop
         settle(desktop)
         guard model.waitingForDisplay, !model.canInput, find(desktop, "desktop.keyboard") == nil else {
             throw Failure("Controls available without a current canvas")
         }
+        try checkRow(["picture"] + common + ["fullScreen"] + end)
         let canvas = try SyntheticDesktop(compact: true).capture().image
         model.frame = PCFrame(sequence: 1, image: canvas, x: 7, y: 5, visible: true)
         settle(desktop)
         let actions = try visible(desktop, "desktop.actions", size.width >= 800 ? "组合与语音" : "操作")
+        try checkRow(desktopRow)
         let full = try visible(desktop, "desktop.fullScreen", "全屏")
         let actionsFrame = actions.convert(actions.bounds, to: desktop)
         let fullFrame = full.convert(full.bounds, to: desktop)
@@ -1296,9 +1341,10 @@ struct MacEntryCheck {
         }
         if size.width == 960 {
             NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
-            for width in [800, 799, 600, 960] {
+            for width in [900, 899, 800, 799, 600, 960] {
                 window.setContentSize(CGSize(width: width, height: 490))
                 settle(desktop)
+                try checkRow(desktopRow)
                 guard let bar = toolbar, bar.width > 0, desktop.bounds.insetBy(dx: -1, dy: -1).contains(bar),
                       let menu = find(desktop, "desktop.actions"), menu.title == (width >= 800 ? "组合与语音" : "操作"),
                       let exit = find(desktop, "desktop.fullScreen"), exit.title == "退出全屏",
@@ -1312,11 +1358,12 @@ struct MacEntryCheck {
             window.setContentSize(size)
             settle(desktop)
             _ = try visible(desktop, "desktop.fullScreen", "全屏")
-            print("Hidden Mac session resized across 800 / 799 / 600 / 960 pt in full-screen state")
+            print("Hidden Mac session resized across 900 / 899 / 800 / 799 / 600 / 960 pt in full-screen state")
         }
         model.mode = .view
         settle(desktop)
         guard find(desktop, "desktop.actions") == nil else { throw Failure("Actions visible in view only") }
+        try checkRow(["picture"] + common + ["fullScreen"] + end)
         _ = try visible(desktop, "desktop.fullScreen", "全屏")
         model.mode = .desktop
         settle(desktop)
@@ -1347,6 +1394,7 @@ struct MacEntryCheck {
         guard find(desktop, "desktop.keyboard") == nil, canvasView(desktop) == nil else {
             throw Failure("Missing input capability")
         }
+        try checkRow(["picture", "computers", "fullScreen"] + end)
         // The second pass uses the same MacHome and an in-memory listener instead
         // of a network service. Only this instance ever receives a Start click.
         let fake = TestListener()

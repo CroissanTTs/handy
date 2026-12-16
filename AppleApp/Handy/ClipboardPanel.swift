@@ -179,7 +179,11 @@ struct ClipboardPanel: View {
                     let runs: [PCClipboardValue.Run] = style == 0 ? [] : [.init(start: 0, length: text.utf16.count, style: style)]
                     try await channel.send(PCClipboardValue(text: text, runs: runs))
                     guard id == attempt, available else { return }
+                    #if os(macOS)
+                    message = "远端已写入。关闭面板后可用「键盘 → 远端粘贴」"
+                    #else
                     message = "远端已写入。关闭面板后可用「快捷键 → 远端粘贴」"
+                    #endif
                 } else {
                     let received = try await channel.fetchText()
                     guard id == attempt, available else { return }

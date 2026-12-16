@@ -530,7 +530,7 @@ private struct SessionFullScreen: View {
 
     var body: some View {
         MacAction(title: active ? "退出全屏" : "全屏",
-                  symbol: active ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                  symbol: active ? nil : "arrow.up.left.and.arrow.down.right",
                   id: "desktop.fullScreen") {
             guard let owner = remote.controllerWindow, owner.attachedSheet == nil else { return }
             owner.toggleFullScreen(nil)
@@ -548,10 +548,18 @@ private struct SessionFullScreen: View {
 }
 
 // Keep the toolbar and its open controls alive when crossing the width threshold.
-private struct SessionToolLabel: LabelStyle {
+private struct SessionToolLabel: LabelStyle, Equatable {
     let wide: Bool
+    private let symbols: Bool
+
+    init(width: CGFloat) {
+        wide = width >= 800
+        symbols = width >= 900
+    }
+
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if wide { Label(configuration).labelStyle(.titleAndIcon) }
+        if symbols { Label(configuration).labelStyle(.titleAndIcon) }
+        else if wide { Label(configuration).labelStyle(.titleOnly) }
         else { Label(configuration).labelStyle(.iconOnly) }
     }
 }
@@ -798,7 +806,7 @@ struct Desktop: View {
     @State private var inputHint = ""
     @State private var rightTiming = ""
     @State private var typing = false
-    @State private var wideTools = false
+    @State private var toolLabels = SessionToolLabel(width: 0)
     #endif
 
     #if HANDY_ENTRY_CHECK && (os(macOS) || targetEnvironment(macCatalyst))
@@ -874,20 +882,41 @@ struct Desktop: View {
                     .padding().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
             VStack(alignment: .trailing) {
-                Text(verbatim: remote.address)
-                    .font(.caption.bold()).lineLimit(1).truncationMode(.middle)
-                    .frame(maxWidth: 275, alignment: .trailing).privacySensitive()
-                HStack {
-                    if remote.isTemporary {
-                        Text("临时联调").font(.caption.bold()).foregroundStyle(.secondary)
-                    }
+                HStack(spacing: 10) {
                     if expanded {
-                        let generation = remote.inputGeneration
                         if remote.canInput && remote.mode == .desktop {
                             Button { pad.toggle() } label: {
                                 Label("触控板", systemImage: pad ? "hand.draw.fill" : "hand.draw")
                             }
                             .help(pad ? "收起触控板" : "显示触控板")
+                            .measuredForLayoutCheck("header.pad")
+                        }
+                        Button { stats.toggle() } label: {
+                            Label("连接状态", systemImage: stats ? "chart.bar.fill" : "chart.bar")
+                        }
+                        .help("连接状态、流量与延迟")
+                        .measuredForLayoutCheck("header.status")
+                        Divider().frame(height: 14)
+                    }
+                    Text(verbatim: remote.address)
+                        .font(.caption.bold()).lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: 275, alignment: .trailing).privacySensitive()
+                        .measuredForLayoutCheck("header.target")
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderless)
+                .measuredForLayoutCheck("macSessionHeader")
+                HStack(spacing: 5) {
+                    if remote.isTemporary {
+                        Text("临时联调").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                    if expanded {
+                        let generation = remote.inputGeneration
+                        if remote.mode.displays && !remote.isTemporary {
+                            pictureMenu
+                        }
+                        if showsKeyboardMenu {
+                            keyboardMenu
                         }
                         if remote.canExchangeClipboard {
                             Button { remote.beginActions(at: .clipboard, generation: generation) } label: {
@@ -895,28 +924,32 @@ struct Desktop: View {
                             }
                             .accessibilityIdentifier("desktop.clipboard")
                             .help("剪贴板 · 选择发送、粘贴或取回文字")
+                            .measuredForLayoutCheck("session.clipboard")
                         }
                         if remote.canInput && !remote.isTemporary {
-                            MacAction(title: wideTools ? "组合与语音" : "操作", symbol: "waveform",
+                            MacAction(title: toolLabels.wide ? "组合与语音" : "操作", symbol: "waveform",
                                       id: "desktop.actions") {
                                 remote.beginActions(generation: generation)
                             }
                             .help("组合操作与语音输入")
+                            .measuredForLayoutCheck("session.actions")
                         }
                         if remote.canOpenFiles {
-                            Button { remote.openFiles() } label: { Label("文件", systemImage: "folder") }
-                                .help("文件传输")
+                            Button { remote.openFiles() } label: {
+                                Label(toolLabels.wide ? "文件传输" : "文件", systemImage: "folder")
+                            }
+                            .help("文件传输")
+                            .measuredForLayoutCheck("session.files")
                         }
                         ControllerMenu(remote: remote)
-                        Button { stats.toggle() } label: {
-                            Label("连接状态", systemImage: stats ? "chart.bar.fill" : "chart.bar")
-                        }
-                        .help("连接状态、流量与延迟")
+                            .measuredForLayoutCheck("session.computers")
                         if remote.mode.displays {
                             SessionFullScreen(remote: remote)
+                                .measuredForLayoutCheck("session.fullScreen")
                             Divider().frame(height: 16)
                         }
                         Button("断开", role: .destructive) { remote.disconnect() }
+                            .measuredForLayoutCheck("session.disconnect")
                     }
                     Button { expanded.toggle() } label: {
                         if expanded {
@@ -926,8 +959,11 @@ struct Desktop: View {
                         }
                     }
                     .help(expanded ? "收起工具栏" : "显示工具栏")
-                }.labelStyle(SessionToolLabel(wide: wideTools))
-                    .measuredForLayoutCheck("macSessionBar")
+                    .measuredForLayoutCheck("session.collapse")
+                }
+                .labelStyle(toolLabels)
+                .fixedSize()
+                .measuredForLayoutCheck("macSessionBar")
                 if remote.needsResume {
                     Button(remote.isTemporary ? "确认是测试图，启用操作" : "已重连，继续控制") { remote.resumeInput() }
                         .buttonStyle(.borderedProminent)
@@ -974,21 +1010,6 @@ struct Desktop: View {
                                 .id(remote.inputGeneration)
                                 .frame(width: 184, height: 28)
                         }
-                        Menu("快捷键") {
-                            if remote.mode == .desktop {
-                                Section("键盘与鼠标") {
-                                    Toggle("持续按键直通", isOn: $physicalKeys)
-                                    Button("切换下一键直通  ⌘⌥K") { oneKeyRequest &+= 1 }
-                                        .disabled(!typing || physicalKeys)
-                                    Toggle("快速右键 · 按下即发，不支持右拖", isOn: $quickRight)
-                                }
-                                Divider()
-                            }
-                            RemoteShortcutItems(remote: remote)
-                            if !mac {
-                                Toggle("转发时将 ⌘ 映射为 Ctrl", isOn: $commandAsControl)
-                            }
-                        }.fixedSize()
                     }
                     if remote.mode != .desktop { textSender }
                 }
@@ -1021,9 +1042,9 @@ struct Desktop: View {
         #if os(macOS)
         .background {
             GeometryReader { area in
-                let wide = area.size.width >= 800
-                Color.clear.onAppear { wideTools = wide }
-                    .onChange(of: wide) { wideTools = $0 }
+                let labels = SessionToolLabel(width: area.size.width)
+                Color.clear.onAppear { toolLabels = labels }
+                    .onChange(of: labels) { toolLabels = $0 }
             }
         }
         .onChange(of: remote.inputGeneration) { _ in
@@ -1031,6 +1052,79 @@ struct Desktop: View {
             inputHint = ""
         }
         #endif
+    }
+
+    #if os(macOS)
+    private var showsKeyboardMenu: Bool {
+        remote.canInput && !remote.isTemporary && remote.mode != .text &&
+            remote.actionToken == nil && remote.fileTarget == nil
+    }
+
+    private var keyboardMenu: some View {
+        let generation = remote.inputGeneration
+        // AppKit can finish tracking an old menu after the session has changed.
+        func current(_ field: Binding<Bool>) -> Binding<Bool> {
+            Binding(get: { field.wrappedValue }, set: { value in
+                guard generation == remote.inputGeneration, showsKeyboardMenu else { return }
+                field.wrappedValue = value
+            })
+        }
+        return Menu {
+            if remote.mode == .desktop {
+                Section("键盘与鼠标") {
+                    Toggle("持续按键直通", isOn: current($physicalKeys))
+                    Button("切换下一键直通  ⌘⌥K") {
+                        guard generation == remote.inputGeneration, showsKeyboardMenu,
+                              typing, !physicalKeys else { return }
+                        oneKeyRequest &+= 1
+                    }
+                    .disabled(!typing || physicalKeys)
+                    Toggle("快速右键 · 按下即发，不支持右拖", isOn: current($quickRight))
+                }
+            }
+            if remote.features?.macOS != true {
+                Toggle("转发时将 ⌘ 映射为 Ctrl", isOn: current($commandAsControl))
+            }
+            Section("快捷键") { RemoteShortcutItems(remote: remote) }
+        } label: {
+            Label("键盘", systemImage: "keyboard")
+        }
+        .fixedSize()
+        .accessibilityIdentifier("desktop.keyMenu")
+        .help("键盘映射、按键直通与远端快捷键")
+        .measuredForLayoutCheck("session.keys")
+    }
+
+    private var pictureMenu: some View {
+        Menu {
+            Toggle("显示流量与性能详情", isOn: $stats)
+            if remote.canChangeDisplayRate {
+                Divider()
+                displayRateOptions
+            } else if remote.waitingForDisplay {
+                Text("等待新画面")
+            } else if remote.features?.canReconfigure != true {
+                Text("画面流量上限需在连接前设置")
+            }
+        } label: {
+            Label("画面", systemImage: "display")
+        }
+        .fixedSize()
+        .accessibilityIdentifier("desktop.picture")
+        .help("流量与性能详情、画面流量上限")
+        .measuredForLayoutCheck("session.picture")
+    }
+    #endif
+
+    private var displayRateOptions: some View {
+        let generation = remote.inputGeneration
+        return Picker("画面流量上限", selection: Binding(get: { remote.displayRate }, set: { value in
+            remote.changeDisplayRate(value, generation: generation)
+        })) {
+            ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+            }
+        }
     }
 
     @ViewBuilder private var draftEditor: some View {
@@ -1161,15 +1255,8 @@ struct Desktop: View {
                             .accessibilityIdentifier("desktop.reportedRate")
                     }
                     if remote.canChangeDisplayRate {
-                        let generation = remote.inputGeneration
                         Menu {
-                            Picker("画面流量上限", selection: Binding(get: { remote.displayRate }, set: { value in
-                                remote.changeDisplayRate(value, generation: generation)
-                            })) {
-                                ForEach(PCDisplayRate.allCases, id: \.self) { rate in
-                                    Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
-                                }
-                            }
+                            displayRateOptions
                         } label: {
                             Label("调整画面上限", systemImage: "speedometer")
                         }
