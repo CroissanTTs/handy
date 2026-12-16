@@ -116,6 +116,13 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let add = app.buttons["connection.add"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 8))
+        func checkTarget(_ item: XCUIElement) {
+            XCTAssertTrue(item.waitForExistence(timeout: 4))
+            XCTAssertGreaterThanOrEqual(item.frame.height, 43.5, item.identifier)
+            XCTAssertGreaterThanOrEqual(item.frame.width, 43.5, item.identifier)
+            XCTAssertTrue(item.isHittable, item.identifier)
+        }
+        checkTarget(add)
         add.tap()
         let link = app.secureTextFields["setup.link"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 4))
@@ -140,8 +147,13 @@ final class TouchUITests: XCTestCase {
         XCTAssertEqual(route.value as? String, "0")
         route.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         XCTAssertEqual(route.value as? String, "1")
+        checkTarget(pin)
+        XCTAssertFalse(pin.frame.insetBy(dx: 1, dy: 1).intersects(add.frame))
         if pin.label == "固定地址" { pin.tap() }
         XCTAssertEqual(pin.label, "取消固定")
+        checkTarget(app.buttons["connection.connect"].firstMatch)
+        checkTarget(app.buttons["connection.files"].firstMatch)
+        checkTarget(app.buttons["connection.switch"].firstMatch)
         XCTAssertTrue(app.buttons["connection.connect"].firstMatch.isEnabled)
         app.terminate()
         app.launchArguments = ["--setup"]

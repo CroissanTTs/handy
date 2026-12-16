@@ -75,6 +75,21 @@ struct MacCaptureFilters<Value> {
     }
 }
 
+struct MacSharingPermissions: Equatable {
+    var screen = false
+    var input = false
+
+    static func current() -> Self {
+        Self(screen: CGPreflightScreenCaptureAccess(), input: AXIsProcessTrusted())
+    }
+}
+
+enum MacSharingBlock: String {
+    case nothing = "请先选择主屏幕、键鼠或文件传输。"
+    case screen = "Handy 尚未获得录屏权限。请允许录屏，或取消共享主屏幕。"
+    case input = "Handy 尚未获得辅助功能权限。只看画面时可关掉键鼠和文字输入。"
+}
+
 struct MacSharingAccess {
     let display, control: Bool
     let folder: URL?
@@ -82,8 +97,15 @@ struct MacSharingAccess {
     var fileWrite = false
     var clipboard = false
 
+    func blocker(screen: @autoclosure () -> Bool, input: @autoclosure () -> Bool) -> MacSharingBlock? {
+        guard display || control || folder != nil || deviceFiles else { return .nothing }
+        if display && !screen() { return .screen }
+        if control && !input() { return .input }
+        return nil
+    }
+
     func canStart(screen: @autoclosure () -> Bool, input: @autoclosure () -> Bool) -> Bool {
-        (display || control || folder != nil || deviceFiles) && (!display || screen()) && (!control || input())
+        blocker(screen: screen(), input: input()) == nil
     }
 
     var permissions: String {
@@ -140,6 +162,8 @@ struct MacHostSetup {
 final class MacSharingSession: ObservableObject {
     @Published private(set) var receiver: (any MacListener)?
     @Published private(set) var listening = false
+    @Published private(set) var systemAccess = MacSharingPermissions()
+    @Published var showInvitation = false
     let announcement = NearbyAnnouncement()
     @Published var review: (UUID, String, String)?
     @Published private(set) var companion: MacCompanionState = .closed
@@ -166,8 +190,28 @@ final class MacSharingSession: ObservableObject {
     private var keys = MacKeyState()
     private var buttons = Set<Int>()
     private let open: @MainActor (MacHostSetup) throws -> any MacListener
+    private let checkPermissions: @MainActor () -> MacSharingPermissions
 
-    init(open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) { self.open = open }
+    init(checkPermissions: @escaping @MainActor () -> MacSharingPermissions = MacSharingPermissions.current,
+         open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) {
+        self.checkPermissions = checkPermissions
+        self.open = open
+    }
+
+    var blockedBy: MacSharingBlock? {
+        access.blocker(screen: systemAccess.screen, input: systemAccess.input)
+    }
+
+    func refreshPermissions() {
+        let latest = checkPermissions()
+        if latest != systemAccess { systemAccess = latest }
+    }
+
+    var canShowInvitation: Bool {
+        guard receiver != nil, listening, review == nil, !resizing else { return false }
+        if case .review = companion { return false }
+        return !synthetic || !approved || companion == .waiting
+    }
 
     var access: MacSharingAccess {
         MacSharingAccess(display: display, control: control, folder: folder,
@@ -221,8 +265,14 @@ final class MacSharingSession: ObservableObject {
         }
     }
 
-    func start(synthetic: Bool) {
+    func start(synthetic: Bool, showCode: Bool = false) {
         guard receiver == nil else { return }
+        // A selection is only intent. Never start or silently narrow its scope
+        // using a cached permission from before the owner opened System Settings.
+        if !synthetic {
+            if display || control { refreshPermissions() }
+            guard blockedBy == nil else { return }
+        }
         if synthetic || !display || !control { clipboard = false }
         if synthetic {
             control = false
@@ -231,10 +281,6 @@ final class MacSharingSession: ObservableObject {
             fileWrite = false
         }
         self.synthetic = synthetic
-        guard synthetic || access.canStart(screen: CGPreflightScreenCaptureAccess(), input: AXIsProcessTrusted()) else {
-            note = display ? "请检查所选共享项目的系统权限" : "请检查辅助功能权限或选择传输文件夹"
-            return
-        }
         do {
             let setup = MacHostSetup(sharedFolder: synthetic ? nil : folder,
                                      deviceFiles: !synthetic && deviceFiles, fileWrite: !synthetic && fileWrite,
@@ -256,15 +302,24 @@ final class MacSharingSession: ObservableObject {
                 guard let self else { return }
                 switch event {
                 case .listening:
+                    guard !self.listening, self.receiver != nil else { return }
                     self.listening = true
                     self.note = "正在等待设备连接"
+                    self.showInvitation = showCode && self.canShowInvitation
                 case .review(let id, let name, let code):
+                    self.showInvitation = false
                     self.releaseHeldInputs()
                     self.review = (id, name, code)
                 case .companion(let state):
-                    if case .review = state { self.releaseHeldInputs() }
+                    if case .review = state {
+                        self.showInvitation = false
+                        self.releaseHeldInputs()
+                    }
                     self.companion = state
-                case .resizing(let pending): self.resizing = pending
+                    if !self.canShowInvitation { self.showInvitation = false }
+                case .resizing(let pending):
+                    self.resizing = pending
+                    if pending { self.showInvitation = false }
                 case .authorized: self.approved = true; self.review = nil
                 case .sharing:
                     if !synthetic {
@@ -307,6 +362,7 @@ final class MacSharingSession: ObservableObject {
     func stop() {
         captureSession = nil
         captured = nil
+        showInvitation = false
         announcement.stop()
         listening = false
         receiver?.stop()
@@ -660,7 +716,7 @@ private struct SyntheticEntry: View {
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
                 Text("1. 在可信网络中点击下方「开始接收」。")
-                Text("2. 在 Windows 输入这台 Mac 的地址，选择远程桌面并连接。")
+                Text("2. iPhone 或 iPad 可扫码添加此 Mac。Windows 可输入地址并选择远程桌面。")
                 Text("3. 核对两端安全码和设备名称，确认一致后再允许。")
                 HStack {
                     MacAction(title: "开始接收", id: "synthetic.start", prominent: true, action: start)
@@ -695,7 +751,6 @@ private struct DiscoveryToggle: View {
 private struct ActiveSharing: View {
     @ObservedObject var sharing: MacSharingSession
     let requestedSynthetic: Bool
-    @State private var showInvitation = false
 
     var body: some View {
         Form {
@@ -716,6 +771,11 @@ private struct ActiveSharing: View {
                     }
                 }
                 Text((sharing.resizing ? sharing.indicator : sharing.note) + " · TCP 47993")
+                if sharing.canShowInvitation {
+                    MacAction(title: "显示添加设备二维码", symbol: "qrcode", id: "share.qrcode") {
+                        if sharing.canShowInvitation { sharing.showInvitation = true }
+                    }
+                }
                 if let folder = sharing.folder, !sharing.synthetic {
                     Label("传输目录  \(folder.path)", systemImage: "folder")
                         .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
@@ -771,16 +831,6 @@ private struct ActiveSharing: View {
                     FingerprintReview(current: receiver.certificateFingerprint)
                     if !sharing.synthetic && sharing.listening {
                         DiscoveryToggle(announcement: sharing.announcement)
-                        Button { showInvitation = true } label: {
-                            Label("显示添加设备二维码", systemImage: "qrcode")
-                        }
-                        .disabled(sharing.review != nil)
-                        .accessibilityIdentifier("share.qrcode")
-                        .sheet(isPresented: $showInvitation) {
-                            MacInvitationSheet(fingerprint: receiver.certificateFingerprint)
-                        }
-                        .onChange(of: sharing.review?.0) { if $0 != nil { showInvitation = false } }
-                        .onChange(of: sharing.companion) { if case .review = $0 { showInvitation = false } }
                     }
                 }
             }
@@ -791,7 +841,14 @@ private struct ActiveSharing: View {
                     }
                 }
             }
-        }.formStyle(.grouped)
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $sharing.showInvitation) {
+            if sharing.canShowInvitation, let receiver = sharing.receiver {
+                MacInvitationSheet(fingerprint: receiver.certificateFingerprint, synthetic: sharing.synthetic)
+            }
+        }
+        .onDisappear { sharing.showInvitation = false }
     }
 }
 
@@ -884,17 +941,108 @@ private struct SenderMetrics: View {
 }
 
 @available(macOS 14, *)
-private struct HostPermissions: View {
+struct HostPermissions: View {
     @ObservedObject var sharing: MacSharingSession
-    @State private var screen = CGPreflightScreenCaptureAccess()
-    @State private var input = AXIsProcessTrusted()
-    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    @State private var startFailed = false
+    @State private var checkedAt: Date?
+    private var screen: Bool { sharing.systemAccess.screen }
+    private var input: Bool { sharing.systemAccess.input }
 
     var body: some View {
+        VStack(spacing: 0) {
+            options
+                .frame(minHeight: 0, maxHeight: .infinity)
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                if let reason = sharing.blockedBy {
+                    Label(reason.rawValue, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(HandyPalette(scheme: scheme).warning).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(sharing.permissions).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    MacAction(title: "重新检查权限", symbol: "arrow.clockwise", id: "share.refresh") {
+                        sharing.refreshPermissions()
+                        checkedAt = Date()
+                    }
+                    Spacer(minLength: 0)
+                    MacAction(title: "接收并显示二维码", symbol: "qrcode", id: "share.startWithCode") {
+                        start(showCode: true)
+                    }
+                    MacAction(title: "开始接收", id: "share.start", prominent: true) {
+                        start(showCode: false)
+                    }
+                }
+                Text("仅在可信网络接收。双方确认后才能连接，停止接收即撤销授权。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 18).padding(.vertical, 12)
+        }
+        .onAppear { sharing.refreshPermissions() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            sharing.refreshPermissions()
+        }
+        .alert("未开始接收", isPresented: $startFailed) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(sharing.blockedBy?.rawValue ?? sharing.note)
+        }
+    }
+
+    private func start(showCode: Bool) {
+        sharing.start(synthetic: false, showCode: showCode)
+        startFailed = sharing.receiver == nil
+    }
+
+    private func openSettings(_ page: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + page) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private var options: some View {
         Form {
             Section("共享此 Mac") {
+                HStack {
+                    Label(screen ? "已允许录屏" : "录屏未生效", systemImage: screen ? "checkmark.circle" : "circle")
+                    Label(input ? "已允许辅助功能" : "辅助功能未生效", systemImage: input ? "checkmark.circle" : "circle")
+                    Spacer()
+                    if let checkedAt {
+                        Text("已检查 \(checkedAt.formatted(date: .omitted, time: .standard))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Toggle("共享主屏幕", isOn: $sharing.display)
                     .onChange(of: sharing.display) { _ in sharing.control = false }
+                Toggle("允许已批准的设备使用键鼠和文字输入", isOn: $sharing.control)
+                    .accessibilityIdentifier("share.control")
+                    .onChange(of: sharing.control) { if !$0 { sharing.clipboard = false } }
+                if sharing.display && !screen {
+                    HStack {
+                        Button("请求屏幕录制权限") {
+                            _ = CGRequestScreenCaptureAccess()
+                            sharing.refreshPermissions()
+                        }
+                        Button("打开录屏设置") { openSettings("Privacy_ScreenCapture") }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if !input {
+                    HStack {
+                        Button("请求辅助功能权限") {
+                            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                            _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+                            sharing.refreshPermissions()
+                        }
+                        Button("打开辅助功能设置") { openSettings("Privacy_Accessibility") }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                if (sharing.display && !screen) || (sharing.control && !input) {
+                    Text("在「隐私与安全」允许当前 Handy，返回后点「重新检查权限」。若系统要求重新打开，请先退出再打开此版本。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if sharing.display {
                     Picker("发送画面", selection: $sharing.captureLimit) {
                         ForEach(MacCaptureLimit.allCases, id: \.self) { limit in
@@ -904,17 +1052,7 @@ private struct HostPermissions: View {
                     .accessibilityIdentifier("share.captureLimit")
                     Text("只调整发送的画面。原始像素超过上限时会等比缩小，弱网可选较低尺寸。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button(screen ? "屏幕录制已授权" : "请求屏幕录制权限") {
-                        screen = CGRequestScreenCaptureAccess()
-                    }.disabled(screen)
                 }
-                if !input {
-                    Button("打开辅助功能设置") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                    }
-                }
-                Toggle("允许已批准的设备使用键鼠和文字输入", isOn: $sharing.control).disabled(!input)
-                    .onChange(of: sharing.control) { if !$0 { sharing.clipboard = false } }
                 if sharing.display && sharing.control {
                     Toggle("允许主设备手动交换剪贴板文字", isOn: $sharing.clipboard)
                         .accessibilityIdentifier("share.clipboard")
@@ -951,18 +1089,8 @@ private struct HostPermissions: View {
                         .font(.caption)
                 } else { Text("文件传输已关闭。").font(.caption).foregroundStyle(.secondary) }
             }
-            Section {
-                Button("开始接收") { sharing.start(synthetic: false) }
-                    .disabled(!sharing.access.canStart(screen: screen, input: input))
-                Text("仅在可信网络开启。授权持续到停止接收，期间该设备可重新连接。").font(.caption)
-            }
         }
         .formStyle(.grouped)
-        .onChange(of: phase) { _ in
-            screen = CGPreflightScreenCaptureAccess()
-            input = AXIsProcessTrusted()
-            if !input { sharing.control = false }
-        }
     }
 }
 #endif

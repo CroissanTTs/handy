@@ -19,10 +19,11 @@ struct MacEntryCheck {
         let certificateFingerprint = String(repeating: "a", count: 64)
         var starts = 0, stops = 0, decisions = 0
         var invites = 0, revocations = 0
+        var reportListeningImmediately = true
         var setup: MacHostSetup?
         func start() {
             starts += 1
-            setup?.event(.listening(OfficeWire.port))
+            if reportListeningImmediately { setup?.event(.listening(OfficeWire.port)) }
         }
         func stop() { stops += 1 }
         func inviteController() { invites += 1; setup?.event(.companion(.waiting)) }
@@ -129,7 +130,82 @@ struct MacEntryCheck {
               abs(large.0 * 9 - large.1 * 16) < 16,
               MacSharingAccess.inputSize(.zero) == nil else { throw Failure("Controller coordinate space") }
         print("Independent controller permission and input coordinate checks passed")
-        if #available(macOS 14, *) { try checkLocalFileScope() }
+        if #available(macOS 14, *) {
+            try checkLocalFileScope()
+            try checkPermissionRefresh()
+        }
+    }
+
+    @available(macOS 14, *)
+    private static func checkPermissionRefresh() throws {
+        // No system prompts or real listener. Model the return from Settings,
+        // a subsequent permission change, and an explicit retry in this window.
+        let listener = TestListener()
+        listener.reportListeningImmediately = false
+        var current = MacSharingPermissions(screen: false, input: false)
+        let host = MacSharingSession(checkPermissions: { current }) { setup in
+            listener.setup = setup
+            return listener
+        }
+        host.control = true
+        host.start(synthetic: false, showCode: true)
+        guard host.control, host.blockedBy == .screen, listener.starts == 0, !host.showInvitation else {
+            throw Failure("A missing screen permission must explain the block without ignoring input intent")
+        }
+        current.screen = true
+        host.refreshPermissions()
+        guard host.control, host.blockedBy == .input, listener.starts == 0 else {
+            throw Failure("The form did not refresh after granting only screen access")
+        }
+        host.start(synthetic: false)
+        guard listener.starts == 0, host.blockedBy == .input else {
+            throw Failure("Do not silently turn a control request into a view-only share")
+        }
+        current.input = true
+        host.start(synthetic: false, showCode: true)
+        guard host.blockedBy == nil, listener.starts == 1, let first = listener.setup,
+              first.allowDisplay, first.allowInput, first.clipboard == nil, !host.showInvitation else {
+            throw Failure("Start must recheck both permissions and wait for listening")
+        }
+        first.event(.listening(OfficeWire.port))
+        guard host.showInvitation, listener.decisions == 0 else { throw Failure("Missing requested QR") }
+        first.event(.review(UUID(), "Synthetic", "TEST CODE"))
+        guard !host.showInvitation, !host.canShowInvitation, listener.decisions == 0 else {
+            throw Failure("An invitation must yield to the owner's safety review")
+        }
+        first.event(.disconnected)
+        guard !host.showInvitation, host.canShowInvitation else { throw Failure("QR reopened without a click") }
+        host.stop()
+        current.input = false
+        host.start(synthetic: false)
+        guard listener.starts == 2, let next = listener.setup, next.allowDisplay, !next.allowInput else {
+            throw Failure("View-only sharing should need screen access alone")
+        }
+        next.event(.listening(OfficeWire.port))
+        guard !host.showInvitation, host.canShowInvitation else { throw Failure("Unexpected QR on ordinary start") }
+        next.event(.failed)
+        guard !host.showInvitation, !host.canShowInvitation, listener.stops == 2 else {
+            throw Failure("Invitation survived receiver failure")
+        }
+        host.display = false
+        host.start(synthetic: false)
+        guard listener.starts == 2, host.blockedBy == .nothing else { throw Failure("Started with no scope") }
+        host.control = true
+        current = MacSharingPermissions(screen: false, input: true)
+        host.start(synthetic: false)
+        guard listener.starts == 3, let last = listener.setup, !last.allowDisplay, last.allowInput else {
+            throw Failure("Input-only sharing should need accessibility alone")
+        }
+        host.stop()
+        host.display = true
+        current.screen = true
+        host.refreshPermissions()
+        current.screen = false
+        host.start(synthetic: false)
+        guard listener.starts == 3, host.blockedBy == .screen, listener.decisions == 0 else {
+            throw Failure("Start accepted a stale positive permission")
+        }
+        print("Manual retry, independent permissions, QR readiness, review and revocation passed")
     }
 
     @available(macOS 14, *)
@@ -1228,9 +1304,12 @@ struct MacEntryCheck {
             return nil
         }
         func visible(_ view: NSView, _ id: String, _ title: String) throws -> NSButton {
-            guard let button = find(view, id), button.title == title, button.isEnabled,
-                  !button.isHiddenOrHasHiddenAncestor, button.window === window,
-                  view.bounds.size == size, !window.isVisible else { throw Failure("Missing " + id) }
+            guard let button = find(view, id) else { throw Failure("Missing " + id) }
+            guard button.title == title, button.isEnabled, !button.isHiddenOrHasHiddenAncestor,
+                  button.window === window, view.bounds.size == size, !window.isVisible else {
+                throw Failure("\(id) enabled=\(button.isEnabled), hidden=\(button.isHiddenOrHasHiddenAncestor), " +
+                              "attached=\(button.window === window), size=\(view.bounds.size), expected=\(size)")
+            }
             let frame = button.convert(button.bounds, to: view)
             print("\(Int(size.width)) × \(Int(size.height)) \(title) \(frame)")
             guard frame.width > 50, frame.height >= 20, view.bounds.contains(frame),
@@ -1256,6 +1335,39 @@ struct MacEntryCheck {
             throw Failure("The header must follow the selected page")
         }
         _ = try visible(home, "synthetic.start", "开始接收")
+        _ = try visible(home, "home.share", "共享此 Mac")
+        // Test the actual form, including its bottom bar, without probing or
+        // requesting system permissions. Leave room for the main window header.
+        let receiver = TestListener()
+        var reported = MacSharingPermissions()
+        let owner = MacSharingSession(checkPermissions: { reported }) { setup in
+            receiver.setup = setup
+            return receiver
+        }
+        let settings = show(VStack(spacing: 0) {
+            Color.clear.frame(height: 76)
+            HostPermissions(sharing: owner)
+        }.frame(width: size.width, height: size.height))
+        settle(settings)
+        let refresh = try visible(settings, "share.refresh", "重新检查权限")
+        _ = try visible(settings, "share.start", "开始接收")
+        _ = try visible(settings, "share.startWithCode", "接收并显示二维码")
+        guard owner.blockedBy == .screen, find(settings, "share.qrcode") == nil else {
+            throw Failure("No explanation for missing screen access or QR before listening")
+        }
+        owner.control = true
+        reported.screen = true
+        refresh.performClick(nil)
+        settle(settings)
+        guard owner.control, owner.blockedBy == .input, receiver.starts == 0 else {
+            throw Failure("Recheck should keep keyboard selection and leave service off")
+        }
+        reported.input = true
+        try visible(settings, "share.start", "开始接收").performClick(nil)
+        settle(settings)
+        guard receiver.starts == 1, receiver.setup?.allowInput == true, receiver.setup?.allowDisplay == true,
+              !owner.showInvitation, receiver.decisions == 0 else { throw Failure("Fresh start lost the selected scope") }
+        owner.stop()
         let secondary = show(Home(controllerOnly: true).frame(minWidth: 600, minHeight: 490))
         settle(secondary)
         _ = try visible(secondary, "connection.connect", "连接")
@@ -1417,8 +1529,10 @@ struct MacEntryCheck {
         // The second pass uses the same MacHome and an in-memory listener instead
         // of a network service. Only this instance ever receives a Start click.
         let fake = TestListener()
+        fake.reportListeningImmediately = false
         let sample = show(MacHome(connected: false, open: { setup in
-            guard setup.sharedFolder == nil, setup.allowDisplay, setup.allowInput, fake.setup == nil else {
+            guard setup.sharedFolder == nil, !setup.deviceFiles, !setup.fileWrite, setup.clipboard == nil,
+                  setup.allowDisplay, setup.allowInput, fake.setup == nil else {
                 throw Failure("Unexpected configuration")
             }
             fake.setup = setup
@@ -1428,12 +1542,18 @@ struct MacEntryCheck {
         try visible(sample, "home.synthetic", "合成联调").performClick(nil)
         settle(sample)
         let start = try visible(sample, "synthetic.start", "开始接收")
-        guard fake.setup == nil, fake.starts == 0 else { throw Failure("Unexpected automatic start") }
+        guard fake.setup == nil, fake.starts == 0, find(sample, "share.qrcode") == nil else {
+            throw Failure("Unexpected automatic start or code before receiving")
+        }
         start.performClick(nil)
         settle(sample)
-        guard fake.starts == 1, find(sample, "synthetic.start") == nil else {
-            throw Failure("Manual action did not fire exactly once")
+        guard fake.starts == 1, find(sample, "synthetic.start") == nil, find(sample, "share.qrcode") == nil else {
+            throw Failure("Manual action repeated or offered a code before the listener was ready")
         }
+        fake.setup?.event(.listening(OfficeWire.port))
+        settle(sample)
+        // Check the entry only. Opening a live sheet would enumerate the Mac's local interfaces.
+        _ = try visible(sample, "share.qrcode", "显示添加设备二维码")
         try visible(sample, "home.share", "共享此 Mac").performClick(nil)
         settle(sample)
         guard fake.stops == 0 else { throw Failure("Changing pages stopped the listener") }
@@ -1441,10 +1561,14 @@ struct MacEntryCheck {
         settle(sample)
         fake.setup?.event(.review(UUID(), "Synthetic", "TEST CODE"))
         settle(sample)
-        guard fake.decisions == 0, fake.starts == 1, fake.stops == 0,
+        guard fake.decisions == 0, fake.starts == 1, fake.stops == 0, find(sample, "share.qrcode") == nil,
               fake.setup?.controllerSize() == nil, fake.setup?.readCursor() == nil else {
             throw Failure("A request must wait for the user")
         }
+        fake.setup?.event(.disconnected)
+        settle(sample)
+        _ = try visible(sample, "share.qrcode", "显示添加设备二维码")
+        fake.setup?.event(.review(UUID(), "Synthetic", "TEST CODE"))
         // An event from the in-memory fixture only. No decision or system input is sent.
         fake.setup?.event(.authorized)
         guard let size = fake.setup?.controllerSize(), size == (960, 540) else {
@@ -1459,7 +1583,8 @@ struct MacEntryCheck {
         var stats = MacHostMetrics(start: 0)
         fake.setup?.event(.metrics(stats))
         settle(sample)
-        guard fake.setup?.readCursor() == nil, find(sample, "share.invite") == nil, find(sample, "share.rotate") == nil,
+        guard fake.setup?.readCursor() == nil, find(sample, "share.qrcode") == nil,
+              find(sample, "share.invite") == nil, find(sample, "share.rotate") == nil,
               find(sample, "share.motion") == nil else {
             throw Failure("Invitation or rotation before first ACK")
         }
@@ -1488,7 +1613,7 @@ struct MacEntryCheck {
         fake.setup?.event(.companion(.review(UUID(), "Controller", "TEST CODE")))
         settle(sample)
         _ = try visible(sample, "share.reject", "拒绝邀请")
-        guard fake.invites == 1, fake.decisions == 0 else {
+        guard fake.invites == 1, fake.decisions == 0, find(sample, "share.qrcode") == nil else {
             throw Failure("Separate review must return to the host page and wait for a decision")
         }
         fake.setup?.event(.companion(.connected))
@@ -1508,7 +1633,7 @@ struct MacEntryCheck {
         fake.setup?.event(.failed)
         settle(sample)
         guard fake.stops == 1, fake.decisions == 0, fake.setup?.controllerSize() == nil, fake.setup?.readCursor() == nil,
-              find(sample, "synthetic.start") != nil else {
+              find(sample, "synthetic.start") != nil, find(sample, "share.qrcode") == nil else {
             throw Failure("Failed listener did not return to manual setup")
         }
         print("Manual synthetic start, page changes, pending review and failure passed")

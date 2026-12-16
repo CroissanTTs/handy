@@ -64,6 +64,15 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     private static func check() throws {
         try checkInvitationAndRouting()
+        for (width, height) in [(320, 568), (390, 763), (507, 730), (744, 320), (810, 1080), (1080, 810)] {
+            try connectionControls(CGSize(width: width, height: height))
+        }
+        try connectionControls(CGSize(width: 320, height: 568), saved: false)
+        try connectionControls(CGSize(width: 320, height: 568), category: .extraSmall)
+        try connectionControls(CGSize(width: 320, height: 568), category: .extraLarge)
+        try connectionControls(CGSize(width: 390, height: 763), category: .accessibilityLarge)
+        try connectionControls(CGSize(width: 810, height: 1080), category: .accessibilityLarge)
+        print("UIKit connection and address controls passed at 6 sizes, including first use and 4 text sizes")
         try checkInterruptedInputMenu()
         try directKeyboard()
         try directPanel()
@@ -235,6 +244,72 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit inactive menu blocked across input revocation, reconnect and resume")
     }
 
+    private static func controlFrames(_ prefix: String, in root: UIView) -> [String: CGRect] {
+        root.setNeedsLayout()
+        root.layoutIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.13))
+        root.layoutIfNeeded()
+        var frames: [String: CGRect] = [:]
+        func collect(_ view: UIView) {
+            guard !view.isHidden, view.alpha > 0.1 else { return }
+            if let name = view.accessibilityIdentifier, name.hasPrefix("fixture." + prefix) {
+                frames[String(name.dropFirst("fixture.".count))] = view.convert(view.bounds, to: root)
+            }
+            view.subviews.forEach(collect)
+        }
+        collect(root)
+        return frames
+    }
+
+    private static func connectionControls(_ size: CGSize, saved: Bool = true,
+                                           category: ContentSizeCategory = .large) throws {
+        let suite = "HandyConnectionCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        if saved {
+            defaults.set("test-desktop-with-a-long-name.invalid", forKey: "preferredHost")
+            defaults.set(["another.invalid"], forKey: "devices")
+        }
+        let bounds = CGRect(origin: .zero, size: size)
+        let container = UIWindow(frame: bounds)
+        let overlay = Home(preferences: defaults)
+            .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
+            .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
+            .environment(\.sizeCategory, category)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .frame(width: size.width, height: size.height)
+            .ignoresSafeArea()
+        let host = UIHostingController(rootView: overlay)
+        guard let root = host.view else { throw Failure(detail: "No connection form") }
+        root.frame = bounds
+        container.rootViewController = host
+        if root.superview == nil { container.addSubview(root) }
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer {
+            host.beginAppearanceTransition(false, animated: false)
+            host.endAppearanceTransition()
+            root.removeFromSuperview()
+            container.rootViewController = nil
+        }
+        let frames = controlFrames("home", in: root)
+        let required = ["homeHost", "homeAdd", "homePin", "homeConnect", "homeFiles"] + (saved ? ["homeSwitch"] : [])
+        guard container.isHidden, Set(frames.keys) == Set(required) else {
+            throw Failure(detail: "Missing connection controls at \(size), got \(frames)")
+        }
+        for (name, frame) in frames {
+            guard frame.width >= (name == "homeHost" ? 100 : 43.5), frame.height >= 43.5,
+                  bounds.insetBy(dx: -1, dy: -1).contains(frame),
+                  frames.allSatisfy({ $0.key == name || !$0.value.intersects(frame.insetBy(dx: 1, dy: 1)) })
+            else { throw Failure(detail: "\(name) too small, clipped or overlapping at \(size) \(category): \(frames)") }
+        }
+        if size.width >= 810, category == .large {
+            guard ["homeAdd", "homePin", "homeSwitch"].allSatisfy({ (frames[$0]?.width ?? 0) > 70 }) else {
+                throw Failure(detail: "Wide connection controls should show text with their icons at \(size)")
+            }
+        }
+    }
+
     private static func fileControls(_ size: CGSize) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
@@ -261,19 +336,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             container.rootViewController = nil
         }
         func check(_ required: [String]) throws {
-            root.setNeedsLayout()
-            root.layoutIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.13))
-            root.layoutIfNeeded()
-            var frames: [String: CGRect] = [:]
-            func collect(_ view: UIView) {
-                guard !view.isHidden, view.alpha > 0.1 else { return }
-                if let name = view.accessibilityIdentifier, name.hasPrefix("fixture.file") {
-                    frames[String(name.dropFirst("fixture.".count))] = view.convert(view.bounds, to: root)
-                }
-                view.subviews.forEach(collect)
-            }
-            collect(root)
+            let frames = controlFrames("file", in: root)
             guard container.isHidden, Set(frames.keys) == Set(required) else {
                 throw Failure(detail: "File controls \(size), got \(frames), expected \(required), \(target.model.status)")
             }

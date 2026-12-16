@@ -388,13 +388,14 @@ enum MacInvitationCode {
 struct MacInvitationSheet: View {
     @Environment(\.dismiss) private var dismiss
     let fingerprint: String
+    let synthetic: Bool
     @State private var addresses: [String] = []
     @State private var selection = ""
     @State private var image: CGImage?
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("用 iPhone 或 iPad 添加此 Mac").font(.headline)
+            Text(synthetic ? "合成联调 · 仅测试图" : "用 iPhone 或 iPad 添加此 Mac").font(.headline)
             if addresses.isEmpty {
                 Text("没有可用的内网地址。请检查网络，或在控制端手动输入主机名。")
             } else {
@@ -406,7 +407,7 @@ struct MacInvitationSheet: View {
                         .frame(width: 242, height: 242)
                         .accessibilityLabel("Handy 添加设备二维码")
                 } else { Text("无法生成二维码。请手动填写地址。") }
-                Text("在同一局域网或虚拟网络中，点地址旁的扫码按钮。二维码只含地址、端口和证书指纹。双方仍需核对安全码。")
+                Text("选择两台设备都能访问的地址。在 iPhone 或 iPad 点「添加电脑」扫码。二维码只含地址、端口和证书指纹，双方仍需核对安全码。")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)

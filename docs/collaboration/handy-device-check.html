@@ -102,7 +102,7 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
 </div></div>
 <p id="guide"></p>
@@ -163,20 +163,30 @@ const statuses={pending:'未测',pass:'通过',issue:'有问题'}
 const metrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
 const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
 // A result is valid only for the build and connection direction tested.
+function buildKey(id,selection=$('build').value){
+ if(selection!=='47mac48'||id==='phone'||id==='pad')return selection
+ return mobileRoute(id)?'47':'48'
+}
 function storeKey(id){
- return id==='androidpc'?'handy-check-android-014rc2':'handy-check-'+$('build').value
+ return id==='androidpc'?'handy-check-android-014rc2':'handy-check-'+buildKey(id)
 }
 function version(id){
  if(id==='androidpc')return 'Android 0.14 RC 2 · Windows 0.14 RC 1'
- return 'Apple '+$('build').value+(id.includes('pc')?' · Windows 0.14 RC 1':'')
+ const build=buildKey(id)
+ if(build==='47mac48')return (id==='pad'?'iPad':'iPhone')+' 47 · Mac 48'
+ return 'Apple '+build+(id.includes('pc')?' · Windows 0.14 RC 1':'')
 }
 const mobileRoute=id=>!['macpc','pcmac'].includes(id)
 for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
-function steps(id) {
+function steps(id,selection=$('build').value) {
  const mobile=mobileRoute(id),android=id==='androidpc'
  const macHost=['phone','pad','pcmac'].includes(id)
- const build=Number($('build').value)
+ const pair=buildKey(id,selection)
+ const build=pair==='47mac48'?47:Number(pair)
  const required=[
+  ...(macHost&&(pair==='47mac48'||build>=48)?[
+   ['macPermissions','共享权限与接收','在「共享此 Mac」勾选主屏幕和键鼠。返回后点「重新检查权限」。若有权限未生效，点击接收应说明原因、保留选择并保持关闭。已生效时应进入等待连接，确认前不发送桌面。',true]
+  ]:[]),
   ['approve','确认两端身份','核对目标电脑与安全码后，双方再批准。确认前不能读到桌面、操作键鼠或传文件。',true],
   ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':android?'长按「桌面」选择「仅显示」，返回后再进入「桌面」。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
   ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(android?'开启鼠标后单击、双指右击、双指滚动。关闭鼠标后平移画面。':mobile?'试直接触摸、浮动触控板和全屏触控板。':'进入和退出全屏后，检查指针位置与按键释放。')],
@@ -195,6 +205,9 @@ function steps(id) {
   ['revoke','停止与撤权',macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
+  ...(mobile&&!android&&build>=48?[
+   ['homeControls','添加、固定与切换电脑','在首页单独点「添加电脑」和图钉。核对地址与选择，缩窄窗口再放大文字，连接、文件传输和切换设备不能互相遮挡。固定后重开仍是原目标，不自动连接。']
+  ]:[]),
   ...(mobile?[
    ['landscape','短横屏的按钮位置',android?'桌面默认横屏。展开「快捷键」查看常用、按键和组合。收起后点「全屏」，从右侧「工具」恢复。点右下键盘，横向滑动功能键。高度不足时检查侧栏和收起入口。':
      '缩短窗口高度，检查横屏工具栏。点「快捷键」检查常用、按键、组合。收起后打开右下键盘。'+
@@ -234,7 +247,9 @@ function saved(key) {
  const clean={}
  for(const id of Object.keys(routes)){
   if((id==='androidpc')!==(key==='handy-check-android-014rc2'))continue
-  const {required,extra}=steps(id)
+  // The selected build may differ when a cross-version comparison opens a
+  // cached Windows direction. Decode every row using its own saved schema.
+  const {required,extra}=steps(id,key.slice('handy-check-'.length))
   const row={}
   for(const [step] of [...required,...extra]){
    const val=raw?.[id]?.[step]
@@ -348,7 +363,8 @@ function report(changed=false){
 }
 function render(previousPeer=null){
  const id=$('route').value,data=current(id),android=id==='androidpc'
- for(const option of $('build').options)option.textContent=(android?'对照 ':'')+'Apple '+option.value
+ for(const option of $('build').options)option.textContent=(android?'对照 ':'')+
+  (option.value==='47mac48'?'移动 47 · Mac 48':'Apple '+option.value)
  refreshPeers(id,previousPeer)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
  $('reference').hidden=!trial&&!mobilePC
@@ -361,7 +377,9 @@ function render(previousPeer=null){
  $('guide').textContent=android?
  '在 Windows 0.14 RC 1 完整版点「开始接收」。在 Android 0.14 RC 2 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。':id.endsWith('pc')?
  '在 Windows 0.14 RC 1 完整版点「开始接收」。'+(id==='macpc'?'在 Mac 使用已保存的地址或手动输入。':'在移动端使用已保存的地址或扫码。')+'选择「自动」，先保留主机分辨率。':
- '在 Mac 的「共享此 Mac」中按需开启主屏幕与键鼠，点「开始接收」。'+(id==='pcmac'?'使用 Windows 0.14 RC 1 正式查看端。':'在移动端选中 Mac，使用「显示与控制」和「自动」。')
+ '在 Mac 的「共享此 Mac」中按需开启主屏幕与键鼠。'+(id==='pcmac'?'点「开始接收」，使用 Windows 0.14 RC 1 正式查看端。':
+  (['48','47mac48'].includes(buildKey(id))?'首次可点「接收并显示二维码」，已有地址可直接「开始接收」。':'点「开始接收」后可显示添加设备二维码。')+
+  '在移动端核对目标，使用「显示与控制」和「自动」。测试图不能代替主屏幕验收。')
  for(const m of Object.keys(metrics))$(m).value=data[m]??''
  const groups=steps(id)
  $('list').replaceChildren()
@@ -411,17 +429,24 @@ for(const name of Object.keys(metrics))$(name).oninput=()=>{
  report(true)
 }
 function openBuild(){
- const requested=location.hash.match(/^#apple(42|43|44|45|46|47)$/)
+ const requested=location.hash.match(/^#apple(42|43|44|45|46|47|48|47mac48)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc))?$/)
  if(requested)$('build').value=requested[1]
  else if(!location.hash)$('build').selectedIndex=0
+ if(requested&&requested[2])$('route').value=requested[2]
  render($('peer').value)
 }
 window.addEventListener('hashchange',openBuild)
-$('build').onchange=()=>render($('peer').value)
+function selectGroup(previous=null){
+ // Keep the tested pair in the local link. Measurements never go in the URL.
+ const link='#apple'+$('build').value+'-'+$('route').value
+ try{history.replaceState(null,'',link)}catch{}
+ render(previous)
+}
+$('build').onchange=()=>selectGroup($('peer').value)
 $('swap').onclick=()=>{
  const previous=$('route').value
  $('route').value=$('peer').value
- render(previous)
+ selectGroup(previous)
  if(!$('stop').hidden)$('stop').scrollIntoView({block:'nearest'})
 }
 $('outstanding').onclick=event=>{
@@ -430,7 +455,7 @@ $('outstanding').onclick=event=>{
  compare()
 }
 $('peer').onchange=compare
-$('route').onchange=()=>render()
+$('route').onchange=()=>selectGroup()
 openBuild()
 </script>
 </body>

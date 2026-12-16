@@ -108,11 +108,12 @@ def in_use(path, processes):
     return False
 
 
-def plan(root, preserve=(), processes=(), current=False):
+def plan(root, preserve=(), processes=(), current=False, latest_only=False):
     paths = {}
     builds = folders(root / "build")
-    # Keep two confirmed generations of each variant. A missing voice build or
-    # a half-created release cannot evict the last good one.
+    # Track Mac and mobile independently. A new Mac alone must not evict the
+    # only mobile package, even when the owner wants just the latest exports.
+    generations = 1 if latest_only else 2
     for suffix in ("", "-Voice"):
         variants = {}
         for path in builds:
@@ -121,7 +122,7 @@ def plan(root, preserve=(), processes=(), current=False):
                 variants[int(match[1])] = path
         recent = sorted(variants, reverse=True)
         mobile = [v for v in recent if (variants[v] / "HandyMobile.app").is_dir()]
-        keep = set(preserve).union(recent[:2], mobile[:2])
+        keep = set(preserve).union(recent[:generations], mobile[:generations])
         for version in recent:
             if version not in keep:
                 paths[variants[version]] = "release"
@@ -177,6 +178,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="delete the listed generated outputs")
     parser.add_argument("--include-current-caches", action="store_true", help="also remove shared build caches")
+    parser.add_argument("--latest-only", action="store_true",
+                        help="retain one generation per platform and variant instead of two")
     parser.add_argument("--keep-build", action="append", default=[], type=int)
     parser.add_argument("--sizes", action="store_true", help="measure allocated file sizes before cleanup")
     args = parser.parse_args()
@@ -187,7 +190,7 @@ def main():
             or subprocess.check_output(["git", "ls-files", "--", *protected])
             or not shutil.rmtree.avoids_symlink_attacks):
         raise SystemExit("Cannot confirm local build roots")
-    paths = plan(ROOT, args.keep_build, processes(), args.include_current_caches)
+    paths = plan(ROOT, args.keep_build, processes(), args.include_current_caches, args.latest_only)
     print(dict(Counter(paths.values())))
     if args.sizes and paths:
         result = subprocess.check_output(["du", "-sk", *[str(p.relative_to(ROOT)) for p in paths]], text=True)
@@ -212,7 +215,7 @@ def main():
                                               "xctest", "swiftc", "xcodegen"} for s in active):
                 print("Build in progress, leaving remaining outputs intact")
                 break
-            remaining = plan(ROOT, args.keep_build, active, args.include_current_caches)
+            remaining = plan(ROOT, args.keep_build, active, args.include_current_caches, args.latest_only)
         if p not in remaining or not directory(p):
             continue
         if (p.stat().st_dev, p.stat().st_ino) != identities[p]:

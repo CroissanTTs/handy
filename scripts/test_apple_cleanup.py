@@ -96,6 +96,32 @@ def test_partial_release_cannot_displace_last_two_mobile_or_mac_exports(tmp_path
     assert cleanup.plan(root) == {root / "build/Apple-001": "release"}
 
 
+def test_latest_only_preserves_current_mac_and_mobile_for_each_variant(tmp_path):
+    root = tmp_path.resolve()
+    for version in (45, 46, 47, 48):
+        for suffix in ("", "-Voice"):
+            path = root / f"build/Apple-{version:03d}{suffix}"
+            bundle(path, version)
+            if version < 47 or (version == 47 and not suffix):
+                mobile(path, version)
+    (root / "build/Apple-048-Voice/HandyMac.app/Contents/MacOS/HandyMac").write_bytes(b"")
+    running = str(root / "build/Apple-045/HandyMac.app/Contents/MacOS/HandyMac")
+    paths = cleanup.plan(root, processes=[running], latest_only=True)
+    assert {p.name for p in paths} == {"Apple-045-Voice", "Apple-046"}
+    mobile(root / "build/Apple-048", 48)
+    paths = cleanup.plan(root, preserve=[46], latest_only=True)
+    assert {p.name for p in paths} == {"Apple-045", "Apple-045-Voice", "Apple-047"}
+
+
+def test_latest_only_does_not_follow_unknown_releases_or_evict_single_export(tmp_path):
+    root = tmp_path.resolve()
+    bundle(root / "build/Apple-001", 1)
+    mobile(root / "build/Apple-001", 1)
+    bundle(root / "build/Apple-002", 2, "another.application")
+    (root / "build/Apple-003").symlink_to(root / "build/Apple-001", target_is_directory=True)
+    assert not cleanup.plan(root, latest_only=True)
+
+
 def test_staging_requires_a_matching_copy_of_every_app_and_its_contents(tmp_path):
     root = tmp_path.resolve()
     exported = root / "build/Apple-006-Voice"

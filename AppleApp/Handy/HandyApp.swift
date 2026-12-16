@@ -105,19 +105,23 @@ extension View {
 }
 
 struct Home: View {
-    @StateObject private var remote = Remote()
+    @StateObject private var remote: Remote
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.scenePhase) private var phase
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
+    #else
+    @Environment(\.horizontalSizeClass) private var homeWidth
+    @Environment(\.dynamicTypeSize) private var homeType
     #endif
     private let controllerOnly: Bool
     @State private var forget = false
     @State private var adding = false
     @State private var trial: Remote.Trial?
 
-    init(controllerOnly: Bool = false) {
+    init(controllerOnly: Bool = false, preferences: UserDefaults = .standard) {
+        _remote = StateObject(wrappedValue: Remote(preferences: preferences))
         self.controllerOnly = controllerOnly
     }
 
@@ -312,6 +316,21 @@ struct Home: View {
         }
     }
 
+    #if os(iOS)
+    @ViewBuilder private func homeLabel(_ title: String, _ symbol: String) -> some View {
+        let label = Label(title, systemImage: symbol)
+        Group {
+            if homeWidth == .regular, homeType <= .xLarge {
+                label.labelStyle(.titleAndIcon).fixedSize()
+            } else {
+                label.labelStyle(.iconOnly)
+            }
+        }
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+    }
+    #endif
+
     @ViewBuilder private var destination: some View {
         HStack {
             TextField("IP 或主机名（可带 :47993）", text: $remote.address)
@@ -321,21 +340,33 @@ struct Home: View {
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.asciiCapable)
+                .frame(minHeight: 44)
+                .measuredForLayoutCheck("homeHost")
                 #endif
                 .onSubmit { remote.connect() }
             Button { adding = true } label: {
+                #if os(iOS)
+                homeLabel("添加电脑", "qrcode.viewfinder")
+                #else
                 Label("添加电脑", systemImage: "qrcode.viewfinder").labelStyle(.iconOnly)
+                #endif
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("connection.add")
+            .measuredForLayoutCheck("homeAdd")
             .handyHelp("添加电脑")
             Button { remote.togglePreferredHost() } label: {
+                #if os(iOS)
+                homeLabel(remote.isPreferred ? "取消固定" : "固定地址", remote.isPreferred ? "pin.fill" : "pin")
+                #else
                 Label(remote.isPreferred ? "取消固定" : "固定地址",
                       systemImage: remote.isPreferred ? "pin.fill" : "pin")
                     .labelStyle(.iconOnly)
+                #endif
             }
             .buttonStyle(.borderless)
             .accessibilityIdentifier("connection.pinHost")
+            .measuredForLayoutCheck("homePin")
             .disabled(remote.selectedHost == nil)
             .handyHelp(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
         }
@@ -347,39 +378,72 @@ struct Home: View {
             }
             .font(.caption)
         }
+        #if os(macOS)
         HStack {
-            #if os(macOS)
             MacAction(title: "连接", symbol: "display", id: "connection.connect", prominent: true) {
                 remote.connect()
             }.disabled(remote.address.isEmpty)
-            #else
-            Button("连接") { remote.connect() }
-                .tint(palette.accent).foregroundStyle(palette.onAccent)
-                .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
-                .controlSize(.large)
-                .accessibilityIdentifier("connection.connect")
-            #endif
             Button("文件传输") { remote.connect(files: true) }
                 .buttonStyle(.bordered).disabled(remote.address.isEmpty)
-            #if os(macOS)
             Button {
                 openWindow(id: "controller", value: UUID())
             } label: { Label("新建连接窗口", systemImage: "plus.rectangle.on.rectangle") }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("connection.newWindow")
-            #endif
             Spacer(minLength: 0)
             if !remote.devices.isEmpty || remote.preferredHost != nil {
-                Menu("切换设备") {
-                    if let host = remote.preferredHost {
-                        Button { remote.address = host } label: { Label(host, systemImage: "pin") }
-                    }
-                    ForEach(remote.devices.filter { $0 != remote.preferredHost }, id: \.self) { host in
-                        Button(host) { remote.address = host }
-                    }
-                }
-                .fixedSize()
+                Menu("切换设备") { savedDestinations }
+                    .fixedSize()
             }
+        }
+        #else
+        if homeType > .xLarge {
+            VStack(alignment: .leading, spacing: 8) { mobileActions }
+        } else {
+            HStack(spacing: 8) { mobileActions }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    @ViewBuilder private var mobileActions: some View {
+        Button("连接") { remote.connect() }
+            .tint(palette.accent).foregroundStyle(palette.onAccent)
+            .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
+            .controlSize(.large)
+            .accessibilityIdentifier("connection.connect")
+            .measuredForLayoutCheck("homeConnect")
+        Button("文件传输") { remote.connect(files: true) }
+            .buttonStyle(.bordered).disabled(remote.address.isEmpty)
+            .controlSize(.large)
+            .accessibilityIdentifier("connection.files")
+            .measuredForLayoutCheck("homeFiles")
+        if homeType <= .xLarge { Spacer(minLength: 0) }
+        deviceMenu
+    }
+
+    @ViewBuilder private var deviceMenu: some View {
+        if !remote.devices.isEmpty || remote.preferredHost != nil {
+            Menu { savedDestinations } label: {
+                if homeType > .xLarge {
+                    Text("切换设备").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                } else {
+                    homeLabel("切换设备", "rectangle.on.rectangle")
+                }
+            }
+            .fixedSize()
+            .accessibilityIdentifier("connection.switch")
+            .measuredForLayoutCheck("homeSwitch")
+        }
+    }
+    #endif
+
+    @ViewBuilder private var savedDestinations: some View {
+        if let host = remote.preferredHost {
+            Button { remote.address = host } label: { Label(host, systemImage: "pin") }
+        }
+        ForEach(remote.devices.filter { $0 != remote.preferredHost }, id: \.self) { host in
+            Button(host) { remote.address = host }
         }
     }
 
