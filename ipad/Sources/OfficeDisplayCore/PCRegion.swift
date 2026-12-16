@@ -24,7 +24,7 @@ struct PCRegion: Equatable, Sendable {
 struct PCRegionBasis {
     private var width = 0, height = 0
     private var dirty: [UInt64] = []
-    private var established = false
+    private(set) var established = false
 
     // Arguments here and below have already been checked against the canvas.
     private func mask(_ left: Int, _ right: Int) -> UInt64 {

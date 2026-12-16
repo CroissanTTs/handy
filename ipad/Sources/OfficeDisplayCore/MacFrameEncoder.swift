@@ -819,7 +819,7 @@ actor MacFrameEncoder {
         let point = Cursor(picture.cursor, width: w, height: h)
 
         func localArea() -> PCRegion? {
-            guard strategy == .auto, let previous, let basis = regionBasis else { return nil }
+            guard strategy == .auto, let previous, let basis = regionBasis, basis.established else { return nil }
             return bitmap.damage(from: previous, basis: basis)
         }
 
@@ -860,8 +860,8 @@ actor MacFrameEncoder {
                 throw NeedsDrain()
             }
             do {
-                let picture = try encoder.encode(bitmap.context)
-                let area = picture.body.count <= OfficeWire.mediaLimit - 27 ? localArea() : nil
+                let area = localArea()
+                let picture = try encoder.encode(bitmap.context, area: area)
                 guard picture.body.count + (area == nil ? 24 : 32) <= videoLimit else { throw NeedsDrain() }
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch {
@@ -934,9 +934,9 @@ actor MacFrameEncoder {
             do {
                 let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps,
                                                                   extendedGroup: dictionary)
-                let picture = try encoder.encode(bitmap.context)
+                let area = localArea()
+                let picture = try encoder.encode(bitmap.context, area: area)
                 videoEncoder = encoder
-                let area = picture.body.count <= OfficeWire.mediaLimit - 27 ? localArea() : nil
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch {
                 // Never send a later P-picture after dropping a reference, even for an oversized IDR.

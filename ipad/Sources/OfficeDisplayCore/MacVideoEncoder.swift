@@ -73,7 +73,7 @@ final class MacVideoEncoder {
 
     // Borrow the already normalized opaque BGRA capture, including its original top row.
     // Both viewers crop even-sized 4:2:0 to the unpadded coordinates in the H header.
-    private func buffer(_ bitmap: CGContext) throws -> CVPixelBuffer {
+    private func buffer(_ bitmap: CGContext, area: PCRegion?) throws -> CVPixelBuffer {
         var value: CVPixelBuffer?
         guard bitmap.width == width, bitmap.height == height, bitmap.bitsPerPixel == 32,
               let source = bitmap.data, let pool = VTCompressionSessionGetPixelBufferPool(session),
@@ -85,10 +85,26 @@ final class MacVideoEncoder {
         defer { CVPixelBufferUnlockBaseAddress(value, []) }
         guard let destination = CVPixelBufferGetBaseAddress(value) else { throw Self.invalid }
         let stride = CVPixelBufferGetBytesPerRow(value)
-        for y in 0..<height {
-            let row = destination + y * stride
-            memcpy(row, source + y * bitmap.bytesPerRow, width * 4)
-            if width % 2 != 0 { memcpy(row + width * 4, row + (width - 1) * 4, 4) }
+        if let area {
+            // H3 keeps the negotiated AVC dimensions. No decoder paints the
+            // exterior. Give it flat padding instead of coding the whole
+            // editor again on each periodic keyframe. Never edit the capture.
+            guard area.x + area.width <= width, area.y + area.height <= height else { throw Self.invalid }
+            let bytes = stride * CVPixelBufferGetHeight(value)
+            guard bytes <= CVPixelBufferGetDataSize(value) else { throw Self.invalid }
+            memset(destination, 0, bytes)
+            let start = area.x * 4
+            for y in area.y..<(area.y + area.height) {
+                let row = destination + y * stride
+                memcpy(row + start, source + y * bitmap.bytesPerRow + start, area.width * 4)
+                if width % 2 != 0 { memcpy(row + width * 4, row + (width - 1) * 4, 4) }
+            }
+        } else {
+            for y in 0..<height {
+                let row = destination + y * stride
+                memcpy(row, source + y * bitmap.bytesPerRow, width * 4)
+                if width % 2 != 0 { memcpy(row + width * 4, row + (width - 1) * 4, 4) }
+            }
         }
         if height % 2 != 0 {
             memcpy(destination + height * stride, destination + (height - 1) * stride, (width + width % 2) * 4)
@@ -98,11 +114,14 @@ final class MacVideoEncoder {
         return value
     }
 
-    func encode(_ bitmap: CGContext) throws -> Picture {
+    func encode(_ bitmap: CGContext, area: PCRegion? = nil) throws -> Picture {
+        // The region header needs eight additional bytes. A padded picture
+        // that cannot fit must be discarded, never relabelled as full H1.
+        let limit = self.limit - (area == nil ? 0 : 8)
         let output = Output()
         let time = CMTime(value: index, timescale: Int32(Self.fps))
         let force = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
-        let status = VTCompressionSessionEncodeFrame(session, imageBuffer: try buffer(bitmap),
+        let status = VTCompressionSessionEncodeFrame(session, imageBuffer: try buffer(bitmap, area: area),
             presentationTimeStamp: time, duration: CMTime(value: 1, timescale: time.timescale),
             frameProperties: index == 0 ? force : nil, infoFlagsOut: nil) { status, flags, sample in
                 if status == noErr, !flags.contains(.frameDropped), let sample { output.store(sample) }

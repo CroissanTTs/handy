@@ -131,7 +131,7 @@ def mobile(path, core=True):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
-                                         'sink', 'region-host', 'region-sink'])
+                                         'sink', 'region-host', 'region-sink', 'quality'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -143,6 +143,9 @@ if __name__ == '__main__':
             mac(folder, trial60=args.part == 'trial60', regions=args.part == 'region-host')
         elif args.part in ('sink', 'region-sink'):
             sink(folder, regions=args.part == 'region-sink')
+        elif args.part == 'quality':
+            subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
+                            LAB/'Pictures.swift', LAB/'WindowQuality.swift', '-o', folder/'quality'], check=True)
         elif args.part in ('assets', 'portable'):
             if args.part == 'portable':
                 from field_source import native_assets as prepare

@@ -149,6 +149,47 @@ final class MacRegionTests: XCTestCase {
         try replay(changed, decoder, kind: .visual, version: 1)
     }
 
+    func testUnusedAVCRasterIsPlainAndNeverPaintedEvenAtOddScreenEdges() async throws {
+        let encoder = fresh(), decoder = PCDecoder(dictionary: true, regions: true)
+        func edge(_ phase: Int) throws -> HostPicture {
+            try MacTestPicture.draw(577, 321) { c in
+                c.setFillColor(gray: 1, alpha: 1)
+                c.fill(CGRect(x: 0, y: 0, width: 577, height: 321))
+                if phase != 0 {
+                    c.setFillColor(red: phase == 1 ? 1 : 0, green: 0, blue: phase == 1 ? 0 : 1, alpha: 1)
+                    c.fill(CGRect(x: 320, y: 128, width: 257, height: 193))
+                }
+            }
+        }
+        let base = try edge(0)
+        try replay(try await encoder.encode(base, sequence: 1, at: 0), decoder, kind: .visual, version: 1)
+        _ = try await encoder.encode(base, sequence: 2, at: 0.1)
+        try replay(try await encoder.encode(base, sequence: 2, at: 1), decoder, kind: .tiles, version: 1)
+        let box = [320, 128, 257, 193]
+        let jpeg = try await encoder.encode(edge(1), sequence: 3, at: 2)
+        try replay(jpeg, decoder, kind: .visual, version: 2, box: box)
+        let h = try await encoder.encode(edge(2), sequence: 4, at: 2.1)
+        let image = try replay(h, decoder, kind: .h264, version: 3, box: box)
+        let unit = try AVCAccessUnit(XCTUnwrap(h).wire.dropFirst(32))
+        let video = try PCVideoDecoder(unit: unit, width: 577, height: 321)
+        let raw = try MacTestPicture.rgba(video.decode(unit, width: 577, height: 321))
+        let shown = try MacTestPicture.rgba(image.image)
+        let corner = 4 * (577 * 321 - 1)
+        XCTAssertLessThan(raw[0], 20)
+        XCTAssertEqual(shown[0], 255)
+        XCTAssertGreaterThan(raw[corner+2], 200)
+        XCTAssertGreaterThan(shown[corner+2], 200)
+        XCTAssertLessThan(shown[corner], 40)
+        XCTAssertEqual(shown[(127 * 577 + 576) * 4], 255)
+        XCTAssertEqual(shown[(320 * 577 + 319) * 4], 255)
+        let entire = try MacTestPicture.motion(4, width: 577, height: 321)
+        let full = try await encoder.encode(entire, sequence: 5, at: 2.2)
+        let visible = try replay(full, decoder, kind: .h264, version: 1)
+        let restored = try MacTestPicture.rgba(visible.image)
+        XCTAssertGreaterThan(restored[0], 130)
+        XCTAssertGreaterThan(restored[corner+2], 130)
+    }
+
     func testDefaultDictionaryAndExplicitVideoRemainFullFrame() async throws {
         for encoder in [MacFrameEncoder(strategy: .auto, dictionary: true),
                         MacFrameEncoder(strategy: .video, dictionary: true, regions: true)] {
