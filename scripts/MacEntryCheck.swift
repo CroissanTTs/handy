@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import IOKit.hidsystem
 @testable import OfficeDisplayCore
+import Combine
 import SwiftUI
 
 // Only renders the current process's hidden content view. No screen capture, global
@@ -25,6 +26,7 @@ struct MacEntryCheck {
             starts += 1
             if reportListeningImmediately { setup?.event(.listening(OfficeWire.port)) }
         }
+        func displayChanged() {}
         func stop() { stops += 1 }
         func inviteController() { invites += 1; setup?.event(.companion(.waiting)) }
         func revokeClipboard() {}
@@ -61,9 +63,119 @@ struct MacEntryCheck {
         try checkFileBatches()
         try checkRateLabels()
         try checkControllerAccess()
+        try checkFrameIsolation()
+        try checkComputerList()
+        try checkArtworkOwnership()
         try checkCaptureFilters()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
+        }
+    }
+
+    private static func checkFrameIsolation() throws {
+        let remote = Remote()
+        let image = try SyntheticDesktop(compact: true).capture().image
+        var uiUpdates = 0, frames: [UInt32] = []
+        let ui = remote.objectWillChange.sink { uiUpdates += 1 }
+        let media = remote.displayFrames.updates.compactMap { $0?.sequence }.sink { frames.append($0) }
+        defer { ui.cancel(); media.cancel() }
+        for n: UInt32 in 1...120 {
+            remote.frame = PCFrame(sequence: n, image: image, x: Int(n), y: 12, visible: true)
+        }
+        guard uiUpdates == 1, frames == Array(UInt32(1)...120), remote.frame?.x == 120 else {
+            throw Failure("A normal frame or cursor update rebuilt the whole session")
+        }
+        remote.frame = nil
+        guard uiUpdates == 2, remote.displayFrames.frame == nil else {
+            throw Failure("Cleared frame must immediately remove the old desktop and input surface")
+        }
+    }
+
+    @available(macOS 14, *)
+    private static func checkArtworkOwnership() throws {
+        let suite = "HandyAppearance-" + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let key = String(repeating: "7", count: 64), other = String(repeating: "8", count: 64)
+        let host = SessionDevice(identity: .host(key), hint: .air, defaults: prefs)
+        host.select(PCDeviceLook(.laptop))
+        guard host.custom == nil, host.detected == .air else { throw Failure("Host platform changed by artwork") }
+        host.select(PCDeviceLook(.air, finish: .cream))
+        let stored = SessionDevice(identity: .host(key), hint: .mac, defaults: prefs)
+        guard stored.look.asset == "air--cream", !stored.permits(.ipad),
+              SessionDevice(identity: .host(other), hint: .mac, defaults: prefs).look.asset == "mac"
+        else { throw Failure("Manual appearance escaped its verified identity") }
+        stored.select(nil)
+        guard stored.look.asset == "air" else { throw Failure("Failed to restore automatic appearance") }
+        let peer = TestListener()
+        let receiver = MacSharingSession(preferences: prefs,
+            checkPermissions: { MacSharingPermissions(screen: true, input: true) }) { setup in
+            peer.setup = setup
+            return peer
+        }
+        receiver.start(synthetic: false)
+        guard let setup = peer.setup, setup.deviceKind == .localMac else { throw Failure("No Mac kind") }
+        setup.recognized(key, .ipad, false)
+        guard receiver.primaryDevice == nil else { throw Failure("Unapproved appearance") }
+        setup.event(.authorized)
+        setup.recognized(key, .ipad, false)
+        setup.recognized(other, .iphone, true)
+        guard receiver.primaryDevice?.detected == .ipad, receiver.secondDevice == nil else {
+            throw Failure("Unapproved secondary appearance or namespace collision")
+        }
+        setup.event(.companion(.approved))
+        setup.recognized(other, .iphone, true)
+        setup.event(.companion(.connected))
+        guard receiver.secondDevice?.detected == .iphone else { throw Failure("Missing second device") }
+        setup.event(.companion(.closed))
+        guard receiver.secondDevice == nil, receiver.primaryDevice != nil else { throw Failure("Stale second device") }
+        setup.event(.disconnected)
+        guard receiver.primaryDevice == nil else { throw Failure("Disconnected device still visible") }
+        receiver.stop()
+        receiver.start(synthetic: true)
+        peer.setup?.event(.authorized)
+        setup.recognized(other, .ipad, false)
+        guard receiver.primaryDevice == nil else { throw Failure("Old receiver updated a synthetic session") }
+        receiver.stop()
+    }
+
+    private static func checkComputerList() throws {
+        let rows = ComputerRow.list(preferred: "fixed.invalid", saved: ["saved.invalid", "fixed.invalid"],
+                                       nearby: ["new.invalid", "saved.invalid", "new.invalid"])
+        guard rows.map(\.host) == ["fixed.invalid", "saved.invalid", "new.invalid"],
+              rows.map(\.saved) == [true, true, false], rows.map(\.nearby) == [false, true, true],
+              rows.map(\.preferred) == [true, false, false],
+              ComputerRow.list(preferred: "target.invalid", saved: [], nearby: []).first?.saved == false,
+              ComputerRow.list(preferred: nil, saved: [], nearby: []).isEmpty else {
+            throw Failure("The saved, pinned and discovered states must stay independent")
+        }
+        let suite = "HandyEntry-" + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        prefs.set(["saved.invalid"], forKey: "devices")
+        prefs.set("pinned.invalid", forKey: "preferredHost")
+        let candidate = Remote(preferences: prefs)
+        guard candidate.selectedHost == "pinned.invalid", !candidate.busy, !candidate.isListed,
+              candidate.connectionNotice.contains("首次连接"),
+              candidate.strategy == .auto, candidate.displayRate == .kbps4096,
+              candidate.mode == .desktop else { throw Failure("Unexpected Mac connection defaults") }
+        candidate.selectComputer("saved.invalid")
+        guard !candidate.busy, candidate.isListed, !candidate.isPreferred,
+              candidate.connectionNotice.contains("已保存"),
+              prefs.string(forKey: "preferredHost") == "pinned.invalid" else {
+            throw Failure("Selecting a computer should only change the target")
+        }
+        candidate.status = "连接尝试失败"
+        guard candidate.connectionNotice == candidate.status else { throw Failure("Pairing hint hid an error") }
+        let invite = PCInvitation(host: "saved.invalid", fingerprint: String(repeating: "a", count: 64))!
+        candidate.useInvitation(invite)
+        candidate.selectComputer("saved.invalid")
+        guard candidate.invitation != nil else { throw Failure("Lost QR fingerprint on a matching row") }
+        candidate.selectComputer("bogus host")
+        guard candidate.invitation != nil, candidate.isListed else { throw Failure("Invalid selection accepted") }
+        candidate.selectComputer("other.invalid")
+        guard candidate.invitation == nil, !candidate.isListed, !candidate.busy else {
+            throw Failure("Selection reused trust or started a connection")
         }
     }
 
@@ -77,34 +189,16 @@ struct MacEntryCheck {
         }
         let one = try key(session, [7])
         let more = try key(session, [7, 9])
-        var filters = MacCaptureFilters<Int>()
-        var queries = 0
-        for tick in 0..<60 {
-            let now = Double(tick) / 30
-            if filters.lookup(one, at: now) == nil {
-                queries += 1
-                guard filters.store(queries, for: one, excluding: [7], at: now) else {
-                    throw Failure("Stable scope incorrectly refused")
-                }
-            }
+        guard one.canStream(excluding: [7]), !one.canStream(excluding: [9]),
+              !one.canStream(excluding: [7, 9]), !more.canStream(excluding: [7, 9]),
+              !more.canExclude([7]), more.canExclude([7, 9]), more.canExclude([7, 9, 11]),
+              try !key(session, []).canExclude([]) else {
+            throw Failure("A continuous stream must exclude the exact current Handy process")
         }
-        guard queries == 4, filters.lookup(one, at: 1.99) == 4,
-              filters.lookup(more, at: 1.99) == nil,
-              !filters.store(5, for: more, excluding: [7], at: 2),
-              filters.lookup(one, at: 2) == nil,
-              filters.store(6, for: more, excluding: [7, 9], at: 2),
-              filters.lookup(more, at: 2.01) == nil else {
-            throw Failure("Application changed or was omitted from exclusions")
+        for changed in [try key(UUID(), [7]), try key(session, [7], id: 2), try key(session, [8]), more] {
+            guard one != changed else { throw Failure("Feed survived a session, display or process change") }
         }
-        for changed in [try key(UUID(), [7]), try key(session, [7], id: 2), try key(session, [8])] {
-            guard filters.store(7, for: one, excluding: [7], at: 3), filters.lookup(changed, at: 3.01) == nil,
-                  filters.lookup(one, at: 3.02) == nil else { throw Failure("Stale filter") }
-        }
-        guard filters.store(8, for: one, excluding: [7], at: 4), filters.lookup(one, at: 3.999) == nil,
-              filters.store(9, for: one, excluding: [7], at: 5) else { throw Failure("Clock changed") }
-        filters.clear()
-        guard filters.lookup(one, at: 5.01) == nil else { throw Failure("Filter outlived its sharing session") }
-        print("Synthetic capture filter lifetime, display changes and exclusions passed")
+        print("Synthetic capture stream ownership, display changes and exclusions passed")
     }
 
     private static func checkControllerAccess() throws {
@@ -164,7 +258,8 @@ struct MacEntryCheck {
         current.input = true
         host.start(synthetic: false, showCode: true)
         guard host.blockedBy == nil, listener.starts == 1, let first = listener.setup,
-              first.allowDisplay, first.allowInput, first.clipboard == nil, !host.showInvitation else {
+              first.allowDisplay, first.allowInput, first.cadence == .smooth, host.captureLimit == .fullHD,
+              first.clipboard == nil, !host.showInvitation else {
             throw Failure("Start must recheck both permissions and wait for listening")
         }
         first.event(.listening(OfficeWire.port))
@@ -177,8 +272,10 @@ struct MacEntryCheck {
         guard !host.showInvitation, host.canShowInvitation else { throw Failure("QR reopened without a click") }
         host.stop()
         current.input = false
+        host.cadence = .standard
         host.start(synthetic: false)
-        guard listener.starts == 2, let next = listener.setup, next.allowDisplay, !next.allowInput else {
+        guard listener.starts == 2, let next = listener.setup, next.allowDisplay, !next.allowInput,
+              next.cadence == .standard else {
             throw Failure("View-only sharing should need screen access alone")
         }
         next.event(.listening(OfficeWire.port))
@@ -387,12 +484,27 @@ struct MacEntryCheck {
             throw Failure("Unexpected controller rates")
         }
         metrics.requestedRate = .kbps512
+        guard DesktopRateLabels(metrics).policy == nil else { throw Failure("No policy was negotiated") }
+        metrics.requestedStrategy = .auto
+        guard DesktopRateLabels(metrics).policy == "请求自动平衡 · 主机未报告策略" else {
+            throw Failure("An unanswered request is not the host's policy")
+        }
+        metrics.reportedStrategy = .office
+        guard DesktopRateLabels(metrics).policy == "请求自动平衡 · 主机报告办公清晰" else {
+            throw Failure("A host fallback should be visible")
+        }
         let display = DesktopRateLabels(metrics)
         guard display.frames == "其中画面 51.2 KB/s\n解码 24.0 帧/秒 · 界面接收 20.0 帧/秒",
               display.spoken == "下行 1.2 MB/s · 上行 120 B/s，界面接收 20.0 帧/秒",
               display.stackedTraffic == "↓ 1.2 MB/s\n↑ 120 B/s",
               display.accepted == "界面接收 20.0 帧/秒", display.compactTraffic == control.compactTraffic else {
             throw Failure("Missing media or presentation rate")
+        }
+        metrics.rates?.cursorOnlyFrames = 5
+        let pointer = DesktopRateLabels(metrics)
+        guard pointer.accepted == "界面接收 16.0 帧/秒",
+              pointer.frames?.contains("仅光标 4.0 次/秒") == true else {
+            throw Failure("The cursor inflated the picture counter")
         }
         metrics.rates = PCSessionRates(interval: 1, receivedBytes: 0, sentBytes: 0,
                                        mediaBytes: 0, decodedFrames: 0, acceptedFrames: 0)
@@ -406,6 +518,18 @@ struct MacEntryCheck {
         guard missing.network == "TCP 往返 —", missing.actions == nil, missing.processing == "编码 — · 解码 0 ms" else {
             throw Failure("A missing RTT or host report must not appear as zero")
         }
+        guard DesktopRateLabels(metrics).transport == nil else {
+            throw Failure("Unmeasured network rates must not default to message rates")
+        }
+        let sample = metrics.transport.begin(split: true)
+        metrics.transport.add(PCNetworkReport(rtt: 0, duration: 1, received: 698_000, sent: 400),
+                              input: false, interval: sample)
+        guard DesktopRateLabels(metrics).transport == nil else { throw Failure("Missing input lane") }
+        metrics.transport.add(PCNetworkReport(rtt: 0, duration: 1, received: 2_000, sent: 200),
+                              input: true, interval: sample)
+        guard DesktopRateLabels(metrics).transport == "上次传输层采样 ↓ 700.0 KB/s ↑ 600 B/s" else {
+            throw Failure("Desktop and input rates need the same reporting interval and decimal units")
+        }
         metrics.transport.record(seconds: 0.032, input: false)
         metrics.transport.record(seconds: 0.0002, input: true)
         metrics.feedback.note(.button(3, false), at: 1.00)
@@ -414,6 +538,7 @@ struct MacEntryCheck {
         metrics.reportedEncodeMS = 0
         let timing = DesktopTimingLabels(metrics, splitInput: true)
         guard timing.network == "TCP 往返 · 画面 32 ms · 输入 <1 ms",
+              timing.pictureRTT == "画面 TCP 往返 32 ms", missing.pictureRTT == nil,
               timing.actions?.contains("左键 — · 右键 75 ms") == true,
               timing.actions?.contains("键盘 — · 滚动 —") == true,
               timing.processing == "编码 0 ms · 解码 0 ms" else { throw Failure("Mixed timing labels") }
@@ -1318,24 +1443,50 @@ struct MacEntryCheck {
             }
             return button
         }
-        UserDefaults.standard.register(defaults: ["devices": ["example.invalid"]])
-        let home = show(Home().frame(minWidth: 600, minHeight: 490))
+        let suite = "HandyHome-" + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(["studio.invalid", "laptop.invalid"], forKey: "devices")
+        preferences.set("studio.invalid", forKey: "preferredHost")
+        let home = show(Home(preferences: preferences).frame(minWidth: 600, minHeight: 490))
         settle(home)
-        _ = try visible(home, "connection.connect", "连接")
-        let selected = try visible(home, "home.client", "连接电脑")
+        let primary = try visible(home, "connection.connect", "连接桌面")
+        let files = try visible(home, "connection.files", "文件传输")
+        let search = try visible(home, "connection.search", "搜索局域网")
+        let a = primary.convert(primary.bounds, to: home), b = files.convert(files.bounds, to: home)
+        guard a.maxX < b.minX, abs(a.midY - b.midY) < 2,
+              search.convert(search.bounds, to: home).minY > a.maxY else {
+            throw Failure("Windows action order or device list placement changed")
+        }
+        let selected = try visible(home, "home.client", "我的电脑")
         let entry = try visible(home, "home.synthetic", "合成联调")
-        guard selected.bezelColor != nil, entry.bezelColor == nil else {
+        guard selected.bezelColor != nil, entry.bezelColor == nil,
+              !primary.isBordered, primary.layer?.backgroundColor != nil,
+              !selected.isBordered, selected.layer?.backgroundColor != entry.layer?.backgroundColor else {
             throw Failure("Diagnostics should not look like the selected tab")
         }
-        guard entry.convert(entry.bounds, to: home).maxY < 84,
-              find(home, "synthetic.start") == nil else { throw Failure("Unexpected initial page") }
+        let startFrame = entry.convert(entry.bounds, to: home)
+        let navFrame = selected.convert(selected.bounds, to: home)
+        if size.width >= 820 {
+            _ = try visible(home, "home.shortcuts", "快捷操作")
+            _ = try visible(home, "home.settings", "连接设置")
+            _ = try visible(home, "home.files", "文件传输")
+            guard navFrame.maxX < a.minX, startFrame.maxX < a.minX, navFrame.maxY < startFrame.minY else {
+                throw Failure("Navigation must stay in the leading sidebar in wide windows")
+            }
+        } else if startFrame.maxY >= 84 {
+            throw Failure("Compact navigation covered the connection form")
+        }
+        guard find(home, "synthetic.start") == nil, find(home, "home.stop") == nil else {
+            throw Failure("Unexpected initial page or stop action")
+        }
         entry.performClick(nil)
         settle(home)
         guard entry.bezelColor != nil, selected.bezelColor == nil else {
             throw Failure("The header must follow the selected page")
         }
         _ = try visible(home, "synthetic.start", "开始接收")
-        _ = try visible(home, "home.share", "共享此 Mac")
+        _ = try visible(home, "home.share", "共享本机")
         // Test the actual form, including its bottom bar, without probing or
         // requesting system permissions. Leave room for the main window header.
         let receiver = TestListener()
@@ -1368,12 +1519,20 @@ struct MacEntryCheck {
         guard receiver.starts == 1, receiver.setup?.allowInput == true, receiver.setup?.allowDisplay == true,
               !owner.showInvitation, receiver.decisions == 0 else { throw Failure("Fresh start lost the selected scope") }
         owner.stop()
-        let secondary = show(Home(controllerOnly: true).frame(minWidth: 600, minHeight: 490))
+        let secondary = show(Home(controllerOnly: true, preferences: preferences).frame(minWidth: 600, minHeight: 490))
         settle(secondary)
-        _ = try visible(secondary, "connection.connect", "连接")
+        _ = try visible(secondary, "connection.connect", "连接桌面")
         guard find(secondary, "home.synthetic") == nil, find(secondary, "home.share") == nil else {
             throw Failure("A secondary controller created another listener UI")
         }
+        preferences.removePersistentDomain(forName: suite)
+        let empty = show(Home(controllerOnly: true, preferences: preferences).frame(minWidth: 600, minHeight: 490))
+        settle(empty)
+        guard find(empty, "connection.connect")?.isEnabled == false,
+              find(empty, "connection.files")?.isEnabled == false else {
+            throw Failure("Do not connect to an empty address")
+        }
+        _ = try visible(empty, "connection.add", "添加电脑")
         // The toolbar uses an unconnected model. The input trigger must also disappear
         // when state or capabilities change without recreating the desktop.
         let model = Remote()
@@ -1553,12 +1712,13 @@ struct MacEntryCheck {
         fake.setup?.event(.listening(OfficeWire.port))
         settle(sample)
         // Check the entry only. Opening a live sheet would enumerate the Mac's local interfaces.
-        _ = try visible(sample, "share.qrcode", "显示添加设备二维码")
-        try visible(sample, "home.share", "共享此 Mac").performClick(nil)
+        _ = try visible(sample, "share.qrcode", "扫码配对")
+        try visible(sample, "home.share", "共享本机").performClick(nil)
         settle(sample)
         guard fake.stops == 0 else { throw Failure("Changing pages stopped the listener") }
-        try visible(sample, "home.client", "连接电脑").performClick(nil)
+        try visible(sample, "home.client", "我的电脑").performClick(nil)
         settle(sample)
+        _ = try visible(sample, "home.stop", "停止接收")
         fake.setup?.event(.review(UUID(), "Synthetic", "TEST CODE"))
         settle(sample)
         guard fake.decisions == 0, fake.starts == 1, fake.stops == 0, find(sample, "share.qrcode") == nil,
@@ -1567,7 +1727,7 @@ struct MacEntryCheck {
         }
         fake.setup?.event(.disconnected)
         settle(sample)
-        _ = try visible(sample, "share.qrcode", "显示添加设备二维码")
+        _ = try visible(sample, "share.qrcode", "扫码配对")
         fake.setup?.event(.review(UUID(), "Synthetic", "TEST CODE"))
         // An event from the in-memory fixture only. No decision or system input is sent.
         fake.setup?.event(.authorized)
@@ -1608,7 +1768,7 @@ struct MacEntryCheck {
         try visible(sample, "share.invite", "邀请一台控制设备").performClick(nil)
         settle(sample)
         _ = try visible(sample, "share.cancelInvite", "取消邀请")
-        try visible(sample, "home.client", "连接电脑").performClick(nil)
+        try visible(sample, "home.client", "我的电脑").performClick(nil)
         settle(sample)
         fake.setup?.event(.companion(.review(UUID(), "Controller", "TEST CODE")))
         settle(sample)
@@ -1637,5 +1797,13 @@ struct MacEntryCheck {
             throw Failure("Failed listener did not return to manual setup")
         }
         print("Manual synthetic start, page changes, pending review and failure passed")
+        fake.setup = nil
+        try visible(sample, "synthetic.start", "开始接收").performClick(nil)
+        settle(sample)
+        try visible(sample, "home.stop", "停止接收").performClick(nil)
+        settle(sample)
+        guard fake.starts == 2, fake.stops == 2, fake.decisions == 0, find(sample, "home.stop") == nil else {
+            throw Failure("Failed to stop just the current listener from navigation")
+        }
     }
 }

@@ -50,7 +50,7 @@ enum RemoteEditingKey: String, CaseIterable {
 }
 
 /// Keep shortcut names and the actual wire keys together for both Apple clients.
-private struct RemoteShortcut: Identifiable {
+struct RemoteShortcut: Identifiable {
     let id, title, hint: String
     let keys: [Int]
 

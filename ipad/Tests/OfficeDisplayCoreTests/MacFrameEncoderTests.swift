@@ -25,6 +25,117 @@ final class MacFrameEncoderTests: XCTestCase {
 
     private let rgb = MacTestPicture.rgba
 
+    func testNativeBGRAFastPathPreservesSnapshotsAndRejectsNonNativeRasters() throws {
+        let w = 127, h = 93, row = w * 4
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let order = CGBitmapInfo.byteOrder32Little.rawValue
+        let output = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+            bytesPerRow: row, space: space, bitmapInfo: order | CGImageAlphaInfo.noneSkipFirst.rawValue))
+        func source(_ alpha: CGImageAlphaInfo, value: UInt8 = 17,
+                    padding: Int = 0, gamut: CGColorSpace? = nil) throws -> CGImage {
+            let pitch = row + padding
+            var bytes = Data(repeating: 0, count: pitch * h)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let i = y * pitch + x * 4
+                    bytes[i] = value
+                    bytes[i + 1] = UInt8(x)
+                    bytes[i + 2] = UInt8(y)
+                    bytes[i + 3] = alpha == .noneSkipFirst ? 0 : 160
+                }
+            }
+            return try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: pitch, space: gamut ?? space, bitmapInfo: CGBitmapInfo(rawValue: order | alpha.rawValue),
+                provider: XCTUnwrap(CGDataProvider(data: bytes as CFData)), decode: nil,
+                shouldInterpolate: false, intent: .defaultIntent))
+        }
+        XCTAssertTrue(try MacFrameEncoder.copyNativeBGRA(source(.noneSkipFirst), into: output))
+        let first = try XCTUnwrap(output.makeImage())
+        XCTAssertTrue(try MacFrameEncoder.copyNativeBGRA(source(.premultipliedFirst, value: 44), into: output))
+        let second = try XCTUnwrap(output.makeImage())
+        let pixels = try XCTUnwrap(output.data).assumingMemoryBound(to: UInt8.self)
+        XCTAssertEqual(pixels[3], 255)
+        XCTAssertEqual(pixels[w * h * 4 - 1], 255)
+        for (image, blue) in [(first, UInt8(17)), (second, 44)] {
+            let data = try XCTUnwrap(image.dataProvider?.data)
+            let p = try XCTUnwrap(CFDataGetBytePtr(data))
+            let last = image.bytesPerRow * (h - 1) + (w - 1) * 4
+            withExtendedLifetime(data) {
+                XCTAssertEqual([p[0], p[1], p[2]], [blue, 0, 0])
+                XCTAssertEqual([p[last], p[last + 1], p[last + 2]], [blue, 126, 92])
+            }
+        }
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        for other in try [source(.noneSkipFirst, padding: 4), source(.noneSkipFirst, gamut: p3),
+                          source(.first), XCTUnwrap(first.cropping(to: CGRect(x: 1, y: 0, width: 80, height: 91)))] {
+            XCTAssertFalse(try MacFrameEncoder.copyNativeBGRA(other, into: output))
+        }
+        XCTAssertEqual(try XCTUnwrap(output.data).assumingMemoryBound(to: UInt8.self)[0], 44)
+    }
+
+    func testOpaqueDesktopIgnoresSkipBytesAndCompositesAlphaOnBlack() async throws {
+        // Row padding and unused XRGB bytes are not screen content.
+        func picture(_ alpha: CGImageAlphaInfo, _ unused: UInt8) throws -> HostPicture {
+            let w = 127, h = 95, pitch = 512
+            var bytes = Data(repeating: unused, count: h * pitch)
+            for y in 0..<h {
+                for x in 0..<w {
+                    let p = y * pitch + x * 4
+                    bytes[p] = 14
+                    bytes[p + 1] = 38
+                    bytes[p + 2] = 64
+                }
+            }
+            let image = try XCTUnwrap(CGImage(width: w, height: h, bitsPerComponent: 8,
+                bitsPerPixel: 32, bytesPerRow: pitch, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | alpha.rawValue),
+                provider: XCTUnwrap(CGDataProvider(data: bytes as CFData)), decode: nil,
+                shouldInterpolate: false, intent: .defaultIntent))
+            return HostPicture(image: image, cursor: nil)
+        }
+        let encoder = MacFrameEncoder(dictionary: true, cadence: .smooth)
+        let first = try picture(.noneSkipFirst, 0)
+        _ = try await encoder.encode(first, sequence: 1, at: 1)
+        for alpha in [UInt8(127), 255] {
+            let same = try await encoder.encode(picture(.noneSkipFirst, alpha), sequence: 2, at: 1.01)
+            XCTAssertNil(same, "Only the unused byte changed")
+        }
+        // Premultiplied components over opaque black have those same RGB values.
+        let blended = try await encoder.encode(picture(.premultipliedFirst, 128), sequence: 2, at: 1.02)
+        XCTAssertNil(blended)
+    }
+
+    func testRetainedSurfaceAllowsPointerAndRepairWithoutCorruptingTheNextDelta() async throws {
+        let encoder = MacFrameEncoder(cadence: .smooth), decoder = PCDecoder()
+        let still = try MacTestPicture.sample(1)
+        let moved = HostPicture(image: still.image, cursor: CGPoint(x: 42, y: 63))
+        let changed = try MacTestPicture.sample(2, cursor: moved.cursor)
+        let first = try await encoder.encode(still, sequence: 1, at: 1)
+        try decode(XCTUnwrap(first), decoder, .visual, 1)
+        let pointer = try await encoder.encode(moved, sequence: 2, at: 1.02)
+        XCTAssertTrue(pointer?.cursorOnly == true)
+        try decode(XCTUnwrap(pointer), decoder, .tiles, 2)
+        let quiet = try await encoder.encode(moved, sequence: 3, at: 1.04)
+        XCTAssertNil(quiet)
+        let repair = try await encoder.encode(moved, sequence: 3, at: 2)
+        XCTAssertTrue(repair?.isRepair == true)
+        try decode(XCTUnwrap(repair), decoder, .tiles, 3)
+        var m = MacHostMetrics(start: 1)
+        XCTAssertTrue(m.record(repair, began: 1.97, captured: 1.99, now: 2))
+        XCTAssertEqual(m.framesPerSecond, 1)
+        XCTAssertEqual(m.pictureUpdatesPerSecond, 0)
+        do {
+            _ = try await encoder.encode(changed, sequence: 4, at: 2.1, deltaLimit: 24)
+            XCTFail("No room for edits, retain the last committed image")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        let unchanged = try await encoder.encode(moved, sequence: 4, at: 2.12)
+        XCTAssertNil(unchanged)
+        let actual = try await encoder.encode(changed, sequence: 4, at: 2.14)
+        let frame = try decode(XCTUnwrap(actual), decoder, .tiles, 4)
+        XCTAssertEqual(actual?.patches, 2)
+        XCTAssertEqual(try rgb(frame.image), try rgb(changed.image))
+    }
+
     func testEarlyEditRequiresEveryTileToFitBeforeCommittingCacheAndCursor() async throws {
         let encoder = MacFrameEncoder(), control = MacFrameEncoder(), decoder = PCDecoder()
         let base = try MacTestPicture.sample(1)
@@ -104,6 +215,65 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual(try rgb(restored.image), original)
         let idle = try await encoder.encode(document, sequence: 3, at: 27)
         XCTAssertNil(idle)
+    }
+
+    func testSmoothPlainTilesRepairWhileTheCaretKeepsBlinking() async throws {
+        // Android PC v4 and older PC clients can lack dict-v1. A caret can
+        // change every frame even if the rest of the document is at rest.
+        for (rate, strategy) in [(1024, PCStrategy.office), (1024, .auto), (4096, .auto)] {
+            let encoder = MacFrameEncoder(rateKbps: rate, strategy: strategy, dictionary: false, cadence: .smooth)
+            let decoder = PCDecoder()
+            let images = try [false, true].map { try MacTestPicture.document(1025, 769, edited: $0) }
+            let preview = try await encode(encoder, 1, images[0])
+            var frame = try decode(preview, decoder, .visual, 1)
+            var restored = 0
+            for index in 1...48 {
+                let sequence = UInt32(index + 1)
+                let update = try await encoder.encode(images[index % 2], sequence: sequence,
+                    at: Double(index) / 10, lastInput: 0.4, deltaLimit: 4096)
+                let packet = try XCTUnwrap(update)
+                XCTAssertLessThanOrEqual(packet.wire.count, min(4096, rate * 125 / 60))
+                XCTAssertFalse(packet.isRepair)
+                if index < 9 { XCTAssertEqual(packet.patches, 1) }
+                restored += packet.patches - 1
+                frame = try decode(packet, decoder, .tiles, sequence)
+            }
+            XCTAssertEqual(restored, 17 * 13 - 1)
+            XCTAssertTrue(try rgb(frame.image) == rgb(images[0].image))
+            let idle = try await encoder.encode(images[0], sequence: 50, at: 10)
+            XCTAssertNil(idle)
+        }
+    }
+
+    func testSmoothAndroidPointerCanRestoreStillDocumentWithinOneTick() async throws {
+        // RC 2 Android's Mac / Handy PC connection defaults to office, 1024 and no dictionary.
+        // Repeated pointer feedback must not leave the page behind it at preview quality.
+        let base = try MacTestPicture.document(1025, 769)
+        let edited = try MacTestPicture.document(1025, 769, edited: true)
+        for blinking in [false, true] {
+            let encoder = MacFrameEncoder(rateKbps: 1024, strategy: .office, dictionary: false, cadence: .smooth)
+            let decoder = PCDecoder()
+            let preview = try await encoder.encode(base, sequence: 1, at: 1)
+            var result = try decode(XCTUnwrap(preview), decoder, .visual, 1)
+            var restored = 0
+            for tick in 1...96 {
+                let x = tick + 12, point = CGPoint(x: x, y: 12)
+                let frame = HostPicture(image: blinking && tick % 2 == 1 ? edited.image : base.image, cursor: point)
+                let id = UInt32(tick + 1)
+                let budget = tick == 39 ? (blinking ? 55 : 24) : 4096
+                let update = try await encoder.encode(frame, sequence: id, at: 1 + Double(tick) / 60,
+                                                       lastInput: 1.1, deltaLimit: budget)
+                let packet = try XCTUnwrap(update)
+                XCTAssertLessThanOrEqual(packet.wire.count, min(budget, 1024 * 125 / 60))
+                let extra = packet.patches - (blinking ? 1 : 0)
+                if tick <= 35 || tick == 39 { XCTAssertEqual(extra, 0) }
+                restored += extra
+                result = try decode(packet, decoder, .tiles, id)
+                XCTAssertEqual(Int(result.x), x)
+            }
+            XCTAssertEqual(restored, 17 * 13 - (blinking ? 1 : 0))
+            XCTAssertTrue(try rgb(result.image) == rgb(base.image))
+        }
     }
 
     func testSparseAnimationRepairsTextWithinSpareBudgetWithoutDelayingInput() async throws {
@@ -512,10 +682,12 @@ final class MacFrameEncoderTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(m.ackMS), 20, accuracy: 0.001)
         let bytes = first.wire.count + delta.wire.count + 40 + 24
         XCTAssertEqual(m.framesPerSecond, 4)
+        XCTAssertEqual(m.pictureUpdatesPerSecond, 3)
         XCTAssertEqual(m.bytesPerSecond, Double(bytes))
         XCTAssertTrue(m.record(nil, began: 11.98, captured: 11.99, now: 12))
         XCTAssertEqual(m.bytesPerSecond, 0)
         XCTAssertEqual(m.framesPerSecond, 0)
+        XCTAssertEqual(m.pictureUpdatesPerSecond, 0)
         XCTAssertEqual(m.mediaBytes, bytes)
         XCTAssertEqual([m.fullFrames, m.tileFrames, m.cursorFrames, m.skipped], [1, 2, 1, 1])
         XCTAssertEqual([m.patches, m.references], [3, 1])

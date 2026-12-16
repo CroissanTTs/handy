@@ -6,7 +6,7 @@ final class PCMediaStream {
         case waiting, repair, frame(PCFrame)
     }
 
-    private let video: Bool
+    private var video: Bool
     private var failedVideo = false
     private var needsReset = false
     private var decoder: PCDecoder
@@ -19,6 +19,12 @@ final class PCMediaStream {
         self.dictionary = dictionary
         self.regions = regions && dictionary
         self.decoder = PCDecoder(dictionary: dictionary, regions: self.regions)
+    }
+
+    /// A host that advertised live H.264 may start it after an office-only
+    /// request. Do not reset the canvas, tile dictionary or a failed predictor.
+    func allowRequestedVideo() {
+        if !failedVideo { video = true }
     }
 
     func consume(_ kind: OfficeWire.Kind, _ data: Data, geometry: (Int, Int)) throws -> Result {

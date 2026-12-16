@@ -9,6 +9,8 @@ public struct PCFrame {
     public let visible: Bool
     /// True when any fragment replaced pixels, including a tile-cache reference.
     public internal(set) var includesPixels = true
+    /// Full, independently presentable output of the video decoder (not a canvas patch).
+    public internal(set) var isVideoPicture = false
 }
 
 private struct Body {
@@ -45,7 +47,7 @@ public final class PCDecoder {
     public enum Failure: Error { case truncated, header, sequence, image, tile, video, unsupported }
     private var canvas: CGContext?
     private var snapshot: CGImage?
-    private var video: PCVideoDecoder?
+    private(set) var video: PCVideoDecoder?
     public var hardwareVideo: Bool? { video?.hardware }
     private var cache = [Int: CGImage]()
     // Only negotiated packed RGB can supply a dictionary, never PNG or decoded video.
@@ -64,6 +66,20 @@ public final class PCDecoder {
     init(dictionary: Bool, regions: Bool = false) {
         self.dictionary = dictionary
         if regions && dictionary { regionBasis = PCRegionBasis() }
+    }
+
+    private func decodeVideo(_ unit: AVCAccessUnit, reset: Bool, width: Int, height: Int) throws -> CGImage {
+        if reset || unit.sps != nil {
+            guard reset || video != nil else { throw Failure.video }
+            // Keep the hardware session for identical in-stream keyframes. Only
+            // a self-contained picture can be retried after a failed warm decode.
+            if let video, video.acceptsRestart(unit, width: width, height: height),
+               let image = try? video.decode(unit, width: width, height: height) { return image }
+            video = nil
+            video = try PCVideoDecoder(unit: unit, width: width, height: height)
+        }
+        guard let video else { throw Failure.video }
+        return try video.decode(unit, width: width, height: height)
     }
 
     private func compressed(_ body: inout Body, size: Int, source: Int,
@@ -114,13 +130,7 @@ public final class PCDecoder {
             let length = try body.number(4)
             guard complete, length == body.bytes.count else { throw Failure.truncated }
             let unit = try AVCAccessUnit(body.bytes)
-            if reset || unit.sps != nil {
-                guard reset || video != nil else { throw Failure.video }
-                video = nil
-                video = try PCVideoDecoder(unit: unit, width: width, height: height)
-            }
-            guard let video else { throw Failure.video }
-            let image = try video.decode(unit, width: width, height: height)
+            let image = try decodeVideo(unit, reset: reset, width: width, height: height)
             if let area {
                 guard let patch = image.cropping(to: area.rect) else { throw Failure.image }
                 return try apply(patch, to: area, sequence: sequence, x: x, y: y, visible: visible == 1)
@@ -133,7 +143,8 @@ public final class PCDecoder {
             canvas = nil
             snapshot = image
             changed = false
-            return PCFrame(sequence: sequence, image: image, x: x, y: y, visible: visible == 1)
+            return PCFrame(sequence: sequence, image: image, x: x, y: y, visible: visible == 1,
+                           isVideoPicture: true)
         }
         // Video stays in its native image until an F update actually needs a writable canvas.
         video = nil

@@ -2,6 +2,75 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCMobileLayoutTests: XCTestCase {
+    func testPortraitUsesExistingLetterboxWithoutShrinkingOrCroppingTheDesktop() throws {
+        for (w, h, columns, rows, count) in [(320,568,1920,1080,1), (390,763,1920,1080,2),
+            (402,778,1728,1080,2), (507,730,1920,1080,2), (810,1080,1728,1080,2),
+            (834,1153,1919,1079,2), (810,1080,1080,1080,0), (780,400,1920,1080,0),
+            (279,800,1920,1080,0), (320,490,1920,1080,0), (390,763,0,1080,0)] {
+            let size = CGSize(width: w, height: h), bounds = CGRect(origin: .zero, size: size)
+            let result = PCMobilePortrait(size: size, width: columns, height: rows)
+            if count == 0 { XCTAssertNil(result); continue }
+            let p = try XCTUnwrap(result, "\(size)")
+            XCTAssertEqual(p.rows, count, "\(size)")
+            XCTAssertEqual(p.media.minY, 64)
+            XCTAssertEqual(p.media.width, size.width)
+            let fit = try XCTUnwrap(DesktopViewport(desktopWidth: columns, desktopHeight: rows, in: bounds))
+            let shown = try XCTUnwrap(DesktopViewport(desktopWidth: columns, desktopHeight: rows, in: p.media))
+            XCTAssertEqual(fit.rect.size, shown.rect.size)
+            XCTAssertTrue(p.media.insetBy(dx: -0.001, dy: -0.001).contains(shown.rect))
+            for (x, y) in [(0, 0), (columns-1, 0), (0, rows-1), (columns-1, rows-1)] {
+                let position = try XCTUnwrap(shown.position(x: x, y: y))
+                let pixel = try XCTUnwrap(shown.pixel(at: position))
+                XCTAssertEqual(pixel.x, x)
+                XCTAssertEqual(pixel.y, y)
+            }
+            let bar = try XCTUnwrap(PCMobileToolbar(size: size, desktop: shown.visibleRect, clipboard: true))
+            XCTAssertTrue(p.dock.contains(bar.keyboard))
+            XCTAssertLessThan(bar.bar.maxY, p.media.minY)
+            XCTAssertNil(shown.pixel(at: CGPoint(x: p.pad.midX, y: p.pad.midY)))
+            XCTAssertGreaterThanOrEqual(p.pad.height, 84)
+            let blocks = [p.media, p.details, p.pad, p.keys, p.dock]
+            XCTAssertTrue(blocks.allSatisfy(bounds.contains))
+            for (a, b) in zip(blocks, blocks.dropFirst()) { XCTAssertEqual(a.maxY, b.minY) }
+        }
+    }
+
+    func testDesktopToolbarFitsPortraitLandscapeAndSmallSplitWindows() throws {
+        for (width, height) in [(320, 216), (320, 568), (390, 763), (507, 730), (568, 276),
+                                (750, 382), (744, 320), (844, 188), (810, 1080), (1080, 810)] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+            for visible in [bounds, try XCTUnwrap(DesktopViewport(desktopWidth: 1920, desktopHeight: 1080,
+                                                                 in: bounds)).visibleRect] {
+                for clipboard in [true, false] {
+                    let layout = try XCTUnwrap(PCMobileToolbar(size: bounds.size, desktop: visible, clipboard: clipboard))
+                    XCTAssertTrue(bounds.contains(layout.bar))
+                    XCTAssertTrue(bounds.contains(layout.keyboard))
+                    XCTAssertLessThanOrEqual(layout.bar.height, 48)
+                    XCTAssertFalse(layout.bar.intersects(layout.keyboard))
+                    XCTAssertFalse(layout.bar.intersects(CGRect(origin: visible.origin, size: CGSize(width: 44, height: 44))))
+                    XCTAssertEqual(layout.keyboard.size, CGSize(width: 48, height: 48))
+                    XCTAssertTrue(layout.mouseWidth >= 64)
+                    XCTAssertTrue(layout.width >= 44)
+                    var total = 3 * layout.width + layout.mouseWidth + layout.status.rawValue
+                    if layout.hasPicture { total += layout.width }
+                    if layout.hasShortcuts { total += layout.shortcutWidth }
+                    if layout.hasClipboard { total += layout.clipboardWidth }
+                    XCTAssertEqual(total, layout.bar.width, "Every visible label must fit its own hit area")
+                    XCTAssertTrue(clipboard || !layout.hasClipboard)
+                    if width >= 560 {
+                        XCTAssertTrue(layout.hasShortcuts && layout.hasPicture)
+                        XCTAssertEqual(layout.hasClipboard, clipboard)
+                        XCTAssertNotEqual(layout.status, .icon)
+                    }
+                    if width >= 810, visible == bounds {
+                        XCTAssertTrue(layout.icons)
+                        XCTAssertEqual(layout.status, .summary)
+                    }
+                }
+            }
+        }
+    }
+
     func testLandscapeControlsLeaveOneTouchAtTheVisibleDesktopOrigin() throws {
         // Same local bounds, different remote aspect ratios and local crops.
         for (width, height, pixels, stretch, scale, strip, meter) in [

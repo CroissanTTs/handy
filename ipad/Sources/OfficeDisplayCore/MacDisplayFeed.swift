@@ -1,0 +1,156 @@
+#if os(macOS)
+import Foundation
+import ScreenCaptureKit
+import VideoToolbox
+
+/// Serial capture callbacks race the main-actor sampler. Keep one unconsumed
+/// surface, never a queue of historical frames or work items.
+final class MacLatestSurface<Surface>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+    private var pending: Surface?
+
+    /// Only the first outstanding surface needs a wake-up.
+    func offer(_ surface: Surface) -> Bool {
+        lock.withLock {
+            guard !closed else { return false }
+            let wake = pending == nil
+            pending = surface
+            return wake
+        }
+    }
+
+    func take() throws -> Surface? {
+        try lock.withLock {
+            guard !closed else { throw CancellationError() }
+            defer { pending = nil }
+            return pending
+        }
+    }
+
+    func close() {
+        lock.withLock {
+            closed = true
+            pending = nil
+        }
+    }
+}
+
+@available(macOS 14, *)
+private final class DisplayOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    let samples = MacLatestSurface<CVPixelBuffer>()
+    let changed: @MainActor @Sendable () -> Void
+
+    init(changed: @escaping @MainActor @Sendable () -> Void) {
+        self.changed = changed
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        samples.close()
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sample.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                as? [[SCStreamFrameInfo: Any]],
+              let raw = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw) else {
+            return
+        }
+        switch status {
+        case .idle, .started: return
+        case .complete:
+            guard CMSampleBufferDataIsReady(sample), let pixels = sample.imageBuffer else { return }
+            if samples.offer(pixels) { DispatchQueue.main.async { [changed] in changed() } }
+        case .blank, .suspended, .stopped:
+            samples.close()
+        @unknown default: samples.close()
+        }
+    }
+}
+
+/// Exactly one approved display and exclusion filter. The owner invalidates
+/// this feed before changing viewer, display geometry or excluded processes.
+@available(macOS 14, *)
+@MainActor
+public final class MacDisplayFeed {
+    private let stream: SCStream
+    private let output: DisplayOutput
+    private let width, height: Int
+    private var last: CGImage?
+    private var stopped = false
+
+    static func configuration(width: Int, height: Int, cadence: MacStreamCadence) -> SCStreamConfiguration {
+        let config = SCStreamConfiguration()
+        config.width = width
+        config.height = height
+        config.preservesAspectRatio = true
+        config.showsCursor = false
+        config.capturesAudio = false
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.colorSpaceName = CGColorSpace.sRGB
+        config.queueDepth = 4
+        config.minimumFrameInterval = CMTime(value: 1, timescale: Int32(cadence.rawValue))
+        return config
+    }
+
+    public init(filter: SCContentFilter, width: Int, height: Int, cadence: MacStreamCadence,
+                changed: @escaping @MainActor @Sendable () -> Void) throws {
+        self.width = width
+        self.height = height
+        output = DisplayOutput(changed: changed)
+        let config = Self.configuration(width: width, height: height, cadence: cadence)
+        stream = SCStream(filter: filter, configuration: config, delegate: output)
+        try stream.addStreamOutput(output, type: .screen,
+                                   sampleHandlerQueue: DispatchQueue(label: "Handy.DisplayCapture"))
+    }
+
+    deinit {
+        output.samples.close()
+        if !stopped { stream.stopCapture(completionHandler: nil) }
+    }
+
+    public func start() async throws {
+        guard !stopped else { throw CancellationError() }
+        try await stream.startCapture()
+        if stopped || Task.isCancelled {
+            try? await stream.stopCapture()
+            throw CancellationError()
+        }
+    }
+
+    public func stop() {
+        guard !stopped else { return }
+        stopped = true
+        output.samples.close()
+        last = nil
+        stream.stopCapture(completionHandler: nil)
+    }
+
+    static func convert(_ buffer: CVPixelBuffer, width: Int, height: Int) throws -> CGImage {
+        guard CVPixelBufferGetWidth(buffer) == width, CVPixelBufferGetHeight(buffer) == height,
+              CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else {
+            throw PCDecoder.Failure.header
+        }
+        var image: CGImage?
+        guard VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) == noErr,
+              let image else { throw PCDecoder.Failure.image }
+        return image
+    }
+
+    /// Wait only for initial delivery. During a still screen, keep the current
+    /// image for cursor updates and lossless repairs without starting a capture.
+    public func image() async throws -> CGImage {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !stopped {
+            try Task.checkCancellation()
+            if let buffer = try output.samples.take() {
+                last = try Self.convert(buffer, width: width, height: height)
+            }
+            if let last { return last }
+            guard ContinuousClock.now < deadline else { throw PCDecoder.Failure.image }
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        throw CancellationError()
+    }
+}
+#endif

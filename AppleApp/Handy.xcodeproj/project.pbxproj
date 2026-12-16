@@ -7,12 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0D1D5FD93A4578C08CDD68BD /* DeviceArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B37A6557BDAB26385996ED5B /* DeviceArtwork.swift */; };
 		0DA23090B61EBADBECFB226B /* DeviceSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45242C54C8B49719F971CD0 /* DeviceSetup.swift */; };
 		0E8D5791D4687E617F4FC241 /* MacKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 588F6EF430205698AB0CB58A /* MacKeyboard.swift */; };
 		1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
 		22965B5D48732A05CD8DAF37 /* RemoteShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF215832325BB4478810586 /* RemoteShortcuts.swift */; };
+		236B1CF3214A94F61962CC04 /* DeviceArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B37A6557BDAB26385996ED5B /* DeviceArtwork.swift */; };
 		2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93EB6D253710838EE893A8 /* Devices.swift */; };
 		29A8BAA6F414E8426FF1196D /* NearbyComputers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */; };
+		2C78F4B8CCF7756AC2532B53 /* ComputerHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9722F5A3B70C7E3AD95A625E /* ComputerHome.swift */; };
 		2DC969B946A830E77FC93A70 /* RemoteActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */; };
 		2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
 		36B9C0425F90A74C79AC2692 /* HardwareKeyboardButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */; };
@@ -24,12 +27,16 @@
 		4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
 		4FA1DC8E32A9BD08F281E8C0 /* HardwareKeyboardButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */; };
 		5A217F423877F4381936FCF0 /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
+		60C6B8F880C0F508D195A6DB /* Handy.icns in Resources */ = {isa = PBXBuildFile; fileRef = CED1BACA14F9489FD1174713 /* Handy.icns */; };
 		62B70F9CE2443725172D87BA /* FileReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ADB86CD335A10C33D587F42 /* FileReview.swift */; };
 		62CD591C132CCD78543C1312 /* DirectTyping.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2A52213D84659C3562B0FDD /* DirectTyping.swift */; };
+		62D5B2E2C4716DF2B05F563E /* Brand in Resources */ = {isa = PBXBuildFile; fileRef = B5B0CCA6E2E79161472C3C40 /* Brand */; };
+		69B66ABB9DEDEAA185D56C44 /* DeviceArt in Resources */ = {isa = PBXBuildFile; fileRef = 470BE47678B5EB510AFF2491 /* DeviceArt */; };
 		6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */; };
 		78AB9854385E71BC3D6488D9 /* FileReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ADB86CD335A10C33D587F42 /* FileReview.swift */; };
 		89E3D6FD56824D665FAF6B16 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */; };
 		8D0C6227270DF0B3A87D7D52 /* RemoteShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF215832325BB4478810586 /* RemoteShortcuts.swift */; };
+		8FD4E85958958908A6EA58C4 /* Brand in Resources */ = {isa = PBXBuildFile; fileRef = B5B0CCA6E2E79161472C3C40 /* Brand */; };
 		92FD02E242A3A0F30103461C /* NearbyComputers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */; };
 		9B303062BAD081BEF49F066E /* MobileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCCB0EFE5C7E1B9C7AD5E5AC /* MobileControls.swift */; };
 		A4410B3DDDAEDFB5EC30D935 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = E7AB810A699E674330794FF3 /* OfficeDisplayCore */; };
@@ -39,6 +46,9 @@
 		B5BE8651CF70ECC18965CB65 /* FileBrowserModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 357791DDBFD4D16CB5D630CF /* FileBrowserModel.swift */; };
 		C1394AA917FCD6B6460841E0 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
 		C18E48017A4885BEE847026B /* MacKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 588F6EF430205698AB0CB58A /* MacKeyboard.swift */; };
+		C404B5D17821F90C57701DD6 /* DeviceArt in Resources */ = {isa = PBXBuildFile; fileRef = 470BE47678B5EB510AFF2491 /* DeviceArt */; };
+		CF675E126E797DE4B1E4EF11 /* Mobile.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 392623ACB0E295EE4AE847D6 /* Mobile.xcassets */; };
+		D304AA966DEB08EB41AB01AA /* ComputerHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9722F5A3B70C7E3AD95A625E /* ComputerHome.swift */; };
 		D822B5C2F24A03AA9A1487B2 /* FileTransfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393DFC01DA8F44F6C674102A /* FileTransfers.swift */; };
 		D84AB2288AC590EACC6B1A9D /* RemoteActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */; };
 		DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54F11031FBC36722CAD2E370 /* HandyApp.swift */; };
@@ -52,22 +62,28 @@
 /* Begin PBXFileReference section */
 		0C8A4E332CCDBB25DB8EC7F4 /* HandyMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HandyMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		357791DDBFD4D16CB5D630CF /* FileBrowserModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowserModel.swift; sourceTree = "<group>"; };
+		392623ACB0E295EE4AE847D6 /* Mobile.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Mobile.xcassets; sourceTree = "<group>"; };
 		393DFC01DA8F44F6C674102A /* FileTransfers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileTransfers.swift; sourceTree = "<group>"; };
 		3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPanel.swift; sourceTree = "<group>"; };
 		4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCheckSummary.swift; sourceTree = "<group>"; };
+		470BE47678B5EB510AFF2491 /* DeviceArt */ = {isa = PBXFileReference; lastKnownFileType = folder; path = DeviceArt; sourceTree = SOURCE_ROOT; };
 		51F8408D367C8BE0B01F3114 /* MacSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSharing.swift; sourceTree = "<group>"; };
 		54F11031FBC36722CAD2E370 /* HandyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandyApp.swift; sourceTree = "<group>"; };
 		588F6EF430205698AB0CB58A /* MacKeyboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacKeyboard.swift; sourceTree = "<group>"; };
 		7F89F96FCAECE0119E73E1FF /* HandyMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HandyMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		852B2A7455F939A6867B43C6 /* PointerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerSurface.swift; sourceTree = "<group>"; };
 		9287C9756D5A5327E700388C /* FileBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowser.swift; sourceTree = "<group>"; };
+		9722F5A3B70C7E3AD95A625E /* ComputerHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerHome.swift; sourceTree = "<group>"; };
 		9ADB86CD335A10C33D587F42 /* FileReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileReview.swift; sourceTree = "<group>"; };
 		AFF215832325BB4478810586 /* RemoteShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteShortcuts.swift; sourceTree = "<group>"; };
+		B37A6557BDAB26385996ED5B /* DeviceArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceArtwork.swift; sourceTree = "<group>"; };
+		B5B0CCA6E2E79161472C3C40 /* Brand */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Brand; sourceTree = SOURCE_ROOT; };
 		B79C2B0CC06F28B4B44E39AC /* HandyMac.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = HandyMac.xcconfig; sourceTree = "<group>"; };
 		BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareKeyboardButton.swift; sourceTree = "<group>"; };
 		BF93EB6D253710838EE893A8 /* Devices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Devices.swift; sourceTree = "<group>"; };
 		C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteActions.swift; sourceTree = "<group>"; };
 		C45242C54C8B49719F971CD0 /* DeviceSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSetup.swift; sourceTree = "<group>"; };
+		CED1BACA14F9489FD1174713 /* Handy.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = Handy.icns; sourceTree = "<group>"; };
 		D00F217B04D6CF147551C93F /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		D2A52213D84659C3562B0FDD /* DirectTyping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectTyping.swift; sourceTree = "<group>"; };
 		E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyComputers.swift; sourceTree = "<group>"; };
@@ -107,6 +123,10 @@
 		4B2962B88435CC33275FA3F0 = {
 			isa = PBXGroup;
 			children = (
+				B5B0CCA6E2E79161472C3C40 /* Brand */,
+				470BE47678B5EB510AFF2491 /* DeviceArt */,
+				CED1BACA14F9489FD1174713 /* Handy.icns */,
+				392623ACB0E295EE4AE847D6 /* Mobile.xcassets */,
 				373702AF763207759E72F2D0 /* AppleApp */,
 				6E0151017D5996C0DD7B7390 /* Handy */,
 				4D6586C3559B17670599EF12 /* Packages */,
@@ -126,6 +146,8 @@
 			isa = PBXGroup;
 			children = (
 				3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */,
+				9722F5A3B70C7E3AD95A625E /* ComputerHome.swift */,
+				B37A6557BDAB26385996ED5B /* DeviceArtwork.swift */,
 				BF93EB6D253710838EE893A8 /* Devices.swift */,
 				C45242C54C8B49719F971CD0 /* DeviceSetup.swift */,
 				D2A52213D84659C3562B0FDD /* DirectTyping.swift */,
@@ -165,6 +187,7 @@
 			buildConfigurationList = B6EDEE1C5CC8A70E73BC5036 /* Build configuration list for PBXNativeTarget "HandyMac" */;
 			buildPhases = (
 				B6CED63C7412A057FD390C84 /* Sources */,
+				FE702124C31B17EFB2302BFC /* Resources */,
 				D45568B02F0AB5229AF2B160 /* Frameworks */,
 			);
 			buildRules = (
@@ -184,6 +207,7 @@
 			buildConfigurationList = 6A8CBF593E84BBDD93F5021C /* Build configuration list for PBXNativeTarget "HandyMobile" */;
 			buildPhases = (
 				D1FE17447CC35017698B8D62 /* Sources */,
+				9B6016A33A30FDDB89AFBDBF /* Resources */,
 				1AFF244B67A3EB0BC8993828 /* Frameworks */,
 			);
 			buildRules = (
@@ -232,12 +256,37 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		9B6016A33A30FDDB89AFBDBF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				62D5B2E2C4716DF2B05F563E /* Brand in Resources */,
+				C404B5D17821F90C57701DD6 /* DeviceArt in Resources */,
+				CF675E126E797DE4B1E4EF11 /* Mobile.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FE702124C31B17EFB2302BFC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8FD4E85958958908A6EA58C4 /* Brand in Resources */,
+				69B66ABB9DEDEAA185D56C44 /* DeviceArt in Resources */,
+				60C6B8F880C0F508D195A6DB /* Handy.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		B6CED63C7412A057FD390C84 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				4D33BC20B294AAF3CFEEACE7 /* ClipboardPanel.swift in Sources */,
+				D304AA966DEB08EB41AB01AA /* ComputerHome.swift in Sources */,
+				0D1D5FD93A4578C08CDD68BD /* DeviceArtwork.swift in Sources */,
 				4675A68EBAF784CE6C79A1BD /* DeviceSetup.swift in Sources */,
 				2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */,
 				37AD21896C7EAD86108A5D7F /* DirectTyping.swift in Sources */,
@@ -264,6 +313,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				89E3D6FD56824D665FAF6B16 /* ClipboardPanel.swift in Sources */,
+				2C78F4B8CCF7756AC2532B53 /* ComputerHome.swift in Sources */,
+				236B1CF3214A94F61962CC04 /* DeviceArtwork.swift in Sources */,
 				0DA23090B61EBADBECFB226B /* DeviceSetup.swift in Sources */,
 				B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */,
 				62CD591C132CCD78543C1312 /* DirectTyping.swift in Sources */,
@@ -317,6 +368,7 @@
 				CODE_SIGN_ENTITLEMENTS = HandyMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Handy.icns;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -360,7 +412,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -430,7 +482,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 48;
+				CURRENT_PROJECT_VERSION = 49;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -488,6 +540,7 @@
 				CODE_SIGN_ENTITLEMENTS = HandyMac.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_KEY_CFBundleIconFile = Handy.icns;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

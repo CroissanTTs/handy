@@ -8,10 +8,28 @@ enum PacketProbe {
     static var records: [[Any]] = []
     static var times: [[Double]] = []
     static var acks: [[Double]] = []
+    static var refresh: [[Double]] = []
     static var sleeps: [[Double]] = []
     static var headers: [[Int]] = []
+    static var starts: [[Double]] = []
+    static var receipts: [[Double]] = []
+    static var keyframes: [Int] = []
+    static var copies: [Int] = []
+    static func sample(_ number: UInt32, _ started: Double, _ captured: Double, _ now: Double) {
+        let timestamp = labClock()
+        times.append([timestamp, 1000*(captured-started), 1000*(now-captured)])
+        starts.append([Double(number), timestamp-(now-started)])
+    }
+    static func acknowledged(_ number: UInt32?, after elapsed: Double, refreshUS: Int?) {
+        let timestamp = labClock()
+        if let refreshUS { refresh.append([timestamp, Double(refreshUS) / 1000]) }
+        acks.append([timestamp, elapsed * 1000])
+        if let number { receipts.append([Double(number), timestamp]) }
+    }
     static func wrote(_ wire: Data, sequence: UInt32) {
         records.append([labClock(), wire.count, String(UnicodeScalar(wire[4]))])
+        if wire[4] == OfficeWire.Kind.h264.rawValue && wire[6] & 1 != 0 { keyframes.append(Int(sequence)) }
+        if wire[4] == OfficeWire.Kind.tiles.rawValue && wire[21] != 0 { copies.append(Int(sequence)) }
         var fields = [Int(sequence), Int(wire[5])]
         if wire[5] != 1 {
             for i in stride(from: 20, through: 26, by: 2) {
@@ -27,22 +45,30 @@ private final class HostProbe {
     let path: URL
     let nonce: String
     let pictures: Pictures
+    #if HANDY_SMOOTH_LAB
+    let cadence = MacStreamCadence.smooth
+    #else
+    let cadence = MacStreamCadence.standard
+    #endif
     var receiver: MacReceiver?
     var pressed: Int?
     var reviews = 0, pairs = 0, streams = 0, texts = 0, clicks = 0, incorrect = 0
     var peak = 0, repairs = 0, skipped = 0
     var fallback = false
     var hardware: Bool?
+    var applied: [[Double]] = []
+    var clickApplied: [Double] = []
 
     init(_ directory: URL, _ scenario: String, _ token: String) throws {
-        guard MacFrameWindow.fpsLimit == (scenario == "trial60" ? 60 : 30) else { throw LabError.invalid }
+        let smooth = ["trial60", "full60", "scroll60", "drag60", "echo60", "pointer60"].contains(scenario)
+        guard (cadence == .smooth) == smooth else { throw LabError.invalid }
         path = directory
         nonce = token
         pictures = try Pictures(directory.deletingLastPathComponent(), scenario)
     }
 
     func start() throws {
-        receiver = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowInput: true,
+        receiver = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowInput: true, cadence: cadence,
                                    capture: { [unowned self] in try pictures.capture() },
                                    input: { [weak self] in self?.apply($0) },
                                    event: { [weak self] in self?.receive($0) })
@@ -56,12 +82,20 @@ private final class HostProbe {
             pressed = nil
         case .text(let text):
             if text == "Handy 端侧合成校验" { texts += 1 } else { incorrect += 1 }
+        case .move(let x, let y):
+            guard pictures.movingPointer, x > pictures.pointerX, x < 1920, y == 540 else {
+                incorrect += 1
+                return
+            }
+            pictures.pointerX = x
+            applied.append([Double(x), labClock()])
         case .click(let x, let y, let button, let down):
             guard x == 32, y == 32, button == (clicks % 2 == 0 ? 1 : 3),
                   down ? pressed == nil : pressed == button else { incorrect += 1; return }
             pressed = down ? button : nil
             if !down {
                 clicks += 1
+                clickApplied.append(labClock())
                 pictures.marker = button == 1 ? 0xffff0000 : 0xff00ff00
             }
         default: incorrect += 1
@@ -108,12 +142,16 @@ private final class HostProbe {
     func finish() throws {
         receiver?.stop()
         var data: [String: Any] = ["packets": PacketProbe.records, "ack": PacketProbe.acks,
-            "headers": PacketProbe.headers,
-            "source_hz": pictures.sourceHz, "fps_limit": MacFrameWindow.fpsLimit,
-            "times": PacketProbe.times, "sleeps": PacketProbe.sleeps,
+            "headers": PacketProbe.headers, "starts": PacketProbe.starts, "receipts": PacketProbe.receipts,
+            "keyframes": PacketProbe.keyframes, "copies": PacketProbe.copies,
+            "click_applied": clickApplied,
+            "source_hz": pictures.sourceHz, "fps_limit": cadence.rawValue,
+            "times": PacketProbe.times, "sleeps": PacketProbe.sleeps, "refresh": PacketProbe.refresh,
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,
             "incorrect": incorrect, "peak": peak, "skipped": skipped, "repairs": repairs, "fallback": fallback]
+        if let digest = pictures.preparedDigest { data["source_rgb_sha256"] = digest }
         if let hardware { data["hardware"] = hardware }
+        if pictures.movingPointer { data["applied"] = applied }
         try output(data, to: path.appendingPathComponent("host.json"))
     }
 }
@@ -122,9 +160,13 @@ private final class HostProbe {
 enum MobileLabHost {
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
-        guard args.count == 4, let _ = UUID(uuidString: args[3]) else { throw LabError.invalid }
+        guard args.count == 4 || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
+              UUID(uuidString: args[3]) != nil else { throw LabError.invalid }
         let dir = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try HostProbe(dir, args[2], args[3])
+        if args.count >= 5 {
+            try host.pictures.prepareMotion(height: args.count == 6 ? Int(args[5]) ?? 0 : 1080)
+        }
         try host.start()
         let until = labClock() + 140
         while labClock() < until && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("end").path) {

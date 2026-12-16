@@ -19,6 +19,7 @@ enum MacScroll {
 protocol MacListener: AnyObject {
     var certificateFingerprint: String { get }
     func start()
+    func displayChanged()
     func stop()
     func inviteController()
     func revokeController()
@@ -47,31 +48,13 @@ struct MacCaptureScope: Equatable {
     let session: UUID
     let geometry: MacCaptureGeometry
     let processes: Set<pid_t>
-}
 
-struct MacCaptureFilters<Value> {
-    private var entry: (scope: MacCaptureScope, filter: Value, created: TimeInterval)?
-
-    mutating func clear() { entry = nil }
-
-    mutating func lookup(_ scope: MacCaptureScope, at now: TimeInterval) -> Value? {
-        guard let entry, entry.scope == scope, (0..<0.5).contains(now - entry.created) else {
-            clear()
-            return nil
-        }
-        return entry.filter
+    func canExclude(_ excluded: Set<pid_t>) -> Bool {
+        !processes.isEmpty && processes.isSubset(of: excluded)
     }
 
-    /// Require every known instance to be excluded. Multiple running copies
-    /// or inconsistent process lists require a new inventory on the next frame.
-    mutating func store(_ filter: Value, for scope: MacCaptureScope, excluding: Set<pid_t>,
-                        at now: TimeInterval) -> Bool {
-        clear()
-        guard !scope.processes.isEmpty, scope.processes.isSubset(of: excluding) else { return false }
-        if scope.processes.count == 1 && scope.processes == excluding {
-            entry = (scope, filter, now)
-        }
-        return true
+    func canStream(excluding excluded: Set<pid_t>) -> Bool {
+        processes.count == 1 && processes == excluded
     }
 }
 
@@ -137,6 +120,9 @@ struct MacHostSetup {
     var clipboard: MacClipboardAccess?
     let controllerSize: MacReceiver.ControllerSize
     let readCursor: MacReceiver.ReadCursor
+    let cadence: MacStreamCadence
+    let deviceKind: PCDeviceKind?
+    let recognized: MacReceiver.Recognition
     let capture: MacReceiver.Capture
     let input: MacReceiver.Input
     let event: (MacHostEvent) -> Void
@@ -153,7 +139,8 @@ struct MacHostSetup {
         return try MacReceiver(identity: identity, sharedFolder: sharedFolder,
                                deviceFiles: deviceFiles, fileWrite: fileWrite, allowDisplay: allowDisplay,
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
-                               readCursor: readCursor, capture: capture, input: input, event: event)
+                               readCursor: readCursor, cadence: cadence, deviceKind: deviceKind, recognized: recognized,
+                               capture: capture, input: input, event: event)
     }
 }
 
@@ -167,6 +154,10 @@ final class MacSharingSession: ObservableObject {
     let announcement = NearbyAnnouncement()
     @Published var review: (UUID, String, String)?
     @Published private(set) var companion: MacCompanionState = .closed
+    @Published private(set) var primaryDevice: SessionDevice?
+    @Published private(set) var secondDevice: SessionDevice?
+    private let preferences: UserDefaults
+    private var listenerID: UUID?
     @Published private(set) var resizing = false
     @Published var control = false
     @Published var clipboard = false
@@ -181,10 +172,11 @@ final class MacSharingSession: ObservableObject {
     @Published var note = "接收已关闭"
     private var approved = false
     private var dimensions = CGSize.zero
-    @Published var captureLimit = MacCaptureLimit.native
+    @Published var captureLimit = MacCaptureLimit.fullHD
     @Published private(set) var captured: MacCaptureGeometry?
-    private var filters = MacCaptureFilters<SCContentFilter>()
-    private var captureSession: UUID? { didSet { filters.clear() } }
+    @Published var cadence = MacStreamCadence.smooth
+    private var activeFeed: (id: UUID, scope: MacCaptureScope, source: MacDisplayFeed)?
+    private var captureSession: UUID? { didSet { stopFeed() } }
     private var displayID: CGDirectDisplayID?
     private var controllerOnly = false
     private var keys = MacKeyState()
@@ -192,8 +184,10 @@ final class MacSharingSession: ObservableObject {
     private let open: @MainActor (MacHostSetup) throws -> any MacListener
     private let checkPermissions: @MainActor () -> MacSharingPermissions
 
-    init(checkPermissions: @escaping @MainActor () -> MacSharingPermissions = MacSharingPermissions.current,
+    init(preferences: UserDefaults = .standard,
+         checkPermissions: @escaping @MainActor () -> MacSharingPermissions = MacSharingPermissions.current,
          open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) {
+        self.preferences = preferences
         self.checkPermissions = checkPermissions
         self.open = open
     }
@@ -281,6 +275,7 @@ final class MacSharingSession: ObservableObject {
             fileWrite = false
         }
         self.synthetic = synthetic
+        let generation = UUID()
         do {
             let setup = MacHostSetup(sharedFolder: synthetic ? nil : folder,
                                      deviceFiles: !synthetic && deviceFiles, fileWrite: !synthetic && fileWrite,
@@ -290,7 +285,16 @@ final class MacSharingSession: ObservableObject {
                                                                               write: DeviceClipboard.write) : nil,
                                      controllerSize: { [weak self] in self?.controllerSize() },
                                      readCursor: { [weak self] in self?.readCursor() },
-                                     capture: { [weak self] in
+                                     cadence: synthetic ? .standard : cadence,
+                                     deviceKind: synthetic ? nil : .localMac,
+                                     recognized: { [weak self] key, kind, secondary in
+                guard let self, self.listenerID == generation, !synthetic, self.approved,
+                      self.receiver != nil else { return }
+                if secondary, self.companion != .approved && self.companion != .connected { return }
+                let device = SessionDevice(identity: .controller(key), hint: kind, defaults: self.preferences)
+                if secondary { self.secondDevice = device }
+                else { self.primaryDevice = device }
+            }, capture: { [weak self] in
                 guard let self else { throw CancellationError() }
                 if synthetic { return try self.pattern.capture() }
                 return try await self.capture()
@@ -299,7 +303,7 @@ final class MacSharingSession: ObservableObject {
                 if synthetic { self.pattern.apply(value) }
                 else { self.apply(value) }
             }, event: { [weak self] event in
-                guard let self else { return }
+                guard let self, self.listenerID == generation else { return }
                 switch event {
                 case .listening:
                     guard !self.listening, self.receiver != nil else { return }
@@ -316,6 +320,7 @@ final class MacSharingSession: ObservableObject {
                         self.releaseHeldInputs()
                     }
                     self.companion = state
+                    if state == .closed || state == .approved { self.secondDevice = nil }
                     if !self.canShowInvitation { self.showInvitation = false }
                 case .resizing(let pending):
                     self.resizing = pending
@@ -342,6 +347,8 @@ final class MacSharingSession: ObservableObject {
                     self.captureSession = nil
                     self.captured = nil
                     self.companion = .closed
+                    self.primaryDevice = nil
+                    self.secondDevice = nil
                     self.resizing = false
                     self.metrics = nil
                     self.review = nil
@@ -353,6 +360,7 @@ final class MacSharingSession: ObservableObject {
             })
             let server = try open(setup)
             receiver = server
+            listenerID = generation
             note = "正在启动接收…"
             server.start()
         } catch is TransferError { note = "无法打开传输文件夹，请重新选择" }
@@ -367,6 +375,9 @@ final class MacSharingSession: ObservableObject {
         listening = false
         receiver?.stop()
         receiver = nil
+        listenerID = nil
+        primaryDevice = nil
+        secondDevice = nil
         review = nil
         companion = .closed
         resizing = false
@@ -408,17 +419,24 @@ final class MacSharingSession: ObservableObject {
         return MacCaptureScope(session: session, geometry: geometry, processes: processes)
     }
 
+    private func stopFeed() {
+        let old = activeFeed
+        activeFeed = nil
+        old?.source.stop()
+    }
+
     private func capture() async throws -> HostPicture {
         guard let session = captureSession else { throw CancellationError() }
         for _ in 0..<2 {
             try Task.checkCancellation()
             guard let scope = captureScope(session) else { throw CancellationError() }
             let geometry = scope.geometry
-            let filter: SCContentFilter
-            if let saved = filters.lookup(scope, at: ProcessInfo.processInfo.systemUptime) {
-                filter = saved
+            let width = Int(geometry.output.width), height = Int(geometry.output.height)
+            let image: CGImage
+            if let activeFeed, activeFeed.scope == scope {
+                image = try await activeFeed.source.image()
             } else {
-                // Include minimized instances so restored windows stay local.
+                stopFeed()
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
                 try Task.checkCancellation()
                 guard let before = captureScope(session) else { throw CancellationError() }
@@ -430,25 +448,43 @@ final class MacSharingSession: ObservableObject {
                     scope.processes.contains($0.processID) ||
                         ($0.bundleIdentifier == Bundle.main.bundleIdentifier && !$0.bundleIdentifier.isEmpty)
                 }
-                filter = SCContentFilter(display: screen, excludingApplications: handy, exceptingWindows: [])
-                guard filters.store(filter, for: scope, excluding: Set(handy.map(\.processID)),
-                                    at: ProcessInfo.processInfo.systemUptime) else { continue }
+                let filter = SCContentFilter(display: screen, excludingApplications: handy, exceptingWindows: [])
+                let excluded = Set(handy.map(\.processID))
+                guard scope.canExclude(excluded) else { continue }
+                if scope.canStream(excluding: excluded) {
+                    let id = UUID()
+                    let source = try MacDisplayFeed(filter: filter, width: width, height: height,
+                                                    cadence: cadence) { [weak self] in
+                        guard let self, self.activeFeed?.id == id, self.captureSession == session else { return }
+                        self.receiver?.displayChanged()
+                    }
+                    activeFeed = (id, scope, source)
+                    do {
+                        try await source.start()
+                        image = try await source.image()
+                    } catch {
+                        if activeFeed?.id == id { stopFeed() }
+                        throw error
+                    }
+                } else {
+                    // With multiple Handy processes, rescan and exclude every instance per sample.
+                    let config = SCStreamConfiguration()
+                    config.width = width
+                    config.height = height
+                    config.showsCursor = false
+                    config.preservesAspectRatio = true
+                    image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                }
             }
-            let config = SCStreamConfiguration()
-            config.width = Int(geometry.output.width)
-            config.height = Int(geometry.output.height)
-            config.showsCursor = false
-            config.preservesAspectRatio = true
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             try Task.checkCancellation()
             guard let after = captureScope(session) else { throw CancellationError() }
             // A changed display or new local process invalidates the image,
             // even when the transmitted dimensions are unchanged.
             if after != scope {
-                filters.clear()
+                stopFeed()
                 continue
             }
-            guard image.width == config.width, image.height == config.height else { throw PCDecoder.Failure.header }
+            guard image.width == width, image.height == height else { throw PCDecoder.Failure.header }
             if captured != geometry { captured = geometry }
             dimensions = geometry.output
             let cursor = CGEvent(source: nil).map { geometry.imagePoint($0.location) }
@@ -568,11 +604,25 @@ private extension CGPoint {
     }
 }
 
+// The secondary control window and the pre-macOS 14 client have no sidebar.
+enum ComputerNavigation: EnvironmentKey {
+    case compact, sidebar, detail
+    static let defaultValue = ComputerNavigation.compact
+}
+
+extension EnvironmentValues {
+    var computerNavigation: ComputerNavigation {
+        get { self[ComputerNavigation.self] }
+        set { self[ComputerNavigation.self] = newValue }
+    }
+}
+
 @available(macOS 14, *)
 @MainActor
 struct MacHome<Client: View>: View {
     @Environment(\.colorScheme) private var scheme
     let connected: Bool
+    private let tools: ComputerTools?
     private let client: () -> Client
     @StateObject private var sharing: MacSharingSession
     @Environment(\.scenePhase) private var phase
@@ -581,59 +631,126 @@ struct MacHome<Client: View>: View {
 
     private enum Page { case client, share, synthetic }
 
-    init(connected: Bool, open: @escaping @MainActor (MacHostSetup) throws -> any MacListener = { try $0.open() },
+    init(connected: Bool, tools: ComputerTools? = nil,
+         open: @escaping @MainActor (MacHostSetup) throws -> any MacListener = { try $0.open() },
          @ViewBuilder client: @escaping () -> Client) {
         self.connected = connected
+        self.tools = tools
         self.client = client
         _sharing = StateObject(wrappedValue: MacSharingSession(open: open))
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            if !connected || sharing.receiver != nil {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(sharing.receiver == nil ? "Handy · Mac" : (sharing.synthetic ? "合成联调" : "共享此 Mac"))
-                                .font(.headline)
-                            if let build { Text("构建 \(build)").font(.caption).foregroundStyle(.secondary) }
-                        }
-                        HStack(spacing: 6) {
-                            Circle().fill(sharing.receiver == nil ? Color.secondary : .green).frame(width: 7, height: 7)
-                            Text(sharing.indicator)
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                    }
-                    Spacer()
-                    MacAction(title: connected ? "返回桌面" : "连接电脑", symbol: "display", id: "home.client",
-                              selected: page == .client) {
-                        page = .client
-                    }
-                    MacAction(title: "共享此 Mac", symbol: "rectangle.on.rectangle", id: "home.share",
-                              selected: page == .share) {
-                        page = .share
-                    }
-                    MacAction(title: "合成联调", symbol: "rectangle.split.3x1.fill", id: "home.synthetic",
-                              selected: page == .synthetic) {
-                        page = .synthetic
-                    }
-                    .help("查看测试图和手动接收步骤，不会自动开启共享")
-                }
-                .controlSize(.large)
-                .padding(.horizontal, 18).padding(.vertical, 12)
-                .background(HandyPalette(scheme: scheme).canvas)
-                Divider()
-            }
-            if page == .client || (connected && sharing.receiver == nil) {
-                client()
-            } else if sharing.receiver != nil {
-                ActiveSharing(sharing: sharing, requestedSynthetic: page == .synthetic)
-            } else if page == .synthetic {
-                SyntheticEntry { sharing.start(synthetic: true) }
-            } else {
-                HostPermissions(sharing: sharing)
+    private var colors: HandyPalette { HandyPalette(scheme: scheme) }
+
+    @ViewBuilder private var pageContent: some View {
+        if page == .client || (connected && sharing.receiver == nil) {
+            client()
+        } else if sharing.receiver != nil {
+            ActiveSharing(sharing: sharing, requestedSynthetic: page == .synthetic)
+        } else if page == .synthetic {
+            SyntheticEntry { sharing.start(synthetic: true) }
+        } else {
+            HostPermissions(sharing: sharing)
+        }
+    }
+
+    private var branding: some View {
+        HStack(spacing: 8) {
+            HandyMark(side: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Handy").font(.title3.weight(.semibold))
+                if let build { Text("构建 \(build)").font(.caption).foregroundStyle(colors.muted) }
             }
         }
+    }
+
+    @ViewBuilder private var pages: some View {
+        MacAction(title: connected ? "返回桌面" : "我的电脑", symbol: "display", id: "home.client",
+                  selected: page == .client) { page = .client }
+        MacAction(title: "共享本机", symbol: "rectangle.on.rectangle", id: "home.share",
+                  selected: page == .share) { page = .share }
+            .help("共享此 Mac，管理屏幕、键鼠和文件访问")
+    }
+
+    private var diagnostics: some View {
+        MacAction(title: "合成联调", symbol: "rectangle.split.3x1.fill", id: "home.synthetic",
+                  selected: page == .synthetic) { page = .synthetic }
+            .help("手动使用测试图，不共享真实桌面")
+    }
+
+    private var state: some View {
+        HStack(spacing: 6) {
+            Circle().fill(sharing.receiver == nil ? colors.muted : colors.online).frame(width: 7, height: 7)
+            Text(sharing.indicator).font(.caption).foregroundStyle(colors.muted).lineLimit(2)
+        }
+        .help(sharing.indicator)
+    }
+
+    @ViewBuilder private var stop: some View {
+        if sharing.receiver != nil {
+            MacAction(title: "停止接收", symbol: "stop.circle", id: "home.stop") { sharing.stop() }
+                .help("立即断开当前接收会话，撤销本次共享授权")
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            branding.padding(.bottom, 12)
+            pages
+            if let tools {
+                MacAction(title: "文件传输", symbol: "folder", id: "home.files") {
+                    page = .client
+                    tools.files?()
+                }
+                .disabled(tools.files == nil)
+                .help("连接「我的电脑」中选中的设备并查看授权范围")
+                MacAction(title: "快捷操作", symbol: "command", id: "home.shortcuts", action: tools.shortcuts)
+            }
+            Spacer(minLength: 8)
+            if let tools {
+                MacAction(title: "连接设置", symbol: "gearshape", id: "home.settings", action: tools.settings)
+            }
+            diagnostics
+            Divider()
+            state
+            stop
+        }
+        .environment(\.computerNavigation, .sidebar)
+        .padding(.horizontal, 16).padding(.vertical, 22)
+        .frame(width: 176, alignment: .leading).frame(maxHeight: .infinity)
+        .background(colors.rail)
+        .overlay(alignment: .trailing) { Rectangle().fill(colors.border).frame(width: 1) }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            if sharing.receiver == nil { branding } else { state }
+            Spacer(minLength: 0)
+            pages
+            diagnostics
+            stop
+        }
+        .padding(.horizontal, 14).frame(height: 64)
+        .background(colors.rail)
+        .overlay(alignment: .bottom) { Rectangle().fill(colors.border).frame(height: 1) }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let visible = !connected || sharing.receiver != nil
+            let wide = visible && !connected && proxy.size.width >= 820
+            // Keep the client's structural identity across window resizing.
+            pageContent
+                .environment(\.computerNavigation, wide && tools != nil ? .detail : .compact)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, wide ? 176 : 0)
+                .padding(.top, visible && !wide ? 64 : 0)
+                .background(colors.canvas)
+                .overlay(alignment: .topLeading) {
+                    if wide { sidebar } else if visible { header }
+                }
+        }
+        .onChange(of: page) { _ in sharing.showInvitation = false }
         .onChange(of: connected) { active in if active { page = .client } }
         .onChange(of: sharing.review?.0) { id in
             if id != nil { page = sharing.synthetic ? .synthetic : .share }
@@ -676,19 +793,48 @@ struct MacAction: NSViewRepresentable {
         if let symbol {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             button.imagePosition = .imageLeading
+            button.imageHugsTitle = true
         }
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView button: NSButton, context: Context) -> CGSize? {
+        if context.environment.computerNavigation == .sidebar { return CGSize(width: 144, height: 36) }
+        guard prominent || selected != nil else { return nil }
+        let intrinsic = button.intrinsicContentSize
+        return CGSize(width: ceil(intrinsic.width) + 24, height: max(32, ceil(intrinsic.height) + 8))
+    }
+
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.action = action
         button.title = title
         let colors = HandyPalette(scheme: context.environment.colorScheme)
-        button.bezelColor = prominent || selected == true ? NSColor(colors.accent) : nil
-        if let selected { button.setAccessibilitySelected(selected) }
+        let sidebar = context.environment.computerNavigation == .sidebar
+        let active = selected == true
+        let tinted = prominent || sidebar || selected != nil
         button.isEnabled = context.environment.isEnabled
+        button.isBordered = !tinted
+        button.bezelColor = prominent ? NSColor(colors.accent) : active ? NSColor(colors.tint) : nil
+        if tinted {
+            // A system bezel dims in an inactive window. Keep selection visible
+            // when comparing two desktops, without changing NSButton semantics.
+            let ink = prominent ? colors.onAccent : active ? colors.accent : colors.ink
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            let font = NSFont.systemFont(ofSize: 13, weight: prominent || active ? .semibold : .regular)
+            button.font = font
+            button.attributedTitle = NSAttributedString(string: title, attributes: [
+                .foregroundColor: NSColor(ink), .font: font, .paragraphStyle: style
+            ])
+            button.contentTintColor = NSColor(ink)
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 9
+            button.layer?.backgroundColor = (button.bezelColor ?? .clear).cgColor
+            button.alphaValue = button.isEnabled ? 1 : 0.5
+        }
+        if let selected { button.setAccessibilitySelected(selected) }
     }
 }
 
@@ -760,6 +906,9 @@ private struct ActiveSharing: View {
                         .foregroundStyle(.orange)
                 }
                 Text(sharing.permissions).font(.headline)
+                if let device = sharing.primaryDevice {
+                    LabeledContent("已连接设备") { DeviceAppearanceMenu(device: device) }
+                }
                 if sharing.display && !sharing.synthetic {
                     if let geometry = sharing.captured {
                         let original = "\(Int(geometry.native.width)) × \(Int(geometry.native.height))"
@@ -767,12 +916,12 @@ private struct ActiveSharing: View {
                         LabeledContent("发送画面", value: geometry.scaled ? "\(original) → \(output)" : "原始 \(output)")
                             .monospacedDigit()
                     } else {
-                        LabeledContent("画面上限", value: sharing.captureLimit.rawValue)
+                        LabeledContent("画面上限", value: "\(sharing.captureLimit.rawValue) · \(sharing.cadence.rawValue) 帧/秒")
                     }
                 }
                 Text((sharing.resizing ? sharing.indicator : sharing.note) + " · TCP 47993")
                 if sharing.canShowInvitation {
-                    MacAction(title: "显示添加设备二维码", symbol: "qrcode", id: "share.qrcode") {
+                    MacAction(title: "扫码配对", symbol: "qrcode", id: "share.qrcode") {
                         if sharing.canShowInvitation { sharing.showInvitation = true }
                     }
                 }
@@ -861,6 +1010,7 @@ private struct CompanionControls: View {
             Text(sharing.synthetic ? "只能操作测试图，不能接收画面或文件。" :
                     "仅允许键鼠和文字输入，不提供画面或文件。两台设备共用键盘，拖拽时独占指针。")
                 .font(.caption)
+            if let device = sharing.secondDevice { DeviceAppearanceMenu(device: device) }
             switch sharing.companion {
             case .closed:
                 MacAction(title: "邀请一台控制设备", id: "share.invite") { sharing.receiver?.inviteController() }
@@ -894,7 +1044,8 @@ private struct SenderMetrics: View {
 
     var body: some View {
         Group {
-            LabeledContent("近期发送", value: "\(number(value.framesPerSecond)) 帧/秒 · \(number(value.bytesPerSecond.map { $0 / 1024 })) KiB/s")
+            LabeledContent("桌面更新", value: "\(number(value.pictureUpdatesPerSecond)) 帧/秒")
+            LabeledContent("媒体发送", value: "\(number(value.framesPerSecond)) 包/秒 · \(number(value.bytesPerSecond.map { $0 / 1000 })) KB/s")
             LabeledContent("当前画面上限", value: "\(value.displayRate.rawValue) kbps")
             LabeledContent("累计媒体", value: ByteCountFormatter.string(fromByteCount: Int64(value.mediaBytes), countStyle: .file))
             LabeledContent("最近采集 / 编码", value: "\(number(value.captureMS)) / \(number(value.encodeMS)) ms")
@@ -933,7 +1084,7 @@ private struct SenderMetrics: View {
             LabeledContent("其中静止修复", value: "\(value.repairFrames) 帧 · \(number(Double(value.repairBytes) / 1024)) KiB")
             LabeledContent("缓存命中 / 图块", value: "\(value.references) / \(value.patches)")
             LabeledContent("静止跳过", value: "\(value.skipped) 次")
-            Text("首帧从收到配置开始计时，最近确认包含对端处理时间。流量仅计算画面和光标包。JPEG 预算按包大小和所选码率换算，实际传输时间受网络影响。")
+            Text("桌面更新不含纯光标和单独补清。媒体发送含两者，不含网络开销。首帧从收到配置开始计时，最近确认包含对端处理时间。JPEG 预算按包大小和所选码率换算，实际传输时间受网络影响。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .monospacedDigit()
@@ -1050,7 +1201,12 @@ struct HostPermissions: View {
                         }
                     }
                     .accessibilityIdentifier("share.captureLimit")
-                    Text("只调整发送的画面。原始像素超过上限时会等比缩小，弱网可选较低尺寸。")
+                    Picker("帧率上限", selection: $sharing.cadence) {
+                        Text("60 帧/秒").tag(MacStreamCadence.smooth)
+                        Text("30 帧/秒").tag(MacStreamCadence.standard)
+                    }
+                    .accessibilityIdentifier("share.cadence")
+                    Text("只缩小发送画面，保持宽高比。日常滚动和视频建议 1080p、60 帧。静止时自动降帧。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if sharing.display && sharing.control {

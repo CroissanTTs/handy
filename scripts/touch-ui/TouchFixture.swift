@@ -4,9 +4,18 @@ import SwiftUI
 /// Simulator-only fixture. Exercise the app's actual touch view, with a counter in place of a session.
 @main
 struct TouchFixture: App {
+    private static let directory: UserDefaults = {
+        let prefs = UserDefaults(suiteName: "HandyDirectoryFixture")!
+        prefs.set(["home.invalid", "studio.invalid"], forKey: "devices")
+        prefs.set("home.invalid", forKey: "preferredHost")
+        return prefs
+    }()
+
     var body: some Scene {
         WindowGroup {
-            if CommandLine.arguments.contains("--setup") {
+            if CommandLine.arguments.contains("--directory") {
+                Home(preferences: Self.directory)
+            } else if CommandLine.arguments.contains("--setup") {
                 Home()
             } else if CommandLine.arguments.contains("--files") {
                 LocalFilePage()
@@ -102,13 +111,24 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
     @Published var accepted = false
     @Published var direct = false
     @Published var pointerEvents = 0
+    @Published private(set) var copied = false
+    private var shortcut: [PCInput] = []
     func input(_ value: PCInput) {
-        if case .text(let draft) = value {
+        if CommandLine.arguments.contains("--portrait-keys"), case .key = value {
+            let modifier = CommandLine.arguments.contains("--mac-peer") ? 91 : 17
+            shortcut.append(value)
+            copied = shortcut == [.key(modifier, true), .key(67, true), .key(67, false), .key(modifier, false)]
+        } else if case .text(let draft) = value {
             accepted = draft == "Handy"
             direct = draft == "x"
         } else { pointerEvents += 1 }
     }
     func releaseInputs() {}
+    @Published var strategy: PCStrategy?
+    func requestDisplayStrategy(_ value: PCStrategy) -> Bool {
+        strategy = value
+        return true
+    }
     @Published var requested: PCDisplayRate?
     func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
         requested = value
@@ -121,15 +141,21 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
 /// No connection or device lookup. Supply the production desktop with synthetic counters.
 private struct RateFixture: View {
     let mode: PCMode
-    @StateObject private var remote = Remote()
+    @StateObject private var remote: Remote = {
+        let defaults = UserDefaults(suiteName: "Handy.Touch.Fixture")!
+        defaults.removeObject(forKey: "mobilePointing")
+        return Remote(preferences: defaults)
+    }()
     @StateObject private var sink = TouchInputRecorder()
     @State private var holds = 0
     private let resize = CommandLine.arguments.contains("--input-sizes")
     private let shortWindow = CommandLine.arguments.contains("--short-toolbar")
+    private let portrait = CommandLine.arguments.contains("--portrait-keys")
     @State private var narrow = true
 
     private var desktop: some View {
         Desktop(remote: remote)
+            .frame(width: portrait ? 320 : nil, height: portrait ? 568 : nil)
             .frame(maxWidth: shortWindow ? 650 : nil, maxHeight: shortWindow ? 320 : nil)
             .frame(width: resize && narrow ? 320 : nil, height: resize && narrow ? 216 : nil)
             .frame(maxWidth: resize ? .infinity : nil, maxHeight: resize ? .infinity : nil)
@@ -160,8 +186,12 @@ private struct RateFixture: View {
         }.overlay(alignment: .bottomLeading) {
             if sink.pointerEvents > 0 {
                 Text(verbatim: "\(sink.pointerEvents)").accessibilityIdentifier("fixture.events").allowsHitTesting(false)
+            } else if sink.copied {
+                Text("OK").accessibilityIdentifier("fixture.copyShortcut").allowsHitTesting(false)
             } else if let requested = sink.requested {
                 Text(verbatim: "\(requested.rawValue)").accessibilityIdentifier("fixture.rate").allowsHitTesting(false)
+            } else if let strategy = sink.strategy {
+                Text(verbatim: strategy.rawValue).accessibilityIdentifier("fixture.strategy").allowsHitTesting(false)
             } else if sink.direct {
                 Text("OK").accessibilityIdentifier("fixture.directAccepted").allowsHitTesting(false)
             } else if sink.accepted {
@@ -171,8 +201,9 @@ private struct RateFixture: View {
             remote.attachFixture(sink)
             let controller = !mode.displays
             remote.mode = mode
-            remote.features = try? PCFeatures(platform: controller ? "macos" : "windows",
-                                              capabilities: controller ? ["input"] : ["input", "files-v1", "reconfigure"])
+            let mac = controller || CommandLine.arguments.contains("--mac-peer")
+            remote.features = try? PCFeatures(platform: mac ? "macos" : "windows",
+                                              capabilities: controller ? ["input"] : ["input", "files-v1", "reconfigure", "h264"])
             var m = PCMetrics()
             m.received = 260000
             m.sent = 400

@@ -40,6 +40,34 @@ final class PCClientTimingTests: XCTestCase {
         XCTAssertNil(value[.right])
     }
 
+    func testTransportRatePairsOnlyConcurrentReportsAndClearsOnIdle() throws {
+        var sample = PCTransportTiming()
+        let main = PCNetworkReport(rtt: 0.012, duration: 1.25, received: 860_000, sent: 125)
+        let side = PCNetworkReport(rtt: 0.005, duration: 1.25, received: 15_000, sent: 2_375)
+        let a = sample.begin(split: true)
+        sample.add(side, input: true, interval: a)
+        XCTAssertNil(sample.rates)
+        sample.add(main, input: false, interval: a)
+        let both = try XCTUnwrap(sample.rates)
+        XCTAssertEqual(both.received, 700_000, accuracy: 0.01)
+        XCTAssertEqual(both.sent, 2_000, accuracy: 0.01)
+        XCTAssertEqual(sample.reports, 2)
+        let b = sample.begin(split: false)
+        sample.add(side, input: true, interval: a)
+        sample.add(main, input: false, interval: b)
+        XCTAssertEqual(try XCTUnwrap(sample.rates).received, 688_000, accuracy: 0.01)
+        sample.idle()
+        sample.add(main, input: false, interval: b)
+        XCTAssertNil(sample.rates)
+        for duration in [0.0, -1, 2.5, .nan, .infinity] {
+            let next = sample.begin(split: true)
+            sample.add(main, input: false, interval: next)
+            sample.add(PCNetworkReport(rtt: 0, duration: duration, received: 10, sent: 0),
+                       input: true, interval: next)
+            XCTAssertNil(sample.rates)
+        }
+    }
+
     func testNetworkReportIsOptionalAndSeparateForDesktopAndInput() throws {
         var rtt = PCTransportTiming()
         XCTAssertNil(rtt.primaryMS)

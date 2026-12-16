@@ -18,6 +18,12 @@ REVIEWED_013_RC2 = "3999bd4a3d9fe4a3b8acb66dbb30d1b2bbdca997"
 REVIEWED_013_RC3 = "2f49fcce4cca65daa1054bfb5d0e9b89c82b3eeb"
 REVIEWED_013_RC4 = "0b9e163def0acc5adbe627c3407b4451da9f7cb3"
 REVIEWED_014_RC1 = "ef2c2379d98ee92e85c36351428efea0b45bd22d"
+REVIEWED_015_RC1 = "0fd6eaccadd8c598519c72c841b3aee82eae9aaa"
+REVIEWED_015_PC_CADENCE = "297007b43859eec43cfde86506b5e38b0c1f4f42"
+REVIEWED_015_PC_PREVIEW = "b0aec374a5c2e9ce9d89c8df7007edd14a74da01"
+REVIEWED_015_RC2 = "699c496c70fe7bf568b8c77f15298934ca8d4b06"
+REVIEWED_015_RC3 = "f677822cf204a72b4afda12a0beacca30c43a791"
+REVIEWED_015_RC4 = "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "test_no_listener[shortcuts]",
@@ -45,10 +51,13 @@ def mobile_peer(folder):
         identifier, kind = active_peer(check_output_dir(folder))
         print("Simulator client:", kind, flush=True)
         os.environ["HANDY_TEST_SIMULATOR"] = identifier
+        if os.environ.get("HANDY_PC_HINTS_FIXTURE") == "1":
+            os.environ["HANDY_PC_CLIENT_KIND"] = {"phone": "iphone", "pad": "ipad"}[kind]
         try:
             yield
         finally:
             os.environ.pop("HANDY_TEST_SIMULATOR", None)
+            os.environ.pop("HANDY_PC_CLIENT_KIND", None)
 
 
 def main():
@@ -77,17 +86,53 @@ def main():
                         help="check hidden Catalyst pairing and recovery on the 0.14 PC paths")
     checks.add_argument("--rc14-clock", nargs=2, metavar=("LAB", "SCENE"),
                         help="measure one 0.14 PC sender on macOS with portable coding or source60")
+    checks.add_argument("--rc15", action="store_true",
+                        help="check both directions against the reviewed 0.15 RC 1, including device hints")
+    checks.add_argument("--rc15-mobile", type=Path, metavar="LAB",
+                        help="check one mobile PC client and the reviewed 0.15 receiver on loopback")
+    checks.add_argument("--rc15-link", action="store_true",
+                        help="check hidden Catalyst pairing and recovery on the 0.15 PC paths")
+    checks.add_argument("--rc15-video", nargs=2, metavar=("LAB", "STRATEGY"),
+                        help="one 1080p60 PC trial on macOS, using office, auto or video")
+    checks.add_argument("--rc15-video-mobile", nargs=2, metavar=("LAB", "STRATEGY"),
+                        help="one mobile PC trial with office, auto, video or view (read-only auto)")
+    candidate = parser.add_mutually_exclusive_group()
+    candidate.add_argument("--pc-cadence", action="store_true",
+                           help="use the reviewed 0.15 PC cadence candidate instead of RC 1")
+    candidate.add_argument("--pc-preview", action="store_true",
+                           help="use the reviewed 0.15 PC preview startup candidate")
+    candidate.add_argument("--rc15-2", action="store_true",
+                           help="use the reviewed Windows and Android 0.15 RC 2 PC endpoint")
+    candidate.add_argument("--rc15-3", action="store_true",
+                           help="use the reviewed Windows 0.15 RC 3 PC startup and ACK policy")
+    candidate.add_argument("--rc15-4", action="store_true",
+                           help="use the reviewed Windows 0.15 RC 4 sender with bounded video priming")
+    parser.add_argument("--weak-link", action="store_true",
+                        help="use the Windows PC video comparison with 180 ms RTT and 1800 kbps downstream")
+    parser.add_argument("--prepared-motion", action="store_true",
+                        help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
+    film = args.rc15_video or args.rc15_video_mobile
+    if args.weak_link and not film:
+        parser.error("--weak-link requires a PC video check")
+    if args.prepared_motion and not film:
+        parser.error("--prepared-motion is only available for the 0.15 PC video probe")
+    if film and film[1] not in ("office", "auto", "video") and not (args.rc15_video_mobile and film[1] == "view"):
+        parser.error("expected office, auto or video, or view for mobile")
     if args.rc14_clock and args.rc14_clock[1] not in ("coding", "source60"):
         parser.error("--rc14-clock needs a lab directory and coding or source60")
-    if args.rc14_mobile is not None or args.rc14_clock or args.rc14_link:
-        args.rc14 = True
-    pc_media = args.rc4 or args.rc14
+    mobile = args.rc15_mobile or args.rc14_mobile
+    link = args.rc14_link or args.rc15_link
+    rc15 = args.rc15 or args.rc15_mobile is not None or args.rc15_link or bool(film)
+    if (args.pc_cadence or args.pc_preview or args.rc15_2 or args.rc15_3 or args.rc15_4) and not rc15:
+        parser.error("PC candidates require a 0.15 check")
+    current = rc15 or args.rc14 or mobile is not None or bool(args.rc14_clock) or link
+    pc_media = args.rc4 or current
     local_files = args.rc3 or pc_media
     styled = args.rc13 or args.rc2 or local_files
     reviewed = REVIEWED_RC if args.rc or args.rc_media or args.rc_rate else REVIEWED
     for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_LOCAL_FILES_FIXTURE",
-                 "HANDY_PC_REGIONS_FIXTURE"):
+                 "HANDY_PC_REGIONS_FIXTURE", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND"):
         os.environ.pop(flag, None)
     if styled:
         reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
@@ -95,8 +140,20 @@ def main():
     if local_files:
         reviewed = REVIEWED_013_RC4 if args.rc4 else REVIEWED_013_RC3
         os.environ["HANDY_PC_LOCAL_FILES_FIXTURE"] = "1"
-    if args.rc14:
-        reviewed = REVIEWED_014_RC1
+    if current:
+        reviewed = REVIEWED_015_RC1 if rc15 else REVIEWED_014_RC1
+    if rc15:
+        if args.pc_cadence:
+            reviewed = REVIEWED_015_PC_CADENCE
+        elif args.pc_preview:
+            reviewed = REVIEWED_015_PC_PREVIEW
+        elif args.rc15_2:
+            reviewed = REVIEWED_015_RC2
+        elif args.rc15_3:
+            reviewed = REVIEWED_015_RC3
+        elif args.rc15_4:
+            reviewed = REVIEWED_015_RC4
+        os.environ["HANDY_PC_HINTS_FIXTURE"] = "1"
     if pc_media:
         os.environ["HANDY_PC_REGIONS_FIXTURE"] = "1"
     if args.rc or args.rc_rate or styled:
@@ -139,17 +196,26 @@ def main():
         if styled:
             from windows import mobile_clipboard, pc_clipboard, pc_pairing
             modules.extend([mobile_clipboard, pc_clipboard, pc_pairing])
+        if rc15:
+            from windows import device_profiles, file_access, pc_client, pc_desktop
+            modules.extend([device_profiles, file_access, pc_client, pc_desktop])
         for module in modules:
             if not Path(module.__file__).resolve().is_relative_to(peer):
                 raise RuntimeError("Unexpected receiver source")
-        if args.rc14_clock or args.rc14_link:
+        if args.rc14_clock or link or film:
             sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
             try:
-                if args.rc14_link:
+                if link:
                     from build import catalyst
                     from windows_link import run_suite
                     with catalyst(link=True) as binary:
                         run_suite(binary, test_office_server.service)
+                    return 0
+                if film:
+                    from windows_clock import measure_video
+                    measure_video(Path(film[0]), film[1], reviewed, test_office_server.service,
+                                  mobile=bool(args.rc15_video_mobile), prepared=args.prepared_motion,
+                                  weak=args.weak_link)
                     return 0
                 from windows_clock import measure
                 folder, scene = args.rc14_clock
@@ -157,7 +223,7 @@ def main():
                 return 0
             finally:
                 sys.path.pop(0)
-        client = "Mobile PC" if args.rc14_mobile else "Mac app model"
+        client = "Mobile PC" if mobile else "Mac app model"
         print(f"{client} / Windows {reviewed[:7]} / local synthetic TLS only", flush=True)
         cases = ["scripts/test_apple_diagnostics.py::" + name for name in CASES]
         if args.rc_media or args.rc_rate:
@@ -189,22 +255,24 @@ def main():
                 "test_swift_desktop", "test_swift_busy_display", "test_swift_live_rates", "test_swift_video",
                 "test_windows_rejects_pending_mac_video",
             ))
-        if args.rc14:
+        if current:
             cases.extend(["scripts/test_apple_loopback.py::test_swift_reconnect[desktop]",
                           "scripts/test_apple_loopback.py::test_swift_input_recovery"])
-        if args.rc14_mobile is not None:
+        if mobile is not None:
             # The reviewed Windows receiver runs here, never on a paired computer.
             cases = ["scripts/test_apple_loopback.py::" + name for name in (
                 "test_swift_hello_only", "test_swift_desktop[view]", "test_swift_desktop[desktop]",
                 "test_swift_reconnect[desktop]", "test_swift_input_recovery", "test_swift_files",
             )]
+        if rc15:
+            cases.append("scripts/test_apple_loopback.py::test_swift_reconnect[controller]")
         # Keep the probe binary, synthetic credentials, receipts and media
         # under the same disposable parent as the reviewed sources. Pytest
         # normally retains the last three sessions in the shared temp root.
         scratch = peer / "test-data"
         if scratch.exists() or scratch.is_symlink():
             raise RuntimeError("Test data path must be fresh")
-        with mobile_peer(args.rc14_mobile):
+        with mobile_peer(mobile):
             return pytest.main(["-q", "-p", "no:cacheprovider", "--basetemp", str(scratch),
                                 "--import-mode=importlib", "--tb=short", *cases])
 

@@ -1,4 +1,5 @@
 #if os(macOS)
+import Accelerate
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -78,6 +79,37 @@ actor MacFrameEncoder {
         let offset: Int  // Source row minus destination row.
     }
 
+    /// ScreenCaptureKit supplies sRGB BGRA. In premultiplied storage its
+    /// color channels are already the result of compositing over black.
+    /// Only borrow a complete, tightly packed raw raster. Other providers,
+    /// color spaces, crops and alpha formats go through Core Graphics.
+    static func copyNativeBGRA(_ image: CGImage, into context: CGContext) throws -> Bool {
+        let w = image.width, h = image.height, order = CGBitmapInfo.byteOrder32Little.rawValue
+        guard (1...4096).contains(w), (1...4096).contains(h),
+              w == context.width, h == context.height,
+              image.bitsPerComponent == 8, image.bitsPerPixel == 32, image.bytesPerRow == w * 4,
+              image.alphaInfo == .noneSkipFirst || image.alphaInfo == .premultipliedFirst,
+              image.bitmapInfo.rawValue == order | image.alphaInfo.rawValue,
+              image.colorSpace?.name == CGColorSpace.sRGB, image.decode == nil, image.utType == nil,
+              context.bitsPerPixel == 32, context.bytesPerRow == w * 4,
+              context.bitmapInfo.rawValue == order | CGImageAlphaInfo.noneSkipFirst.rawValue,
+              context.colorSpace?.name == CGColorSpace.sRGB,
+              let data = image.dataProvider?.data, CFDataGetLength(data) == w * h * 4,
+              let bytes = CFDataGetBytePtr(data) else { return false }
+        // Detach any snapshot taken for an earlier JPEG before writing
+        // through the raw pointer. Never mutate the incoming surface.
+        context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let dest = context.data else { throw PCDecoder.Failure.image }
+        var source = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: bytes), height: vImagePixelCount(h),
+                                   width: vImagePixelCount(w), rowBytes: image.bytesPerRow)
+        var output = vImage_Buffer(data: dest, height: source.height, width: source.width, rowBytes: context.bytesPerRow)
+        let result = withExtendedLifetime(data) {
+            vImageOverwriteChannelsWithScalar_ARGB8888(255, &source, &output, 0x01, vImage_Flags(kvImageDoNotTile))
+        }
+        guard result == kvImageNoError else { throw PCDecoder.Failure.image }
+        return true
+    }
+
     /// Normalize stride, pixel format and color space before comparing captures. The bitmap's
     /// first row is the top of the desktop, matching the wire coordinates.
     private struct Bitmap {
@@ -92,14 +124,15 @@ actor MacFrameEncoder {
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),
                   let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                     bytesPerRow: width * 4, space: space,
-                    bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue),
+                    bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
                   context.data != nil else { throw PCDecoder.Failure.image }
             context.interpolationQuality = .none
             self.context = context
         }
 
-        mutating func draw(_ image: CGImage) {
+        mutating func draw(_ image: CGImage) throws {
             fingerprints = nil
+            if try MacFrameEncoder.copyNativeBGRA(image, into: context) { return }
             let rect = CGRect(x: 0, y: 0, width: width, height: height)
             switch image.alphaInfo {
             case .none, .noneSkipLast, .noneSkipFirst:
@@ -110,6 +143,15 @@ actor MacFrameEncoder {
                 context.fill(rect)
             }
             context.draw(image, in: rect)
+
+            // Opaque BGRA avoids a blending pass on full desktop copies. The
+            // skipped high byte can vary between IOSurfaces. Canonicalize it
+            // before byte comparisons, hashing, COPY detection or encoding.
+            var pixels = vImage_Buffer(data: context.data, height: vImagePixelCount(height),
+                                       width: vImagePixelCount(width), rowBytes: context.bytesPerRow)
+            var destination = pixels
+            guard vImageOverwriteChannelsWithScalar_ARGB8888(255, &pixels, &destination, 0x01,
+                    vImage_Flags(kvImageDoNotTile)) == kvImageNoError else { throw PCDecoder.Failure.image }
         }
 
         // Give thin light or dark strokes on a flat background more of the
@@ -209,16 +251,19 @@ actor MacFrameEncoder {
             let pitch = width * 4
             let minimumVotes = 8
             if height >= 384 {
-                // Full-screen motion often shares no rows with the previous
-                // picture. Two columns from the signature below can rule out
-                // a match, never approve one. Even repeated rows count here.
-                let third = (columns.count - 1) / step / 3 * step
-                let left = (columns.lowerBound + third) * 4
-                let right = (columns.lowerBound + 2 * third) * 4
+                // Include columns shared by the full and trimmed grids.
+                // A pair of repeated colors in a moving picture should not
+                // trigger a full scan of both frames. This can only reject
+                // a shift, never authorize COPY without the residual check.
+                let pitchX = ((columns.count - 1) / step / 8) * step * 4
+                let x = columns.lowerBound * 4
                 func sample(_ pointer: UnsafeRawPointer, _ y: Int) -> UInt64 {
-                    let row = pointer + y * pitch
-                    return UInt64(row.load(fromByteOffset: left, as: UInt32.self)) << 32 |
-                        UInt64(row.load(fromByteOffset: right, as: UInt32.self))
+                    let row = pointer + y * pitch + x
+                    var digest: UInt64 = 0
+                    for k in 1...7 {
+                        digest = digest &* 16_777_619 ^ UInt64(row.load(fromByteOffset: k * pitchX, as: UInt32.self))
+                    }
+                    return digest
                 }
                 var prior = Set<UInt64>(minimumCapacity: height)
                 for y in 0..<height { prior.insert(sample(old, y)) }
@@ -537,6 +582,9 @@ actor MacFrameEncoder {
         }
     }
 
+    // ScreenCaptureKit retains the latest immutable CGImage while the screen is still.
+    // Track its identity without extending a capture surface's lifetime.
+    private weak var previousImage: CGImage?
     private var previous: Bitmap?
     private var scratch: Bitmap?
     private var cursor: Cursor?
@@ -548,13 +596,19 @@ actor MacFrameEncoder {
     private var rateKbps: Int
     private var strategy: PCStrategy
     private var motionWindow: ClosedRange<TimeInterval>?
+    private var lastSmoothVideo: TimeInterval?
+    private var tileRunBegan: TimeInterval?
+    private var videoScrollCheck: (at: TimeInterval, hold: TimeInterval?)?
     private var videoEncoder: MacVideoEncoder?
+    private let cadence: MacStreamCadence
 
     static func strategy(_ requested: PCStrategy, rateKbps: Int) -> PCStrategy {
         rateKbps >= 1024 ? requested : .office
     }
 
-    init(rateKbps: Int = 4096, strategy: PCStrategy = .office, dictionary: Bool = false, regions: Bool = false) {
+    init(rateKbps: Int = 4096, strategy: PCStrategy = .office, dictionary: Bool = false,
+         regions: Bool = false, cadence: MacStreamCadence = .standard) {
+        self.cadence = cadence
         self.dictionary = dictionary
         if regions && dictionary { regionBasis = PCRegionBasis() }
         self.rateKbps = rateKbps
@@ -589,6 +643,9 @@ actor MacFrameEncoder {
         rateKbps = rate.rawValue
         strategy = next
         motionWindow = nil
+        lastSmoothVideo = nil
+        tileRunBegan = nil
+        videoScrollCheck = nil
         videoEncoder = nil
         if let remaining = repair?.remainingBytes {
             repair?.remainingBytes = min(remaining, 4 * rateKbps * 125)
@@ -606,7 +663,7 @@ actor MacFrameEncoder {
         }
         guard now - max(since, lastInput ?? since) >= 0.5 else { return }
         let initial = batch.body.count
-        let ceiling = min(limit, rateKbps * 125 / MacFrameWindow.fpsLimit - 24,
+        let ceiling = min(limit, rateKbps * 125 / cadence.rawValue - 24,
                           initial + min(6144, plan.remainingBytes))
         guard ceiling >= initial + 16 else { return }
         // A photographic tile too large for this packet remains eligible for
@@ -681,7 +738,21 @@ actor MacFrameEncoder {
         let ceiling = min(OfficeWire.mediaLimit - 19, rateKbps * 125 * 8 - 24)
         try Task.checkCancellation()
         let normal = try Self.compress(image, as: .jpeg, quality: 0.7)
-        if normal.count <= min(target, ceiling) { return (normal, false) }
+        if normal.count <= min(target, ceiling) {
+            // The first JPEG is exclusive. A large photographic preview can
+            // block the first moving sample for most of a second. Make one
+            // native-size alternative, preserving the regular office, text
+            // and legacy paths and keeping the original pixels for repair.
+            if previous == nil, cadence == .smooth, dictionary, strategy != .office,
+               rateKbps >= 4096, normal.count + 24 > rateKbps * 125 / 2, !bitmap.hasFineStrokes() {
+                try Task.checkCancellation()
+                if let compact = try? Self.compress(image, as: .jpeg, quality: 0.22),
+                   compact.count < normal.count * 9 / 10 {
+                    return (compact, false)
+                }
+            }
+            return (normal, false)
+        }
         // A dense page may exhaust the finite PNG allowance before the last
         // line. Keep some contrast in the very first JPEG at the three low rates.
         let fine = rateKbps <= 1024 && bitmap.hasFineStrokes()
@@ -721,7 +792,7 @@ actor MacFrameEncoder {
                 let sh = scale.map { max(1, Int(Double(h) * $0)) } ?? ((h + divisor - 1) / divisor)
                 var small = try Bitmap(width: sw, height: sh)
                 small.context.interpolationQuality = .high
-                small.draw(image)
+                try small.draw(image)
                 guard let reduced = small.context.makeImage() else { throw PCDecoder.Failure.image }
                 if aligned {
                     // Flat, JPEG-aligned cells for the tightest budgets. Clip
@@ -732,7 +803,7 @@ actor MacFrameEncoder {
                         width: small.width * divisor, height: height))
                 } else {
                     full.context.interpolationQuality = scale == nil ? .low : .high
-                    full.draw(reduced)
+                    try full.draw(reduced)
                 }
                 guard let smooth = full.context.makeImage() else { throw PCDecoder.Failure.image }
                 return try Self.compress(smooth, as: .jpeg, quality: scale == nil ? 0.12 : 0.04,
@@ -786,7 +857,7 @@ actor MacFrameEncoder {
         let wire = Self.frame(.tiles, sequence: sequence, width: sample.width, height: sample.height,
                               point: point, body: Data())
         cursor = point
-        repair?.quietSince = nil
+        if !cadence.permitsPointerRepair(rateKbps: rateKbps) { repair?.quietSince = nil }
         if let window = motionWindow {
             let charge = Double(wire.count) / Double(rateKbps * 125)
             motionWindow = window.lowerBound...(window.upperBound + charge)
@@ -808,15 +879,55 @@ actor MacFrameEncoder {
         if previous?.width != w || previous?.height != h {
             guard deltaLimit == nil else { throw NeedsDrain() }
             previous = nil
+            previousImage = nil
             scratch = nil
             cache = Cache()
             repair = nil
             videoEncoder = nil
             motionWindow = nil
+            lastSmoothVideo = nil
+            tileRunBegan = nil
+            videoScrollCheck = nil
         }
-        var bitmap = try scratch ?? Bitmap(width: w, height: h)
-        bitmap.draw(picture.image)
+        // Do not draw over, or ever put into scratch, the committed reference
+        // when the sampler supplies that very same surface for pointer or repair work.
+        let reused = previousImage === picture.image
+        var bitmap: Bitmap
+        if reused, let previous {
+            bitmap = previous
+        } else {
+            bitmap = try scratch ?? Bitmap(width: w, height: h)
+            try bitmap.draw(picture.image)
+        }
         let point = Cursor(picture.cursor, width: w, height: h)
+        // A dragged window can briefly look like COPY or a strip of tiles.
+        // Hold briefly before switching back to sustained COPY. Small
+        // edits still use lossless tiles immediately. Commit only on send.
+        let smoothVideo = cadence == .smooth && dictionary && rateKbps >= 4096
+        let recentVideo = smoothVideo && lastSmoothVideo.map { (0..<0.25).contains(now - $0) } == true
+        var tileCandidate: TimeInterval?
+        let scrollCheck = recentVideo && strategy == .auto && regionBasis == nil ? videoScrollCheck : nil
+        var nextCheck: (at: TimeInterval, hold: TimeInterval?)?
+
+        // A small moving pane often travels vertically for a few frames
+        // while turning. Give it longer than a full-page scroll before
+        // discarding the video predictor and paying for another IDR.
+        func hold(_ scroll: Scroll) -> TimeInterval {
+            let p = scroll.destination
+            return p.width * p.height < w * h / 2 ? 0.20 : 0.10
+        }
+        func sustained(_ delay: TimeInterval) -> Bool {
+            guard let check = scrollCheck, check.hold == delay else { return false }
+            return (delay..<0.25).contains(now - check.at)
+        }
+        func keepPredictor(scroll: Scroll? = nil) -> Bool {
+            let delay = scroll.map(hold) ?? 0.10
+            if scroll != nil && sustained(delay) { return false }
+            let began = tileRunBegan ?? now
+            guard videoEncoder != nil, recentVideo, (0..<delay).contains(now - began) else { return false }
+            tileCandidate = began
+            return true
+        }
 
         func localArea() -> PCRegion? {
             guard strategy == .auto, let previous, let basis = regionBasis, basis.established else { return nil }
@@ -836,12 +947,24 @@ actor MacFrameEncoder {
             }
             // Both viewers must be able to discard the AVC predictor on any non-video frame.
             if kind != .h264 { videoEncoder = nil }
+            tileRunBegan = kind == .h264 ? tileCandidate : nil
+            videoScrollCheck = kind == .h264 ? nextCheck : nil
+            if kind == .h264, smoothVideo { lastSmoothVideo = now }
+            if kind == .visual { lastSmoothVideo = nil }
             let charge = Double(wire.count) / Double(rateKbps * 125)
             // Time deliberately spent pacing the last full update is not idle
-            // desktop time. First paint or an F based on a new capture ends the run.
-            motionWindow = kind != .tiles && previous != nil ? now...(now + charge + 0.5) : nil
-            scratch = previous
-            previous = bitmap
+            // desktop time. A fresh IDR starts motion even before a second capture.
+            // A high-entropy first preview can already cost most of a
+            // second. When the next capture also has large motion, avoid a
+            // second preview. A small edit, scroll or idle pause still exits.
+            let costlyStart = smoothVideo && previous == nil && charge >= 0.20
+            motionWindow = kind != .tiles && (previous != nil || costlyStart || kind == .h264)
+                ? now...(now + charge + 0.5) : nil
+            if !reused {
+                scratch = previous
+                previous = bitmap
+                previousImage = picture.image
+            }
             cursor = point
             return Encoded(wire: wire, patches: patches, references: references, isRepair: isRepair,
                            isScroll: scroll != nil, hardwareVideo: videoEncoder?.hardware, videoFailed: videoFailed,
@@ -853,11 +976,29 @@ actor MacFrameEncoder {
             // If the picture stops moving or becomes a small edit, resample after
             // the ACK instead of interleaving a cache or repair with rejected H data.
             guard let previous, let encoder = videoEncoder else { throw NeedsDrain() }
-            if let changes = bitmap.changes(from: previous) {
+            if let changes = reused ? [] : bitmap.changes(from: previous) {
                 // Two captures can straddle a delayed source refresh. Suppress
                 // the duplicate without advancing the predictor or its repair plan.
-                if changes.isEmpty, point == cursor { scratch = bitmap; return nil }
-                throw NeedsDrain()
+                if changes.isEmpty, point == cursor {
+                    if !reused { scratch = bitmap }
+                    return nil
+                }
+                guard changes.count > 4 && keepPredictor() else { throw NeedsDrain() }
+            } else if recentVideo, strategy == .auto, regionBasis == nil {
+                // An ACK can stay one frame behind indefinitely. Give a
+                // sustained scroll a way out of this H-only group. At most
+                // ten probes per second, none on a video-only preference.
+                if let scrollCheck, (0..<(scrollCheck.hold ?? 0.10)).contains(now - scrollCheck.at) {
+                    nextCheck = scrollCheck
+                } else {
+                    let delay: TimeInterval? = bitmap.scroll(from: previous).flatMap {
+                        bitmap.residuals(from: previous, after: $0) != nil ? hold($0) : nil
+                    }
+                    // Never send COPY while an H picture is unacknowledged.
+                    // Drain first, then recheck the pixels and byte limit.
+                    if let delay, sustained(delay) { throw NeedsDrain() }
+                    nextCheck = (now, delay)
+                }
             }
             do {
                 let area = localArea()
@@ -873,15 +1014,30 @@ actor MacFrameEncoder {
         }
 
         let limit = min(patchBudget, (deltaLimit ?? Int.max) - 24)
-        if let previous, let regions = bitmap.changes(from: previous) {
-            // Motion and pointer use defer repairs. An isolated blinking caret takes
-            // the current packet but must not indefinitely starve the rest of the page.
+        // A dragged textured edge can occupy just a handful of tiles yet
+        // cost several frame periods. Do not leave a live predictor for a
+        // multi-tile or COPY packet that cannot sustain the current cadence.
+        // Keep isolated edits lossless, even for a noisy individual tile.
+        let motionLimit = recentVideo && videoEncoder != nil
+            ? min(limit, rateKbps * 125 / cadence.rawValue - 24) : limit
+        if let previous, let regions = reused ? [] : bitmap.changes(from: previous) {
+            // A cursor on an unchanged page is not desktop motion. At 60 Hz share
+            // only the remainder of this tick with the pending lossless scan.
+            let pointerRepair = cadence.permitsPointerRepair(rateKbps: rateKbps)
             if regions.isEmpty {
-                scratch = bitmap
+                if !reused { scratch = bitmap }
                 // A speculative capture cannot start repairs or replace a cursor packet.
                 if earlyEdit { return nil }
                 if point != cursor {
-                    repair?.quietSince = nil
+                    if pointerRepair, repair != nil {
+                        var batch = newBatch()
+                        try restoreBackground(bitmap, to: &batch, at: now, lastInput: lastInput, limit: limit)
+                        if batch.count > 0 {
+                            commit(batch)
+                            return packet(.tiles, body: batch.body, patches: batch.count,
+                                          references: batch.references, isRepair: true)
+                        }
+                    } else { repair?.quietSince = nil }
                     return packet(.tiles, body: Data())
                 }
                 guard let batch = try nextRepair(bitmap, at: now, lastInput: lastInput,
@@ -890,19 +1046,26 @@ actor MacFrameEncoder {
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references, isRepair: true)
             }
             if earlyEdit, regions.count > 8 { throw NeedsDrain() }
-            var batch = newBatch()
-            for p in regions {
-                if try batch.append(p, from: bitmap, limit: limit) != .added { break }
-            }
-            if batch.count == regions.count {
-                let sparse = dictionary && rateKbps >= 1024 && !earlyEdit && point == cursor && regions.count <= 4
-                if !sparse && (earlyEdit || point != cursor || regions.count > 1) { repair?.quietSince = nil }
-                repair?.covered(regions)
-                if sparse {
-                    try restoreBackground(bitmap, to: &batch, at: now, lastInput: lastInput, limit: limit)
+            if regions.count <= 4 || !keepPredictor() {
+                var batch = newBatch()
+                let tileLimit = regions.count <= 4 ? limit : motionLimit
+                for p in regions {
+                    if try batch.append(p, from: bitmap, limit: tileLimit) != .added { break }
                 }
-                commit(batch)
-                return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
+                if batch.count == regions.count {
+                    // PC clients without dict-v1 (including Android) still support
+                    // PNG repairs. A blinking caret should not hold the rest of
+                    // a 60 Hz desktop at JPEG quality until the animation stops.
+                    let sparse = (dictionary || cadence == .smooth) && rateKbps >= 1024 &&
+                        !earlyEdit && (point == cursor || pointerRepair) && regions.count <= 4
+                    if !sparse && (earlyEdit || point != cursor || regions.count > 1) { repair?.quietSince = nil }
+                    repair?.covered(regions)
+                    if sparse {
+                        try restoreBackground(bitmap, to: &batch, at: now, lastInput: lastInput, limit: limit)
+                    }
+                    commit(batch)
+                    return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
+                }
             }
         } else if !earlyEdit, let previous, let scroll = bitmap.scroll(from: previous),
                   let regions = bitmap.residuals(from: previous, after: scroll) {
@@ -913,9 +1076,9 @@ actor MacFrameEncoder {
                 batch.body.put(UInt16(n))
             }
             for region in regions {
-                if try batch.append(region, from: bitmap, limit: limit) != .added { break }
+                if try batch.append(region, from: bitmap, limit: motionLimit) != .added { break }
             }
-            if batch.count == regions.count, batch.body.count <= limit {
+            if batch.count == regions.count, batch.body.count <= motionLimit, !keepPredictor(scroll: scroll) {
                 commit(batch, scroll: scroll)
                 repair?.moved(scroll)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references,
@@ -924,25 +1087,49 @@ actor MacFrameEncoder {
         }
 
         guard deltaLimit == nil else { throw NeedsDrain() }
-        // Keep JPEG for first paint and geometry changes. Only large updates left after
-        // tiles and scroll detection can start an AVC group.
+        // A large first JPEG followed by a second full refresh can block
+        // movement for several hundred ms. A negotiated full HD canvas can
+        // start with a self-contained H1. Keep text, cheap previews, legacy
+        // peers, region streams, resizes and decoder recovery on JPEG.
+        var initial: (jpeg: Data, softened: Bool)?
+        var startAVC = false
+        if previous == nil, sequence == 1, smoothVideo, regionBasis == nil,
+           strategy != .office, min(w, h) >= 64, (1280 * 720...1920 * 1080).contains(w * h) {
+            if strategy == .video {
+                startAVC = true
+            } else if !bitmap.hasFineStrokes() {
+                let candidate = try preview(bitmap)
+                initial = candidate
+                startAVC = candidate.jpeg.count + 24 >= rateKbps * 125 / 5
+            }
+        }
         var videoFailed = false
         // Windows starts in auto. Keep isolated page changes on JPEG and wait for a
         // second full change within half a second of the next sampling opportunity.
-        let repeated = motionWindow?.contains(now) == true
-        if strategy == .video || (strategy == .auto && repeated), previous != nil, min(w, h) >= 64 {
+        // A short tile interlude invalidates the predictor but does not
+        // require an extra JPEG before the new independently decodable IDR.
+        let repeated = motionWindow?.contains(now) == true || recentVideo
+        if startAVC || (previous != nil && min(w, h) >= 64 && (strategy == .video || (strategy == .auto && repeated))) {
             do {
                 let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps,
-                                                                  extendedGroup: dictionary)
+                                                                  extendedGroup: dictionary, cadence: cadence)
                 let area = localArea()
                 let picture = try encoder.encode(bitmap.context, area: area)
                 videoEncoder = encoder
+                if startAVC {
+                    // Delta packing normally inherits its limit from the JPEG.
+                    patchBudget = min(128 * 1024, max(16 * 1024, picture.body.count))
+                }
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch {
                 // Never send a later P-picture after dropping a reference, even for an oversized IDR.
-                strategy = .office
                 videoEncoder = nil
-                videoFailed = true
+                // No reference has been sent on a failed first attempt.
+                // Allow a normal transition after the independent JPEG.
+                if !startAVC {
+                    strategy = .office
+                    videoFailed = true
+                }
             }
         }
         if !videoFailed, let area = localArea(),
@@ -954,7 +1141,7 @@ actor MacFrameEncoder {
                 return packet(.visual, body: jpeg, area: area)
             }
         }
-        let (jpeg, softened) = try preview(bitmap)
+        let (jpeg, softened) = try initial ?? preview(bitmap)
         // Allow a single high-entropy tile even on a plain desktop. Bound larger updates
         // by the last full frame and an absolute limit to avoid long bursts on slow links.
         patchBudget = min(128 * 1024, max(16 * 1024, jpeg.count))

@@ -222,6 +222,7 @@ struct DeviceSetup: View {
                         Button("重新选择") { self.candidate = nil }
                     } else {
                         #if os(iOS) && !targetEnvironment(macCatalyst)
+                        if scanID == nil { nearby }
                         if let id = scanID {
                             Text("对准 Handy 接收端的加设备二维码").font(.headline)
                             scanner(id)
@@ -232,14 +233,13 @@ struct DeviceSetup: View {
                             Button { start() } label: {
                                 Label("扫描电脑上的二维码", systemImage: "qrcode.viewfinder")
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.bordered)
                             .accessibilityIdentifier("setup.scan")
                             .disabled(requesting != nil)
                         }
-                        #endif
-                        #if os(iOS) && !targetEnvironment(macCatalyst)
                         if scanID == nil { manual }
                         #else
+                        nearby
                         manual
                         #endif
                         if !message.isEmpty {
@@ -268,13 +268,22 @@ struct DeviceSetup: View {
         #endif
     }
 
-    private var manual: some View {
+    private var nearby: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                HandyMark(side: 30)
+                Text("附近设备").font(.headline)
+            }
             NearbyPicker { host in
                 select(host)
                 dismiss()
             }
             Divider().padding(.vertical, 4)
+        }
+    }
+
+    private var manual: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Text("添加链接").font(.headline)
             SecureField("粘贴 Handy 二维码中的链接", text: $link)
                 .textFieldStyle(.roundedBorder).privacySensitive()

@@ -61,7 +61,8 @@ footer{padding:20px 2px}
 @media print{body{background:white;color:black}a,#storage,aside details,button[aria-pressed=false]{display:none}main{display:block}[data-id]{break-inside:avoid}section,.results{break-inside:auto}button[aria-pressed=true]{color:black;background:white}}
 .selectors{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
 #build{min-width:0}
-@media(min-width:711px){.title .selectors{width:max-content;flex-wrap:nowrap}.title select{min-width:235px;flex-shrink:0}}
+@media(min-width:711px){.title .selectors{width:max-content}.title select{min-width:235px;flex-shrink:0}}
+#suite{min-width:0;max-width:100%}
 #compare{margin-top:13px}
 #compare .selectors{margin:4px 0 9px}
 #compare table{width:100%;table-layout:fixed;border-collapse:collapse;text-align:left;margin:12px 0;font-size:.88rem}
@@ -102,8 +103,12 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
+ <select id="suite" aria-label="Windows 和 Android 对照版本">
+  <option value="current">Windows 0.15 RC 4 · Android 0.15 RC 3</option>
+  <option value="previous">Windows 0.15 RC 1 · Android 0.14 RC 2</option>
+ </select>
 </div></div>
 <p id="guide"></p>
 <div id="stop" role="alert" hidden>关键步骤出现问题。先由机主停止共享，确认按键已经释放，再核对设备和授权。请保留对应项目的问题标记。</div>
@@ -121,7 +126,7 @@ footer{padding:20px 2px}
  <thead><tr><th scope="col">相同操作</th><th scope="col">本组</th><th scope="col">对照组</th></tr></thead>
  <tbody></tbody>
 </table>
-<p>点「互换两组」即可补录对照组。只看待核对时，隐藏双方都通过的操作。仅使用本页真机记录，模拟器参考单列。流量、实际显示和画质另测。</p>
+<p>点「互换两组」即可补录对照组。只看待核对时，隐藏双方都通过的操作。仅使用本页真机记录，模拟器参考单列。全屏视频数据需另行实测并填入。</p>
 </details>
 <p class="tip">一次只测一台。先收起私密窗口，打开空白测试文档。只有机主可以批准新设备。首次授权、控制和撤权都要在现场核对。</p>
 <main>
@@ -142,8 +147,31 @@ footer{padding:20px 2px}
 </div>
 <p>界面接收率、屏幕实显和物理点击延迟要另行测量。功能通过不能代替性能验收。</p>
 </section>
+<details id="motionDetails">
+<summary>全屏视频实测</summary>
+<label>对照画面策略
+<select id="videoMode">
+<option value="">未标注策略</option><option value="auto">自动均衡 / 自动平衡</option>
+<option value="video">视频优先</option><option value="office">办公优先 / 办公清晰</option>
+</select></label>
+<p>以下数据按策略分开保存。切换后两组同时显示该策略的数据。选择只影响本页记录，不更改设备设置。</p>
+<p>只填同一段 60 Hz 视频的同一时段。换片段请先清空原数值。无法测量的项目留空。下载按 1 KB = 1000 字节，排除无关传输，计入连接开销。</p>
+<div class="metrics">
+<label>时长（秒）<input type="number" min="1" max="86400" step="0.01" id="videoSeconds"></label>
+<label>TCP 往返（ms）<input type="number" min="0" max="600000" step="0.01" id="videoRTT"></label>
+<label>平均下载（KB/s）<input type="number" min="0.01" max="10000000" step="0.01" id="videoMean"></label>
+<label>一秒峰值（KB/s）<input type="number" min="0.01" max="10000000" step="0.01" id="videoPeak"></label>
+<label>界面接收（帧/秒）<input type="number" min="0" max="1000" step="0.01" id="videoUI"></label>
+<label>视频图层（次/秒）<input type="number" min="0" max="1000" step="0.01" id="videoLayer"></label>
+<label>图层最长间隔（ms）<input type="number" min="0" max="600000" step="0.01" id="videoGap"></label>
+<label>屏幕实显（帧/秒）<input type="number" min="0" max="1000" step="0.01" id="videoPaint"></label>
+<label>操作回显 P95（ms）<input type="number" min="0" max="600000" step="0.01" id="videoResponse"></label>
+</div>
+<p>Apple 49 连续视频的图层数据可从移动端统计页读取。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
+<p id="motionHint" aria-live="polite"></p>
+</details>
 <details id="reference" hidden>
-<summary>模拟器参考 · 构建 41</summary>
+<summary id="reference-version">模拟器参考 · 构建 41</summary>
 <p id="reference-detail"></p>
 <p id="conditions"></p>
 <p>仅供对照，未设通过线。不会填入真机结果。</p>
@@ -158,43 +186,71 @@ footer{padding:20px 2px}
 <script>
 'use strict'
 const $=id=>document.getElementById(id)
-const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows',phonepc:'iPhone → Windows',macpc:'Mac → Windows',pcmac:'Windows → Mac',androidpc:'Android → Windows'}
+const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows',phonepc:'iPhone → Windows',macpc:'Mac → Windows',pcmac:'Windows → Mac',androidpc:'Android → Windows',androidmac:'Android → Mac'}
 const statuses={pending:'未测',pass:'通过',issue:'有问题'}
 const metrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
+const videoMetrics={videoSeconds:'视频时长（秒）',videoRTT:'TCP 往返（ms）',videoMean:'视频平均下载（KB/s）',
+ videoPeak:'一秒下载峰值（KB/s）',videoUI:'界面接收（帧/秒）',videoLayer:'视频图层（次/秒）',videoGap:'图层最长间隔（ms）',videoPaint:'屏幕实显（帧/秒）',videoResponse:'操作回显 P95（ms）'}
+Object.assign(metrics,videoMetrics)
+function motionHint(data){
+ const reasons=[]
+ if(data.videoSeconds==null)reasons.push('时长未测')
+ if(data.videoMean==null||data.videoPeak==null)reasons.push('下载未测全')
+ if(data.videoPeak!=null&&data.videoMean!=null&&data.videoPeak<data.videoMean)reasons.push('下载峰值小于均值，请复查')
+ if(data.videoMean>=700||data.videoPeak>=700)reasons.push('下载达到 700 KB/s 或更高')
+ if(data.videoPaint==null)reasons.push('实显未测')
+ else if(data.videoPaint<60)reasons.push('实显低于 60 帧/秒')
+ if(data.videoResponse==null)reasons.push('回显未测')
+ else if(data.videoResponse>=30)reasons.push('回显达到 30 ms 或更高')
+ return reasons.length?reasons.join('。')+'。':'请核对采样时段、下载范围、实显连续性和回显分布，再作验收。'
+}
 const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
 // A result is valid only for the build and connection direction tested.
 function buildKey(id,selection=$('build').value){
- if(selection!=='47mac48'||id==='phone'||id==='pad')return selection
- return mobileRoute(id)?'47':'48'
+ if(id==='androidmac')return selection.slice(-2)
+ if(!/^47mac4[89]$/.test(selection)||id==='phone'||id==='pad')return selection
+ return mobileRoute(id)?'47':selection.slice(-2)
+}
+function currentSuite(id){
+ return buildKey(id)==='49'&&$('suite').value==='current'
 }
 function storeKey(id){
- return id==='androidpc'?'handy-check-android-014rc2':'handy-check-'+buildKey(id)
+ if(currentSuite(id)&&!['phone','pad'].includes(id))return 'handy-check-w4a3-'+id
+ const build=buildKey(id)
+ if(id==='androidmac')return 'handy-check-android-mac-'+build
+ if(id==='androidpc')return 'handy-check-android-014rc2'+(build==='49'?'-windows015':'')
+ return 'handy-check-'+(build==='49'&&id.includes('pc')?'windows015-':'')+build
 }
 function version(id){
- if(id==='androidpc')return 'Android 0.14 RC 2 · Windows 0.14 RC 1'
  const build=buildKey(id)
- if(build==='47mac48')return (id==='pad'?'iPad':'iPhone')+' 47 · Mac 48'
- return 'Apple '+build+(id.includes('pc')?' · Windows 0.14 RC 1':'')
+ const windows=currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
+ const android=currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
+ if(id==='androidpc')return android+' · '+windows
+ if(id==='androidmac')return android+' · Mac '+build
+ if(/^47mac4[89]$/.test(build))return (id==='pad'?'iPad':'iPhone')+' 47 · Mac '+build.slice(-2)
+ return 'Apple '+build+(id.includes('pc')?' · '+windows:'')
 }
 const mobileRoute=id=>!['macpc','pcmac'].includes(id)
 for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
 function steps(id,selection=$('build').value) {
- const mobile=mobileRoute(id),android=id==='androidpc'
- const macHost=['phone','pad','pcmac'].includes(id)
+ const mobile=mobileRoute(id),android=id.startsWith('android')
+ const macHost=['phone','pad','pcmac','androidmac'].includes(id)
  const pair=buildKey(id,selection)
- const build=pair==='47mac48'?47:Number(pair)
+ const mixed=/^47mac4[89]$/.test(pair)
+ const build=mixed?47:Number(pair)
+ const hostBuild=mixed?Number(pair.slice(-2)):build
  const required=[
-  ...(macHost&&(pair==='47mac48'||build>=48)?[
-   ['macPermissions','共享权限与接收','在「共享此 Mac」勾选主屏幕和键鼠。返回后点「重新检查权限」。若有权限未生效，点击接收应说明原因、保留选择并保持关闭。已生效时应进入等待连接，确认前不发送桌面。',true]
+  ...(macHost&&hostBuild>=48?[
+   ['macPermissions','共享权限与接收',(hostBuild>=49?'在「共享本机」':'在「共享此 Mac」')+'勾选主屏幕和键鼠。返回后点「重新检查权限」。若有权限未生效，点击接收应说明原因、保留选择并保持关闭。已生效时应进入等待连接，确认前不发送桌面。',true]
   ]:[]),
   ['approve','确认两端身份','核对目标电脑与安全码后，双方再批准。确认前不能读到桌面、操作键鼠或传文件。',true],
   ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':android?'长按「桌面」选择「仅显示」，返回后再进入「桌面」。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
-  ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(android?'开启鼠标后单击、双指右击、双指滚动。关闭鼠标后平移画面。':mobile?'试直接触摸、浮动触控板和全屏触控板。':'进入和退出全屏后，检查指针位置与按键释放。')],
+  ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(android?'开启鼠标后单击、双指右击、双指滚动。关闭鼠标后平移画面。':mobile?(build>=49?'「鼠标 · 开」时单指移动，按稳后拖拽，双指右击、滚动或捏合。「鼠标 · 关」时平移不能输入。在「更多 → 光标与体感」切回直接触摸，确认切换会松键。':'试直接触摸、浮动触控板和全屏触控板。'):'进入和退出全屏后，检查指针位置与按键释放。')],
   ['text','中文与按键','在空白文档里选词、回车、退格。确认中文只出现一次，候选词不提前发出。切换窗口后不再向原目标发送按键。',true],
   mobile?['orientation','横屏、竖屏与草稿',android?'点右下键盘图标，依次检查虚拟键盘、批量输出和语音输入。写草稿后切换横竖屏。未点发送时远端文档不变。':'分别展开和收起工具栏，点右下键盘图标。短窗口可在文字框旁打开。依次检查虚拟键盘、批量输出和语音输入。写草稿后旋转两次。未点发送时远端文档不变。',true]:
    ['resize','缩放窗口与操作入口','宽窗找「组合与语音」，窄窗找「操作」。查看统计不移动画面。全屏与断开互相独立，切换电脑不带走草稿。'],
   ...(mobile?[
-   ['cursor','光标三档与落点',(android?'在「更多 → 光标与体感」找「光标大小」。':'在「更多」打开「光标大小」。')+'逐一选精细、标准、醒目，点击同一文字边缘。换档后尖端不能偏移。缩放桌面不改变光标大小，重新打开仍是上次选择。'],
+   ['cursor','光标三档与落点',(android||build>=49?'在「更多 → 光标与体感」找「光标大小」。':'在「更多」打开「光标大小」。')+'逐一选精细、标准、醒目，点击同一文字边缘。换档后尖端不能偏移。缩放桌面不改变光标大小，重新打开仍是上次选择。'],
    ['hold','长按与松键',android?'在桌面开启鼠标，按稳约 180 毫秒，见双圈后移动才开始拖拽，松开结束。独立「鼠标」约 500 毫秒后可直接按下。分别核对一次反馈及松键，捏放不误点。':'进入全屏触控板。在桌面按稳约 180 毫秒，在仅控制按稳约 500 毫秒。双圈只出现一次，支持触感时核对一次提示。持续按住不移动应无拖拽。移动后拖拽，松开立即结束。双指缩放动作不应误点。',true],
    ['shortcuts','快捷键与旧操作','打开「快捷键」，右下输入入口应隐藏。'+(macHost?'核对 ⌘C 复制、⌘V 粘贴、⌘Z 撤销、⌘S 保存、⌘Tab 切换和 ⌘Space 搜索。':'核对 Ctrl+C 复制、Ctrl+V 粘贴、Ctrl+Z 撤销、Ctrl+S 保存、Alt+Tab 切换和 Win+D 显示桌面。'+(android?'':'宽窗另查 Win+E 打开文件资源管理器。'))+'选 Shift 再切到常用，返回按键页点 Tab，不能带上 Shift。掉线再恢复，旧按钮不能发到新会话。',true]
   ]:[]),
@@ -205,15 +261,29 @@ function steps(id,selection=$('build').value) {
   ['revoke','停止与撤权',macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
+  ...(hostBuild>=49?[
+   ['motion49','滚动、拖动与全屏视频',(macHost?'共享时选最高 1080p、60 帧/秒。':'Windows 保留原分辨率。')+
+    (android?'选自动和 4096 kbps。':id==='pcmac'?'选择自动和 4096 kbps。':(mobile?'选自动均衡':'选自动平衡')+'和 4096 kbps。再单独测视频优先，分别保留结果。')+
+    '先滚动、拖动，再播放持续运动的 60 Hz 视频。分别记录同一时段的总下载、界面接收、TCP 往返、操作回显和实际画面更新。目标为下载低于 700 KB/s、反馈低于 30 ms、每秒 60 次显示更新。缺项留作未测，界面接收和 TCP 往返各自不能证明显示或反馈达标。']
+  ]:[]),
+  ...(macHost&&hostBuild>=49?[
+   ['static49','边界与静止文字','默认比例应完整看见四角。滚动后停止，检查静止小字和插入光标周围是否恢复清晰。贴边点击、旋转再还原。分别试最高 1080p 与 900p，重新连接后记录实际发送尺寸。']
+  ]:[]),
+  ...(id==='macpc'&&build>=49?[
+   ['address49','常用电脑与窗口','核对固定地址、搜索结果与配对记录。点击已保存的电脑旁的「连接桌面」，再从另一窗口连接同一目标，应切回原桌面。独立检查「文件传输」与「并排显示」。']
+  ]:[]),
+  ...(!android&&id!=='pcmac'&&build>=49?[
+   ['strategy49','连接中切换画面策略','用「自动平衡」开始，打开「画面」，依次切到办公清晰、视频优先和自动平衡。保持键鼠、授权与会话不变。对端未协商视频时只调整限速。']
+  ]:[]),
   ...(mobile&&!android&&build>=48?[
-   ['homeControls','添加、固定与切换电脑','在首页单独点「添加电脑」和图钉。核对地址与选择，缩窄窗口再放大文字，连接、文件传输和切换设备不能互相遮挡。固定后重开仍是原目标，不自动连接。']
+   ['homeControls','添加、固定与切换电脑','在首页单独点「添加电脑」和图钉。核对地址与选择，缩窄窗口再放大文字，连接、文件传输和切换设备不能互相遮挡。固定后重开仍是原目标，不自动连接。'+(build>=49?'点「鼠标」只请求控制。断开后应回到先前选择的模式。':'')]
   ]:[]),
   ...(mobile?[
    ['landscape','短横屏的按钮位置',android?'桌面默认横屏。展开「快捷键」查看常用、按键和组合。收起后点「全屏」，从右侧「工具」恢复。点右下键盘，横向滑动功能键。高度不足时检查侧栏和收起入口。':
      '缩短窗口高度，检查横屏工具栏。点「快捷键」检查常用、按键、组合。收起后打开右下键盘。'+
      (build>=45?'软键盘升起后横滑功能键。旋转两次，核对输入框、退格和「完成」仍可点。':'直输区没有功能键条。点「完成」再打开「快捷键」。')],
    ...(android||build>=45?[['editKeys','键盘上的功能键','用测试文档和测试剪贴板。在虚拟键盘上试复制、粘贴、Esc、Tab、撤销、方向键。横滑到回车。'+
-     (android?'检查拼音未确认时切到后台不会发送候选词。':'中文组词时点 Tab、粘贴，远端应无变化。退格只修改拼音。选字后检查'+(macHost?' ⌘':' Ctrl+')+'C / V 作用于目标，不取用本机剪贴板。纯文字模式不显示功能键。'),true]]:[]),
+     (android?'检查拼音未确认时切到后台不会发送候选词。'+(macHost?'再核对 ⌘C / V。':''):'中文组词时点 Tab、粘贴，远端应无变化。退格只修改拼音。选字后检查'+(macHost?' ⌘':' Ctrl+')+'C / V 作用于目标，不取用本机剪贴板。纯文字模式不显示功能键。'),true]]:[]),
    ...(android||build>=47?[['corner','桌面左上角','在合成测试桌面左上角放一个无副作用的可点击标记。横屏时展开、收起工具栏，再缩放和还原。'+
      (android?'分别试常规与全屏，记录标记能否看清、落点是否一致。':'等比时留意桌面两侧黑边。分别记录能否看清标记、点击是否命中。若工具栏挡住该处，收起后再试。')]]:[]),
    ['portrait','竖屏的按钮位置',(android?'从「更多」选择旋转，切到竖屏。':'在允许旋转的情况下切到竖屏。')+'展开输入菜单，检查三项都在可点区域。工具栏折叠后仍能恢复。打开统计后再收起，画面上的点击点保持一致。'],
@@ -246,20 +316,35 @@ function saved(key) {
  try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
  const clean={}
  for(const id of Object.keys(routes)){
-  if((id==='androidpc')!==(key==='handy-check-android-014rc2'))continue
+  const current=key.startsWith('handy-check-w4a3-')
+  if(current){
+   if(key!=='handy-check-w4a3-'+id)continue
+  }else{
+   if((id==='androidpc')!==key.startsWith('handy-check-android-014rc2'))continue
+   if((id==='androidmac')!==key.startsWith('handy-check-android-mac-'))continue
+  }
   // The selected build may differ when a cross-version comparison opens a
   // cached Windows direction. Decode every row using its own saved schema.
-  const {required,extra}=steps(id,key.slice('handy-check-'.length))
+  const schema=current||key.endsWith('windows015')?'49':key.replace(/^handy-check-(windows015-|android-mac-)?/,'')
+  const {required,extra}=steps(id,schema)
   const row={}
   for(const [step] of [...required,...extra]){
    const val=raw?.[id]?.[step]
    row[step]=typeof val==='string'&&Object.prototype.hasOwnProperty.call(statuses,val)?val:'pending'
   }
-  for(const m of Object.keys(metrics)){
-   const value=raw?.[id]?.[m]
-   const input=$(m).cloneNode()
-   input.value=Number.isFinite(value)?String(value):''
-   row[m]=input.checkValidity()&&input.value!==''?input.valueAsNumber:null
+  function numbers(target,source,fields){
+   for(const m of Object.keys(fields)){
+    const value=source?.[m]
+    const input=$(m).cloneNode()
+    input.value=Number.isFinite(value)?String(value):''
+    target[m]=input.checkValidity()&&input.value!==''?input.valueAsNumber:null
+   }
+  }
+  numbers(row,raw?.[id],metrics)
+  row.modes={}
+  for(const mode of ['auto','office','video']){
+   row.modes[mode]={}
+   numbers(row.modes[mode],raw?.[id]?.modes?.[mode],videoMetrics)
   }
   clean[id]=row
  }
@@ -267,8 +352,12 @@ function saved(key) {
  return clean
 }
 function current(id){return saved(storeKey(id))[id]}
+function recording(id){
+ const data=current(id)
+ return $('videoMode').value?{...data,...data.modes[$('videoMode').value]}:data
+}
 function refreshPeers(id,previous){
- const partner=mobileRoute(id)?(id==='androidpc'?'phonepc':'androidpc'):(id==='macpc'?'pcmac':'macpc')
+ const partner=mobileRoute(id)?(id==='androidpc'?'phonepc':id==='androidmac'?'pad':'androidpc'):(id==='macpc'?'pcmac':'macpc')
  $('peer').replaceChildren()
  for(const [route,title] of Object.entries(routes)){
   if(route!==id&&mobileRoute(id)===mobileRoute(route))$('peer').add(new Option(title,route))
@@ -279,7 +368,9 @@ function refreshPeers(id,previous){
 function timings(data,other){
  const body=$('times').tBodies[0]
  body.replaceChildren()
+ const hasVideo=Object.keys(videoMetrics).some(k=>data[k]!=null||other[k]!=null)
  for(const [code,label] of Object.entries(metrics)){
+  if(!hasVideo&&Object.prototype.hasOwnProperty.call(videoMetrics,code))continue
   const row=body.insertRow()
   row.dataset.metric=code
   const name=document.createElement('th')
@@ -300,7 +391,7 @@ function timings(data,other){
 }
 function compare(){
  const id=$('route').value,peer=$('peer').value
- const data=current(id),other=current(peer)
+ const data=recording(id),other=recording(peer)
  $('mine').textContent='本组 '+routes[id]+'（'+version(id)+'）'
  $('theirs').textContent='对照组 '+routes[peer]+'（'+version(peer)+'）'
  timings(data,other)
@@ -338,7 +429,7 @@ function compare(){
  }))
 }
 function report(changed=false){
- const id=$('route').value,data=current(id),{required,extra}=steps(id)
+ const id=$('route').value,data=recording(id),{required,extra}=steps(id)
  const all=[...required,...extra]
  const done=required.filter(([k])=>data[k]==='pass').length
  const issues=required.filter(([k])=>data[k]==='issue').length
@@ -350,9 +441,12 @@ function report(changed=false){
  $('result').textContent=(pending||issues?'待测 '+pending+' 项，有问题 '+issues+' 项。':'核心操作已逐项确认。')+
   '扩展通过 '+optional+' / '+extra.length+'，有问题 '+more+' 项。'
  $('stop').hidden=!all.some(([k,,,critical])=>critical&&data[k]==='issue')
+ $('motionHint').textContent=motionHint(data)
  const note=['Handy 真机手动记录 · '+routes[id],'参考版本 '+version(id),
   $('count').textContent,$('result').textContent,...all.map(([k,title])=>title+'　'+statuses[data[k]]),
-  ...Object.entries(metrics).map(([k,label])=>label+'　'+(data[k]??'未测')),'性能另行验收']
+  '全屏视频 · '+$('videoMode').selectedOptions[0].textContent,
+  ...Object.entries(metrics).map(([k,label])=>label+'　'+(data[k]??'未测')),
+  $('motionHint').textContent,'性能另行验收']
  $('note').value=note.join('\n')
  compare()
  if(changed){
@@ -362,11 +456,14 @@ function report(changed=false){
  $('storage').textContent=local?'选择结果后在当前浏览器按版本和连接方向分别保存。可点「未测」撤回单项结果。':'浏览器未允许本地保存。记录只在本页有效，关闭前请手动保留需要的结果。'
 }
 function render(previousPeer=null){
- const id=$('route').value,data=current(id),android=id==='androidpc'
- for(const option of $('build').options)option.textContent=(android?'对照 ':'')+
-  (option.value==='47mac48'?'移动 47 · Mac 48':'Apple '+option.value)
+ const id=$('route').value,data=current(id),android=id.startsWith('android')
+ for(const option of $('build').options)option.textContent=(id==='androidpc'?'对照 ':'')+
+  (/^47mac4[89]$/.test(option.value)?'移动 47 · Mac '+option.value.slice(-2):'Apple '+option.value)
+ $('suite').hidden=!['49','47mac49'].includes($('build').value)
  refreshPeers(id,previousPeer)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
+ const reference49=currentSuite(id)&&(trial||mobilePC)
+ $('reference-version').textContent='模拟器参考 · 构建 '+(reference49?'49':'41')
  $('reference').hidden=!trial&&!mobilePC
  $('reference-detail').textContent=trial?
   routes[id]+'，首帧 '+trial[0]+' ms，恢复 '+trial[1]+' ms。':
@@ -374,13 +471,39 @@ function render(previousPeer=null){
  $('conditions').textContent=trial?
   'iOS 26.5 模拟器连接 Mac 合成桌面。附加往返 4 ms，下行 10 Mbps。单次配对，两次会话。':
   mobilePC?'Windows 0.14 RC 1 接收代码运行在 Mac。含握手、仅显示、显示与控制、画面或输入分别掉线和文件收发。未测真机耗时。':''
- $('guide').textContent=android?
- '在 Windows 0.14 RC 1 完整版点「开始接收」。在 Android 0.14 RC 2 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。':id.endsWith('pc')?
- '在 Windows 0.14 RC 1 完整版点「开始接收」。'+(id==='macpc'?'在 Mac 使用已保存的地址或手动输入。':'在移动端使用已保存的地址或扫码。')+'选择「自动」，先保留主机分辨率。':
- '在 Mac 的「共享此 Mac」中按需开启主屏幕与键鼠。'+(id==='pcmac'?'点「开始接收」，使用 Windows 0.14 RC 1 正式查看端。':
-  (['48','47mac48'].includes(buildKey(id))?'首次可点「接收并显示二维码」，已有地址可直接「开始接收」。':'点「开始接收」后可显示添加设备二维码。')+
-  '在移动端核对目标，使用「显示与控制」和「自动」。测试图不能代替主屏幕验收。')
- for(const m of Object.keys(metrics))$(m).value=data[m]??''
+ if(reference49){
+  if(mobilePC){
+   const pad=id==='padpc'
+   $('reference-detail').textContent=routes[id]+'，7 项功能检查通过。视频优先时图层每秒更新 '+(pad?'59.375':'59.312')+' 次，办公优先为 0.188 次。'
+   $('conditions').textContent='Windows 0.15 RC 4 主机代码在 Mac 运行。相同 1080p 全屏素材、4096 kbps、附加往返 4 ms、下行 10 Mbps。图层数据不能代替屏幕实显。'
+  }else{
+   const pad=id==='pad'
+   $('reference-detail').textContent=routes[id]+'，恢复 '+(pad?'1157':'1152')+' ms。另测拖窗时图层每秒更新 '+(pad?'58.125':'57.688')+' 次。'
+   $('conditions').textContent='移动模拟器连接 Mac 合成桌面。附加往返 4 ms，下行 10 Mbps。断线恢复和 60 Hz 拖窗分开记录。'
+  }
+ }
+ const currentBuild=buildKey(id)
+ const latest=currentBuild==='49'
+ const newMac=latest||currentBuild==='47mac49'
+ const rc=currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
+ const windows=latest?'在 Windows '+rc+' 完整版的「共享本机」核对接收地址，按需点「扫码配对」。':
+  '在 Windows 0.14 RC 1 完整版点「开始接收」。'
+ const mac='在 Mac 的「'+(newMac?'共享本机':'共享此 Mac')+'」中按需开启主屏幕与键鼠。'
+ const androidSteps='在 Android '+(currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。'
+ if(android){
+  $('guide').textContent=(id==='androidpc'?windows:mac+'点「开始接收」。')+androidSteps
+ }else if(id.endsWith('pc')){
+  $('guide').textContent=windows+(id==='macpc'?'在 Mac 使用已保存的地址或手动输入。':'在移动端使用已保存的地址或扫码。')+
+   (latest?'选择「'+(id==='macpc'?'自动平衡':'自动均衡')+'」和 4096 kbps，':'选择「自动」，')+'先保留主机分辨率。'
+ }else if(id==='pcmac'){
+  $('guide').textContent=mac+'点「开始接收」，使用 Windows '+rc+' 正式查看端。'
+ }else{
+  $('guide').textContent=mac+
+   (['48','49','47mac48','47mac49'].includes(currentBuild)?'首次可点「接收并显示二维码」，已有地址可直接「开始接收」。':'点「开始接收」后可显示添加设备二维码。')+
+   '在移动端核对目标，使用「显示与控制」和'+(latest?'「自动均衡」4096 kbps。':'「自动」。')+'测试图不能代替主屏幕验收。'
+ }
+ const fields=recording(id)
+ for(const m of Object.keys(metrics))$(m).value=fields[m]??''
  const groups=steps(id)
  $('list').replaceChildren()
  for (const [name,title] of [['required','核心功能'],['extra','扩展试用']]){
@@ -425,11 +548,19 @@ function render(previousPeer=null){
 }
 for(const name of Object.keys(metrics))$(name).oninput=()=>{
  const el=$(name)
- current($('route').value)[name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
+ const data=current($('route').value),mode=$('videoMode').value
+ const values=mode&&Object.prototype.hasOwnProperty.call(videoMetrics,name)?data.modes[mode]:data
+ values[name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
  report(true)
 }
+$('videoMode').onchange=()=>{
+ const data=recording($('route').value)
+ for(const m of Object.keys(videoMetrics))$(m).value=data[m]??''
+ report()
+}
 function openBuild(){
- const requested=location.hash.match(/^#apple(42|43|44|45|46|47|48|47mac48)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc))?$/)
+ const requested=location.hash.match(/^#apple(42|43|44|45|46|47|48|49|47mac48|47mac49)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous)?$/)
+ $('suite').value=requested?.[3]?'previous':'current'
  if(requested)$('build').value=requested[1]
  else if(!location.hash)$('build').selectedIndex=0
  if(requested&&requested[2])$('route').value=requested[2]
@@ -438,11 +569,16 @@ function openBuild(){
 window.addEventListener('hashchange',openBuild)
 function selectGroup(previous=null){
  // Keep the tested pair in the local link. Measurements never go in the URL.
- const link='#apple'+$('build').value+'-'+$('route').value
+ const prior=['49','47mac49'].includes($('build').value)&&$('suite').value==='previous'
+ const link='#apple'+$('build').value+'-'+$('route').value+(prior?'-previous':'')
  try{history.replaceState(null,'',link)}catch{}
  render(previous)
 }
-$('build').onchange=()=>selectGroup($('peer').value)
+$('suite').onchange=()=>selectGroup($('peer').value)
+$('build').onchange=()=>{
+ if(!['49','47mac49'].includes($('build').value))$('suite').value='current'
+ selectGroup($('peer').value)
+}
 $('swap').onclick=()=>{
  const previous=$('route').value
  $('route').value=$('peer').value

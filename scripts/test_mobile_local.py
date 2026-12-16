@@ -114,11 +114,12 @@ def test_ios_15_deployment_agrees_across_app_core_and_fixtures():
 
 
 def test_address_scoped_route_control_is_available_on_ipad():
-    source = (mobile.ROOT / "AppleApp/Handy/HandyApp.swift").read_text("utf8")
-    before = source.index("destination\n", source.index('Section("被控电脑")'))
+    source = (mobile.ROOT / "AppleApp/Handy/ComputerHome.swift").read_text("utf8")
+    assert "destination(width: width, short: compact)" in source
+    before = source.index('            if remote.supportsDirect {', source.index("private func destination("))
     route = source.index('connection.preferDirect', before)
     assert '#if os(macOS)' not in source[before:route]
-    assert 'if remote.supportsDirect' in source[before:route]
+    assert 'isOn: $remote.preferDirect' in source[before:route]
     remote = (mobile.ROOT / "AppleApp/Handy/Remote.swift").read_text("utf8")
     assert '@Published var preferDirect = false' in remote
     assert 'preferDirect && supportsDirect ? .preferDirect : .system' in remote

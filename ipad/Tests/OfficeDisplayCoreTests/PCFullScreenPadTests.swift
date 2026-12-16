@@ -6,6 +6,57 @@ final class PCFullScreenPadTests: XCTestCase {
     private let a = CGPoint(x: 7, y: 9), b = CGPoint(x: 109, y: 9)
     private let moved = CGPoint(x: 27, y: 8)
 
+    func testPortraitPinchBelowTheImageUsesImageCenterInsteadOfBottomEdge() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 763)
+        let plan = try XCTUnwrap(PCMobilePortrait(size: bounds.size, width: 1920, height: 1080))
+        let viewport = try XCTUnwrap(DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: plan.media))
+        var pad = PCFullScreenPad(bounds: bounds, viewport: viewport, media: plan.media)
+        func pair(_ distance: CGFloat, _ y: CGFloat) -> [CGPoint] {
+            [CGPoint(x: 195 - distance, y: y), CGPoint(x: 195 + distance, y: y)]
+        }
+        let y = plan.pad.midY
+        XCTAssertTrue(pad.sample(pair(30, y), at: 1).isEmpty)
+        XCTAssertTrue(pad.sample(pair(60, y), at: 1.02).isEmpty)
+        let zoom = try XCTUnwrap(pad.pinchZoom)
+        XCTAssertEqual(zoom.scale, 2, accuracy: 0.001)
+        XCTAssertEqual(zoom.center.y, 0.5, accuracy: 0.001)
+        XCTAssertTrue(pad.sample(pair(60, y + 12), at: 1.05, ending: true).isEmpty)
+        XCTAssertLessThan(try XCTUnwrap(pad.pinchZoom).center.y, 0.5)
+    }
+
+    func testDesktopPinchZoomsLocallyWithoutClicksOrWheelAndLocksUntilLift() throws {
+        let viewport = try XCTUnwrap(DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: bounds))
+        var pad = PCFullScreenPad(bounds: bounds, viewport: viewport)
+        let left = CGPoint(x: 140, y: 275), right = CGPoint(x: 250, y: 275)
+        XCTAssertEqual(pad.sample([left], at: 0), [])
+        XCTAssertEqual(pad.sample([right, left], at: 0.08), [])
+        XCTAssertNil(pad.pinchZoom)
+        XCTAssertEqual(pad.sample([CGPoint(x: 85, y: 275), CGPoint(x: 305, y: 275)], at: 0.1), [])
+        XCTAssertEqual(try XCTUnwrap(pad.pinchZoom).scale, 2, accuracy: 0.001)
+        XCTAssertNil(pad.feedbackDeadline)
+        XCTAssertEqual(pad.sample([CGPoint(x: 305, y: 300), CGPoint(x: 85, y: 300)], at: 0.15), [])
+        XCTAssertEqual(try XCTUnwrap(pad.pinchZoom).scale, 2, accuracy: 0.001)
+        XCTAssertEqual(pad.sample([right, left], at: 0.2, ending: true), [])
+        XCTAssertEqual(try XCTUnwrap(pad.pinchZoom).scale, 1, accuracy: 0.001)
+        XCTAssertEqual(pad.sample([right], at: 0.21, ending: true), [])
+        XCTAssertEqual(pad.cancel(), [])
+    }
+
+    func testDesktopScrollStaysAWheelAndDragCancelsBeforePinch() throws {
+        let viewport = try XCTUnwrap(DesktopViewport(desktopWidth: 1280, desktopHeight: 720, in: bounds))
+        var wheel = PCFullScreenPad(bounds: bounds, viewport: viewport)
+        XCTAssertEqual(wheel.sample([a, b], at: 0), [])
+        XCTAssertEqual(wheel.sample([CGPoint(x: 7, y: 33), CGPoint(x: 109, y: 33)], at: 0.1), [.scroll(120, 0)])
+        XCTAssertEqual(wheel.sample([CGPoint(x: 7, y: 57), CGPoint(x: 191, y: 57)], at: 0.2), [.scroll(120, 0)])
+        XCTAssertNil(wheel.pinchZoom)
+        var drag = PCFullScreenPad(bounds: bounds, viewport: viewport)
+        XCTAssertEqual(drag.sample([a], at: 0), [])
+        XCTAssertEqual(drag.sample([moved], at: 0.19), [.button(1, true), .relative(20, -1)])
+        XCTAssertEqual(drag.sample([moved, b], at: 0.2), [.button(1, false)])
+        XCTAssertEqual(drag.sample([a, b], at: 0.21), [])
+        XCTAssertNil(drag.pinchZoom)
+    }
+
     func testHoldFeedbackIsLocalOnceAndOnlyMotionStartsADrag() throws {
         for (role, delay) in [(PCFullScreenPad.Role.desktop, 0.180), (.control, 0.500)] {
             var pad = PCFullScreenPad(bounds: bounds, role: role)

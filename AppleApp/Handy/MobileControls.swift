@@ -1,5 +1,44 @@
 import SwiftUI
 import OfficeDisplayCore
+#if os(iOS)
+import UIKit
+
+/// The current desktop's own window only. Other scenes may show a different computer.
+@MainActor
+private final class DesktopRotation: ObservableObject {
+    weak var anchor: UIView?
+
+    func rotate(unavailable: @escaping @MainActor () -> Void) {
+        #if !targetEnvironment(macCatalyst)
+        if #available(iOS 16, *), !HandyLayout.exerciseIOS15,
+           let scene = anchor?.window?.windowScene, scene.activationState == .foregroundActive {
+            let landscape: Bool
+            if #available(iOS 26, *) {
+                landscape = scene.effectiveGeometry.interfaceOrientation.isLandscape
+            } else {
+                landscape = scene.interfaceOrientation.isLandscape
+            }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .portrait : .landscape)) { _ in
+                Task { @MainActor in unavailable() }
+            }
+            return
+        }
+        #endif
+        unavailable()
+    }
+}
+
+private struct DesktopRotationAnchor: UIViewRepresentable {
+    let target: DesktopRotation
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        target.anchor = view
+        return view
+    }
+    func updateUIView(_ view: UIView, context: Context) { target.anchor = view }
+}
+#endif
 
 private struct DetailsHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0
@@ -13,14 +52,17 @@ private struct DetailsHeight: PreferenceKey {
 struct MobileControls<Stats: View, Sender: View>: View {
     @ObservedObject var remote: Remote
     @Binding var stretch: Bool
-    let statistics: Stats
-    let textSender: Sender
+    // Most frames and pointer updates never need the detail or draft view.
+    // Build each only while its own presentation is open.
+    let statistics: () -> Stats
+    let textSender: () -> Sender
     var focusDraft: (UUID) -> Void = { _ in }
     var editingDraft = false
-    @State var expanded = true
-    @State var showStatistics = false
-    @State var showPad = false
-    @State private var showDraft = false
+    @Binding var expanded: Bool
+    @Binding var showStatistics: Bool
+    @Binding var showPad: Bool
+    @Binding var showDraft: Bool
+    var portrait: PCMobilePortrait? = nil
     @State var detailsHeight: CGFloat? = nil
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
@@ -94,43 +136,62 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     private var controls: some View {
         GeometryReader { proxy in
-            let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
-                                        pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)),
-                                        reserveExpandedInput: quickEnabled, compactDesktop: compactDesktop,
-                                        showRates: showRates, visibleDesktop: visibleDesktop(in: proxy.size))
             #if os(iOS)
-            if let box = layout.inputButton, quickEnabled {
-                inputMenu(size: box.size, generation: remote.inputGeneration)
-                    .measuredForLayoutCheck("quickInput")
-                    .position(x: box.midX, y: box.midY)
-            }
+            if usingDesktopBar, let bar = PCMobileToolbar(size: proxy.size, desktop: visibleDesktop(in: proxy.size),
+                                                          clipboard: remote.canExchangeClipboard) {
+                desktopTools(bar, size: proxy.size)
+            } else { floatingTools(in: proxy) }
+            #else
+            floatingTools(in: proxy)
             #endif
-            if let pad = layout.pad {
-                Trackpad(remote: remote)
-                    .id(remote.inputGeneration)
-                    .frame(width: pad.width, height: pad.height)
-                    .measuredForLayoutCheck("pad")
-                    .position(x: pad.midX, y: pad.midY)
-            }
-            VStack(alignment: .trailing, spacing: 4) {
-                toolbar(width: layout.panel.width, hasPad: layout.pad != nil, singleRow: layout.singleRow,
-                        status: layout.status)
-                    .measuredForLayoutCheck("toolbar")
-                if expanded && !layout.singleRow {
-                    fittedDetails(inlineInput: quickEnabled && layout.inputButton == nil, foldDraft: layout.foldDraft)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
-                }
-            }
-            .frame(width: layout.panel.width, alignment: .trailing)
-            .measuredForLayoutCheck("panel")
-            .handyPanel(16)
-            .frame(width: layout.panel.width, height: layout.panel.height, alignment: .topTrailing)
-            .position(x: layout.panel.midX, y: layout.panel.midY)
         }
+        #if os(iOS)
+        .background { DesktopRotationAnchor(target: rotation).frame(width: 0, height: 0) }
+        .alert("旋转画面", isPresented: $rotationHint) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("关闭系统的方向锁定，转动设备即可切换横竖屏。使用多窗口时，请先将 Handy 切到全屏。")
+        }
+        #endif
         .coordinateSpace(name: "mobileRoot")
         .tint(palette.accent)
         .onChange(of: editingDraft) { active in if active { showDraft = true } }
+    }
+
+    @ViewBuilder private func floatingTools(in proxy: GeometryProxy) -> some View {
+        let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
+                                    pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)),
+                                    reserveExpandedInput: quickEnabled, compactDesktop: compactDesktop,
+                                    showRates: showRates, visibleDesktop: visibleDesktop(in: proxy.size))
+        #if os(iOS)
+        if let box = layout.inputButton, quickEnabled {
+            inputMenu(size: box.size, generation: remote.inputGeneration)
+                .measuredForLayoutCheck("quickInput")
+                .position(x: box.midX, y: box.midY)
+        }
+        #endif
+        if let pad = layout.pad {
+            Trackpad(remote: remote)
+                .id(remote.inputGeneration)
+                .frame(width: pad.width, height: pad.height)
+                .measuredForLayoutCheck("pad")
+                .position(x: pad.midX, y: pad.midY)
+        }
+        VStack(alignment: .trailing, spacing: 4) {
+            toolbar(width: layout.panel.width, hasPad: layout.pad != nil, singleRow: layout.singleRow,
+                    status: layout.status)
+                .measuredForLayoutCheck("toolbar")
+            if expanded && !layout.singleRow {
+                fittedDetails(inlineInput: quickEnabled && layout.inputButton == nil, foldDraft: layout.foldDraft)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+            }
+        }
+        .frame(width: layout.panel.width, alignment: .trailing)
+        .measuredForLayoutCheck("panel")
+        .handyPanel(16)
+        .frame(width: layout.panel.width, height: layout.panel.height, alignment: .topTrailing)
+        .position(x: layout.panel.midX, y: layout.panel.midY)
     }
 
     @ViewBuilder private func fittedDetails(inlineInput: Bool, foldDraft: Bool) -> some View {
@@ -162,9 +223,18 @@ struct MobileControls<Stats: View, Sender: View>: View {
         // Count the actual buttons, never reserve space for unavailable actions.
         let tools = 3 + (canSend && !remote.isTemporary ? 1 : 0)
             + (canSend && remote.mode == .desktop ? 1 : 0) + (hasCursorMenu || remote.canOpenFiles ? 1 : 0)
-        let room = width - 44 * CGFloat(tools - 1) - status.rawValue - (singleRow ? 252 : 0)
+        let spare = width - 44 * CGFloat(tools - 1) - status.rawValue - (singleRow ? 252 : 0)
+        // On narrow phones the pad already has an entry under More. Keep
+        // the live mouse switch and every remaining hit area at least 44 pt.
+        let foldPad = canSend && remote.mode == .desktop && hasCursorMenu && spare < 44
+        let room = spare + (foldPad ? 44 : 0)
         return HStack(spacing: 0) {
             if expanded {
+                #if os(iOS)
+                if canSend && remote.mode == .desktop && room >= 44 {
+                    mouseSwitch(width: min(88, room), icon: false, generation: remote.inputGeneration)
+                }
+                #else
                 if canSend && remote.mode == .desktop && room >= 30 {
                     let mode = hasPad ? "直接触摸和浮动触控板" : "直接触摸"
                     let short = hasPad ? "触摸\n触控板" : "直接\n触摸"
@@ -178,13 +248,14 @@ struct MobileControls<Stats: View, Sender: View>: View {
                         .accessibilityIdentifier("desktop.pointingMode")
                         .measuredForLayoutCheck("pointingMode")
                 }
+                #endif
                 if singleRow { secondaryTools(singleRow: true) }
                 if canSend && !remote.isTemporary {
                     tool(remote.canExchangeClipboard ? "组合、语音与剪贴板" : "组合与语音", icon: "waveform") { _ = remote.beginActions() }
                         .accessibilityIdentifier("desktop.actions")
                         .measuredForLayoutCheck("actions")
                 }
-                if canSend && remote.mode == .desktop {
+                if canSend && remote.mode == .desktop && !foldPad {
                     tool("触控板", icon: showPad ? "hand.draw.fill" : "hand.draw") { showPad.toggle() }
                 }
                 #if os(iOS)
@@ -349,7 +420,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     }
                 } else {
                     HStack(spacing: 4) {
-                        textSender.measuredForLayoutCheck("sender")
+                        textSender().measuredForLayoutCheck("sender")
                         #if os(iOS)
                         if inlineInput {
                             inputMenu(size: CGSize(width: 48, height: 48), generation: remote.inputGeneration)
@@ -359,7 +430,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     }
                 }
             }
-            if showStatistics { statistics }
+            if showStatistics { statistics() }
         }
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -367,21 +438,336 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     #if os(iOS)
     @State private var legacyInput: UUID?
+    @State private var physicalVisible = false
+    @State private var rotationHint = false
+    @StateObject private var rotation = DesktopRotation()
     @Environment(\.sizeCategory) private var textSize
 
-    private func moreMenu(generation: UUID) -> some View {
-        Menu {
-            Menu("光标大小") {
-                ForEach(PCMobilePointerSize.allCases, id: \.self) { size in
-                    Button {
-                        guard generation == remote.inputGeneration else { return }
-                        remote.pointerSize = size
-                    } label: {
-                        if size == remote.pointerSize {
-                            Label(size.title, systemImage: "checkmark")
-                        } else { Text(verbatim: size.title) }
+    private var usingDesktopBar: Bool {
+        remote.mode == .desktop && canSend && !remote.isTemporary && !showPad && !showDraft &&
+            !showStatistics && !editingDraft && textSize <= .extraLarge
+    }
+
+    private func desktopTools(_ layout: PCMobileToolbar, size: CGSize) -> some View {
+        let generation = remote.inputGeneration
+        let rect = layout.bar
+        let key = portrait.map { CGRect(x: $0.dock.width - 108, y: $0.dock.midY - 24, width: 96, height: 48) }
+            ?? layout.keyboard
+        return ZStack(alignment: .topLeading) {
+            if let portrait { portraitDeck(portrait, status: layout.status, input: key, generation: generation) }
+            if expanded {
+                HStack(spacing: 0) {
+                    Button(role: .destructive) { remote.disconnect() } label: {
+                        barLabel("返回", "chevron.left", layout)
+                    }
+                    .accessibilityLabel("断开")
+                    .foregroundStyle(palette.warning)
+                    .measuredForLayoutCheck("disconnect")
+                    mouseSwitch(width: layout.mouseWidth, icon: layout.icons, generation: generation)
+                    if layout.hasClipboard {
+                        Button {
+                            remote.beginActions(at: .clipboard, generation: generation)
+                        } label: {
+                            barLabel("剪贴板", "doc.on.clipboard", layout, width: layout.clipboardWidth)
+                        }
+                        .accessibilityIdentifier("desktop.clipboard")
+                        .measuredForLayoutCheck("clipboard")
+                    }
+                    if layout.hasPicture { pictureMenu(layout, generation: generation) }
+                    moreMenu(generation: generation, bar: layout)
+                        .measuredForLayoutCheck("more")
+                    if layout.hasShortcuts {
+                        Button { remote.beginShortcuts(generation: generation) } label: {
+                            barLabel("快捷键", "command", layout, width: layout.shortcutWidth)
+                        }
+                        .measuredForLayoutCheck("shortcuts")
+                    }
+                    statisticsButton(layout.status)
+                    Button { expanded = false } label: {
+                        barLabel("全屏", "arrow.up.left.and.arrow.down.right", layout)
+                    }
+                    .accessibilityIdentifier("工具栏")
+                    .accessibilityLabel("全屏")
+                    .accessibilityHint("收起工具栏，右侧轻点工具恢复")
+                    .measuredForLayoutCheck("collapse")
+                }
+                .buttonStyle(.plain)
+                .frame(width: rect.width, height: rect.height)
+                .measuredForLayoutCheck("toolbar")
+                .handyPanel(14)
+                .measuredForLayoutCheck("panel")
+                .position(x: rect.midX, y: rect.midY)
+            } else {
+                Button { expanded = true } label: {
+                    Text("工具").font(.caption.weight(.semibold))
+                        .frame(width: 48, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .handyPanel(14)
+                .accessibilityIdentifier("工具栏")
+                .accessibilityHint("展开桌面工具栏")
+                .measuredForLayoutCheck("collapse")
+                .position(x: size.width - 32, y: min(size.height / 2, key.minY - 30))
+            }
+            if physicalVisible {
+                HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
+                                       send: remote.routedInput)
+                    .id(generation)
+                    .frame(width: 64, height: 44)
+                    .handyPanel(12)
+                    .measuredForLayoutCheck("physicalInput")
+                    .position(x: key.minX - 40, y: key.midY)
+            }
+            inputMenu(size: key.size, generation: generation)
+                .measuredForLayoutCheck("quickInput")
+                .position(x: key.midX, y: key.midY)
+        }
+    }
+
+    /// The gesture guide is transparent to touches. Only the area above
+    /// the key rows routes motion. A tap on a key cannot move the pointer.
+    @ViewBuilder private func portraitStats(_ status: PCMobileLayout.Status, width: CGFloat) -> some View {
+        if let image = remote.frame?.image {
+            Text(verbatim: "\(image.width) × \(image.height)").layoutPriority(1)
+        }
+        if width >= 440, let codec = remote.metrics?.codec, !codec.isEmpty {
+            Text(verbatim: codec)
+        }
+        Spacer(minLength: 0)
+        // The bar already shows traffic at 76 pt and both rates at 164 pt.
+        // Only label transport RTT when a sample exists, never as display lag.
+        if let rates = remote.activeRateLabels {
+            if status == .summary, let metrics = remote.metrics {
+                if let strategy = metrics.reportedStrategy { Text(verbatim: strategy.title) }
+                if let rtt = DesktopTimingLabels(metrics, splitInput: false).pictureRTT {
+                    Text(verbatim: rtt)
+                }
+            } else {
+                if status == .icon, let traffic = rates.compactTraffic { Text(verbatim: traffic) }
+                if let fps = rates.accepted { Text(verbatim: fps) }
+            }
+        }
+    }
+
+    private func portraitDeck(_ plan: PCMobilePortrait, status: PCMobileLayout.Status,
+                              input: CGRect, generation: UUID) -> some View {
+        let mac = remote.features?.macOS == true
+        let keys = RemoteShortcut.common(mac: mac)
+        let send = remote.routedInput
+        let footer = plan.dock
+        let mouseWidth = min(210, input.minX - (physicalVisible ? 100 : 24))
+        return ZStack(alignment: .topLeading) {
+            palette.canvas
+                .frame(width: footer.width, height: footer.maxY - plan.media.maxY)
+                .position(x: footer.midX, y: (plan.media.maxY + footer.maxY) / 2)
+                .allowsHitTesting(false)
+            HStack(spacing: 10) {
+                portraitStats(status, width: plan.details.width)
+            }
+            .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.74)
+            .foregroundStyle(palette.muted)
+            .padding(.horizontal, 16)
+            .frame(width: plan.details.width, height: plan.details.height)
+            .position(x: plan.details.midX, y: plan.details.midY)
+            .allowsHitTesting(false)
+
+            VStack(spacing: 6) {
+                if plan.pad.height >= 124 {
+                    Image(systemName: "hand.point.up.left").font(.title2).foregroundStyle(palette.accent)
+                }
+                Text("单指移动 · 双指滚动").font(.subheadline.weight(.medium))
+                Text("轻点左击 · 双指轻点右击 · 按稳后拖动").font(.caption).foregroundStyle(palette.muted)
+            }
+            .lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 8)
+            .frame(width: plan.pad.width - 24, height: plan.pad.height - 8)
+            .background(palette.rail, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(palette.border))
+            .frame(width: plan.pad.width, height: plan.pad.height)
+            .measuredForLayoutCheck("portraitPad")
+            .position(x: plan.pad.midX, y: plan.pad.midY)
+            .allowsHitTesting(false)
+
+            VStack(spacing: 8) {
+                ForEach(0..<plan.rows, id: \.self) { row in
+                    HStack(spacing: 8) {
+                        ForEach(keys.dropFirst(row * 3).prefix(3)) { item in
+                            Button {
+                                guard generation == remote.inputGeneration, remote.mobilePointing == .mouse,
+                                      remote.features?.macOS == mac, canSend else { return }
+                                PCKeys.chord(item.keys).forEach(send)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(item.title).font(.subheadline.weight(.medium))
+                                    if plan.keys.height > 60 {
+                                        Text(item.hint).font(.caption.monospaced()).foregroundStyle(palette.muted)
+                                    }
+                                }
+                                .lineLimit(1).minimumScaleFactor(0.72)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.border))
+                                .contentShape(Rectangle())
+                            }
+                            .accessibilityIdentifier("desktop.portrait." + item.id)
+                            .accessibilityLabel(Text(verbatim: item.title + " " + item.hint))
+                            .measuredForLayoutCheck("portrait." + item.id)
+                        }
                     }
                 }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .frame(width: plan.keys.width, height: plan.keys.height)
+            .position(x: plan.keys.midX, y: plan.keys.midY)
+
+            if mouseWidth >= 96 {
+                HStack(spacing: 8) {
+                    ForEach([1, 3], id: \.self) { button in
+                        Button {
+                            guard generation == remote.inputGeneration, remote.mobilePointing == .mouse,
+                                  canSend else { return }
+                            send(.button(button, true))
+                            send(.button(button, false))
+                        } label: {
+                            Text(button == 1 ? "左键" : "右键").font(.callout)
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
+                                .contentShape(Rectangle())
+                        }
+                        .measuredForLayoutCheck(button == 1 ? "portraitLeft" : "portraitRight")
+                    }
+                }
+                .frame(width: mouseWidth)
+                .position(x: 12 + mouseWidth / 2, y: input.midY)
+            }
+        }
+        .foregroundStyle(palette.ink)
+        .buttonStyle(.plain)
+    }
+
+    private func barLabel(_ title: String, _ icon: String, _ layout: PCMobileToolbar,
+                          width: CGFloat? = nil) -> some View {
+        HStack(spacing: 4) {
+            if layout.icons { Image(systemName: icon).accessibilityHidden(true) }
+            Text(verbatim: title)
+        }
+        .font(.callout.weight(.medium)).lineLimit(1).minimumScaleFactor(0.72)
+        .frame(width: width ?? layout.width, height: 44).contentShape(Rectangle())
+    }
+
+    private func mouseSwitch(width: CGFloat, icon: Bool, generation: UUID) -> some View {
+        let active = remote.mobilePointing == .mouse
+        let name = remote.mobilePointing.title
+        return Button {
+            remote.setPointing(active ? .browse : .mouse, generation: generation)
+        } label: {
+            HStack(spacing: 3) {
+                if icon { Image(systemName: "cursorarrow").accessibilityHidden(true) }
+                Text(verbatim: name).lineLimit(width < 56 ? 2 : 1)
+                    .minimumScaleFactor(0.65).multilineTextAlignment(.center)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(active ? palette.onAccent : palette.accent)
+            .frame(width: width - 2, height: 34)
+            .background(active ? palette.accent : palette.accent.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(width: width, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityIdentifier("desktop.pointingMode")
+        .accessibilityHint(active ? "切换到单指平移，双指缩放" : "切换到单指移动，按稳拖拽，双指右击或滚动")
+        .measuredForLayoutCheck("pointingMode")
+    }
+
+    private func pictureMenu(_ layout: PCMobileToolbar, generation: UUID) -> some View {
+        Menu { pictureItems(generation) } label: {
+            barLabel("画面", "display", layout)
+        }
+        .accessibilityIdentifier("desktop.picture")
+        .measuredForLayoutCheck("picture")
+    }
+
+    @ViewBuilder private func pictureItems(_ generation: UUID) -> some View {
+        SessionPictureOptions(remote: remote, generation: generation)
+        Divider()
+        Button(stretch ? "保持比例" : "铺满画面") {
+            guard generation == remote.inputGeneration else { return }
+            remote.releaseInputs()
+            stretch.toggle()
+        }
+        Button(remote.desktopZoom.scale > 1 ? "调整缩放" : "放大画面") {
+            remote.beginZoom(generation: generation)
+        }
+        .accessibilityIdentifier("desktop.zoom")
+        if remote.desktopZoom.scale > 1 {
+            Button("还原画面") { remote.zoomFromTouch(DesktopZoom(), generation: generation) }
+        }
+    }
+
+    @ViewBuilder private func mouseItems(_ generation: UUID) -> some View {
+        if remote.mode == .desktop && canSend {
+            Picker("触摸方式", selection: Binding(get: { remote.mobilePointing }, set: {
+                remote.setPointing($0, generation: generation)
+            })) {
+                Text("鼠标 · 单指移动，按稳拖拽").tag(MobilePointing.mouse)
+                Text("浏览 · 单指平移，双指缩放").tag(MobilePointing.browse)
+                Text("直接触摸 · 点击指下位置").tag(MobilePointing.direct)
+            }
+        }
+        Menu("光标大小") {
+            ForEach(PCMobilePointerSize.allCases, id: \.self) { size in
+                Button {
+                    guard generation == remote.inputGeneration else { return }
+                    remote.pointerSize = size
+                } label: {
+                    if size == remote.pointerSize {
+                        Label(size.title, systemImage: "checkmark")
+                    } else { Text(verbatim: size.title) }
+                }
+            }
+        }
+        if remote.mode == .desktop && canSend {
+            Button(showPad ? "收起浮动触控板" : "浮动触控板与体感") {
+                guard generation == remote.inputGeneration else { return }
+                showPad.toggle()
+            }
+            .accessibilityIdentifier("desktop.floatingPad")
+            Button("全屏触控板") { remote.beginFullPad(generation: generation) }
+                .accessibilityIdentifier("desktop.fullPad")
+        }
+    }
+
+    private func moreMenu(generation: UUID, bar: PCMobileToolbar? = nil) -> some View {
+        Menu {
+            if bar?.hasPicture != true {
+                Menu("画面") { pictureItems(generation) }.accessibilityIdentifier("desktop.picture")
+            }
+            if let bar {
+                if !bar.hasShortcuts {
+                    Button("快捷键") { remote.beginShortcuts(generation: generation) }
+                }
+                if !bar.hasClipboard && remote.canExchangeClipboard {
+                    Button("剪贴板") { remote.beginActions(at: .clipboard, generation: generation) }
+                }
+            }
+            Menu("光标与体感") { mouseItems(generation) }
+            if bar != nil {
+                Button(physicalVisible ? "收起实体键盘按钮" : "显示实体键盘按钮") {
+                    guard generation == remote.inputGeneration, canSend else { return }
+                    physicalVisible.toggle()
+                }
+                .accessibilityIdentifier("desktop.toggleHardware")
+            }
+            Button("旋转画面") {
+                guard generation == remote.inputGeneration, remote.mode.displays else { return }
+                remote.releaseInputs()
+                rotation.rotate { rotationHint = true }
+            }
+            .accessibilityIdentifier("desktop.rotate")
+            if canSend {
+                Button("组合与语音") { remote.beginActions(at: .recipes, generation: generation) }
+                    .accessibilityIdentifier("desktop.actions")
             }
             if remote.canOpenFiles {
                 Button {
@@ -391,8 +777,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     Label("文件传输", systemImage: "folder")
                 }
             }
+            Button("连接状态") {
+                guard generation == remote.inputGeneration else { return }
+                showStatistics.toggle()
+            }
         } label: {
-            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle())
+            if let bar { barLabel("更多", "ellipsis.circle", bar) }
+            else { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
         }
         .accessibilityLabel("更多")
         .accessibilityValue(Text(verbatim: remote.pointerSize.title))
@@ -477,7 +868,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
         } else { surface = .trackpad }
         return ZStack(alignment: .topTrailing) {
             MobileTouchSurface(surface: surface, zoom: remote.desktopZoom,
-                               relativeTouches: true, send: remote.routedPadInput)
+                               relativeTouches: true,
+                               zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
+                               send: remote.routedPadInput)
                 .id(generation)
                 .accessibilityLabel("全屏触控板，轻点左键，双指轻点右键，按住后滑动拖拽，双指滑动滚动")
             FullPadControls { remote.endFullPad(generation: generation) }

@@ -168,16 +168,19 @@ final class TransferPermissionTests: XCTestCase {
 
     private func authenticated(_ codec: PCChannel, key: Curve25519.Signing.PrivateKey,
                                port: UInt16, pin: String, session: String? = nil, offer: Bool? = nil,
+                               dictionary: Bool = false, hints: Bool = false,
                                check: ((String) -> Void)? = nil) async throws -> (PCStream, String) {
         let queue = DispatchQueue(label: "test.macos.channel")
         let split = offer ?? (codec == .splitDesktop || codec == .splitInput)
         let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(NWEndpoint.Port(rawValue: port)),
-                                      pin: pin, split: split, queue: queue) { XCTAssertEqual($0.fingerprint, pin) }
+                                      pin: pin, split: split, offerDictionary: dictionary, offerHints: hints, queue: queue) { XCTAssertEqual($0.fingerprint, pin) }
         let transport = PCStream(link)
         link.start(queue: queue)
         do {
             let data = try await transport.json(timeout: 3)
-            XCTAssertEqual(PCTransport.isSplit(link), split)
+            XCTAssertEqual(PCTransport.usesDictionary(link) || PCTransport.isPrimarySplit(link), split)
+            XCTAssertEqual(PCTransport.usesHints(link), hints)
+            XCTAssertEqual(PCTransport.usesDictionary(link), dictionary)
             let nonce = try OfficeWire.validatedHello(data, fingerprint: pin)
             let proof = try PCProof(identity: key, host: pin, nonce: nonce,
                                     channel: codec, name: "Handy Loopback", session: session)
@@ -293,6 +296,147 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(inputs, [.key(17, true), .key(17, false), .move(2, 12), .move(3, 12), .move(4, 12)])
         XCTAssertEqual(changes, [true, false, true, false, true, false])
         try await display.message(["type": "stop"])
+    }
+
+    func testDeviceArtworkRejectsWrongChannelUnapprovedKeyAndReconfiguration() async throws {
+        var seen = [PCDeviceKind](), ended = 0
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: false, deviceKind: .pro,
+            recognized: { _, kind, _ in seen.append(kind) }, input: { _ in },
+            observe: { if case .disconnected = $0 { ended += 1 } })
+        defer { host.stop() }
+        for (codec, signer) in [(PCChannel.desktop, Curve25519.Signing.PrivateKey()), (.files, key), (.pair, key)] {
+            let (stream, _) = try await authenticated(codec, key: signer, port: port, pin: pin, hints: true)
+            defer { stream.link.cancel() }
+            let error = try await controllerReply(stream, "error")
+            XCTAssertEqual(error["code"] as? Int, -2)
+        }
+        let packet = try PCMode.control.configuration()
+        var config = try XCTUnwrap(JSONSerialization.jsonObject(with: packet.dropFirst(5)) as? [String: Any])
+        for (offer, value) in [(false, "ipad" as Any), (false, NSNull()), (true, 17), (true, "invalid"), (true, "ipad")] {
+            let (stream, _) = try await authenticated(.desktop, key: key, port: port, pin: pin, hints: offer)
+            defer { stream.link.cancel() }
+            let previous = ended
+            config["device_kind"] = value
+            try await stream.message(config)
+            if offer {
+                let ready = try await controllerReply(stream, "ready")
+                XCTAssertEqual(ready["device_kind"] as? String, "pro")
+                XCTAssertEqual(ready["platform"] as? String, "macos")
+                _ = try await controllerReply(stream, "state")
+                config["device_kind"] = NSNull()
+                try await stream.message(config)
+            }
+            let error = try await controllerReply(stream, "error")
+            XCTAssertEqual(error["code"] as? Int, -1)
+            try await waitForHost { ended > previous }
+        }
+        XCTAssertEqual(seen, [.ipad])
+    }
+
+    func testDeviceArtworkWaitsForAuthorizedControllerAndSuccessfulCapture() async throws {
+        var seen = [PCDeviceKind](), disconnected = false
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, deviceKind: .pro,
+            recognized: { _, kind, _ in seen.append(kind) },
+            capture: { throw PCDecoder.Failure.header },
+            observe: { if case .disconnected = $0 { disconnected = true } })
+        defer { host.stop() }
+        for mode in [PCMode.control, .view] {
+            let (stream, _) = try await authenticated(.desktop, key: key, port: port, pin: pin, hints: true)
+            defer { stream.link.cancel() }
+            disconnected = false
+            try await stream.send(mode.configuration(deviceKind: .air))
+            try await waitForHost { disconnected }
+            XCTAssertTrue(seen.isEmpty)
+        }
+    }
+
+    func testDeviceArtworkUsesOnlyVerifiedPrimaryConnectionsWithLegacyFallback() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        var observations: [(String, PCDeviceKind)] = []
+        var live = false
+        let (server, _, key, port, pin) = try await fixture(folder: nil, display: true, deviceKind: .air,
+            recognized: { key, kind, companion in
+                XCTAssertFalse(companion)
+                observations.append((key, kind))
+            },
+            capture: { picture }, input: { _ in }, observe: { event in
+                switch event {
+                case .sharing, .controlling: live = true
+                case .disconnected: live = false
+                default: break
+                }
+            })
+        defer { server.stop() }
+        XCTAssertTrue(observations.isEmpty, "Pairing is not a desktop or controller session")
+        for (mode, split, local) in [(PCMode.desktop, true, PCDeviceKind.ipad as PCDeviceKind?),
+                                      (.view, true, .iphone), (.desktop, false, .pro),
+                                      (.control, false, .iphone), (.text, false, .ipad),
+                                      (.desktop, true, nil), (.control, false, nil)] {
+            var info: PCFeatures?, received = false
+            observations.removeAll()
+            let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                      mode: mode, pair: false, strategy: .auto, split: split, deviceKind: local,
+                                      knownV3Hints: true) { e in
+                switch e {
+                case .features(let value): info = value
+                case .frame, .controlsReady: received = true
+                case .closed(let reason): XCTFail(reason)
+                default: break
+                }
+            }
+            defer { client.stop() }
+            client.start()
+            try await waitForHost { live && received }
+            let result = try XCTUnwrap(info)
+            XCTAssertEqual(result.hostKind, local == nil ? .mac : .air)
+            XCTAssertEqual(result.negotiatedDeviceHints, local != nil)
+            XCTAssertEqual(result.dictionaryTiles, split)
+            XCTAssertEqual(result.splitInput, split && mode == .desktop)
+            XCTAssertEqual(result.input, mode != .view)
+            XCTAssertEqual(observations.count, local == nil ? 0 : 1)
+            if let local {
+                XCTAssertEqual(observations.first?.0, key.publicKey.rawRepresentation.hex)
+                XCTAssertEqual(observations.first?.1, local)
+            }
+            if mode.displays {
+                XCTAssertTrue(client.requestDisplayRate(.kbps2048))
+                try await Task.sleep(nanoseconds: 90_000_000)
+                XCTAssertEqual(observations.count, local == nil ? 0 : 1)
+            }
+            client.stop()
+            try await waitForHost { !live }
+        }
+    }
+
+    func testHintClientKeepsTheLegacyDisplayAndControllerFlows() async throws {
+        let picture = try SyntheticDesktop(compact: true).capture()
+        var disconnected = false
+        let (server, _, key, port, pin) = try await fixture(folder: nil, display: true,
+            capture: { picture }, input: { _ in }, observe: { e in
+                if case .disconnected = e { disconnected = true }
+            })
+        defer { server.stop() }
+        for (mode, split) in [(PCMode.desktop, true), (.desktop, false), (.control, false)] {
+            var ready = false, info: PCFeatures?
+            disconnected = false
+            let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                      mode: mode, pair: false, split: split, deviceKind: .ipad) { event in
+                switch event {
+                case .features(let value): info = value
+                case .frame, .controlsReady: ready = true
+                case .closed(let reason): XCTFail(reason)
+                default: break
+                }
+            }
+            defer { client.stop() }
+            client.start()
+            try await waitForHost { ready }
+            XCTAssertEqual(info?.hostKind, .mac)
+            XCTAssertEqual(info?.negotiatedDeviceHints, false)
+            XCTAssertEqual(info?.dictionaryTiles, split)
+            client.stop()
+            try await waitForHost { disconnected }
+        }
     }
 
     func testPairedDisplayModesKeepInputOnTheirNegotiatedLink() async throws {
@@ -933,6 +1077,98 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertFalse(held)
     }
 
+    func testAndroidPCVideoBaseFailureAfterAckResetsWithAnIndependentDesktop() async throws {
+        // A PC display on Android RC3 can present and ACK H1, but still fail to read
+        // its Surface when the first bitmap patch arrives. No patch ACK will follow.
+        let picture = try MacTestPicture.draw(1280, 720)
+        var recognized = [PCDeviceKind]()
+        let (host, _, key, port, pin) = try await fixture(folder: nil, display: true, cadence: .smooth,
+            deviceKind: .pro, recognized: { _, kind, _ in recognized.append(kind) }, capture: { picture })
+        defer { host.stop() }
+        let (stream, _) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin,
+                                                   dictionary: true, hints: true)
+        defer { stream.link.cancel() }
+        try await stream.message(["type": "config", "role": "display", "display": true, "input": false,
+            "width": 1920, "height": 1080, "adapt": false, "strategy": "video", "video": true,
+            "rate_kbps": 4096, "tile_codec": "dict-v1", "device_kind": "android"])
+        let ready = try await controllerReply(stream, "ready")
+        XCTAssertEqual(ready["platform"] as? String, "macos")
+        XCTAssertEqual(ready["codec"] as? String, "adaptive-v4")
+        XCTAssertEqual(ready["capabilities"] as? [String], ["reconfigure", "h264", "display-phase-v1"])
+        XCTAssertEqual(ready["fps_limit"] as? Int, 60)
+        XCTAssertEqual(ready["device_kind"] as? String, "pro")
+        _ = try await controllerReply(stream, "state")
+        XCTAssertEqual(recognized, [.android])
+        let video = try OfficeWire.header(await stream.read(5, timeout: 3))
+        XCTAssertEqual(video.kind, .h264)
+        let data = try await stream.read(video.payloadBytes, timeout: 3)
+        XCTAssertEqual(try PCDecoder(dictionary: true).decode(video.kind, data)?.sequence, 1)
+        // An optional malformed timing hint must never swallow the ACK itself.
+        try await stream.message(["type": "ack", "sequence": 1, "refresh_us": "unavailable"])
+        var expected: UInt32 = 2
+        for _ in 0..<(2 * MacFrameWindow.maxFrames + 2) {
+            let header = try OfficeWire.header(await stream.read(5, timeout: 3))
+            let body = try await stream.read(header.payloadBytes, timeout: 3)
+            if header.kind == .json {
+                let ping = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                XCTAssertEqual(ping["type"] as? String, "ping")
+                try await stream.message(["type": "pong"])
+                continue
+            }
+            if header.kind == .tiles {
+                XCTAssertGreaterThan(header.payloadBytes + 5, 24)
+                if expected == 2 { try await stream.message(["type": "video_error"]) }
+                expected &+= 1
+                continue
+            }
+            XCTAssertGreaterThan(expected, 2)
+            XCTAssertEqual(header.kind, .visual)
+            let empty = PCDecoder(dictionary: true)
+            let fresh = try XCTUnwrap(empty.decode(header.kind, body))
+            XCTAssertEqual(fresh.sequence, expected)
+            XCTAssertEqual(fresh.image.width, 1280)
+            XCTAssertEqual(fresh.image.height, 720)
+            try await stream.message(["type": "ack", "sequence": expected])
+            try await stream.message(["type": "stop"])
+            return
+        }
+        XCTFail("An unacknowledged patch must not block the recovery picture")
+    }
+
+    func testSmoothDisplayWakesOnlyAfterApprovalAndFirstAcknowledgement() async throws {
+        var step = 1, captures = 0
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, cadence: .smooth,
+            capture: { captures += 1; return try MacTestPicture.sample(step) })
+        defer { receiver.stop() }
+        receiver.displayChanged()
+        XCTAssertEqual(captures, 0)
+        let (display, _) = try await authenticated(.splitDesktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.view.configuration(.auto, split: true))
+        let ready = try await controllerReply(display, "ready")
+        XCTAssertEqual(ready["fps_limit"] as? Int, 60)
+        _ = try await controllerReply(display, "state")
+        let decoder = PCDecoder()
+        for sequence in 1...2 {
+            let header = try OfficeWire.header(await display.read(5, timeout: 3))
+            let body = try await display.read(header.payloadBytes, timeout: 3)
+            let frame = try XCTUnwrap(decoder.decode(header.kind, body))
+            XCTAssertEqual(Int(frame.sequence), sequence)
+            if sequence == 1 {
+                step = 2
+                for _ in 0..<120 { receiver.displayChanged() }
+                try await Task.sleep(nanoseconds: 50_000_000)
+                XCTAssertEqual(captures, 1, "Source changes must not bypass the initial display ACK")
+            }
+            try await display.message(["type": "ack", "sequence": sequence])
+        }
+        receiver.stop()
+        let stopped = captures
+        receiver.displayChanged()
+        try await Task.sleep(nanoseconds: 25_000_000)
+        XCTAssertEqual(captures, stopped)
+    }
+
     func testLiveBudgetCoalescesBeforeAckWithoutChangingViewGrantOrCanvas() async throws {
         var step = 1
         let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
@@ -969,6 +1205,47 @@ final class TransferPermissionTests: XCTestCase {
         // Neither an increased budget nor the original display key grants input.
         try await display.send(PCMode.desktop.configuration(rate: .kbps2048, split: true))
         _ = try await controllerReply(display, "error")
+    }
+
+    func testLiveStrategySwitchesDoNotRenegotiateInputOrResetTheCanvas() async throws {
+        let initial = try SyntheticDesktop(compact: true).capture()
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, cadence: .smooth,
+            capture: { initial })
+        defer { receiver.stop() }
+        var latest: PCMetrics?, features: PCFeatures?, first: PCFrame?
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                  mode: .view, pair: false, strategy: .auto, split: true) { event in
+            switch event {
+            case .features(let value): features = value
+            case .frame(let frame): if first == nil { first = frame }
+            case .metrics(let metrics): latest = metrics
+            case .closed(let reason): XCTFail(reason)
+            default: break
+            }
+        }
+        XCTAssertFalse(client.requestDisplayStrategy(.office))
+        client.start()
+        defer { client.stop() }
+        try await waitForHost { first != nil }
+        XCTAssertTrue(try XCTUnwrap(features).canChangeStrategy)
+        XCTAssertFalse(try XCTUnwrap(features).input)
+        for next in [PCStrategy.office, .video, .auto] {
+            XCTAssertTrue(client.requestDisplayStrategy(next))
+            XCTAssertFalse(client.requestDisplayStrategy(next))
+            try await waitForHost { latest?.reportedStrategy == next }
+            XCTAssertEqual(latest?.requestedStrategy, next)
+            XCTAssertEqual(latest?.reportedRate, .kbps4096)
+        }
+        XCTAssertTrue(client.requestDisplayRate(.kbps512))
+        try await waitForHost { latest?.reportedRate == .kbps512 }
+        XCTAssertEqual(latest?.reportedStrategy, .office)
+        XCTAssertFalse(client.requestDisplayStrategy(.video))
+        XCTAssertTrue(client.requestDisplayRate(.kbps2048))
+        try await waitForHost { latest?.reportedRate == .kbps2048 }
+        XCTAssertEqual(latest?.reportedStrategy, .auto)
+        XCTAssertFalse(try XCTUnwrap(features).input)
+        client.stop()
+        XCTAssertFalse(client.requestDisplayStrategy(.office))
     }
 
     func testAppleSplitViewerTimesIndirectPointerAndTypingAtTheAcceptedFrame() async throws {
@@ -1820,6 +2097,8 @@ final class TransferPermissionTests: XCTestCase {
     private func fixture(folder: URL?, display: Bool, fileWrite: Bool = true,
                          clipboard: MacClipboardAccess? = nil,
                          readCursor: MacReceiver.ReadCursor? = nil,
+                         cadence: MacStreamCadence = .standard,
+                         deviceKind: PCDeviceKind? = nil, recognized: MacReceiver.Recognition? = nil,
                          capture: MacReceiver.Capture? = nil,
                          input: MacReceiver.Input? = nil,
                          controllerSize: MacReceiver.ControllerSize? = { (128, 64) },
@@ -1839,7 +2118,8 @@ final class TransferPermissionTests: XCTestCase {
         let server = try MacReceiver(identity: identity, loopback: true, sharedFolder: folder,
                                      fileWrite: fileWrite, allowDisplay: display,
                                      allowInput: input != nil, clipboard: clipboard, controllerSize: controllerSize,
-                                     readCursor: readCursor,
+                                     readCursor: readCursor, cadence: cadence,
+                                     deviceKind: deviceKind, recognized: recognized,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },
                                      input: input ?? { if $0 != nil { XCTFail("Unexpected input") } }) { event in
             observe(event)

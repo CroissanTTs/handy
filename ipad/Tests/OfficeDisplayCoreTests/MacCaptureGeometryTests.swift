@@ -32,6 +32,37 @@ final class MacCaptureGeometryTests: XCTestCase {
         }
     }
 
+    func testReducedMacDesktopFitsWideAndTallMobileScreensWithoutCropping() throws {
+        let limit = try XCTUnwrap(MacCaptureLimit(rawValue: "最高 900p"))
+        let cases = [(2880, 1800, 1440, 900), (3840, 2160, 1600, 900),
+                     (1800, 2880, 900, 1440), (2560, 1080, 1600, 675), (867, 630, 867, 630)]
+        for (width, height, w, h) in cases {
+            let bounds = CGRect(x: 11, y: -50, width: width / 2, height: height / 2)
+            let map = try XCTUnwrap(MacCaptureGeometry(displayID: 1, bounds: bounds,
+                                                        pixelWidth: width, pixelHeight: height, limit: limit))
+            XCTAssertEqual(map.output, CGSize(width: w, height: h))
+            for viewport in [CGSize(width: 355, height: 735), CGSize(width: 756, height: 329),
+                             CGSize(width: 810, height: 1052), CGSize(width: 1080, height: 776)] {
+                let safe = CGRect(origin: CGPoint(x: 17, y: 24), size: viewport)
+                let layout = try XCTUnwrap(DesktopViewport(desktopWidth: w, desktopHeight: h, in: safe))
+                for x in [0, w-1] {
+                    for y in [0, h-1] {
+                        let point = try XCTUnwrap(layout.position(x: x, y: y))
+                        XCTAssertTrue(safe.contains(point))
+                        let picked = try XCTUnwrap(layout.pixel(at: point))
+                        XCTAssertEqual(picked.x, x)
+                        XCTAssertEqual(picked.y, y)
+                        let mac = map.displayPoint(x: x, y: y)
+                        XCTAssertTrue(bounds.contains(mac))
+                        let pixel = map.imagePoint(mac)
+                        XCTAssertEqual(pixel.x, CGFloat(x), accuracy: 0.00001)
+                        XCTAssertEqual(pixel.y, CGFloat(y), accuracy: 0.00001)
+                    }
+                }
+            }
+        }
+    }
+
     func testPreservesNativePixelsOrFitsTheEntireDisplayInsideTheSelectedLimit() throws {
         let cases: [(Int, Int, MacCaptureLimit, Int, Int)] = [
             (3456, 2234, .native, 3456, 2234),

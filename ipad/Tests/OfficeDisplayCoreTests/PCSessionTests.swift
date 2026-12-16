@@ -4,6 +4,17 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCSessionTests: XCTestCase {
+    // Keep the same new client for legacy Windows: only negotiated peers
+    // should see an artwork code. These are fixture values, never hardware IDs.
+    private var clientKind: PCDeviceKind {
+        let value = ProcessInfo.processInfo.environment["HANDY_PC_CLIENT_KIND"]
+        return value.flatMap(PCDeviceKind.init(rawValue:)) ?? .pro
+    }
+
+    private var expectsHints: Bool {
+        ProcessInfo.processInfo.environment["HANDY_PC_HINTS_FIXTURE"] == "1"
+    }
+
     func testInputFenceEchoesExactUUIDOnlyOnSidePings() throws {
         func reply(_ fields: [String: Any]) throws -> [String: String] {
             let ping = try JSONSerialization.data(withJSONObject: fields)
@@ -121,6 +132,28 @@ final class PCSessionTests: XCTestCase {
         XCTAssertThrowsError(try PCFeatures(platform: nil, capabilities: [String(repeating: "x", count: 65)]))
     }
 
+    func testRefreshHintOnlyOnNegotiatedVideoAndNeverOnLegacyAcks() throws {
+        let all = ["h264", "display-phase-v1"]
+        for (split, tiles, capabilities, enabled) in [
+            (true, true, all, true), (true, true, ["h264"], false),
+            (true, true, ["display-phase-v1"], false), (true, false, all, false),
+            (false, false, all, false)
+        ] {
+            let host = try PCFeatures(platform: "macos", capabilities: capabilities,
+                                      splitMode: split ? .view : nil, dictionary: tiles)
+            XCTAssertEqual(host.displayPhase, enabled)
+            for us: Int? in [-1, nil, 0, 4175, 16_666, 16_667] {
+                let ack = try OfficeWire.displayAck(8, refreshUS: host.displayPhase ? us : nil)
+                let json = try XCTUnwrap(JSONSerialization.jsonObject(with: ack.dropFirst(5)) as? [String: Any])
+                XCTAssertEqual(json["type"] as? String, "ack")
+                XCTAssertEqual(json["sequence"] as? Int, 8)
+                let reports = enabled && (0...16_666).contains(us ?? -1)
+                XCTAssertEqual(json["refresh_us"] as? Int, reports ? us : nil)
+                XCTAssertEqual(json.count, reports ? 3 : 2)
+            }
+        }
+    }
+
     func testRoleGates() throws {
         for mode in PCMode.allCases {
             let data = try mode.configuration()
@@ -180,7 +213,7 @@ final class PCSessionTests: XCTestCase {
     func testPythonLoopback() throws {
         let (port, key, expected) = try pairForPython()
         let mismatch = expectation(description: "mismatched leaf")
-        let wrong = PCSession(identity: key, mode: .desktop, pair: false) { event in
+        let wrong = PCSession(identity: key, mode: .desktop, pair: false, deviceKind: clientKind) { event in
             guard case .closed(let reason) = event else { return XCTFail() }
             XCTAssertTrue(reason.contains("证书"), reason)
             mismatch.fulfill()
@@ -193,9 +226,10 @@ final class PCSessionTests: XCTestCase {
         let rate: PCDisplayRate = viewOnly ? .kbps512 : .kbps4096
         var sawBudget = false, sawFeatures = false
         let session = PCSession(identity: key, mode: viewOnly ? .view : .desktop, pair: false,
-                                strategy: viewOnly ? .auto : .office, rate: rate) { event in
+                                strategy: viewOnly ? .auto : .office, rate: rate, deviceKind: clientKind) { event in
             switch event {
             case .features(let features):
+                if self.expectsHints { XCTAssertEqual(features.hostKind, .laptop) }
                 if viewOnly {
                     XCTAssertEqual(features.input, !features.splitDesktop)
                     XCTAssertFalse(features.splitInput)
@@ -472,6 +506,7 @@ final class PCSessionTests: XCTestCase {
         var drag = PCTouchGesture(surface: .desktop(width: 80, height: 80),
                                   bounds: CGRect(x: 0, y: 0, width: 320, height: 480))
         let checkRates = scenario == "desktop" || scenario == "controller"
+        let earlyStatus = ProcessInfo.processInfo.environment["HANDY_TEST_EARLY_STATUS"] == "1"
         var sample = checkRates ? expectation(description: "Measured traffic before interruption") : nil
         var fresh = checkRates ? expectation(description: "Fresh metrics after reconnect") : nil
         let beforeLoss = sample, afterLoss = fresh
@@ -498,11 +533,15 @@ final class PCSessionTests: XCTestCase {
         default: rate = .kbps4096
         }
         let connection = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
-                                      mode: mode, pair: false, rate: rate, validateBinding: validate,
+                                      mode: mode, pair: false, rate: rate,
+                                      deviceKind: clientKind, knownV3Hints: expectsHints, validateBinding: validate,
                                       progress: { _ in afterClose?.fulfill() }) { event in
             if let afterClose { afterClose.fulfill(); return }
             switch event {
-            case .features, .displayPending: sawReady = false
+            case .features(let features):
+                if self.expectsHints { XCTAssertEqual(features.hostKind, .laptop) }
+                sawReady = false
+            case .displayPending: sawReady = false
             case .frame, .controlsReady:
                 if sawReady { return }
                 sawReady = true
@@ -546,12 +585,14 @@ final class PCSessionTests: XCTestCase {
                 outcome.fulfill()
             case .check, .paired: XCTFail("No automatic pairing during reconnect")
             case .metrics(let metrics):
+                if !mode.displays { XCTAssertNil(metrics.reportedEncodeMS) }
                 if scenario != "desktop" || sample != nil {
                     XCTAssertEqual(metrics.requestedRate, mode.displays ? rate : nil)
                 } else if readyCount == 2 {
                     XCTAssertEqual(metrics.requestedRate, .kbps512)
                 }
                 if readyCount == 1, let r = metrics.rates, r.sentBytes > 0, sample != nil {
+                    if mode.displays { XCTAssertEqual(metrics.reportedEncodeMS, 71) }
                     if !mode.displays {
                         XCTAssertEqual(r.mediaBytes, 0)
                         XCTAssertEqual(r.decodedFrames, 0)
@@ -564,7 +605,15 @@ final class PCSessionTests: XCTestCase {
                     XCTAssertNil(metrics.transport.inputMS)
                     XCTAssertEqual(metrics.transport.reports, 0)
                     XCTAssertEqual(metrics.feedback.count, 0)
-                    XCTAssertNil(metrics.reportedEncodeMS)
+                    // The display may send its own status before or alongside
+                    // the restored frame. The old connection's marker (71)
+                    // must never appear. Input-only recovery forces an early
+                    // status (72) to exercise both timings deterministically.
+                    if mode.displays && (earlyStatus || metrics.reportedEncodeMS != nil) {
+                        XCTAssertEqual(metrics.reportedEncodeMS, 72)
+                    } else {
+                        XCTAssertNil(metrics.reportedEncodeMS)
+                    }
                     fresh?.fulfill()
                     fresh = nil
                 }

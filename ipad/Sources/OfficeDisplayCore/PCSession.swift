@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 
-public enum PCStrategy: String, CaseIterable {
+public enum PCStrategy: String, CaseIterable, Sendable {
     case office, auto, video
 }
 
@@ -24,12 +24,18 @@ public struct PCFeatures {
     public let clipboard, styledClipboard: Bool
     /// Nil when the host predates capability announcements.
     public let canReconfigure: Bool?
+    public let canChangeStrategy: Bool
+    let displayPhase: Bool
+    public let hostKind: PCDeviceKind?
+    public let negotiatedDeviceHints: Bool
 
     init(platform: String?, capabilities: [String]?, splitMode: PCMode? = nil,
-         dictionary: Bool = false) throws {
+         dictionary: Bool = false, deviceKind: PCDeviceKind? = nil, hints: Bool = false) throws {
         guard !dictionary || splitMode != nil, (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
         else { throw OfficeWire.Failure.invalidConfiguration }
         macOS = platform == "macos"
+        hostKind = PCDeviceKind.host(platform: platform, hint: deviceKind)
+        negotiatedDeviceHints = hints
         splitDesktop = splitMode != nil
         dictionaryTiles = dictionary
         if let splitMode {
@@ -48,6 +54,9 @@ public struct PCFeatures {
         fileBrowser = capabilities?.contains("files-v2") == true
         files = fileBrowser || (capabilities?.contains("files-v1") ?? !splitDesktop)
         canReconfigure = capabilities?.contains("reconfigure")
+        canChangeStrategy = canReconfigure == true && capabilities?.contains("h264") == true
+        displayPhase = dictionary && capabilities?.contains("h264") == true &&
+            capabilities?.contains(OfficeWire.displayPhaseCapability) == true
     }
 }
 
@@ -58,20 +67,32 @@ public enum PCMode: String, CaseIterable {
     func offersSplit(enabled: Bool, pair: Bool) -> Bool { enabled && !pair && displays }
 
     func configuration(_ strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
-                       split: Bool = false, dictionary: Bool = false) throws -> Data {
+                       split: Bool = false, dictionary: Bool = false, deviceKind: PCDeviceKind? = nil) throws -> Data {
         guard !dictionary || (split && displays) else { throw OfficeWire.Failure.invalidConfiguration }
         if displays {
             return try OfficeWire.displayConfiguration(rateKbps: rate.rawValue, strategy: strategy,
-                                                       input: split ? self == .desktop : nil, dictionary: dictionary)
+                                                       input: split ? self == .desktop : nil, dictionary: dictionary,
+                                                       deviceKind: deviceKind)
         }
         guard !split else { throw OfficeWire.Failure.invalidConfiguration }
-        return try OfficeWire.message(["type": "config", "width": 1920, "height": 1080,
+        var values: [String: Any] = ["type": "config", "width": 1920, "height": 1080,
             "role": "controller", "strategy": "office", "rate_kbps": 4096,
-            "display": false, "adapt": false, "video": false])
+            "display": false, "adapt": false, "video": false]
+        if let deviceKind { values["device_kind"] = deviceKind.rawValue }
+        return try OfficeWire.message(values)
     }
 }
 
 extension OfficeWire {
+    static let displayPhaseCapability = "display-phase-v1"
+    static let refreshRange = 0...16_666
+
+    static func displayAck(_ sequence: UInt32, refreshUS: Int?) throws -> Data {
+        var fields: [String: Any] = ["type": "ack", "sequence": sequence]
+        if let refreshUS, refreshRange.contains(refreshUS) { fields["refresh_us"] = refreshUS }
+        return try message(fields)
+    }
+
     static func message(_ fields: [String: Any]) throws -> Data {
         let data = try JSONSerialization.data(withJSONObject: fields)
         guard data.count <= 32768 else { throw Failure.invalidLength }
@@ -120,6 +141,8 @@ public struct PCMetrics {
     public internal(set) var requestedRate: PCDisplayRate?
     /// Last supported setting explicitly reported in status. Never inferred from incoming bytes.
     public internal(set) var reportedRate: PCDisplayRate?
+    public internal(set) var requestedStrategy: PCStrategy?
+    public internal(set) var reportedStrategy: PCStrategy?
     public internal(set) var presentation = PCPresentationStats()
     public internal(set) var transport = PCTransportTiming()
     /// Time between submission and UI acceptance of a subsequent pixel update.
@@ -156,6 +179,8 @@ public final class PCSession {
     private let mode: PCMode
     private let pair: Bool
     private let offerSplit: Bool
+    private let deviceKind: PCDeviceKind?
+    private var hints = false
     private let event: (PCEvent) -> Void
     private let onEnd: (String, PCEndCause) -> Void
     private let limits: PCStartLimits
@@ -181,6 +206,8 @@ public final class PCSession {
     private var interactive = false
     private var inputAvailable = false
     private var supportsRateChanges = false
+    private var supportsStrategyChanges = false
+    private var reportsDisplayPhase = false
     private var held = PCHeldInputs()
     private var presentation = PCPresentation()
     private var meter = PCSessionRateMeter()
@@ -194,20 +221,21 @@ public final class PCSession {
 
     public convenience init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
                             strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096, split: Bool = true,
-                            event: @escaping (PCEvent) -> Void) {
+                            deviceKind: PCDeviceKind? = nil, event: @escaping (PCEvent) -> Void) {
         self.init(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate, split: split,
-                  onEnd: { reason, _ in event(.closed(reason)) }, event: event)
+                  deviceKind: deviceKind, onEnd: { reason, _ in event(.closed(reason)) }, event: event)
     }
 
     init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy,
          rate: PCDisplayRate = .kbps4096, split: Bool = true,
-         limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
+         deviceKind: PCDeviceKind? = nil, limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
          certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
          onEnd: @escaping (String, PCEndCause) -> Void, event: @escaping (PCEvent) -> Void) {
         self.identity = identity
         self.mode = mode
         self.pair = pair
         self.offerSplit = mode.offersSplit(enabled: split, pair: pair)
+        self.deviceKind = pair ? nil : deviceKind
         self.strategy = strategy
         self.rate = rate
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
@@ -252,6 +280,7 @@ public final class PCSession {
             if self.offerSplit { self.inputTarget = (destination, endpoint, preference) }
             let link = PCTransport.client(host: destination, port: endpoint, pin: pin, pair: self.pair,
                                           split: self.offerSplit, offerDictionary: self.offerSplit,
+                                          offerHints: self.deviceKind != nil,
                                           preference: preference, queue: self.queue) { [weak self] result in
                 guard let self, self.stage == .opening else { return }
                 switch result {
@@ -281,7 +310,8 @@ public final class PCSession {
                         return self.finish("未核对 TLS 主机证书，已停止连接")
                     }
                     let dictionary = self.offerSplit && PCTransport.usesDictionary(primary)
-                    self.split = self.offerSplit && (dictionary || PCTransport.isSplit(primary))
+                    self.split = self.offerSplit && (dictionary || PCTransport.isPrimarySplit(primary))
+                    self.hints = self.deviceKind != nil && PCTransport.usesHints(primary)
                     if dictionary {
                         self.mediaStream = PCMediaStream(video: self.strategy != .office, dictionary: true,
                                                          regions: PCTransport.usesRegions(primary))
@@ -330,17 +360,23 @@ public final class PCSession {
 
     /// Reuse the display stream. Omit the immutable v4 input grant even when
     /// the original request asked for more control than the host approved.
-    func requestDisplayRate(_ value: PCDisplayRate) {
+    func requestDisplayRate(_ value: PCDisplayRate, strategy choice: PCStrategy? = nil) {
         queue.async {
             guard self.stage == .streaming, self.supportsRateChanges,
-                  value != self.metrics.requestedRate else { return }
+                  choice == nil || (self.supportsStrategyChanges && !self.metrics.videoFallback) else { return }
+            let strategy = self.metrics.videoFallback ? .office : (choice ?? self.metrics.requestedStrategy ?? self.strategy)
+            guard value != self.metrics.requestedRate || strategy != self.metrics.requestedStrategy else { return }
             do {
-                let strategy = self.metrics.videoFallback ? PCStrategy.office : self.strategy
                 let config = try self.mode.configuration(strategy, rate: value)
+                if strategy != .office && self.supportsStrategyChanges {
+                    self.mediaStream.allowRequestedVideo()
+                }
                 self.write(config)
                 guard self.stage == .streaming else { return }
                 self.metrics.requestedRate = value
                 self.metrics.reportedRate = nil
+                self.metrics.requestedStrategy = strategy
+                self.metrics.reportedStrategy = nil
                 self.report()
             } catch { self.finish("画面流量设置无效") }
         }
@@ -365,6 +401,10 @@ public final class PCSession {
 
     /// Cumulative ACK only after a complete frame has been accepted by the display.
     public func presented(_ sequence: UInt32) {
+        presented(sequence, refreshUS: nil)
+    }
+
+    func presented(_ sequence: UInt32, refreshUS: Int?) {
         let accepted = ProcessInfo.processInfo.systemUptime
         queue.async {
             guard self.stage == .streaming else { return }
@@ -372,7 +412,7 @@ public final class PCSession {
             guard self.presentation.accept(sequence, at: accepted) else { return }
             let publish = self.metrics.feedback.acknowledge(sequence, at: accepted)
             do {
-                self.write(try OfficeWire.message(["type": "ack", "sequence": sequence]))
+                self.write(try OfficeWire.displayAck(sequence, refreshUS: self.reportsDisplayPhase ? refreshUS : nil))
                 self.interactive = true
                 if publish { self.report() }
             } catch { self.finish("无法确认画面") }
@@ -387,7 +427,8 @@ public final class PCSession {
     // Capture counters before the first event after silence. No regular host status is required.
     private func startSampling() {
         guard stage == .streaming, !meter.active,
-              meter.begin(metrics, accepted: presentation.stats.accepted, at: ProcessInfo.processInfo.systemUptime)
+              meter.begin(metrics, accepted: presentation.stats.accepted, cursorOnly: presentation.stats.cursorOnly,
+                          at: ProcessInfo.processInfo.systemUptime)
         else { return }
         primaryTiming.begin(connection)
         inputTiming.begin(inputConnection)
@@ -397,13 +438,14 @@ public final class PCSession {
     private func updateTransport() {
         // Publish on the next existing metrics event. Async path reports must
         // not replay a rate interval or keep a stopped connection alive.
-        primaryTiming.collect(connection, queue: queue) { [weak self] seconds in
+        let interval = metrics.transport.begin(split: inputConnection != nil)
+        primaryTiming.collect(connection, queue: queue) { [weak self] sample in
             guard let self, self.stage == .streaming else { return }
-            self.metrics.transport.record(seconds: seconds, input: false)
+            self.metrics.transport.add(sample, input: false, interval: interval)
         }
-        inputTiming.collect(inputConnection, queue: queue) { [weak self] seconds in
+        inputTiming.collect(inputConnection, queue: queue) { [weak self] sample in
             guard let self, self.stage == .streaming else { return }
-            self.metrics.transport.record(seconds: seconds, input: true)
+            self.metrics.transport.add(sample, input: true, interval: interval)
         }
     }
 
@@ -411,9 +453,14 @@ public final class PCSession {
         queue.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.stage == .streaming else { return }
             if let rates = self.meter.sample(self.metrics, accepted: self.presentation.stats.accepted,
+                                             cursorOnly: self.presentation.stats.cursorOnly,
                                              at: ProcessInfo.processInfo.systemUptime) {
                 self.metrics.rates = rates
-                if !rates.isIdle { self.updateTransport() }
+                if rates.isIdle {
+                    self.primaryTiming.discard()
+                    self.inputTiming.discard()
+                    self.metrics.transport.idle()
+                } else { self.updateTransport() }
                 self.report()
             }
             // Publish a final zero interval, then sleep until there is new traffic.
@@ -563,7 +610,8 @@ public final class PCSession {
 
     private struct Control: Decodable {
         let type: String
-        let host, nonce, codec, role, platform: String?
+        let host, nonce, codec, role, platform, strategy: String?
+        let device_kind: PCDeviceHint?
         let capabilities: [String]?
         let width, height, tile, code, encode_ms, rate_kbps: Int?
         let display: Bool?
@@ -572,6 +620,8 @@ public final class PCSession {
     private func accept(_ features: PCFeatures) {
         inputAvailable = features.input
         supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
+        supportsStrategyChanges = supportsRateChanges && features.canChangeStrategy
+        reportsDisplayPhase = features.displayPhase
         event(.features(features))
         stage = .state
         reached(mode.displays ? .firstFrame : .controls)
@@ -690,8 +740,9 @@ public final class PCSession {
             } else {
                 stage = .ready
                 reached(.authorization)
-                write(try mode.configuration(strategy, rate: rate, split: split, dictionary: mediaStream.dictionary))
-                if mode.displays { metrics.requestedRate = rate }
+                write(try mode.configuration(strategy, rate: rate, split: split, dictionary: mediaStream.dictionary,
+                                             deviceKind: hints ? deviceKind : nil))
+                if mode.displays { metrics.requestedRate = rate; metrics.requestedStrategy = strategy }
             }
         case (.approval, "denied"): finish("授权被拒绝或已超时")
         case (.approval, "paired"):
@@ -704,7 +755,8 @@ public final class PCSession {
             guard value.codec == channel.rawValue, value.tile == 64 else { throw invalid }
             _ = try size()
             let features = try PCFeatures(platform: value.platform, capabilities: value.capabilities,
-                                          splitMode: split ? mode : nil, dictionary: mediaStream.dictionary)
+                                          splitMode: split ? mode : nil, dictionary: mediaStream.dictionary,
+                                          deviceKind: hints ? value.device_kind?.kind : nil, hints: hints)
             guard mode.displays || features.input else { return finish("对方只允许查看，请选择显示模式") }
             firstFrameDeadline = .now() + .seconds(limits.firstFrame)
             if features.splitInput { try bindInput(features) }
@@ -732,8 +784,12 @@ public final class PCSession {
         case (.streaming, "status"):
             guard value.role == (mode.displays ? "display" : "controller"),
                   let geometry, try size() == geometry else { throw invalid }
-            metrics.reportedEncodeMS = value.encode_ms.flatMap { $0 >= 0 ? $0 : nil }
-            if mode.displays { metrics.reportedRate = value.rate_kbps.flatMap(PCDisplayRate.init(rawValue:)) }
+            if mode.displays {
+                // Controller status can carry a placeholder zero without a video stream.
+                metrics.reportedEncodeMS = value.encode_ms.flatMap { $0 >= 0 ? $0 : nil }
+                metrics.reportedRate = value.rate_kbps.flatMap(PCDisplayRate.init(rawValue:))
+                metrics.reportedStrategy = value.strategy.flatMap(PCStrategy.init(rawValue:))
+            }
             report()
         case (.streaming, "stop"), (.streaming, "disconnect"): finish("对方已断开")
         default: throw invalid
@@ -766,7 +822,7 @@ public final class PCSession {
         metrics.decodeMS = Int((now - began) * 1000)
         metrics.frames += 1
         if metrics.frames == 1 { metrics.firstFrameMS = Int((now - started) * 1000) }
-        try presentation.decoded(frame.sequence, at: now)
+        try presentation.decoded(frame.sequence, at: now, includesPixels: frame.includesPixels)
         if let firstMediaHeader {
             metrics.feedback.frame(frame.sequence, began: firstMediaHeader, cursorOnly: !frame.includesPixels)
             self.firstMediaHeader = nil

@@ -12,6 +12,150 @@ final class MacFrameWindowTests: XCTestCase {
         return w
     }
 
+    func testHealthySmoothVideoDoesNotAccumulateFourMillisecondsOfSchedulerDelayPerFrame() throws {
+        let period = 1.0 / 60
+        func next(ack: TimeInterval, slip: TimeInterval) throws -> TimeInterval {
+            var window = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+            try window.sent(start: 1, now: 1.004, bytes: 4096, delta: false, video: true)
+            _ = window.written(1)
+            _ = try window.acknowledge(1, at: 1.004 + ack)
+            let start = 1 + period + slip
+            try window.sent(start: start, now: start + 0.006, bytes: 6600, delta: false, video: true)
+            return window.remaining(at: start)
+        }
+        XCTAssertEqual(try next(ack: 0.010, slip: 0.004), period - 0.004, accuracy: 0.000001)
+        XCTAssertEqual(try next(ack: 0.010, slip: 0.007), period * 2 / 3, accuracy: 0.000001)
+        XCTAssertEqual(try next(ack: 0.010, slip: 0.010), period, accuracy: 0.000001)
+        var slow = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+        try slow.sent(start: 1, now: 1, bytes: 4096, delta: false, video: true)
+        _ = slow.written(1)
+        _ = try slow.acknowledge(1, at: 1.08)
+        try slow.sent(start: 1.1, now: 1.104, bytes: 4096, delta: false, video: true)
+        _ = slow.written(2)
+        let due = 1.1 + period + 0.004
+        try slow.sent(start: due, now: due + 0.006, bytes: 6600, delta: false, video: true)
+        XCTAssertEqual(slow.remaining(at: due), period, accuracy: 0.000001)
+    }
+
+    func testSmoothVideoAndTilesFollowTheDisplayClockAndPayForAllBytes() throws {
+        for video in [false, true] {
+            var window = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+            let tick = 1.0 / 60.0
+            for i in 0..<180 {
+                let start = 10 + Double(i) * tick
+                XCTAssertEqual(window.remaining(at: start), 0, accuracy: 0.00001)
+                try window.sent(start: start, now: start + 0.003, bytes: video ? 7000 : 600,
+                                delta: !video, video: video)
+                _ = window.written(window.sequence)
+                _ = try window.acknowledge(window.sequence, at: start + 0.012)
+                XCTAssertEqual(window.remaining(at: start + 0.012), tick - 0.012, accuracy: 0.00001)
+            }
+            XCTAssertEqual(window.sequence, 180)
+            XCTAssertEqual(window.count, 0)
+            try window.sent(start: 15, now: 15.004, bytes: 102400, delta: false)
+            _ = window.written(window.sequence)
+            _ = try window.acknowledge(window.sequence, at: 15.012)
+            XCTAssertFalse(window.noteDisplayChange(at: 15.015))
+            XCTAssertFalse(window.noteInput(.relative(3, 8), at: 15.015))
+            XCTAssertEqual(window.remaining(at: 15.1), 0.104, accuracy: 0.00001)
+        }
+    }
+
+    func testChangeArrivingDuringAnUnchangedCaptureDoesNotSleepFor125Milliseconds() throws {
+        for input: PCInput? in [nil, .relative(1, -1), .scroll(-120, 0), .button(1, true)] {
+            var window = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+            try window.sent(start: 1, now: 1, bytes: 800, delta: false)
+            _ = window.written(1)
+            _ = try window.acknowledge(1, at: 1.01)
+            // The fresh surface arrives after the first one was read, while
+            // its duplicate check is still running on the encoder actor.
+            if let input { XCTAssertFalse(window.noteInput(input, at: 3.003)) }
+            else { XCTAssertFalse(window.noteDisplayChange(at: 3.003)) }
+            XCTAssertFalse(try window.skipped(start: 3, now: 3.009))
+            XCTAssertEqual(window.remaining(at: 3), 1.0 / 60, accuracy: 0.00001)
+            XCTAssertFalse(try window.skipped(start: 3.02, now: 3.021))
+            XCTAssertEqual(window.remaining(at: 3.02), 0.125, accuracy: 0.00001)
+        }
+    }
+
+    func testVideoAtATurningPointCanHoldTwoIdenticalSamplesWithoutGoingIdle() throws {
+        // An integer-position window can stop changing for several source
+        // ticks at the apex of a drag. No duplicate picture should be sent.
+        for cadence in [MacStreamCadence.smooth, .standard] {
+            let period = 1 / Double(cadence.rawValue)
+            var window = MacFrameWindow(pipelineVideo: true, cadence: cadence)
+            for i in 0...2 {
+                let start = 1 + Double(i) * period
+                try window.sent(start: start, now: start + 0.002, bytes: 800, delta: false, video: i > 0)
+                _ = window.written(UInt32(i+1))
+                _ = try window.acknowledge(UInt32(i+1), at: start + 0.008)
+            }
+            let lastVideo = 1 + 2 * period
+            let probes = cadence == .smooth ? 3 : 1
+            for i in 1...probes {
+                let now = lastVideo + Double(i) * period + 0.001
+                XCTAssertFalse(try window.skipped(start: now, now: now + 0.001))
+                XCTAssertEqual(window.remaining(at: now), period, accuracy: 0.00001)
+            }
+            let still = lastVideo + Double(probes + 1) * period + 0.002
+            XCTAssertFalse(try window.skipped(start: still, now: still + 0.001))
+            XCTAssertEqual(window.remaining(at: still), 0.125, accuracy: 0.00001)
+            XCTAssertEqual(window.sequence, 3)
+            XCTAssertEqual(window.pendingBytes, 0)
+        }
+    }
+
+    func testLocalPointerGetsOneRefreshOfGraceAcrossAnUnchangedSample() throws {
+        // The stream omits the pointer. A physical mouse can move without a
+        // remote input message or a fresh ScreenCaptureKit image.
+        var window = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+        try window.sent(start: 1, now: 1, bytes: 800, delta: false)
+        _ = window.written(1)
+        _ = try window.acknowledge(1, at: 1.01)
+        try window.sent(start: 1.02, now: 1.021, bytes: 24, delta: true)
+        _ = window.written(2)
+        _ = try window.acknowledge(2, at: 1.029)
+        XCTAssertFalse(try window.skipped(start: 1.04, now: 1.041))
+        XCTAssertEqual(window.remaining(at: 1.04), 1.0 / 60, accuracy: 0.00001)
+        XCTAssertFalse(try window.skipped(start: 1.06, now: 1.061))
+        XCTAssertEqual(window.remaining(at: 1.06), 0.125, accuracy: 0.00001)
+    }
+
+    func testFreshSurfaceWakesIdleSplitViewerWithSmallDeltaStillInFlight() throws {
+        var window = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+        try window.sent(start: 1, now: 1, bytes: 800, delta: false)
+        _ = window.written(1)
+        _ = try window.acknowledge(1, at: 1.01)
+        try window.sent(start: 2, now: 2.001, bytes: 4096, delta: true)
+        XCTAssertTrue(window.written(2))
+        XCTAssertFalse(try window.skipped(start: 2.02, now: 2.021))
+        XCTAssertTrue(window.noteDisplayChange(at: 2.023))
+        XCTAssertEqual(window.remaining(at: 2.02), 1.0 / 60, accuracy: 0.00001)
+        XCTAssertEqual(window.count, 1)
+        XCTAssertEqual(window.pendingBytes, 4096)
+        XCTAssertEqual(window.deltaLimit, 24 * 1024)
+        XCTAssertFalse(window.changeBudget(.kbps4096, at: 2.04))
+        XCTAssertEqual(try window.acknowledge(2, at: 2.05), 2.001)
+    }
+
+    func testFreshScreenOrPointerWakesIdleSamplingWithoutExceedingSixty() throws {
+        for input: PCInput? in [nil, .relative(1, 3), .scroll(0, 20), .move(100, 100)] {
+            var window = MacFrameWindow(pipelineVideo: true, cadence: .smooth)
+            try window.sent(start: 1, now: 1, bytes: 800, delta: false)
+            _ = window.written(1)
+            _ = try window.acknowledge(1, at: 1.01)
+            XCTAssertFalse(try window.skipped(start: 3, now: 3.003))
+            XCTAssertEqual(window.remaining(at: 3), 0.125, accuracy: 0.00001)
+            if let input { XCTAssertTrue(window.noteInput(input, at: 3.006)) }
+            else { XCTAssertTrue(window.noteDisplayChange(at: 3.006)) }
+            XCTAssertFalse(window.noteDisplayChange(at: 3.008))
+            XCTAssertEqual(window.remaining(at: 3.01), 1.0 / 60.0 - 0.01, accuracy: 0.00001)
+            XCTAssertFalse(try window.skipped(start: 3.5, now: 3.503))
+            XCTAssertTrue(window.noteDisplayChange(at: 3.58))
+            XCTAssertEqual(window.remaining(at: 3.58), 0)
+        }
+    }
+
     func testLiveBudgetKeepsChargesAndSequenceThroughWriteAndPresentation() throws {
         var w = try opened(rate: 256)
         try w.sent(start: 1, now: 1, bytes: 32000, delta: false)
@@ -101,6 +245,114 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertTrue(w.canSample)
         XCTAssertEqual(w.pendingBytes, 0)
         XCTAssertThrowsError(try w.acknowledge(4, at: 19))
+    }
+
+    func testRefreshFeedbackSpreadsOneCorrectionOnlyOnStableNegotiatedVideo() throws {
+        func steps(_ values: [Int?], split: Bool = true, tiles: Bool = true,
+                   hz: MacStreamCadence = .smooth, load: Int = 1024, rate: Int = 4096,
+                   lag: Double = 0.012) throws -> [Int] {
+            var w = MacFrameWindow(rateKbps: rate, sequence: UInt32.max - 6,
+                                   pipelineVideo: split, pcTiles: tiles, cadence: hz)
+            let period = 1.0 / Double(hz.rawValue)
+            var start = 1.0, added = [Int]()
+            for value in values {
+                try w.sent(start: start, now: start + 0.002, bytes: load, delta: false, video: true)
+                _ = w.written(w.sequence)
+                let now = start + lag
+                _ = try w.acknowledge(w.sequence, at: now, refreshUS: value)
+                XCTAssertNil(try w.acknowledge(w.sequence, at: now, refreshUS: 15_000))
+                let next = now + w.remaining(at: now)
+                let extra = Int(((next - start - period) * 1e6).rounded())
+                XCTAssertGreaterThanOrEqual(extra, 0)
+                if extra != 0 { added.append(extra) }
+                start = next
+            }
+            return added
+        }
+        let late = [Int?](repeating: 14_000, count: 49)
+        XCTAssertEqual(try steps(late), [4_000, 4_000, 500])
+        // A late sample that straddles the old 3.5 ms cut is still a
+        // single cluster. First picture starts motion. Observe sixteen
+        // subsequent ACKs and adjust at most 4 ms on each of three
+        // future deadlines. No additional adjustment for one second.
+        let edge: [Int?] = [2_200, 2_900, 3_200, 4_100]
+        XCTAssertEqual(try steps((0..<18).map { edge[$0 % 4] }), [4_000])
+        XCTAssertEqual(try steps((0..<19).map { _ in 13_000 }), [4_000, 3_500])
+        XCTAssertEqual(try steps(Array(late.prefix(17))), [])
+        // Isolated or stale hints cannot complete a group.
+        XCTAssertEqual(try steps(Array(late.prefix(8)) + [Int?](repeating: nil, count: 9)
+            + Array(late.prefix(9))), [])
+        XCTAssertEqual(try steps([Int?](repeating: 500, count: 49)), [4_000, 4_000, 3_667])
+        XCTAssertEqual(try steps([Int?](repeating: 1250, count: 49)), [4_000, 4_000, 4_000])
+        XCTAssertEqual(try steps((0..<49).map { $0.isMultiple(of: 2) ? 400 : 16_200 }), [4_000, 4_000, 3_567])
+        XCTAssertEqual(try steps((0..<49).map { $0.isMultiple(of: 2) ? 4_500 : 14_000 }), [])
+        for value: Int? in [nil, -1, 16_667, 4_001, 5_500, 7_000] {
+            XCTAssertEqual(try steps([Int?](repeating: value, count: 60)), [])
+        }
+        XCTAssertEqual(try steps(late, split: false), [])
+        XCTAssertEqual(try steps(late, tiles: false), [])
+        XCTAssertEqual(try steps(late, hz: .standard), [])
+        XCTAssertEqual(try steps(late, rate: 1024), [])
+    }
+
+    func testRefreshHintCannotAdmitAnInvalidAckOrSpendAnUnpaidBudget() throws {
+        var w = MacFrameWindow(pipelineVideo: true, pcTiles: true, cadence: .smooth)
+        try w.sent(start: 1, now: 1.005, bytes: 128_000, delta: false, video: true)
+        _ = w.written(1)
+        XCTAssertThrowsError(try w.acknowledge(2, at: 1.01, refreshUS: 14_000))
+        XCTAssertEqual(w.pendingBytes, 128_000)
+        _ = try w.acknowledge(1, at: 1.05, refreshUS: 14_000)
+        XCTAssertEqual(w.remaining(at: 1.05), 0.20, accuracy: 0.000001)
+        XCTAssertFalse(w.changeBudget(.kbps1024, at: 1.1))
+    }
+
+    func testVideoBaseRecoverySpansCursorAndUnacknowledgedPatchGroupAcrossWrap() throws {
+        var w = MacFrameWindow(sequence: UInt32.max - 2, pipelineVideo: true,
+                               pcTiles: true, cadence: .smooth)
+        try w.sent(start: 1, now: 1, bytes: 1200, delta: false, video: true)
+        _ = w.written(.max - 1)
+        _ = try w.acknowledge(.max - 1, at: 1.01)
+        XCTAssertFalse(w.rejectVideo(at: 1.02), "A displayed video is not pending")
+        try w.sent(start: 2, now: 2, bytes: 24, delta: true)
+        _ = w.written(.max)
+        XCTAssertFalse(w.rejectVideo(at: 2.01), "A cursor does not need a bitmap")
+        try w.sent(start: 3, now: 3, bytes: 512, delta: true)
+        _ = w.written(0)
+        _ = try w.acknowledge(.max, at: 3.01)
+        try w.sent(start: 4, now: 4, bytes: 4096, delta: true)
+        XCTAssertTrue(w.rejectVideo(at: 4.001))
+        XCTAssertEqual(w.count, 0)
+        XCTAssertEqual(w.pendingBytes, 0)
+        XCTAssertFalse(w.canSample, "The last write must still finish")
+        XCTAssertFalse(w.rejectVideo(at: 4.002))
+        XCTAssertTrue(w.written(1))
+        XCTAssertGreaterThan(w.remaining(at: 4.003), 0)
+        XCTAssertNil(try w.acknowledge(0, at: 4.02))
+        try w.sent(start: 5, now: 5, bytes: 1_024, delta: false)
+        XCTAssertEqual(w.sequence, 2)
+        XCTAssertFalse(w.rejectVideo(at: 5.01))
+        XCTAssertEqual(w.pendingBytes, 1_024)
+    }
+
+    func testVideoBaseRecoveryExpiresOnPatchAckIndependentResetOrUnsupportedLink() throws {
+        for (split, supportsTransfer, reset) in [(true, true, false), (true, true, true),
+                                                 (true, false, false), (false, true, false)] {
+            var w = MacFrameWindow(pipelineVideo: split, pcTiles: supportsTransfer)
+            try w.sent(start: 1, now: 1, bytes: 1200, delta: false, video: true)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 1.01)
+            try w.sent(start: 2, now: 2, bytes: 512, delta: !reset)
+            _ = w.written(2)
+            if !supportsTransfer || !split || reset { XCTAssertFalse(w.rejectVideo(at: 2.01)) }
+            if !reset {
+                try w.sent(start: 3, now: 3, bytes: 640, delta: true)
+                _ = w.written(3)
+            }
+            _ = try w.acknowledge(w.sequence, at: 3.01)
+            try w.sent(start: 4, now: 4, bytes: 1024, delta: true)
+            XCTAssertFalse(w.rejectVideo(at: 4.01))
+            XCTAssertEqual(w.pendingBytes, 1024, "A late video_error must never release ordinary tiles")
+        }
     }
 
     func testVideoErrorCannotFreeAnotherFrameOrCancelTheWriteAndPacingBarriers() throws {
@@ -233,6 +485,89 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertEqual(try delay(0.28, video: true), period, accuracy: 0.000001)
         XCTAssertEqual(try delay(0.46, size: 4096, encoding: 0.021),
                        0.021 + 4096 / 512_000.0, accuracy: 0.000001)
+    }
+
+    func testTightWakeAppliesOnlyDuringLightLiveSplitVideo() throws {
+        func prepared(hz: MacStreamCadence = .smooth, rate: Int = 4096, split: Bool = true,
+                      video: Bool = true, lag: TimeInterval = 0.012, bytes: Int = 6000) throws -> MacFrameWindow {
+            var w = MacFrameWindow(rateKbps: rate, pipelineVideo: split, pcTiles: split, cadence: hz)
+            XCTAssertFalse(w.needsVideoTimer)
+            try w.sent(start: 1, now: 1.002, bytes: 300, delta: false, video: video)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 1.002 + lag)
+            XCTAssertFalse(w.needsVideoTimer)
+            let start = max(1.020, 1.003 + lag)
+            try w.sent(start: start, now: start + 0.005, bytes: bytes, delta: !video, video: video)
+            _ = w.written(2)
+            return w
+        }
+        var live = try prepared()
+        XCTAssertTrue(live.needsVideoTimer)
+        _ = try live.acknowledge(2, at: 1.035)
+        XCTAssertTrue(live.needsVideoTimer)
+        XCTAssertFalse(try live.skipped(start: 1.04, now: 1.041))
+        XCTAssertFalse(live.needsVideoTimer)
+        XCTAssertFalse(try prepared(hz: .standard).needsVideoTimer)
+        XCTAssertFalse(try prepared(rate: 1024).needsVideoTimer)
+        XCTAssertFalse(try prepared(split: false).needsVideoTimer)
+        XCTAssertFalse(try prepared(video: false).needsVideoTimer)
+        XCTAssertFalse(try prepared(lag: 0.15).needsVideoTimer)
+        XCTAssertFalse(try prepared(bytes: 90_000).needsVideoTimer)
+    }
+
+    func testEarlyDuplicateGetsOneRetryAtTheLastVideoPicturesRealDeadline() throws {
+        let tick = 1.0 / 60
+        func feed(_ video: Bool) throws -> MacFrameWindow {
+            var w = MacFrameWindow(rateKbps: 4096, pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            for start in [1.0, 1 + tick + 0.004] {
+                try w.sent(start: start, now: start + 0.006, bytes: 4096, delta: !video, video: video)
+                _ = w.written(w.sequence)
+                _ = try w.acknowledge(w.sequence, at: start + 0.010)
+            }
+            return w
+        }
+        var w = try feed(true)
+        let early = 1 + 2 * tick + 0.0001
+        let actual = 1 + 2 * tick + 0.004
+        XCTAssertEqual(w.remaining(at: early), 0)
+        XCTAssertFalse(try w.skipped(start: early, now: early + 0.001))
+        XCTAssertEqual(w.remaining(at: early), actual - early, accuracy: 0.000001)
+        XCTAssertEqual(w.sequence, 2)
+        var advanced = w
+        try advanced.sent(start: actual, now: actual + 0.005, bytes: 4096, delta: false, video: true)
+        _ = advanced.written(3)
+        _ = try advanced.acknowledge(3, at: actual + 0.009)
+        // A successful retry must not move every future tick by the
+        // amount of the original wake-up delay.
+        XCTAssertEqual(advanced.remaining(at: actual), tick - 0.004, accuracy: 0.000001)
+        XCTAssertFalse(try w.skipped(start: actual, now: actual + 0.001))
+        XCTAssertEqual(w.remaining(at: actual), tick, accuracy: 0.000001)
+        XCTAssertEqual(w.sequence, 2)
+        for video in [false, true] {
+            var normal = try feed(video)
+            XCTAssertFalse(try normal.skipped(start: actual + 0.001, now: actual + 0.002))
+            XCTAssertEqual(normal.remaining(at: actual + 0.001), tick, accuracy: 0.000001)
+        }
+    }
+
+    func testSmoothVideoKeepsTheClockForAPaidFrameButNeverSpendsFutureCredit() throws {
+        let period = 1.0 / 60
+        func next(_ bytes: Int) throws -> TimeInterval {
+            var w = MacFrameWindow(rateKbps: 4096, pipelineVideo: true, pcTiles: true, cadence: .smooth)
+            for i in 0..<5 {
+                let t = 1 + Double(i) * period
+                try w.sent(start: t, now: t + 0.002, bytes: 4_096, delta: false, video: true)
+                _ = w.written(w.sequence)
+                _ = try w.acknowledge(w.sequence, at: t + 0.010)
+            }
+            let t = 1 + 5 * period + 0.004
+            try w.sent(start: t, now: t + 0.005, bytes: bytes, delta: false, video: true)
+            _ = w.written(w.sequence)
+            _ = try w.acknowledge(w.sequence, at: t + 0.010)
+            return w.remaining(at: t)
+        }
+        XCTAssertEqual(try next(11_200), period - 0.004, accuracy: 0.000001)
+        XCTAssertGreaterThan(try next(49_152), period * 2)
     }
 
     func testOneDuplicateInContinuousMotionGetsOneExtraTickOnly() throws {

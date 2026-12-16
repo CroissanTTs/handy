@@ -1,4 +1,5 @@
 import OfficeDisplayCore
+import Combine
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -43,12 +44,17 @@ struct HandyPalette {
                      blue: Double(value & 255) / 255)
     }
 
-    var canvas: Color { color(0x101820, 0xf4f7fb) }
-    var surface: Color { color(0x172631, 0xffffff) }
-    var accent: Color { color(0x63dfc1, 0x07685b) }
-    var onAccent: Color { color(0x0a2d29, 0xffffff) }
-    var muted: Color { color(0xa9bdd6, 0x415977) }
-    var warning: Color { color(0xffc5a2, 0xa23314) }
+    var canvas: Color { color(0x1b1c1e, 0xfcfbf8) }
+    var rail: Color { color(0x151618, 0xf2f0eb) }
+    var surface: Color { color(0x222326, 0xffffff) }
+    var ink: Color { color(0xf1f0ed, 0x222321) }
+    var muted: Color { color(0xa2a3a6, 0x686a67) }
+    var accent: Color { color(0xffb45f, 0xa94320) }
+    var onAccent: Color { color(0x2b1907, 0xffffff) }
+    var tint: Color { color(0x362c22, 0xf5e5da) }
+    var border: Color { color(0x363739, 0xe0ddd6) }
+    var online: Color { color(0x78c7a1, 0x1a7050) }
+    var warning: Color { color(0xff9287, 0xa12c22) }
 }
 
 private struct HandyPanel: ViewModifier {
@@ -63,7 +69,7 @@ private struct HandyPanel: ViewModifier {
             if !opaque { shape.fill(.regularMaterial) }
             shape.fill(colors.surface.opacity(opaque ? 1 : (scheme == .dark ? 0.93 : 0.68)))
         }
-        .overlay(shape.strokeBorder(colors.muted.opacity(0.26), lineWidth: 0.75).allowsHitTesting(false))
+        .overlay(shape.strokeBorder(colors.border, lineWidth: 0.75).allowsHitTesting(false))
     }
 }
 
@@ -97,7 +103,7 @@ extension View {
 
     @ViewBuilder func handyForm() -> some View {
         if #available(iOS 16, macCatalyst 16, *) {
-            formStyle(.grouped)
+            formStyle(.grouped).scrollContentBackground(.hidden)
         } else {
             self
         }
@@ -109,16 +115,11 @@ struct Home: View {
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.scenePhase) private var phase
-    #if os(macOS)
-    @Environment(\.openWindow) private var openWindow
-    #else
-    @Environment(\.horizontalSizeClass) private var homeWidth
-    @Environment(\.dynamicTypeSize) private var homeType
-    #endif
     private let controllerOnly: Bool
     @State private var forget = false
     @State private var adding = false
     @State private var trial: Remote.Trial?
+    @State private var panel: ComputerPanel?
 
     init(controllerOnly: Bool = false, preferences: UserDefaults = .standard) {
         _remote = StateObject(wrappedValue: Remote(preferences: preferences))
@@ -132,7 +133,10 @@ struct Home: View {
             if controllerOnly {
                 client
             } else if #available(macOS 14, *) {
-                MacHome(connected: remote.ready) { client }
+                MacHome(connected: remote.ready, tools: remote.busy ? nil : ComputerTools(
+                    files: remote.selectedHost == nil ? nil : { remote.connect(files: true) },
+                    shortcuts: { panel = .shortcuts }, settings: { panel = .settings }
+                )) { client }
             } else {
                 VStack(spacing: 0) {
                     if !remote.ready {
@@ -146,6 +150,9 @@ struct Home: View {
             #else
             client
             #endif
+        }
+        .sheet(item: $panel) { page in
+            ComputerPanelContent(page: page, remote: remote, close: { panel = nil })
         }
         .sheet(isPresented: $adding) {
             DeviceSetup(use: remote.useInvitation, select: remote.useNearby)
@@ -189,261 +196,120 @@ struct Home: View {
     }
 
     @ViewBuilder private var client: some View {
-        if remote.ready { Desktop(remote: remote) }
-        else {
+        if remote.ready {
+            Desktop(remote: remote)
+        } else if remote.busy {
             HandyNavigation {
                 Form {
-                    Section("被控电脑") {
-                        if remote.busy {
-                            Label(remote.address, systemImage: "desktopcomputer")
-                                .privacySensitive()
-                        } else {
-                            destination
-                            if remote.supportsDirect {
-                                Toggle("为此地址优先直连", isOn: $remote.preferDirect)
-                                    .accessibilityIdentifier("connection.preferDirect")
-                                if remote.preferDirect {
-                                    Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Picker("工作模式", selection: $remote.mode) {
-                                ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
-                            }
-                            if remote.mode.displays {
-                                Picker("画面策略", selection: $remote.strategy) {
-                                    Text("办公 · JPEG 和无损图块").tag(PCStrategy.office)
-                                    Text("自动 · 支持 H.264").tag(PCStrategy.auto)
-                                    Text("视频优先 · 支持 H.264").tag(PCStrategy.video)
-                                }
-                                Picker("画面流量上限", selection: $remote.displayRate) {
-                                    ForEach(PCDisplayRate.allCases, id: \.self) { rate in
-                                        Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
-                                    }
-                                }
-                                .accessibilityIdentifier("connection.displayRate")
-                                .handyHelp("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
-                            }
-                            Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
-                        }
+                    Section("电脑地址") {
+                        Label(remote.address, systemImage: "desktopcomputer").privacySensitive()
                     }
-                    Section("连接状态") {
-                        if remote.isTemporary {
-                            Label("临时联调 · 不保存配对，不自动重连", systemImage: "hourglass")
-                                .font(.callout)
-                        }
-                        HStack {
-                            if remote.busy && remote.pending == nil { ProgressView().controlSize(.small) }
-                            Text(remote.status)
-                        }
-                        if let change = remote.certificateChange, !remote.busy {
-                            FingerprintReview(change: change)
-                        }
-                        if let code = remote.code {
-                            Text(code).font(.title.monospacedDigit()).textSelection(.enabled).privacySensitive()
-                        }
-                        if remote.busy {
-                            if remote.pending != nil {
-                                Button(remote.isTemporary ? "安全码一致，仅连接本次" : "安全码一致，保存并连接") { remote.confirm() }
-                                    .buttonStyle(.borderedProminent)
-                            }
-                            Button("取消", role: .cancel) { remote.disconnect() }
-                        }
-                        ForEach(remote.comparison) { ConnectionComparison(attempt: $0) }
-                        if let hint = PCCheckAttempt.explanation(remote.comparison) {
-                            Label(hint, systemImage: "info.circle")
-                                .font(.callout).fixedSize(horizontal: false, vertical: true)
-                        }
-                        #if os(macOS)
-                        if remote.canRetryDirect {
-                            Text("第二次 TLS 连接使用了代理，未取得证书。网络允许时，可只为此地址优先直连。")
-                                .font(.callout).fixedSize(horizontal: false, vertical: true)
-                            Button("优先直连并重新对照…") { trial = remote.prepareDirectRetry() }
-                                .accessibilityIdentifier("connection.retryDirect")
-                        }
-                        if remote.comparisonPublished {
-                            HStack {
-                                Text("本机可读取两次对照的阶段，最长 30 分钟").font(.callout)
-                                Spacer()
-                                Button("清除摘要") { remote.clearComparisonSummary() }
-                            }
-                        }
-                        #endif
-                        if !remote.busy {
-                            DisclosureGroup("联调与诊断") {
-                                #if os(macOS)
-                                HStack { trialButtons }.buttonStyle(.bordered)
-                                #else
-                                trialButtons
-                                #endif
-                            }
-                            if remote.isListed {
-                                DisclosureGroup("管理配对") {
-                                    Button("重新请求授权") { remote.connect(renew: true) }
-                                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
-                                    Button("移除本地配对", role: .destructive) { forget = true }
-                                }
-                            }
-                        }
-                        if !remote.diagnostics.isEmpty {
-                            DisclosureGroup("本次连接诊断") {
-                                ForEach(remote.diagnostics) { item in
-                                    HStack {
-                                        Text(item.step.rawValue)
-                                        Spacer()
-                                        Text("+\(item.elapsedMS) ms").monospacedDigit()
-                                    }
-                                }
-                                if let endMS = remote.endMS {
-                                    HStack {
-                                        Text("连接结束")
-                                        Spacer()
-                                        Text("+\(endMS) ms").monospacedDigit()
-                                    }
-                                }
-                                Text("从点击连接开始计时，包含人工核对。详细诊断仅在本机内存中保留。")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    Section("连接状态") { connectionStatus }
                 }
-                .handyForm()
-                .navigationTitle(remote.busy ? "Handy · \(remote.address)" : "连接电脑")
-                .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
-                    Button("移除", role: .destructive) { remote.forget() }
-                }
+                .handyForm().background(palette.canvas)
+                .tint(palette.accent)
+                .navigationTitle("Handy · \(remote.address)")
+            }
+        } else {
+            ComputerHome(remote: remote, panel: $panel, forget: $forget,
+                         add: { adding = true }, open: openDesktop) {
+                connectionStatus
+            }
+            .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
+                Button("移除", role: .destructive) { remote.forget() }
             }
         }
     }
 
-    #if os(iOS)
-    @ViewBuilder private func homeLabel(_ title: String, _ symbol: String) -> some View {
-        let label = Label(title, systemImage: symbol)
-        Group {
-            if homeWidth == .regular, homeType <= .xLarge {
-                label.labelStyle(.titleAndIcon).fixedSize()
-            } else {
-                label.labelStyle(.iconOnly)
-            }
-        }
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
+    // Opening a saved row does not silently create duplicate Mac sessions.
+    private func openDesktop() {
+        guard !remote.busy, remote.fileTarget == nil else { return }
+        #if os(macOS)
+        if remote.mode == .desktop, remote.invitation == nil,
+           let host = remote.selectedHost, RemoteWindowLink.focusDesktop(host: host, from: remote) { return }
+        #endif
+        remote.connect()
     }
-    #endif
 
-    @ViewBuilder private var destination: some View {
+    @ViewBuilder private var connectionStatus: some View {
+        if remote.isTemporary {
+            Label("临时联调 · 不保存配对，不自动重连", systemImage: "hourglass")
+                .font(.callout)
+        }
         HStack {
-            TextField("IP 或主机名（可带 :47993）", text: $remote.address)
-                .autocorrectionDisabled()
-                .privacySensitive()
-                .accessibilityIdentifier("connection.host")
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.asciiCapable)
-                .frame(minHeight: 44)
-                .measuredForLayoutCheck("homeHost")
-                #endif
-                .onSubmit { remote.connect() }
-            Button { adding = true } label: {
-                #if os(iOS)
-                homeLabel("添加电脑", "qrcode.viewfinder")
-                #else
-                Label("添加电脑", systemImage: "qrcode.viewfinder").labelStyle(.iconOnly)
-                #endif
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("connection.add")
-            .measuredForLayoutCheck("homeAdd")
-            .handyHelp("添加电脑")
-            Button { remote.togglePreferredHost() } label: {
-                #if os(iOS)
-                homeLabel(remote.isPreferred ? "取消固定" : "固定地址", remote.isPreferred ? "pin.fill" : "pin")
-                #else
-                Label(remote.isPreferred ? "取消固定" : "固定地址",
-                      systemImage: remote.isPreferred ? "pin.fill" : "pin")
-                    .labelStyle(.iconOnly)
-                #endif
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("connection.pinHost")
-            .measuredForLayoutCheck("homePin")
-            .disabled(remote.selectedHost == nil)
-            .handyHelp(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
+            if remote.busy && remote.pending == nil { ProgressView().controlSize(.small) }
+            Text(remote.connectionNotice)
         }
-        if remote.invitation != nil {
-            HStack {
-                Label("将核对二维码证书", systemImage: "qrcode")
-                Spacer()
-                Button("取消二维码") { remote.clearInvitation() }.buttonStyle(.borderless)
+        if let change = remote.certificateChange, !remote.busy {
+            FingerprintReview(change: change)
+        }
+        if let code = remote.code {
+            Text(code).font(.title.monospacedDigit()).textSelection(.enabled).privacySensitive()
+        }
+        if remote.busy {
+            if remote.pending != nil {
+                Button(remote.isTemporary ? "安全码一致，仅连接本次" : "安全码一致，保存并连接") { remote.confirm() }
+                    .buttonStyle(.borderedProminent)
             }
-            .font(.caption)
+            Button("取消", role: .cancel) { remote.disconnect() }
+        }
+        ForEach(remote.comparison) { ConnectionComparison(attempt: $0) }
+        if let hint = PCCheckAttempt.explanation(remote.comparison) {
+            Label(hint, systemImage: "info.circle")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
         }
         #if os(macOS)
-        HStack {
-            MacAction(title: "连接", symbol: "display", id: "connection.connect", prominent: true) {
-                remote.connect()
-            }.disabled(remote.address.isEmpty)
-            Button("文件传输") { remote.connect(files: true) }
-                .buttonStyle(.bordered).disabled(remote.address.isEmpty)
-            Button {
-                openWindow(id: "controller", value: UUID())
-            } label: { Label("新建连接窗口", systemImage: "plus.rectangle.on.rectangle") }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("connection.newWindow")
-            Spacer(minLength: 0)
-            if !remote.devices.isEmpty || remote.preferredHost != nil {
-                Menu("切换设备") { savedDestinations }
-                    .fixedSize()
-            }
+        if remote.canRetryDirect {
+            Text("第二次 TLS 连接使用了代理，未取得证书。网络允许时，可只为此地址优先直连。")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Button("优先直连并重新对照…") { trial = remote.prepareDirectRetry() }
+                .accessibilityIdentifier("connection.retryDirect")
         }
-        #else
-        if homeType > .xLarge {
-            VStack(alignment: .leading, spacing: 8) { mobileActions }
-        } else {
-            HStack(spacing: 8) { mobileActions }
+        if remote.comparisonPublished {
+            HStack {
+                Text("本机可读取两次对照的阶段，最长 30 分钟").font(.callout)
+                Spacer()
+                Button("清除摘要") { remote.clearComparisonSummary() }
+            }
         }
         #endif
-    }
-
-    #if os(iOS)
-    @ViewBuilder private var mobileActions: some View {
-        Button("连接") { remote.connect() }
-            .tint(palette.accent).foregroundStyle(palette.onAccent)
-            .buttonStyle(.borderedProminent).disabled(remote.address.isEmpty)
-            .controlSize(.large)
-            .accessibilityIdentifier("connection.connect")
-            .measuredForLayoutCheck("homeConnect")
-        Button("文件传输") { remote.connect(files: true) }
-            .buttonStyle(.bordered).disabled(remote.address.isEmpty)
-            .controlSize(.large)
-            .accessibilityIdentifier("connection.files")
-            .measuredForLayoutCheck("homeFiles")
-        if homeType <= .xLarge { Spacer(minLength: 0) }
-        deviceMenu
-    }
-
-    @ViewBuilder private var deviceMenu: some View {
-        if !remote.devices.isEmpty || remote.preferredHost != nil {
-            Menu { savedDestinations } label: {
-                if homeType > .xLarge {
-                    Text("切换设备").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                } else {
-                    homeLabel("切换设备", "rectangle.on.rectangle")
+        if !remote.busy {
+            DisclosureGroup("联调与诊断") {
+                #if os(macOS)
+                HStack { trialButtons }.buttonStyle(.bordered)
+                #else
+                trialButtons
+                #endif
+            }
+            #if os(iOS)
+            if remote.isListed {
+                DisclosureGroup("管理配对") {
+                    Button("重新请求授权") { remote.connect(renew: true) }
+                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
+                    Button("移除本地配对", role: .destructive) { forget = true }
                 }
             }
-            .fixedSize()
-            .accessibilityIdentifier("connection.switch")
-            .measuredForLayoutCheck("homeSwitch")
+            #endif
         }
-    }
-    #endif
-
-    @ViewBuilder private var savedDestinations: some View {
-        if let host = remote.preferredHost {
-            Button { remote.address = host } label: { Label(host, systemImage: "pin") }
-        }
-        ForEach(remote.devices.filter { $0 != remote.preferredHost }, id: \.self) { host in
-            Button(host) { remote.address = host }
+        if !remote.diagnostics.isEmpty {
+            DisclosureGroup("本次连接诊断") {
+                ForEach(remote.diagnostics) { item in
+                    HStack {
+                        Text(item.step.rawValue)
+                        Spacer()
+                        Text("+\(item.elapsedMS) ms").monospacedDigit()
+                    }
+                }
+                if let endMS = remote.endMS {
+                    HStack {
+                        Text("连接结束")
+                        Spacer()
+                        Text("+\(endMS) ms").monospacedDigit()
+                    }
+                }
+                Text("从点击连接开始计时，包含人工核对。详细诊断仅在本机内存中保留。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -532,6 +398,21 @@ final class RemoteWindowLink: NSView {
         }
     }
 
+    /// Prefer the already authenticated desktop for a manual or saved
+    /// destination. A new QR pairing must always verify its own fingerprint.
+    static func focusDesktop(host: String, from current: Remote) -> Bool {
+        for link in links.allObjects {
+            guard let target = link.remote, target !== current, target.ready, target.mode == .desktop,
+                  !target.isTemporary, target.selectedHost == host, let window = link.window,
+                  target.controllerWindow === window else { continue }
+            current.releaseInputs()
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            return true
+        }
+        return false
+    }
+
     static func tile(from current: Remote) -> Bool {
         guard let owner = current.controllerWindow, let screen = owner.screen else { return false }
         let panes = links.allObjects.compactMap { link -> (NSWindow, Remote)? in
@@ -540,7 +421,7 @@ final class RemoteWindowLink: NSView {
                   !window.styleMask.contains(.fullScreen) else { return nil }
             return (window, target)
         }.sorted { $0.0.windowNumber < $1.0.windowNumber }
-        guard panes.count >= 2, panes.contains(where: { $0.0 === owner }) else { return false }
+        guard panes.count >= 2, !current.ready || panes.contains(where: { $0.0 === owner }) else { return false }
         let columns = Int(ceil(sqrt(Double(panes.count))))
         let rows = (panes.count + columns - 1) / columns
         let bounds = screen.visibleFrame
@@ -556,7 +437,7 @@ final class RemoteWindowLink: NSView {
             window.setFrame(rect.insetBy(dx: 3, dy: 3), display: true)
             window.orderFront(nil)
         }
-        owner.makeKeyAndOrderFront(nil)
+        (current.ready ? owner : panes[0].0).makeKeyAndOrderFront(nil)
         return true
     }
 }
@@ -798,7 +679,9 @@ struct TrialConfirmation: View {
 }
 
 struct DesktopRateLabels {
+    let policy: String?
     let throughput: String
+    let transport: String?
     let frames: String?
     let compactTraffic: String?
     let stackedTraffic: String?
@@ -806,8 +689,13 @@ struct DesktopRateLabels {
     let spoken: String
 
     init(_ metrics: PCMetrics) {
+        if let requested = metrics.requestedStrategy {
+            let reported = metrics.reportedStrategy.map { "主机报告" + $0.title } ?? "主机未报告策略"
+            policy = "请求" + requested.title + " · " + reported
+        } else { policy = nil }
         guard let rates = metrics.rates, rates.interval.isFinite, rates.interval > 0 else {
             throughput = "速率采样中…"
+            transport = nil
             spoken = throughput
             frames = nil
             compactTraffic = nil
@@ -823,16 +711,21 @@ struct DesktopRateLabels {
             if value >= 1_000 { return "\(decimal(value / 1_000)) KB/s" }
             return "\(Int(value.rounded())) B/s"
         }
+        transport = metrics.transport.rates.map { values in
+            "上次传输层采样 ↓ \(bytes(values.received)) ↑ \(bytes(values.sent))"
+        }
         let down = bytes(rates.receivedBytesPerSecond), up = bytes(rates.sentBytesPerSecond)
         throughput = "下行 \(down) · 上行 \(up)"
         compactTraffic = "↓ \(down)   ↑ \(up)"
         stackedTraffic = "↓ \(down)\n↑ \(up)"
         if metrics.requestedRate != nil {
-            let label = "界面接收 \(decimal(rates.acceptedFPS)) 帧/秒"
+            let label = "界面接收 \(decimal(rates.pictureFPS)) 帧/秒"
             accepted = label
             spoken = throughput + "，" + label
             frames = "其中画面 \(bytes(rates.mediaBytesPerSecond))\n" +
-                "解码 \(decimal(rates.decodedFPS)) 帧/秒 · " + label
+                "解码 \(decimal(rates.decodedFPS)) 帧/秒 · " + label +
+                (rates.cursorOnlyFrames > 0
+                    ? "\n另有仅光标 \(decimal(Double(rates.cursorOnlyFrames) / rates.interval)) 次/秒" : "")
         } else {
             spoken = throughput
             accepted = nil
@@ -843,6 +736,7 @@ struct DesktopRateLabels {
 
 struct DesktopTimingLabels {
     let network: String
+    let pictureRTT: String?
     let processing: String
     let actions: String?
 
@@ -853,6 +747,7 @@ struct DesktopTimingLabels {
             return String(format: "%.0f ms", locale: Locale(identifier: "en_US_POSIX"), ms)
         }
         let primary = time(metrics.transport.primaryMS)
+        pictureRTT = primary == "—" ? nil : "画面 TCP 往返 \(primary)"
         network = splitInput ? "TCP 往返 · 画面 \(primary) · 输入 \(time(metrics.transport.inputMS))"
                              : "TCP 往返 \(primary)"
         let encoded = metrics.reportedEncodeMS.map { "\($0) ms" } ?? "—"
@@ -866,11 +761,314 @@ struct DesktopTimingLabels {
     }
 }
 
+extension PCStrategy {
+    #if os(iOS)
+    static var ordered: [PCStrategy] { [.office, .auto, .video] }
+    #else
+    static var ordered: [PCStrategy] { [.auto, .office, .video] }
+    #endif
+    var title: String {
+        switch self {
+        #if os(iOS)
+        case .auto: return "自动均衡"
+        case .office: return "办公优先"
+        #else
+        case .auto: return "自动平衡"
+        case .office: return "办公清晰"
+        #endif
+        case .video: return "视频优先"
+        }
+    }
+}
+
+struct SessionPictureOptions: View {
+    @ObservedObject var remote: Remote
+    let generation: UUID
+
+    var body: some View {
+        if remote.canChangeDisplayRate {
+            if remote.canChangeDisplayStrategy && remote.displayRate.rawValue >= 1024 {
+                Picker("画面策略", selection: Binding(get: { remote.strategy }, set: {
+                    remote.changeDisplayStrategy($0, generation: generation)
+                })) {
+                    ForEach(PCStrategy.ordered, id: \.self) { value in
+                        Text(verbatim: value.title).tag(value)
+                    }
+                }
+                .accessibilityIdentifier("desktop.strategy")
+            } else if remote.displayRate.rawValue < 1024 {
+                Text("低于 1024 kbps 时使用\(PCStrategy.office.title)")
+            } else if remote.metrics?.videoFallback == true {
+                Text("视频已回退，重新连接后可再试")
+            } else if remote.strategy == .office {
+                Text("播放视频请在连接前改选\(PCStrategy.auto.title)或视频优先")
+            } else {
+                Text("当前连接仅能调整流量上限")
+            }
+            Picker("画面流量上限", selection: Binding(get: { remote.displayRate }, set: {
+                remote.changeDisplayRate($0, generation: generation)
+            })) {
+                ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                    Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                }
+            }
+        } else if remote.waitingForDisplay {
+            Text("等待新画面")
+        } else if remote.features?.canReconfigure != true {
+            Text("画面选项需在连接前设置")
+        }
+    }
+}
+
+#if os(iOS)
+/// Count distinct layer assignments at refresh boundaries. This measures
+/// the app's output, not the compositor or the physical panel.
+struct VideoLayerRate {
+    struct Reading {
+        let framesPerSecond: Double
+        let longestGapMS: Double
+    }
+
+    private var start: CFTimeInterval = 0
+    private var lastTick: CFTimeInterval?
+    private var lastChange: CFTimeInterval = 0
+    private var previous: UInt = 0
+    private var changes = 0
+    private var longest: CFTimeInterval = 0
+
+    mutating func observe(_ serial: UInt, at now: CFTimeInterval) -> Reading? {
+        defer {
+            lastTick = now
+            previous = serial
+        }
+        guard let tick = lastTick, now > tick, now - tick <= 0.10 else {
+            start = now
+            lastChange = now
+            changes = 0
+            longest = 0
+            return nil
+        }
+        longest = max(longest, now - lastChange)
+        if previous != serial {
+            changes += 1
+            lastChange = now
+        }
+        let elapsed = now - start
+        guard elapsed >= 1 else { return nil }
+        let result = Reading(framesPerSecond: Double(changes) / elapsed, longestGapMS: longest * 1000)
+        start = now
+        changes = 0
+        longest = 0
+        return result
+    }
+}
+
+/// When a second video image arrives just before the same refresh, keep
+/// the first one visible through the boundary. Never build a playback queue.
+struct VideoRefresh<Value> {
+    private var next: CFTimeInterval?
+    private var sixtyHz = false
+
+    func remainingUS(at now: CFTimeInterval) -> Int? {
+        guard sixtyHz, let next, (0...1.0/60).contains(next - now) else { return nil }
+        return Int((next - now) * 1e6)
+    }
+
+    private var painted = false
+    private var flushedAtTick = false
+    private var pending: Value?
+
+    mutating func submit(_ value: Value, at now: CFTimeInterval, immediate: Bool = false) -> Value? {
+        // Once the previous pair has been separated, give the next
+        // complete picture the current refresh if there is time. Holding
+        // every arrival near the edge adds a whole tick indefinitely.
+        let margin = flushedAtTick ? 0.0015 : 0.005
+        if !immediate, painted, let next, (0...margin).contains(next - now) {
+            pending = value
+            return nil
+        }
+        pending = nil
+        painted = true
+        return value
+    }
+
+    mutating func tick(at now: CFTimeInterval, interval: CFTimeInterval) -> Value? {
+        // A throttled or paused screen must not stall the connection.
+        let stable = next.map { abs($0 - now) < 0.003 } ?? false
+        sixtyHz = stable && (0.016...0.0173).contains(interval)
+        next = (0.006...0.019).contains(interval) ? now + interval : nil
+        painted = pending != nil
+        flushedAtTick = painted
+        defer { pending = nil }
+        return pending
+    }
+}
+
+/// The layer subscribes on the main actor. SwiftUI owns fit, zoom, clipping and pointer geometry.
+private struct DesktopBitmap: UIViewRepresentable {
+    let frames: RemoteDisplayFrames
+    let width, height: Int
+
+    final class Canvas: UIView {
+        private weak var source: RemoteDisplayFrames?
+        private var size: CGSize = .zero
+        private var watch: AnyCancellable?
+
+        @MainActor private final class Pulse: NSObject {
+            weak var canvas: Canvas?
+            @objc func tick(_ link: CADisplayLink) {
+                guard let canvas else { return link.invalidate() }
+                canvas.refresh(link)
+            }
+        }
+
+        private var clock: CADisplayLink?
+        private var pacing = VideoRefresh<CGImage>()
+        private var observed = VideoLayerRate()
+        private var paintSerial: UInt = 0
+        private var lastVideo: CFTimeInterval = 0
+        private var pointer: CGPoint?
+
+        private func stopClock() {
+            clock?.invalidate()
+            clock = nil
+            pacing = VideoRefresh()
+            observed = VideoLayerRate()
+            source?.layerReading = nil
+            lastVideo = 0
+        }
+
+        private func refresh(_ link: CADisplayLink) {
+            guard clock === link else { return }
+            let now = CACurrentMediaTime()
+            if let sample = observed.observe(paintSerial, at: now) {
+                source?.layerReading = sample
+            }
+            if let image = pacing.tick(at: now, interval: link.targetTimestamp - link.timestamp) {
+                paint(image)
+            }
+            if now - lastVideo > 0.10 { stopClock() }
+        }
+
+        private func paint(_ image: CGImage) {
+            guard (layer.contents as AnyObject?) !== image else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.contents = image
+            paintSerial &+= 1
+            CATransaction.commit()
+        }
+
+        private func show(_ frame: PCFrame) {
+            let position = frame.visible ? CGPoint(x: frame.x, y: frame.y) : nil
+            defer { pointer = position }
+            // Input feedback, bitmap patches, and the first frame after a
+            // change of canvas supersede any queued video image immediately.
+            guard frame.isVideoPicture, window != nil else {
+                stopClock()
+                return paint(frame.image)
+            }
+            let now = CACurrentMediaTime()
+            if clock == nil, lastVideo > 0, now - lastVideo < 0.04 {
+                let pulse = Pulse()
+                pulse.canvas = self
+                let link = CADisplayLink(target: pulse, selector: #selector(Pulse.tick(_:)))
+                clock = link
+                link.add(to: .main, forMode: .common)
+            }
+            lastVideo = now
+            if let wait = pacing.remainingUS(at: now) { source?.refresh = (frame.sequence, wait) }
+            if let image = pacing.submit(frame.image, at: now, immediate: pointer != position) { paint(image) }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                stopClock()
+            } else if let frame = source?.frame, size == CGSize(width: frame.image.width, height: frame.image.height) {
+                paint(frame.image)
+            }
+        }
+
+        func bind(_ frames: RemoteDisplayFrames, width: Int, height: Int) {
+            let next = CGSize(width: width, height: height)
+            guard frames !== source || size != next else { return }
+            detach()
+            source = frames
+            size = next
+            watch = frames.updates.sink { [weak self] frame in
+                guard let self else { return }
+                // Never place a post-resize image in the previous input bounds.
+                guard let frame, frame.image.width == width, frame.image.height == height else {
+                    self.stopClock()
+                    self.pointer = nil
+                    self.layer.contents = nil
+                    return
+                }
+                self.show(frame)
+            }
+        }
+
+        func detach() {
+            stopClock()
+            pointer = nil
+            watch?.cancel()
+            watch = nil
+            source = nil
+            layer.contents = nil
+        }
+    }
+
+    func makeUIView(context: Context) -> Canvas {
+        let view = Canvas(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        view.layer.contentsGravity = .resize
+        return view
+    }
+
+    func updateUIView(_ view: Canvas, context: Context) {
+        view.bind(frames, width: width, height: height)
+    }
+
+    static func dismantleUIView(_ view: Canvas, coordinator: ()) { view.detach() }
+}
+#endif
+
+private struct LiveDesktop: View {
+    @ObservedObject var frames: RemoteDisplayFrames
+    let stretch: Bool
+    let zoom: DesktopZoom
+    let pointerSize: PCMobilePointerSize
+
+    var body: some View {
+        if let frame = frames.frame {
+            OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
+                                 cursor: frame.visible ? (frame.x, frame.y) : nil, stretch: stretch,
+                                 zoom: zoom, pointerSize: pointerSize) {
+                #if os(iOS)
+                DesktopBitmap(frames: frames, width: frame.image.width, height: frame.image.height)
+                #else
+                Image(decorative: frame.image, scale: 1).resizable()
+                #endif
+            }
+        }
+    }
+}
+
 struct Desktop: View {
+    #if os(iOS)
+    @State private var controlsMounted = false
+    private var showTools: Bool { controlsMounted || !remote.mode.displays }
+    #else
+    private let showTools = true
+    #endif
     @ObservedObject var remote: Remote
     @State private var draft = ""
     @State private var draftHint = ""
     #if os(iOS)
+    @State private var showDraft = false
+    @Environment(\.sizeCategory) private var textSize
     @State private var draftRequest: UUID?
     @FocusState private var draftFocused: Bool
     #endif
@@ -896,42 +1094,80 @@ struct Desktop: View {
     var body: some View {
         #if HANDY_ENTRY_CHECK && (os(macOS) || targetEnvironment(macCatalyst))
         if checkMobileLayout {
-            MobileControls(remote: remote, stretch: $stretch, statistics: statistics,
-                           textSender: textSender, showStatistics: true, showPad: true)
+            MobileControls(remote: remote, stretch: $stretch, statistics: { statistics },
+                           textSender: { textSender }, expanded: .constant(true),
+                           showStatistics: .constant(true), showPad: .constant(true), showDraft: .constant(false))
         } else { content }
         #else
         content
         #endif
     }
 
+    #if os(iOS)
+    private func portraitLayout(_ size: CGSize) -> PCMobilePortrait? {
+        guard expanded, !stats, !pad, !showDraft, !draftFocused, textSize <= .extraLarge,
+              !stretch, !remote.isTemporary, remote.canInput, remote.mode == .desktop,
+              remote.mobilePointing == .mouse, remote.fileTarget == nil, remote.actionToken == nil,
+              let image = remote.frame?.image else { return nil }
+        return PCMobilePortrait(size: size, width: image.width, height: image.height)
+    }
+    #endif
+
     private var content: some View {
+        #if os(iOS)
+        GeometryReader { area in desktop(portrait: portraitLayout(area.size)) }
+        #else
+        desktop(portrait: nil)
+        #endif
+    }
+
+    private func desktop(portrait: PCMobilePortrait?) -> some View {
         ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
-                OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
-                                     cursor: frame.visible ? (frame.x, frame.y) : nil, stretch: stretch,
-                                     zoom: remote.desktopZoom, pointerSize: remote.pointerSize) {
-                    Image(decorative: frame.image, scale: 1).resizable()
-                }
+                LiveDesktop(frames: remote.displayFrames, stretch: stretch, zoom: remote.desktopZoom,
+                            pointerSize: remote.pointerSize)
+                #if os(iOS)
+                .padding(.top, portrait?.media.minY ?? 0)
+                .padding(.bottom, portrait.map { $0.dock.maxY - $0.media.maxY } ?? 0)
+                .background(Color.black)
+                #endif
                 #if os(macOS)
                 .allowsHitTesting(false)
                 #endif
                 #if os(iOS)
-                if remote.adjustingZoom {
+                if showTools && (remote.adjustingZoom || remote.mode == .view) {
                     let generation = remote.inputGeneration
+                    let editing = remote.adjustingZoom
                     LocalZoomSurface(width: frame.image.width, height: frame.image.height,
                                      stretch: stretch, zoom: remote.desktopZoom) { zoom in
-                        remote.updateZoom(zoom, generation: generation)
+                        if editing { remote.updateZoom(zoom, generation: generation) }
+                        else { remote.zoomFromTouch(zoom, generation: generation) }
                     }
                     .id(generation)
+                    .accessibilityLabel("本机浏览，单指平移，双指缩放")
                 }
                 #endif
-                if remote.canInput && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
+                if showTools && remote.canInput && remote.mode == .desktop && remote.actionToken == nil && remote.fileTarget == nil {
                     #if os(iOS)
-                    MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height,
-                                                         stretch: stretch),
-                                       zoom: remote.desktopZoom, send: remote.routedInput)
-                        .id(remote.inputGeneration)
-                        .accessibilityLabel("桌面，轻点单击，单指拖动，双指滚动")
+                    let generation = remote.inputGeneration
+                    if remote.mobilePointing == .browse {
+                        LocalZoomSurface(width: frame.image.width, height: frame.image.height,
+                                         stretch: stretch, zoom: remote.desktopZoom) { zoom in
+                            remote.zoomFromTouch(zoom, generation: generation)
+                        }
+                        .id(generation)
+                        .accessibilityLabel("本机浏览，单指平移，双指缩放")
+                    } else {
+                        let mouse = remote.mobilePointing == .mouse
+                        MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch),
+                                           zoom: remote.desktopZoom, relativeTouches: mouse, media: portrait?.media,
+                                           zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
+                                           send: remote.routedInput)
+                            .padding(.bottom, portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0)
+                            .id(generation)
+                            .accessibilityLabel(mouse ? "鼠标，单指移动，按稳再拖动，双指轻点右击或滚动，捏合缩放" :
+                                                       "直接触摸，轻点单击，单指拖动，双指滚动")
+                    }
                     #else
                     let generation = remote.inputGeneration
                     PointerSurface(width: frame.image.width, height: frame.image.height,
@@ -952,8 +1188,22 @@ struct Desktop: View {
                     .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             #if os(iOS)
-            MobileControls(remote: remote, stretch: $stretch, statistics: statistics, textSender: textSender,
-                           focusDraft: { draftRequest = $0 }, editingDraft: draftFocused)
+            if showTools {
+                MobileControls(remote: remote, stretch: $stretch, statistics: { statistics }, textSender: { textSender },
+                               focusDraft: { draftRequest = $0 }, editingDraft: draftFocused,
+                               expanded: $expanded, showStatistics: $stats, showPad: $pad,
+                               showDraft: $showDraft, portrait: portrait)
+            } else {
+                Color.clear.allowsHitTesting(false)
+                    .task {
+                        // Give the first bitmap a refresh interval before SwiftUI
+                        // lays out menus. The image stream keeps running. Mount
+                        // controls and touch targets together to avoid tap-through.
+                        do { try await Task.sleep(nanoseconds: 1_000_000_000 / 60) }
+                        catch { return }
+                        if !Task.isCancelled { controlsMounted = true }
+                    }
+            }
             #else
             if remote.canInput && remote.actionToken == nil && remote.fileTarget == nil && (remote.mode == .control || pad) {
                 Trackpad(remote: remote)
@@ -1189,20 +1439,14 @@ struct Desktop: View {
     private var pictureMenu: some View {
         Menu {
             Toggle("显示流量与性能详情", isOn: $stats)
-            if remote.canChangeDisplayRate {
-                Divider()
-                displayRateOptions
-            } else if remote.waitingForDisplay {
-                Text("等待新画面")
-            } else if remote.features?.canReconfigure != true {
-                Text("画面流量上限需在连接前设置")
-            }
+            Divider()
+            SessionPictureOptions(remote: remote, generation: remote.inputGeneration)
         } label: {
             Label("画面", systemImage: "display")
         }
         .fixedSize()
         .accessibilityIdentifier("desktop.picture")
-        .help("流量与性能详情、画面流量上限")
+        .help("画面策略、流量上限与性能详情")
         .measuredForLayoutCheck("session.picture")
     }
     #endif
@@ -1294,6 +1538,9 @@ struct Desktop: View {
 
     private var statistics: some View {
         VStack(alignment: .trailing, spacing: 5) {
+            if let device = remote.sessionDevice {
+                DeviceAppearanceMenu(device: device)
+            }
             #if os(macOS)
             if !rightTiming.isEmpty && remote.mode == .desktop && remote.canInput {
                 Text(rightTiming).font(.caption.monospacedDigit())
@@ -1312,11 +1559,26 @@ struct Desktop: View {
                 Text(verbatim: labels.throughput)
                     .font(.caption.monospacedDigit().bold())
                     .accessibilityIdentifier("desktop.throughput")
+                if let transport = labels.transport {
+                    Text(verbatim: transport)
+                        .font(.caption.monospacedDigit())
+                        .accessibilityIdentifier("desktop.transportRates")
+                        .handyHelp("包含本次会话的画面和输入通道，不含独立传输的文件")
+                }
                 if let frames = labels.frames {
                     Text(verbatim: frames)
                         .font(.caption.monospacedDigit())
                         .accessibilityIdentifier("desktop.frameRates")
                 }
+                #if os(iOS)
+                if let sample = remote.displayFrames.layerReading {
+                    Text(verbatim: String(format: "视频图层 %.1f 次/秒 · 最长间隔 %.0f ms",
+                                          sample.framesPerSecond, sample.longestGapMS))
+                        .font(.caption.monospacedDigit())
+                        .accessibilityIdentifier("desktop.videoLayerRates")
+                        .handyHelp("统计刷新回调之间更换的视频画面，无法测量物理屏幕延迟")
+                }
+                #endif
                 Text("收 \(m.received) B · 发 \(m.sent) B · 待发 \(m.pendingWrites)")
                     .font(.caption.monospacedDigit())
                 Text(verbatim: timing.network)
@@ -1334,6 +1596,9 @@ struct Desktop: View {
                     Text("已协商无损图块压缩 · RGB / zlib")
                         .font(.caption)
                         .accessibilityIdentifier("desktop.dictionaryTiles")
+                }
+                if let policy = labels.policy {
+                    Text(verbatim: policy).font(.caption).accessibilityIdentifier("desktop.picturePolicy")
                 }
                 if let rate = m.requestedRate {
                     Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")

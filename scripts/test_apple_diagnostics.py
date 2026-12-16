@@ -481,6 +481,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     read, write = receiver._read, receiver._write
     proofs, pongs, viewers, configs = [], [], [], []
     check_pc_media = split and os.environ.get("HANDY_PC_REGIONS_FIXTURE") == "1"
+    hints = split and os.environ.get("HANDY_PC_HINTS_FIXTURE") == "1"
     wire = []
     replacement = rotated_loopback_context(folder) if case == "rotated" else None
 
@@ -557,7 +558,7 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     if check_pc_media:
         assert len(viewers) == 2 and {entry[0] for entry in wire} == set(viewers)
         for _, alpn, kind, version in wire:
-            assert alpn == "handy-pc-tiles-v1"
+            assert alpn == ("handy-pc-tiles-hints-v1" if hints else "handy-pc-tiles-v1")
             if kind == b"V":
                 assert version == 1  # No mobile JPEG region.
             if kind == b"H":
@@ -570,7 +571,15 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         # display geometry or change the original rendering strategy.
         initial, change, resumed = configs
         assert initial["tile_codec"] == resumed["tile_codec"] == "dict-v1"
-        assert change == dict({k: v for k, v in initial.items() if k not in ("input", "tile_codec")}, rate_kbps=512)
+        if hints:
+            assert initial.get("device_kind") == resumed.get("device_kind")
+            assert initial.get("device_kind") in {
+                "mac", "macstudio", "macpro", "mini", "imac", "imacpro", "book", "air", "pro", "neo"
+            }
+        else:
+            assert "device_kind" not in initial and "device_kind" not in resumed
+        once = ("input", "tile_codec", "device_kind")
+        assert change == dict({k: v for k, v in initial.items() if k not in once}, rate_kbps=512)
         assert change["adapt"] is False
     if len(expected) >= 2:
         assert len({p["key"] for p in proofs}) == 1
@@ -579,11 +588,12 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         assert len(pongs) >= 5
     if case in ("success", "default_port", "permanent", "drop", "first_frame"):
         rates = {"success": 256, "default_port": 512, "permanent": 1024, "drop": 2048}
-        requested = [(rates.get(case, 4096), "office", "display")]
+        requested = [(rates.get(case, 4096), "auto", "display")]
         if split:
-            requested.append((512, "office", "display"))
+            requested.append((512, "auto", "display"))
         if case == "permanent":
-            requested.append((4096, "office", "display"))
+            requested.append((4096, "auto", "display"))
+        assert all(v["video"] is True for v in configs)
         assert [(v["rate_kbps"], v["strategy"], v["role"]) for v in configs] == requested
     if case not in ("success", "default_port", "permanent", "drop"):
         assert not captures

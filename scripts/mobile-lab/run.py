@@ -12,13 +12,13 @@ from uuid import UUID, uuid4
 
 from bridge import Bridge
 from build import APP, BUNDLE, ROOT, check_output_dir
-from measures import full_video_window, layer_window, live_background, percentile, report, validate
+from measures import MOTION, SMOOTH, click_delivery, full_video_window, layer_window, live_background, peak_rate, percentile, prepared_source, report, startup_pair, startup_transition, startup_window, validate
 
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
 DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
 # seconds after first frame, start (inclusive), end (exclusive)
-CASES = {'link': (2, None, None), 'coding': (66, 2, 65), 'echo': (41, 2, 40),
-         'source60': (18.5, 2, 18), 'trial60': (18.5, 2, 18),
+CASES = {'link': (2, None, None), 'coding': (66, 2, 65), 'echo': (41, 2, 40), 'echo60': (41, 2, 40),
+         'source60': (18.5, 2, 18), **dict.fromkeys(SMOOTH, (18.5, 2, 18)),
          'window': (23.7, 9, 15), 'weak': (29.5, 9, 15), 'full': (19, 2, 18)}
 
 
@@ -162,8 +162,36 @@ def summary(kind, scene, host, app, link, art):
         if scene == 'full':
             info['full8'] = full_video_window(packets, link.down.delivered, link.up.delivered, frames, host['ack'])
         first = packets[0][0]
+        starts = None
+        if scene in MOTION:
+            if (info['fallback'] or (scene == 'full60' and not info['video'])
+                    or any(seq != i for i, (seq, _) in enumerate(host['starts'], 1))):
+                raise ValueError('unverified motion interval')
+            starts = dict(host['starts'])
+            if 'refresh' in host:
+                hints = [ms for t, ms in host['refresh'] if first + begin <= t < first + end]
+                if any(not 0 <= ms <= 16.666 for ms in hints):
+                    raise ValueError('invalid refresh hint')
+                info['refresh_hints'] = len(hints)
+                info['next_refresh_ms'] = [percentile(hints, p) for p in (.5, .95)] if hints else None
+            if not app['sequences'] or app['sequences'][0] != 1:
+                raise ValueError('missing initial UI frame')
+            initial, gap, peak = startup_window(starts[1], frames, first+begin, link.down.delivered)
+            info.update(first_capture_ui_ms=initial, startup_max_ui_gap_ms=gap, session_peak_down_kB_s=peak)
+            sent = {header[0]: p for header, p in zip(host['headers'], packets, strict=True)}
+            info['startup_pair'] = startup_pair(app, starts, sent, first+begin)
+            info['peak_down_kB_s'] = peak_rate(link.down.delivered, first+begin, first+end)
+            info['peak_up_kB_s'] = peak_rate(link.up.delivered, first+begin, first+end)
+            arrival = [(t-starts[seq])*1000 for t, seq in zip(frames, app['sequences'], strict=True)
+                       if first+begin <= t < first+end]
+            if not arrival or min(arrival) < 0:
+                raise ValueError('incomplete capture to UI interval')
+            info['capture_ui_ms'] = [percentile(arrival, q) for q in (.5, .95)]
         if 'layers' in app:
-            info['layers'] = layer_window(frames, app['sequences'], app['layers'], first+begin, first+end)
+            info['layers'] = layer_window(frames, app['sequences'], app['layers'], first+begin, first+end,
+                                          starts=starts)
+            if scene in MOTION:
+                info['transition'] = startup_transition(app, sent, first, first+begin)
         acks = [v for t, v in host['ack'] if first+begin <= t < first+end]
         info.update(ack_ms=[percentile(acks, q) for q in (.5, .95)],
                     ack_s=round(len(acks)/(end-begin), 3))
@@ -178,6 +206,8 @@ def summary(kind, scene, host, app, link, art):
             info[key] = [percentile(values, q) for q in (.5, .95)]
         if info['pixels_s'] <= 0 or info['accepted_s'] <= 0 or not acks or not info['down_kB_s']:
             raise ValueError('empty sampling window')
+    if scene == 'echo60':
+        info['input_host_ms'] = click_delivery(app['click_sent'], host['click_applied'], app['arrive_ms'])
     for key in ['arrive_ms', 'echo_ms']:
         if app[key]:
             info[key] = [percentile(app[key], q) for q in (.5, .95, 1)]
@@ -199,20 +229,31 @@ def measurement_host(path, scene, host_folder):
         if (base == path or (base/'device').exists()
                 or (base/'scene.json').read_bytes() != (path/'scene.json').read_bytes()):
             raise ValueError('use a second idle host folder with the same scene metadata')
-    host = base/('host60' if scene == 'trial60' else 'host')
+    host = base/('host60' if scene in ('echo60', *SMOOTH) else 'host')
     if not host.is_file() or host.is_symlink() or not os.access(host, os.X_OK):
         raise ValueError('build the requested host in its private directory first')
     return host
 
 
-async def measure(path, directory, kind, scene, device, *, binary, layers=False):
+def prepared_raster(height, app):
+    expected = [height * 16 // 9, height]
+    if height not in (720, 900, 1080) or app.get('raster') != expected:
+        raise ValueError('decoded dimensions do not match requested output')
+    return expected
+
+
+async def measure(path, directory, kind, scene, device, *, binary, layers=False, prepared=False,
+                  prepared_height=1080):
     nonce = str(uuid4())
     container = Path(sim('get_app_container', device, BUNDLE, 'data'))
     if not container.is_absolute() or device not in container.parts or not container.is_dir():
         raise RuntimeError('Unexpected simulator application directory')
     tmp = container/'tmp'/nonce
     seconds = CASES[scene][0]
-    host = await asyncio.create_subprocess_exec(binary, directory, scene, nonce)
+    options = ['--prepared-motion'] if prepared else []
+    if prepared and prepared_height != 1080:
+        options.append(str(prepared_height))
+    host = await asyncio.create_subprocess_exec(binary, directory, scene, nonce, *options)
     launched = False
     try:
         listener = await rendezvous(host, directory)
@@ -221,6 +262,7 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False)
             # Keep the viewer and final static digest identical across coding runs.
             viewer = 'coding' if scene in ('source60', 'trial60') else scene
             env = {**os.environ, 'SIMCTL_CHILD_LAB_NONCE': nonce, 'SIMCTL_CHILD_LAB_SCENE': viewer,
+                   'SIMCTL_CHILD_LAB_HEIGHT': str(prepared_height),
                    'SIMCTL_CHILD_LAB_LAYERS': '1' if layers else '0',
                    'SIMCTL_CHILD_LAB_DURATION': str(seconds), 'SIMCTL_CHILD_LAB_PORT': str(link.local),
                    'SIMCTL_CHILD_LAB_LEAF': listener['leaf']}
@@ -240,14 +282,22 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False)
         raise RuntimeError('lab host stopped')
     if layers != ('layers' in app):
         raise ValueError('simulator sampling mode does not match this run')
-    return summary(kind, scene, load(directory/'host.json'), app, link, load(path/'scene.json'))
+    report = load(directory/'host.json')
+    source = prepared_source(scene, prepared, report.get('source_rgb_sha256'))
+    if prepared:
+        source['raster'] = prepared_raster(prepared_height, app)
+    return {**summary(kind, scene, report, app, link, load(path/'scene.json')), **source}
 
 
-def run(path, kind, action, *, layers=False, host_folder=None):
+def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, prepared_height=1080):
+    if prepared_height not in (1080, 900, 720) or (prepared_height != 1080 and not prepared):
+        raise ValueError('smaller rasters require --prepared-motion with a supported output size')
+    if prepared and action != 'full60':
+        raise ValueError('prepared motion requires full60')
     if host_folder is not None and action not in CASES:
         raise ValueError('alternate hosts are for measurements only')
-    if layers and action not in ('source60', 'trial60'):
-        raise ValueError('layer sampling requires the 60 Hz code scene')
+    if layers and action not in ('source60', *SMOOTH):
+        raise ValueError('layer sampling requires a 60 Hz source')
     if action == 'new':
         return new(path, kind)
     if action == 'dispose':
@@ -268,7 +318,8 @@ def run(path, kind, action, *, layers=False, host_folder=None):
     binary = measurement_host(path, action, host_folder)
     with tempfile.TemporaryDirectory(dir=path, prefix='run-') as tmp:
         directory = Path(tmp)
-        result = asyncio.run(measure(path, directory, kind, action, device, binary=binary, layers=layers))
+        result = asyncio.run(measure(path, directory, kind, action, device, binary=binary,
+                                     layers=layers, prepared=prepared, prepared_height=prepared_height))
     if host_folder is not None:
         result['alternate_host'] = True
     line = json.dumps(result, ensure_ascii=False)
@@ -283,9 +334,13 @@ if __name__ == '__main__':
     parser.add_argument('path', type=Path)
     parser.add_argument('kind', choices=DEVICES)
     parser.add_argument('action', choices=['new', 'boot', 'install', *CASES, 'dispose'])
-    parser.add_argument('--layers', action='store_true', help='sample layer image identity on the 60 Hz code scene')
+    parser.add_argument('--layers', action='store_true', help='sample layer image identity on a 60 Hz source')
+    parser.add_argument('--prepared-height', type=int, choices=(1080, 900, 720), default=1080,
+                        help='pre-scale the prepared Apple video before opening the connection')
+    parser.add_argument('--prepared-motion', action='store_true', help='use the Windows 16-frame source for full60')
     parser.add_argument('--host-folder', type=Path, help='use another private build with identical scene metadata')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(check_output_dir(args.path), args.kind, args.action, layers=args.layers, host_folder=args.host_folder)
+        run(check_output_dir(args.path), args.kind, args.action, layers=args.layers,
+            host_folder=args.host_folder, prepared=args.prepared_motion, prepared_height=args.prepared_height)

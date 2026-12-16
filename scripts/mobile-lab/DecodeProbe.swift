@@ -7,6 +7,17 @@ public final class DecodeProbe: @unchecked Sendable {
     public static let shared = DecodeProbe()
     private let lock = NSLock()
     private var records: [[Double]] = []
+    private var received: [[Double]] = []
+
+    func fragment(_ data: Data) {
+        // F, V and H share the final-fragment flag and big-endian sequence.
+        guard data.count >= 6, data[data.startIndex + 1] & 2 != 0 else { return }
+        let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+        let number = data.dropFirst(2).prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        lock.lock()
+        received.append([now, Double(number)])
+        lock.unlock()
+    }
 
     func decoded(_ sequence: UInt32, duration: Double) {
         let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
@@ -15,10 +26,10 @@ public final class DecodeProbe: @unchecked Sendable {
         lock.unlock()
     }
 
-    public func snapshot() -> [[Double]] {
+    public func snapshot() -> (decoded: [[Double]], received: [[Double]]) {
         lock.lock()
         defer { lock.unlock() }
-        return records
+        return (records, received)
     }
 }
 #endif

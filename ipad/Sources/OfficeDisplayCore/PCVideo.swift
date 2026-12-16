@@ -97,10 +97,58 @@ struct AVCAccessUnit {
     }
 }
 
+/// A bounded set of output surfaces shared with Core Animation. A live
+/// image (including a crop or the base for later patches) retains its own
+/// surface. Leave larger desktops and exhausted pools on the bitmap path.
+final class PCVideoRasters {
+    private let pool: CVPixelBufferPool
+    private let width, height: Int
+    private let color = CGColorSpaceCreateDeviceRGB()
+    private let limits = [kCVPixelBufferPoolAllocationThresholdKey: 4] as CFDictionary
+
+    init?(width: Int, height: Int) {
+        guard (1...4096).contains(width), (1...4096).contains(height),
+              width * height <= 1920 * 1080 else { return nil }
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [String: Any]
+        ]
+        var pool: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool) == kCVReturnSuccess,
+              let pool else { return nil }
+        self.pool = pool
+        self.width = width
+        self.height = height
+    }
+
+    func image(_ write: (UnsafeMutableRawPointer, Int) throws -> Void) rethrows -> CGImage? {
+        var buffer: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limits, &buffer) == kCVReturnSuccess,
+              let buffer, CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+              CVPixelBufferGetWidth(buffer) == width, CVPixelBufferGetHeight(buffer) == height,
+              CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return nil }
+        do {
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            let stride = CVPixelBufferGetBytesPerRow(buffer)
+            guard stride >= width * 4, stride <= CVPixelBufferGetDataSize(buffer) / height,
+                  let address = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+            try write(address, stride)
+        }
+        CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, color, .shouldPropagate)
+        var image: CGImage?
+        guard VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) == noErr,
+              let image, image.width == width, image.height == height else { return nil }
+        return image
+    }
+}
+
 final class PCVideoDecoder {
+    private let rasters: PCVideoRasters?
     private let format: CMVideoFormatDescription
     private let session: VTDecompressionSession
     private let width, height: Int
+    private let sps, pps: Data
     private(set) var hardware: Bool?
     private var conversion = vImage_YpCbCrToARGB()
 
@@ -121,6 +169,8 @@ final class PCVideoDecoder {
         guard result == noErr, let description else { throw invalid }
         let dimensions = CMVideoFormatDescriptionGetDimensions(description)
         guard dimensions.width == width + width % 2, dimensions.height == height + height % 2 else { throw invalid }
+        self.sps = sps
+        self.pps = pps
         self.width = width
         self.height = height
         format = description
@@ -137,6 +187,7 @@ final class PCVideoDecoder {
             decoderSpecification: specification as CFDictionary, imageBufferAttributes: attributes as CFDictionary,
             outputCallback: nil, decompressionSessionOut: &created) == noErr, let created else { throw invalid }
         session = created
+        rasters = PCVideoRasters(width: Int(dimensions.width), height: Int(dimensions.height))
         VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         // The Windows PyAV RGB -> yuv420p path uses video-range BT.601, also for HD.
         // Avoid implicit display-profile and resolution-dependent RGB conversion.
@@ -148,6 +199,12 @@ final class PCVideoDecoder {
     }
 
     deinit { VTDecompressionSessionInvalidate(session) }
+
+    // A complete IDR resets prediction itself. Compare the unpadded viewport too:
+    // neighboring odd and even desktop sizes can have the same coded dimensions.
+    func acceptsRestart(_ unit: AVCAccessUnit, width: Int, height: Int) -> Bool {
+        unit.isIDR && width == self.width && height == self.height && unit.sps == sps && unit.pps == pps
+    }
 
     func decode(_ unit: AVCAccessUnit, width: Int, height: Int) throws -> CGImage {
         let invalid = PCDecoder.Failure.video
@@ -202,15 +259,26 @@ final class PCVideoDecoder {
                                  rowBytes: CVPixelBufferGetBytesPerRowOfPlane(pixels, index))
         }
         var luma = try plane(0), chroma = try plane(1)
-        guard let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
-              let data = canvas.data else { throw invalid }
-        var output = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w),
-                                  rowBytes: canvas.bytesPerRow)
-        guard vImageConvert_420Yp8_CbCr8ToARGB8888(&luma, &chroma, &output, &conversion,
-                [1, 2, 3, 0], 255, vImage_Flags(kvImageNoFlags)) == kvImageNoError,
-              let image = canvas.makeImage() else { throw invalid }
+        // Use the same explicit BT.601 conversion for pooled surfaces
+        // and for the fallback. Never wait for an image held by the UI.
+        func write(_ data: UnsafeMutableRawPointer, _ stride: Int) throws {
+            var output = vImage_Buffer(data: data, height: vImagePixelCount(h), width: vImagePixelCount(w),
+                                       rowBytes: stride)
+            guard vImageConvert_420Yp8_CbCr8ToARGB8888(&luma, &chroma, &output, &conversion,
+                    [3, 2, 1, 0], 255, vImage_Flags(kvImageNoFlags)) == kvImageNoError else { throw invalid }
+        }
+        let image: CGImage
+        if let pooled = try rasters?.image(write) {
+            image = pooled
+        } else {
+            guard let canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+                  let data = canvas.data else { throw invalid }
+            try write(data, canvas.bytesPerRow)
+            guard let snapshot = canvas.makeImage() else { throw invalid }
+            image = snapshot
+        }
         if image.width == width && image.height == height { return image }
         guard let cropped = image.cropping(to: CGRect(x: 0, y: 0, width: width, height: height)),
               cropped.width == width, cropped.height == height else { throw invalid }

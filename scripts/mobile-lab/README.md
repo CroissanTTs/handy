@@ -97,6 +97,9 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone window
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone weak
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone coding
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone echo
+# 60 Hz 点击对照。若同一轮已生成 host60，省略下一行。
+nice -n 15 "$py" -B "$lab/build.py" trial60 "$folder"
+nice -n 15 "$py" -B "$lab/run.py" "$folder" phone echo60
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone full
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone dispose
 ```
@@ -105,9 +108,9 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone dispose
 
 当前实验包要求两端协商 `handy-pc-tiles-v1` 并使用 `dict-v1`。若要逐项复现普通 PNG 路径的构建 39 基线，请使用提交 `57a87ed` 中同一目录的脚本及其对应业务代码。
 
-## 可选的 60 Hz 代码页对照
+## 30 与 60 帧上限的代码页对照
 
-先完成上方素材与两端探针构建。另在空闲时执行一次 `nice -n 15 "$py" -B "$lab/build.py" trial60 "$folder"`。它仅修改私有目录里的一份 `MacFrameWindow.swift`，另存为 `host60`。正式上限改变时构建会拒绝套用旧实验。不要把这个探针打入候选包。
+先完成上方素材与两端探针构建。另在空闲时执行一次 `nice -n 15 "$py" -B "$lab/build.py" trial60 "$folder"`。构建 49 起，`host60` 选择与真实主屏共享相同的 `.smooth`，`host` 继续用 `.standard` 作为 30 帧对照。两者不再替换发送上限的源码。不要把这个探针打入候选包。
 
 在已安装回环应用的唯一实验模拟器上，先后执行以下两项。等上一项完成，且负载恢复后再执行下一项。按正常步骤销毁设备。
 
@@ -116,7 +119,7 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone source60
 nice -n 15 "$py" -B "$lab/run.py" "$folder" phone trial60
 ```
 
-两项都按 [Android 0.14 的 60 Hz 代码页](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md#加密链路实测)设置。代码页每秒 8 个字符、60 个图标相位，光标隐藏，首次接收后运行 18.5 秒，按首包发出后的 2–18 秒计。接收器按采集时刻选择当前内容，不排队补发旧相位。共用同一查看端和静态区摘要。前者使用正式 30 次/秒发送上限，后者临时改为 60。记录实际生成时钟 `source_hz`、运行时发送上限 `fps_limit` 和 `experimental`。主机和汇总脚本都检查上限。任何一处不符即拒绝结果。查看端的 `accepted_s` 不计入实际屏幕刷新率。
+两项都按 [Android 0.14 的 60 Hz 代码页](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md#加密链路实测)设置。代码页每秒 8 个字符、60 个图标相位，光标隐藏，首次接收后运行 18.5 秒，按首包发出后的 2–18 秒计。接收器按采集时刻选择当前内容，不排队补发旧相位。共用同一查看端和静态区摘要。前者用 30 次/秒上限，后者用 60。命令名 `trial60` 来自旧版试验，便于继续读取以往记录。记录实际生成时钟 `source_hz`、运行时发送上限 `fps_limit` 和 `experimental`。主机和汇总脚本都检查上限。任何一处不符即拒绝结果。查看端的 `accepted_s` 不计入实际屏幕刷新率。
 
 ### 观察应用图层
 
@@ -140,12 +143,41 @@ nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" coding
 nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" source60
 ```
 
-如果还需放宽上限的对照，按上一节另行构建 `trial60` 临时主机，将最后一条的 `source60` 换成 `trial60`。默认与实验二进制分开。汇总仅写入本轮私有目录的 `clock.jsonl`，同次临时证明、帧时间戳和身份在结束时清理。三个场景都播放合成代码页约 18.5 秒，从首个媒体包写完起取第 2–18 秒。往返额外增加 4 ms，下行 10 Mbps，媒体上限 4096 kbps。
+如需 60 帧上限的代码页对照，按上一节另行构建 `trial60`，将最后一条的 `source60` 换成 `trial60`。两档二进制分开。汇总仅写入本轮私有目录的 `clock.jsonl`，同次临时证明、帧时间戳和身份在结束时清理。三个场景都播放合成代码页约 18.5 秒，从首个媒体包写完起取第 2–18 秒。往返额外增加 4 ms，下行 10 Mbps，媒体上限 4096 kbps。
 
 - `pixels_s` 与 `decoded_s` 分别按发送完成和解码回调计数。相同时间窗内可能相差一帧。只比较同一素材频率、同一发送上限的多轮结果。
 - `capture_ms` 观察合成画面生成，`encode_ms` 观察编码，`ack_ms` 记录确认往返。每项给出中位数与 P95。`work_over_period` 统计生成加编码超过一帧周期的次数。没有合成画面就没有可计入的编码耗时。
 - `requested_ms` 和 `wake_late_ms` 记录活动发送期间请求的等待时间、超过该时间后回到主执行器的耗时，含系统调度。`late_over_sixth` 是额外耗时超过帧周期六分之一的次数。长时间限速、闲置和断线重试不计入此计时。
 - `max_gap_ms` 是窗口内最长无图像发出的间隔，包含两端边界。`skipped_session` 和 `peak_session` 分别是整个会话的未生成新包次数与未确认画面包峰值，包含预热阶段。没有新包可能是画面未变，不能当作网络丢包。
+
+### 同一窗口测全屏视频、滚动和拖动
+
+构建 49 复用上述素材、`trial60` 主机和 `sink` 解码端。每条命令单独执行。需要测模拟器图层时，单独安装上面的移动实验包，用 `run.py` 代替 `clock_loop.py`，在场景名前加 `phone` 或 `pad`，最后加 `--layers`。仅在本轮专用设备内操作，两种机型依次测。
+
+```sh
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" full60
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" scroll60
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" drag60
+```
+
+三项都使用 1920 × 1080、60 Hz 合成源、自动平衡、4096 kbps、附加 4 ms 往返与 10 Mbps 下行，观察首包写出后第 2 至 18 秒。全屏视频沿用 30 Hz 场景的纹理与轨迹，按 60 Hz 计算位置，保持运动速度。滚动每相位纵移 9 像素，拖动在静止桌面上移动 1024 × 640 的编辑器片段。它们只覆盖发送、传输和接收路径，不包含真实采集或远端鼠标事件。
+
+- `down_kB_s` 是同一时窗内各条 TLS 连接下行总量除以时长。`peak_down_kB_s` 是其中任意连续一秒的最高下行量。单位为十进制 KB/s，包含 TLS 开销，未计 IP、TCP 头部与无线链路重传。
+- 启动单列。无界面端用 `first_capture_decode_ms` 记录首次合成开始到解码耗时，模拟器用 `first_capture_ui_ms` 记录到主线程接收耗时，均不含配对。`startup_max_decode_gap_ms` 和 `startup_max_ui_gap_ms` 统计前两秒内开始的最长相邻帧间隔，包含跨过第 2 秒的间隔。`session_peak_down_kB_s` 覆盖从建连到结束的全部回环下行，包含配对与首屏。不能用去掉启动阶段的稳态峰值代替它。
+- 按帧序号对应合成开始、解码和确认。无界面端 `capture_decode_ms`、`capture_ack_ms` 分别到完整解码、主机收到解码回执为止，均给出中位数和 P95。`decode_gap_ms` 同样统计相邻解码间隔，`max_decode_gap_ms` 单列最长间隔。
+- 模拟器的 `capture_ui_ms` 计到主线程接收。同一帧在本应用图层首次被观察到的时刻用于计算 `layers.capture_layer_ms`。缺少基线或任一刷新点无法识别时，图层帧率与图层时延留空。以上指标都不能证明真机触摸至可见反馈低于 30 ms。
+- 用同一场景的流量、延迟和每秒不同画面数检查目标。60 Hz 源、配置上限、网络往返、代码页峰值都不能代替持续视频的显示帧率及交互时延。
+
+### 单独测鼠标移动回显
+
+```sh
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" pointer60
+```
+
+仅使用无界面端。通过临时密钥建立分路会话，在 1920 × 1080 静态画面上以 60 Hz 目标发送带唯一横坐标的移动。主机只更新内存里的指针，复用同一张底图，不向系统注入事件。收发端共用本机单调时钟，仍使用 4 ms 附加往返、10 Mbps 下行和相同的 2–18 秒窗口。
+
+- `moves_s` 与 `cursor_echo_s` 分别是实际发送和收到的不同位置数。每个通过输入通道发出的坐标都须到达主机。两个位置落在同一个采样间隔时只回传较新的位置，`coalesced` 计入未单独回传的数量，`max_cursor_gap_ms` 记录最长停顿。画面像素更新应为零。
+- `input_host_ms` 从提交输入计到主机应用位置，`input_echo_ms` 计到控制端收到同一坐标。各报中位数和 P95。后者只包含有对应回显的样本，必须同时看合并数量。两者都不含物理触摸、系统注入或屏幕显示。
 
 ## 不开模拟器比较 Windows PC 发送与 Mac 发送
 
@@ -161,16 +193,42 @@ nice -n 15 "$py" -I -B scripts/check-apple-windows.py --rc14-clock "$folder" sou
 - 每次从首个媒体包发送完成起取第 2–18 秒。按发送完成、收到像素并解码、主机收到确认三个时刻分别计数，采样边界处会有差异。确认等待按 Windows 原脚本从进入媒体写入到收到确认计时，包含写入与解码。与 Mac 的计时点略有差别。最大积压覆盖整次会话。结果追加至实验目录的 `windows-clock.jsonl`，不保存验证码、临时身份或逐包日志。
 - 测量包括 Python 在 macOS 上的调度、合成图像拼合、编码和 Swift 解码，不能外推到 Windows 系统采集、Android 绘制或 iOS 模拟器。不同发送上限应单列。与 Windows 原有 Android 指标对照时还要核对客户端协议和计时窗口。
 
+## 对照 Windows 0.15 PC 的办公、自动、视频与仅显示
+
+使用已审阅的 Windows 0.15 RC 1（`0fd6eac`）和本地回环依赖。应用与主机都使用临时身份，输入为固定合成内容。先按上文准备新的 `assets` 或 `portable` 素材、构建 `mobile` 并在独占的 Handy 模拟器上执行 `new` 与 `install`。一次选一条，检查负载后再运行下一条，结束后执行同一设备的 `dispose`。不向正式应用或设备发送事件。
+
+```sh
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" office --prepared-motion
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --prepared-motion
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" view --prepared-motion
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" video --prepared-motion
+```
+
+- `auto` 不覆写启动策略或上限。仅显示 `view` 只改工作模式，断言首条配置 `input=false`、不建立副通道，模拟文字被拒绝。其余场景使用显示与控制。四项都核对 `pc_auth`、`adaptive-v4`、`dict-v1`、真实 ALPN、配置次数、机型、回退和模拟输入。
+- `--prepared-motion` 使用 Windows [video_path_probe](https://github.com/CroissanTTs/handy/blob/6016b9e/tests/video_path_probe.py) 的 16 帧往返顺序，首帧和末帧不重复。去掉该选项则采用逐次生成、与 Mac 的 `full60` 同相位公式的运动。两者不能直接合并统计。
+- 复测 [W-028](../../docs/collaboration/apple-windows-video.md) 时在 `auto`、`view` 和 `video` 的命令末尾追加 `--pc-cadence`，只切换到已审阅的候选 `297007b`，保留 `--prepared-motion`。另行测弱网可以追加 `--weak-link`，此时附加 RTT 180 ms，共享下行 1800 kbps。不要混用两种链路的数据。
+- 在任一 `--rc15` 系列命令末尾加 `--rc15-2` 使用 [Windows 0.15 RC 2](https://github.com/CroissanTTs/handy/blob/699c496/docs/release-0.15.0-rc.2.md)，固定源码 `699c496`。未指定时继续复现 RC 1。发布版与单项改动候选不能同时指定。
+- [Windows 0.15 RC 3](https://github.com/CroissanTTs/handy/blob/47a377b4/docs/release-0.15.0-rc.3.md) 用 `--rc15-3` 固定源码 `f677822`。复测启动与图层间隔可用 `--rc15-video-mobile "$folder" auto --prepared-motion --rc15-3`。同一设备再加 `--weak-link` 复测积压和限带宽。每组重新建会话，分别记录启动 2 秒内的预览、视频和最长停顿，以及稳定窗口的最长换图间隔。
+- [Windows 0.15 RC 4](https://github.com/CroissanTTs/handy/blob/4e0095b/docs/release-0.15.0-rc.4.md) 用 `--rc15-4` 固定源码 `4e0095b`。W-030 的弱网优先使用 `--rc15-video-mobile "$folder" auto --prepared-motion --weak-link --rc15-4`。把 `capture_origin.write_ms` 加到 `transition` 的各个时间点，可以换算成从首次采集开始的耗时。最长间隔是时长，无需加偏移。`capture_origin.ack_ms` 直接从首次采集起算。`ack_offset` 为零时首张画面有独立确认，大于零时首个确认覆盖多张。
+- 相同 iPad 模拟器上另跑 `nice -n 19 "$py" -B "$lab/run.py" "$folder" pad full60 --layers --prepared-motion`，使用 Mac 的 `host60` 和同样的 16 幅图。iPhone 改用 `phone`。两端分别在开会话前生成图像，每份约 127 MiB，依次运行。合成素材取每帧从上到下的 RGB 字节，按第 0 至 15 张串联，计算 SHA-256。两端都以 `source_rgb_sha256` 记录摘要，校验失败则不接受该次结果。和不加该选项的长轨迹分开记录。
+- 在上条 Mac 发送命令后追加 `--prepared-height 900` 或 `--prepared-height 720`，可以单独量化减少像素后编码至图层的变化。默认 1080。仅用于 `full60 --prepared-motion`。先计算同一份 1080p 原图摘要，再等比缩小，预处理不计入稳态时间。模拟器逐帧核对实际尺寸，汇总的 `raster` 为接收宽高。它不包含 ScreenCaptureKit 采集或实机缩放开销。缩小后的图像与原图分开记录。使用更新前编译的实验程序需要重编 `trial60` 和移动测试应用。
+- 如要对照图层刷新，报告 `refresh_hints` 和 `next_refresh_ms`。前者是接受的刷新提示数，后者是相对下一次刷新回调的预计等待（中位数、P95）。只在协商了可选能力时有意义。另看 `layers.distinct_s`、`layers.capture_layer_ms` 和 `layers.max_layer_gap_ms`。这些来自窗口图层观测。独立观察器和统计页的滚动数值取样起点不同，不能直接替代物理屏幕数据。
+- 对照 [W-029](../../docs/collaboration/apple-windows-video.md) 时，单独启动两次自动 4096。观察 `transition`，从首个媒体片段写完开始，取前 2 秒。单片 V1 的起点即预览写完。按相同序号列出预览和首个 H 的写完、收齐、解码完成、界面接收、刷新时看到图像的毫秒偏移。未在窗口内观测到的阶段为 `null`，不借用后续帧。另看图层首次出现视频、第一次换图和最长间隔。间隔从第一张开始，右侧截到窗口结束。开头等待不计入相邻间隔。
+- 将 `--pc-cadence` 替换为 `--pc-preview` 可对照启动候选 `b0aec37`。在移动端的视频和运动测试中，`startup_pair` 回查界面接收最长启动间隔两端的同一对序号。依次记录采集、写完、收全、解码、界面的时间差及媒体类型和字节数，`skipped` 表示两个界面序号之间还有多少次媒体更新。包含跨过稳定窗口起点的间隔，不能用稳定均值盖过首屏后的停顿。
+- 对完整画面写完、末包收全、解码完成和图层换图分别统计大于 30 ms 的间隔，窗口两端按交集长度计。一次上游停顿可能影响多个阶段。同一阶段只有前后两次更新，无法仅凭次数差确定卡顿原因。
+- [W-027 的结果](../../docs/collaboration/apple-windows-video.md)按首个媒体包写完后第 2 秒至第 18 秒前统计。TLS 代理附加 RTT 4 ms，共享下行 10 Mbps。分包按各自写完时间计费，画面只计完整的有图更新。接收按末分片进入媒体解码前计时。由解码提交、界面接收、图层换图到回执分别计数。图层由 CADisplayLink 定时取样。ACK 从主机末包入队到收到确认，不代表屏幕响应。统计追加在实验目录的 `windows-video.jsonl`。
+- 只测解码时，在没有设备记录的独立实验目录用同样的素材并构建 `sink`。将上面的选项换为 `--rc15-video`，仅支持 `office`、`auto`、`video`，不产生真实界面或图层数据。
+
 ## 用同一台模拟器检查 Windows 接收端
 
-只验证 Windows 时，无需准备合成素材、测量程序或正式配对。需要仓库内已有 Windows 0.14 RC 1 的固定源码 `ef2c237` 和回环测试依赖。先确认没有其他模拟器、构建和测试正在运行。每条完成后再运行下一条。若中间步骤失败，仍用同一目录和机型执行最后一条，释放本次虚拟设备。
+只验证 Windows 时，无需准备合成素材、测量程序或正式配对。需要仓库内已有 Windows 0.15 RC 1 的固定源码 `0fd6eac` 和回环测试依赖。下例用 `--rc15-mobile`，还会核对独立控制通道的重连。换成 `--rc14-mobile` 则检查 0.14 RC 1 的 `ef2c237`。先确认没有其他模拟器、构建和测试正在运行。每条完成后再运行下一条。若中间步骤失败，仍用同一目录和机型执行最后一条，释放本次虚拟设备。
 
 ```sh
 py=.venv/apple/bin/python
 lab=scripts/mobile-lab
 folder=$(nice -n 15 "$py" -B "$lab/build.py" new)
 nice -n 15 "$py" -B "$lab/run.py" "$folder" pad new
-nice -n 15 "$py" -B scripts/check-apple-windows.py --rc14-mobile "$folder"
+nice -n 15 "$py" -B scripts/check-apple-windows.py --rc15-mobile "$folder"
 nice -n 15 "$py" -B "$lab/run.py" "$folder" pad dispose
 ```
 
@@ -237,6 +295,7 @@ nice -n 15 "$folder/quality" "$folder" full 4096
 - 统计窗以首个媒体包写完为零点，含起点不含终点。`coding` 取 2–65 秒，并保留 `motion30` 的 2–18 秒。`echo` 取 2–40 秒，81 对交替左右键在发送后等到指定颜色再继续。`window` 和 `weak` 在第 8 至 15 秒播放 640 × 360 视频，取 9–15 秒。`full` 保留构建 39 使用的 2–18 秒，另用 `full8` 记录[Windows 0.14 RC 1 明确的 2–10 秒](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md#加密链路实测)。此处持续播放全屏视频，没有验证 Windows 的后续场景切换。视频窗口是源素材区域，Apple 没有宣告 Android 区域视频能力。
 - `initial_ms` 从确认指纹开始到首张画面进入主线程。`pair_to_first_ms` 另含本轮合成配对。`pixels_s` 仅计有像素的 F、V、H 消息，排除只有光标的 24 字节包。`accepted_s` 是进入界面回调的更新数。`ack_s` 为主机收到的有效确认。三个事件各按自己的时间落窗。
 - `media_kB_s` 为媒体包，`down_kB_s` 和 `up_kB_s` 为转发的 TLS 字节，每 kB 按 1000 字节。`synthetic_ms` 为合成图生成，`encode_ms` 含差分策略，`decode_ms` 为解码，`to_ui_ms` 为解码后至主线程，`ack_ms` 含传输和查看器处理。这些数组依次列中位数和 95 分位。分位数采用最近秩。
+- `echo60` 保留 `echo` 的 81 对交替左右键和 41 秒时长，改用 60 Hz 合成桌面和 60 Hz 主机上限。画面持续变化，不代表静止节流。额外记录应用开始提交输入到本机测试主机处理完对应抬键的 `input_host_ms`，列出中位数、P95 和最大值。逐一核对主机收到的顺序和颜色到达时间，仅输出汇总。
 - `arrive_ms` 是操作开始到界面回调收到目标色，`echo_ms` 是到应用窗口取样命中，两者额外列最大值。窗口取样会引入开销和轮询误差，不能等同物理屏幕刷新、手指到屏幕延迟或 Android 自然绘制回调。
 - [构建 40 汇总](../../docs/benchmarks/apple-mobile-40.json)里的 `source_rgb_sha256` 只含合成原图摘要。`coding_static`、`window_static`、`window_outside` 分别取 `scene.json` 的 `static`、`windowStatic`、`outside`。先对照 Pillow 版本、字体和三个摘要，再比较不同主机。摘要一致仍不保证动效时刻和渲染耗时相同。
 - `static_exact` 取结束时的已解码 RGB 画布，排除顶部 68 行和第 544 至 607 行，以 SHA-256 核对 1,820,160 个像素。持续输入期间和视频停止后分别判断。结果为 false 仍保留以便定位，脚本成功退出只说明取样有效。

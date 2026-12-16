@@ -5,17 +5,21 @@ import Foundation
 /// with its own TLS verification, signed challenge, decoder, input state and ACK sequence.
 @MainActor
 public final class PCConnection {
+    /// Optional local display observation. No wall time or device identity leaves the viewer.
+    public var timeToRefreshUS: ((UInt32) -> Int?)?
     private let host: String
     private let port: UInt16
     private let pin: String?
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
-    private let strategy: PCStrategy
+    private var strategy: PCStrategy
     private var rate: PCDisplayRate
     private var supportsRateChanges = false
+    private var supportsStrategyChanges = false
     private let preference: PCPathPreference
     private let split: Bool
+    private let deviceKind: PCDeviceKind?
     private let limits: PCStartLimits
     private let progress: (PCStep) -> Void
     private let certificateChanged: (PCFingerprintChange) -> Void
@@ -39,6 +43,7 @@ public final class PCConnection {
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
                 strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
                 preference: PCPathPreference = .system, split: Bool = true,
+                deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false,
                 validateBinding: (() -> Bool)? = nil,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
                 certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
@@ -53,6 +58,12 @@ public final class PCConnection {
         self.rate = rate
         self.preference = preference
         self.split = split
+        // A Mac running the previous listener closes TLS if a v3-only client
+        // offers an unknown ALPN and there is no common protocol. Use plain v3
+        // until this pinned host actually negotiated hints in a display session.
+        // A failed handshake must never cause a second, downgraded attempt.
+        let compatible = mode.offersSplit(enabled: split, pair: pair) || knownV3Hints
+        self.deviceKind = !pair && pin != nil && compatible ? deviceKind : nil
         self.limits = limits
         self.progress = progress
         self.certificateChanged = certificateChanged
@@ -88,6 +99,16 @@ public final class PCConnection {
         return true
     }
 
+    @discardableResult
+    public func requestDisplayStrategy(_ value: PCStrategy) -> Bool {
+        guard ready, !stopped, !pair, mode.displays, mode == .view || !inputPaused,
+              supportsStrategyChanges, value != strategy, value == .office || rate.rawValue >= 1024,
+              let session else { return false }
+        strategy = value
+        session.requestDisplayRate(rate, strategy: value)
+        return true
+    }
+
     public func releaseInputs() { session?.releaseInputs() }
 
     /// Invalidate callbacks before releasing the socket, including when the app goes into the background.
@@ -110,6 +131,7 @@ public final class PCConnection {
         generation = UUID()
         ready = false
         supportsRateChanges = false
+        supportsStrategyChanges = false
         display?.close()
         display = nil
         session?.stop()
@@ -122,7 +144,7 @@ public final class PCConnection {
         let buffer = PCDisplayBuffer()
         display = buffer
         let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate,
-                             split: split, limits: limits, progress: { [weak self] step in
+                             split: split, deviceKind: deviceKind, limits: limits, progress: { [weak self] step in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 self.progress(step)
@@ -161,6 +183,10 @@ public final class PCConnection {
         switch value {
         case .features(let features):
             supportsRateChanges = features.canReconfigure == true
+            supportsStrategyChanges = features.canChangeStrategy
+            event(value)
+        case .metrics(let metrics):
+            if metrics.videoFallback { supportsStrategyChanges = false }
             event(value)
         case .displayPending:
             ready = false
@@ -174,7 +200,10 @@ public final class PCConnection {
             expiryTask = nil
             event(value)
             guard generation == token else { return }
-            if case .frame(let frame) = value { session?.presented(frame.sequence) }
+            if case .frame(let frame) = value {
+                let timing = frame.isVideoPicture ? timeToRefreshUS?(frame.sequence) : nil
+                session?.presented(frame.sequence, refreshUS: timing)
+            }
             if let report { event(.restored(report)) }
         default: event(value)
         }

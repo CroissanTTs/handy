@@ -27,6 +27,141 @@ final class PCVideoTests: XCTestCase {
         return Array(UnsafeRawBufferPointer(start: try XCTUnwrap(canvas.data), count: height * canvas.bytesPerRow))
     }
 
+    func testOpaqueVideoCanUseNativeBlueFirstLayerContentsWithoutSwizzling() throws {
+        let decoder = PCDecoder(dictionary: true)
+        let first = try wire(packets()[0])
+        let frame = try XCTUnwrap(decoder.decode(.h264, Data(first.dropFirst(5))))
+        XCTAssertTrue(frame.isVideoPicture)
+        XCTAssertTrue([.noneSkipFirst, .premultipliedFirst].contains(frame.image.alphaInfo))
+        XCTAssertTrue(frame.image.bitmapInfo.contains(.byteOrder32Little))
+        // Compare a few asymmetric source colors with the RGB raster used
+        // to compose subsequent patches. B, G and R must stay in that order.
+        let pixels = try rgb(frame.image)
+        let data = try XCTUnwrap(frame.image.dataProvider?.data)
+        let bytes = try XCTUnwrap(CFDataGetBytePtr(data))
+        let stride = frame.image.bytesPerRow
+        XCTAssertGreaterThanOrEqual(CFDataGetLength(data), stride * frame.image.height)
+        guard CFDataGetLength(data) >= stride * frame.image.height else { return }
+        defer { withExtendedLifetime(data) {} }
+        var colored = false
+        for y in Swift.stride(from: 0, to: frame.image.height, by: 71) {
+            for x in Swift.stride(from: 0, to: frame.image.width, by: 83) {
+                let offset = (y * frame.image.width + x) * 4
+                let actual = bytes + y * stride + x * 4
+                if pixels[offset] != pixels[offset + 2] { colored = true }
+                guard actual[0] == pixels[offset + 2], actual[1] == pixels[offset + 1],
+                      actual[2] == pixels[offset] else { return XCTFail("Swapped video colors") }
+            }
+        }
+        XCTAssertTrue(colored)
+    }
+
+    func testVideoRasterPoolNeverReusesALiveImageOrDropsAnOddCrop() throws {
+        XCTAssertNil(PCVideoRasters(width: 0, height: 480))
+        XCTAssertNil(PCVideoRasters(width: 3840, height: 2160))
+        let pool = try XCTUnwrap(PCVideoRasters(width: 322, height: 182))
+        func render(_ color: UInt8) -> CGImage? {
+            pool.image { bytes, stride in
+                for y in 0..<182 {
+                    let row = bytes.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
+                    for x in 0..<322 {
+                        row[x * 4] = color
+                        row[x * 4 + 1] = UInt8(y)
+                        row[x * 4 + 2] = 127
+                        row[x * 4 + 3] = 255
+                    }
+                }
+            }
+        }
+        var held: [CGImage] = []
+        for i in 1...9 {
+            guard let frame = render(UInt8(i)) else { break }
+            held.append(try XCTUnwrap(frame.cropping(to: CGRect(x: 0, y: 0, width: 321, height: 181))))
+        }
+        XCTAssertGreaterThanOrEqual(held.count, 2)
+        for (i, image) in held.enumerated() {
+            let pixels = try rgb(image)
+            XCTAssertEqual(Array(pixels.prefix(3)), [127, 0, UInt8(i + 1)])
+            XCTAssertEqual(Array(pixels.suffix(4).prefix(3)), [127, 180, UInt8(i + 1)])
+        }
+        held.removeAll()
+        XCTAssertNotNil(render(42))
+    }
+
+    func testVideoDecoderCanKeepMoreSnapshotsThanTheNativeBufferLimit() throws {
+        let items = try packets()
+        let decoder = PCDecoder(dictionary: true)
+        var retained = [CGImage]()
+        var reference = [[UInt8]]()
+        for i in 0..<8 {
+            var bytes = try wire(items[i % 2])
+            bytes[10] = UInt8(i + 1)
+            let frame = try XCTUnwrap(decoder.decode(.h264, Data(bytes.dropFirst(5))))
+            if i < 2 { reference.append(try rgb(frame.image)) }
+            retained.append(frame.image)
+        }
+        for (i, image) in retained.enumerated() {
+            XCTAssertTrue(try rgb(image) == reference[i % 2], "A retained video buffer was overwritten")
+        }
+    }
+
+    func testRepeatedWindowsIDRKeepsCompatibleDecoderButResetsItsPrediction() throws {
+        let items = try packets()
+        let decoder = PCDecoder(dictionary: true)
+        func decode(_ index: Int, sequence: UInt8) throws -> PCFrame {
+            let bytes = try wire(items[index])
+            let kind = try OfficeWire.header(Data(bytes.prefix(5))).kind
+            var body = Data(bytes.dropFirst(5))
+            body[5] = sequence
+            let frame = try XCTUnwrap(decoder.decode(kind, body))
+            XCTAssertEqual(frame.sequence, UInt32(sequence))
+            return frame
+        }
+        let key = try decode(0, sequence: 1)
+        weak var session: PCVideoDecoder?
+        session = decoder.video
+        XCTAssertNotNil(session)
+        let predicted = try decode(1, sequence: 2)
+        _ = try decode(2, sequence: 3)
+        let restart = try decode(0, sequence: 4)
+        XCTAssertNotNil(session, "Matching IDR should not tear down the decoder")
+        XCTAssertTrue(session === decoder.video)
+        XCTAssertTrue(try rgb(key.image) == rgb(restart.image))
+        let after = try decode(1, sequence: 5)
+        XCTAssertTrue(try rgb(predicted.image) == rgb(after.image))
+        // Even with the same codec, an odd, smaller desktop is a new session.
+        let resized = try decode(3, sequence: 6)
+        XCTAssertNil(session)
+        XCTAssertEqual([resized.image.width, resized.image.height], [321, 181])
+        weak var smaller: PCVideoDecoder?
+        smaller = decoder.video
+        XCTAssertNotNil(smaller)
+        let raw = try Data(wire(items[3]).dropFirst(24))
+        let idr = try AVCAccessUnit(raw)
+        XCTAssertEqual(smaller?.acceptsRestart(idr, width: 321, height: 181), true)
+        XCTAssertEqual(smaller?.acceptsRestart(idr, width: 322, height: 182), false)
+        for parameter in [try XCTUnwrap(idr.sps), try XCTUnwrap(idr.pps)] {
+            var altered = raw
+            altered[try XCTUnwrap(altered.range(of: parameter)).upperBound - 1] ^= 0x40
+            XCTAssertEqual(try smaller?.acceptsRestart(AVCAccessUnit(altered), width: 321, height: 181), false)
+        }
+        _ = try decode(4, sequence: 7)
+        _ = try decode(5, sequence: 8)
+        XCTAssertNil(smaller, "A non-video picture must discard the predictor")
+    }
+
+    func testResetAfterMatchingVideoStillRequiresSelfContainedIDR() throws {
+        let items = try packets()
+        let first = try Data(wire(items[0]).dropFirst(5))
+        var falselyMarked = try Data(wire(items[1]).dropFirst(5))
+        falselyMarked[1] |= 1
+        let decoder = PCDecoder()
+        _ = try decoder.decode(.h264, first)
+        XCTAssertThrowsError(try decoder.decode(.h264, falselyMarked)) { error in
+            guard case PCDecoder.Failure.video = error else { return XCTFail("Expected a video error") }
+        }
+    }
+
     func testWindowsAccessUnitsAndLosslessRepair() throws {
         let packets = try packets()
         XCTAssertEqual(packets.compactMap { $0["kind"] as? String }, ["H", "H", "H", "H", "H", "F"])
@@ -55,6 +190,7 @@ final class PCVideoTests: XCTestCase {
                 }
             }
             let frame = try XCTUnwrap(decoder.decode(header.kind, body))
+            XCTAssertEqual(frame.isVideoPicture, header.kind == .h264)
             XCTAssertEqual(Int(frame.sequence), index + 1)
             XCTAssertEqual(Int(frame.sequence), item["sequence"] as? Int)
             XCTAssertEqual([frame.image.width, frame.image.height], item["size"] as? [Int])

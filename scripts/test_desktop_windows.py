@@ -9,6 +9,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'AppleApp' / 'Handy'
 UI = (APP / 'HandyApp.swift').read_text(encoding='utf-8')
+HOME = (APP / 'ComputerHome.swift').read_text(encoding='utf-8')
 MODEL = (APP / 'Remote.swift').read_text(encoding='utf-8')
 KEYS = (APP / 'MacKeyboard.swift').read_text(encoding='utf-8')
 POINTER = (APP / 'PointerSurface.swift').read_text(encoding='utf-8')
@@ -31,6 +32,7 @@ class WindowContracts(unittest.TestCase):
         constants = tile[tile.index('enum PCTileCodec {'):tile.index('    static func unpack(')] + '}'
         recipes = (core / 'ActionRecipe.swift').read_text(encoding='utf-8')
         keys = (core / 'PCKeys.swift').read_text(encoding='utf-8')
+        device = (core / 'PCDeviceKind.swift').read_text(encoding='utf-8')
         routing = MODEL[MODEL.index('enum RemoteActionPage'):MODEL.index('@MainActor\nfinal class Remote')]
         method = ENTRY[ENTRY.index('    private static func checkActionOwnership()'):
                        ENTRY.index('    private static func checkWindowIsolation()')]
@@ -41,7 +43,7 @@ class WindowContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'InputContextTests.swift'
             binary = Path(tmp) / ('check.exe' if shutil.which('swiftc').endswith('.exe') else 'check')
-            contents = ['import Foundation', constants, wire, inputs, keys, recipes, routing, wrapper]
+            contents = ['import Foundation', constants, device, wire, inputs, keys, recipes, routing, wrapper]
             source.write_text('\n'.join(contents), encoding='utf-8')
             subprocess.run(['swiftc', '-j', '1', '-parse-as-library', str(source), '-o', str(binary)], check=True, timeout=90)
             subprocess.run([str(binary)], check=True, timeout=15)
@@ -50,8 +52,10 @@ class WindowContracts(unittest.TestCase):
         scenes, home = UI.split('struct Home: View', 1)
         self.assertTrue('Window("Handy · Mac", id: "desktop")' in scenes)
         self.assertTrue('WindowGroup("连接电脑"' in scenes and 'Home(controllerOnly: true)' in scenes)
-        self.assertTrue('@StateObject private var remote = Remote()' in home)
-        self.assertTrue('openWindow(' in home and 'value: UUID()' in home)
+        self.assertIn('@StateObject private var remote: Remote', home)
+        self.assertIn('_remote = StateObject(wrappedValue: Remote(preferences: preferences))', home)
+        self.assertIn('ComputerHome(remote: remote', home)
+        self.assertIn('openWindow(id: "controller", value: UUID())', HOME)
         self.assertTrue('if controllerOnly' in home and home.count('MacHome(connected:') == 1)
         self.assertTrue('static let shared' not in MODEL and 'static var session' not in MODEL)
 

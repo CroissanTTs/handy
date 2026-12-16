@@ -1,5 +1,73 @@
 import Foundation
 
+/// Android RC 2 portrait layout in safe-area points. Only the spare space
+/// below the width-fitted desktop is available for shortcuts and gestures.
+public struct PCMobilePortrait: Equatable {
+    public let media, details, pad, keys, dock: CGRect
+    public let rows: Int
+
+    public init?(size: CGSize, width: Int, height: Int) {
+        let top: CGFloat = 64, meter: CGFloat = 44, footer: CGFloat = 70
+        guard size.width.isFinite, size.height.isFinite, size.width >= 280,
+              size.width < size.height - top, (1...4096).contains(width), (1...4096).contains(height)
+        else { return nil }
+        let h = ceil(size.width * CGFloat(height) / CGFloat(width))
+        let available = size.height - top - h - meter - footer
+        guard available >= 58 + 84 else { return nil }
+        rows = available >= 130 + 118 ? 2 : 1
+        let strip: CGFloat = rows == 2 ? 130 : 58
+        func band(_ y: CGFloat, _ length: CGFloat) -> CGRect {
+            CGRect(x: 0, y: y, width: size.width, height: length)
+        }
+        media = band(top, h)
+        details = band(media.maxY, meter)
+        pad = band(details.maxY, available - strip)
+        keys = band(pad.maxY, strip)
+        dock = band(keys.maxY, footer)
+    }
+}
+
+/// One row of complete controls above the live desktop. Move low-priority
+/// actions into More as whole items, leaving the first desktop target clear.
+public struct PCMobileToolbar {
+    public let bar, keyboard: CGRect
+    public let status: PCMobileLayout.Status
+    public let icons, hasShortcuts, hasPicture, hasClipboard: Bool
+    public let width, mouseWidth, shortcutWidth, clipboardWidth: CGFloat
+
+    public init?(size: CGSize, desktop: CGRect?, clipboard: Bool) {
+        guard size.height >= 116, size.width >= 264 else { return nil }
+        var left = CGFloat(8)
+        if let desktop, desktop.minY < 56 {
+            left = max(left, desktop.minX + 48)
+        }
+        let available = floor(size.width - 8 - left)
+        // Back, mouse, More, statistics and full screen are always present.
+        let fixed: CGFloat = 3 * 44 + 64
+        guard available >= fixed + 44 else { return nil }
+        var extra = available - fixed
+        hasShortcuts = extra >= 56 + 44
+        if hasShortcuts { extra -= 56 }
+        hasPicture = extra >= 44 + 76
+        if hasPicture { extra -= 44 }
+        hasClipboard = clipboard && hasPicture && extra >= 56 + 76
+        if hasClipboard { extra -= 56 }
+        status = extra >= 164 ? .summary : (extra >= 76 ? .traffic : .icon)
+        let plain = available - extra + status.rawValue
+        // The mouse label grows by one icon too.
+        let count = CGFloat(4 + (hasPicture ? 1 : 0) + (hasShortcuts ? 1 : 0) + (hasClipboard ? 1 : 0))
+        icons = available >= plain + count * 26
+        let allowance: CGFloat = icons ? 26 : 0
+        width = 44 + allowance
+        mouseWidth = 64 + allowance
+        shortcutWidth = 56 + allowance
+        clipboardWidth = 56 + allowance
+        let total = plain + count * allowance
+        bar = CGRect(x: size.width - 8 - total, y: 8, width: total, height: 48)
+        keyboard = CGRect(x: size.width - 56, y: size.height - 56, width: 48, height: 48)
+    }
+}
+
 /// Occupied areas in SwiftUI's safe area (including any software keyboard).
 /// A nil launcher in an expanded, short window allows an inline keyboard button.
 public struct PCMobileLayout {

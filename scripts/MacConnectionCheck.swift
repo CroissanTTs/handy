@@ -250,7 +250,7 @@ struct MacConnectionCheck {
         default: remote.address = "127.0.0.1"
         }
         if test == "invalid_mode" { remote.mode = .control }
-        try require(remote.displayRate == .kbps4096, "Unexpected initial display rate")
+        try require(remote.displayRate == .kbps4096 && remote.strategy == .auto, "Unexpected initial display settings")
         switch test {
         case "success": remote.displayRate = .kbps256
         case "default_port": remote.displayRate = .kbps512
@@ -258,7 +258,8 @@ struct MacConnectionCheck {
         case "drop", "pattern_auto": remote.displayRate = .kbps2048
         default: break
         }
-        if test == "pattern_auto" { remote.strategy = .auto }
+        // Preserve the explicit lossless control group alongside the shipping default.
+        if pattern && test != "pattern_auto" { remote.strategy = .office }
         try require(!remote.preferDirect, "Path preference persisted")
         remote.preferDirect = direct
         if checking {

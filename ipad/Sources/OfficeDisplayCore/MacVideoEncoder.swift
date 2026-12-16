@@ -22,11 +22,13 @@ final class MacVideoEncoder {
     private let session: VTCompressionSession
     private let width, height, limit: Int
     private var index: Int64 = 0
-    private static let fps = MacFrameWindow.fpsLimit
+    private let fps: Int
     private static let invalid = PCDecoder.Failure.video
     let hardware: Bool?
 
-    init(width: Int, height: Int, rateKbps: Int, extendedGroup: Bool = false) throws {
+    init(width: Int, height: Int, rateKbps: Int, extendedGroup: Bool = false,
+         cadence: MacStreamCadence = .standard) throws {
+        fps = cadence.rawValue
         self.width = width
         self.height = height
         // Bound a video burst to half a second, including the adaptive-v3 envelope.
@@ -48,15 +50,27 @@ final class MacVideoEncoder {
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
-            kVTCompressionPropertyKey_ExpectedFrameRate: Self.fps,
+            kVTCompressionPropertyKey_ExpectedFrameRate: fps,
             // Ordered PC streams restart at an IDR on every encoder change.
             // Reduce periodic refresh bursts while the same predictor remains valid.
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: (extendedGroup ? 5 : 2) * Self.fps,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: (extendedGroup ? 5 : 2) * fps,
             kVTCompressionPropertyKey_AverageBitRate: rateKbps * 850,
             kVTCompressionPropertyKey_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_601_4
         ]
-        guard VTSessionSetProperties(created, propertyDictionary: settings as CFDictionary) == noErr,
-              VTCompressionSessionPrepareToEncodeFrames(created) == noErr else {
+        guard VTSessionSetProperties(created, propertyDictionary: settings as CFDictionary) == noErr else {
+            VTCompressionSessionInvalidate(created)
+            throw Self.invalid
+        }
+        if extendedGroup && cadence == .smooth && rateKbps >= 4096 {
+            // A single decoder consumes this ordered TCP stream from its
+            // initial IDR. Avoid forcing a large refresh every five seconds.
+            // Resize, reconfiguration, rejected predictors and returns from
+            // tiles still need a fresh IDR. Keep the regular interval if
+            // the driver declines this hint. It can also insert earlier IDRs.
+            _ = VTSessionSetProperty(created, key: kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                                     value: NSNumber(value: Int32.max))
+        }
+        guard VTCompressionSessionPrepareToEncodeFrames(created) == noErr else {
             VTCompressionSessionInvalidate(created)
             throw Self.invalid
         }
@@ -99,6 +113,10 @@ final class MacVideoEncoder {
                 memcpy(row + start, source + y * bitmap.bytesPerRow + start, area.width * 4)
                 if width % 2 != 0 { memcpy(row + width * 4, row + (width - 1) * 4, 4) }
             }
+        } else if width.isMultiple(of: 2), stride == width * 4, stride == bitmap.bytesPerRow {
+            // A tightly packed surface has no row or right-edge padding.
+            guard height * stride <= CVPixelBufferGetDataSize(value) else { throw Self.invalid }
+            memcpy(destination, source, height * stride)
         } else {
             for y in 0..<height {
                 let row = destination + y * stride
@@ -119,7 +137,7 @@ final class MacVideoEncoder {
         // that cannot fit must be discarded, never relabelled as full H1.
         let limit = self.limit - (area == nil ? 0 : 8)
         let output = Output()
-        let time = CMTime(value: index, timescale: Int32(Self.fps))
+        let time = CMTime(value: index, timescale: Int32(fps))
         let force = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
         let status = VTCompressionSessionEncodeFrame(session, imageBuffer: try buffer(bitmap, area: area),
             presentationTimeStamp: time, duration: CMTime(value: 1, timescale: time.timescale),

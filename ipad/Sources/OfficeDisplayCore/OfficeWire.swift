@@ -74,7 +74,8 @@ public enum OfficeWire {
 
     public static func displayConfiguration(width: Int = 1920, height: Int = 1080,
                                             rateKbps: Int = 2048, strategy: PCStrategy = .office,
-                                            input: Bool? = nil, dictionary: Bool = false) throws -> Data {
+                                            input: Bool? = nil, dictionary: Bool = false,
+                                            deviceKind: PCDeviceKind? = nil) throws -> Data {
         struct Config: Encodable {
             let type = "config"
             let role = "display"
@@ -87,6 +88,7 @@ public enum OfficeWire {
             let rate_kbps: Int
             let input: Bool?
             let tile_codec: String?
+            let device_kind: String?
         }
         guard !dictionary || input != nil, (1...4096).contains(width), (1...4096).contains(height),
               PCDisplayRate(rawValue: rateKbps) != nil else {
@@ -94,7 +96,8 @@ public enum OfficeWire {
         }
         return try jsonPacket(Config(strategy: strategy.rawValue, video: strategy != .office,
                                      width: width, height: height, rate_kbps: rateKbps, input: input,
-                                     tile_codec: dictionary ? PCTileCodec.name : nil))
+                                     tile_codec: dictionary ? PCTileCodec.name : nil,
+                                     device_kind: deviceKind?.rawValue))
     }
 
     public static func pong() throws -> Data {

@@ -3,6 +3,25 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCPresentationTests: XCTestCase {
+    func testSeparateCursorFromPictureEvenWhenTheyShareAnAcknowledgement() throws {
+        var p = PCPresentation()
+        try p.decoded(.max, at: 1, includesPixels: true)
+        try p.decoded(0, at: 1.01, includesPixels: false)
+        // The pointer frame inherits the previous, not-yet-delivered pixel update.
+        XCTAssertTrue(p.accept(0, at: 1.04))
+        XCTAssertEqual(p.stats.cursorOnly, 0)
+        try p.decoded(1, at: 2, includesPixels: false)
+        try p.decoded(2, at: 2.01, includesPixels: false)
+        try p.decoded(3, at: 2.02, includesPixels: true)
+        XCTAssertTrue(p.accept(2, at: 2.03))
+        XCTAssertFalse(p.accept(2, at: 2.04))
+        XCTAssertEqual([p.stats.cursorOnly, p.stats.accepted, p.stats.coalesced], [1, 2, 2])
+        p.invalidate()
+        try p.decoded(4, at: 3, includesPixels: false)
+        XCTAssertTrue(p.accept(4, at: 3.01))
+        XCTAssertEqual([p.stats.cursorOnly, p.stats.accepted, p.stats.discarded], [2, 3, 1])
+    }
+
     func testPartialCumulativeAcceptanceAndResizeAcrossSequenceWrap() throws {
         var p = PCPresentation()
         for (i, n) in [UInt32.max - 1, .max, 0, 1].enumerated() {

@@ -1,12 +1,73 @@
 #if os(macOS)
 import Foundation
 
+/// Pacing for one approved viewer. Byte budgets and acknowledgment barriers apply to both rates.
+public enum MacStreamCadence: Int, Sendable {
+    case standard = 30
+    case smooth = 60
+
+    func permitsPointerRepair(rateKbps: Int) -> Bool { self == .smooth && rateKbps >= 1024 }
+}
+
 /// One ordered media write. Keep metadata, never captured pixels or queued packets, until presentation.
 struct MacFrameWindow {
     enum EarlyUpdate: Sendable { case cursor, edit }
-    static let fpsLimit = 30
+    static let fpsLimit = MacStreamCadence.standard.rawValue
+    let cadence: MacStreamCadence
     static let maxFrames = 8
     private static let maxDelta = 24 * 1024
+    // Only a rolling relative interval from the peer is used. Microseconds
+    // straddling a refresh (e.g. 16,200 and 500) belong to the same cluster.
+    private struct DisplayPhase {
+        private var samples = [Int]()
+        private var last: TimeInterval?
+        private var eligible: TimeInterval = 0
+        private var adjustmentUS = 0
+
+        mutating func reset() {
+            samples.removeAll(keepingCapacity: true)
+            last = nil
+            adjustmentUS = 0
+        }
+
+        mutating func observe(_ us: Int?, at now: TimeInterval) {
+            guard let us, OfficeWire.refreshRange.contains(us), now >= eligible else { return }
+            if let last, !(0...0.09).contains(now - last) { reset() }
+            last = now
+            samples.append(us)
+            guard samples.count == 16 else { return }
+            var ordered = samples.sorted()
+            samples.removeAll(keepingCapacity: true)
+            // Measure the spread before choosing a correction. Splitting
+            // at the correction threshold turns a tight 2–4 ms cluster
+            // into apparent jitter. Only unwrap a group spanning a refresh.
+            if ordered[12] - ordered[4] > 4_500 {
+                ordered = ordered.map { $0 < 8_333 ? $0 + 16_667 : $0 }.sorted()
+                guard ordered[12] - ordered[4] <= 4_500 else { return }
+            }
+            let median = ordered[8] % 16_667
+            guard median < 3_500 || median > 7_000 else { return }
+            let wait = median < 3_500 ? median + 16_667 : median
+            // Target 5.5 ms ahead of a refresh. Only one correction per
+            // second, spread over future captures. A large step can miss
+            // an entire refresh and disturb hardware encoder timing.
+            adjustmentUS = min(12_000, wait - 5_500)
+            eligible = now + 1
+        }
+
+        mutating func take(at now: TimeInterval) -> TimeInterval {
+            guard adjustmentUS > 0 else { return 0 }
+            guard let last, (0..<0.09).contains(now - last) else {
+                adjustmentUS = 0
+                return 0
+            }
+            let step = min(4_000, adjustmentUS)
+            adjustmentUS -= step
+            return Double(step) / 1e6
+        }
+    }
+    private var phase = DisplayPhase()
+
     private struct Flight {
         let number: UInt32
         let sent: TimeInterval
@@ -23,17 +84,33 @@ struct MacFrameWindow {
     private var draining = false
     private var videoPending = false
     private let pipelineVideo: Bool
+    // A PC viewer can ACK a full H on its video surface before importing it
+    // into a bitmap. Only the first pixel-bearing F needs that import.
+    private enum VideoBase { case none, surface, patch(UInt32) }
+    private let pcTiles: Bool
+    private var videoBase = VideoBase.none
     private var videoPaidThrough: TimeInterval?
     private var moving = false
+    private var lastWasVideo = false
     private var earliest: TimeInterval = 0
+    private var retryAnchor: TimeInterval?
     private var lastStart: TimeInterval = 0
     private var idleStart: TimeInterval?
     private var lastIdleWake: TimeInterval?
+    private var lastChange: TimeInterval?
     var idleWait: Bool { idleStart != nil }
+
+    /// Short 60 Hz waits alone need sub-millisecond leeway. Avoid strict
+    /// timers on still desktops, slow links and exclusive refreshes.
+    var needsVideoTimer: Bool {
+        pipelineVideo && cadence == .smooth && bytesPerSecond >= 4096 * 125 &&
+            lastWasVideo && moving && !draining && !idleWait &&
+            count <= 2 && pendingBytes <= byteLimit / 2 && lastPresentationDelay < 2.0 / 60
+    }
     private var spacing: TimeInterval = 0
     private var nextCursor: TimeInterval?
     private var lastPresentationDelay: TimeInterval = 0
-    private static let cursorInterval: TimeInterval = 0.05
+    private var cursorInterval: TimeInterval { cadence == .smooth ? 1 / 60 : 0.05 }
     private struct EditPlan {
         var bytes = 0
         var attempts = 3
@@ -48,9 +125,12 @@ struct MacFrameWindow {
     private var lastActivity: TimeInterval?
     private var waitingForIdlePong = false
 
-    init(rateKbps: Int = 4096, sequence: UInt32 = 0, pipelineVideo: Bool = false) {
+    init(rateKbps: Int = 4096, sequence: UInt32 = 0, pipelineVideo: Bool = false,
+         pcTiles: Bool = false, cadence: MacStreamCadence = .standard) {
+        self.cadence = cadence
         self.sequence = sequence
         self.pipelineVideo = pipelineVideo
+        self.pcTiles = pipelineVideo && pcTiles
         bytesPerSecond = rateKbps * 125
     }
 
@@ -59,8 +139,11 @@ struct MacFrameWindow {
     mutating func changeBudget(_ rate: PCDisplayRate, at now: TimeInterval) -> Bool {
         guard canSample, pending.isEmpty, remaining(at: now) == 0 else { return false }
         bytesPerSecond = rate.rawValue * 125
+        phase.reset()
         videoPaidThrough = nil
         moving = false
+        retryAnchor = nil
+        lastWasVideo = false
         nextCursor = nil
         edit = EditPlan()
         return true
@@ -89,14 +172,14 @@ struct MacFrameWindow {
     /// for its ACK before the next image, using the last observed delay.
     func cursorDelay(at now: TimeInterval) -> TimeInterval? {
         guard canSample, pending.isEmpty, let nextCursor,
-              max(now, nextCursor) + max(Self.cursorInterval, lastPresentationDelay) < earliest
+              max(now, nextCursor) + max(cursorInterval, lastPresentationDelay) < earliest
         else { return nil }
         return max(0, nextCursor - now)
     }
 
     mutating func cursorUnchanged(at now: TimeInterval) {
         edit.started = nil
-        nextCursor = now + Self.cursorInterval
+        nextCursor = now + cursorInterval
     }
 
     /// Retain a time only. Coalesce successive keys without pushing the deadline
@@ -107,7 +190,7 @@ struct MacFrameWindow {
         case .button, .click, .key, .text:
             lastEdit = now
             if edit.requested == nil { edit.requested = now }
-            return shortenIdleWait(after: now)
+            return cadence == .smooth ? noteDisplayChange(at: now) : shortenIdleWait(after: now)
         case .scroll, .scrollAt:
             lastEdit = nil
             edit.requested = nil
@@ -115,7 +198,23 @@ struct MacFrameWindow {
             edit.cursorsWhileWaiting = 0
         case .move, .relative: break
         }
-        return false
+        return cadence == .smooth && noteDisplayChange(at: now)
+    }
+
+    /// A live source has a new frame. Only the speculative idle sleep may be shortened.
+    /// A notification for an old frame or an outstanding byte charge cannot buy a new slot.
+    @discardableResult
+    mutating func noteDisplayChange(at now: TimeInterval) -> Bool {
+        // A callback may arrive while the encoder compares an older image.
+        // Keep only its time so an unchanged sample cannot swallow this wake.
+        if cadence == .smooth { lastChange = now }
+        guard let idleStart, now >= idleStart, canSample,
+              pending.isEmpty || (cadence == .smooth && pipelineVideo) else { return false }
+        let next = max(idleStart + 1 / Double(cadence.rawValue), now)
+        guard next < earliest else { return false }
+        earliest = next
+        self.idleStart = nil
+        return true
     }
 
     /// Only shorten an idle wait, never a bandwidth charge. Give the
@@ -123,7 +222,7 @@ struct MacFrameWindow {
     private mutating func shortenIdleWait(after input: TimeInterval) -> Bool {
         guard let idleStart, pending.isEmpty, canSample,
               lastIdleWake.map({ input - $0 >= 0.125 }) ?? true else { return false }
-        let sooner = max(idleStart + 1 / Double(Self.fpsLimit), input + 0.02)
+        let sooner = max(idleStart + 1 / Double(cadence.rawValue), input + 0.02)
         guard sooner < earliest else { return false }
         earliest = sooner
         self.idleStart = nil
@@ -172,19 +271,27 @@ struct MacFrameWindow {
             (pipelined ? bytes > byteLimit : !delta || bytes > min(Self.maxDelta, byteLimit))
         videoPending = video
         sequence &+= 1
+        if pcTiles {
+            if !delta { videoBase = video ? .surface : .none }
+            else if bytes > 24, case .surface = videoBase { videoBase = .patch(sequence) }
+        }
         writing = sequence
         pending.append(Flight(number: sequence, sent: now, bytes: bytes))
         pendingBytes += bytes
         lastActivity = now
         waitingForIdlePong = false
-        moving = pipelineVideo && early == nil && (video || (delta && bytes > 24))
-            && lastStart > 0 && start - lastStart < 2 / Double(Self.fpsLimit)
+        // A split 60 Hz viewer may be watching a physical mouse. A cursor-only
+        // packet cannot rely on a screen change or an incoming input to wake us.
+        let motion = video || (delta && (bytes > 24 || cadence == .smooth))
+        moving = pipelineVideo && early == nil && motion
+            && lastStart > 0 && start - lastStart < 2 / Double(cadence.rawValue)
         lastStart = start
+        lastWasVideo = video
         idleStart = nil
         // Sending feedback during a long wait adds to the outstanding charge.
         // Never replace the still-unpaid bytes of the previous desktop image.
         let charge = Double(bytes) / Double(bytesPerSecond)
-        let period = 1 / Double(Self.fpsLimit)
+        let period = 1 / Double(cadence.rawValue)
         // The prior write can travel while the next video frame is being encoded.
         // Credit at most one capture interval, retaining all unpaid byte charges.
         let paid: TimeInterval
@@ -206,18 +313,31 @@ struct MacFrameWindow {
         // On a clear split link, a small delta can tolerate a late wake
         // without moving every later deadline. Never recover more than a
         // third of one period or carry a missed frame into the next slot.
-        let slip = start - earliest
+        // A duplicate can be retried at the source's actual deadline.
+        // Preserve the original clock for a successful H retry. The same
+        // slip bound and byte ledger still apply to the next capture.
+        let scheduled = pipelined ? (retryAnchor ?? earliest) : earliest
+        retryAnchor = nil
+        let slip = start - scheduled
         let lightDelta = moving && !video && !draining && pending.count == 1
             && charge <= period / 4 && lastPresentationDelay < period
-        let tolerance = lightDelta ? period / 2 : period / 6
-        let onTime = pipelineVideo && early == nil && earliest > 0 && slip >= 0 && slip <= tolerance
-        let anchor = onTime ? max(earliest, start - period / 3) : start
-        earliest = max(anchor + period, paid)
+        // At 60 Hz a normal scheduler slip is a larger fraction of a frame.
+        // Keep the display clock for healthy, lightly queued H groups only.
+        let lightVideo = cadence == .smooth && moving && video && !draining
+            && pending.count <= 2 && pendingBytes <= byteLimit / 2
+            && (charge <= period * 1.25 || (charge <= period * 2 && paid <= scheduled + period))
+            && lastPresentationDelay < period * 2
+        let tolerance = lightDelta || lightVideo ? period / 2 : period / 6
+        let onTime = pipelineVideo && early == nil && scheduled > 0 && slip >= 0 && slip <= tolerance
+        let anchor = onTime ? max(scheduled, start - period / 3) : start
+        if !pipelined { phase.reset() }
+        let delay = lightVideo && onTime && paid <= anchor + period ? phase.take(at: now) : 0
+        earliest = max(anchor + period + delay, paid)
         let allowCursor = early != nil || (!video && draining && charge >= 0.125)
-        nextCursor = allowCursor ? now + Self.cursorInterval : nil
+        nextCursor = allowCursor ? now + cursorInterval : nil
         if early == .cursor, edit.requested != nil, edit.bytes >= 40, edit.attempts > 0 {
             edit.cursorsWhileWaiting = min(2, edit.cursorsWhileWaiting + 1)
-            nextCursor = min(now + Self.cursorInterval, max(now + 1 / Double(Self.fpsLimit), edit.next))
+            nextCursor = min(now + cursorInterval, max(now + 1 / Double(cadence.rawValue), edit.next))
         }
         if early == .edit {
             edit.started = nil
@@ -242,16 +362,35 @@ struct MacFrameWindow {
     mutating func skipped(start: TimeInterval, now: TimeInterval) throws -> Bool {
         guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
         nextCursor = nil
+        retryAnchor = nil
         edit = EditPlan()
-        // A single duplicate at a moving source's refresh boundary is not
-        // evidence of idle. Probe once at normal cadence, then return to 8 Hz.
-        if moving {
+        // At a change of direction several source ticks can land on the
+        // same integer pixel. Only a recent split 60 Hz video may poll for
+        // up to three more ticks. A duplicate never extends this deadline.
+        let turning = pipelineVideo && cadence == .smooth && lastWasVideo &&
+            start >= lastStart && start - lastStart < 4 / Double(cadence.rawValue)
+        if moving || turning || (lastChange.map { $0 >= start } ?? false) {
+            idleStart = nil
+            lastChange = nil
+            let period = 1 / Double(cadence.rawValue)
+            // The capture clock can recover part of a late wake. If that
+            // earlier read still got the previous surface, sample once at
+            // its actual refresh deadline instead of losing a whole tick.
+            // Only an already paid, healthy H group can use this retry.
+            let retry = turning && moving && start >= earliest && start - lastStart >= period * 2 / 3
+                && start < lastStart + period && (videoPaidThrough ?? .infinity) <= start
+                && pending.count <= 2 && pendingBytes <= byteLimit / 2 && lastPresentationDelay < period * 2
             moving = false
-            earliest = start + 1 / Double(Self.fpsLimit)
+            if retry { retryAnchor = earliest }
+            earliest = retry ? lastStart + period : start + period
             return false
         }
-        idleStart = pending.isEmpty ? start : nil
+        // A speculative duplicate is not a drain barrier. A fresh surface can
+        // interrupt this wait while an older small packet awaits its ACK.
+        // remaining(at:), canSample and deltaLimit still bound the next write.
+        idleStart = pending.isEmpty || (cadence == .smooth && pipelineVideo) ? start : nil
         videoPaidThrough = nil
+        phase.reset()
         earliest = start + 0.125
         // Capture and encode suspend. Preserve an input received after the
         // sampled image was taken even if that image turned out unchanged.
@@ -271,7 +410,8 @@ struct MacFrameWindow {
 
     /// Return the send time of the displayed sequence, not that of a later queued delta.
     /// Ignore only previously sent and retired numbers within the unambiguous serial half-range.
-    mutating func acknowledge(_ number: UInt32?, at now: TimeInterval) throws -> TimeInterval? {
+    mutating func acknowledge(_ number: UInt32?, at now: TimeInterval,
+                              refreshUS: Int? = nil) throws -> TimeInterval? {
         guard let number else { throw MacHostIdentity.Failure.protocolError }
         guard let index = pending.firstIndex(where: { $0.number == number }) else {
             let last = sequence &- UInt32(count)
@@ -279,6 +419,11 @@ struct MacFrameWindow {
             return nil
         }
         let sent = pending[index].sent
+        if pcTiles, videoPending, cadence == .smooth, bytesPerSecond == 4096 * 125,
+           moving, index == 0, count <= 3, pendingBytes <= byteLimit,
+           (0...0.030).contains(now - sent) {
+            phase.observe(refreshUS, at: now)
+        } else { phase.reset() }
         let reserve = videoPending && pipelineVideo ? 1 : 2
         retire(through: index, at: now)
         // Keep room for coalesced paints, with at least one free slot on long links.
@@ -287,19 +432,29 @@ struct MacFrameWindow {
         return sent
     }
 
-    /// A decoder waiting for a clean canvas will ignore queued AVC predictors.
-    /// Retire only the outstanding all-AVC group, preserving the write and byte barriers.
+    /// A failed decoder or surface import ignores dependent frames and omits
+    /// their ACKs. Keep write completion, sequence and byte pacing intact.
     mutating func rejectVideo(at now: TimeInterval) -> Bool {
-        guard videoPending, !pending.isEmpty else { return false }
+        guard !pending.isEmpty else { return false }
+        if !videoPending {
+            guard case .patch = videoBase else { return false }
+        }
+        videoBase = .none
+        phase.reset()
         videoPaidThrough = nil
         moving = false
+        retryAnchor = nil
+        lastWasVideo = false
         retire(through: count - 1, at: now)
         return true
     }
 
     private mutating func retire(through index: Int, at now: TimeInterval) {
         if index == count - 1 { videoPending = false }
-        for entry in pending.prefix(index + 1) { pendingBytes -= entry.bytes }
+        for entry in pending.prefix(index + 1) {
+            if case let .patch(number) = videoBase, entry.number == number { videoBase = .none }
+            pendingBytes -= entry.bytes
+        }
         pending.removeFirst(index + 1)
         retired = min(0x8000_0000, retired + UInt32(index + 1))
         if pending.isEmpty { draining = false }

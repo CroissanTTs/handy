@@ -4,6 +4,7 @@ import CoreGraphics
 public enum MacCaptureLimit: String, CaseIterable, Sendable {
     case native = "原始像素优先"
     case fullHD = "最高 1080p"
+    case balanced = "最高 900p"
     case hd = "最高 720p"
 }
 
@@ -32,6 +33,7 @@ public struct MacCaptureGeometry: Equatable, Sendable {
             return
         case .native: (long, short) = (4096, 2160)
         case .fullHD: (long, short) = (1920, 1080)
+        case .balanced: (long, short) = (1600, 900)
         case .hd: (long, short) = (1280, 720)
         }
         let scale = min(1, long / max(w, h), short / min(w, h))

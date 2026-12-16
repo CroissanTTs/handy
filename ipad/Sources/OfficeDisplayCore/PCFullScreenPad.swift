@@ -1,6 +1,6 @@
 import Foundation
 
-/// One opt-in relative gesture. A stationary hold alone sends no mouse down.
+/// A relative mouse gesture on a desktop or dedicated controller. A stationary hold alone sends no mouse down.
 /// The floating pad keeps its existing move-only behavior.
 public struct PCFullScreenPad {
     public enum Role { case desktop, control }
@@ -15,11 +15,23 @@ public struct PCFullScreenPad {
     private var tapPair: (CGPoint, CGPoint)?
     private var scrollStart: (CGPoint, CGPoint)?
     private var motion: PCTouchGesture
+    private let viewport: DesktopViewport?
+    private let media: CGRect?
+    private var pinch: DesktopZoomGesture?
+    private var pinchOffset: CGFloat = 0
+    public private(set) var pinchZoom: DesktopZoom?
 
-    public init(bounds: CGRect, role: Role = .desktop) {
+    public init(bounds: CGRect, role: Role = .desktop, viewport: DesktopViewport? = nil, media: CGRect? = nil) {
+        self.viewport = role == .desktop ? viewport : nil
+        self.media = role == .desktop ? media : nil
         area = bounds
         holdDelay = role == .desktop ? 0.180 : 0.500
         motion = PCTouchGesture(surface: .trackpad, bounds: bounds)
+    }
+
+    private func translated(_ points: [CGPoint]) -> [CGPoint] {
+        guard pinchOffset != 0 else { return points }
+        return points.map { CGPoint(x: $0.x, y: $0.y + pinchOffset) }
     }
 
     public var feedbackDeadline: TimeInterval? {
@@ -65,17 +77,34 @@ public struct PCFullScreenPad {
                 phase = .two
                 return motion.sample(points, ending: ending)
             }
+            if let pinch {
+                pinchZoom = pinch.update(translated(points))
+                return []
+            }
             if let (p, q) = tapPair,
                !((near(a, p) && near(b, q)) || (near(a, q) && near(b, p))) {
                 tapPair = nil
             }
-            if ending, tapPair != nil, time <= start + 0.320 { return tap(3) }
             if let (p, q) = scrollStart {
                 // An arc around one finger can move the midpoint by an entire
                 // wheel notch with almost no change in span. Wait for both
                 // fingers. Once committed, allow normal drift while scrolling.
                 let span = hypot(p.x - q.x, p.y - q.y)
-                guard abs(hypot(a.x - b.x, a.y - b.y) - span) <= 4 else { return cancel() }
+                if abs(hypot(a.x - b.x, a.y - b.y) - span) > 4 {
+                    // A pinch below the image starts at its vertical center.
+                    // Keep the same translation until both fingers lift.
+                    let startY = (p.y + q.y) / 2
+                    if let media, startY >= media.maxY { pinchOffset = media.midY - startY }
+                    guard let viewport, let gesture = DesktopZoomGesture(viewport: viewport, points: translated([p, q])) else {
+                        return cancel()
+                    }
+                    tapPair = nil
+                    scrollStart = nil
+                    pinch = gesture
+                    pinchZoom = gesture.update(translated(points))
+                    return []
+                }
+                if ending, tapPair != nil, time <= start + 0.320 { return tap(3) }
                 guard parallel(a, b, from: p, q) || parallel(b, a, from: p, q) else { return [] }
                 scrollStart = nil
                 tapPair = nil

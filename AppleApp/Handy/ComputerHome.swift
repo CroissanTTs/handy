@@ -1,0 +1,606 @@
+import SwiftUI
+import OfficeDisplayCore
+
+enum ComputerPanel: String, Identifiable {
+    case settings, shortcuts
+    var id: String { rawValue }
+}
+
+#if os(macOS)
+struct ComputerTools {
+    let files: (() -> Void)?
+    let shortcuts: () -> Void
+    let settings: () -> Void
+}
+#endif
+
+struct ComputerPanelContent: View {
+    let page: ComputerPanel
+    @ObservedObject var remote: Remote
+    let close: () -> Void
+    @State private var editorID = UUID()
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+
+    var body: some View {
+        Group {
+            if page == .settings {
+                settings
+            } else {
+                ScrollView {
+                    RemoteActions(remote: remote, token: editorID, onClose: close, editingOnly: true)
+                        .padding(20)
+                }
+            }
+        }
+        .background(palette.canvas).tint(palette.accent)
+        #if os(macOS)
+        .frame(width: 480, height: 460)
+        #endif
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("连接设置").font(.headline)
+                Spacer()
+                Button("完成", action: close)
+                    .accessibilityIdentifier("connection.done")
+                    .frame(minHeight: 44)
+            }
+            .padding(.horizontal, 20).padding(.top, 10)
+            Form {
+                Picker("工作模式", selection: $remote.mode) {
+                    ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                if remote.mode.displays {
+                    Picker("画面策略", selection: $remote.strategy) {
+                        ForEach(PCStrategy.ordered, id: \.self) { strategy in
+                            Text(verbatim: strategy.title).tag(strategy)
+                        }
+                    }
+                    .accessibilityIdentifier("connection.strategy")
+                    if let hint = remote.displayHint {
+                        Text(hint).font(.caption).foregroundStyle(palette.muted)
+                    }
+                    Picker("画面流量上限", selection: $remote.displayRate) {
+                        ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                            Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                        }
+                    }
+                    .accessibilityIdentifier("connection.displayRate")
+                    .handyHelp("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
+                }
+                Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
+                Text("画面限速不包括文件传输。优先直连仅对当前地址生效。")
+                    .font(.caption).foregroundStyle(palette.muted)
+            }
+            .handyForm()
+            #if os(iOS)
+            .pickerStyle(.menu)
+            #endif
+        }
+    }
+}
+
+/// An address can be pinned, saved and discovered independently. None of
+/// these flags conveys authority to connect or to trust a new certificate.
+struct ComputerRow: Identifiable {
+    let host: String
+    let preferred, saved, nearby: Bool
+    var id: String { host }
+
+    static func list(preferred: String?, saved: [String], nearby: [String]) -> [Self] {
+        var seen = Set<String>()
+        let known = Set(saved), found = Set(nearby)
+        return ((preferred.map { [$0] } ?? []) + saved + nearby).compactMap { host in
+            guard seen.insert(host).inserted else { return nil }
+            return Self(host: host, preferred: host == preferred,
+                        saved: known.contains(host), nearby: found.contains(host))
+        }
+    }
+}
+
+/// The idle page never opens a socket by selecting a row. All actions
+/// refine or use Remote's current target, including its QR constraint.
+struct ComputerHome<Status: View>: View {
+    @ObservedObject var remote: Remote
+    @Binding var panel: ComputerPanel?
+    @Binding var forget: Bool
+    var add: () -> Void
+    var open: () -> Void
+    @ViewBuilder var status: () -> Status
+    @StateObject private var search = NearbyComputerList()
+    @State private var query = ""
+    @State private var filtering = false
+    @Environment(\.colorScheme) private var scheme
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.computerNavigation) private var navigation
+    @State private var tileHelp = false
+    private let stacked = false
+    #else
+    @Environment(\.dynamicTypeSize) private var type
+    private var stacked: Bool { type > .xLarge }
+    #endif
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+    private var selected: String? { remote.selectedHost }
+    private var primaryTitle: String { remote.mode == .desktop ? "连接桌面" : remote.mode.rawValue }
+    private var rows: [ComputerRow] {
+        ComputerRow.list(preferred: remote.preferredHost, saved: remote.devices, nearby: search.addresses)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            #if os(iOS)
+            let sidebar = geo.size.width >= 940 && geo.size.height >= 540 && !stacked
+            let tabBar = !sidebar && geo.size.height >= 535 && !stacked
+            let inset: CGFloat = sidebar ? 184 : 0
+            #else
+            let inset: CGFloat = 0
+            #endif
+            let width = geo.size.width - inset
+            let compact = geo.size.height < 535 || stacked
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: compact ? 10 : 18) {
+                        heading(wide: width >= 650, short: compact).id("top")
+                        if remote.certificateChange != nil { statusBlock }
+                        destination(width: width, short: compact)
+                        directory(wide: width >= 650) {
+                            reader.scrollTo("top", anchor: .top)
+                        }
+                        if remote.certificateChange == nil { statusBlock }
+                    }
+                    .padding(.horizontal, width > 670 ? 28 : 14).padding(.vertical, compact ? 8 : 14)
+                    .frame(maxWidth: 1160, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.leading, inset)
+                #if os(iOS)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if tabBar { navigation(vertical: false) { reader.scrollTo("top", anchor: .top) } }
+                }
+                .overlay(alignment: .leading) {
+                    if sidebar { navigation(vertical: true) { reader.scrollTo("top", anchor: .top) } }
+                }
+                #endif
+            }
+        }
+        .background(palette.canvas).tint(palette.accent)
+        .foregroundStyle(palette.ink)
+        .onDisappear { search.stop() }
+        #if os(macOS)
+        .alert("暂时无法并排显示", isPresented: $tileHelp) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("请打开至少两个已连接的窗口，退出全屏并关闭弹窗。")
+        }
+        #endif
+    }
+
+    private var statusBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            status()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14).handyPanel(14)
+        .buttonStyle(.bordered)
+    }
+
+    @ViewBuilder private func heading(wide: Bool, short: Bool) -> some View {
+        HStack(spacing: 8) {
+            #if os(iOS)
+            if !wide {
+                HandyMark(side: 24)
+                Text("Handy").font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.65)
+            } else {
+                Text("我的电脑").font(.title2.bold())
+            }
+            #else
+            Text("我的电脑").font(.title2.weight(.semibold))
+            #endif
+            Spacer(minLength: 0)
+            #if os(iOS)
+            if remote.preferredHost != nil || !remote.devices.isEmpty {
+                Menu {
+                    ForEach(rows.filter { $0.preferred || $0.saved }) { row in
+                        Button { remote.selectComputer(row.host) } label: {
+                            Label(row.host, systemImage: row.preferred ? "pin" : "display")
+                        }
+                    }
+                } label: {
+                    tool("切换设备", icon: "rectangle.on.rectangle", text: wide && !stacked)
+                }
+                .accessibilityIdentifier("connection.switch")
+                .measuredForLayoutCheck("homeSwitch")
+            }
+            if short { panelMenu }
+            Button(action: add) {
+                tool("添加电脑", icon: "plus", text: !stacked)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("connection.add")
+            .measuredForLayoutCheck("homeAdd")
+            #else
+            if navigation != .detail { panelMenu }
+            MacAction(title: "添加电脑", symbol: "plus", id: "connection.add", action: add)
+            #endif
+        }
+    }
+
+    private var panelMenu: some View {
+        Menu {
+            Button { panel = .settings } label: { Label("连接设置", systemImage: "gearshape") }
+            Button { panel = .shortcuts } label: { Label("快捷操作", systemImage: "command") }
+        } label: {
+            Image(systemName: "gearshape")
+                #if os(iOS)
+                .frame(width: 44, height: 44)
+                #endif
+        }
+        .fixedSize().accessibilityLabel("设置与快捷操作")
+        .accessibilityIdentifier("connection.tools")
+    }
+
+    @ViewBuilder private func destination(width: CGFloat, short: Bool) -> some View {
+        let wide = width >= 700 && !stacked
+        let look = remote.lastIllustration(selected)
+        #if os(macOS)
+        let pictureWidth = min(252, max(126, width * 0.27))
+        #else
+        let pictureWidth = wide ? min(310, width * 0.29) : min(242, width * 0.53)
+        #endif
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 10) {
+                    #if os(iOS)
+                    if !wide && !short {
+                        DeviceIllustration(look: look, width: pictureWidth)
+                            .frame(maxWidth: .infinity)
+                    }
+                    #endif
+                    address(wide: wide)
+                    if remote.invitation != nil {
+                        HStack {
+                            Label("将核对二维码证书", systemImage: "qrcode")
+                            Spacer()
+                            Button("取消二维码") { remote.clearInvitation() }.buttonStyle(.borderless)
+                        }
+                        .font(.caption)
+                    }
+                    if let look {
+                        Text("上次连接 · " + look.kind.title).font(.caption).foregroundStyle(palette.muted)
+                    }
+                    actions(wide: wide)
+                }
+                #if os(iOS)
+                if wide { DeviceIllustration(look: look, width: pictureWidth) }
+                #else
+                DeviceIllustration(look: look, width: pictureWidth)
+                #endif
+            }
+            if remote.supportsDirect {
+                Toggle("为此地址优先直连", isOn: $remote.preferDirect)
+                    .accessibilityIdentifier("connection.preferDirect")
+                    .handyHelp("换地址或退出后清除。直连失败时系统仍可能使用代理。")
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
+            }
+            if remote.preferDirect && remote.supportsDirect {
+                Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
+                    .font(.caption).foregroundStyle(palette.muted)
+            }
+            if !remote.diagnostics.isEmpty && remote.certificateChange == nil {
+                Text(remote.status).font(.callout).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, width >= 700 ? 22 : 12)
+        .padding(.vertical, short ? 8 : 16)
+        .frame(maxWidth: .infinity)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border))
+    }
+
+    private func address(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: remote.isListed ? "checkmark.circle" : "display")
+                Text(remote.isListed ? "有配对记录" : selected == nil ? "电脑地址" : "待核对")
+                if remote.isPreferred { Text("· 已固定") }
+            }
+            .font(.caption).foregroundStyle(palette.muted)
+            HStack(spacing: 8) {
+                TextField("IP、主机名或 Tailscale 地址", text: $remote.address)
+                    .privacySensitive()
+                    .textFieldStyle(.plain)
+                    .font(selected == nil ? .body : .title3.weight(.semibold))
+                    .accessibilityIdentifier("connection.host")
+                    #if os(iOS)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.asciiCapable)
+                    .frame(minHeight: 44)
+                    .measuredForLayoutCheck("homeHost")
+                    #else
+                    .frame(minHeight: 34)
+                    #endif
+                    .onSubmit(open)
+                Button { remote.togglePreferredHost() } label: {
+                    #if os(iOS)
+                    tool(remote.isPreferred ? "取消固定" : "固定地址",
+                         icon: remote.isPreferred ? "pin.fill" : "pin", text: wide && !stacked)
+                    #else
+                    Label(remote.isPreferred ? "取消固定" : "固定地址", systemImage: remote.isPreferred ? "pin.fill" : "pin")
+                        .labelStyle(.iconOnly)
+                    #endif
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("connection.pinHost")
+                #if os(iOS)
+                .measuredForLayoutCheck("homePin")
+                #endif
+                .disabled(selected == nil)
+                .handyHelp(remote.isPreferred ? "取消固定，下次显示最近使用的已配对设备" : "下次打开时优先显示这个地址")
+            }
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("工作模式", selection: $remote.mode) {
+            ForEach(PCMode.allCases, id: \.self) { mode in
+                Text(mode == .desktop ? "连接桌面" : mode.rawValue).tag(mode)
+            }
+        }
+    }
+
+    @ViewBuilder private func actions(wide: Bool) -> some View {
+        #if os(macOS)
+        HStack(spacing: 8) {
+            MacAction(title: primaryTitle, symbol: "display", id: "connection.connect", prominent: true, action: open)
+                .disabled(remote.address.isEmpty)
+            Menu { modePicker } label: { Image(systemName: "chevron.down") }
+                .menuIndicator(.hidden).fixedSize().accessibilityLabel("工作模式")
+            MacAction(title: "文件传输", symbol: "folder", id: "connection.files") {
+                remote.connect(files: true)
+            }
+            .disabled(remote.address.isEmpty)
+        }
+        #else
+        if stacked {
+            VStack(alignment: .leading, spacing: 8) { mobileActions(wide: false) }
+        } else {
+            HStack(spacing: 8) { mobileActions(wide: wide) }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    @ViewBuilder private func tool(_ title: String, icon: String, text: Bool) -> some View {
+        Group {
+            if text { Label(title, systemImage: icon).font(.callout).fixedSize() }
+            else { Label(title, systemImage: icon).labelStyle(.iconOnly) }
+        }
+        .foregroundStyle(palette.accent)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    private func utility(_ title: String, icon: String, wide: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+            if wide || stacked { Text(title).lineLimit(1).minimumScaleFactor(0.74) }
+        }
+        .font(.callout).padding(.horizontal, wide ? 12 : 0)
+        .frame(minWidth: 44, minHeight: 44)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.border))
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func mobileActions(wide: Bool) -> some View {
+        HStack(spacing: 0) {
+            Button(action: open) {
+                HStack(spacing: 6) {
+                    if wide { Image(systemName: "display") }
+                    Text(primaryTitle).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.73)
+                }
+                .padding(.horizontal, 8).frame(minWidth: 44, maxWidth: wide ? 144 : .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(remote.address.isEmpty)
+            .accessibilityIdentifier("connection.connect")
+            .measuredForLayoutCheck("homeConnect")
+            Rectangle().fill(palette.onAccent.opacity(0.32)).frame(width: 1, height: 25)
+            Menu { modePicker } label: {
+                Image(systemName: "chevron.down").font(.footnote.bold())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("工作模式")
+            .accessibilityIdentifier("connection.chooseMode")
+        }
+        .foregroundStyle(palette.onAccent).tint(palette.onAccent)
+        .background(palette.accent, in: RoundedRectangle(cornerRadius: 10))
+        .opacity(remote.address.isEmpty ? 0.65 : 1)
+        Button { remote.connectMouse() } label: {
+            utility("鼠标", icon: "computermouse", wide: wide)
+        }
+        .buttonStyle(.plain).disabled(remote.address.isEmpty)
+        .accessibilityLabel("鼠标")
+        .accessibilityHint("仅连接控制通道，不接收画面")
+        .accessibilityIdentifier("connection.mouse")
+        .measuredForLayoutCheck("homeMouse")
+        Button { remote.connect(files: true) } label: {
+            utility("文件", icon: "folder", wide: wide)
+        }
+        .buttonStyle(.plain).disabled(remote.address.isEmpty)
+        .accessibilityLabel("文件传输")
+        .accessibilityIdentifier("connection.files")
+        .measuredForLayoutCheck("homeFiles")
+    }
+
+    private func navigation(vertical: Bool, top: @escaping () -> Void) -> some View {
+        @ViewBuilder func item(_ title: String, icon: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+            Button(action: action) {
+                Group {
+                    if vertical {
+                        Label(title, systemImage: icon).font(.body.weight(active ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                    } else {
+                        VStack(spacing: 3) {
+                            Image(systemName: icon)
+                            Text(title).font(.caption).lineLimit(1)
+                        }
+                    }
+                }
+                .foregroundStyle(active ? palette.accent : palette.muted)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: vertical ? .leading : .center)
+                .background(active && vertical ? palette.tint : .clear, in: RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(active ? .isSelected : [])
+        }
+        @ViewBuilder var buttons: some View {
+            item(vertical ? "我的电脑" : "电脑", icon: "display", active: true, action: top)
+            item(vertical ? "文件传输" : "文件", icon: "folder") { remote.connect(files: true) }
+                .disabled(remote.address.isEmpty)
+                .accessibilityIdentifier("home.files")
+            item("快捷操作", icon: "command") { panel = .shortcuts }
+                .accessibilityIdentifier("home.shortcuts")
+            if vertical { Spacer() }
+            item("设置", icon: "gearshape") { panel = .settings }
+                .accessibilityIdentifier("home.settings")
+        }
+        return Group {
+            if vertical {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack { HandyMark(side: 28); Text("Handy").font(.title2.bold()) }
+                        .padding(.leading, 12).padding(.bottom, 16)
+                    buttons
+                }
+                .padding(.horizontal, 12).padding(.vertical, 24)
+                .frame(width: 184).frame(maxHeight: .infinity)
+            } else {
+                HStack(spacing: 4) { buttons }.padding(4)
+            }
+        }
+        .background(palette.rail)
+    }
+    #endif
+
+    private func directory(wide: Bool, top: @escaping () -> Void) -> some View {
+        let all = rows
+        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = all.filter {
+            !filtering || value.isEmpty || $0.host.localizedCaseInsensitiveContains(value)
+                || remote.lastIllustration($0.host)?.kind.title.localizedCaseInsensitiveContains(value) == true
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("设备列表").font(.headline)
+                Text("\(all.count)").font(.callout).foregroundStyle(palette.muted)
+                Spacer(minLength: 0)
+                #if os(macOS)
+                Button("新建连接窗口") { openWindow(id: "controller", value: UUID()) }
+                    .accessibilityIdentifier("connection.newWindow")
+                Button("并排显示") { tileHelp = !RemoteWindowLink.tile(from: remote) }
+                    .accessibilityIdentifier("connection.tile")
+                MacAction(title: search.searching ? "停止搜索" : "搜索局域网", symbol: "arrow.clockwise",
+                          id: "connection.search", action: toggleSearch)
+                #else
+                Button(action: toggleSearch) {
+                    tool(search.searching ? "停止搜索" : "搜索局域网",
+                         icon: search.searching ? "stop.circle" : "arrow.clockwise", text: wide && !stacked)
+                }
+                .accessibilityIdentifier("connection.search")
+                #endif
+                Button {
+                    filtering.toggle()
+                    if !filtering { query = "" }
+                } label: {
+                    Image(systemName: filtering ? "xmark.circle" : "magnifyingglass")
+                        #if os(iOS)
+                        .frame(width: 44, height: 44)
+                        #endif
+                }
+                .buttonStyle(.borderless).accessibilityLabel(filtering ? "关闭筛选" : "筛选设备")
+            }
+            if filtering {
+                TextField("搜索地址或上次连接的机型", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("connection.filter")
+            }
+            if !search.message.isEmpty {
+                Text(search.message).foregroundStyle(palette.muted).font(.callout)
+            } else if visible.isEmpty {
+                Text(!all.isEmpty ? "没有匹配的设备" : search.searching ? "正在查找附近的电脑…" : "还没有设备，可搜索局域网或直接输入地址。")
+                    .foregroundStyle(palette.muted).font(.callout)
+            }
+            ForEach(visible) { row in
+                computer(row, wide: wide) {
+                    remote.selectComputer(row.host)
+                    top()
+                }
+            }
+            #if os(macOS)
+            if remote.isListed {
+                HStack {
+                    Button("重新请求授权") { remote.connect(renew: true) }
+                    Button("重新授权文件传输") { remote.connect(renew: true, files: true) }
+                    Spacer()
+                    Button("移除本地配对", role: .destructive) { forget = true }
+                }.buttonStyle(.bordered)
+            }
+            #endif
+        }
+    }
+
+    private func toggleSearch() {
+        if search.searching { search.stop() } else { search.start() }
+    }
+
+    private func computer(_ row: ComputerRow, wide: Bool, select: @escaping () -> Void) -> some View {
+        let selected = row.host == self.selected
+        let look = remote.lastIllustration(row.host)
+        let state = row.saved ? "有配对记录" : "待核对"
+        return HStack(spacing: 8) {
+            Button(action: select) {
+                HStack(spacing: 10) {
+                    DeviceIllustration(look: look, width: wide ? 58 : 48)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 5) {
+                            if row.preferred { Image(systemName: "pin.fill").font(.caption) }
+                            Text(row.host).font(.body.weight(.medium)).lineLimit(1)
+                                .truncationMode(.middle).privacySensitive()
+                        }
+                        HStack(spacing: 6) {
+                            if let look { Text("上次 · " + look.kind.title) }
+                            if row.nearby { Text("局域网发现") }
+                            if !wide || look == nil && !row.nearby { Text(state) }
+                        }
+                        .font(.caption).foregroundStyle(palette.muted)
+                    }
+                    Spacer(minLength: 2)
+                    if wide && (look != nil || row.nearby) { Text(state).foregroundStyle(palette.muted) }
+                    if selected { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                }
+                .frame(minHeight: 48).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            #if os(macOS)
+            if row.saved {
+                Button(primaryTitle) {
+                    remote.selectComputer(row.host)
+                    guard self.selected == row.host else { return }
+                    open()
+                }
+            }
+            #endif
+        }
+        .padding(.horizontal, 10).padding(.vertical, 4)
+        .background(selected ? palette.tint : palette.canvas, in: RoundedRectangle(cornerRadius: 10))
+    }
+}

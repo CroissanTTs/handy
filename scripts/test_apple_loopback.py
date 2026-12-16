@@ -4,6 +4,7 @@ import base64
 from contextlib import ExitStack, contextmanager
 from functools import cache
 import hashlib
+import inspect
 import json
 import os
 import struct
@@ -46,8 +47,8 @@ def swift_client_command(case, env):
                               "PCFileTests.testPythonFileChannel", "PCFileTests.testPythonFileRecovery"):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
-                    "HANDY_TEST_VIEW_ONLY", "HANDY_TEST_BUSY_DISPLAY", "HANDY_FILE_PORT",
-                    "HANDY_FILE_PIN", "HANDY_FILE_TEST_DIR"):
+                    "HANDY_TEST_VIEW_ONLY", "HANDY_TEST_BUSY_DISPLAY", "HANDY_FILE_PORT", "HANDY_TEST_EARLY_STATUS",
+                    "HANDY_FILE_PIN", "HANDY_FILE_TEST_DIR", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
         build = hashlib.sha256(simulator.encode()).hexdigest()[:12]
@@ -229,22 +230,55 @@ def test_swift_hello_only(service, monkeypatch):
     assert not captures and not inputs
 
 
+def hint_fixture(monkeypatch):
+    if os.environ.get("HANDY_PC_HINTS_FIXTURE") != "1":
+        return None
+    from windows import device_profiles
+
+    # The archived server runs on the Mac. No firmware query, no real identifiers.
+    monkeypatch.setattr(device_profiles, "warm_up", lambda: None)
+    monkeypatch.setattr(device_profiles, "local_kind", lambda: "laptop")
+    return os.environ.get("HANDY_PC_CLIENT_KIND", "pro")
+
+
+def check_hint_record(folder, kind, key):
+    if not kind:
+        assert not (folder / "device-hints.json").exists()
+        return
+    from windows import device_profiles
+
+    assert device_profiles._idle.wait(3)
+    entries = json.loads((folder / "device-hints.json").read_text(encoding="utf-8"))
+    assert entries == {"pc:" + key: kind}
+
+
 @pytest.mark.parametrize("view_only", [False, True], ids=["desktop", "view"])
 def test_swift_desktop(service, monkeypatch, view_only):
     receiver, _, _, captures, inputs, _, folder = service
     displays, _ = setup(receiver)
     original_read, original_write = receiver._read, receiver._write
-    pointer, configs = [], []
+    expected = hint_fixture(monkeypatch)
+    pointer, configs, keys, ready_kinds = [], [], [], []
 
     async def read(reader):
         value = await original_read(reader)
         if value["type"] == "config":
+            assert value.get("device_kind") == expected
             configs.append((value["role"], value["strategy"], value["rate_kbps"]))
+        else:
+            assert "device_kind" not in value
+        if value["type"] == "pc_auth" and value["codec"].startswith("adaptive-"):
+            keys.append(value["key"])
         if value["type"] in ("pointer_button", "pointer_wheel", "wheel", "move", "move_abs", "button"):
             pointer.append(value)
         return value
 
     async def write(writer, lock, kind, value, *args, **kwargs):
+        if kind == b"J":
+            if value["type"] == "ready":
+                ready_kinds.append(value.get("device_kind"))
+            else:
+                assert "device_kind" not in value
         if view_only and kind == b"J" and value["type"] == "ready":
             # Advertise input but no live reconfiguration. Local view-only still wins.
             value = dict(value, capabilities=["input"])
@@ -255,6 +289,9 @@ def test_swift_desktop(service, monkeypatch, view_only):
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
                HANDY_TEST_VIEW_ONLY=str(int(view_only)))
     run_swift_client(service, "PCSessionTests.testPythonLoopback", env)
+    assert ready_kinds == ["laptop" if expected else None]
+    assert len(keys) == 1
+    check_hint_record(folder, expected, keys[0])
     assert configs == [("display", "auto", 512) if view_only else ("display", "office", 4096)]
     if view_only:
         assert not pointer and all(not target.events for target in inputs)
@@ -568,13 +605,14 @@ def check_swift_reconnect(service, monkeypatch, scenario, *, drop_input=False):
     receiver, _, _, captures, inputs, _, folder = service
     setup(receiver)
     env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder),
-               HANDY_TEST_RECONNECT=scenario)
+               HANDY_TEST_RECONNECT=scenario, HANDY_TEST_EARLY_STATUS='1' if drop_input else '0')
     controller_failure = scenario.startswith("controller-")
     scenario = scenario.removeprefix("controller-")
     controller = controller_failure or scenario == "controller"
     split = scenario == "desktop" and os.environ.get("HANDY_PC_SPLIT_FIXTURE") == "1"
     tiles = split and os.environ.get("HANDY_PC_REGIONS_FIXTURE") == "1"
     assert not drop_input or split
+    expected = hint_fixture(monkeypatch)
     original_read, original_write = receiver._read, receiver._write
     viewers, proofs, configs, faults = [], [], [], []
     input_writers = []
@@ -605,6 +643,18 @@ def check_swift_reconnect(service, monkeypatch, scenario, *, drop_input=False):
                 # The new TLS connection succeeds, but no ready/frame arrives before expiry.
                 await asyncio.sleep(28)
             viewers.append((writer, lock))
+        if scenario == "desktop" and kind == b"J" and viewers:
+            # Status may reach the UI with the first frame after reconnect.
+            # Mark each generation so its own sample is distinguishable from
+            # stale telemetry, even if both real encodes rounded to 1 ms.
+            marker = 71 if writer is viewers[0][0] else 72
+            if value["type"] == "status" and value.get("role") == "display":
+                value = dict(value, encode_ms=marker)
+            if value["type"] == "state" and value.get("display") and (marker == 71 or drop_input):
+                result = await original_write(writer, lock, kind, value, *args, **kwargs)
+                await original_write(writer, lock, b"J", dict(type="status", role="display",
+                                     width=value["width"], height=value["height"], encode_ms=marker))
+                return result
         return await original_write(writer, lock, kind, value, *args, **kwargs)
 
     async def interrupt():
@@ -676,6 +726,9 @@ def check_swift_reconnect(service, monkeypatch, scenario, *, drop_input=False):
     assert len(viewers) == (4 if scenario == "flap" else 2 if recovered or scenario == "readonly" else 1)
     assert len(configs) == (attempts if scenario != "reauth" else 1)
     assert not configs[0]["adapt"]
+    assert all(config.get("device_kind") == expected for config in configs)
+    assert all("device_kind" not in proof for proof in proofs)
+    check_hint_record(folder, expected, proofs[0]["key"])
     if scenario == "desktop":
         revised = dict(configs[0], rate_kbps=512)
         assert configs[0]["rate_kbps"] == 256
@@ -686,7 +739,7 @@ def check_swift_reconnect(service, monkeypatch, scenario, *, drop_input=False):
             if tiles:
                 assert configs[0]["tile_codec"] == "dict-v1"
         # A live rate update cannot renegotiate input or the dictionary.
-        change = {k: v for k, v in revised.items() if k not in ("input", "tile_codec")}
+        change = {k: v for k, v in revised.items() if k not in ("input", "tile_codec", "device_kind")}
         assert live_changes == [(1, change)]
         assert configs[1] == revised
     else:
@@ -779,7 +832,9 @@ def test_mac_scroll_replay(tmp_path):
     packets = read_mac_packets(tmp_path / "synthetic-scroll.bin")
     moves = [(12, 40), (26, 40), (51, 55), (42, 55), (24, 40), (2, 40)]
     assert len(packets) > len(moves)
-    decoder = Decoder(source_platform="macos")
+    # The bundled v3 decoder predates the platform hint. Replay the same
+    # wire bytes and check every retained output on both implementations.
+    decoder = Decoder(source_platform="macos") if "source_platform" in inspect.signature(Decoder).parameters else Decoder()
     retained = []
     for index, (kind, body) in enumerate(packets):
         assert kind == (b"F" if index else b"V")
@@ -1055,6 +1110,8 @@ def test_windows_mac_video(mac_video_host, tmp_path, monkeypatch, strategy, enab
         channel.send(dict(type="stop"))
 
 
+@pytest.mark.skipif(os.environ.get("HANDY_PC_REGIONS_FIXTURE") != "1",
+                    reason="Requires split adaptive-v4 with dict-v1. Run check-apple-windows.py --rc15 --rc15-4")
 def test_windows_rejects_pending_mac_video(mac_video_host, tmp_path, monkeypatch):
     """Defer presentation, then reject a group of five pending AVC pictures."""
     from windows.pc_desktop import Decoder, VideoError, configuration
@@ -1501,6 +1558,7 @@ def test_windows_split_mac(monkeypatch):
     with TemporaryDirectory(prefix="handy-split-") as directory:
         folder = Path(directory)
         styled = os.environ.get("HANDY_PC_STYLED_FIXTURE") == "1"
+        hints = os.environ.get("HANDY_PC_HINTS_FIXTURE") == "1"
         env = dict(os.environ, HANDY_RC_HOST_DIR=directory)
         command = mac_test_command("MacReceiverTests.testWindowsSplitClient")
         with subprocess.Popen(command, env=env, cwd=ROOT) as child:
@@ -1522,7 +1580,8 @@ def test_windows_split_mac(monkeypatch):
                     return Peer(identity, "127.0.0.1", port)
 
                 def display(peer, *, dictionary=True):
-                    return peer.connect("adaptive-v3", split=True, dict_tiles=dictionary)
+                    options = {"device_hints": True} if hints else {}
+                    return peer.connect("adaptive-v3", split=True, dict_tiles=dictionary, **options)
 
                 def first_frame(channel, number, keys=None):
                     assert channel.receive("state")["display"] is True
@@ -1571,8 +1630,12 @@ def test_windows_split_mac(monkeypatch):
                     config["input"] = control
                     if channel.dict_tiles:
                         config["tile_codec"] = "dict-v1"
+                    if hints:
+                        assert channel.device_hints
+                        config["device_kind"] = "tower"
                     channel.send(config)
                     ready = channel.receive("ready")
+                    assert ready.get("device_kind") == ("air" if hints else None)
                     assert ready["codec"] == "adaptive-v4" and ready["platform"] == "macos"
                     features = ReceiverFeatures(ready, request_control=control)
                     assert features.supports("files-v2") and features.supports("reconfigure")
@@ -1586,6 +1649,8 @@ def test_windows_split_mac(monkeypatch):
                     configure(main, True)
                     nonce = main.nonce
                     with first.connect_input(nonce) as keys:
+                        if hints:
+                            assert not keys.device_hints
                         first_frame(main, 1, keys)
                         for down in (True, False):
                             keys.send(dict(type="pointer_button", x=37, y=12, button=1, down=down))

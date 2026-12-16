@@ -97,6 +97,41 @@ final class PCLeafCheck {
 enum PCTransport {
     static let splitALPN = "handy-pc-v4"
     static let tilesALPN = "handy-pc-tiles-v1"
+    static let hintedTiles = "handy-pc-tiles-hints-v1"
+    static let hintedSplit = "handy-pc-hints-v1"
+    static let hintedV3 = "handy-hints-v1"
+
+    static func protocols(split: Bool, dictionary: Bool, hints: Bool) -> [String] {
+        var offers: [String] = []
+        if split && dictionary {
+            if hints { offers.append(hintedTiles) }
+            offers.append(tilesALPN)
+        }
+        if split {
+            if hints { offers.append(hintedSplit) }
+            offers.append(splitALPN)
+        }
+        if hints { offers.append(hintedV3) }
+        return offers
+    }
+
+    static func validHintChannel(_ channel: PCChannel, selected: String?) -> Bool {
+        switch selected {
+        case hintedTiles, hintedSplit: return channel == .splitDesktop
+        case hintedV3: return channel == .desktop
+        default: return true
+        }
+    }
+
+    static func usesHints(_ link: NWConnection) -> Bool {
+        guard let name = selected(link) else { return false }
+        return [hintedTiles, hintedSplit, hintedV3].contains(name)
+    }
+
+    static func isPrimarySplit(_ link: NWConnection) -> Bool {
+        isSplit(link) || selected(link) == hintedSplit
+    }
+
     // A-011 remains confined to a separate, loopback-only lab build. No
     // user preference, capability JSON or media header can enable it.
     #if HANDY_REGION_LAB
@@ -105,7 +140,7 @@ enum PCTransport {
     static let regionsALPN: String? = nil
     #endif
 
-    private static func selected(_ link: NWConnection) -> String? {
+    static func selected(_ link: NWConnection) -> String? {
         guard let tls = link.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
               let name = sec_protocol_metadata_get_negotiated_protocol(tls.securityProtocolMetadata)
         else { return nil }
@@ -119,7 +154,7 @@ enum PCTransport {
         return selected(link) == regionsALPN
     }
     static func usesDictionary(_ link: NWConnection) -> Bool {
-        selected(link) == tilesALPN || usesRegions(link)
+        selected(link) == tilesALPN || selected(link) == hintedTiles || usesRegions(link)
     }
 
     enum Verification {
@@ -132,20 +167,19 @@ enum PCTransport {
     }
 
     static func client(host: String, port: NWEndpoint.Port, pin: String?, pair: Bool = false, split: Bool = false,
-                       offerDictionary: Bool = false,
+                       offerDictionary: Bool = false, offerHints: Bool = false,
                        preference: PCPathPreference = .system, queue: DispatchQueue, connected: (() -> Void)? = nil,
                        verified: @escaping (Verification) -> Void) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
-        if split && !pair && pin != nil {
-            if offerDictionary {
-                if let regionsALPN, host == "127.0.0.1" {
-                    sec_protocol_options_add_tls_application_protocol(options, regionsALPN)
-                }
-                sec_protocol_options_add_tls_application_protocol(options, tilesALPN)
+        if !pair && pin != nil {
+            if split, offerDictionary, let regionsALPN, host == "127.0.0.1" {
+                sec_protocol_options_add_tls_application_protocol(options, regionsALPN)
             }
-            sec_protocol_options_add_tls_application_protocol(options, splitALPN)
+            for name in protocols(split: split, dictionary: offerDictionary, hints: offerHints) {
+                sec_protocol_options_add_tls_application_protocol(options, name)
+            }
         }
         sec_protocol_options_set_tls_resumption_enabled(options, false)
         sec_protocol_options_set_tls_tickets_enabled(options, false)

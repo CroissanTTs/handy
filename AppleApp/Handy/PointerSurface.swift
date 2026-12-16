@@ -181,11 +181,20 @@ struct MobileTouchSurface: UIViewRepresentable {
     let surface: PCTouchGesture.Surface
     var zoom = DesktopZoom()
     var relativeTouches = false
+    var media: CGRect?
+    var zoomChanged: ((DesktopZoom) -> Void)?
     let send: (PCInput) -> Void
 
-    func makeUIView(context: Context) -> TouchCanvas { TouchCanvas(surface: surface, zoom: zoom, relativeTouches: relativeTouches, send: send) }
+    func makeUIView(context: Context) -> TouchCanvas {
+        let canvas = TouchCanvas(surface: surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
+        canvas.media = media
+        canvas.zoomChanged = zoomChanged
+        return canvas
+    }
 
     func updateUIView(_ view: TouchCanvas, context: Context) {
+        view.media = media
+        view.zoomChanged = zoomChanged
         view.configure(surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
     }
 
@@ -198,6 +207,10 @@ final class TouchCanvas: UIView {
     private var send: (PCInput) -> Void
     private var gesture: PCTouchGesture?
     private(set) var relativeTouches: Bool
+    // Portrait has a separate gesture area below the image. Hardware mouse
+    // coordinates and pinch anchors still use the image's actual rectangle.
+    var media: CGRect? { didSet { if media != oldValue { resetMapping() } } }
+    var zoomChanged: ((DesktopZoom) -> Void)?
     private var pad: PCFullScreenPad?
     private var holdTimer: Task<Void, Never>?
     private var holdCue: CALayer?
@@ -323,7 +336,7 @@ final class TouchCanvas: UIView {
     private func resetMapping() {
         cancel()
         initialBounds = bounds
-        mouse = PCHardwarePointer(surface: surface, bounds: bounds, zoom: zoom)
+        mouse = PCHardwarePointer(surface: surface, bounds: media ?? bounds, zoom: zoom)
     }
 
     private func clearHold() {
@@ -402,6 +415,13 @@ final class TouchCanvas: UIView {
         if relativeTouches {
             guard pointerActive, let time = contacts.map(\.timestamp).max() else { return cancel() }
             events = pad?.sample(points, at: time, ending: ending) ?? []
+            if let change = zoomChanged, let updated = pad?.pinchZoom, updated != zoom {
+                // Keep these fingers with the local pinch until all lift. An echo of
+                // our zoom in updateUIView must not cancel and restart the gesture.
+                zoom = updated
+                mouse = PCHardwarePointer(surface: surface, bounds: media ?? bounds, zoom: zoom)
+                change(updated)
+            }
             if ending { clearHold() } else { updateHold(at: time) }
         } else {
             events = gesture?.sample(points, ending: ending) ?? []
@@ -427,7 +447,13 @@ final class TouchCanvas: UIView {
         if first {
             cancel()
             if relativeTouches {
-                pad = PCFullScreenPad(bounds: bounds, role: surface == .trackpad ? .control : .desktop)
+                var viewport: DesktopViewport?
+                if zoomChanged != nil, case .desktop(let width, let height, let stretch) = surface {
+                    viewport = DesktopViewport(desktopWidth: width, desktopHeight: height, in: media ?? bounds,
+                                               stretch: stretch, zoom: zoom)
+                }
+                pad = PCFullScreenPad(bounds: bounds, role: surface == .trackpad ? .control : .desktop,
+                                      viewport: viewport, media: media)
             } else {
                 gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom)
             }

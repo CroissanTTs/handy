@@ -1,4 +1,5 @@
 import CryptoKit
+import Combine
 import SwiftUI
 import OfficeDisplayCore
 #if os(macOS)
@@ -19,6 +20,7 @@ extension Devices: ClientDeviceStore {}
 protocol DesktopInputLink: AnyObject {
     func input(_ value: PCInput)
     func requestDisplayRate(_ value: PCDisplayRate) -> Bool
+    func requestDisplayStrategy(_ value: PCStrategy) -> Bool
     func releaseInputs()
     func resumeInput()
     func stop()
@@ -27,6 +29,20 @@ protocol DesktopInputLink: AnyObject {
 extension PCConnection: DesktopInputLink {}
 
 enum RemoteActionPage { case recipes, voice, clipboard }
+
+#if os(iOS)
+enum MobilePointing: String, CaseIterable {
+    case mouse, browse, direct
+
+    var title: String {
+        switch self {
+        case .mouse: return "鼠标 · 开"
+        case .browse: return "鼠标 · 关"
+        case .direct: return "直接触摸"
+        }
+    }
+}
+#endif
 
 /// Pure per-window state. The editor receives a short-lived capability for this
 /// focus interval only. It never looks up a global "current" remote.
@@ -90,6 +106,42 @@ struct RemoteInputContext {
     }
 }
 
+/// Only the desktop drawing subscribes to per-frame traffic. The connection
+/// form, controls and input surface depend on image dimensions, not pixels.
+@MainActor
+final class RemoteDisplayFrames: ObservableObject {
+    private let latest = CurrentValueSubject<PCFrame?, Never>(nil)
+    @Published private var canvasRevision: UInt = 0
+
+    var updates: AnyPublisher<PCFrame?, Never> { latest.eraseToAnyPublisher() }
+
+    #if os(iOS)
+    var refresh: (sequence: UInt32, microseconds: Int)?
+    var layerReading: VideoLayerRate.Reading?
+    #endif
+
+    fileprivate(set) var frame: PCFrame? {
+        get { latest.value }
+        set {
+            #if os(iOS)
+            refresh = nil
+            if newValue?.isVideoPicture != true { layerReading = nil }
+            // Pixels are delivered directly to the visible layer. SwiftUI
+            // only needs to lay out a new canvas or a changed pointer.
+            let old = latest.value
+            if old?.image.width != newValue?.image.width || old?.image.height != newValue?.image.height ||
+                old?.visible != newValue?.visible ||
+                (newValue?.visible == true && (old?.x != newValue?.x || old?.y != newValue?.y)) {
+                canvasRevision &+= 1
+            }
+            #else
+            canvasRevision &+= 1
+            #endif
+            latest.send(newValue)
+        }
+    }
+}
+
 @MainActor
 final class Remote: ObservableObject {
     struct Trial: Identifiable {
@@ -128,6 +180,12 @@ final class Remote: ObservableObject {
     @Published private(set) var invitation: PCInvitation?
 
     /// Selecting an address only edits the form. Connecting and approving are separate user actions.
+    func selectComputer(_ address: String) {
+        guard !busy, fileTarget == nil, let host = PCDestination.validated(address) else { return }
+        self.address = host
+        status = invitation == nil ? Self.initialNotice : "已填入二维码地址，请核对后连接"
+    }
+
     func useNearby(_ host: String) {
         guard !busy, fileTarget == nil,
               let host = PCNearby.destination(host, port: Int(OfficeWire.port)) else { return }
@@ -155,9 +213,20 @@ final class Remote: ObservableObject {
     private var preference: PCPathPreference { preferDirect && supportsDirect ? .preferDirect : .system }
     private var activePreference = PCPathPreference.system
     @Published var mode = PCMode.desktop
-    @Published var strategy = PCStrategy.office
+    private var modeBeforeMouse: PCMode?
+    @Published var strategy = PCStrategy.auto
     @Published var displayRate = PCDisplayRate.kbps4096
+    var displayHint: String? {
+        if displayRate.rawValue < 1024 {
+            return "限速低于 1024 kbps 时使用\(PCStrategy.office.title)。播放视频建议选 4096 kbps。"
+        }
+        if strategy == .office {
+            return "\(strategy.title)适合静态文字。滚动或播放视频时，建议改用\(PCStrategy.auto.title)或视频优先。"
+        }
+        return nil
+    }
     #if os(iOS)
+    @Published private(set) var mobilePointing = MobilePointing.mouse
     @Published var pointerSize: PCMobilePointerSize = .standard {
         didSet { preferences.set(pointerSize.rawValue, forKey: "mobilePointerSize") }
     }
@@ -167,6 +236,18 @@ final class Remote: ObservableObject {
     @Published var autoReconnect = true
     @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
+    @Published private(set) var sessionDevice: SessionDevice?
+    // A cosmetic snapshot for this window only. Never use a saved address
+    // to fetch credentials or to choose the identity of a new connection.
+    @Published private var recentIllustrations: [String: SessionDevice] = [:]
+
+    func lastIllustration(_ host: String?) -> PCDeviceLook? {
+        guard let host, devices.contains(host), certificateChange == nil else { return nil }
+        return recentIllustrations[host]?.look
+    }
+    // Only a successful desktop in this window can opt its next controller
+    // handshake into v3 hints. Never infer support from an address or an icon.
+    private var knownHintHost: String?
     @Published private var inputPaused = false
     @Published private var routing = RemoteInputContext()
     var inputGeneration: UUID { routing.generation }
@@ -223,17 +304,29 @@ final class Remote: ObservableObject {
     var selectedHost: String? { PCDestination.validated(address) }
     var isPreferred: Bool { preferredHost != nil && preferredHost == selectedHost }
     var isListed: Bool { selectedHost.map(devices.contains) ?? false }
-    @Published var status = "在被控电脑上启动 LAN Remote"
+    private static let initialNotice = "首次连接需要对方核对并允许"
+    @Published var status = Remote.initialNotice
+    var connectionNotice: String {
+        guard status == Self.initialNotice, !busy, isListed, invitation == nil else { return status }
+        return "已保存这台电脑。连接时会再次核验身份。"
+    }
     @Published var code: String?
     @Published var pending: String?
     @Published var busy = false
     @Published var ready = false
     @Published private(set) var desktopZoom = DesktopZoom()
     @Published private(set) var adjustingZoom = false
-    @Published var frame: PCFrame? {
-        didSet {
-            if (adjustingZoom || desktopZoom.scale > 1 || !normalControls),
-               oldValue?.image.width != frame?.image.width || oldValue?.image.height != frame?.image.height {
+    let displayFrames = RemoteDisplayFrames()
+    var frame: PCFrame? {
+        get { displayFrames.frame }
+        set {
+            let old = displayFrames.frame
+            let resized = old?.image.width != newValue?.image.width || old?.image.height != newValue?.image.height
+            if resized || (adjustingZoom && old?.visible != newValue?.visible) {
+                objectWillChange.send()
+            }
+            displayFrames.frame = newValue
+            if resized && (adjustingZoom || desktopZoom.scale > 1 || !normalControls) {
                 adjustingZoom = false
                 desktopZoom = DesktopZoom()
                 releaseInputs()
@@ -294,6 +387,9 @@ final class Remote: ObservableObject {
         self.port = port
         self.limits = limits
         #if os(iOS)
+        if let value = preferences.string(forKey: "mobilePointing"), let saved = MobilePointing(rawValue: value) {
+            _mobilePointing = Published(initialValue: saved)
+        }
         if let raw = preferences.object(forKey: "mobilePointerSize") as? Int,
            let choice = PCMobilePointerSize(rawValue: raw) { _pointerSize = Published(initialValue: choice) }
         #endif
@@ -311,7 +407,10 @@ final class Remote: ObservableObject {
         let known = (preferences.stringArray(forKey: "devices") ?? [])
             .compactMap(PCDestination.validated).filter { seen.insert($0).inserted }
         let preferred = preferences.string(forKey: "preferredHost").flatMap(PCDestination.validated)
-        if devices != known { devices = known }
+        if devices != known {
+            devices = known
+            recentIllustrations = recentIllustrations.filter { seen.contains($0.key) }
+        }
         if preferredHost != preferred { preferredHost = preferred }
     }
 
@@ -334,7 +433,20 @@ final class Remote: ObservableObject {
         guard !ready else { return }
         record(.ready)
         ready = true
-        if !isTemporary, let target { rememberPairedHost(target) }
+        if !isTemporary, let target {
+            rememberPairedHost(target)
+            if let activePin, let features {
+                if features.negotiatedDeviceHints { knownHintHost = activePin }
+                else if mode.displays, knownHintHost == activePin { knownHintHost = nil }
+                if let kind = features.hostKind {
+                    sessionDevice = SessionDevice(identity: .host(activePin), hint: kind, defaults: preferences)
+                }
+                if recentIllustrations.count >= 32, let last = devices.last(where: { recentIllustrations[$0] != nil }) {
+                    recentIllustrations[last] = nil
+                }
+                recentIllustrations[target] = sessionDevice
+            }
+        }
     }
 
     private func record(_ step: PCStep) {
@@ -463,6 +575,16 @@ final class Remote: ObservableObject {
     }
     #endif
 
+    /// A one-shot controller shortcut must not replace a view-only choice
+    /// when the session ends or the saved identity cannot be opened.
+    func connectMouse() {
+        guard !busy, fileTarget == nil else { return }
+        let previous = mode
+        mode = .control
+        connect()
+        if busy { modeBeforeMouse = previous } else { mode = previous }
+    }
+
     func connect(renew: Bool = false, files: Bool = false, temporary: Bool = false) {
         guard !busy, fileTarget == nil else { return }
         beginTimeline()
@@ -553,7 +675,8 @@ final class Remote: ObservableObject {
         }
         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
                                 strategy: strategy, rate: displayRate, preference: activePreference,
-                                split: !isTemporary, validateBinding: validate,
+                                split: !isTemporary, deviceKind: pair || isTemporary ? nil : LocalArtwork.kind,
+                                knownV3Hints: pin != nil && pin == knownHintHost, validateBinding: validate,
                                 limits: limits, progress: { [weak self] step in
             guard let self, self.connectionID == id else { return }
             if step != .ready { self.record(step) }
@@ -561,11 +684,18 @@ final class Remote: ObservableObject {
             guard let self, self.connectionID == id, !self.isTemporary, self.selectedHost == host,
                   self.activePin == change.saved else { return }
             // A QR constraint is not a saved binding. Never present it as a prior device identity.
+            self.recentIllustrations[host] = nil
             if !qrOnly { self.certificateChange = change }
         }) { [weak self] event in
             guard let self, self.connectionID == id else { return }
             self.accept(event)
         }
+        #if os(iOS)
+        link.timeToRefreshUS = { [weak displayFrames] sequence in
+            guard let sample = displayFrames?.refresh, sample.sequence == sequence else { return nil }
+            return sample.microseconds
+        }
+        #endif
         session = link
         link.start()
     }
@@ -590,6 +720,7 @@ final class Remote: ObservableObject {
             ready = false
             frame = nil
             features = nil
+            sessionDevice = nil
             metrics = nil
             retryNumber = "重连 \(attempt)/\(limit) · "
             status = "\(reason)，正在重连（\(attempt)/\(limit)）"
@@ -621,6 +752,7 @@ final class Remote: ObservableObject {
                 }
                 // remember performs the final binding comparison. Avoid a duplicate Keychain request.
                 try store.remember(host, fingerprint: pending)
+                recentIllustrations[host] = nil
                 invitation = nil
                 rememberPairedHost(host)
             } catch { return disconnect("未保存配对，请核实设备和钥匙串权限") }
@@ -651,6 +783,8 @@ final class Remote: ObservableObject {
         do {
             invitation = nil
             try store.forget(host)
+            recentIllustrations[host] = nil
+            knownHintHost = nil
             devices.removeAll { $0 == host }
             preferences.set(devices, forKey: "devices")
             if preferredHost == host {
@@ -692,6 +826,11 @@ final class Remote: ObservableObject {
         recovery = nil
         inputPaused = false
         features = nil
+        sessionDevice = nil
+        if let previous = modeBeforeMouse {
+            modeBeforeMouse = nil
+            mode = previous
+        }
         status = reason
     }
 
@@ -741,6 +880,19 @@ final class Remote: ObservableObject {
         return true
     }
 
+    var canChangeDisplayStrategy: Bool {
+        canChangeDisplayRate && features?.canChangeStrategy == true && metrics?.videoFallback != true
+    }
+
+    @discardableResult
+    func changeDisplayStrategy(_ value: PCStrategy, generation: UUID) -> Bool {
+        guard generation == inputGeneration, currentTarget, canChangeDisplayStrategy,
+              value != strategy, value == .office || displayRate.rawValue >= 1024,
+              session?.requestDisplayStrategy(value) == true else { return false }
+        strategy = value
+        return true
+    }
+
     var canExchangeClipboard: Bool {
         canInput && mode == .desktop && !isTemporary && fileTarget == nil && features?.clipboard == true
     }
@@ -778,6 +930,23 @@ final class Remote: ObservableObject {
     }
 
     #if os(iOS)
+    @discardableResult
+    func setPointing(_ value: MobilePointing, generation: UUID) -> Bool {
+        guard generation == inputGeneration, acceptsInput, actionToken == nil,
+              mode == .desktop, value != mobilePointing else { return false }
+        releaseInputs()
+        mobilePointing = value
+        if !isTemporary { preferences.set(value.rawValue, forKey: "mobilePointing") }
+        return true
+    }
+
+    func zoomFromTouch(_ zoom: DesktopZoom, generation: UUID) {
+        guard generation == inputGeneration, currentTarget, ready, mode.displays, frame != nil,
+              !adjustingZoom, !needsResume, actionToken == nil,
+              (normalControls || usingFullPad) else { return }
+        desktopZoom = zoom
+    }
+
     /// The shortcut tray owns a separate interval, like direct typing. Opening
     /// and folding it invalidate the canvas and keyboard callbacks behind it.
     @discardableResult

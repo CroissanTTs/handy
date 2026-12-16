@@ -2,6 +2,18 @@
 import math
 
 
+# SHA-256 of the concatenated, top-down RGB rows of frames 0...15 from
+# Windows tests.office_emulator_benchmark.Capture (W-028). Check before
+# comparing two hosts, not just their frame dimensions or phase counters.
+def prepared_source(scene, requested, digest):
+    if not requested and digest is None:
+        return {}
+    if (not requested or scene != 'full60'
+            or digest != '3e38d03ed6908c4a97083f53745b9aab7710c8ebb4912d76e7a1e2e74f53a7cc'):
+        raise ValueError('unexpected prepared motion source')
+    return dict(source='windows-prepared-16-v1', source_rgb_sha256=digest)
+
+
 class LinkClock:
     """One FIFO budget shared by the TLS streams in each direction."""
     def __init__(self, rtt_ms, kbps):
@@ -21,7 +33,7 @@ def percentile(values, p):
     return round(sorted(values)[math.ceil(len(values) * p) - 1], 2) if values else None
 
 
-def packet_window(packets, begin, end):
+def packet_window(packets, begin, end, *, origin=None):
     if not packets or not 0 <= begin < end:
         raise ValueError('missing packets or invalid sampling interval')
     previous = 0
@@ -30,7 +42,9 @@ def packet_window(packets, begin, end):
                 or not isinstance(size, int) or size < (24 if kind == 'F' else 5)):
             raise ValueError('invalid desktop trace')
         previous = t
-    start = packets[0][0]
+    start = packets[0][0] if origin is None else origin
+    if not math.isfinite(start) or not 0 <= start <= packets[0][0]:
+        raise ValueError("invalid first media time")
     window = [(t-start, size, kind) for t, size, kind in packets if start+begin <= t < start+end]
     pixels = [t for t, size, kind in window if kind != 'F' or size > 24]
     edges = [begin, *pixels, end]
@@ -41,10 +55,11 @@ def packet_window(packets, begin, end):
                 max_gap_ms=round(1000*max(b-a for a, b in zip(edges, edges[1:])), 2))
 
 
-def report(packets, down, up, accepted, begin, end):
-    row = packet_window(packets, begin, end)
-    a = packets[0][0] + begin
-    b = packets[0][0] + end
+def report(packets, down, up, accepted, begin, end, *, origin=None):
+    row = packet_window(packets, begin, end, origin=origin)
+    zero = packets[0][0] if origin is None else origin
+    a = zero + begin
+    b = zero + end
     if (packets[-1][0] < b or not accepted or accepted[-1] < b
             or not all(math.isfinite(t) for t in accepted)
             or any(t2 < t1 for t1, t2 in zip(accepted, accepted[1:]))):
@@ -143,6 +158,366 @@ def windows_clock(hz, packets, feedback, client, down, up, peak):
     return row
 
 
+def pc_startup_origin(capture, first_write, sequence, first_ack):
+    """Offset the common W-029 write clock to W-030's first call to capture.
+
+    The first cumulative receipt can cover several images. Its offset is zero
+    only if the first sequence had its own ACK.
+    """
+    if not first_ack:
+        raise ValueError('missing first PC receipt')
+    stamp, acknowledged = first_ack
+    if (not all(math.isfinite(x) for x in (capture, first_write, stamp))
+            or not 0 < capture <= first_write <= stamp or acknowledged < sequence):
+        raise ValueError('invalid PC startup clock')
+    return dict(write_ms=round(1000*(first_write-capture), 2),
+                ack_ms=round(1000*(stamp-capture), 2), ack_offset=acknowledged-sequence)
+
+
+def pc_video_window(strategy, units, captures, client, down, up, feedback, peak, *, fragments=None):
+    """Actual Windows PC codec on the local monotonic clock. Count complete pictures only."""
+    if (strategy not in ('office', 'auto', 'video') or not units or not captures or peak < 1
+            or client.get('split') is not True or client.get('resumed', False)
+            or any(not math.isfinite(t) or t < 0 for t in captures)
+            or any(a > b for a, b in zip(captures, captures[1:]))):
+        raise ValueError('incomplete PC video trace')
+    mobile = 'device' in client
+    if mobile and (client['device'] not in ('phone', 'pad') or client.get('dictionary') is not True):
+        raise ValueError('not the simulator PC dictionary path')
+    if any(not 0 < u['capture'] <= u['captured'] <= u['attempt'] <= u['sent'] for u in units):
+        raise ValueError('invalid PC capture times')
+    seq = [u['sequence'] for u in units]
+    if seq != sorted(set(seq)) or (strategy == 'office' and any(u['kind'] == 'H' for u in units)):
+        raise ValueError('unexpected codec or sequence')
+    by_id = dict(zip(seq, units))
+    packets = [(u['sent'], u['size'], u['kind']) for u in units]
+    if fragments is None:
+        fragments = packets
+    if not fragments or any(a[0] > b[0] for a, b in zip(fragments, fragments[1:])) or any(
+            not math.isfinite(t) or t < 0 or kind not in ('H', 'V', 'F') or type(size) is not int or size < 5
+            for t, size, kind in fragments):
+        raise ValueError('bad PC media fragments')
+    base = fragments[0][0]
+    lo, hi = base+2, base+18
+    times = client['accepted' if mobile else 'times']
+    row = report(packets, down, up, times, 2, 18, origin=base)
+    wire = [size for t, size, _ in fragments if lo <= t < hi]
+    if not wire:
+        raise ValueError('no media bytes in window')
+    row.update(fragments=len(wire), media_kB_s=round(sum(wire)/16_000, 3),
+               first_picture_offset_ms=round(1000*(packets[0][0]-base), 2))
+    ids = client['sequences']
+    if (not ids or ids != sorted(set(ids)) or len(ids) != len(times)
+            or any(n not in by_id or by_id[n]['capture'] > t for n, t in zip(ids, times))
+            or not row['down_kB_s'] or not row['up_kB_s']):
+        raise ValueError('incomplete PC delivery')
+    selected = [u for u in units if lo <= u['sent'] < hi]
+    starts = {n: u['capture'] for n, u in by_id.items()}
+    if not selected or not any(lo <= t < hi for t in captures):
+        raise ValueError('missing PC video samples')
+
+    def stats(values):
+        values = list(values)
+        if not values or any(v < 0 or not math.isfinite(v) for v in values):
+            raise ValueError('invalid PC duration')
+        return [percentile(values, q) for q in (.5, .95)]
+
+    if mobile:
+        decoded = [(int(n), t, duration) for t, n, duration in client['decode']
+                   if n in by_id and (by_id[n]['kind'] != 'F' or by_id[n]['size'] > 24)]
+    else:
+        costs = dict(client['decode'])
+        decoded = [(n, t, costs[n]) for n, t in zip(ids, times) if n in costs]
+    decoded_ids = [n for n, _, _ in decoded]
+    if (not decoded or decoded_ids != sorted(set(decoded_ids)) or not set(ids).issubset(decoded_ids)
+            or any(not math.isfinite(t) or t < starts[n] for n, t, _ in decoded)
+            or any(a[1] > b[1] for a, b in zip(decoded, decoded[1:]))):
+        raise ValueError('incomplete PC decode timestamps')
+    stable = [(n, t, cost) for n, t, cost in decoded if lo <= t < hi]
+    acks = [ms for t, ms in feedback if lo <= t < hi]
+    if any(not math.isfinite(t) or ms < 0 or not math.isfinite(ms) for t, ms in feedback):
+        raise ValueError('invalid PC receipts')
+    first, gap, session_peak = startup_window(starts[ids[0]], times, lo, down)
+    edges = [lo, *(t for _, t, _ in stable), hi]
+    gaps = [1000*(b-a) for a, b in zip(edges, edges[1:])]
+    sizes = [u['size'] for u in selected]
+    sent_edges = [lo, *(u['sent'] for u in selected if u['kind'] != 'F' or u['size'] > 24), hi]
+    row.update(measurement='windows-pc-on-mac', scene='full60', source_hz=60,
+               send_stalls_30ms=sum(b-a > .03 for a, b in zip(sent_edges, sent_edges[1:])),
+               decode_stalls_30ms=sum(x > 30 for x in gaps),
+               strategy=strategy, device=client.get('device', 'mac-decoder'), peak_session=peak,
+               capture_s=round(sum(lo <= t < hi for t in captures)/16, 3),
+               decoded_s=round(len(stable)/16, 3), ack_s=round(len(acks)/16, 3),
+               jpeg=sum(u['kind'] == 'V' for u in selected),
+               delta=sum(u['kind'] == 'F' and u['size'] > 24 for u in selected),
+               packet_bytes=stats(sizes)+[max(sizes)], send_ack_ms=stats(acks),
+               capture_ms=stats(1000*(u['captured']-u['capture']) for u in selected),
+               before_send_ms=stats(1000*(u['attempt']-u['captured']) for u in selected),
+               budget_ms=stats(u['budget_ms'] for u in selected),
+               drain_ms=stats(u['drain_ms'] for u in selected),
+               decode_ms=stats(cost for _, _, cost in stable),
+               capture_decode_ms=stats(1000*(t-starts[n]) for n, t, _ in stable),
+               max_decode_gap_ms=round(max(gaps), 2), decode_stalls_40ms=sum(x > 40 for x in gaps),
+               first_capture_delivery_ms=first, startup_max_gap_ms=gap,
+               session_peak_down_kB_s=session_peak, peak_down_kB_s=peak_rate(down, lo, hi))
+    if mobile:
+        # Count the last fragment on arrival, before decoding. A last in-flight
+        # frame can finish outside the window while the app is saving results.
+        rx = client.get('received', [])
+        received = {n: t for t, n in rx}
+        if (not rx or list(received) != sorted(set(received)) or len(received) != len(rx)
+                or any(n not in starts or not math.isfinite(t) or t < starts[n] for t, n in rx)
+                or any(a[0] > b[0] for a, b in zip(rx, rx[1:]))
+                or any(n not in received or received[n] > t for n, t, _ in decoded)):
+            raise ValueError('incomplete PC receive timestamps')
+        complete = [(t, n) for t, n in rx if lo <= t < hi and
+                    (by_id[n]['kind'] != 'F' or by_id[n]['size'] > 24)]
+        arrival_edges = [lo, *(t for t, _ in complete), hi]
+        picture_packets = dict(zip(seq, packets))
+        row.update(startup_pair=startup_pair(client, starts, picture_packets, lo),
+                   received_s=round(len(complete)/16, 3),
+                   receive_stalls_30ms=sum(b-a > .03 for a, b in zip(arrival_edges, arrival_edges[1:])),
+                   max_receive_gap_ms=round(1000*max(b-a for a, b in zip(arrival_edges, arrival_edges[1:])), 2),
+                   capture_receive_ms=stats(1000*(t-starts[n]) for t, n in complete),
+                   layer=layer_window(times, ids, client['layers'], lo, hi, starts=starts),
+                   coalesced=client.get('coalesced'), fallback=client.get('fallback'),
+                   viewport_pt=client.get('viewport_pt'))
+        row['transition'] = startup_transition(client, picture_packets, base, lo)
+    else:
+        row.pop('accepted_s')
+    return row
+
+
+def peak_rate(lane, lo, hi=None):
+    # One moving second, not one-second buckets. The two TLS connections
+    # share this lane. Counts include TLS records, excluding IP/TCP headers.
+    if (not lane or lane[0][0] > lo or (hi is not None and lane[-1][0] < hi)
+            or any(not math.isfinite(t) or not isinstance(n, int) or n <= 0 for t, n in lane)
+            or any(a[0] > b[0] for a, b in zip(lane, lane[1:]))):
+        raise ValueError('invalid encrypted stream measurements')
+    active = [(t, n) for t, n in lane if lo <= t and (hi is None or t < hi)]
+    left = total = top = 0
+    for t, size in active:
+        while active[left][0] <= t - 1:
+            total -= active[left][1]
+            left += 1
+        total += size
+        top = max(top, total)
+    if not top:
+        raise ValueError('missing encrypted stream')
+    return top / 1000
+
+
+def startup_transition(app, packets, base, cutoff):
+    """First V/H identities and visible changes, independent of the longest UI gap.
+
+    Called after validating the ordered receipt, decode, UI and layer traces.
+    Offsets are relative to writing the first fragment. A coalesced frame
+    does not acquire a presentation timestamp from a later frame.
+    """
+    arrived = {seq: t for t, seq in app['received']}
+    decoded = {seq: t for t, seq, _ in app['decode']}
+    accepted = dict(zip(app['sequences'], app['accepted']))
+    seen = {}
+    unknown = False
+    for t, seq in app['layers']:
+        if base <= t < cutoff:
+            if seq == -1:
+                unknown |= bool(seen)
+            else:
+                seen.setdefault(seq, t)
+
+    def offset(t):
+        return round(1000 * (t - base), 2) if t is not None and base <= t < cutoff else None
+
+    def trace(kind):
+        for seq, (t, _, codec) in packets.items():
+            if codec == kind and base <= t < cutoff:
+                return [offset(x) for x in (t, arrived.get(seq), decoded.get(seq),
+                                             accepted.get(seq), seen.get(seq))]
+        return None
+
+    def longest(values):
+        # Exclude the initial wait. Clip any gap crossing the right edge.
+        times = [t for t in values if base <= t < cutoff]
+        return round(1000 * max(b-a for a, b in zip(times, times[1:] + [cutoff])), 2) if times else None
+
+    changes = list(seen.values())
+    return dict(preview_ms=trace('V'), first_h_ms=trace('H'),
+                first_change_ms=offset(changes[1]) if len(changes) > 1 else None,
+                first_video_layer_ms=next((offset(t) for n, t in seen.items() if packets[n][2] == 'H'), None),
+                max_layer_gap_ms=None if unknown else longest(changes),
+                max_ui_gap_ms=longest(app['accepted']))
+
+
+def startup_pair(app, starts, packets, cutoff):
+    """Follow both ends of the longest startup UI gap across the same stages."""
+    times, ids = app['accepted'], app['sequences']
+    if (len(ids) != len(times) or len(ids) < 2 or not times[0] < cutoff <= times[-1]
+            or any(not math.isfinite(t) for t in times)
+            or any(a >= b for a, b in zip(ids, ids[1:]))
+            or any(a > b for a, b in zip(times, times[1:]))):
+        raise ValueError('invalid startup samples')
+    index = max((i for i, t in enumerate(times[:-1]) if t < cutoff),
+                key=lambda i: times[i+1] - times[i])
+    left, right = ids[index:index+2]
+    arrived = {seq: t for t, seq in app['received']}
+    decoded = {seq: t for t, seq, _ in app['decode']}
+    try:
+        sent = [packets[left], packets[right]]
+        columns = [[starts[seq], packet[0], arrived[seq], decoded[seq], times[i]]
+                   for i, seq, packet in zip((index, index+1), (left, right), sent)]
+    except KeyError as exc:
+        raise ValueError('incomplete startup trace') from exc
+    for capture, write, receive, decode, accept in columns:
+        # Send completion can run after receipt on the peer, so it is a
+        # separate clock marker. Check order only within a single endpoint.
+        if not (0 < capture <= receive <= decode <= accept and capture <= write < math.inf):
+            raise ValueError('invalid startup trace')
+    intervals = [round((b-a)*1000, 2) for a, b in zip(*columns)]
+    if min(intervals) < 0:
+        raise ValueError('out-of-order startup trace')
+    return dict(ui_index=index+1, skipped=int(right-left-1), gaps_ms=intervals,
+                bytes=[p[1] for p in sent], codec=[p[2] for p in sent])
+
+
+def startup_window(capture, outputs, cutoff, down):
+    """Include the gap crossing into steady state and the entire TLS trace."""
+    if (not outputs or not down or not math.isfinite(capture) or capture <= 0
+            or not capture <= outputs[0] < cutoff <= outputs[-1]):
+        raise ValueError('invalid first capture or incomplete startup interval')
+    gaps = [b-a for a, b in zip(outputs, outputs[1:]) if a < cutoff]
+    return (round(1000*(outputs[0]-capture), 2), round(1000*max(gaps), 2),
+            peak_rate(down, down[0][0]))
+
+
+MOTION = ('full60', 'scroll60', 'drag60')
+SMOOTH = ('trial60', *MOTION)
+
+
+def pointer_window(host, client, down, up, begin=2, end=18):
+    """Match a monotonic synthetic x coordinate on the input and display lanes."""
+    if (host['fps_limit'] != 60 or host['source_hz'] != 60 or end-begin < 1
+            or client['split'] is not True or host['incorrect'] or host['clicks'] or host['fallback']
+            or any(host[k] != 1 for k in ('pairs', 'reviews', 'streams', 'texts'))):
+        raise ValueError('unverified pointer session')
+    packets = host['packets']
+    if not packets:
+        raise ValueError('empty desktop')
+    lo, hi = packets[0][0] + begin, packets[0][0] + end
+    span = end-begin
+
+    def trace(points):
+        if (not points or points[0][1] >= lo or points[-1][1] < hi
+                or any(not math.isfinite(t) or not 0 < x < 1920 or int(x) != x for x, t in points)
+                or any(x >= y or a > b for (x, a), (y, b) in zip(points, points[1:]))):
+            raise ValueError('missing or unordered pointer trace')
+        return dict(points)
+
+    moves, applied, echoes = map(trace, (client['moves'], host['applied'], client['echoes']))
+    if (any(x not in moves or t < moves[x] for x, t in applied.items())
+            or any(x not in applied or t < applied[x] for x, t in echoes.items())
+            or any(x not in applied for x, t in moves.items() if t < hi)):
+        raise ValueError('unmatched pointer input')
+    row = report(packets, down, up, list(echoes.values()), begin, end)
+    sent = [x for x, t in moves.items() if lo <= t < hi]
+    visible = [x for x in sent if x in echoes]
+    if not visible or not row['cursor'] or row['pixels_s']:
+        raise ValueError('expected cursor-only updates')
+    edges = [lo, *(t for t in echoes.values() if lo <= t < hi), hi]
+    del row['max_gap_ms']
+    row.update(scene='pointer60', source_hz=60, fps_limit=60, moves_s=round(len(sent)/span, 3),
+               cursor_echo_s=row.pop('accepted_s'), coalesced=len(sent)-len(visible),
+               peak_down_kB_s=peak_rate(down, lo, hi), peak_up_kB_s=peak_rate(up, lo, hi),
+               max_cursor_gap_ms=round(1000*max(b-a for a, b in zip(edges, edges[1:])), 2))
+    for key, ids, trace_end in [('input_host_ms', sent, applied), ('input_echo_ms', visible, echoes)]:
+        delays = [1000*(trace_end[x]-moves[x]) for x in ids]
+        row[key] = [percentile(delays, p) for p in (.5, .95)]
+    return row
+
+
+def motion_window(scene, host, client, down, up, begin=2, end=18):
+    """Same 1080p window for encrypted traffic and frame timing, without a UI."""
+    if (scene not in MOTION or host['fps_limit'] != 60
+            or host['source_hz'] != 60 or end - begin < 1 or client['split'] is not True
+            or any(host[k] != 1 for k in ('pairs', 'reviews', 'texts', 'streams'))
+            or host['incorrect'] or host['clicks'] or host['fallback']):
+        raise ValueError('unverified motion session')
+    packets, delivered = host['packets'], client['times']
+    row = report(packets, down, up, delivered, begin, end)
+    lo, hi = packets[0][0] + begin, packets[0][0] + end
+    if not row['accepted_s'] or not row['pixels_s'] or row['cursor'] or (scene == 'full60' and not row['video']):
+        raise ValueError('no motion in the selected interval')
+
+    def ordered(ids):
+        return all(isinstance(n, (int, float)) and n == i for i, n in enumerate(ids, 1))
+
+    def matched(values):
+        if (not ordered(n for n, _ in values)
+                or any(not math.isfinite(t) or t < 0 for _, t in values)):
+            raise ValueError('invalid per-frame trace')
+        return dict(values)
+
+    sequences = client['sequences']
+    starts = matched(host['starts'])
+    receipts = matched(host['receipts'])
+    decode = matched(client['decode'])
+    if (not ordered(sequences) or len(sequences) != len(delivered) or len(sequences) != len(decode)
+            or len(packets) != len(host['headers']) or not ordered(h[0] for h in host['headers'])
+            or len(starts) != len(host['times']) or len(sequences) > len(packets)
+            or len(packets) > len(starts) or len(receipts) > len(starts)):
+        raise ValueError('missing or duplicate motion sequences')
+
+    def summary(values):
+        data = list(values)
+        if not data or any(not math.isfinite(value) or value < 0 for value in data):
+            raise ValueError('invalid motion samples')
+        return [percentile(data, p) for p in (.5, .95)]
+
+    samples = [(n, t) for n, t in zip(sequences, delivered) if lo <= t < hi]
+    if any(n not in receipts or receipts[n] < t or starts[n] > t for n, t in samples):
+        raise ValueError('incomplete capture/decode/ack timing')
+    edges = [lo, *(t for _, t in samples), hi]
+    gaps = [1000*(b-a) for a, b in zip(edges, edges[1:])]
+    sizes = [packets[n-1][1] for n, _ in samples]
+    kinds = [packets[n-1][2] for n, _ in samples]
+    stalls = [i for i, ((_, t), (_, u)) in enumerate(zip(samples, samples[1:])) if u-t > .040]
+    # Count both sides of an unusually large packet. Its transmission can
+    # delay decoding, then its byte charge can delay the following capture.
+    row.update(packet_bytes=summary(sizes) + [max(sizes)], stalls_40ms=len(stalls),
+               stall_at_64KiB=sum(max(sizes[i], sizes[i+1]) > 65536 for i in stalls),
+               jpeg=kinds.count('V'), delta=kinds.count('F'),
+               video_starts=sum(a != 'H' and b == 'H' for a, b in zip(kinds, kinds[1:])))
+    if 'keyframes' in host:
+        def matching(ids, kind):
+            if (not all(isinstance(n, int) and 1 <= n <= len(packets) and packets[n-1][2] == kind
+                        for n in ids) or ids != sorted(set(ids))):
+                raise ValueError('invalid packet flags')
+            known = set(ids)
+            return [packets[n-1][1] for n, _ in samples if n in known]
+        keys = matching(host['keyframes'], 'H')
+        row.update(keyframes=len(keys), key_max_bytes=max(keys, default=0), copies=len(matching(host['copies'], 'F')))
+    if 'sleeps' in host:
+        waits = [late for t, _, late in host['sleeps'] if lo <= t < hi]
+        row.update(waits=len(waits), wake_late_ms=summary(waits) if waits else None,
+                   late_over_sixth=sum(t > 1000/360 for t in waits),
+                   work_over_period=sum(sum(host['times'][n-1][1:]) > 1000/60 for n, _ in samples))
+    first, startup_gap, session_peak = startup_window(starts[1], delivered, lo, down)
+    row.update(scene=scene, fps_limit=60, source_hz=60, decoded_s=row.pop('accepted_s'),
+               first_capture_decode_ms=first, startup_max_decode_gap_ms=startup_gap,
+               session_peak_down_kB_s=session_peak,
+               peak_down_kB_s=peak_rate(down, lo, hi), peak_up_kB_s=peak_rate(up, lo, hi),
+               hardware=host.get('hardware'),
+               capture_ms=summary(host['times'][n-1][1] for n, _ in samples),
+               encode_ms=summary(host['times'][n-1][2] for n, _ in samples),
+               decode_ms=summary(decode[n] for n, _ in samples),
+               capture_decode_ms=summary(1000*(t-starts[n]) for n, t in samples),
+               capture_ack_ms=summary(1000*(receipts[n]-starts[n]) for n, _ in samples),
+               decode_gap_ms=summary(gaps), max_decode_gap_ms=round(max(gaps), 2),
+               peak_session=host['peak'], skipped_session=host['skipped'])
+    return row
+
+
 def headless_window(scene, host, client, begin=2, end=18):
     """Delivery to a decoder on the Mac. There is no GUI, simulator or screen presentation."""
     expected = {'coding': (30, 30), 'source60': (60, 30), 'trial60': (60, 60)}
@@ -198,7 +573,7 @@ def headless_window(scene, host, client, begin=2, end=18):
     return row
 
 
-def layer_window(accepted, sequences, samples, begin, end):
+def layer_window(accepted, sequences, samples, begin, end, *, starts=None):
     """Distinct source images observed on the application's layer at display-link ticks."""
     if (not 0 <= begin < end or not samples or samples[0][0] >= begin or samples[-1][0] < end
             or not accepted or len(accepted) != len(sequences) or len(set(sequences)) != len(sequences)
@@ -208,7 +583,7 @@ def layer_window(accepted, sequences, samples, begin, end):
     previous_time = previous_index = -1
     baseline_known = False
     ticks = matched = 0
-    delays = []
+    delays, totals, changes = [], [], [begin]
     for t, seq in samples:
         if not math.isfinite(t) or t <= previous_time:
             raise ValueError('invalid display-link clock')
@@ -225,15 +600,26 @@ def layer_window(accepted, sequences, samples, begin, end):
         if inside:
             matched += 1
             if i != previous_index:
+                changes.append(t)
                 delays.append((t - accepted[i]) * 1000)
+                if starts is not None:
+                    if seq not in starts or not 0 < starts[seq] <= accepted[i]:
+                        raise ValueError('layer without a valid capture timestamp')
+                    totals.append((t - starts[seq]) * 1000)
         previous_index = i
     if not ticks:
         raise ValueError('no display-link callback inside window')
     # Missing content is an unsupported observation, never a zero frame rate.
     full = matched == ticks and baseline_known
+    changes.append(end)
+    gaps = [round(1000 * (b-a), 6) for a, b in zip(changes, changes[1:])]
     return dict(baseline_known=baseline_known, ticks_s=round(ticks/(end-begin), 3), matched_percent=round(100*matched/ticks, 2),
                 distinct_s=round(len(delays)/(end-begin), 3) if full else None,
-                to_layer_ms=[percentile(delays, p) for p in (.5, .95)] if full and delays else None)
+                max_layer_gap_ms=round(max(gaps), 2) if full else None,
+                layer_stalls_30ms=sum(ms > 30 for ms in gaps) if full else None,
+                layer_stalls_40ms=sum(ms > 40 for ms in gaps) if full else None,
+                to_layer_ms=[percentile(delays, p) for p in (.5, .95)] if full and delays else None,
+                capture_layer_ms=[percentile(totals, p) for p in (.5, .95)] if full and totals else None)
 
 
 def full_video_window(packets, down, up, accepted, receipts):
@@ -261,17 +647,32 @@ def live_background(packets, app, reference):
     return image == reference
 
 
+def click_delivery(sent, applied, arrived):
+    """Match synthetic button-up events to the subsequent marker frames."""
+    if not (len(sent) == len(applied) == len(arrived) == 81):
+        raise ValueError('incomplete input sequence')
+    samples = []
+    for i, (t, up, arrival) in enumerate(zip(sent, applied, arrived, strict=True)):
+        elapsed = 1000 * (up - t)
+        if (not 0 < elapsed <= arrival < 5000
+                or i and (sent[i-1] >= t or applied[i-1] >= up)):
+            raise ValueError('inconsistent input or marker timestamps')
+        samples.append(elapsed)
+    return [percentile(samples, p) for p in (.5, .95, 1)]
+
+
 def validate(scenario, device, host, client):
-    high = scenario in ('source60', 'trial60')
+    smooth = scenario in ('echo60', *SMOOTH)
+    high = scenario == 'source60' or smooth
     if (host.get('source_hz') != (60 if high else 30)
-            or host.get('fps_limit') != (60 if scenario == 'trial60' else 30)):
+            or host.get('fps_limit') != (60 if smooth else 30)):
         raise ValueError('source clock or measured host limit differs from selected case')
-    count = 81 if scenario == 'echo' else 2 if scenario == 'link' else 0
+    count = 81 if scenario in ('echo', 'echo60') else 2 if scenario == 'link' else 0
     reconnect = scenario == 'link'
     samples = client['echo_ms']
     decoded = client['arrive_ms']
     sizes = client['viewport_pt']
-    if (scenario not in ('link', 'coding', 'source60', 'trial60', 'echo', 'window', 'weak', 'full')
+    if (scenario not in ('link', 'coding', 'source60', *SMOOTH, 'echo', 'echo60', 'window', 'weak', 'full')
             or device not in ('phone', 'pad') or host['reviews'] != 1
             or len(sizes) != (2 if reconnect else 1) or sizes[-1][0] <= sizes[-1][1]
             or any(min(w, h) <= 0 for w, h in sizes)

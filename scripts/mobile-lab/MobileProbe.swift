@@ -114,6 +114,7 @@ private final class LayerSamples: NSObject {
 private final class Probe: ObservableObject {
     let remote: Remote
     let name: String
+    let rasterHeight: Int
     let token: String
     let directory: URL
     let expected: String
@@ -125,6 +126,7 @@ private final class Probe: ObservableObject {
     var errorStep = "setup"
     var delivered: [Double] = []
     var sequences: [UInt32] = []
+    var clickSent: [Double] = []
     var arrivals: [Double] = []
     var verified: [Double] = []
     var watch: AnyCancellable?
@@ -144,6 +146,11 @@ private final class Probe: ObservableObject {
               let prefs = UserDefaults(suiteName: "HandyMobileLab."+nonce) else {
             fatalError("The private simulator runner is required.")
         }
+        guard let height = Int(env["LAB_HEIGHT"] ?? "1080"),
+              height == 1080 || (name == "full60" && (height == 720 || height == 900)) else {
+            fatalError("Unsupported lab video dimensions.")
+        }
+        rasterHeight = height
         self.name = name
         layerSamples = env["LAB_LAYERS"] == "1" ? LayerSamples() : nil
         self.expected = expected
@@ -153,9 +160,15 @@ private final class Probe: ObservableObject {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(nonce)
         remote = Remote(store: MemoryStore.self, preferences: prefs, port: port)
         remote.address = "127.0.0.1"
-        remote.strategy = .auto
+        // Exercise the application's real startup defaults, including view only.
+        if name == "windows-full60" {
+            if env["LAB_VIEW"] == "1" { remote.mode = .view }
+            if let choice = env["LAB_STRATEGY"], choice != "auto", let selected = PCStrategy(rawValue: choice) {
+                remote.strategy = selected
+            }
+        }
         remote.preferDirect = true
-        remote.displayRate = name == "weak" ? .kbps1024 : .kbps4096
+        if name == "weak" { remote.displayRate = .kbps1024 }
     }
 
     func wait(_ step: String, limit: Double, ms: UInt64 = 15, until: () -> Bool) async throws {
@@ -169,7 +182,10 @@ private final class Probe: ObservableObject {
 
     func receive(_ frame: PCFrame) {
         let t = labClock()
-        guard frame.image.width == 1920, frame.image.height == 1080 else { badFrame = true; return }
+        guard frame.image.width == rasterHeight * 16 / 9, frame.image.height == rasterHeight else {
+            badFrame = true
+            return
+        }
         if frame.includesPixels {
             delivered.append(t)
             sequences.append(frame.sequence)
@@ -188,7 +204,8 @@ private final class Probe: ObservableObject {
     // or afterScreenUpdates wait. This is an upper bound on app paint latency.
     func visible(_ channel: Int) -> Bool {
         guard let anchor, let window = anchor.window, window.isKeyWindow,
-              let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: anchor.bounds),
+              let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080,
+                    in: PCMobilePortrait(size: anchor.bounds.size, width: 1920, height: 1080)?.media ?? anchor.bounds),
               let spot = viewport.position(x: 32, y: 32) else { return false }
         let point = anchor.convert(spot, to: window)
         let format = UIGraphicsImageRendererFormat()
@@ -219,7 +236,7 @@ private final class Probe: ObservableObject {
 
     func text() throws {
         errorStep = "text"
-        guard remote.features?.macOS == true, remote.features?.splitInput == true,
+        guard remote.features?.macOS == (name != "windows-full60"), remote.features?.splitInput == true,
               remote.features?.splitDesktop == true, remote.canInput,
               try remote.sendDraft("Handy 端侧合成校验", generation: remote.inputGeneration) else {
             throw LabError.invalid
@@ -235,6 +252,7 @@ private final class Probe: ObservableObject {
         color = channel
         sawAt = nil
         let sent = labClock()
+        clickSent.append(sent)
         remote.input(.click(32, 32, button, true))
         remote.input(.click(32, 32, button, false))
         try await wait("marker decode", limit: 3, ms: 2) { sawAt != nil }
@@ -254,7 +272,7 @@ private final class Probe: ObservableObject {
             try await wait("window", limit: 12) { anchor?.window?.isKeyWindow == true }
             try await orientation(name == "link" ? .portrait : .landscapeRight)
             layerSamples?.start(anchor)
-            watch = remote.$frame.compactMap { $0 }.sink { [weak self] in self?.receive($0) }
+            watch = remote.displayFrames.updates.compactMap { $0 }.sink { [weak self] in self?.receive($0) }
             let began = labClock()
             remote.connect()
             try await wait("pairing", limit: 12) { remote.code != nil }
@@ -267,10 +285,20 @@ private final class Probe: ObservableObject {
             guard let first = delivered.first else { throw LabError.invalid }
             // Wait for presentation ACK and first paint before enabling probe input.
             try await Task.sleep(nanoseconds: 250_000_000)
-            try text()
+            let readOnly = remote.mode == .view
+            if readOnly {
+                errorStep = "read-only permissions"
+                guard name == "windows-full60", let features = remote.features,
+                      !features.macOS, features.splitDesktop, !features.splitInput,
+                      !features.input, !features.clipboard, !remote.canInput else { throw LabError.invalid }
+                remote.input(.text("must not be delivered"))
+                split = true
+            } else {
+                try text()
+            }
             var payload: [String: Any] = ["device": device, "first_ms": 1000*(first-confirmed),
                                           "pair_to_first_ms": 1000*(first-began)]
-            if name == "echo" || name == "link" {
+            if name == "echo" || name == "echo60" || name == "link" {
                 try await wait("initial blue", limit: 4, ms: 50) { visible(2) }
             }
             if name == "link" {
@@ -289,7 +317,7 @@ private final class Probe: ObservableObject {
                 _ = try await click(1)
                 payload["recover_ms"] = remote.recovery!.elapsedMS
                 payload["attempts"] = remote.recovery!.attempts
-            } else if name == "echo" {
+            } else if name == "echo" || name == "echo60" {
                 var next = first + 2
                 for i in 0..<81 {
                     try await wait("pace", limit: 3, ms: 5) { labClock() >= next }
@@ -301,18 +329,24 @@ private final class Probe: ObservableObject {
                 try await wait("duration", limit: seconds + 3, ms: 50) { labClock() >= first + seconds }
             }
             errorStep = "final frame"
-            guard !badFrame, let image = remote.frame?.image, remote.ready, remote.canInput else {
+            guard !badFrame, let image = remote.frame?.image, remote.ready, remote.canInput == !readOnly else {
                 throw LabError.invalid
             }
             payload["finished"] = labClock()
+            if name == "full60" { payload["raster"] = [image.width, image.height] }
             payload["resumed"] = remote.recovery != nil
             payload["split"] = split
             payload["dictionary"] = remote.features?.dictionaryTiles == true
             payload["accepted"] = delivered
             payload["sequences"] = sequences
             if let layerSamples { payload["layers"] = layerSamples.samples }
-            payload["decode"] = DecodeProbe.shared.snapshot()
+            let trace = DecodeProbe.shared.snapshot()
+            payload["decode"] = trace.decoded
+            if ["windows-full60", "full60", "scroll60", "drag60"].contains(name) {
+                payload["received"] = trace.received
+            }
             payload["viewport_pt"] = sizes
+            payload["click_sent"] = clickSent
             payload["arrive_ms"] = arrivals
             payload["echo_ms"] = verified
             if let m = remote.metrics {

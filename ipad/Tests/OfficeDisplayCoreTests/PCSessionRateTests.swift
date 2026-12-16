@@ -2,6 +2,22 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCSessionRateTests: XCTestCase {
+    func testPictureRateExcludesCursorOnlyCallbacksAcrossIntervals() throws {
+        var meter = PCSessionRateMeter()
+        let metrics = PCMetrics()
+        XCTAssertTrue(meter.begin(metrics, accepted: 10, cursorOnly: 4, at: 0))
+        let first = try XCTUnwrap(meter.sample(metrics, accepted: 20, cursorOnly: 10, at: 2))
+        XCTAssertEqual(first.acceptedFPS, 5)
+        XCTAssertEqual(first.pictureFPS, 2)
+        XCTAssertEqual(first.cursorOnlyFrames, 6)
+        let next = try XCTUnwrap(meter.sample(metrics, accepted: 21, cursorOnly: 11, at: 3))
+        XCTAssertEqual(next.pictureFPS, 0)
+        XCTAssertFalse(next.isIdle)
+        let idle = try XCTUnwrap(meter.sample(metrics, accepted: 21, cursorOnly: 11, at: 4))
+        XCTAssertTrue(idle.isIdle)
+        XCTAssertEqual(idle.cursorOnlyFrames, 0)
+    }
+
     func testActualElapsedTimeExcludesHandshakeAndSeparatesMediaAndCoalescedFrames() throws {
         var meter = PCSessionRateMeter(), m = PCMetrics()
         m.received = 512

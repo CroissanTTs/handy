@@ -5,6 +5,114 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_pointer_roundtrip_matches_coordinates_and_keeps_merged_moves_visible(self):
+        from measures import pointer_window
+        times = [10 + n/4 for n in range(21)]
+        moves = [(n, t-.008) for n, t in enumerate(times[1:], 1)]
+        applied = [(n, t+.003) for n, t in moves]
+        echoes = [(n, t+.020) for n, t in moves if n != 10]
+        host = dict(source_hz=60, fps_limit=60, pairs=1, reviews=1, streams=1, texts=1,
+                    clicks=0, incorrect=0, fallback=False, applied=applied,
+                    packets=[(10, 300, 'V')]+[(t-.012, 24, 'F') for _, t in echoes])
+        client = dict(split=True, moves=moves, echoes=echoes)
+        lane = [(t, 250) for t in times]
+
+        def check(h=host, c=client):
+            return pointer_window(h, c, lane, lane, begin=2, end=4)
+        result = check()
+        self.assertEqual(result['input_echo_ms'], [20, 20])
+        self.assertEqual(result['input_host_ms'], [3, 3])
+        self.assertEqual(result['moves_s'], 4)
+        self.assertEqual(result['cursor_echo_s'], 3.5)
+        self.assertEqual(result['coalesced'], 1)
+        self.assertEqual(result['pixels_s'], 0)
+        self.assertEqual(result['max_cursor_gap_ms'], 500)
+        self.assertNotIn('accepted_s', result)
+        self.assertNotIn('max_gap_ms', result)
+        for invalid in [dict(applied=applied[1:]), dict(incorrect=1), dict(clicks=1),
+                        dict(fps_limit=30), dict(packets=host['packets'][:-10])]:
+            with self.subTest(invalid=invalid.keys()), self.assertRaises(ValueError):
+                check(h=dict(host, **invalid))
+        for invalid in [dict(moves=moves[::-1]), dict(echoes=echoes[:8]+echoes[7:]),
+                        dict(echoes=echoes[:-10]), dict(echoes=[(1, 10.24)]+echoes[1:]), dict(split=False)]:
+            with self.subTest(invalid=invalid.keys()), self.assertRaises(ValueError):
+                check(c=dict(client, **invalid))
+
+    def test_motion_window_counts_encrypted_traffic_and_matches_by_sequence(self):
+        from measures import motion_window
+        times = [10 + n/4 for n in range(21)]
+        ids = list(range(1, len(times)+1))
+        host = dict(source_hz=60, fps_limit=60, pairs=1, reviews=1, streams=1, texts=1, clicks=0,
+                    incorrect=0, fallback=False, hardware=True, skipped=2, peak=3,
+                    packets=[(t, 500, 'H') for t in times], headers=[[n, 1] for n in ids],
+                    times=[(t-.001, 2, 4) for t in times],
+                    starts=[(n, t-.007) for n, t in zip(ids, times)],
+                    receipts=[(n, t+.025) for n, t in zip(ids, times)])
+        client = dict(split=True, times=[t+.013 for t in times], sequences=ids,
+                      decode=[(n, 3.5) for n in ids])
+        down = [(t, 1000) for t in times] + [(12.99, 360000), (13.01, 360000)]
+        down.sort()
+        up = [(t+.015, 100) for t in times]
+
+        def check(h=host, c=client, d=down):
+            return motion_window('full60', h, c, d, up, begin=2, end=4)
+        result = check()
+        self.assertEqual(result['capture_decode_ms'], [20, 20])
+        self.assertEqual(result['capture_ack_ms'], [32, 32])
+        self.assertEqual(result['decode_ms'], [3.5, 3.5])
+        self.assertEqual(result['decoded_s'], 4)
+        self.assertEqual(result['down_kB_s'], 364)
+        self.assertEqual(result['peak_down_kB_s'], 724)
+        self.assertEqual(result['first_capture_decode_ms'], 20)
+        self.assertEqual(result['startup_max_decode_gap_ms'], 250)
+        self.assertEqual(result['session_peak_down_kB_s'], 724)
+        leading = check(d=[(9.97, 850000)] + down)
+        self.assertEqual(leading['session_peak_down_kB_s'], 854)
+        self.assertEqual(leading['peak_down_kB_s'], 724)
+        trailing = check(d=down + [(15.25, 850000)])
+        self.assertEqual(trailing['session_peak_down_kB_s'], 853)
+        self.assertEqual(trailing['peak_down_kB_s'], 724)
+        frozen = client['times'].copy()
+        frozen[8] += .1
+        late_ack = host['receipts'].copy()
+        late_ack[8] = (9, frozen[8]+.012)
+        self.assertEqual(check(h=dict(host, receipts=late_ack), c=dict(client, times=frozen))
+                         ['startup_max_decode_gap_ms'], 350)
+        with self.assertRaises(ValueError):
+            check(c=dict(client, times=[9.99]+client['times'][1:]))
+        self.assertEqual(result['decode_gap_ms'], [250, 250])
+        self.assertEqual(result['packet_bytes'], [500, 500, 500])
+        self.assertEqual(result['stalls_40ms'], 7)
+        self.assertEqual(result['stall_at_64KiB'], 0)
+        burst = host['packets'].copy()
+        burst[11] = (burst[11][0], 92000, 'H')
+        expanded = check(h=dict(host, packets=burst))
+        self.assertEqual(expanded['packet_bytes'], [500, 92000, 92000])
+        self.assertEqual(expanded['stall_at_64KiB'], 2)
+        details = check(h=dict(host, packets=burst, keyframes=[1, 12], copies=[],
+                               sleeps=[[12.1, 7, 0.4], [12.2, 8, 3], [14, 3, 4]]))
+        self.assertEqual(details['keyframes'], 1)
+        self.assertEqual(details['key_max_bytes'], 92000)
+        self.assertEqual(details['late_over_sixth'], 1)
+        self.assertEqual(details['wake_late_ms'], [0.4, 3])
+        self.assertEqual(details['work_over_period'], 0)
+        with self.assertRaises(ValueError):
+            check(h=dict(host, keyframes=[1, 1], copies=[]))
+        self.assertNotIn('accepted_s', result)
+        for invalid in [dict(fps_limit=30), dict(texts=0), dict(fallback=True),
+                        dict(receipts=host['receipts'][11:]), dict(starts=host['starts'][11:]),
+                        dict(headers=host['headers'][1:]), dict(packets=host['packets'][:-9])]:
+            with self.subTest(invalid=invalid.keys()), self.assertRaises(ValueError):
+                check(h=dict(host, **invalid))
+        for invalid in [dict(sequences=ids[:-1]), dict(times=client['times'][:-9]),
+                        dict(sequences=ids[:10] + ids[9:20]), dict(decode=client['decode'][1:]),
+                        dict(split=False)]:
+            with self.subTest(invalid=invalid.keys()), self.assertRaises(ValueError):
+                check(c=dict(client, **invalid))
+        for lane in [[], down[:-6], [(12, -1)]+down, down[::-1], [(float('nan'), 100)] + down]:
+            with self.assertRaises(ValueError):
+                check(d=lane)
+
     def test_windows_fixture_requires_the_two_exact_pointer_positions_per_click(self):
         from windows_link import validate_events
         events = []
@@ -50,6 +158,203 @@ class Measurements(unittest.TestCase):
             pair.decide.assert_not_called()
             asyncio.run(match_pair(endpoint, Mock(returncode=None), 'one', proof))
             pair.decide.assert_called_once_with('sample', True)
+
+    def test_pc_video_breaks_out_captures_budget_decode_acks_and_jpeg(self):
+        from measures import pc_video_window
+        ts = [100+i/4 for i in range(79)]
+        ids = list(range(1, len(ts)+1))
+        stats = [dict(sequence=i, capture=t-.01, captured=t-.008, attempt=t-.006,
+                      sent=t, size=115_000, kind='V', budget_ms=4, drain_ms=2)
+                 for i, t in zip(ids, ts)]
+        client = dict(times=[t+.012 for t in ts], sequences=ids, split=True,
+                      decode=[[n, 3] for n in ids])
+        lane = [(t, 125_000) for t in ts]
+        receipts = [[t+.02, .026*1000] for t in ts]
+
+        def measure(**changes):
+            args = dict(strategy='office', units=stats, captures=ts, client=client, down=lane,
+                        up=[(t, 100) for t in ts], feedback=receipts, peak=1)
+            return pc_video_window(**dict(args, **changes))
+
+        result = measure()
+        self.assertEqual((result['jpeg'], result['video'], result['delta']), (64, 0, 0))
+        self.assertEqual((result['decoded_s'], result['pixels_s'], result['capture_s']), (4, 4, 4))
+        self.assertEqual(result['media_kB_s'], 460)
+        # A first fragment can precede the end of a multi-part frame. Use
+        # actual fragment bytes and keep a single completed picture count.
+        fragments = [(ts[0]-.1, 60_000, 'V'), (ts[0], 55_000, 'V')]
+        fragments += [(t, 115_000, 'V') for t in ts[1:]]
+        fragments[9] = (ts[8], 105_000, 'V')
+        fragments += [(ts[8]-.075, 10_000, 'V')]
+        sample = measure(fragments=sorted(fragments))
+        self.assertEqual(sample['media_kB_s'], 460)
+        self.assertEqual(sample['fragments'], 65)
+        self.assertEqual(sample['first_picture_offset_ms'], 100)
+        self.assertEqual(sample['max_gap_ms'], 250)
+        with self.assertRaises(ValueError):
+            measure(fragments=fragments[::-1])
+        self.assertEqual(result['peak_down_kB_s'], 500)
+        self.assertEqual(result['capture_decode_ms'], [22, 22])
+        self.assertEqual(result['send_ack_ms'], [26, 26])
+        self.assertEqual(result['budget_ms'], [4, 4])
+        self.assertEqual(result['capture_ms'], [2, 2])
+        self.assertEqual(result['max_gap_ms'], 250)
+        self.assertNotIn('layer', result)
+        # Do not silently omit an actual fallback or report only the faster packets.
+        movie = [dict(p, kind='H') if p['sequence'] % 2 == 0 else p for p in stats]
+        self.assertEqual(measure(units=movie, strategy='auto')['video'], 32)
+        for invalid in [dict(units=movie), dict(units=stats[:-11]), dict(feedback=[]),
+                        dict(up=[]), dict(peak=0), dict(strategy='invalid'), dict(captures=[]),
+                        dict(client=dict(client, sequences=ids[1:])),
+                        dict(client=dict(client, decode=[[n, -1] for n in ids])),
+                        dict(client=dict(client, split=False)),
+                        dict(units=[dict(stats[0], capture=105), *stats[1:]]),
+                        dict(units=[*stats[:20], dict(stats[20], sequence=20), *stats[21:]])]:
+            with self.assertRaises(ValueError):
+                measure(**invalid)
+
+    def test_pc_acks_clear_older_frames_in_the_same_batch(self):
+        from windows_clock import acknowledge
+        pending = {7: 13.1, 9: 13.2, 11: 13.4}
+        self.assertAlmostEqual(acknowledge(pending, 9, 13.5), 300)
+        self.assertEqual(pending, {11: 13.4})
+        for stale in (7, 9, 10, 15):
+            with self.assertRaises(ValueError):
+                acknowledge(pending, stale, 13.6)
+        self.assertEqual(pending, {11: 13.4})
+
+    def test_smaller_rasters_require_the_prepared_apple_video_and_matching_receipt(self):
+        from run import run, prepared_raster
+        for scene, ready, height in [('link', True, 720), ('full60', False, 900),
+                                     ('full60', True, 0), ('full60', True, 899),
+                                     ('full60', True, 1440)]:
+            with self.subTest(scene=scene, height=height), self.assertRaises(ValueError):
+                run(None, 'phone', scene, prepared=ready, prepared_height=height)
+        for h, w in [(1080, 1920), (900, 1600), (720, 1280)]:
+            self.assertEqual(prepared_raster(h, {'raster': [w, h]}), [w, h])
+            for app in [{}, {'raster': [h, w]}, {'raster': [w+1, h]}]:
+                with self.subTest(height=h, client=app), self.assertRaises(ValueError):
+                    prepared_raster(h, app)
+
+    def test_prepared_source_requires_the_same_sixteen_rgb_images_on_both_hosts(self):
+        from measures import prepared_source
+        from run import run
+        digest = '3e38d03ed6908c4a97083f53745b9aab7710c8ebb4912d76e7a1e2e74f53a7cc'
+        self.assertEqual(prepared_source('full60', True, digest),
+                         {'source': 'windows-prepared-16-v1', 'source_rgb_sha256': digest})
+        self.assertEqual(prepared_source('full60', False, None), {})
+        for scene, request, value in [('drag60', True, digest), ('full60', False, digest),
+                                      ('full60', True, None), ('full60', True, '0'*64)]:
+            with self.assertRaises(ValueError):
+                prepared_source(scene, request, value)
+        for action in ('new', 'link', 'trial60', 'scroll60', 'dispose'):
+            with self.assertRaises(ValueError):
+                run(None, 'pad', action, prepared=True)
+
+    def test_pc_startup_counts_capture_work_and_never_invents_preview_ack(self):
+        from measures import pc_startup_origin
+        self.assertEqual(pc_startup_origin(10, 10.110, 1, (10.350, 1)),
+                         {'write_ms': 110, 'ack_ms': 350, 'ack_offset': 0})
+        self.assertEqual(pc_startup_origin(10, 10.125, 2, (10.505, 3)),
+                         {'write_ms': 125, 'ack_ms': 505, 'ack_offset': 1})
+        for capture, sent, ack in [(11, 10, (12, 1)), (10, 11, (10.9, 1)),
+                                   (10, 11, (11.8, 0)), (10, 11, None),
+                                   (10, 11, (float('inf'), 2))]:
+            with self.assertRaises(ValueError):
+                pc_startup_origin(capture, sent, 1, ack)
+
+    def test_pc_prepared_motion_uses_thirty_ticks_without_repeated_endpoints(self):
+        from windows_clock import Film
+        self.assertEqual([Film.prepared_index(t) for t in range(32)],
+                         list(range(16)) + list(range(14, 0, -1)) + [0, 1])
+
+    def test_pc_video_counts_simulator_layer_images_separately_from_ui_callbacks(self):
+        from measures import pc_video_window
+        ts = [50+i/10 for i in range(200)]
+        ids = list(range(1, len(ts)+1))
+        units = [dict(sequence=i, capture=t-.004, captured=t-.003, attempt=t-.002, sent=t,
+                      size=16_000, kind='H', budget_ms=0, drain_ms=1) for i, t in zip(ids, ts)]
+        app = dict(device='pad', split=True, dictionary=True, resumed=False, accepted=[t+.012 for t in ts],
+                   sequences=ids, decode=[[t+.008, n, 3] for t, n in zip(ts, ids)],
+                   received=[[t+.005, n] for t, n in zip(ts, ids)])
+        # A held image across every other screen tick.
+        app['layers'] = [[t+.015, i if i%2 else i-1] for t, i in zip(ts, ids)]
+        lane = [(t, 20_000) for t in ts]
+        def measure(client):
+            return pc_video_window('auto', units, ts, client, lane, lane,
+                                   [[t+.020, 22] for t in ts], 2)
+        result = measure(app)
+        self.assertEqual(result['accepted_s'], 10)
+        self.assertEqual(result['decoded_s'], 10)
+        self.assertEqual(result['received_s'], 10)
+        self.assertEqual(result['send_stalls_30ms'], 160)
+        self.assertEqual(result['receive_stalls_30ms'], 160)
+        self.assertEqual(result['decode_stalls_30ms'], 160)
+        self.assertEqual(result['layer']['layer_stalls_30ms'], 80)
+        self.assertEqual(result['max_receive_gap_ms'], 100)
+        self.assertEqual(result['capture_receive_ms'], [9, 9])
+        self.assertEqual(result['layer']['distinct_s'], 5)
+        self.assertEqual(result['capture_decode_ms'], [12, 12])
+        self.assertEqual(result['layer']['capture_layer_ms'], [19, 19])
+        self.assertEqual(result['startup_pair']['gaps_ms'], [100, 100, 100, 100, 100])
+        self.assertEqual(result['startup_pair']['codec'], ['H', 'H'])
+        self.assertIsNone(result['transition']['preview_ms'])
+        self.assertEqual(result['transition']['first_h_ms'], [0, 5, 8, 12, 15])
+        for invalid in [dict(app, resumed=True), dict(app, dictionary=False),
+                        dict(app, received=app['received'][:-1]),
+                        dict(app, received=[[t+.009, n] for t, n in zip(ts, ids)]),
+                        dict(app, received=app['received'][1:] + [app['received'][-1]]),
+                        dict(app, layers=[]), dict(app, decode=[])]:
+            with self.assertRaises(ValueError):
+                measure(invalid)
+
+    def test_preview_and_first_video_do_not_depend_on_longest_gap_or_layer_coalescing(self):
+        from measures import startup_transition
+        # First H was received and decoded but replaced before the display tick.
+        # A longer gap at the end must stop at the two second boundary.
+        packets = {1: (10., 150000, "V"), 2: (10.08, 20000, "H"),
+                   3: (10.10, 1100, "H"), 4: (12., 1200, "H")}
+        app = dict(accepted=[10.15, 10.2, 10.22, 12.1], sequences=[1, 2, 3, 4],
+                   received=[[10.11, 1], [10.17, 2], [10.20, 3], [12.05, 4]],
+                   decode=[[10.14, 1, 0], [10.18, 2, 0], [10.21, 3, 0], [12.08, 4, 0]],
+                   layers=[[10.16, 1], [10.21, 1], [10.24, 3], [12.15, 4]])
+        detail = startup_transition(app, packets, 10., 12.)
+        self.assertEqual(detail['preview_ms'], [0, 110, 140, 150, 160])
+        self.assertEqual(detail['first_h_ms'], [80, 170, 180, 200, None])
+        self.assertEqual(detail['first_change_ms'], 240)
+        self.assertEqual(detail['max_layer_gap_ms'], 1760)
+        self.assertEqual(detail['max_ui_gap_ms'], 1780)
+        self.assertEqual(detail['first_video_layer_ms'], 240)
+        skipped = dict(app, layers=[[10.21, 2], [10.24, 3], [12.15, 4]])
+        self.assertEqual(startup_transition(skipped, packets, 10., 12.)['preview_ms'][-1], None)
+        office = startup_transition(app, {n: (t, size, 'F') for n, (t, size, _) in packets.items()}, 10., 12.)
+        self.assertIsNone(office['preview_ms'])
+        self.assertIsNone(office['first_h_ms'])
+        self.assertIsNone(office['first_video_layer_ms'])
+
+    def test_startup_isolates_same_two_ui_frames_across_stages(self):
+        from measures import startup_pair
+        # A skipped UI frame and the longest interval crossing the stable window.
+        # The following larger gap begins after the cutoff and must not count.
+        app = dict(accepted=[10.10, 10.2, 10.8, 11.65], sequences=[1, 2, 4, 5],
+                   decode=[[t, n, 2] for n, t in enumerate(
+                       [10.07, 10.18, 10.48, 10.79, 11.58], 1)],
+                   received=[[t, n] for n, t in enumerate([10.06, 10.16, 10.46, 10.77, 11.56], 1)])
+        packets = {n: (t, n * 400, 'V' if n < 3 else 'H')
+                   for n, t in enumerate([10.04, 10.14, 10.44, 10.73, 11.54], 1)}
+        starts = dict(enumerate([10, 10.1, 10.4, 10.7, 11.5], 1))
+        detail = startup_pair(app, starts, packets, 10.5)
+        self.assertEqual(detail['gaps_ms'], [600, 590, 610, 610, 600])
+        self.assertEqual(detail['bytes'], [800, 1600])
+        self.assertEqual(detail['codec'], ['V', 'H'])
+        self.assertEqual(detail['skipped'], 1)
+        self.assertEqual(detail['ui_index'], 2)
+        with self.assertRaises(ValueError):
+            startup_pair(dict(app, received=app['received'][:3]), starts, packets, 10.5)
+        with self.assertRaises(ValueError):
+            startup_pair(dict(app, sequences=[1, 2, 2, 5]), starts, packets, 10.5)
+        with self.assertRaises(ValueError):
+            startup_pair(app, starts, packets, 12)
 
     def test_windows_clock_keeps_pc_ack_and_decode_distinct(self):
         from measures import windows_clock
@@ -181,14 +486,26 @@ class Measurements(unittest.TestCase):
         row = layer_window(times, [1, 2, 3, 4, 5], samples, 2, 2.1)
         self.assertEqual(row['ticks_s'], 50)
         self.assertEqual(row['distinct_s'], 20)
+        self.assertEqual(row['max_layer_gap_ms'], 40)
+        self.assertEqual(row['layer_stalls_40ms'], 0)
+        frozen = layer_window([1], [1], [[1.99, 1], [2, 1], [2.1, 1]], 2, 2.1)
+        self.assertEqual(frozen['max_layer_gap_ms'], 100)
+        self.assertEqual(frozen['layer_stalls_40ms'], 1)
         self.assertEqual(row['matched_percent'], 100)
         self.assertEqual(row['to_layer_ms'], [10, 20])
+        traced = layer_window(times, [1, 2, 3, 4, 5], samples, 2, 2.1,
+                              starts={n: t-.008 for n, t in enumerate(times, 1)})
+        self.assertEqual(traced['capture_layer_ms'], [18, 28])
+        with self.assertRaises(ValueError):
+            layer_window(times, [1, 2, 3, 4, 5], samples, 2, 2.1, starts={1: 1})
 
     def test_layer_coverage_never_substitutes_acceptance_for_missing_content(self):
         from measures import layer_window
         samples = [[1.95, 1], [2, -1], [2.05, 1], [2.1, 2]]
         row = layer_window([1, 2.07], [1, 2], samples, 2, 2.1)
         self.assertEqual(row['matched_percent'], 50)
+        self.assertIsNone(row['max_layer_gap_ms'])
+        self.assertIsNone(row['layer_stalls_40ms'])
         self.assertIsNone(row['distinct_s'])
         self.assertIsNone(row['to_layer_ms'])
 
@@ -214,13 +531,13 @@ class Measurements(unittest.TestCase):
             with self.subTest(samples=part), self.assertRaises(ValueError):
                 layer_window([1, 2.01], [1, 2], [[1.99, 1], *part, [2.10, 2]], 2, 2.1)
 
-    def test_high_refresh_keeps_the_product_limit_distinct_from_the_experiment(self):
+    def test_source_clock_and_negotiated_cadence_are_independent(self):
         from run import CASES
         host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=0, incorrect=0,
                     source_hz=60, fps_limit=30)
         client = dict(split=True, dictionary=True, echo_ms=[], arrive_ms=[], resumed=False,
                       viewport_pt=[[844, 355]], device='phone')
-        for name, cap in [('source60', 30), ('trial60', 60)]:
+        for name, cap in [('source60', 30), ('trial60', 60), ('scroll60', 60), ('drag60', 60), ('full60', 60)]:
             self.assertEqual(CASES[name], (18.5, 2, 18))
             measured = dict(host, fps_limit=cap)
             validate(name, 'phone', measured, client)
@@ -308,6 +625,23 @@ class Measurements(unittest.TestCase):
         for times in [[10, 12, 11, 13], [10, 11], [10, float('nan')], []]:
             with self.assertRaises(ValueError):
                 report(packets, [[11, 340]], [[11, 60]], times, 0, 2)
+
+    def test_clicks_on_smooth_desktop_require_the_real_clock_and_all_echoes(self):
+        host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=81, incorrect=0, source_hz=60, fps_limit=60)
+        app = dict(split=True, dictionary=True, echo_ms=[26.0]*81, arrive_ms=[17.0]*81, resumed=False,
+                   viewport_pt=[[1210, 777]], device='pad')
+        validate('echo60', 'pad', host, app)
+        for key, value in [('fps_limit', 30), ('source_hz', 30), ('clicks', 80)]:
+            with self.assertRaises(ValueError):
+                validate('echo60', 'pad', dict(host, **{key: value}), app)
+        from measures import click_delivery
+        sent = [1.0 + i / 2 for i in range(81)]
+        up = [t + .003 for t in sent]
+        self.assertEqual(click_delivery(sent, up, app['arrive_ms']), [3, 3, 3])
+        for wrong in [up[1:], up[:-1] + [sent[-1] + .018], up[:20] + [float('nan')] + up[21:],
+                      up[:10] + [up[9]] + up[11:], up[::-1]]:
+            with self.assertRaises(ValueError):
+                click_delivery(sent, wrong, app['arrive_ms'])
 
     def test_incomplete_or_misleading_evidence_is_rejected(self):
         host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=81, incorrect=0, source_hz=30, fps_limit=30)

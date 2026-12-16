@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import shutil
 import subprocess
 import tempfile
 
@@ -39,17 +40,17 @@ def mac(path, *, trial60=False, regions=False):
     text = source.read_text()
     for needle, measurement in [
         ('let report = metrics.record(encoded, began: started, captured: captured, now: now)',
-         'if encoded != nil { PacketProbe.times.append([labClock(), 1000*(captured-started), 1000*(now-captured)]) }'),
+         'if encoded != nil { PacketProbe.sample(number, started, captured, now) }'),
         ('if self.frames.written(number) { self.nextFrame() }',
          'PacketProbe.wrote(encoded.wire, sequence: number)'),
         ('if case .awaiting(let sequence) = resize, r.sequence == sequence {',
-         'PacketProbe.acks.append([labClock(), (now-sent)*1000])')
+         'PacketProbe.acknowledged(r.sequence, after: now-sent, refreshUS: hint)')
     ]:
         if text.count(needle) != 1:
             raise ValueError('MacReceiver instrumentation point changed')
         text = text.replace(needle, measurement+'\n                '+needle)
     # Wake delay includes the handoff back to the receiver's main actor.
-    sleep = 'try await Task.sleep(for: .nanoseconds(nanos), tolerance: .microseconds(500))'
+    sleep = 'try await self.pace(current, nanoseconds: nanos)'
     if text.count(sleep) != 1:
         raise ValueError('MacReceiver timer changed')
     text = text.replace(sleep, sleep + '\n                            PacketProbe.sleeps.append('
@@ -57,18 +58,9 @@ def mac(path, *, trial60=False, regions=False):
     copy = path/source.name
     copy.write_text(text)
     sources = sorted(p for p in CORE.glob('*.swift') if p != source)
-    # Never replace the reference binary or edit the checkout for this trial.
-    if trial60:
-        window = CORE/'MacFrameWindow.swift'
-        original = window.read_text()
-        limit = 'static let fpsLimit = 30'
-        if original.count(limit) != 1:
-            raise ValueError('Recheck the product frame limit before running the 60 Hz trial')
-        changed = path/window.name
-        changed.write_text(original.replace(limit, 'static let fpsLimit = 60'))
-        sources[sources.index(window)] = changed
+    # Build the shipping smooth preset separately. Keep the 30 Hz reference intact.
     binary = 'host60' if trial60 else ('host-regions' if regions else 'host')
-    flags = ['-D', 'HANDY_REGION_LAB'] if regions else []
+    flags = ['-D', 'HANDY_REGION_LAB'] if regions else (['-D', 'HANDY_SMOOTH_LAB'] if trial60 else [])
     subprocess.run([*compiler('macosx', 'macos14.0'), *flags, *sources, copy, LAB/'Pictures.swift',
                     LAB/'LabShared.swift', LAB/'HostProbe.swift', '-o', path/binary], check=True)
 
@@ -116,6 +108,8 @@ def catalyst(*, link):
                     CFBundlePackageType="APPL", LSUIElement=True, UIApplicationSupportsIndirectInputEvents=True,
                     UIDeviceFamily=[2], LSMinimumSystemVersion="13.0")
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        for directory in ("Brand", "DeviceArt"):
+            shutil.copytree(UI.parent/directory, app/"Contents/Resources"/directory)
         subprocess.run([*compiler, "-enable-testing", "-module-name", "OfficeDisplayCore",
                         "-emit-module", "-emit-module-path", out / "OfficeDisplayCore.swiftmodule",
                         "-emit-object", *core, "-o", out / "OfficeDisplayCore.o"], check=True)
@@ -137,8 +131,10 @@ def mobile(path, core=True):
         source = CORE/'PCSession.swift'
         text = source.read_text()
         needle = 'metrics.decodeMS = Int((now - began) * 1000)'
-        if text.count(needle) != 1:
+        receive = 'switch try mediaStream.consume(kind, data, geometry: geometry) {'
+        if text.count(needle) != 1 or text.count(receive) != 1:
             raise ValueError('PCSession instrumentation point changed')
+        text = text.replace(receive, 'DecodeProbe.shared.fragment(data)\n        ' + receive)
         copy = path/source.name
         copy.write_text(text.replace(needle, needle +
                         '\n        DecodeProbe.shared.decoded(frame.sequence, duration: now - began)'))

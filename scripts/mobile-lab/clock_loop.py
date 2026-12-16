@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from bridge import Bridge
 from build import ROOT, check_output_dir
-from measures import headless_window, region_window
+from measures import MOTION, SMOOTH, headless_window, motion_window, pointer_window, region_window
 from run import load, rendezvous
 
 
@@ -28,7 +28,8 @@ async def measure(root, work, scene, regions='off', view=False):
     window = scene in ('window', 'weak')
     if not window and (regions != 'off' or view):
         raise ValueError('Regional trials require the window or weak scene')
-    binary = 'host60' if scene == 'trial60' else 'host'
+    pointer = scene == 'pointer60'
+    binary = 'host60' if scene in SMOOTH or pointer else 'host'
     if regions in ('host', 'both'):
         binary = 'host-regions'
     sink = 'clock-sink-regions' if regions in ('sink', 'both') else 'clock-sink'
@@ -40,6 +41,8 @@ async def measure(root, work, scene, regions='off', view=False):
         async with Bridge(info['port'], *limits) as link:
             env = {'PATH': os.environ['PATH'], 'LAB_CLOCK_DIR': str(work), 'LAB_NONCE': nonce,
                    'LAB_LEAF': info['leaf'], 'LAB_PORT': str(link.local)}
+            if pointer:
+                env['LAB_POINTER'] = '1'
             if window:
                 env.update(LAB_WINDOW=scene, LAB_VIEW='1' if view else '0')
             client = await asyncio.create_subprocess_exec(root/sink, env=env)
@@ -56,6 +59,10 @@ async def measure(root, work, scene, regions='off', view=False):
     host_data, client_data = load(work/'host.json'), load(work/'sink.json')
     if window:
         row = region_window(scene, regions, view, host_data, client_data, link.down.delivered, link.up.delivered)
+    elif pointer:
+        row = pointer_window(host_data, client_data, link.down.delivered, link.up.delivered)
+    elif scene in MOTION:
+        row = motion_window(scene, host_data, client_data, link.down.delivered, link.up.delivered)
     else:
         row = headless_window(scene, host_data, client_data)
     row.update(measurement='mac-headless', ms_rtt=link.rtt, kbps_down=link.kbps,
@@ -66,7 +73,7 @@ async def measure(root, work, scene, regions='off', view=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', type=Path)
-    parser.add_argument('scene', choices=('coding', 'source60', 'trial60', 'window', 'weak'))
+    parser.add_argument('scene', choices=('coding', 'source60', 'trial60', 'window', 'weak', 'pointer60', *MOTION))
     parser.add_argument('--regions', choices=('off', 'host', 'sink', 'both'), default='off')
     parser.add_argument('--view', action='store_true')
     args = parser.parse_args()

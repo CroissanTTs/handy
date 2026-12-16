@@ -29,11 +29,13 @@ public struct MacHostMetrics {
     public private(set) var repairFrames = 0, repairBytes = 0
     public private(set) var scrollFrames = 0, scrollBytes = 0
     public private(set) var framesPerSecond: Double?
+    /// Excludes standalone sharpening and cursor packets. This is a sender count, not screen refresh.
+    public private(set) var pictureUpdatesPerSecond: Double?
     public private(set) var bytesPerSecond: Double?
 
     private let start: TimeInterval
     private var sampleStart: TimeInterval
-    private var sampleFrames = 0, sampleBytes = 0
+    private var sampleFrames = 0, samplePictures = 0, sampleBytes = 0
 
     init(start: TimeInterval, displayRate: PCDisplayRate = .kbps4096) {
         self.displayRate = displayRate
@@ -52,6 +54,7 @@ public struct MacHostMetrics {
         if let packet {
             mediaBytes += packet.wire.count
             sampleFrames += 1
+            if !packet.cursorOnly && !packet.isRepair { samplePictures += 1 }
             sampleBytes += packet.wire.count
             patches += packet.patches
             references += packet.references
@@ -87,8 +90,10 @@ public struct MacHostMetrics {
         let duration = now - sampleStart
         guard duration >= 1 else { return false }
         framesPerSecond = Double(sampleFrames) / duration
+        pictureUpdatesPerSecond = Double(samplePictures) / duration
         bytesPerSecond = Double(sampleBytes) / duration
         sampleFrames = 0
+        samplePictures = 0
         sampleBytes = 0
         sampleStart = now
         return true

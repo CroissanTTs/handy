@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 @testable import OfficeDisplayCore
@@ -28,6 +29,11 @@ private final class LayoutInput: DesktopInputLink {
     func stop() {}
     var releases = 0
     func releaseInputs() { releases += 1 }
+    var choices: [PCStrategy] = []
+    func requestDisplayStrategy(_ value: PCStrategy) -> Bool {
+        choices.append(value)
+        return true
+    }
     var changes: [PCDisplayRate] = []
     func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
         changes.append(value)
@@ -63,6 +69,17 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private struct Failure: Error { let detail: String }
 
     private static func check() throws {
+        // Exercise the same bundled resources as the app, not a system-symbol fallback.
+        for (folder, asset) in [("DeviceArt", "unknown"), ("DeviceArt", "tower"),
+                                ("Brand", "mark-graphite"), ("Brand", "mark-ivory")] {
+            guard let path = Bundle.main.path(forResource: asset, ofType: "png", inDirectory: folder),
+                  let image = UIImage(contentsOfFile: path), image.size.width >= (folder == "DeviceArt" ? 640 : 24)
+            else { throw Failure(detail: "Missing or low resolution home illustration: " + asset) }
+        }
+        guard PCStrategy.ordered.map(\.title) == ["办公优先", "自动均衡", "视频优先"] else {
+            throw Failure(detail: "Keep the Android PC picture choices and order")
+        }
+        try checkRefreshTiming()
         try checkInvitationAndRouting()
         for (width, height) in [(320, 568), (390, 763), (507, 730), (744, 320), (810, 1080), (1080, 810)] {
             try connectionControls(CGSize(width: width, height: height))
@@ -73,6 +90,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try connectionControls(CGSize(width: 390, height: 763), category: .accessibilityLarge)
         try connectionControls(CGSize(width: 810, height: 1080), category: .accessibilityLarge)
         print("UIKit connection and address controls passed at 6 sizes, including first use and 4 text sizes")
+        try checkPointingAndZoom()
         try checkInterruptedInputMenu()
         try directKeyboard()
         try directPanel()
@@ -97,21 +115,90 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         // The compact meter cannot trade away the first touch on a fitted
         // desktop. Include the four safe-area sizes used by the mobile lab.
-        let desktopCases: [(Int, Int, Int, CGFloat)] = [
-            (750, 382, 1, 76), (402, 778, 0, 76), (834, 1153, 0, 164), (1210, 777, 0, 164),
-            (568, 276, 2, 164), (595, 300, 2, 164), (596, 300, 2, 164), (715, 360, 1, 76),
-            (716, 360, 1, 76), (744, 320, 1, 76), (844, 188, 2, 164), (844, 390, 1, 164)
+        let desktopCases: [(Int, Int, CGFloat, Bool, Bool, Bool)] = [
+            (750, 382, 164, true, true, true),
+            (402, 778, 76, true, true, false),
+            (834, 1153, 164, true, true, true),
+            (1210, 777, 164, true, true, true),
+            (568, 276, 76, true, true, true),
+            (595, 300, 76, true, true, true),
+            (596, 300, 76, true, true, true),
+            (715, 360, 164, true, true, true),
+            (716, 360, 164, true, true, true),
+            (744, 320, 164, true, true, true),
+            (844, 188, 164, true, true, true),
+            (844, 390, 164, true, true, true),
+            (810, 1080, 164, true, true, true),
+            (1080, 810, 164, true, true, true),
+            (320, 568, 44, true, false, false),
+            (320, 216, 44, false, false, false),
+            (507, 730, 76, true, true, true)
         ]
-        for (w, h, rows, status) in desktopCases {
-            try measure(CGSize(width: w, height: h), .desktop, production: true, expectedToolbar: (rows, status))
+        for (w, h, status, keys, picture, clipboard) in desktopCases {
+            try measure(CGSize(width: w, height: h), .desktop, production: true,
+                        expectedToolbar: (status, keys, picture, clipboard))
         }
-        print("UIKit compact landscape toolbar passed at 9 sizes, visible and tappable desktop corner passed at \(desktopCases.count) sizes")
+        print("UIKit single-row controls and visible, tappable desktop corner passed at \(desktopCases.count) sizes")
         for category in [ContentSizeCategory.extraLarge, .accessibilityLarge] {
             for width in [341, 342, 390, 475, 476, 834] {
                 try measure(CGSize(width: width, height: 730), .desktop, production: true, category: category)
             }
         }
         print("UIKit traffic, expanded and icon-only status controls passed at 6 widths and 2 font sizes")
+    }
+
+    private static func checkRefreshTiming() throws {
+        var pacing = VideoRefresh<Int>()
+        let period = 1.0 / 60.0
+        // A refresh with the same layer contents adds no frame. Three
+        // assignments within one tick still count as a single change.
+        var layer = VideoLayerRate()
+        guard layer.observe(0, at: 0) == nil else {
+            throw Failure(detail: "Counted the initial sample as a complete window")
+        }
+        for i in 1..<60 {
+            guard layer.observe(UInt(i / 2 * 3), at: Double(i) * period) == nil else {
+                throw Failure(detail: "Reported a partial layer interval")
+            }
+        }
+        guard let reading = layer.observe(90, at: 1),
+              abs(reading.framesPerSecond - 30) < 0.001, abs(reading.longestGapMS - 1000 / 30.0) < 0.001,
+              layer.observe(91, at: 4) == nil, layer.observe(92, at: 3) == nil else {
+            throw Failure(detail: "Duplicate paints, multiple submissions or background gaps skewed video rate")
+        }
+        // A late pair can need one extra tick. A steady 60 Hz stream
+        // arriving a few ms before refresh must then shed that debt.
+        var steady = VideoRefresh<Int>()
+        guard steady.tick(at: 1, interval: period) == nil,
+              steady.submit(1, at: 1 + 0.001) == 1,
+              steady.submit(2, at: 1 + period - 0.003) == nil,
+              steady.tick(at: 1 + period, interval: period) == 2,
+              steady.submit(3, at: 1 + 2*period - 0.003) == 3,
+              steady.tick(at: 1 + 2*period, interval: period) == nil else {
+            throw Failure(detail: "Steady video remained one refresh behind after a late pair")
+        }
+        guard pacing.submit(1, at: 0) == 1, pacing.remainingUS(at: 0) == nil,
+              pacing.tick(at: 1, interval: period) == nil, pacing.remainingUS(at: 1) == nil,
+              pacing.tick(at: 1 + period, interval: period) == nil,
+              let sample = pacing.remainingUS(at: 1 + 2*period - 0.003),
+              (2999...3001).contains(sample),
+              pacing.submit(2, at: 1 + period + 0.001) == 2,
+              pacing.submit(3, at: 1 + 2*period - 0.003) == nil,
+              pacing.submit(4, at: 1 + 2*period - 0.001) == nil,
+              pacing.tick(at: 1 + 2*period, interval: period) == 4,
+              pacing.submit(5, at: 1 + 2*period + 0.006) == 5,
+              pacing.tick(at: 1 + 3*period, interval: period) == nil,
+              pacing.submit(6, at: 1 + 4*period - 0.001) == 6,
+              pacing.submit(7, at: 1 + 4*period - 0.0005) == nil,
+              pacing.submit(8, at: 1 + 4*period - 0.0001, immediate: true) == 8,
+              pacing.tick(at: 1 + 4*period, interval: period) == nil,
+              pacing.submit(9, at: 2) == 9,
+              pacing.remainingUS(at: 2) == nil,
+              pacing.tick(at: 2, interval: 1/30) == nil,
+              pacing.remainingUS(at: 2) == nil,
+              pacing.submit(10, at: 2.032) == 10 else {
+            throw Failure(detail: "Display cadence queued extra images or reported a stale refresh")
+        }
     }
 
     private static func checkInvitationAndRouting() throws {
@@ -140,7 +227,75 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               choice.preference == .preferDirect, remote.prepareTrial(.hello)?.preference == .system else {
             throw Failure(detail: "An invitation or direct choice crossed into another target")
         }
+        remote.address = ""
+        remote.mode = .view
+        guard remote.strategy == .auto, remote.displayRate == .kbps4096, remote.displayHint == nil else {
+            throw Failure(detail: "View only started with the wrong display strategy")
+        }
+        remote.strategy = .office
+        remote.connectMouse()
+        guard !remote.busy, remote.mode == .view, remote.strategy == .office, remote.displayHint != nil else {
+            throw Failure(detail: "Failed mouse shortcut changed permissions or picture settings")
+        }
         print("UIKit synthetic Windows invitation and per-destination direct preference passed")
+    }
+
+    private static func checkPointingAndZoom() throws {
+        let suite = "HandyPointingCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("removed-mode", forKey: "mobilePointing")
+        let remote = Remote(preferences: defaults), sink = LayoutInput()
+        sink.edits = []
+        remote.attachFixture(sink)
+        let features = try PCFeatures(platform: "macos", capabilities: ["input", "input-v1"], splitMode: .desktop)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 54)).image { context in
+            context.fill(CGRect(x: 0, y: 0, width: 96, height: 54))
+        }
+        guard let cg = image.cgImage else { throw Failure(detail: "No test desktop") }
+        remote.fixtureEvent(.features(features))
+        remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 0, y: 0, visible: false)))
+        guard remote.canInput, remote.mobilePointing == .mouse else { throw Failure(detail: "Mouse default") }
+        var layoutChanges = 0
+        let observing = remote.displayFrames.objectWillChange.sink { layoutChanges += 1 }
+        defer { observing.cancel() }
+        for number in 2...61 {
+            remote.frame = PCFrame(sequence: UInt32(number), image: cg, x: number, y: 2, visible: false)
+        }
+        guard layoutChanges == 0 else { throw Failure(detail: "Video invalidated the pointer layout") }
+        remote.frame = PCFrame(sequence: 62, image: cg, x: 2, y: 2, visible: true)
+        remote.frame = PCFrame(sequence: 63, image: cg, x: 3, y: 2, visible: true)
+        remote.frame = PCFrame(sequence: 64, image: cg, x: 3, y: 2, visible: true)
+        remote.frame = PCFrame(sequence: 65, image: cg, x: 3, y: 2, visible: false)
+        guard layoutChanges == 3 else { throw Failure(detail: "Pointer show, motion and hide must update once each") }
+        for choice in [MobilePointing.browse, .direct, .mouse] {
+            let key = remote.inputGeneration, releases = sink.releases, old = remote.routedInput
+            let zoom = DesktopZoom(scale: 2.5, center: CGPoint(x: 0.4, y: 0.45))
+            remote.zoomFromTouch(zoom, generation: key)
+            guard remote.desktopZoom == zoom, remote.setPointing(choice, generation: key),
+                  remote.inputGeneration != key, sink.releases == releases + 1,
+                  !remote.setPointing(.browse, generation: key), remote.mobilePointing == choice,
+                  Remote(preferences: defaults).mobilePointing == choice else {
+                throw Failure(detail: "Pointer preference or release was lost")
+            }
+            old(.button(1, true))
+            remote.zoomFromTouch(DesktopZoom(), generation: key)
+            guard remote.desktopZoom == zoom, sink.edits?.isEmpty == true else {
+                throw Failure(detail: "Prior gesture escaped the mode change")
+            }
+            remote.zoomFromTouch(DesktopZoom(), generation: remote.inputGeneration)
+        }
+        remote.sceneActivity(false)
+        let suspended = remote.inputGeneration
+        remote.zoomFromTouch(DesktopZoom(scale: 2), generation: suspended)
+        guard !remote.setPointing(.browse, generation: suspended), remote.desktopZoom == DesktopZoom() else {
+            throw Failure(detail: "Background window accepted pointer input")
+        }
+        remote.sceneActivity(true)
+        remote.mode = .view
+        guard !remote.setPointing(.direct, generation: remote.inputGeneration),
+              remote.mobilePointing == .mouse else { throw Failure(detail: "View-only turned input on") }
+        print("Mouse default, local zoom, mode release, preference, stale and view-only guards passed")
     }
 
     private static func checkInterruptedInputMenu() throws {
@@ -293,7 +448,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             container.rootViewController = nil
         }
         let frames = controlFrames("home", in: root)
-        let required = ["homeHost", "homeAdd", "homePin", "homeConnect", "homeFiles"] + (saved ? ["homeSwitch"] : [])
+        let required = ["homeHost", "homeAdd", "homePin", "homeConnect", "homeFiles", "homeMouse"] + (saved ? ["homeSwitch"] : [])
         guard container.isHidden, Set(frames.keys) == Set(required) else {
             throw Failure(detail: "Missing connection controls at \(size), got \(frames)")
         }
@@ -302,6 +457,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   bounds.insetBy(dx: -1, dy: -1).contains(frame),
                   frames.allSatisfy({ $0.key == name || !$0.value.intersects(frame.insetBy(dx: 1, dy: 1)) })
             else { throw Failure(detail: "\(name) too small, clipped or overlapping at \(size) \(category): \(frames)") }
+        }
+        if category == .large, let connect = frames["homeConnect"], let mouse = frames["homeMouse"],
+           let files = frames["homeFiles"] {
+            guard connect.maxX < mouse.minX, mouse.maxX < files.minX,
+                  abs(mouse.midY - files.midY) < 2 else {
+                throw Failure(detail: "Expected desktop, mouse, files in one row at \(size)")
+            }
         }
         if size.width >= 810, category == .large {
             guard ["homeAdd", "homePin", "homeSwitch"].allSatisfy({ (frames[$0]?.width ?? 0) > 70 }) else {
@@ -572,8 +734,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     static func sampleCorner(in root: UIView) -> (area: CGRect, rgb: [UInt8], x: Int, y: Int)? {
         let bounds = root.bounds
+        let media = PCMobilePortrait(size: bounds.size, width: 1920, height: 1080)?.media ?? bounds
         guard root.window?.isHidden == true, root.window?.isKeyWindow == false,
-              let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: bounds),
+              let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: media),
               let point = viewport.position(x: 32, y: 32),
               let coord = viewport.pixel(at: point), coord.x == 32, coord.y == 32,
               root.hitTest(point, with: nil) is TouchCanvas,
@@ -599,16 +762,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     }
 
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
-                                expectedToolbar: (rows: Int, status: CGFloat)? = nil,
+                                expectedToolbar: (status: CGFloat, keys: Bool, picture: Bool, clipboard: Bool)? = nil,
                                 category: ContentSizeCategory = .large) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
-        let remote = Remote()
+        let suite = "HandyLayoutCheck." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: prefs)
         let sink = LayoutInput()
         remote.attachFixture(sink)
         remote.mode = mode
         remote.features = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1", "files-v1",
-                                                                                    "clipboard-v1", "reconfigure"],
+                                                                                    "clipboard-v1", "reconfigure", "h264"],
                                          splitMode: mode.displays ? mode : nil)
         if mode.displays {
             let format = UIGraphicsImageRendererFormat()
@@ -691,16 +857,79 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         collect(root)
         if expectedToolbar != nil {
             guard let panel = frames["panel"], canvases.count == 1 else { throw Failure(detail: "No desktop") }
+            if let plan = PCMobilePortrait(size: size, width: 1920, height: 1080) {
+                guard let pad = frames["portraitPad"], plan.pad.insetBy(dx: -1, dy: -1).contains(pad),
+                      pad.height >= 82, let tile = frames["portrait.copy"],
+                      plan.keys.insetBy(dx: -1, dy: -1).contains(tile),
+                      root.hitTest(CGPoint(x: pad.midX, y: pad.midY), with: nil) === canvases.first,
+                      !(root.hitTest(CGPoint(x: tile.midX, y: tile.midY), with: nil) is TouchCanvas)
+                else { throw Failure(detail: "Portrait pad missing or intercepting shortcuts at \(size)") }
+                let shortcuts = frames.filter { $0.key.hasPrefix("portrait.") }
+                guard shortcuts.count == 3 * plan.rows, shortcuts.allSatisfy({ name, tile in
+                    tile.width >= 43.5 && tile.height >= 43.5 &&
+                    plan.keys.insetBy(dx: -1, dy: -1).contains(tile) &&
+                    shortcuts.allSatisfy { $0.key == name || !$0.value.intersects(tile.insetBy(dx: 1, dy: 1)) }
+                }) else { throw Failure(detail: "Portrait shortcut overlap at \(size): \(shortcuts)") }
+            } else if frames["portraitPad"] != nil {
+                throw Failure(detail: "Portrait pad must not cover a landscape desktop")
+            }
             try checkCorner(in: root, panel: panel)
+            if size == CGSize(width: 1210, height: 777) {
+                guard let firstFrame = remote.frame else { throw Failure(detail: "No first image") }
+                let original = firstFrame.image
+                defer { remote.frame = firstFrame }
+                func contents(_ image: CGImage, under layer: CALayer) -> CALayer? {
+                    if let value = layer.contents as AnyObject?, value === image { return layer }
+                    for child in layer.sublayers ?? [] {
+                        if let found = contents(image, under: child) { return found }
+                    }
+                    return nil
+                }
+                guard let display = contents(original, under: root.layer) else {
+                    throw Failure(detail: "The desktop layer did not retain its decoded image")
+                }
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let next = UIGraphicsImageRenderer(size: CGSize(width: 1920, height: 1080), format: format)
+                    .image { context in
+                        UIColor.red.setFill()
+                        context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
+                    }
+                guard let replacement = next.cgImage else { throw Failure(detail: "No second image") }
+                remote.frame = PCFrame(sequence: 2, image: replacement, x: 1919, y: 0, visible: true)
+                guard display.contents as AnyObject? === replacement else {
+                    throw Failure(detail: "A decoded picture waited for a SwiftUI layout pass")
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.055))
+                root.layoutIfNeeded()
+                guard contents(replacement, under: root.layer) === display,
+                      contents(original, under: root.layer) == nil,
+                      let rgb = sampleCorner(in: root)?.rgb, rgb[0] > 155, rgb[1] < 95, rgb[2] < 95 else {
+                    throw Failure(detail: "Desktop image or corner remained stale after a same-size frame")
+                }
+                remote.frame = nil
+                RunLoop.current.run(until: Date().addingTimeInterval(0.055))
+                root.layoutIfNeeded()
+                guard contents(replacement, under: root.layer) == nil, display.contents == nil else {
+                    throw Failure(detail: "Desktop pixels survived teardown")
+                }
+                print("UIKit one display layer, current frame, visible corner and teardown passed")
+            }
         }
         let sidePad = frames["pad"] != nil && size.height < 526 && size.width >= 542
-        let roomForRates = expectedToolbar.map { $0.status == 164 } ??
+        let compact = production && mode == .desktop && category <= .extraLarge
+        let reference = DesktopViewport(desktopWidth: 128, desktopHeight: 64, in: bounds)
+        let expectedStatus = expectedToolbar?.status ?? (compact ?
+            PCMobileToolbar(size: size, desktop: reference?.visibleRect, clipboard: true)?.status.rawValue : nil)
+        let roomForRates = expectedStatus.map { $0 == 164 } ??
             (mode.displays && category <= .extraLarge && size.width >= (sidePad ? 804 : 476))
-        let stacked = mode.displays && category <= .extraLarge && !roomForRates && size.width >= (sidePad ? 598 : 342)
+        let stacked = expectedStatus.map { $0 == 76 } ??
+            (mode.displays && category <= .extraLarge && !roomForRates && size.width >= (sidePad ? 598 : 342))
         guard let meter = frames["statusButton"], let statusBar = frames["toolbar"],
               statusBar.insetBy(dx: -1, dy: -1).contains(meter), meter.height >= 43,
               let exit = frames["disconnect"], let collapse = frames["collapse"],
-              exit.width >= 43, collapse.width >= 43, meter.maxX <= exit.minX + 0.5,
+              exit.width >= 43, collapse.width >= 43,
+              compact ? exit.maxX <= meter.minX + 0.5 : meter.maxX <= exit.minX + 0.5,
               exit.maxX <= collapse.minX + 0.5, bounds.insetBy(dx: -1, dy: -1).contains(collapse),
               abs(meter.width - (roomForRates ? 164 : (stacked ? 76 : 44))) < 1,
               (frames["statusSample"] != nil) == roomForRates,
@@ -715,20 +944,26 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if category != .large { return }
         if let expectedToolbar {
-            if expectedToolbar.rows == 0 { return }
-            let failure = Failure(detail: "Short landscape \(size) \(frames)")
-            let single = expectedToolbar.rows == 1
+            let failure = Failure(detail: "Desktop controls \(size) \(frames)")
             let limit = bounds.insetBy(dx: -1, dy: -1)
-            guard frames["ambiguousKeyboard"] == nil, let pane = frames["panel"],
-                  pane.height <= (single ? 48 : 108), limit.contains(pane),
-                  let input = frames["quickInput"], input.width >= 47, limit.contains(input),
-                  !pane.intersects(input), frames["sender"] == nil, frames["directStart"] == nil else { throw failure }
-            let ids = ["shortcuts", "keyboard", "fullPadStart", "zoom", "actions", "more"]
+            guard let pane = frames["panel"], pane.height <= 48, limit.contains(pane),
+                  let input = frames["quickInput"], input.width >= 47, input.height >= 47, limit.contains(input),
+                  !pane.intersects(input), frames["sender"] == nil, frames["keyboard"] == nil,
+                  (frames["picture"] != nil) == expectedToolbar.picture,
+                  (frames["shortcuts"] != nil) == expectedToolbar.keys,
+                  (frames["clipboard"] != nil) == expectedToolbar.clipboard,
+                  canvases.first?.relativeTouches == true else { throw failure }
+            var ids = ["disconnect", "pointingMode"]
+            if expectedToolbar.clipboard { ids.append("clipboard") }
+            if expectedToolbar.picture { ids.append("picture") }
+            ids.append("more")
+            if expectedToolbar.keys { ids.append("shortcuts") }
+            ids += ["statusButton", "collapse"]
+            var edge = pane.minX
             for id in ids {
                 guard let control = frames[id], control.width >= 43, control.height >= 43,
-                      pane.insetBy(dx: -1, dy: -1).contains(control),
-                      ids.filter({ $0 != id }).allSatisfy({ frames[$0]?.intersects(control.insetBy(dx: 1, dy: 1)) != true })
-                else { throw failure }
+                      control.minX >= edge - 1, pane.insetBy(dx: -1, dy: -1).contains(control) else { throw failure }
+                edge = control.maxX
             }
             return
         }
@@ -737,8 +972,28 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard container.isHidden, canvases.count == expected else {
                 throw Failure(detail: "Expected \(expected) input surfaces for \(mode.rawValue), got \(canvases.count)")
             }
+            if mode == .view {
+                let point = CGPoint(x: 24, y: size.height / 2)
+                guard editors.count == 1, let local = editors.first,
+                      local.convert(local.bounds, to: root) == bounds, root.hitTest(point, with: nil) === local,
+                      !remote.canInput else { throw Failure(detail: "View-only cannot pinch without enabling input") }
+                sink.edits = []
+                defer { sink.edits = nil }
+                remote.zoomFromTouch(DesktopZoom(scale: 2.5), generation: remote.inputGeneration)
+                guard remote.desktopZoom.scale == 2.5, sink.edits?.isEmpty == true else {
+                    throw Failure(detail: "Local zoom requires no transmission")
+                }
+                remote.zoomFromTouch(DesktopZoom(), generation: remote.inputGeneration)
+            }
+            let key = remote.inputGeneration
+            guard remote.strategy == .auto, remote.changeDisplayStrategy(.video, generation: key) == mode.displays,
+                  !remote.changeDisplayStrategy(.office, generation: UUID()),
+                  sink.choices == (mode.displays ? [.video] : []) else {
+                throw Failure(detail: "A stale or non-display menu changed the strategy")
+            }
             let changed = remote.changeDisplayRate(.kbps512, generation: remote.inputGeneration)
-            guard mode.displays == changed, sink.changes == (mode.displays ? [.kbps512] : []) else {
+            guard mode.displays == changed, sink.changes == (mode.displays ? [.kbps512] : []),
+                  !remote.changeDisplayStrategy(.auto, generation: key) else {
                 throw Failure(detail: "Incorrect rate request for this mode")
             }
             let outgoing = remote.routedInput
@@ -750,6 +1005,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.1))
                 root.layoutIfNeeded()
                 canvases.removeAll()
+                editors.removeAll()
                 frames.removeAll()
                 collect(root)
                 let editor = remote.inputGeneration
@@ -790,7 +1046,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 canvases.removeAll()
                 editors.removeAll()
                 collect(root)
-                guard editors.isEmpty, canvases.count == expected,
+                guard editors.count == (mode == .view ? 1 : 0), canvases.count == expected,
                       canvases.allSatisfy({ $0.zoom == changed }) else { throw Failure(detail: "Stale input map") }
                 if mode == .view {
                     _ = remote.beginZoom(generation: remote.inputGeneration)
@@ -872,7 +1128,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               frames["ambiguousKeyboard"] == nil, frames["unexpectedFocus"] == nil else { throw error }
         if let tag = frames["pointingMode"] {
             guard tolerance.contains(tag), bar.insetBy(dx: -1, dy: -1).contains(tag),
-                  tag.width >= 24, tag.height >= 12,
+                  tag.width >= 43, tag.height >= 43,
                   let actions = frames["actions"], actions.width >= 43, actions.height >= 43,
                   !tag.insetBy(dx: 1, dy: 1).intersects(actions) else { throw error }
         }

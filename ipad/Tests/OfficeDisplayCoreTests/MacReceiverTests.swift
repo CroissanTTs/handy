@@ -385,10 +385,16 @@ final class MacReceiverTests: XCTestCase {
         var acknowledgments = Set<Int>()
         var inputs = [PCInput]()
         var copied = [PCClipboardValue]()
+        let hints = ProcessInfo.processInfo.environment["HANDY_PC_HINTS_FIXTURE"] == "1"
+        var seen = [PCDeviceKind]()
         let done = expectation(description: "Reconnected with an independent viewer")
         let board = MacClipboardAccess(read: { reads += 1; return "SYNTHETIC" }, write: { copied.append($0) })
         let server = try MacReceiver(identity: MacHostIdentity(), loopback: true, sharedFolder: shared,
-                                     fileWrite: true, allowInput: true, clipboard: board, capture: {
+                                     fileWrite: true, allowInput: true, clipboard: board,
+                                     deviceKind: hints ? .air : nil, recognized: { _, kind, secondary in
+            XCTAssertFalse(secondary)
+            seen.append(kind)
+        }, capture: {
             sample = min(2, sample + 1)
             let image = try MacTestPicture.sample(sample, cursor: CGPoint(x: 17, y: 6))
             let changed = sessions == 1 && FileManager.default.fileExists(atPath: folder.appendingPathComponent("remap").path)
@@ -435,6 +441,7 @@ final class MacReceiverTests: XCTestCase {
         XCTAssertEqual(sessions, 2)
         XCTAssertEqual(reviews, 1)
         XCTAssertEqual(acknowledgments, [1, 2])
+        XCTAssertEqual(seen, hints ? [.tower, .tower] : [])
         XCTAssertEqual(inputs, [.click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂"), .key(65, true)])
         XCTAssertEqual(reads, 1)
         var expected = [try PCClipboardValue(text: "本机回环🙂")]

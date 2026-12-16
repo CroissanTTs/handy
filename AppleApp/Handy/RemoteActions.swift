@@ -174,6 +174,7 @@ struct RemoteActions: View {
     @AppStorage("handy.recipes.v1") private var encoded = Data()
     @StateObject private var voice = ActionVoiceRecorder()
     @State var page = RemoteActionPage.recipes
+    var editingOnly = false
     @State private var title = "保存"
     @State private var macro = "key CTRL+S"
     @State private var note = ""
@@ -181,7 +182,7 @@ struct RemoteActions: View {
     @State private var confirmsDelete = false
     @Environment(\.colorScheme) private var scheme
 
-    private var valid: Bool { remote.canInput && remote.actionToken == token }
+    private var valid: Bool { !editingOnly && remote.canInput && remote.actionToken == token }
     private var saved: [ActionRecipe] {
         guard !encoded.isEmpty else { return ActionRecipe.examples }
         return (try? JSONDecoder().decode([ActionRecipe].self, from: encoded)) ?? ActionRecipe.examples
@@ -195,22 +196,28 @@ struct RemoteActions: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text("快捷操作").font(.headline)
-                    Text(remote.address).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if editingOnly {
+                        Text("连接后可在桌面执行组合").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text(remote.address).font(.caption).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
+                    }
                 }
                 Spacer()
                 Button("关闭") { stop(); onClose() }
             }
-            Picker("操作类型", selection: $page) {
-                Text("组合").tag(RemoteActionPage.recipes)
-                Text("语音输入").tag(RemoteActionPage.voice)
-                if remote.canExchangeClipboard { Text("剪贴板").tag(RemoteActionPage.clipboard) }
+            if !editingOnly {
+                Picker("操作类型", selection: $page) {
+                    Text("组合").tag(RemoteActionPage.recipes)
+                    Text("语音输入").tag(RemoteActionPage.voice)
+                    if remote.canExchangeClipboard { Text("剪贴板").tag(RemoteActionPage.clipboard) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: page) { _ in
+                    if playback != nil || voice.recording || voice.decoding { stop() }
+                    note = ""
+                }
             }
-            .pickerStyle(.segmented)
-            .onChange(of: page) { _ in
-                if playback != nil || voice.recording || voice.decoding { stop() }
-                note = ""
-            }
-            if page == .recipes { recipes }
+            if editingOnly || page == .recipes { recipes }
             else if page == .voice { dictation }
             else if remote.canExchangeClipboard {
                 ClipboardPanel(remote: remote, token: token)
@@ -246,7 +253,7 @@ struct RemoteActions: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.45)))
                 .autocorrectionDisabled()
             HStack {
-                Button("＋按键") { append("按键 CTRL+S") }.disabled(remote.mode == .text)
+                Button("＋按键") { append("按键 CTRL+S") }.disabled(!editingOnly && remote.mode == .text)
                 Button("＋等待") { append("等待 200") }
                 Button("＋文字") { append("文字 你好") }
             }
@@ -265,7 +272,9 @@ struct RemoteActions: View {
         }
         .disabled(playback != nil)
         .overlay(alignment: .bottomTrailing) {
-            if playback == nil {
+            if editingOnly {
+                EmptyView()
+            } else if playback == nil {
                 Button("执行") { execute() }.buttonStyle(.borderedProminent).disabled(!valid)
             } else {
                 Button("停止") { playback?.cancel(); playback = nil; note = "已取消后续步骤" }

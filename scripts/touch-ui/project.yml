@@ -19,6 +19,12 @@ targets:
       - TouchFixture.swift
       - FileFixture.swift
       - ../../AppleApp/Handy
+      - path: ../../AppleApp/DeviceArt
+        type: folder
+        buildPhase: resources
+      - path: ../../AppleApp/Brand
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: OfficeDisplayCore
     settings:

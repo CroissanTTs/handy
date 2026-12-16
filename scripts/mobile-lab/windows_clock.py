@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -13,7 +14,7 @@ from uuid import uuid4
 
 from bridge import Bridge
 from build import ROOT, check_output_dir
-from measures import windows_clock
+from measures import pc_startup_origin, pc_video_window, prepared_source, windows_clock
 
 
 class Source:
@@ -60,6 +61,71 @@ class Source:
         self.closed = True
 
 
+class Film:
+    """The 60 Hz / 1080p texture and sprite sequence used by Pictures.smoothFilm."""
+    def __init__(self, root, *, prepared=False):
+        from PIL import Image
+        self.table = json.loads((root/'scene.json').read_text())['film']['full']
+        w, h = self.table['w'], self.table['h']
+        if (w, h) != (1920, 1080) or self.table['radii'] != [1080//(8+i) for i in range(4)]:
+            raise ValueError('expected the shared full-screen texture')
+        self.texture = Image.frombytes('RGB', (w, h), (root/'full-texture').read_bytes(), 'raw', 'BGRX')
+        self.sprites = []
+        for i, radius in enumerate(self.table['radii']):
+            size = (2*radius+1,)*2
+            sprite = Image.frombytes('RGBA', size, (root/('full-'+str(i))).read_bytes(), 'raw', 'BGRA')
+            self.sprites.append((sprite.convert('RGB'), sprite.getchannel('A')))
+        for tick in (0, 1, 7, 114, 480, 870):
+            if self.positions(tick*2) != self.table['frames'][tick]:
+                raise ValueError('unexpected film motion')
+        self.captures = []
+        self.captured = 0
+        self.closed = False
+
+        self.prepared = tuple(self.picture(i) for i in range(16)) if prepared else ()
+        self.metadata = {}
+        if prepared:
+            digest = hashlib.sha256()
+            for image in self.prepared:
+                digest.update(image.tobytes())
+            self.metadata = prepared_source('full60', True, digest.hexdigest())
+
+    @staticmethod
+    def prepared_index(tick):
+        # Windows tests.office_emulator_benchmark.Capture, revision 0fd6eac.
+        phase = tick % 30
+        return min(phase, 30-phase)
+
+    def positions(self, tick):
+        t, w, h = tick/60, self.table['w'], self.table['h']
+        result = [round(t*w*.16) % w, round(t*h*.09) % h]
+        for i, r in enumerate(self.table['radii']):
+            result.extend((round(w*(.50+.39*math.sin(1.3*t+i)))-r,
+                           round(h*(.50+.33*math.cos(2.1*t+i*1.3)))-r))
+        return result
+
+    def picture(self, tick):
+        from PIL import ImageChops
+        dx, dy, *coordinates = self.positions(tick)
+        image = ImageChops.offset(self.texture, dx, dy)
+        for i, (sprite, mask) in enumerate(self.sprites):
+            image.paste(sprite, tuple(coordinates[2*i:2*i+2]), mask)
+        image._handy_frozen = True
+        return image
+
+    async def read(self):
+        now = monotonic()
+        self.captures.append(now)
+        tick = int((now-self.captures[0])*60)
+        image = self.prepared[self.prepared_index(tick)] if self.prepared else self.picture(tick)
+        self.captured = monotonic()
+        return image, (0, 0, False)
+
+    def close(self):
+        self.closed = True
+        self.prepared = ()
+
+
 class Display:
     async def configure(self, width, height, enabled=True):
         return dict(width=1920, height=1080, adapted=False, reason='disabled')
@@ -68,30 +134,81 @@ class Display:
         pass
 
 
+def acknowledge(pending, sequence, now):
+    """A cumulative receipt retires every earlier picture on this channel."""
+    if sequence not in pending or not math.isfinite(now) or now < pending[sequence]:
+        raise ValueError('invalid PC media acknowledgement')
+    elapsed = 1000 * (now - pending[sequence])
+    for key in list(pending):
+        del pending[key]
+        if key == sequence:
+            break
+    return elapsed
+
+
 class Trace:
-    def __init__(self, receiver):
+    def __init__(self, receiver, film=None):
+        self.protocol = None
+        self.units, self.video_flags = [], []
+        self.auth, self.settings = [], []
+        self.video_errors = self.fragment_bytes = 0
+        self.attempt = None
         self.packets, self.feedback, self.config = [], [], []
         self.pending, self.peak = {}, 0
+        self.first_ack = None
         original_read, original_write = receiver._read, receiver._write
 
         async def read(reader):
             request = await original_read(reader)
+            if request['type'] == 'pc_auth' and request.get('codec') != 'pair':
+                self.auth.append(request.get('codec'))
+            if request['type'] == 'video_error':
+                self.video_errors += 1
             if request['type'] == 'config':
+                self.video_flags.append((request.get('video'), request.get('adapt')))
+                self.settings.append([request.get(k) for k in ('width', 'height', 'display', 'input',
+                                                              'device_kind', 'timing')])
                 self.config.append([request.get(k) for k in ('role', 'strategy', 'rate_kbps', 'tile_codec')])
             if request['type'] == 'ack':
                 now = monotonic()
-                self.feedback.append([now, 1000*(now - self.pending.pop(request['sequence']))])
+                self.feedback.append([now, acknowledge(self.pending, request['sequence'], now)])
+                if self.first_ack is None:
+                    self.first_ack = (now, request['sequence'])
             return request
 
         async def write(writer, lock, kind, value, *args, **kwargs):
             media = kind in (b'F', b'V', b'H')
+            if media and film is not None:
+                if self.attempt is None:
+                    self.attempt = monotonic()
+                    self.protocol = writer.get_extra_info('ssl_object').selected_alpn_protocol()
+                self.fragment_bytes += len(value)+5
             if media and value[1] & 2:
                 seq, = struct.unpack_from('!I', value, 2)
-                self.pending[seq] = monotonic()
-                self.peak = max(self.peak, len(self.pending))
+                if film is None:
+                    self.pending[seq] = monotonic()
+                    self.peak = max(self.peak, len(self.pending))
+                else:
+                    queued = kwargs['queued']
+
+                    def mark():
+                        queued()
+                        self.pending[seq] = monotonic()
+                        self.peak = max(self.peak, len(self.pending))
+
+                    kwargs['queued'] = mark
             await original_write(writer, lock, kind, value, *args, **kwargs)
             if media:
-                self.packets.append([monotonic(), len(value)+5, kind.decode('ascii')])
+                sent = monotonic()
+                self.packets.append([sent, len(value)+5, kind.decode('ascii')])
+                if film is not None and value[1] & 2:
+                    timing = kwargs['timing']
+                    self.units.append(dict(sequence=seq, capture=film.captures[-1], captured=film.captured,
+                                           attempt=self.attempt, sent=sent, size=self.fragment_bytes,
+                                           kind=kind.decode('ascii'), version=value[0],
+                                           budget_ms=timing['budget_wait']*1000,
+                                           drain_ms=timing['drain']*1000))
+                    self.attempt, self.fragment_bytes = None, 0
 
         receiver._read, receiver._write = read, write
 
@@ -116,7 +233,7 @@ def temporary_peer(path, service):
 async def match_pair(endpoint, client, nonce, proof):
     receiver, _, _, captures, inputs, _, _ = endpoint
     deadline = monotonic() + 11
-    while monotonic() < deadline and client.returncode is None:
+    while monotonic() < deadline and (client is None or client.returncode is None):
         reviews = receiver.pc_pairs.reviews()
         if reviews and proof.is_file():
             item, = reviews
@@ -130,7 +247,7 @@ async def match_pair(endpoint, client, nonce, proof):
     raise ValueError('Missing fresh synthetic proof')
 
 
-async def synthetic_trial(root, service, source):
+async def synthetic_trial(root, service, source, *, strategy=None, device=None, view=False, weak=False):
     receiver, _, _, captures, _, _, work = service
 
     def capture():
@@ -138,12 +255,21 @@ async def synthetic_trial(root, service, source):
         return source
 
     receiver.capture_factory = capture
-    trace = Trace(receiver)
+    trace = Trace(receiver, source if strategy else None)
     nonce = str(uuid4())
     leaf = hashlib.sha256((work/'host.der').read_bytes()).hexdigest()
-    async with Bridge(receiver.port, 4, 10000) as link:
+    rtt, down = (180, 1800) if weak else (4, 10000)
+    async with Bridge(receiver.port, rtt, down) as link:
         env = dict(PATH=os.environ['PATH'], LAB_WINDOWS='1', LAB_LEAF=leaf, LAB_PORT=str(link.local),
                    LAB_CLOCK_DIR=str(work), LAB_NONCE=nonce)
+        if strategy:
+            env['LAB_STRATEGY'] = strategy
+        if device:
+            env['LAB_VIEW'] = '1' if view else '0'
+            data = await trial_with_screen(service, link, device, env, strategy)
+            if link.failed or link.count != (2 if view else 3):
+                raise ValueError('unexpected simulator connection count')
+            return trace, data, link
         client = await asyncio.create_subprocess_exec(root/'clock-sink', env=env, stderr=asyncio.subprocess.DEVNULL)
         try:
             await match_pair(service, client, nonce, work/'proof')
@@ -155,6 +281,99 @@ async def synthetic_trial(root, service, source):
                 await client.wait()
     data = json.loads((work/'sink.json').read_text())
     return trace, data, link
+
+
+async def trial_with_screen(service, link, device, env, strategy):
+    from run import BUNDLE, sim
+
+    container = Path(sim('get_app_container', device, BUNDLE, 'data'))
+    if not container.is_absolute() or device not in container.parts or not container.is_dir():
+        raise ValueError('unexpected simulator container')
+    folder = container/'tmp'/env['LAB_NONCE']
+    if folder.exists() or folder.is_symlink():
+        raise ValueError('expected fresh simulator output')
+    launch = {**os.environ, **{'SIMCTL_CHILD_'+k: v for k, v in env.items() if k.startswith('LAB_')}}
+    launch.update(SIMCTL_CHILD_LAB_SCENE='windows-full60', SIMCTL_CHILD_LAB_DURATION='19.5',
+                  SIMCTL_CHILD_LAB_LAYERS='1', SIMCTL_CHILD_LAB_STRATEGY=strategy)
+    sim('launch', '--terminate-running-process', device, BUNDLE, env=launch)
+    try:
+        await match_pair(service, None, env['LAB_NONCE'], folder/'proof')
+        until = monotonic()+45
+        while monotonic() < until and not link.failed:
+            out = folder/'mobile.json'
+            if out.is_file() and not out.is_symlink():
+                data = json.loads(out.read_text())
+                if 'error' in data:
+                    raise ValueError('mobile PC session did not finish at '+str(data['error']))
+                return data
+            await asyncio.sleep(.10)
+        raise ValueError('incomplete simulator PC trial')
+    finally:
+        sim('terminate', device, BUNDLE, check=False)
+        if folder.is_dir() and not folder.is_symlink():
+            for name in ('mobile.json', 'proof'):
+                (folder/name).unlink(missing_ok=True)
+            folder.rmdir()
+
+
+def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False):
+    """One requested strategy per invocation. Never start or share another simulator."""
+    from run import active_peer
+    root = check_output_dir(folder)
+    view = mobile and strategy == 'view'
+    if view:
+        strategy = 'auto'
+    if strategy not in ('office', 'auto', 'video'):
+        raise ValueError('invalid video strategy')
+    with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if mobile:
+            device, kind = active_peer(root)
+        else:
+            device, kind = None, 'mac-decoder'
+            sink = root/'clock-sink'
+            if ((root/'device').exists() or not sink.is_file() or sink.is_symlink()
+                    or sink.stat().st_uid != os.getuid()):
+                raise ValueError('build the Mac sink in an idle lab')
+        source = Film(root, prepared=prepared)
+        with tempfile.TemporaryDirectory(dir=root, prefix='pc-video-') as tmp:
+            with temporary_peer(Path(tmp), service) as endpoint:
+                trace, data, link = asyncio.run(synthetic_trial(root, endpoint, source,
+                                                                strategy=strategy, device=device, view=view,
+                                                                weak=weak))
+            _, _, _, captures, inputs, _, _ = endpoint
+            events = [v for target in inputs for v in target.events]
+            hint = {'pad': 'ipad', 'phone': 'iphone', 'mac-decoder': 'pro'}[kind]
+            if captures != [source] or not source.closed or data.get('device', 'mac-decoder') != kind:
+                raise ValueError('invalid synthetic PC device or source')
+            if (events != ([] if view else [dict(type='text', text='Handy 端侧合成校验')])
+                    or trace.auth != (['adaptive-v4'] if view else ['adaptive-v4', 'input-v1'])):
+                raise ValueError('unexpected PC input or authentication channels')
+            if (trace.config != [['display', strategy, 4096, 'dict-v1']]
+                    or trace.video_flags != [(strategy != 'office', False)]
+                    or trace.settings != [[1920, 1080, True, not view, hint, None]]
+                    or trace.protocol != 'handy-pc-tiles-hints-v1'):
+                raise ValueError('unexpected first PC configuration or ALPN')
+            row = pc_video_window(strategy, trace.units, source.captures, data, link.down.delivered,
+                                  link.up.delivered, trace.feedback, trace.peak, fragments=trace.packets)
+            start = trace.packets[0][0]
+            row['capture_origin'] = pc_startup_origin(source.captures[0], start, trace.units[0]['sequence'],
+                                                      trace.first_ack)
+            versions = sorted({u['kind']+str(u['version']) for u in trace.units if 2 <= u['sent']-start < 18})
+            startup_versions = sorted({u['kind']+str(u['version']) for u in trace.units if 0 <= u['sent']-start < 2})
+            row.update(ms_rtt=link.rtt, kbps_down=link.kbps, kbps_media=4096, fps_limit=60, revision=revision,
+                       alpn=trace.protocol, video_errors=trace.video_errors, versions=versions,
+                       startup_versions=startup_versions,
+                       **(source.metadata or {'source': 'handy-full60-v1'}),
+                       input=not view, auth=trace.auth, video_enabled=trace.video_flags[0][0],
+                       tile_codec=trace.config[0][3], device_kind=hint)
+        target = root/'windows-video.jsonl'
+        if target.is_symlink():
+            raise ValueError('unexpected summary link')
+        line = json.dumps(row)
+        with target.open('a') as out:
+            print(line, file=out)
+        print(line)
 
 
 def measure(folder, scene, revision, service):
