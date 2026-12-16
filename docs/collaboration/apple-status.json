@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 74,
+  "revision": 75,
   "phase": "paused",
   "tested_commit": "c79e7a7d1fa2a6f1f08a7b0d89d739ad388da894",
   "completed": [
@@ -121,7 +121,8 @@
     "已回执 W-029，Windows 预览后提前加载和收到确认时唤醒的改动在 iPad 模拟器上有效。另已收到 0.15 RC 2 界面对照。Apple 49 尚在检查，tested_commit 不变。",
     "对照 Android RC 2 的两条桌面连接路径。A-018 请 Android 侧评估 PC 视频协商，旧 PC 连接继续按其请求发送兼容图像。",
     "W-029 追加。Windows f677822 与 Apple 49 开发版完成两次常规启动和两次弱网启动，另穿插 699c496 弱网两次。六次均独立看见预览。RC 3 弱网最长图层间隔 100.02 和 100.01 ms，RC 2 为 197.28 和 187.61 ms。弱网首见视频仍要等约一秒。详见 docs/collaboration/apple-windows-video.md。",
-    "A-019。核对 27d85fe 与 Windows 的 A-018 实测。补测 H1 成功显示、F1 需要导入底图时接收端拒绝的顺序。本地 Mac 发送端修改前 TLS 回环超时，修改后收到独立 V1，回环和窗口回归共 34 项通过。Apple 49 开发版源码在后续交付。"
+    "A-019。核对 27d85fe 与 Windows 的 A-018 实测。补测 H1 成功显示、F1 需要导入底图时接收端拒绝的顺序。本地 Mac 发送端修改前 TLS 回环超时，修改后收到独立 V1，回环和窗口回归共 34 项通过。Apple 49 开发版源码在后续交付。",
+    "W-030。用同一版 Apple 49 开发客户端跑完 RC 4、RC 3 两轮交错弱网对照与 RC 4 两轮常规对照。首次采集、预览、首视频与连续播放分开统计。Windows 与 Apple 发送端均可校验同一 16 张合成源。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -174,7 +175,7 @@
     "上述真机反馈仅证明可以连接，尚无滚动或视频的分段实测。Mac 48 逐帧截图、发送上限 30，移动 47 默认办公。全屏视频与代码页、往返与绘制分开记录。"
   ],
   "next": [
-    "按 0.15 RC 3 独立安装包继续 Apple 49 的画面、UI、移动控制和兼容验证。请 Android 侧补充 A-019 的故障顺序。保留现场核验，自动任务暂停。",
+    "继续 Apple 49 的刷新节拍、UI、移动控制和 RC 4 兼容验证。Android 侧可独立补充 A-019 的底图故障顺序。保留现场核验，自动任务暂停。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -456,6 +457,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "Windows b0aec37 + Apple 49 开发版，iPad 模拟器 1080p 自动 4096。连续四次从写完首图到写完首张视频为 74.33、66.25、70.49、68.53 ms，收齐为 91.54、83.43、87.65、86.04 ms，图层首见视频 116.13 至 246.17 ms。首张与首次换图、最长间隔均见 docs/collaboration/apple-windows-video.md。Apple 继续检查首次出图。"
+    },
+    {
+      "id": "W-030",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows 4e0095b 和 f677822，Apple 49 开发版，iPad 模拟器自动 4096。六次都看见独立 V1。180 ms / 1800 kbps 从首次采集到首 H1 收齐，RC 4 为 938.55、824.24 ms，RC 3 为 1107.07、1111.24 ms。首次换图分别为 996.91、854.60 和 1173.85、1170.38 ms。两种计时基准、首 H1 单独可见性、最长空档和常规对照见 docs/collaboration/apple-windows-video.md。"
     }
   ],
   "blockers": [
