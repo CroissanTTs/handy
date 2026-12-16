@@ -81,7 +81,7 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
 </div></div>
 <p id="guide"></p>
@@ -183,6 +183,11 @@ function steps(id) {
      '从宽窗缩窄到「操作」出现，记录键盘、剪贴板与组合的顺序。')+
      '核对「退出全屏」和「断开」文字完整、可分别点击。再放宽窗口，检查入口是否恢复。']
   ]),
+  ...(android||build>=46?[['summaryRates','状态与采样',android?
+     '点流量或从「更多」打开状态。缩窄后先保留上下行，检查更新数与流量范围。展开前后点击同一处。':
+     id==='pcmac'?'点 Windows 底部摘要。确认分辨率和编码对应当前画面。切换窗口后核对显示更新与点击落点。':
+     id==='macpc'?'点地址旁的界面接收。宽窗核对分辨率、编码，缩窄到 799 点后保留界面接收。查看详情时核对落点。':
+     '普通字号竖屏核对两行网速。横屏或平板宽窗看界面接收。极窄窗口或大字号点统计图标。检查采样中、静止和恢复，断开与收起始终分开。']]:[]),
   ['video','播放与恢复','依次试静止文字、代码动效、小窗视频和全屏。核对小窗外文字、停播后的清晰度、卡顿、流量与温升。'],
   ['files','双向文件','仅开放测试目录。试下载、取消与重名上传。核实最终文件内容，撤权后不能再访问。'],
   ['clipboard','剪贴板',android?'用测试内容验证「剪贴板」开关。检查手机剪贴板授权被拒绝后不会继续同步。结束时关闭。':'使用测试内容，分别验证发送、取回和拒绝后的提示。仅在授权后主动操作。'],
@@ -337,7 +342,7 @@ for(const name of Object.keys(metrics))$(name).oninput=()=>{
  report(true)
 }
 function openBuild(){
- const requested=location.hash.match(/^#apple(42|43|44|45)$/)
+ const requested=location.hash.match(/^#apple(42|43|44|45|46)$/)
  if(requested)$('build').value=requested[1]
  else if(!location.hash)$('build').selectedIndex=0
  render(true)

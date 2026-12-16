@@ -166,7 +166,7 @@ footer span:last-child{color:#8ba7c2}
 }
 </style>
 <header><div class="brand"><svg viewBox="0 0 24 24"><path d="M4 15V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4M7 21h10a3 3 0 0 0 3-3v-5h-8l4 4m-4-4 4-4M9 8H4"/></svg> Handy</div>
-<h1>跨端界面评审</h1><small>第 4 稿</small></header>
+<h1>跨端界面评审</h1><small>第 5 稿</small></header>
 <main>
 <aside>
  <section><label for="platform">设备与窗口</label><select id="platform">
@@ -241,7 +241,7 @@ const cases={
  S3:['输入','手机和窄分屏从右下展开。桌面实时输入从键盘进入，草稿和语音放在操作菜单。'],
  S4:['剪贴板','手动发送、取回和持续同步分开。没有相应授权就说明原因，不读取内容。'],
  S5:['文件传输','设备页与会话均可进入。标明范围和写入权限。刷新失败仍保留保存回执。'],
- S6:['连接状态','安卓在宽屏时靠近顶栏，Windows 在底部展开详情，Apple 在工具栏。应用接收、绘制和实显分开标注。'],
+ S6:['连接状态','点网速或统计图标看详情。下方可切换三个离线示例，检查还没采到数据和本次静止能否分清。界面接收、应用绘制和屏幕实显分开记录。'],
  S7:['组合操作与电脑','先核对目标，再发组合。切换电脑时停下输入，不跨设备发送旧草稿。'],
  S8:['断开','收起键盘、面板或子页优先。仅结束本次控制，与主机上的停止共享分别确认。'],
  I1:['虚拟键盘','中文组词本地完成，再发送确认文字。横屏可用高度不足时把键盘模拟区移到侧边。'],
@@ -249,7 +249,7 @@ const cases={
  I3:['语音输入','进入页面不录音。开始、结束、核对转写与发送分步进行。缺少组件显示原因。']
 }
 const defaultState=()=>({kind:'phone',wide:false,large:false,light:false,page:'session',state:'ready',
-  id:'S3',panel:'input',mode:'直接触摸',draft:'',voice:'idle',fixed:true,host:'书房电脑',
+  id:'S3',panel:'input',mode:'直接触摸',draft:'',voice:'idle',sample:'active',fixed:true,host:'书房电脑',
   sharing:false,selected:'显示与控制',zoom:false,full:false,pointer:1,grants:new Set(['画面'])})
 let s=defaultState()
 const desktop=()=>s.kind==='desktop'
@@ -271,6 +271,9 @@ function paths(){
   const apple=desk?'Mac':s.kind==='phone'?'iPhone':s.kind==='split'?'iPad 分屏':'iPad'
   const operations=short?'操作':'组合与语音'
   const panel=s.panel
+  const mobileMeter=!displays()?'点统计查看流量，不显示帧率。':
+    s.large||size()[0]<342?'点柱状图图标查看网速和界面接收。':
+    size()[0]<476?'工具栏显示两行网速。点开核对界面接收。':'点上下行和界面接收摘要。对照解码数，检查画面位置。'
   const desktopPaths={
     H1:['连接电脑 → 固定或最近目标 → 连接。启动时不自动发起。','连接电脑 → 地址、画质、用途。下方列出已连接、已保存和附近的电脑。'],
     H2:['在地址旁固定常用目标。首次连接仍需核对安全码。','连接电脑 → 输入地址或搜索。保存授权的设备与手动置顶分开。'],
@@ -280,7 +283,7 @@ function paths(){
     S3:['键盘 → 远端快捷键。文字草稿与语音在「'+operations+'」。','键盘 → Windows 或 Mac 快捷键。组合与文字在「'+operations+'」。'],
     S4:['键盘旁的剪贴板 → 手动写入或取回。写入后选「键盘 → 远端粘贴」。','剪贴板 → 选复制、粘贴、传输方向或取消。'],
     S5:[(short?'文件夹图标':'文件传输')+' → 浏览已授权目录。只读权限可单独使用。',(short?'文件':'文件传输')+' → 独立文件窗口。先核对目标目录和写入权限。'],
-    S6:['目标地址旁点连接状态。解码、界面接收与屏幕显示分开核对。','底部右侧摘要 → 传输详情。查看统计时检查鼠标落点。'],
+    S6:[!displays()?'地址旁点连接状态，只有流量，不显示帧率。':short?'地址旁点界面接收，查看流量与延迟。':'地址旁看分辨率、编码和界面接收。点开查看详情。','底部右侧摘要 → 传输详情。查看统计时检查鼠标落点。'],
     S7:['电脑 → 新建或并排。当前目标的组合在「'+operations+'」。','电脑 → 新建、切换或并排。组合窗口标出目标，失焦会停止执行。'],
     S8:['退出全屏与断开分列。右箭头只收起本机工具。','右上「全屏」与「断开」分列。撤销设备权限要回到接收端。'],
     I1:['点击画面直接打字。⌘. 退出，键盘菜单可切按键直通。','点击画面直接输入。Ctrl + Alt + Home 释放键盘。'],
@@ -295,7 +298,7 @@ function paths(){
     S3:['右下键盘 → 虚拟键盘、批量输出、语音输入。极矮时移到文字框旁。','右下输入 → 同样三项。短横屏和沉浸模式保留键盘图标，打开快捷键时隐藏。'],
     S4:['波形 → 剪贴板。核对内容后主动写入或取回。','桌面剪贴板开关，空间不足进更多。持续同步单独授权。'],
     S5:['更多 → 文件传输。没有画面时点文件夹。','桌面点文件或从更多进入。打开文件时可暂停传输画面。'],
-    S6:['工具栏柱状图 → 连接状态。界面接收不能作为屏幕实显。','点流量或从更多打开状态。检查展开后点击位置是否改变。'],
+    S6:[mobileMeter,'点流量或从更多打开状态。宽度不够时上下行分两行。'],
     S7:['快捷键 → 组合，或点波形。切换目标后核对旧操作已失效。','快捷键 → 组合。核对当前目标和组合步骤。'],
     S8:['展开工具，点圆圈内的叉号断开。收起键盘只结束输入。','从桌面返回离开。沉浸时点「工具」恢复顶栏。'],
     I1:[textOnly()?'纯文字输入 → 只发送确认文字和换行。隐藏功能键。':'虚拟键盘 → 横滑键盘上方的功能键。组词时只允许本机退格，点「完成」收起。',landscape?'虚拟键盘展开时隐藏输入图标。可放大且空间足够宽时，极矮窗口把功能条放到侧边。':'虚拟键盘展开时隐藏输入图标。功能键可滚动，点收起返回输入入口。'],
@@ -324,7 +327,7 @@ function paths(){
     pair=['更多 → 光标大小。三档均以尖端为点击位置。','更多 → 光标与体感。逐档核对小按钮落点。']
   }
   $('path-action').textContent=title
-  $('apple-name').textContent=apple+' · Apple 45'
+  $('apple-name').textContent=apple+' · Apple 46'
   $('peer-name').textContent=desk?'Windows · 0.14 RC 1':'Android · 0.14 RC 2'
   $('apple-path').textContent=pair[0]
   $('peer-path').textContent=pair[1]
@@ -450,6 +453,19 @@ function toolbar(){
   bar.remove()
   return result
 }
+function sampleValues(){
+  const idle=s.sample==='idle'
+  const speed=idle?'↓ 0 B/s　↑ 0 B/s':'↓ 1.2 MB/s　↑ 120 B/s'
+  const frames=idle?'解码 0.0 帧/秒<br>界面接收 0.0 帧/秒':'解码 24.0 帧/秒<br>界面接收 20.0 帧/秒'
+  return s.sample==='wait'?'速率采样中…':speed+(displays()?'<br>'+frames:'')
+}
+function sampleDetails(){
+  return '<p>离线示例 · '+s.selected+'</p>'+
+    '<div role="group" aria-label="选择示例" class="key-tabs">'+
+    [['wait','采样中'],['active','活动'],['idle','静止']].map(([id,name])=>toggle('meter-'+id,name,s.sample===id)).join('')+'</div>'+
+    '<p id="sample-data" aria-live="polite">'+sampleValues()+'</p>'+
+    '<p class="sub">'+(displays()?'屏幕实显未测。':'此用途不接收桌面画面。')+'数值只用于演示，不计入验收。</p>'
+}
 function overlay(){
   const both=btn('close','取消')+btn('home','断开','close','warn')
   const back=btn('home','返回设备','back')
@@ -482,8 +498,7 @@ function overlay(){
     case 'voice':return sheet('语音输入',host+(s.voice==='idle'?'<p class="sub">本机预览，不调用麦克风。</p>'+btn('speak','开始模拟','mic','main'):
       s.voice==='record'?'<p class="sub">模拟录音中…</p>'+btn('finish','结束并核对','pause'):
       '<p>下一步请打开项目文件。</p>'+btn('apply','放入草稿','document','main')),true)
-    case 'stats':return sheet('连接状态',host+'<p>状态 · '+s.selected+'</p>'+
-      '<p class="sub">界面接收 · 未测<br>屏幕绘制 · 未测<br>加密下行 · 未测<br>操作响应 · 未测</p>')
+    case 'stats':return sheet('连接状态',host+sampleDetails())
     case 'combo':return sheet('组合操作',host+'<p>本次组合 · 撤销</p>'+btn('simulate','执行模拟操作','action','main'))
     case 'clip':return sheet('剪贴板','<p>未授权</p><p class="sub">手动发送、取回需要电脑端允许。持续同步关闭。原型不读取剪贴板。</p>')
     case 'files':return sheet('文件传输',host+'<p>共享文件夹 · 只读</p><p class="sub">示例文档.pdf · 340 KB</p>'+
@@ -648,6 +663,13 @@ function act(id){
   else if(id==='confirm'){s.host=otherHost();s.draft='';s.fixed=false;s.page='home';s.id='H1';s.saved=false;resetPanel()}
   else if(id==='save')s.saved=true
   else if(id==='refresh')s.panel='refreshed'
+  else if(['meter-wait','meter-active','meter-idle'].includes(id)&&s.panel==='stats'){
+    s.sample=id.slice(6)
+    const group=$('screen').querySelector('.key-tabs')
+    group.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.action===id))
+    $('sample-data').innerHTML=sampleValues()
+    return
+  }
   else if(id==='simulate'){notice('模拟完成 · 未发送按键');return}
   else if(id.startsWith('permit-')){
     const value=id.slice(7)

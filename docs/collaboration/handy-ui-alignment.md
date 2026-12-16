@@ -1,10 +1,24 @@
-# Handy 跨端界面联合评审 · 第 4 稿
+# Handy 跨端界面联合评审 · 第 5 稿
+
+## 同一处看状态，点开看详情
+
+打开[交互稿](handy-ui-preview.html)，选 S6，切换「采样中」「活动」「静止」。这三个按钮只出现在评审稿。原生应用随会话自动更新。下表按 [Apple 46](https://github.com/CroissanTTs/handy/blob/e2e10e35b6e4a624d5b4dac215ccf489c16dcb20/AppleApp/Handy/Remote.swift#L243-L251)、Android 0.14 RC 2、Windows 0.14 RC 1 的实际代码对照。验收时先找入口，再比较同一个计数阶段。
+
+| 操作 | Apple 46 | Android 或 Windows |
+| --- | --- | --- |
+| 手机查看网速 | [统计按钮](https://github.com/CroissanTTs/handy/blob/e2e10e35b6e4a624d5b4dac215ccf489c16dcb20/AppleApp/Handy/MobileControls.swift#L228-L261)位于断开左侧。普通竖屏用两行展示下行和上行。窄分屏或辅助大字保留柱状图。点任一形态打开详情。 | [Android 流量栏](https://github.com/CroissanTTs/handy/blob/04aa46c/patches/android.patch#L16903-L16943)优先展示上下行，放不下时拆为两行。点选查看完整状态。 |
+| 横屏或放宽分屏 | [先给键盘与浮板留位置](https://github.com/CroissanTTs/handy/blob/e2e10e35b6e4a624d5b4dac215ccf489c16dcb20/ipad/Sources/OfficeDisplayCore/PCMobileLayout.swift#L67-L83)。安全区域够宽时在网速下显示界面接收。收起后仍有「工具」。 | Android 宽度足够时依次补累计、更新。按[应用流量](https://github.com/CroissanTTs/handy/blob/04aa46c/patches/android.patch#L16876-L16884)计数。Apple 当前会话不含单独的文件连接和 TLS 开销。 |
+| 电脑打开统计 | [Mac 目标地址旁](https://github.com/CroissanTTs/handy/blob/e2e10e35b6e4a624d5b4dac215ccf489c16dcb20/AppleApp/Handy/HandyApp.swift#L1077-L1083)显示界面接收。800 点起补上分辨率和编码。等待新画面、暂停控制或无采样时回到「连接状态」。 | [Windows 底部摘要](https://github.com/CroissanTTs/handy/blob/ef2c237/windows/pc_viewer.py#L712-L723)列出分辨率、编码、显示更新与适配提示。点开看详情。 |
+
+**复核读数。** 同一段 1.25 秒的合成会话解码 30 帧，界面接收 25 帧。Apple 详情应分别为每秒 24.0 与 20.0，宽屏摘要显示后者。无样本时不填 0。静止时画面接收率可为 0，心跳仍可产生流量。仅控制和纯文字没有画面帧率。可用[现场记录](handy-device-check.html#apple46)中的「状态与采样」逐一核对。
+
+**复核阶段。** [Apple 接收](https://github.com/CroissanTTs/handy/blob/e2e10e35b6e4a624d5b4dac215ccf489c16dcb20/ipad/Sources/OfficeDisplayCore/PCSessionRates.swift#L3-L16)按界面回调完成计数。[Android 更新](https://github.com/CroissanTTs/handy/blob/04aa46c/patches/android.patch#L12208-L12219)统计最近一秒的呈现记录。[Windows 确认](https://github.com/CroissanTTs/handy/blob/ef2c237/windows/pc_viewer.py#L654-L665)经过事件循环的空闲回调，[取最近两秒](https://github.com/CroissanTTs/handy/blob/ef2c237/windows/pc_desktop.py#L607-L639)计算速率。不要把这些显示值作为屏幕实显或用它们判定两端性能相同。双方仍按 A-012 核对原三项差异，S6 可随下一次界面检查记录。
 
 ## 键盘展开时的操作
 
 打开[离线交互稿](handy-ui-preview.html)，选手机、平板、分屏或电脑，再点左侧操作编号。画面上方的「对照入口」分两栏列出当前版本的实际入口。中间画布用于试排，横屏侧栏表示一种布局选择。切换到掉线、恢复或仅显示时，两栏也会改成对应的核对步骤。**A-012 等待对方复核三项差异，可直接复用现有合成记录。真机试用另计。**
 
-| 现场动作 | iPhone、iPad 构建 45 | Android 0.14 RC 2 |
+| 现场动作 | iPhone、iPad 构建 45 和 46 | Android 0.14 RC 2 |
 | --- | --- | --- |
 | S3 展开输入 | 右下键盘打开虚拟键盘、批量输出、语音输入。极矮窗口会靠近文字框。快捷键面板与输入互斥。 | [同样三个入口](https://github.com/CroissanTTs/handy/blob/04aa46c/patches/android.patch#L7103-L7113)。[短横屏和沉浸状态](https://github.com/CroissanTTs/handy/blob/04aa46c/patches/android.patch#L7384-L7410)显示图标。组词时收起原来的入口和菜单。 |
 | I1 直输时滑动 | 功能条附在系统软键盘上方。向左滑到回车。选词前仅退格可改本机拼音，候选确认后再点 Tab。纯文字模式不显示功能条。点「完成」结束直输。 | [横向滚动功能键](https://github.com/CroissanTTs/handy/blob/04aa46c/patches/android.patch#L7296-L7303)。[短横屏切换条件](https://github.com/CroissanTTs/handy/blob/04aa46c/patches/android.patch#L7415-L7431)包括可放大、剩余高度小于 116 dp、宽度至少 460 dp。需在实际输入法下观察侧栏。 |
@@ -59,7 +73,7 @@
 | S3 输入 | 右下「输入」按 I1、I2、I3 排列。只读无发送入口，快捷键和组合分开 | Apple 41 收起工具栏后显示。安卓短横屏键盘使用侧栏，Apple 还要验证真实输入法、候选区和分屏高度 |
 | S4 剪贴板 | 明确标出方向和结果。无权限时不能传输 | Apple 手动发送或取回。安卓持续同步须单独授权，不能共用一个无说明的开关 |
 | S5 文件 | 设备页和会话都能找到文件。独立鉴权，支持范围、进度与最终回执 | 安卓会话打开文件可暂时停传画面。Apple 不把刷新失败误报为文件传输失败 |
-| S6 状态 | 区分发送、确认、应用绘制与屏幕实显。查看详情不改变画面坐标 | 安卓宽屏靠顶部，Windows 底部摘要，Apple 工具栏打开详情。位置服从可用空间 |
+| S6 状态 | 区分发送、确认、应用绘制与屏幕实显。查看详情不改变画面坐标 | 安卓宽屏靠顶部，Windows 底部摘要，Apple 46 可点工具栏网速或地址旁的摘要打开详情。位置服从可用空间 |
 | S7 电脑与组合 | 每个窗口有明确目标，切换目标不转发草稿或未完成组合。仅显示和遥控器分别授权 | Windows 可以并排，Mac 可以新建连接窗口。iPad 配合安卓独立遥控器仍需实机 |
 | S8 退出 | 「断开」「停止接收」「撤销授权」分别表示结束当前会话、停止本机服务和收回权限。全屏与断开分开 | 安卓返回离开，沉浸时「工具」恢复。Mac 停止接收会同时撤权，按钮应说明两个结果 |
 | I1 虚拟键盘 | 第一项。中文确认后只提交一次，功能键随键盘，退出时释放已按下的键 | 物理键盘与 IME 依平台验证 |
@@ -103,9 +117,9 @@
 
 ## 现场分组对照
 
-在同一个浏览器打开[真机记录](handy-device-check.html)，先选实际构建与连接方向。可分别打开 [Apple 45](handy-device-check.html#apple45)、[Apple 44](handy-device-check.html#apple44)、[Apple 43](handy-device-check.html#apple43) 或 [Apple 42](handy-device-check.html#apple42)。记录只留在本地。切换到另一版或另一方向后，先前的结论不会预填。Android 的记录固定为 0.14 RC 2 控制 Windows 0.14 RC 1，切换 Apple 对照版本不改变这组结果。
+在同一个浏览器打开[真机记录](handy-device-check.html)，先选实际构建与连接方向。可分别打开 [Apple 46](handy-device-check.html#apple46)、[Apple 45](handy-device-check.html#apple45)、[Apple 44](handy-device-check.html#apple44)、[Apple 43](handy-device-check.html#apple43) 或 [Apple 42](handy-device-check.html#apple42)。记录只留在本地。切换到另一版或另一方向后，先前的结论不会预填。Android 的记录固定为 0.14 RC 2 控制 Windows 0.14 RC 1，切换 Apple 对照版本不改变这组结果。
 
-- 手机和平板可与 Android 控制同一台 Windows 的常规桌面比较，也能核对各自连接 Mac 的结果。检查「短横屏的按钮位置」「竖屏的按钮位置」与「掉线时的旧菜单」。构建 45 另与 Android 核对键盘上的功能键，42–44 不沿用这条结果。两端先试相同的六个常用操作，Windows 的第六个是 Win+D。Apple 宽窗另有 Win+E，不能要求 Android 提供同一项。Mac 目标的第六个是 ⌘Space。
+- 手机和平板可与 Android 控制同一台 Windows 的常规桌面比较，也能核对各自连接 Mac 的结果。检查「短横屏的按钮位置」「竖屏的按钮位置」与「掉线时的旧菜单」。构建 45 起另与 Android 核对键盘上的功能键，42–44 不沿用这条结果。两端先试相同的六个常用操作，Windows 的第六个是 Win+D。Apple 宽窗另有 Win+E，不能要求 Android 提供同一项。Mac 目标的第六个是 ⌘Space。
 - 桌面端将 Mac 控制 Windows 与 Windows 控制 Mac 并排。分别缩窄和放宽，核对「操作」、键盘、剪贴板与组合，确认退出全屏后仍在同一会话。
 - 展开「对照另一端的操作结果」只列两端都有的步骤。iPad 分屏保留在各自清单。在一端发现问题时请记录具体按钮、方向和所用版本。另一端尚未测试时保持「未测」。两个通过标记不能证明操作路径或性能相同。
 
@@ -124,7 +138,7 @@
 
 原型可从设备页切换四种用途。仅控制和纯文字无需等待桌面。实际系统键盘、扫码、手势阈值和无障碍读屏需要分别在原生应用验证。下一轮只核对[三个未定的操作](#回执方式)，不用重复已确认的首轮。
 
-第 4 稿在离线 Chromium 通过 344 组布局与状态检查。「对照入口」随动作、窗宽和状态变化，另核对 7 档外部窗口宽度和 4 种设备布局。手机键盘检查 15 个功能键的顺序、横滑到回车、纯文字隐藏和掉线退出，电脑端用目标快捷键菜单。另核对电脑端 4 种用途 × 2 种窗口宽度 × 2 档字号，覆盖菜单顺序、窄窗缩写、全屏可用性和断开入口。走通四种用途、全屏输入后旋转并恢复工具栏、编辑后收起再打开、语音放入草稿、切换目标、恢复输入、只读、文件回执和停止共享。仓库根目录有可用的 `playwright-core` 与 Chromium 无头浏览器时，用 `nice -n 15 node scripts/check-handy-ui-preview.cjs` 复查。同一脚本还检查真机验收记录页的 7 个方向与 6 种窗口宽度，共 42 组，包含版本切换、方向隔离和跨端对照。参考数字只读，不会写进现场记录。浏览器检查不能替代原生按钮、系统键盘和物理触摸验收。
+第 5 稿在离线 Chromium 通过 344 组布局与状态检查。另检查 S6 的 8 种设备及方向组合、仅控制提示和三种采样状态。「对照入口」随动作、窗宽和状态变化，另核对 7 档外部窗口宽度和 4 种设备布局。手机键盘检查 15 个功能键的顺序、横滑到回车、纯文字隐藏和掉线退出，电脑端用目标快捷键菜单。另核对电脑端 4 种用途 × 2 种窗口宽度 × 2 档字号，覆盖菜单顺序、窄窗缩写、全屏可用性和断开入口。走通四种用途、全屏输入后旋转并恢复工具栏、编辑后收起再打开、语音放入草稿、切换目标、恢复输入、只读、文件回执和停止共享。仓库根目录有可用的 `playwright-core` 与 Chromium 无头浏览器时，用 `nice -n 15 node scripts/check-handy-ui-preview.cjs` 复查。同一脚本还检查真机验收记录页的 7 个方向与 6 种窗口宽度，共 42 组，包含版本切换、方向隔离和跨端对照。参考数字只读，不会写进现场记录。浏览器检查不能替代原生按钮、系统键盘和物理触摸验收。
 
 ## 第一稿的事实基线与源码证据
 
