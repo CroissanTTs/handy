@@ -1,6 +1,7 @@
 """Compare Handy sender paths, with a synthetic source and an ACK-on-receipt sink.
 
     python -m tests.video_path_probe
+    python -m tests.video_path_probe --pc-hints --route pc-auto --desktop-size 2048x1536 --request-size 1920x1080
 
 No peer address, identity, input or capture options. All sockets are local and
 all keys are temporary. This measures sender/transport, never client display.
@@ -21,7 +22,7 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 
-from tests.office_emulator_benchmark import Capture, Loopback, SyntheticLink, quantile
+from tests.office_emulator_benchmark import Capture, DEFAULT_DESKTOP, Loopback, SyntheticLink, quantile
 from tests.test_office_server import identity, receive, send, until
 from tests.test_office_split import authenticate
 from windows import office_server as server
@@ -30,6 +31,10 @@ from windows.pc_client import Peer
 
 
 ROUTES = ('pc-office', 'pc-auto', 'pc-video', 'mobile-auto')
+# Bounded even for 16 pre-generated frames. Never change the real desktop.
+FIXTURE_SIZES = {f'{w}x{h}': (w, h) for w, h in (
+    (1280, 720), (1440, 1080), (1600, 1200), DEFAULT_DESKTOP, (2048, 1536),
+    (2160, 1620), (2360, 1640), (2560, 1440), (2732, 2048))}
 MEDIA = (b'V', b'F', b'H')
 clock = time.perf_counter
 
@@ -422,7 +427,11 @@ def collect(sockets, trace, end, ack_delay_ms):
 
 
 def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0,
-        view_only=False, legacy_pc=False, pc_hints=False):
+        view_only=False, legacy_pc=False, pc_hints=False,
+        desktop_size=DEFAULT_DESKTOP, request_size=DEFAULT_DESKTOP):
+    for size in (desktop_size, request_size):
+        if size not in FIXTURE_SIZES.values() or any(type(n) is not int for n in size):
+            raise ValueError('Unsupported synthetic fixture size')
     if route not in ROUTES or not 0 <= start < end <= 120 or not 0 <= ack_delay_ms <= 1000:
         raise ValueError('Invalid synthetic test')
     protocol, strategy = route.split('-')
@@ -430,7 +439,8 @@ def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0,
     if pc_hints and (mobile or legacy_pc):
         raise ValueError('Device hints here require a synthetic PC route with dict-v1')
     config = dict(type='config', role='display', strategy=strategy, video=strategy != 'office',
-                  width=1920, height=1080, adapt=False, rate_kbps=4096, display=True, input=not view_only,
+                  width=request_size[0], height=request_size[1], adapt=False,
+                  rate_kbps=4096, display=True, input=not view_only,
                   tile_codec='dict-v1')
     if mobile:
         config.update(timing='ping-v1')
@@ -441,7 +451,8 @@ def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0,
     with TemporaryDirectory() as folder:
         root = Path(folder)
         link = SyntheticLink(rtt_ms, down_kbps)
-        host = MeasuredHost(root, 'video-full', link, source_fps=60, fixed_pointer=True, prepared_motion=True)
+        host = MeasuredHost(root, 'video-full', link, source_fps=60, fixed_pointer=True,
+                            prepared_motion=True, desktop_size=desktop_size)
         pin = credentials(root, host, mobile, view_only)
         trace = host.trace
         with observe(trace), patch.object(server.device_profiles, 'warm_up'), \
@@ -473,6 +484,10 @@ def main():
     parser.add_argument('--view-only', action='store_true')
     parser.add_argument('--legacy-pc', action='store_true', help='PC v4 without dictionary support')
     parser.add_argument('--pc-hints', action='store_true', help='Use a synthetic tablet on the PC tile path')
+    parser.add_argument('--desktop-size', choices=FIXTURE_SIZES, default='1920x1080',
+                        help='Native synthetic desktop and capture dimensions')
+    parser.add_argument('--request-size', choices=FIXTURE_SIZES, default='1920x1080',
+                        help='Requested dimensions in config (adapt remains false)')
     args = parser.parse_args()
     routes = args.route or (ROUTES[:3] if args.pc_hints or args.legacy_pc else ROUTES)
     if args.pc_hints and (args.legacy_pc or 'mobile-auto' in routes):
@@ -480,7 +495,9 @@ def main():
     for route in routes:
         print(json.dumps(run(route, rtt_ms=args.rtt_ms, down_kbps=args.down_kbps,
                              ack_delay_ms=args.ack_delay_ms, view_only=args.view_only,
-                             legacy_pc=args.legacy_pc, pc_hints=args.pc_hints), separators=(',', ':')), flush=True)
+                             legacy_pc=args.legacy_pc, pc_hints=args.pc_hints,
+                             desktop_size=FIXTURE_SIZES[args.desktop_size],
+                             request_size=FIXTURE_SIZES[args.request_size]), separators=(',', ':')), flush=True)
 
 
 if __name__ == '__main__':

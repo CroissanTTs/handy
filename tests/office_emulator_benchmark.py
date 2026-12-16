@@ -209,11 +209,17 @@ class SyntheticLink:
                         raise RuntimeError('Synthetic link did not stop.')
 
 
+DEFAULT_DESKTOP = (1920, 1080)
+
+
 class Desktop:
+    def __init__(self, size=DEFAULT_DESKTOP):
+        self.size = size
+
     async def configure(self, width, height, enabled=False, **_):
         if enabled:
             raise RuntimeError('Only synthetic geometry is supported.')
-        return dict(width=1920, height=1080, adapted=False, reason='disabled')
+        return dict(width=self.size[0], height=self.size[1], adapted=False, reason='disabled')
 
     async def close(self):
         pass
@@ -274,7 +280,7 @@ def verify_echo(info, events):
 
 class Capture:
     def __init__(self, scene, *, source_fps=30, avatar_fps=12, fixed_pointer=False, prepared_motion=False, echo=None,
-                 stop_motion=None):
+                 stop_motion=None, desktop_size=DEFAULT_DESKTOP):
         self.echo = echo
         self.stop_motion = stop_motion
         if type(source_fps) is not int or source_fps not in (30,60):
@@ -286,9 +292,9 @@ class Capture:
             raise ValueError("Prepared motion requires one fixed-pointer video and no click injection.")
         self.fixed_pointer = fixed_pointer
         self.segments = sections_for(scene)
-        self.scenes = {key: Workload(Settings(fps=source_fps, avatar_fps=avatar_fps),key) for _, key in self.segments}
-        # Bounded isolation run. Prepare at most 16 immutable 1080p images
-        # (about 127 MiB) once. A ping-pong traversal never repeats an end frame.
+        self.scenes = {key: Workload(Settings(size=desktop_size, fps=source_fps, avatar_fps=avatar_fps), key) for _, key in self.segments}
+        # Prepare at most 16 immutable images (about 127 MiB at 1080p).
+        # A ping-pong traversal never repeats an end frame.
         self.prepared = ()
         if prepared_motion:
             self.prepared = tuple(self.frame_at(i) for i in range(16))
@@ -326,7 +332,7 @@ class Loopback(OfficeReceiver):
     fixture_alpn = None
 
     def __init__(self, path, scene, link=None, *, source_fps=30, avatar_fps=12, fixed_pointer=False,
-                 prepared_motion=False, echo=False, stop_motion=None):
+                 prepared_motion=False, echo=False, stop_motion=None, desktop_size=DEFAULT_DESKTOP):
         self.link = link
         self.packets, self.feedback, self.events = [], [], []
         self.caps, self.modes = [], []
@@ -338,9 +344,9 @@ class Loopback(OfficeReceiver):
         super().__init__(path, host='127.0.0.1', port=0,
                          capture_factory=lambda: Capture(scene, source_fps=source_fps, avatar_fps=avatar_fps, fixed_pointer=fixed_pointer,
                                                          prepared_motion=prepared_motion, echo=self.keys if echo else None,
-                                                         stop_motion=stop_motion),
-                         input_factory=lambda: self.keys, display_factory=lambda _: Desktop(),
-                         readonly_display_factory=lambda _: Desktop())
+                                                         stop_motion=stop_motion, desktop_size=desktop_size),
+                         input_factory=lambda: self.keys, display_factory=lambda _: Desktop(desktop_size),
+                         readonly_display_factory=lambda _: Desktop(desktop_size))
 
     def _prepare_endpoint(self):
         listener, context = super()._prepare_endpoint()

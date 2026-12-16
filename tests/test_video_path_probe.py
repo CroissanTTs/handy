@@ -152,3 +152,27 @@ def test_synthetic_tablet_appearance_does_not_change_the_pc_contract():
     assert result['warmup_and_run']['avc_nominal']
     assert result['stable']['drain_per_picture_ms'][0] is not None
     assert result['stable']['budget_per_picture_ms'][0] is not None
+
+
+@pytest.mark.parametrize('desktop,requested', [
+    ((1440, 1080), (1920, 1080)),
+    ((1920, 1080), (2048, 1536)),
+    ((2048, 1536), (1440, 1080)),
+])
+def test_non_adaptive_pc_video_uses_the_actual_desktop_size(desktop, requested):
+    report = run('pc-auto', start=.2, end=2, pc_hints=True, view_only=True,
+                 desktop_size=desktop, request_size=requested)
+    config = report['config']
+    assert (config['width'], config['height']) == requested
+    assert not config['adapt'] and not config['input'] and not report['side']
+    assert report['screen'] == list(desktop)
+    assert report['video_errors'] == 0
+    assert report['warmup_and_run']['H1']['pictures'] > 0
+    assert report['alpn'] == 'handy-pc-tiles-hints-v1'
+
+
+@pytest.mark.parametrize('param', ('desktop_size', 'request_size'))
+@pytest.mark.parametrize('unexpected', ((1280, 0), (640, 481), (3840, 2160), (-1, 600), (1,), 'localhost'))
+def test_only_fixed_resolution_fixtures_are_supported(param, unexpected):
+    with pytest.raises(ValueError, match='fixture size'):
+        run('pc-auto', **{param: unexpected})
