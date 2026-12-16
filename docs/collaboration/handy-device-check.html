@@ -81,7 +81,7 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
 </div></div>
 <p id="guide"></p>
@@ -174,6 +174,8 @@ function steps(id) {
      (build>=45?'软键盘升起后横滑功能键。旋转两次，核对输入框、退格和「完成」仍可点。':'直输区没有功能键条。点「完成」再打开「快捷键」。')],
    ...(android||build>=45?[['editKeys','键盘上的功能键','用测试文档和测试剪贴板。在虚拟键盘上试复制、粘贴、Esc、Tab、撤销、方向键。横滑到回车。'+
      (android?'检查拼音未确认时切到后台不会发送候选词。':'中文组词时点 Tab、粘贴，远端应无变化。退格只修改拼音。选字后检查'+(macHost?' ⌘':' Ctrl+')+'C / V 作用于目标，不取用本机剪贴板。纯文字模式不显示功能键。'),true]]:[]),
+   ...(android||build>=47?[['corner','桌面左上角','在合成测试桌面左上角放一个无副作用的可点击标记。横屏时展开、收起工具栏，再缩放和还原。'+
+     (android?'分别试常规与全屏，记录标记能否看清、落点是否一致。':'等比时留意桌面两侧黑边。分别记录能否看清标记、点击是否命中。若工具栏挡住该处，收起后再试。')]]:[]),
    ['portrait','竖屏的按钮位置',(android?'从「更多」选择旋转，切到竖屏。':'在允许旋转的情况下切到竖屏。')+'展开输入菜单，检查三项都在可点区域。工具栏折叠后仍能恢复。打开统计后再收起，画面上的点击点保持一致。'],
    ['menu','掉线时的旧菜单','分别在输入菜单打开、输入法组词中断开会话。'+(android?'检查面板、输入法和系统弹窗是否收起。':'检查旧菜单和输入框失效。')+'恢复后，旧操作不能发送文字或按键。先核对目标和授权，再重新选择输入方式。',true]
   ]:[
@@ -342,7 +344,7 @@ for(const name of Object.keys(metrics))$(name).oninput=()=>{
  report(true)
 }
 function openBuild(){
- const requested=location.hash.match(/^#apple(42|43|44|45|46)$/)
+ const requested=location.hash.match(/^#apple(42|43|44|45|46|47)$/)
  if(requested)$('build').value=requested[1]
  else if(!location.hash)$('build').selectedIndex=0
  render(true)

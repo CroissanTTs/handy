@@ -14,6 +14,14 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
 
+## 构建 47
+
+[Apple 9473e36](https://github.com/CroissanTTs/handy/tree/9473e36daf95a5fc95a7c2e34131fa0c845e195a) 修复了横屏工具栏遮挡桌面左上角的问题。可开始真机功能试用，性能和跨端体验仍待复测。参考[横屏对照](collaboration/handy-ui-alignment.md#横屏时核对桌面左上角)与[单独记录](collaboration/handy-device-check.html#apple47)。保留原有协议、连接流程和按键分布。
+
+- **复现与回归**　750 × 382 点窗口、1080p 等比画面下，构建 46 能命中桌面，但工具栏边角降低了测试色块的蓝色读数。47 缩短工具栏后读数从 147 恢复到 255。沿用原有坐标与阈值。[原生离屏检查](https://github.com/CroissanTTs/handy/blob/9473e36daf95a5fc95a7c2e34131fa0c845e195a/scripts/UIKitLayoutCheck.swift#L502-L525)同时核对颜色、触摸目标和空白区域。常规与兼容布局各通过 12 种尺寸，其中 9 种检查短横窗工具位置。
+- **检查范围**　Swift 300 项，281 通过、19 跳过，iOS 15 目标类型检查通过。Mac 原生窗口、与 Windows 0.14 RC 1 的 22 项本机加密互通、33 项打包及兼容性测试通过。22 项模拟器触摸测试只完成编译。没有据此更新手机、平板或真机的速度。
+- **本机产物**　标准版位于 `build/Apple-047`，语音版位于 `build/Apple-047-Voice`。四个应用的签名要求与各自的 46 一致。Mac 标准版最低系统 13.0，语音版 13.4，接收功能需要 14。iPhone 和 iPad 共用移动包，最低系统 15.0，可使用窗口模式。4 项离线语音测试通过，未使用真实麦克风。
+
 ## 构建 46
 
 [Apple e2e10e3](https://github.com/CroissanTTs/handy/tree/e2e10e35b6e4a624d5b4dac215ccf489c16dcb20) 在展开工具栏里复用统计按钮。**可开始真机功能试用。跨设备性能和四端界面仍待验收。** 打开[第 5 稿的 S6 对照](collaboration/handy-ui-alignment.md#同一处看状态点开看详情)或[单独记录构建 46](collaboration/handy-device-check.html#apple46)。未改变 45 的正常连接协议。
