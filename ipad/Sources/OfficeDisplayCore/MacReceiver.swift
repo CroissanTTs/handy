@@ -80,6 +80,9 @@ public final class MacReceiver {
         guard let local = sec_identity_create(try identity.identity()) else { throw MacHostIdentity.Failure.credentials }
         sec_protocol_options_set_local_identity(tls.securityProtocolOptions, local)
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+        if loopback, let name = PCTransport.regionsALPN {
+            sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, name)
+        }
         sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, PCTransport.tilesALPN)
         sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, PCTransport.splitALPN)
         let tcp = NWProtocolTCP.Options()
@@ -364,6 +367,7 @@ private final class MacPeer {
     private var inputLink: NWConnection?
     private var split = MacSplitState()
     private var dictionary = false
+    private var regions = false
     private var inputWatch: Task<Void, Never>?
     private var awaitingInputPong = false
     private var inputWindowStart: TimeInterval = 0
@@ -433,6 +437,7 @@ private final class MacPeer {
         active = link
         split = MacSplitState(parent: splitSession)
         dictionary = split.enabled && PCTransport.usesDictionary(link)
+        regions = dictionary && PCTransport.usesRegions(link)
         pending = review
         stage = review == nil ? .config : .review
         windowStart = ProcessInfo.processInfo.systemUptime
@@ -505,6 +510,7 @@ private final class MacPeer {
         inputLink = nil
         split = MacSplitState()
         dictionary = false
+        regions = false
         inputWatch?.cancel()
         inputWatch = nil
         awaitingInputPong = false
@@ -634,7 +640,7 @@ private final class MacPeer {
             metrics = MacHostMetrics(start: now, displayRate: rate)
             strategy = MacFrameEncoder.strategy(r.requestedStrategy, rateKbps: rateKbps)
             advertisedVideo = strategy != .office
-            encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy, dictionary: dictionary)
+            encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy, dictionary: dictionary, regions: regions)
             frames = MacFrameWindow(rateKbps: rateKbps, pipelineVideo: split.enabled)
             stage = .stream
             timeout(15)
@@ -667,7 +673,7 @@ private final class MacPeer {
                 // A rejected replacement will never be acknowledged. Wait for its new JPEG.
                 if case .awaiting = resize { resize = .resampling }
                 strategy = .office
-                encoder = MacFrameEncoder(rateKbps: rateKbps, dictionary: dictionary)
+                encoder = MacFrameEncoder(rateKbps: rateKbps, dictionary: dictionary, regions: regions)
                 metrics.videoRejected()
                 metrics.observe(frames)
                 event(.metrics(metrics))
@@ -939,7 +945,7 @@ private final class MacPeer {
             // Never send a stale speculative sample. Even if the size reverts while draining,
             // send a full image so there is a definite ACK to reopen the input path.
             guard frames.count == 0 else { return frames.waitForDrain() }
-            encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy, dictionary: dictionary)
+            encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy, dictionary: dictionary, regions: regions)
         }
         let number = frames.sequence &+ 1
         let owner = encoder

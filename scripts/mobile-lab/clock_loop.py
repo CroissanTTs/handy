@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from bridge import Bridge
 from build import ROOT, check_output_dir
-from measures import headless_window
+from measures import headless_window, region_window
 from run import load, rendezvous
 
 
@@ -23,18 +23,27 @@ async def finish(process):
         raise
 
 
-async def measure(root, work, scene):
+async def measure(root, work, scene, regions='off', view=False):
     nonce = str(uuid4())
+    window = scene in ('window', 'weak')
+    if not window and (regions != 'off' or view):
+        raise ValueError('Regional trials require the window or weak scene')
     binary = 'host60' if scene == 'trial60' else 'host'
+    if regions in ('host', 'both'):
+        binary = 'host-regions'
+    sink = 'clock-sink-regions' if regions in ('sink', 'both') else 'clock-sink'
     host = await asyncio.create_subprocess_exec(root/binary, work, scene, nonce)
     client = None
     try:
         info = await rendezvous(host, work)
-        async with Bridge(info['port'], 4, 10000) as link:
+        limits = (180, 1600) if scene == 'weak' else (4, 10000)
+        async with Bridge(info['port'], *limits) as link:
             env = {'PATH': os.environ['PATH'], 'LAB_CLOCK_DIR': str(work), 'LAB_NONCE': nonce,
                    'LAB_LEAF': info['leaf'], 'LAB_PORT': str(link.local)}
-            client = await asyncio.create_subprocess_exec(root/'clock-sink', env=env)
-            if await asyncio.wait_for(client.wait(), timeout=51) or link.count != 3 or link.failed:
+            if window:
+                env.update(LAB_WINDOW=scene, LAB_VIEW='1' if view else '0')
+            client = await asyncio.create_subprocess_exec(root/sink, env=env)
+            if await asyncio.wait_for(client.wait(), timeout=65) or link.count != (2 if view else 3) or link.failed:
                 raise RuntimeError('clock control is incomplete')
     finally:
         (work/'end').touch()
@@ -44,15 +53,22 @@ async def measure(root, work, scene):
         await finish(host)
     if host.returncode:
         raise RuntimeError('synthetic clock host failed')
-    row = headless_window(scene, load(work/'host.json'), load(work/'sink.json'))
-    row.update(measurement='mac-headless', ms_rtt=link.rtt, kbps_down=link.kbps, kbps_media=4096)
+    host_data, client_data = load(work/'host.json'), load(work/'sink.json')
+    if window:
+        row = region_window(scene, regions, view, host_data, client_data, link.down.delivered, link.up.delivered)
+    else:
+        row = headless_window(scene, host_data, client_data)
+    row.update(measurement='mac-headless', ms_rtt=link.rtt, kbps_down=link.kbps,
+               kbps_media=1024 if scene == 'weak' else 4096)
     return row
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', type=Path)
-    parser.add_argument('scene', choices=('coding', 'source60', 'trial60'))
+    parser.add_argument('scene', choices=('coding', 'source60', 'trial60', 'window', 'weak'))
+    parser.add_argument('--regions', choices=('off', 'host', 'sink', 'both'), default='off')
+    parser.add_argument('--view', action='store_true')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -60,7 +76,7 @@ if __name__ == '__main__':
         if (folder/'device').exists():
             raise ValueError('Finish the simulator run first')
         with tempfile.TemporaryDirectory(dir=folder, prefix='clock-') as directory:
-            result = asyncio.run(measure(folder, Path(directory), args.scene))
+            result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

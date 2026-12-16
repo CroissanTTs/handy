@@ -183,6 +183,21 @@ actor MacFrameEncoder {
             return min(left, right)..<right
         }
 
+        /// Unlike the short-circuit tile budget, this must include even a
+        /// single changed pixel next to a playing video. Compare whole rows.
+        func damage(from base: Bitmap, basis: PCRegionBasis) -> PCRegion? {
+            let columns = changedColumns(from: base)
+            guard !columns.isEmpty else { return nil }
+            let bytes = context.data!, old = base.context.data!, stride = width * 4
+            func equal(_ row: Int) -> Bool {
+                memcmp(bytes + row * stride, old + row * stride, stride) == 0
+            }
+            var first = 0, last = height
+            while first < height && equal(first) { first += 1 }
+            while last > first && equal(last - 1) { last -= 1 }
+            return basis.enclosing(left: columns.lowerBound, top: first, right: columns.upperBound, bottom: last)
+        }
+
         // Fingerprints only nominate a vertical shift. Never use them as proof of equality.
         mutating func scroll(from base: Bitmap) -> Scroll? {
             let height = self.height
@@ -410,6 +425,7 @@ actor MacFrameEncoder {
         let dictionary: Bool
         var body = Data()
         var count = 0, references = 0
+        var sent: [Region]?
         var searchBytes = PCTileCodec.maxRGB
 
         mutating func append(_ p: Region, from bitmap: Bitmap, limit: Int,
@@ -454,6 +470,7 @@ actor MacFrameEncoder {
             body.put(id | (source << 16))
             body.put(UInt32(payload.count))
             body.append(payload)
+            sent?.append(p)
             if known != nil { references += 1 }
             count += 1
             return .added
@@ -470,9 +487,17 @@ actor MacFrameEncoder {
         var sparseNext = 0
         var quietSince: TimeInterval?
 
-        init(width: Int, height: Int, rateKbps: Int) {
+        init(width: Int, height: Int, rateKbps: Int, area: PCRegion? = nil) {
             columns = (width + 63) / 64
-            pending = Array(repeating: true, count: columns * ((height + 63) / 64))
+            pending = Array(repeating: area == nil, count: columns * ((height + 63) / 64))
+            if let area {
+                next = (area.y / 64) * columns + area.x / 64
+                for row in (area.y / 64)...((area.y + area.height - 1) / 64) {
+                    for col in (area.x / 64)...((area.x + area.width - 1) / 64) {
+                        pending[row * columns + col] = true
+                    }
+                }
+            }
             // Each preview gets at most four seconds of negotiated bandwidth, even
             // if the connection stays open or a blinking caret interrupts the scan.
             remainingBytes = 4 * rateKbps * 125
@@ -517,6 +542,7 @@ actor MacFrameEncoder {
     private var cursor: Cursor?
     private var cache = Cache()
     private let dictionary: Bool
+    private var regionBasis: PCRegionBasis?
     private var patchBudget = 0
     private var repair: Repair?
     private var rateKbps: Int
@@ -528,10 +554,31 @@ actor MacFrameEncoder {
         rateKbps >= 1024 ? requested : .office
     }
 
-    init(rateKbps: Int = 4096, strategy: PCStrategy = .office, dictionary: Bool = false) {
+    init(rateKbps: Int = 4096, strategy: PCStrategy = .office, dictionary: Bool = false, regions: Bool = false) {
         self.dictionary = dictionary
+        if regions && dictionary { regionBasis = PCRegionBasis() }
         self.rateKbps = rateKbps
         self.strategy = Self.strategy(strategy, rateKbps: rateKbps)
+    }
+
+    private func newBatch() -> Batch {
+        Batch(cache: cache, dictionary: dictionary, sent: regionBasis == nil ? nil : [])
+    }
+
+    /// Account for exactly the patches that fit on the wire. A rejected
+    /// speculative encode must not make any tile eligible as background.
+    private func commit(_ batch: Batch, scroll: Scroll? = nil) {
+        cache = batch.cache
+        guard let regions = batch.sent else { return }
+        if let scroll {
+            let p = scroll.destination
+            regionBasis?.copied(sx: p.x, sy: p.y + scroll.offset, dx: p.x, dy: p.y,
+                                width: p.width, height: p.height)
+        }
+        for p in regions {
+            regionBasis?.repaired(x: p.x, y: p.y, width: p.width, height: p.height)
+        }
+        regionBasis?.completedTiles()
     }
 
     /// Keep the viewer's exact tile references and the original repair allowance.
@@ -592,7 +639,7 @@ actor MacFrameEncoder {
         let limit = min(24 * 1024, rateKbps * 125 / 10, plan.remainingBytes) - 24
         // A nearly full window must not make repair permanently skip an otherwise affordable tile.
         if let deltaLimit, limit + 24 > deltaLimit { return nil }
-        var batch = Batch(cache: cache, dictionary: dictionary)
+        var batch = newBatch()
         let end = min(plan.next + 64, plan.pending.count)
         while plan.next < end {
             let index = plan.next
@@ -703,16 +750,21 @@ actor MacFrameEncoder {
 
     private static func frame(_ kind: OfficeWire.Kind, sequence: UInt32, width: Int, height: Int,
                               point: Cursor, body: Data, patches: Int = 0, copy: Bool = false,
-                              idr: Bool = false) -> Data {
-        var wire = Data(capacity: 24 + body.count)
-        wire.put(UInt32(20 + body.count))
-        wire.append(contentsOf: [kind.rawValue, 1, kind == .visual || idr ? 3 : 2])
+                              idr: Bool = false, area: PCRegion? = nil) -> Data {
+        let extra = area == nil ? 0 : 8
+        let version: UInt8 = area == nil ? 1 : (kind == .h264 ? 3 : 2)
+        var wire = Data(capacity: 24 + extra + body.count)
+        wire.put(UInt32(20 + extra + body.count))
+        wire.append(contentsOf: [kind.rawValue, version, kind == .visual || idr ? 3 : 2])
         wire.put(sequence)
         wire.put(UInt16(width))
         wire.put(UInt16(height))
         wire.put(point.x)
         wire.put(point.y)
         wire.append(point.visible ? 1 : 0)
+        if let area {
+            for n in [area.x, area.y, area.width, area.height] { wire.put(UInt16(n)) }
+        }
         if kind != .tiles {
             wire.put(UInt32(body.count))
         } else {
@@ -766,11 +818,22 @@ actor MacFrameEncoder {
         bitmap.draw(picture.image)
         let point = Cursor(picture.cursor, width: w, height: h)
 
+        func localArea() -> PCRegion? {
+            guard strategy == .auto, let previous, let basis = regionBasis else { return nil }
+            return bitmap.damage(from: previous, basis: basis)
+        }
+
         func packet(_ kind: OfficeWire.Kind, body: Data, patches: Int = 0, references: Int = 0,
                     isRepair: Bool = false, scroll: Scroll? = nil, idr: Bool = false,
-                    videoFailed: Bool = false, softened: Bool = false) -> Encoded {
+                    videoFailed: Bool = false, softened: Bool = false, area: PCRegion? = nil) -> Encoded {
             let wire = Self.frame(kind, sequence: sequence, width: w, height: h, point: point, body: body,
-                                  patches: patches, copy: scroll != nil, idr: idr)
+                                  patches: patches, copy: scroll != nil, idr: idr, area: area)
+            if kind != .tiles {
+                cache = Cache()
+                if let area { regionBasis?.damaged(area) }
+                else { regionBasis?.reset(width: w, height: h) }
+                repair = Repair(width: w, height: h, rateKbps: rateKbps, area: area)
+            }
             // Both viewers must be able to discard the AVC predictor on any non-video frame.
             if kind != .h264 { videoEncoder = nil }
             let charge = Double(wire.count) / Double(rateKbps * 125)
@@ -798,10 +861,9 @@ actor MacFrameEncoder {
             }
             do {
                 let picture = try encoder.encode(bitmap.context)
-                guard picture.body.count + 24 <= videoLimit else { throw NeedsDrain() }
-                cache = Cache()
-                repair = Repair(width: w, height: h, rateKbps: rateKbps)
-                return packet(.h264, body: picture.body, idr: picture.idr)
+                let area = picture.body.count <= OfficeWire.mediaLimit - 27 ? localArea() : nil
+                guard picture.body.count + (area == nil ? 24 : 32) <= videoLimit else { throw NeedsDrain() }
+                return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch {
                 // VideoToolbox may have advanced even if the outgoing picture did not fit.
                 // Recreate it for a fresh IDR. Never queue or retry the oversized bytes.
@@ -824,11 +886,11 @@ actor MacFrameEncoder {
                 }
                 guard let batch = try nextRepair(bitmap, at: now, lastInput: lastInput,
                                                  deltaLimit: deltaLimit) else { return nil }
-                cache = batch.cache
+                commit(batch)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references, isRepair: true)
             }
             if earlyEdit, regions.count > 8 { throw NeedsDrain() }
-            var batch = Batch(cache: cache, dictionary: dictionary)
+            var batch = newBatch()
             for p in regions {
                 if try batch.append(p, from: bitmap, limit: limit) != .added { break }
             }
@@ -839,13 +901,13 @@ actor MacFrameEncoder {
                 if sparse {
                     try restoreBackground(bitmap, to: &batch, at: now, lastInput: lastInput, limit: limit)
                 }
-                cache = batch.cache
+                commit(batch)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references)
             }
         } else if !earlyEdit, let previous, let scroll = bitmap.scroll(from: previous),
                   let regions = bitmap.residuals(from: previous, after: scroll) {
             try Task.checkCancellation()
-            var batch = Batch(cache: cache, dictionary: dictionary)
+            var batch = newBatch()
             let p = scroll.destination
             for n in [p.x, p.y + scroll.offset, p.x, p.y, p.width, p.height] {
                 batch.body.put(UInt16(n))
@@ -854,7 +916,7 @@ actor MacFrameEncoder {
                 if try batch.append(region, from: bitmap, limit: limit) != .added { break }
             }
             if batch.count == regions.count, batch.body.count <= limit {
-                cache = batch.cache
+                commit(batch, scroll: scroll)
                 repair?.moved(scroll)
                 return packet(.tiles, body: batch.body, patches: batch.count, references: batch.references,
                               scroll: scroll)
@@ -874,9 +936,8 @@ actor MacFrameEncoder {
                                                                   extendedGroup: dictionary)
                 let picture = try encoder.encode(bitmap.context)
                 videoEncoder = encoder
-                cache = Cache()
-                repair = Repair(width: w, height: h, rateKbps: rateKbps)
-                return packet(.h264, body: picture.body, idr: picture.idr)
+                let area = picture.body.count <= OfficeWire.mediaLimit - 27 ? localArea() : nil
+                return packet(.h264, body: picture.body, idr: picture.idr, area: area)
             } catch {
                 // Never send a later P-picture after dropping a reference, even for an oversized IDR.
                 strategy = .office
@@ -884,9 +945,16 @@ actor MacFrameEncoder {
                 videoFailed = true
             }
         }
+        if !videoFailed, let area = localArea(),
+           let crop = bitmap.context.makeImage()?.cropping(to: area.rect) {
+            try Task.checkCancellation()
+            let jpeg = try Self.compress(crop, as: .jpeg, quality: 0.7)
+            if jpeg.count <= min(OfficeWire.mediaLimit - 27, rateKbps * 125 - 32) {
+                patchBudget = min(128 * 1024, max(16 * 1024, jpeg.count))
+                return packet(.visual, body: jpeg, area: area)
+            }
+        }
         let (jpeg, softened) = try preview(bitmap)
-        cache = Cache()
-        repair = Repair(width: w, height: h, rateKbps: rateKbps)
         // Allow a single high-entropy tile even on a plain desktop. Bound larger updates
         // by the last full frame and an absolute limit to avoid long bursts on slow links.
         patchBudget = min(128 * 1024, max(16 * 1024, jpeg.count))

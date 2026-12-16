@@ -16,7 +16,7 @@ public struct PCFeatures {
     public let macOS, input, files: Bool
     /// A v4 display may be view-only and therefore have no input TLS stream.
     public let splitDesktop: Bool
-    /// True only on a display that negotiated handy-pc-tiles-v1 and sent dict-v1.
+    /// True only on a display that negotiated dictionary tiles and sent dict-v1.
     public let dictionaryTiles: Bool
     /// True only after the session has bound its separately authenticated input channel.
     public let splitInput: Bool
@@ -283,7 +283,8 @@ public final class PCSession {
                     let dictionary = self.offerSplit && PCTransport.usesDictionary(primary)
                     self.split = self.offerSplit && (dictionary || PCTransport.isSplit(primary))
                     if dictionary {
-                        self.mediaStream = PCMediaStream(video: self.strategy != .office, dictionary: true)
+                        self.mediaStream = PCMediaStream(video: self.strategy != .office, dictionary: true,
+                                                         regions: PCTransport.usesRegions(primary))
                     }
                     self.stage = .hello
                     self.reached(.hello)

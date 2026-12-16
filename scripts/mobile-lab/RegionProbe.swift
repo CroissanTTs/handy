@@ -1,6 +1,6 @@
 // This test-only companion is compiled in the same private file as PCDesktop.
-// It accepts exactly the fixed synthetic H3/V2 sequence. No negotiation or I/O
-// with a peer. The original decoder still handles all media and F repairs.
+// Only this offline test opts into regional decoding. The ordinary decoder
+// must still refuse every regional packet. No communication with a live peer.
 private let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
 private let advertised = CGRect(x: 832, y: 320, width: 704, height: 448)
 private let material = CGRect(x: 853, y: 360, width: 640, height: 360)
@@ -58,7 +58,7 @@ private extension PCDecoder {
     func fixturePatch(_ kind: OfficeWire.Kind, _ packet: Data, index: Int) throws -> CGImage {
         let avc = kind == .h264
         var body = Body(bytes: packet)
-        guard avc == (index < 8), let base = snapshot, pending == nil,
+        guard avc == (index < 8), snapshot != nil, pending == nil,
               try body.number(1) == (avc ? 3 : 2),
               try body.number(1) == (index == 0 || !avc ? 3 : 2) else { throw Failure.header }
         _ = try body.number(4) // The original sequence is validated by decode below.
@@ -69,32 +69,89 @@ private extension PCDecoder {
         let rect = try CGRect(x: body.number(), y: body.number(), width: body.number(), height: body.number())
         guard rect == advertised, try body.number(4) == packet.count - 27 else { throw Failure.header }
 
-        // The fixture's H3 is full-size AVC and V2 is a cropped JPEG. Rewrap
-        // only the media header and keep the compressed payload unmodified.
-        var ordinary = Data([1])
-        ordinary.append(packet.dropFirst().prefix(5))
-        for value in avc ? [1920, 1080] : [704, 448] {
-            ordinary.append(UInt8(value >> 8))
-            ordinary.append(UInt8(value & 255))
-        }
-        ordinary.append(contentsOf: [0, 0, 0, 0, 0])
-        ordinary.append(packet.dropFirst(23))
-        guard let frame = try decode(kind, ordinary), cache.isEmpty, bases.isEmpty,
-              let patch = avc ? frame.image.cropping(to: rect) : frame.image,
+        // Replay the *original* header and payload, then independently take
+        // the displayed rectangle for the counterfactual exact-boundary test.
+        guard let frame = try decode(kind, packet), cache.isEmpty, bases.isEmpty,
+              frame.image.width == 1920, frame.image.height == 1080, frame.includesPixels,
+              let patch = frame.image.cropping(to: rect),
               patch.width == 704, patch.height == 448 else { throw Failure.image }
-        snapshot = try overlay(base, patch, rect)
-        canvas = nil
         return patch
     }
 }
 
 @main
 private enum RegionProbe {
-    static func replay() throws -> [String: Any] {
+    // Independent expected rectangles for the two moves, two one-pixel
+    // edits, the shortened last row and the final half-screen crossover.
+    static func moving(_ scenario: String) throws -> [String: Any] {
+        let fallback = scenario == "fallback"
+        guard fallback || scenario == "moving" else { throw PCDecoder.Failure.header }
+        let edge = CGRect(x: 640, y: 320, width: 1280, height: 760)
+        let areas = [advertised, advertised, CGRect(x: 832, y: 320, width: 768, height: 448),
+                     CGRect(x: 768, y: 320, width: 832, height: 448),
+                     CGRect(x: 768, y: 320, width: 1152, height: 760), edge, edge, edge, edge]
         var input = Body(bytes: FileHandle.standardInput.readDataToEndOfFile())
         let base = try input.take(1920 * 1080 * 3)
         let final = try input.take(1920 * 1080 * 3)
-        let decoder = PCDecoder(dictionary: true)
+        let decoder = PCDecoder(dictionary: true, regions: true)
+        var pictures = 0, repairs = 0, rejected = 0, full = 0, baseErrors = -1
+        var outside = [Int](), inside = [Int]()
+        while !input.bytes.isEmpty {
+            let header = try OfficeWire.header(input.take(OfficeWire.headerLength))
+            let payload = try input.take(header.payloadBytes)
+            let kind = header.kind
+            if pictures == 0 && kind != .h264 {
+                _ = try decoder.decode(kind, payload)
+                continue
+            }
+            if pictures == areas.count {
+                guard kind == .tiles else { throw PCDecoder.Failure.sequence }
+                repairs += 1
+                _ = try decoder.decode(kind, payload)
+                continue
+            }
+            if pictures == 0 {
+                guard let initial = decoder.completeImage else { throw PCDecoder.Failure.header }
+                baseErrors = try mismatch(initial, base)
+            }
+            let avc = pictures < 8
+            let regional = !fallback || pictures < 6
+            var fields = Body(bytes: payload)
+            guard kind == (avc ? .h264 : .visual),
+                  try fields.number(1) == (regional ? (avc ? 3 : 2) : 1),
+                  try fields.number(1) == (pictures == 0 || !avc ? 3 : 2) else { throw PCDecoder.Failure.header }
+            let area = areas[pictures]
+            if regional {
+                _ = try fields.take(13)
+                let actual = try CGRect(x: fields.number(), y: fields.number(),
+                                        width: fields.number(), height: fields.number())
+                guard actual == area else { throw PCDecoder.Failure.header }
+                do {
+                    _ = try PCDecoder(dictionary: true).decode(kind, payload)
+                    throw PCDecoder.Failure.unsupported
+                } catch PCDecoder.Failure.header { rejected += 1 }
+            }
+            guard let frame = try decoder.decode(kind, payload), frame.includesPixels,
+                  frame.image.width == 1920, frame.image.height == 1080 else { throw PCDecoder.Failure.image }
+            if regional {
+                let wrong = try mismatch(frame.image, base, ignoring: area)
+                outside.append(wrong)
+                inside.append(try mismatch(frame.image, base) - wrong)
+            } else { full += 1 }
+            pictures += 1
+        }
+        guard pictures == areas.count, let last = decoder.completeImage else { throw PCDecoder.Failure.sequence }
+        return ["base_errors": baseErrors, "repaired_errors": try mismatch(last, final),
+                "regional": outside.count, "standard_rejected": rejected, "full_after_motion": full,
+                "outside": outside, "changed_inside": inside, "repair_packets": repairs]
+    }
+
+    static func replay() throws -> [String: Any] {
+        if CommandLine.arguments.count == 2 { return try moving(CommandLine.arguments[1]) }
+        var input = Body(bytes: FileHandle.standardInput.readDataToEndOfFile())
+        let base = try input.take(1920 * 1080 * 3)
+        let final = try input.take(1920 * 1080 * 3)
+        let decoder = PCDecoder(dictionary: true, regions: true)
         var reference: CGImage?
         var baseErrors = -1, rejected = 0, repairs = 0
         var rows = [[Int]]()

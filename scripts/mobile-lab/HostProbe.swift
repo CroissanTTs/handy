@@ -9,8 +9,16 @@ enum PacketProbe {
     static var times: [[Double]] = []
     static var acks: [[Double]] = []
     static var sleeps: [[Double]] = []
-    static func wrote(_ size: Int, _ kind: UInt8) {
-        records.append([labClock(), size, String(UnicodeScalar(kind))])
+    static var headers: [[Int]] = []
+    static func wrote(_ wire: Data, sequence: UInt32) {
+        records.append([labClock(), wire.count, String(UnicodeScalar(wire[4]))])
+        var fields = [Int(sequence), Int(wire[5])]
+        if wire[5] != 1 {
+            for i in stride(from: 20, through: 26, by: 2) {
+                fields.append(Int(wire[i]) * 256 + Int(wire[i+1]))
+            }
+        }
+        headers.append(fields)
     }
 }
 
@@ -100,6 +108,7 @@ private final class HostProbe {
     func finish() throws {
         receiver?.stop()
         var data: [String: Any] = ["packets": PacketProbe.records, "ack": PacketProbe.acks,
+            "headers": PacketProbe.headers,
             "source_hz": pictures.sourceHz, "fps_limit": MacFrameWindow.fpsLimit,
             "times": PacketProbe.times, "sleeps": PacketProbe.sleeps,
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,

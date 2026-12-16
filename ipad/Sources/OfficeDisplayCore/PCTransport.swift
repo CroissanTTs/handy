@@ -97,6 +97,13 @@ final class PCLeafCheck {
 enum PCTransport {
     static let splitALPN = "handy-pc-v4"
     static let tilesALPN = "handy-pc-tiles-v1"
+    // A-011 remains confined to a separate, loopback-only lab build. No
+    // user preference, capability JSON or media header can enable it.
+    #if HANDY_REGION_LAB
+    static let regionsALPN: String? = "handy-pc-regions-v1"
+    #else
+    static let regionsALPN: String? = nil
+    #endif
 
     private static func selected(_ link: NWConnection) -> String? {
         guard let tls = link.metadata(definition: NWProtocolTLS.definition) as? NWProtocolTLS.Metadata,
@@ -107,7 +114,13 @@ enum PCTransport {
 
     // The input connection must negotiate the original v4 protocol.
     static func isSplit(_ link: NWConnection) -> Bool { selected(link) == splitALPN }
-    static func usesDictionary(_ link: NWConnection) -> Bool { selected(link) == tilesALPN }
+    static func usesRegions(_ link: NWConnection) -> Bool {
+        guard let regionsALPN else { return false }
+        return selected(link) == regionsALPN
+    }
+    static func usesDictionary(_ link: NWConnection) -> Bool {
+        selected(link) == tilesALPN || usesRegions(link)
+    }
 
     enum Verification {
         case unavailable, mismatch(PCFingerprintChange), accepted(String)
@@ -126,7 +139,12 @@ enum PCTransport {
         let options = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
         if split && !pair && pin != nil {
-            if offerDictionary { sec_protocol_options_add_tls_application_protocol(options, tilesALPN) }
+            if offerDictionary {
+                if let regionsALPN, host == "127.0.0.1" {
+                    sec_protocol_options_add_tls_application_protocol(options, regionsALPN)
+                }
+                sec_protocol_options_add_tls_application_protocol(options, tilesALPN)
+            }
             sec_protocol_options_add_tls_application_protocol(options, splitALPN)
         }
         sec_protocol_options_set_tls_resumption_enabled(options, false)

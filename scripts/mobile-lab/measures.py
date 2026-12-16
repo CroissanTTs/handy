@@ -56,6 +56,68 @@ def report(packets, down, up, accepted, begin, end):
     return row
 
 
+def region_window(scene, mode, view, host, client, down, up):
+    """A single Mac-to-Mac loopback. Only the two lab binaries may agree on H3/V2."""
+    if (scene not in ('window', 'weak') or mode not in ('both', 'host', 'sink', 'off')
+            or host['fps_limit'] != 30 or host['source_hz'] != 30 or not client['split']
+            or client['view'] is not view or host['texts'] != int(not view)
+            or any(host[k] != 1 for k in ('pairs', 'reviews', 'streams'))
+            or host['incorrect'] or host['clicks'] or host['fallback']):
+        raise ValueError('unverified window session')
+    packets = host['packets']
+    times = client['times']
+    row = report(packets, down, up, times, 9, 15)
+    lo, hi = packets[0][0]+9, packets[0][0]+15
+    if not row['down_kB_s'] or not row['video'] or not row['accepted_s']:
+        raise ValueError('empty window')
+    row['decoded_s'] = row.pop('accepted_s')
+    counts = dict(H1=0, H3=0, V1=0, V2=0)
+    decode = []
+    box = [832, 320, 704, 448]
+    trace = zip(packets, host['headers'], client['decode'], times, strict=True)
+    for n, ((_, _, kind), header, (seq, cost), arrival) in enumerate(trace, start=1):
+        if (header[0] != n or seq != n or not math.isfinite(cost) or cost < 0
+                or (header[1:] != [1] and (mode != 'both' or kind not in ('H', 'V')
+                                            or header[1:] != [3 if kind == 'H' else 2, *box]))):
+            raise ValueError('unexpected sequence, version or declared region')
+        if kind != 'F':
+            counts[kind + str(header[1])] += 1
+        if lo <= arrival < hi:
+            decode.append(cost)
+
+    def sample(key):
+        value = client[key]
+        n = value['sequence'] - 1
+        if not 0 <= n < len(packets):
+            raise ValueError('missing pixel sample')
+        t, _, kind = packets[n]
+        if ((key == 'live' and (kind != 'H' or not lo <= t < hi or not lo <= times[n] < hi))
+                or (key == 'before' and times[n] >= lo)
+                or (key == 'last' and (n != len(packets)-1 or t < hi or kind != 'F'))):
+            raise ValueError('pixel evidence from wrong frame')
+        values = [value[k] for k in ('inside', 'margin', 'outside')]
+        if any(type(v) is not int or v < 0 or v > m for v, m in zip(values, (230400, 84992, 1758208))):
+            raise ValueError('invalid RGB counts')
+        return values
+
+    pre = sum(sample('before'))
+    inner, margin, outer = sample('live')
+    post = sum(sample('last'))
+    version = host['headers'][client['live']['sequence']-1][1]
+    if inner == 0 or (version == 3 and (outer or pre)):
+        raise ValueError('missing video or changed pixels outside advertised region')
+    ack = [ms for t, ms in host['ack'] if lo <= t < hi]
+    work = [ms for t, _, ms in host['times'] if lo <= t < hi]
+    for key, values in [('ack_ms', ack), ('decode_ms', decode), ('encode_ms', work)]:
+        if not values or any(not math.isfinite(v) or v < 0 for v in values):
+            raise ValueError('missing or invalid timing')
+        row[key] = [percentile(values, q) for q in (.5, .95)]
+    row.update(scene=scene, regions=mode, view=view, live_version=version, changed_inside=inner,
+               outside_material=outer+margin, outside_aligned=outer, initial_errors=pre, final_errors=post,
+               peak=host['peak'], repairs=host['repairs'], ack_s=round(len(ack)/6, 3), **counts)
+    return row
+
+
 def headless_window(scene, host, client, begin=2, end=18):
     """Delivery to a decoder on the Mac. There is no GUI, simulator or screen presentation."""
     expected = {'coding': (30, 30), 'source60': (60, 30), 'trial60': (60, 60)}

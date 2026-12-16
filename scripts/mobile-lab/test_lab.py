@@ -5,6 +5,43 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_window_separates_negotiation_decode_and_two_outside_masks(self):
+        from measures import region_window
+        packets = [[10, 3000, 'V'], [12, 200, 'F'], [18, 128, 'V'], [19, 400, 'H'],
+                   [21, 380, 'H'], [25, 140, 'V'], [26, 88, 'F']]
+        box = [832, 320, 704, 448]
+        host = dict(packets=packets, source_hz=30, fps_limit=30, reviews=1, pairs=1, texts=1, streams=1,
+                    incorrect=0, fallback=False, peak=2, skipped=0, clicks=0, repairs=2,
+                    times=[[19, 1, 3], [21, 1, 2]], ack=[[19.2, 30], [21.3, 32]],
+                    headers=[[1, 1], [2, 1], [3, 2, *box], [4, 3, *box], [5, 3, *box], [6, 2, *box], [7, 1]])
+        sample = dict(inside=0, margin=0, outside=0)
+        client = dict(split=True, view=False, times=[t+.125 for t, _, _ in packets],
+                      decode=[[n, .1*n] for n in range(1, 8)], before=dict(sequence=2, **sample),
+                      live=dict(sequence=5, inside=150, margin=127, outside=0), last=dict(sequence=7, **sample))
+        def calculate(mode='both'):
+            return region_window('window', mode, False, host, client, [(19, 450)], [(20, 70)])
+
+        row = calculate()
+        self.assertEqual((row['H3'], row['V2'], row['H1']), (2, 2, 0))
+        self.assertEqual((row['outside_aligned'], row['outside_material']), (0, 127))
+        self.assertEqual(row['decoded_s'], .333)
+        self.assertEqual(row['ack_ms'], [30, 32])
+        self.assertEqual(row['decode_ms'], [.4, .5])
+        for mode in ('host', 'sink', 'off'):
+            with self.assertRaises(ValueError):
+                calculate(mode)
+        for obj, key, wrong in [(host, 'texts', 0), (client, 'view', True), (client['live'], 'sequence', 7),
+                                (host['headers'][4], 3, 319), (client['decode'][2], 0, 4),
+                                (client['live'], 'outside', 1), (client['live'], 'inside', 0)]:
+            saved, obj[key] = obj[key], wrong
+            with self.assertRaises(ValueError, msg=str(key)):
+                calculate()
+            obj[key] = saved
+        client['view'], host['texts'] = True, 0
+        old = dict(host, headers=[[n, 1] for n in range(1, 8)])
+        legacy = region_window('window', 'host', True, old, client, [(19, 450)], [(20, 70)])
+        self.assertEqual((legacy['H1'], legacy['H3'], legacy['V2']), (2, 0, 0))
+
     def test_headless_clock_turns_measured_delays_into_half_open_aggregates(self):
         from measures import headless_window
         packets = [[10.0, 5120, 'V'], [11.8, 99, 'F'], [12.0, 100, 'F'], [13.2, 120, 'F'],
@@ -192,6 +229,21 @@ class Measurements(unittest.TestCase):
 
 
 class RegionComparison(unittest.TestCase):
+    def test_motion_probe_checks_each_region_and_distinguishes_full_fallback(self):
+        from region import verify_moving
+        for fallback in (True, False):
+            count = 6 if fallback else 9
+            result = dict(base_errors=0, repaired_errors=0, regional=count, standard_rejected=count,
+                          full_after_motion=9-count, outside=[0]*count,
+                          changed_inside=[230400]*count, repair_packets=7)
+            verify_moving(result, fallback)
+            for invalid in [dict(standard_rejected=0), dict(full_after_motion=0 if fallback else 3),
+                            dict(outside=[]), dict(outside=[0]*(count-1)+[1]), dict(regional=count-1),
+                            dict(changed_inside=[230400]*(count-1)+[0]), dict(repair_packets=0),
+                            dict(base_errors=1), dict(repaired_errors=1)]:
+                with self.assertRaises(ValueError):
+                    verify_moving({**result, **invalid}, fallback)
+
     def test_offline_probe_requires_each_mask_and_the_final_repair(self):
         from region import verify
         report = dict(base_errors=0, repaired_errors=0, standard_rejected=9, repair_packets=1,

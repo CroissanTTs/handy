@@ -11,17 +11,21 @@ final class PCMediaStream {
     private var needsReset = false
     private var decoder: PCDecoder
     let dictionary: Bool
+    let regions: Bool
     var hardwareVideo: Bool? { decoder.hardwareVideo }
 
-    init(video: Bool, dictionary: Bool = false) {
+    init(video: Bool, dictionary: Bool = false, regions: Bool = false) {
         self.video = video
         self.dictionary = dictionary
-        self.decoder = PCDecoder(dictionary: dictionary)
+        self.regions = regions && dictionary
+        self.decoder = PCDecoder(dictionary: dictionary, regions: self.regions)
     }
 
     func consume(_ kind: OfficeWire.Kind, _ data: Data, geometry: (Int, Int)) throws -> Result {
         if needsReset {
-            guard kind == .visual || (kind == .tiles && data.dropFirst().first.map({ $0 & 1 == 1 }) == true)
+            // A V2 patch cannot recreate the canvas lost with the predictor.
+            guard (kind == .visual && (!regions || data.first == 1)) ||
+                    (kind == .tiles && data.dropFirst().first.map({ $0 & 1 == 1 }) == true)
             else { return .waiting }
             needsReset = false
         }
@@ -32,7 +36,7 @@ final class PCMediaStream {
             guard (frame.image.width, frame.image.height) == geometry else { throw PCDecoder.Failure.header }
             return .frame(frame)
         } catch where kind == .h264 {
-            decoder = PCDecoder(dictionary: dictionary)
+            decoder = PCDecoder(dictionary: dictionary, regions: regions)
             failedVideo = true
             needsReset = true
             return .repair

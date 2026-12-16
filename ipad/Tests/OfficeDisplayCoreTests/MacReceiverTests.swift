@@ -40,6 +40,11 @@ final class MacReceiverTests: XCTestCase {
             _ = try OfficeWire.validatedHello(hello, fingerprint: pin)
             XCTAssertEqual(PCTransport.isSplit(link), offer && known && !pair && !dictionary)
             XCTAssertEqual(PCTransport.usesDictionary(link), offer && known && !pair && dictionary)
+            #if HANDY_REGION_LAB
+            XCTAssertEqual(PCTransport.usesRegions(link), offer && known && !pair && dictionary)
+            #else
+            XCTAssertFalse(PCTransport.usesRegions(link))
+            #endif
         }
     }
 

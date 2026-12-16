@@ -28,6 +28,11 @@ private struct ClockSink {
         pair.start(host: "127.0.0.1", pin: nil, port: port)
         guard paired.wait(timeout: .now() + 12) == .success, matched else { throw LabError.invalid }
 
+        if let scene = env["LAB_WINDOW"] {
+            try WindowSink.run(dir, key, port, expected, scene: scene, view: env["LAB_VIEW"] == "1")
+            return
+        }
+
         let done = DispatchSemaphore(value: 0)
         weak var sink: PCSession?
         var received: [Double] = []

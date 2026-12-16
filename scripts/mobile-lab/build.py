@@ -30,7 +30,9 @@ def compiler(sdk, target):
             '-j', '1', '-num-threads', '1', '-O', '-whole-module-optimization', '-parse-as-library']
 
 
-def mac(path, *, trial60=False):
+def mac(path, *, trial60=False, regions=False):
+    if trial60 and regions:
+        raise ValueError('Change only one variable at a time')
     # Instrument a temporary copy. Keep the app sources and transport untouched.
     source = CORE/'MacReceiver.swift'
     text = source.read_text()
@@ -38,7 +40,7 @@ def mac(path, *, trial60=False):
         ('let report = metrics.record(encoded, began: started, captured: captured, now: now)',
          'if encoded != nil { PacketProbe.times.append([labClock(), 1000*(captured-started), 1000*(now-captured)]) }'),
         ('if self.frames.written(number) { self.nextFrame() }',
-         'PacketProbe.wrote(encoded.wire.count, encoded.wire[4])'),
+         'PacketProbe.wrote(encoded.wire, sequence: number)'),
         ('if case .awaiting(let sequence) = resize, r.sequence == sequence {',
          'PacketProbe.acks.append([labClock(), (now-sent)*1000])')
     ]:
@@ -64,9 +66,27 @@ def mac(path, *, trial60=False):
         changed = path/window.name
         changed.write_text(original.replace(limit, 'static let fpsLimit = 60'))
         sources[sources.index(window)] = changed
-    binary = 'host60' if trial60 else 'host'
-    subprocess.run([*compiler('macosx', 'macos14.0'), *sources, copy, LAB/'Pictures.swift',
+    binary = 'host60' if trial60 else ('host-regions' if regions else 'host')
+    flags = ['-D', 'HANDY_REGION_LAB'] if regions else []
+    subprocess.run([*compiler('macosx', 'macos14.0'), *flags, *sources, copy, LAB/'Pictures.swift',
                     LAB/'LabShared.swift', LAB/'HostProbe.swift', '-o', path/binary], check=True)
+
+
+def sink(path, *, regions=False):
+    source = CORE/'PCSession.swift'
+    text = source.read_text()
+    needle = 'metrics.decodeMS = Int((now - began) * 1000)'
+    if text.count(needle) != 1:
+        raise ValueError('PCSession instrumentation point changed')
+    copy = path/source.name
+    copy.write_text(text.replace(needle, needle +
+                    '\n        WindowSink.decoded.append([Double(frame.sequence), (now-began)*1000])'))
+    sources = sorted(p for p in CORE.glob('*.swift') if p != source)
+    flags = ['-D', 'HANDY_REGION_LAB'] if regions else []
+    binary = 'clock-sink-regions' if regions else 'clock-sink'
+    subprocess.run([*compiler('macosx', 'macos14.0'), *flags, *sources, copy,
+                    LAB/'LabShared.swift', LAB/'WindowSink.swift', LAB/'ClockSink.swift',
+                    '-o', path/binary], check=True)
 
 
 def mobile(path, core=True):
@@ -110,7 +130,8 @@ def mobile(path, core=True):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable', 'sink'])
+    parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable',
+                                         'sink', 'region-host', 'region-sink'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -118,11 +139,10 @@ if __name__ == '__main__':
         print(Path(tempfile.mkdtemp(prefix='mobile-lab-', dir=ROOT/'.tmp')).relative_to(ROOT))
     else:
         folder = check_output_dir(args.path)
-        if args.part in ('mac', 'trial60'):
-            mac(folder, trial60=args.part == 'trial60')
-        elif args.part == 'sink':
-            subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
-                            LAB/'LabShared.swift', LAB/'ClockSink.swift', '-o', folder/'clock-sink'], check=True)
+        if args.part in ('mac', 'trial60', 'region-host'):
+            mac(folder, trial60=args.part == 'trial60', regions=args.part == 'region-host')
+        elif args.part in ('sink', 'region-sink'):
+            sink(folder, regions=args.part == 'region-sink')
         elif args.part in ('assets', 'portable'):
             if args.part == 'portable':
                 from field_source import native_assets as prepare

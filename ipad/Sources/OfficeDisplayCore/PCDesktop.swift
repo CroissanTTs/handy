@@ -50,6 +50,8 @@ public final class PCDecoder {
     private var cache = [Int: CGImage]()
     // Only negotiated packed RGB can supply a dictionary, never PNG or decoded video.
     private let dictionary: Bool
+    private var regionBasis: PCRegionBasis?
+    private var regionalVideo = false
     private var bases = [Int: Data]()
     private var pending: UInt32?
     private var last: UInt32?
@@ -57,7 +59,12 @@ public final class PCDecoder {
 
     public convenience init() { self.init(dictionary: false) }
 
-    init(dictionary: Bool) { self.dictionary = dictionary }
+    // No public or ordinary PC session opts in. The interoperability lab
+    // requires explicit regional support as well as the RGB tile dictionary.
+    init(dictionary: Bool, regions: Bool = false) {
+        self.dictionary = dictionary
+        if regions && dictionary { regionBasis = PCRegionBasis() }
+    }
 
     private func compressed(_ body: inout Body, size: Int, source: Int,
                             id: Int, width: Int, height: Int) throws -> CGImage {
@@ -79,7 +86,10 @@ public final class PCDecoder {
     public func decode(_ kind: OfficeWire.Kind, _ payload: Data) throws -> PCFrame? {
         guard kind == .tiles || kind == .visual || kind == .h264 else { throw Failure.unsupported }
         var body = Body(bytes: payload)
-        guard payload.count <= 1_048_576, try body.number(1) == 1 else { throw Failure.header }
+        let version = try body.number(1)
+        guard payload.count <= 1_048_576, version == 1 ||
+                (regionBasis != nil && ((kind == .visual && version == 2) || (kind == .h264 && version == 3)))
+        else { throw Failure.header }
         let flags = try body.number(1), sequence = try UInt32(body.number(4))
         let width = try body.number(), height = try body.number()
         let x = try body.number(), y = try body.number(), visible = try body.number(1)
@@ -90,6 +100,15 @@ public final class PCDecoder {
             guard kind == .tiles, !reset, pending == sequence else { throw Failure.sequence }
         } else if let last, sequence != last &+ 1 {
             throw Failure.sequence
+        }
+        var area: PCRegion?
+        if version != 1 {
+            guard complete, reset || (kind == .h264 && regionalVideo), let snapshot,
+                  snapshot.width == width, snapshot.height == height,
+                  let patch = try PCRegion(x: body.number(), y: body.number(), width: body.number(),
+                                           height: body.number(), desktopWidth: width, desktopHeight: height),
+                  regionBasis?.permits(patch, width: width, height: height) == true else { throw Failure.header }
+            area = patch
         }
         if kind == .h264 {
             let length = try body.number(4)
@@ -102,6 +121,12 @@ public final class PCDecoder {
             }
             guard let video else { throw Failure.video }
             let image = try video.decode(unit, width: width, height: height)
+            if let area {
+                guard let patch = image.cropping(to: area.rect) else { throw Failure.image }
+                return try apply(patch, to: area, sequence: sequence, x: x, y: y, visible: visible == 1)
+            }
+            regionalVideo = false
+            regionBasis?.reset(width: width, height: height)
             last = sequence
             cache.removeAll(keepingCapacity: true)
             bases.removeAll(keepingCapacity: true)
@@ -112,8 +137,16 @@ public final class PCDecoder {
         }
         // Video stays in its native image until an F update actually needs a writable canvas.
         video = nil
+        regionalVideo = false
+        if let area {
+            let size = try body.number(4)
+            guard body.bytes.count == size else { throw Failure.truncated }
+            let patch = try body.image(.jpeg, length: size, width: area.width, height: area.height)
+            return try apply(patch, to: area, sequence: sequence, x: x, y: y, visible: visible == 1)
+        }
         if reset || kind == .visual || canvas == nil {
             let reuse = !reset && kind == .tiles
+            if !reuse { regionBasis?.reset(width: width, height: height) }
             if reuse && (snapshot?.width != width || snapshot?.height != height) { throw Failure.header }
             cache.removeAll(keepingCapacity: true)
             bases.removeAll(keepingCapacity: true)
@@ -150,6 +183,7 @@ public final class PCDecoder {
                       let crop = canvas.makeImage()?.cropping(to: CGRect(x: sx, y: sy, width: w, height: h))
                 else { throw Failure.tile }
                 canvas.draw(crop, in: target)
+                regionBasis?.copied(sx: sx, sy: sy, dx: dx, dy: dy, width: w, height: h)
             }
             for _ in 0..<patches {
                 let px = try body.number(), py = try body.number()
@@ -165,6 +199,7 @@ public final class PCDecoder {
                 }
                 guard let tile = cache[id], tile.width == w, tile.height == h else { throw Failure.tile }
                 canvas.draw(tile, in: target)
+                regionBasis?.repaired(x: px, y: py, width: w, height: h)
             }
             guard body.bytes.isEmpty else { throw Failure.tile }
             changed = changed || copies > 0 || patches > 0
@@ -172,6 +207,7 @@ public final class PCDecoder {
                 pending = sequence
                 return nil
             }
+            regionBasis?.completedTiles()
         }
         pending = nil
         last = sequence
@@ -183,5 +219,23 @@ public final class PCDecoder {
         guard let snapshot else { throw Failure.image }
         return PCFrame(sequence: sequence, image: snapshot, x: x, y: y, visible: visible == 1,
                        includesPixels: includesPixels)
+    }
+
+    /// A regional reset replaces the AVC predictor, never the background.
+    /// No painting until both the header and the complete payload validate.
+    private func apply(_ patch: CGImage, to area: PCRegion, sequence: UInt32,
+                       x: Int, y: Int, visible: Bool) throws -> PCFrame {
+        guard let canvas, patch.width == area.width, patch.height == area.height else { throw Failure.image }
+        canvas.draw(patch, in: CGRect(x: area.x, y: canvas.height - area.y - area.height,
+                                      width: area.width, height: area.height))
+        guard let image = canvas.makeImage() else { throw Failure.image }
+        regionBasis?.damaged(area)
+        regionalVideo = video != nil
+        cache.removeAll(keepingCapacity: true)
+        bases.removeAll(keepingCapacity: true)
+        last = sequence
+        snapshot = image
+        changed = false
+        return PCFrame(sequence: sequence, image: image, x: x, y: y, visible: visible)
     }
 }
