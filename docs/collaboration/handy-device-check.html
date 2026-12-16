@@ -64,10 +64,31 @@ footer{padding:20px 2px}
 @media(min-width:711px){.title .selectors{width:max-content;flex-wrap:nowrap}.title select{min-width:235px;flex-shrink:0}}
 #compare{margin-top:13px}
 #compare .selectors{margin:4px 0 9px}
-#pairs{width:100%;table-layout:fixed;border-collapse:collapse;text-align:left;margin:12px 0;font-size:.88rem}
-#pairs th,#pairs td{border-top:1px solid var(--line);vertical-align:top;padding:8px 4px;overflow-wrap:anywhere}
-#pairs th{font-weight:600}
-#pairs th:first-child{width:52%}
+#compare table{width:100%;table-layout:fixed;border-collapse:collapse;text-align:left;margin:12px 0;font-size:.88rem}
+#compare th,#compare td{border-top:1px solid var(--line);vertical-align:top;padding:7px 10px;overflow-wrap:anywhere}
+#compare th{font-weight:600}
+#compare button{font-size:.87rem;font-weight:600;border-color:var(--active);color:var(--active)}
+#compare [aria-pressed=true]{background:var(--chip)}
+#times{background:var(--bg);font-variant-numeric:tabular-nums}
+#compare th:first-child{width:40%}
+#compare td,#compare th:not(:first-child){text-align:right}
+#pair-hint span{display:inline-block;margin-right:1.4em}
+#coverage{display:flex;gap:2px 12px;align-items:center;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+#coverage span{white-space:nowrap}
+#times td{font-weight:600}
+#times td.empty{color:var(--muted);font-weight:400}
+#timing-hint.warn{color:var(--warn)}
+#compare .review{margin:14px 0 0;justify-content:space-between}
+@media(max-width:510px){
+ #peer{flex:1;min-width:0;font-size:.89rem;padding:6px}
+ #compare label[for=peer]{flex-basis:100%;font-size:.84rem;color:var(--muted)}
+ #compare button{padding:5px 8px}
+ #pair-hint span{display:block;margin-right:0}
+ #compare table th,#compare table td{padding:7px 3px}
+ #compare table{font-size:.8rem}
+ #coverage{flex:1}
+}
+@media print{#compare button{display:none}}
 #pairs [data-value=pass]{color:var(--active)}
 #pairs [data-value=issue]{color:var(--warn);background:var(--pale);font-weight:600}
 #pairs [data-value=pending]{color:var(--muted)}
@@ -85,18 +106,24 @@ footer{padding:20px 2px}
  <select id="route" aria-label="连接方向"></select>
 </div></div>
 <p id="guide"></p>
+<div id="stop" role="alert" hidden>关键步骤出现问题。先由机主停止共享，确认按键已经释放，再核对设备和授权。请保留对应项目的问题标记。</div>
 <details id="compare">
 <summary>对照另一端的操作结果</summary>
-<div class="selectors"><label for="peer">对照方向</label><select id="peer"></select></div>
-<p id="pair-hint"></p>
+<div class="selectors"><label for="peer">对照方向</label><select id="peer"></select><button type="button" id="swap">互换两组</button></div>
+<p id="pair-hint" aria-live="polite"><span id="mine"></span><span id="theirs"></span></p>
+<table id="times" aria-describedby="timing-hint">
+ <thead><tr><th scope="col">真机实测</th><th scope="col">本组</th><th scope="col">对照组</th></tr></thead>
+ <tbody></tbody>
+</table>
+<p id="timing-hint"></p>
+<div class="selectors review"><p id="coverage" aria-live="polite"></p><button type="button" id="outstanding" aria-controls="pairs" aria-pressed="false">只看待核对</button></div>
 <table id="pairs">
  <thead><tr><th scope="col">相同操作</th><th scope="col">本组</th><th scope="col">对照组</th></tr></thead>
  <tbody></tbody>
 </table>
-<p>此处只读取本页记录。两边都通过，仍要另查延迟、流量与画面质量。要补录对照组，请在页首先切换连接方向。</p>
+<p>点「互换两组」即可补录对照组。只看待核对时，隐藏双方都通过的操作。仅使用本页真机记录，模拟器参考单列。流量、实际显示和画质另测。</p>
 </details>
 <p class="tip">一次只测一台。先收起私密窗口，打开空白测试文档。只有机主可以批准新设备。首次授权、控制和撤权都要在现场核对。</p>
-<div id="stop" role="alert" hidden>关键步骤出现问题。先由机主停止共享，确认按键已经释放，再核对设备和授权。请保留对应项目的问题标记。</div>
 <main>
 <div id="list"></div>
 <aside>
@@ -106,7 +133,7 @@ footer{padding:20px 2px}
 </div>
 <section>
 <h2>本次测量</h2>
-<p>选填。没有测量的项目留空。首帧从确认指纹后开始计时。</p>
+<p>选填。首帧从确认主机指纹后开始计时，无法确认的项目留空。填好后在页首展开对照。</p>
 <div class="metrics">
 <label>首帧（ms）<input type="number" min="0" max="600000" step="0.01" id="first"></label>
 <label>恢复（ms）<input type="number" min="0" max="600000" step="0.01" id="recover"></label>
@@ -232,18 +259,49 @@ function refreshPeers(id,previous){
   if(route!==id&&mobileRoute(id)===mobileRoute(route))$('peer').add(new Option(title,route))
  }
  $('peer').value=previous||partner
+ if(!$('peer').value)$('peer').value=partner
+}
+function timings(data,other){
+ const body=$('times').tBodies[0]
+ body.replaceChildren()
+ for(const [code,label] of Object.entries(metrics)){
+  const row=body.insertRow()
+  row.dataset.metric=code
+  const name=document.createElement('th')
+  name.scope='row'
+  name.textContent=label
+  row.append(name)
+  for(const value of [data[code],other[code]]){
+   const cell=row.insertCell()
+   cell.textContent=value??'未测'
+   cell.classList.toggle('empty',value==null)
+  }
+ }
+ const different=['width','height'].some(k=>data[k]!=null&&other[k]!=null&&data[k]!==other[k])
+ const hint=$('timing-hint')
+ hint.classList.toggle('warn',different)
+ hint.textContent=different?'发送尺寸不同。请统一尺寸、网络和计时起点后再比较速度。':
+  '首帧、恢复时间仅供对照。请核对发送尺寸、网络和计时起点。'
 }
 function compare(){
  const id=$('route').value,peer=$('peer').value
  const data=current(id),other=current(peer)
- $('pair-hint').textContent='本组 '+routes[id]+'（'+version(id)+'），对照组 '+routes[peer]+'（'+version(peer)+'）。'
+ $('mine').textContent='本组 '+routes[id]+'（'+version(id)+'）'
+ $('theirs').textContent='对照组 '+routes[peer]+'（'+version(peer)+'）'
+ timings(data,other)
  const body=$('pairs').tBodies[0]
+ const pendingOnly=$('outstanding').getAttribute('aria-pressed')==='true'
+ let passed=0,issues=0
  body.replaceChildren()
  const {required,extra}=steps(id)
  for(const [code,title] of [...required,...extra]){
   if(!Object.prototype.hasOwnProperty.call(other,code))continue
   const tr=body.insertRow()
   tr.dataset.step=code
+  const both=data[code]==='pass'&&other[code]==='pass'
+  if(both)passed++
+  if(data[code]==='issue'||other[code]==='issue')issues++
+  tr.hidden=both&&pendingOnly
   const head=document.createElement('th')
   head.scope='row'
   head.textContent=title
@@ -254,6 +312,15 @@ function compare(){
    cell.dataset.value=value
   }
  }
+ const missing=body.rows.length-passed-issues
+ const clear=pendingOnly&&!issues&&!missing
+ $('pairs').hidden=clear
+ const summary=clear?['共同操作 '+passed+' 项均已通过。']:['双方通过 '+passed,'待补 '+missing,'有问题 '+issues]
+ $('coverage').replaceChildren(...summary.map(text=>{
+  const label=document.createElement('span')
+  label.textContent=text
+  return label
+ }))
 }
 function report(changed=false){
  const id=$('route').value,data=current(id),{required,extra}=steps(id)
@@ -279,10 +346,10 @@ function report(changed=false){
  }
  $('storage').textContent=local?'选择结果后在当前浏览器按版本和连接方向分别保存。可点「未测」撤回单项结果。':'浏览器未允许本地保存。记录只在本页有效，关闭前请手动保留需要的结果。'
 }
-function render(keepPeer=false){
+function render(previousPeer=null){
  const id=$('route').value,data=current(id),android=id==='androidpc'
  for(const option of $('build').options)option.textContent=(android?'对照 ':'')+'Apple '+option.value
- refreshPeers(id,keepPeer?$('peer').value:null)
+ refreshPeers(id,previousPeer)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
  $('reference').hidden=!trial&&!mobilePC
  $('reference-detail').textContent=trial?
@@ -347,10 +414,21 @@ function openBuild(){
  const requested=location.hash.match(/^#apple(42|43|44|45|46|47)$/)
  if(requested)$('build').value=requested[1]
  else if(!location.hash)$('build').selectedIndex=0
- render(true)
+ render($('peer').value)
 }
 window.addEventListener('hashchange',openBuild)
-$('build').onchange=()=>render(true)
+$('build').onchange=()=>render($('peer').value)
+$('swap').onclick=()=>{
+ const previous=$('route').value
+ $('route').value=$('peer').value
+ render(previous)
+ if(!$('stop').hidden)$('stop').scrollIntoView({block:'nearest'})
+}
+$('outstanding').onclick=event=>{
+ const button=event.currentTarget
+ button.setAttribute('aria-pressed',button.getAttribute('aria-pressed')!=='true')
+ compare()
+}
 $('peer').onchange=compare
 $('route').onchange=()=>render()
 openBuild()
