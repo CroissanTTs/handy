@@ -12,6 +12,96 @@ from windows import office_server as server
 from windows.office_adaptive import AdaptiveEncoder, VIDEO_HEADER
 
 
+@pytest.mark.parametrize('strategy,rate,enabled,dictionary,early', [
+    ('auto', 4096, True, True, True),
+    ('video', 4096, True, True, True),
+    ('office', 4096, False, True, False),
+    ('auto', 4096, False, True, False),
+    ('auto', 2048, True, True, False),
+    ('auto', 4096, True, False, False),
+])
+def test_preview_can_leave_the_encoder_while_optional_video_import_runs(
+        strategy, rate, enabled, dictionary, early, monkeypatch):
+    import builtins
+    import threading
+
+    # Simulate a slow or missing optional library. Never block the TLS task
+    # on this import and never instantiate a codec in advance.
+    imported = threading.Event()
+    release = threading.Event()
+    attempts = []
+    original = builtins.__import__
+
+    async def check():
+        worker = server._EncoderWorker(adaptive=True, pc_tiles=True, dict_tiles=dictionary)
+        try:
+            def delay(name, globals=None, locals=None, fromlist=(), level=0):
+                if (name == 'windows' and 'office_video' in (fromlist or ())
+                        and threading.current_thread() is worker.thread):
+                    attempts.append(name)
+                    imported.set()
+                    release.wait(3)
+                    raise ImportError('simulated optional codec')
+                return original(name, globals, locals, fromlist, level)
+
+            await worker.configure_strategy(strategy, rate)
+            await worker.configure_video(enabled)
+            monkeypatch.setattr(builtins, '__import__', delay)
+            first = await asyncio.wait_for(worker.encode(_motion()[0], (0, 0, False)), 2)
+            assert first and first[0][0] == b'V'
+            if early:
+                assert await asyncio.to_thread(imported.wait, 1)
+            release.set()
+            await worker.refresh()
+            assert bool(attempts) == early
+            assert await worker.encode(_motion()[0], (0, 0, False))
+            await worker.refresh()
+            assert len(attempts) == int(early)
+        finally:
+            release.set()
+            worker.close()
+            await asyncio.to_thread(worker.thread.join, 2)
+            assert not worker.thread.is_alive()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize('after,delay', [(30, 1 / 30), (15, 1 / 15), (8, 1 / 8)])
+def test_ack_after_empty_preview_poll_respects_the_new_session_limit(monkeypatch, after, delay):
+    from types import SimpleNamespace
+
+    async def check():
+        waits = []
+
+        async def record(seconds):
+            waits.append(seconds)
+
+        ready = asyncio.Event()
+        ready.set()
+        policy = SimpleNamespace(settings=lambda: (after, 85))
+        monkeypatch.setattr(server, 'time', SimpleNamespace(perf_counter=lambda: 1.01))
+        monkeypatch.setattr(server, 'asyncio', SimpleNamespace(wait_for=asyncio.wait_for, sleep=record))
+        await server._wait_preview_ack(ready, policy, 1., 15)
+        assert waits == pytest.approx([delay - .01])
+
+    asyncio.run(check())
+
+
+def test_missing_preview_receipt_preserves_the_poll_deadline_and_cancellation():
+    async def check():
+        event = asyncio.Event()
+        policy = server.AdaptivePolicy(pc_cadence=True)
+        with pytest.raises(asyncio.CancelledError):
+            pending = asyncio.create_task(server._wait_preview_ack(event, policy, server.time.perf_counter(), 1))
+            await asyncio.sleep(0)
+            pending.cancel()
+            await pending
+        await asyncio.wait_for(server._wait_preview_ack(event, policy, server.time.perf_counter(), 15), 1)
+        assert not event.is_set()
+
+    asyncio.run(check())
+
+
 def test_late_cumulative_receipts_cannot_set_the_new_stream_clock():
     policy = server.AdaptivePolicy(pc_cadence=True)
     policy.configure_strategy('video')

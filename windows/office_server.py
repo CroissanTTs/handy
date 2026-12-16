@@ -427,6 +427,15 @@ class _EncoderWorker:
             else:
                 future.set_result(result)
 
+    @staticmethod
+    def _warm_video():
+        # Only load the optional library here. The first real motion sample
+        # still owns codec creation, error handling and the H1 reset.
+        try:
+            from windows import office_video  # noqa: F401
+        except Exception:
+            pass
+
     def _run(self):
         encoder = AdaptiveEncoder(policy=self.policy) if self.adaptive else TileEncoder()
         if self.adaptive:
@@ -436,6 +445,7 @@ class _EncoderWorker:
             encoder.regions = self.regions
             encoder.mobile_60 = self.mobile_60
             encoder.pc_cadence = self.pc_cadence
+        warm_video = self.pc_cadence
         timer = None
         try:
             while not self.closed.is_set():
@@ -472,6 +482,15 @@ class _EncoderWorker:
                     loop.call_soon_threadsafe(self._deliver, future, result, error)
                 except RuntimeError:
                     pass
+                if (warm_video and operation == 'encode' and result and error is None
+                        and not self.closed.is_set() and self.last_snapshot.get('reason') == 'first_frame'
+                        and result[-1][0] == b'V' and encoder.enable_video
+                        and encoder.strategy in ('auto', 'video') and encoder.limit_kbps == 4096
+                        and argument[0].width * argument[0].height <= 1920 * 1080):
+                    # The preview has already been handed to TLS. Its delivery
+                    # can overlap the first import on this encoder's own thread.
+                    warm_video = False
+                    self._warm_video()
         finally:
             if timer is not None:
                 timer.close()
@@ -538,6 +557,22 @@ class _FrameCadence:
             self.due = started
         self.due += 1 / fps
         return self.due
+
+
+async def _wait_preview_ack(event, policy, started, fps):
+    """An empty sample while the PC preview is outstanding has no new pixels.
+    Let the first receipt restore normal pacing without waiting out the 15 Hz poll.
+    """
+    remaining = started + 1 / fps - time.perf_counter()
+    if remaining > 0:
+        try:
+            await asyncio.wait_for(event.wait(), timeout=remaining)
+        except asyncio.TimeoutError:
+            return
+        # Re-read the rate. A stale wake, slow route or configured ceiling
+        # must not force a capture above the current limit.
+        fps = policy.settings()[0]
+    await asyncio.sleep(max(0, started + 1 / fps - time.perf_counter()))
 
 
 class _InteractionPacer:
@@ -2049,6 +2084,10 @@ class OfficeReceiver:
                 await self._status(writer,lock,view)
             if precise and fps >= 30 and encoder.policy.high_refresh_ready(video=view.codec == 'h264'):
                 await encoder.wait_until(cadence.deadline(started, fps))
+            elif (not frames and encoder.pc_cadence and view.codec == 'jpeg' and config['video']
+                  and config['strategy'] in ('auto', 'video') and config['rate_kbps'] == 4096
+                  and image.width * image.height <= 1920 * 1080 and encoder.policy.preview_pending()):
+                await _wait_preview_ack(view.delivery_changed, encoder.policy, started, fps)
             elif view.interaction is not None:
                 await view.interaction.wait(started, fps, self.fps, delivery=encoder.policy.delivery)
             else:

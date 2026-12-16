@@ -62,6 +62,7 @@ class Trace:
         self.partial_pixels = False
         self.alpn, self.screen, self.config = None, None, None
         self.pc_cadence = False
+        self.reader_start = None
 
     def written(self, when, kind, body):
         if self.started is None:
@@ -93,6 +94,25 @@ class Trace:
 
     def waited(self, key, end, seconds):
         self.spans.append((key, end - seconds, end))
+
+    def startup(self):
+        # Packet fragments and cursor-only batches are never fresh desktop images.
+        pictures = [(when, label) for when, label, _, visible in self.packets if visible]
+        if not pictures:
+            return None
+        origin, first = pictures[0]
+
+        def ms(at):
+            return None if at is None else round((at - origin) * 1000, 2)
+
+        h1 = next((at for at, tag in pictures if tag == 'H1'), None)
+        # The worker call includes time in its queue and any remaining library load.
+        cost = None if h1 is None else next(
+            (round(elapsed, 2) for at, elapsed, count, _ in reversed(self.encodes) if count and at <= h1), None)
+        second, following = pictures[1] if len(pictures) > 1 else (None, None)
+        return dict(first=first, next=following, second_ms=ms(second),
+                    first_ack_ms=ms(self.acks[0][0]) if self.acks else None,
+                    first_h1_ms=ms(h1), first_h1_encode_ms=cost, reader_ready_ms=ms(self.reader_start))
 
     def window(self, start, end):
         if not 0 <= start < end or self.started is None:
@@ -319,6 +339,8 @@ def collect(sockets, trace, end, ack_delay_ms):
 
     def drain(sock):
         try:
+            if sock is sockets[0]:
+                trace.reader_start = clock()
             while not stop.is_set():
                 kind, body = receive(sock)
                 if kind in MEDIA and body[1] & 2:
@@ -394,7 +416,7 @@ def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0,
                     extra_rtt_ms=rtt_ms, down_kbps=down_kbps, sink_ack_delay_ms=ack_delay_ms,
                     alpn=trace.alpn, config=trace.config, configs=host.commands['config'],
                     side=len(sockets) == 2, pc_cadence=trace.pc_cadence,
-                    video_errors=host.commands['video_error'], stable=trace.window(start, end),
+                    video_errors=host.commands['video_error'], startup=trace.startup(), stable=trace.window(start, end),
                     warmup_and_run=trace.window(0, end))
 
 

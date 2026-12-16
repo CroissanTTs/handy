@@ -19,6 +19,24 @@ def test_peak_is_sliding_and_interval_is_half_open():
     assert peak_bytes([], 2, 4) == 0
 
 
+def test_startup_timestamps_are_relative_to_the_first_complete_picture():
+    trace = Trace()
+    trace.reader_start = 9.5
+    trace.written(10, *picture(b'F', 2, False))
+    trace.written(10.1, *picture(b'F', 2))
+    trace.written(10.2, *picture(b'F', 3, payload=19))
+    trace.written(10.3, *picture(b'H', 4))
+    trace.sent(10.08, 2, 50)
+    trace.ack(10.132, 2)
+    trace.encodes = [(9.9, 13, 2, 'first_frame'), (10.29, 21, 1, 'motion_cost')]
+    assert trace.startup() == dict(first='F1', next='H1', second_ms=200, first_ack_ms=32,
+                                   first_h1_ms=200, first_h1_encode_ms=21, reader_ready_ms=-600)
+    trace.packets.pop()
+    assert trace.startup()['second_ms'] is None
+    assert trace.startup()['first_h1_encode_ms'] is None
+    assert Trace().startup() is None
+
+
 def test_segments_and_receipts_are_not_presentations():
     trace = Trace()
     trace.written(10, *picture(b'V', 1))
@@ -73,6 +91,9 @@ def test_pc_view_only_with_and_without_tiles_stays_on_h1(legacy):
     assert ('tile_codec' in result['config']) != legacy
     assert result['pc_cadence'] != legacy
     assert result['warmup_and_run']['H1']['pictures'] > 0
+    assert result['startup']['reader_ready_ms'] is not None
+    assert result['startup']['first_h1_ms'] >= 0
+    assert result['startup']['first_h1_encode_ms'] >= 0
     assert not any(tag in result['warmup_and_run'] for tag in ('H2', 'H3', 'H4', 'V2'))
 
 
