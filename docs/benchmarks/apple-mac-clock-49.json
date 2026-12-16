@@ -1,0 +1,3264 @@
+{
+  "build": 49,
+  "apple_commit": "515117ad54f3c7d3659382f31ad428b8ece3c323",
+  "method": "simulator-local-encrypted-synthetic",
+  "client": "Apple mobile",
+  "host_hz": 60,
+  "source_rgb_sha256": "3e38d03ed6908c4a97083f53745b9aab7710c8ebb4912d76e7a1e2e74f53a7cc",
+  "kbps_media": 4096,
+  "window_s": [
+    2,
+    18
+  ],
+  "down_unit": "1000 B/s",
+  "timing_ms": [
+    "median",
+    "p95"
+  ],
+  "startup_ms": [
+    "written",
+    "received",
+    "decoded",
+    "ui",
+    "layer"
+  ],
+  "notes": [
+    "A layer observation is not a panel measurement. No real desktop, user input or network was sampled.",
+    "Prepared, scaled and w030 identify the same 16 RGB source images. Scaled uses the specified pre-rendered raster. The pinned Windows PC host code runs on macOS.",
+    "release identifies the build 49 candidate. before-pacing and local-pacing are earlier development measurements, not build 48 and not for reproducing against the current checkout.",
+    "The simulator phone and pad are tested sequentially. Missing metrics remain absent or null.",
+    "The input runs and earlier comparisons are separate development samples. Recovery uses the 30 Hz host. Click timing uses the 60 Hz host. Window sampling adds overhead and is not physical feedback."
+  ],
+  "runs": [
+    {
+      "scenario": "prepared",
+      "order": 1,
+      "device": "pad",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.812,
+      "ack_s": 59.812,
+      "accepted_s": 59.75,
+      "layer": 59.625,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 6,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        25.78,
+        30.2
+      ],
+      "ui_layer_ms": [
+        4.49,
+        9.14
+      ],
+      "encode_ms": [
+        8.99,
+        11.5
+      ],
+      "decode_ms": [
+        3.3,
+        3.72
+      ],
+      "capture_ui_ms": [
+        21.76,
+        24.56
+      ],
+      "send_ack_ms": [
+        15.76,
+        16.94
+      ],
+      "refresh_hints": 957,
+      "next_refresh_ms": [
+        5.58,
+        10.26
+      ],
+      "tls_down": 436.579,
+      "window_peak": 449.147,
+      "session_peak": 449.147,
+      "video": 957,
+      "coalesced": 0,
+      "max_send_gap": 25.25,
+      "first_ms": 277.78,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          77.02,
+          138.66,
+          139.55,
+          208.85
+        ],
+        "first_change_ms": 238.02,
+        "first_video_layer_ms": 208.85,
+        "max_layer_gap_ms": 33.32,
+        "max_ui_gap_ms": 82.87
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 2,
+      "device": "pad",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 59.812,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 3,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        25.66,
+        30.14
+      ],
+      "ui_layer_ms": [
+        4.66,
+        9.46
+      ],
+      "encode_ms": [
+        9.13,
+        11.62
+      ],
+      "decode_ms": [
+        3.31,
+        3.84
+      ],
+      "capture_ui_ms": [
+        20.93,
+        23.78
+      ],
+      "send_ack_ms": [
+        15.72,
+        16.91
+      ],
+      "refresh_hints": 958,
+      "next_refresh_ms": [
+        4.67,
+        9.48
+      ],
+      "tls_down": 437.077,
+      "window_peak": 449.007,
+      "session_peak": 449.007,
+      "video": 958,
+      "coalesced": 0,
+      "max_send_gap": 23.63,
+      "first_ms": 262.48,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          77,
+          127.07,
+          128.3,
+          146.35
+        ],
+        "first_change_ms": 229.67,
+        "first_video_layer_ms": 146.35,
+        "max_layer_gap_ms": 83.33,
+        "max_ui_gap_ms": 87.54
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 3,
+      "device": "pad",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 59.438,
+      "display_ticks": 60,
+      "layer_gap": 33.34,
+      "stalls_over_30ms": 9,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        24.96,
+        28.63
+      ],
+      "ui_layer_ms": [
+        4.33,
+        9.19
+      ],
+      "encode_ms": [
+        9.02,
+        11.82
+      ],
+      "decode_ms": [
+        3.34,
+        3.77
+      ],
+      "capture_ui_ms": [
+        20.81,
+        23.82
+      ],
+      "send_ack_ms": [
+        15.76,
+        16.85
+      ],
+      "refresh_hints": 958,
+      "next_refresh_ms": [
+        4.33,
+        9.24
+      ],
+      "tls_down": 436.95,
+      "window_peak": 449.623,
+      "session_peak": 449.623,
+      "video": 958,
+      "coalesced": 0,
+      "max_send_gap": 23.16,
+      "first_ms": 259.24,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          77,
+          127.24,
+          128.39,
+          146.31
+        ],
+        "first_change_ms": 229.64,
+        "first_video_layer_ms": 146.31,
+        "max_layer_gap_ms": 83.33,
+        "max_ui_gap_ms": 88.06
+      }
+    },
+    {
+      "scenario": "full60",
+      "order": 1,
+      "device": "pad",
+      "client": "release",
+      "host": "mac",
+      "source": "full60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.938,
+      "ack_s": 59.938,
+      "accepted_s": 59.938,
+      "layer": 59.562,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 7,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        28.17,
+        30.25
+      ],
+      "ui_layer_ms": [
+        4.11,
+        8.02
+      ],
+      "encode_ms": [
+        9,
+        11.93
+      ],
+      "decode_ms": [
+        3.4,
+        3.91
+      ],
+      "capture_ui_ms": [
+        24.18,
+        27.77
+      ],
+      "send_ack_ms": [
+        15.56,
+        17.84
+      ],
+      "refresh_hints": 959,
+      "next_refresh_ms": [
+        5.11,
+        9.34
+      ],
+      "tls_down": 436.985,
+      "window_peak": 460.81,
+      "session_peak": 460.81,
+      "video": 959,
+      "coalesced": 0,
+      "max_send_gap": 23.79,
+      "first_ms": 264.47,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.95,
+          126.25,
+          127.44,
+          144.4
+        ],
+        "first_change_ms": 211.07,
+        "first_video_layer_ms": 144.4,
+        "max_layer_gap_ms": 66.67,
+        "max_ui_gap_ms": 83.38
+      }
+    },
+    {
+      "scenario": "drag60",
+      "order": 1,
+      "device": "pad",
+      "client": "release",
+      "host": "mac",
+      "source": "drag60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.562,
+      "ack_s": 59.5,
+      "accepted_s": 59.5,
+      "layer": 58.125,
+      "display_ticks": 60,
+      "layer_gap": 50.03,
+      "stalls_over_30ms": 29,
+      "stalls_over_40ms": 1,
+      "layer_ms": [
+        30.01,
+        35.53
+      ],
+      "ui_layer_ms": [
+        5.42,
+        13.57
+      ],
+      "encode_ms": [
+        9.29,
+        13.34
+      ],
+      "decode_ms": [
+        2.95,
+        3.66
+      ],
+      "capture_ui_ms": [
+        23.38,
+        28.48
+      ],
+      "send_ack_ms": [
+        15.14,
+        17.56
+      ],
+      "refresh_hints": 952,
+      "next_refresh_ms": [
+        6.4,
+        14.39
+      ],
+      "tls_down": 405.196,
+      "window_peak": 512.062,
+      "session_peak": 512.062,
+      "video": 953,
+      "coalesced": 3,
+      "max_send_gap": 43.82,
+      "first_ms": 222.9,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          39.06,
+          82.96,
+          84.05,
+          147.41
+        ],
+        "first_change_ms": 166.11,
+        "first_video_layer_ms": 147.41,
+        "max_layer_gap_ms": 33.34,
+        "max_ui_gap_ms": 73.06
+      }
+    },
+    {
+      "scenario": "scroll60",
+      "order": 1,
+      "device": "pad",
+      "client": "release",
+      "host": "mac",
+      "source": "scroll60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.875,
+      "ack_s": 59.812,
+      "accepted_s": 59.812,
+      "layer": 59.062,
+      "display_ticks": 60,
+      "layer_gap": 34.95,
+      "stalls_over_30ms": 15,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        18.57,
+        23.72
+      ],
+      "ui_layer_ms": [
+        6.36,
+        12.12
+      ],
+      "encode_ms": [
+        3.57,
+        5.04
+      ],
+      "decode_ms": [
+        3.89,
+        4.61
+      ],
+      "capture_ui_ms": [
+        12.1,
+        13.47
+      ],
+      "send_ack_ms": [
+        12.37,
+        14.01
+      ],
+      "refresh_hints": 0,
+      "next_refresh_ms": null,
+      "tls_down": 8.232,
+      "window_peak": 10.274,
+      "session_peak": 126.28,
+      "video": 0,
+      "coalesced": 0,
+      "max_send_gap": 37.34,
+      "first_ms": 136.75,
+      "startup": {
+        "preview_ms": [
+          0,
+          78.18,
+          113.5,
+          114.5,
+          137.12
+        ],
+        "first_h_ms": null,
+        "first_change_ms": 237.11,
+        "first_video_layer_ms": null,
+        "max_layer_gap_ms": 100,
+        "max_ui_gap_ms": 93.51
+      }
+    },
+    {
+      "scenario": "trial60",
+      "order": 1,
+      "device": "pad",
+      "client": "release",
+      "host": "mac",
+      "source": "trial60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.188,
+      "ack_s": 59.188,
+      "accepted_s": 59.188,
+      "layer": 51.375,
+      "display_ticks": 60,
+      "layer_gap": 36.49,
+      "stalls_over_30ms": 132,
+      "stalls_over_40ms": 0,
+      "layer_ms": null,
+      "ui_layer_ms": [
+        11.52,
+        16.03
+      ],
+      "encode_ms": [
+        3.08,
+        3.98
+      ],
+      "decode_ms": [
+        0.34,
+        0.68
+      ],
+      "send_ack_ms": [
+        10.32,
+        12.77
+      ],
+      "static_exact": true,
+      "tls_down": 48.609,
+      "video": 0,
+      "coalesced": 0,
+      "max_send_gap": 36.56
+    },
+    {
+      "scenario": "w030",
+      "order": 1,
+      "device": "pad",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 57.875,
+      "display_ticks": 60,
+      "layer_gap": 50,
+      "stalls_over_30ms": 32,
+      "stalls_over_40ms": 2,
+      "layer_ms": [
+        19.28,
+        21.2
+      ],
+      "ui_layer_ms": [
+        3.98,
+        6.3
+      ],
+      "before_send_ms": [
+        4.89,
+        5.96
+      ],
+      "decode_ms": [
+        2.2,
+        2.53
+      ],
+      "capture_received_ms": [
+        13.33,
+        16.56
+      ],
+      "send_ack_ms": [
+        14.7,
+        16.3
+      ],
+      "tls_down": 469.859,
+      "window_peak": 509.336,
+      "session_peak": 509.336,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 28.12,
+      "first_ms": 208.33,
+      "startup": {
+        "preview_ms": [
+          0,
+          14.8,
+          46.98,
+          47.56,
+          71.08
+        ],
+        "first_h_ms": [
+          71.84,
+          89.08,
+          111.39,
+          null,
+          null
+        ],
+        "first_change_ms": 137.76,
+        "first_video_layer_ms": 137.76,
+        "max_layer_gap_ms": 66.68,
+        "max_ui_gap_ms": 74.3
+      },
+      "origin": {
+        "write_ms": 160.77,
+        "ack_ms": 212.77,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 2,
+      "device": "pad",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 59.938,
+      "layer": 59.5,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 8,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        31.17,
+        32.57
+      ],
+      "ui_layer_ms": [
+        15.87,
+        17.34
+      ],
+      "before_send_ms": [
+        4.63,
+        5.83
+      ],
+      "decode_ms": [
+        2.39,
+        2.63
+      ],
+      "capture_received_ms": [
+        13.05,
+        16.81
+      ],
+      "send_ack_ms": [
+        14.9,
+        16.41
+      ],
+      "tls_down": 469.571,
+      "window_peak": 508.513,
+      "session_peak": 508.513,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 29.13,
+      "first_ms": 204.89,
+      "startup": {
+        "preview_ms": [
+          0,
+          12.81,
+          45.5,
+          46.14,
+          67.38
+        ],
+        "first_h_ms": [
+          66.93,
+          84.15,
+          107.67,
+          null,
+          null
+        ],
+        "first_change_ms": 134.04,
+        "first_video_layer_ms": 134.04,
+        "max_layer_gap_ms": 66.66,
+        "max_ui_gap_ms": 75.04
+      },
+      "origin": {
+        "write_ms": 158.75,
+        "ack_ms": 209.32,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 3,
+      "device": "pad",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": false,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 58.875,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 18,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        31.4,
+        33.28
+      ],
+      "ui_layer_ms": [
+        15.12,
+        17.96
+      ],
+      "before_send_ms": [
+        4.68,
+        5.95
+      ],
+      "decode_ms": [
+        2.37,
+        2.63
+      ],
+      "capture_received_ms": [
+        13.13,
+        16.84
+      ],
+      "send_ack_ms": [
+        14.75,
+        16.4
+      ],
+      "tls_down": 469.995,
+      "window_peak": 508.616,
+      "session_peak": 510.041,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 27.3,
+      "first_ms": 203.19,
+      "startup": {
+        "preview_ms": [
+          0,
+          12.79,
+          46.08,
+          46.6,
+          69.15
+        ],
+        "first_h_ms": [
+          67.38,
+          84.51,
+          106.89,
+          null,
+          null
+        ],
+        "first_change_ms": 135.78,
+        "first_video_layer_ms": 135.78,
+        "max_layer_gap_ms": 66.63,
+        "max_ui_gap_ms": 77.72
+      },
+      "origin": {
+        "write_ms": 156.59,
+        "ack_ms": 207.45,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 4,
+      "device": "pad",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "video",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 59.375,
+      "display_ticks": 60,
+      "layer_gap": 50.02,
+      "stalls_over_30ms": 9,
+      "stalls_over_40ms": 1,
+      "layer_ms": [
+        24.43,
+        26.02
+      ],
+      "ui_layer_ms": [
+        9.06,
+        10.83
+      ],
+      "before_send_ms": [
+        4.76,
+        5.85
+      ],
+      "decode_ms": [
+        2.28,
+        2.55
+      ],
+      "capture_received_ms": [
+        13.18,
+        17.31
+      ],
+      "send_ack_ms": [
+        14.68,
+        16.53
+      ],
+      "tls_down": 469.829,
+      "window_peak": 506.591,
+      "session_peak": 508.506,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 28.85,
+      "first_ms": 210.24,
+      "startup": {
+        "preview_ms": [
+          0,
+          18.51,
+          51.62,
+          52.14,
+          118.7
+        ],
+        "first_h_ms": [
+          73.76,
+          90.99,
+          113.13,
+          null,
+          null
+        ],
+        "first_change_ms": 131.38,
+        "first_video_layer_ms": 131.38,
+        "max_layer_gap_ms": 51.32,
+        "max_ui_gap_ms": 74.75
+      },
+      "origin": {
+        "write_ms": 158.1,
+        "ack_ms": 214.77,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 5,
+      "device": "pad",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "office",
+      "input": true,
+      "sent_s": 0.188,
+      "ack_s": 0.188,
+      "accepted_s": 0.188,
+      "decoded_s": 0.188,
+      "received_s": 0.188,
+      "layer": 0.188,
+      "display_ticks": 60,
+      "layer_gap": 4583.32,
+      "stalls_over_30ms": 4,
+      "stalls_over_40ms": 4,
+      "layer_ms": [
+        4586.98,
+        5008.38
+      ],
+      "ui_layer_ms": [
+        12.02,
+        16.13
+      ],
+      "before_send_ms": [
+        124,
+        124.15
+      ],
+      "decode_ms": [
+        1.73,
+        1.91
+      ],
+      "capture_received_ms": [
+        4568.84,
+        4995.14
+      ],
+      "send_ack_ms": [
+        24.16,
+        24.86
+      ],
+      "tls_down": 511.135,
+      "window_peak": 568.479,
+      "session_peak": 568.479,
+      "video": 0,
+      "coalesced": 0,
+      "max_send_gap": 4576.42,
+      "first_ms": 224.32,
+      "startup": {
+        "preview_ms": [
+          0,
+          10.45,
+          45.12,
+          46.23,
+          103.95
+        ],
+        "first_h_ms": null,
+        "first_change_ms": null,
+        "first_video_layer_ms": null,
+        "max_layer_gap_ms": 1896.05,
+        "max_ui_gap_ms": 1953.77
+      },
+      "origin": {
+        "write_ms": 178.09,
+        "ack_ms": 229.23,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 6,
+      "device": "pad",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 1800,
+      "ms_rtt": 180,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 40.5,
+      "ack_s": 40.375,
+      "accepted_s": 40.438,
+      "decoded_s": 40.438,
+      "received_s": 40.438,
+      "layer": 40.312,
+      "display_ticks": 60,
+      "layer_gap": 100.02,
+      "stalls_over_30ms": 277,
+      "stalls_over_40ms": 12,
+      "layer_ms": [
+        200.39,
+        260.74
+      ],
+      "ui_layer_ms": [
+        7.22,
+        14.86
+      ],
+      "before_send_ms": [
+        6.07,
+        9.81
+      ],
+      "decode_ms": [
+        2.76,
+        3.52
+      ],
+      "capture_received_ms": [
+        187.86,
+        250.47
+      ],
+      "send_ack_ms": [
+        276.65,
+        339.78
+      ],
+      "tls_down": 224.611,
+      "window_peak": 226.164,
+      "session_peak": 226.164,
+      "video": 648,
+      "coalesced": 0,
+      "max_send_gap": 109.7,
+      "first_ms": 756.93,
+      "startup": {
+        "preview_ms": [
+          0,
+          565.91,
+          600.23,
+          601.3,
+          662.53
+        ],
+        "first_h_ms": [
+          491.91,
+          666.37,
+          686.61,
+          688.09,
+          697.9
+        ],
+        "first_change_ms": 697.9,
+        "first_video_layer_ms": 697.9,
+        "max_layer_gap_ms": 132.36,
+        "max_ui_gap_ms": 128.81
+      },
+      "origin": {
+        "write_ms": 155.63,
+        "ack_ms": 850.68,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 1,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.688,
+      "ack_s": 59.688,
+      "accepted_s": 59.625,
+      "layer": 59.125,
+      "display_ticks": 60,
+      "layer_gap": 49.99,
+      "stalls_over_30ms": 13,
+      "stalls_over_40ms": 1,
+      "layer_ms": [
+        26.46,
+        31.98
+      ],
+      "ui_layer_ms": [
+        5.96,
+        11.73
+      ],
+      "encode_ms": [
+        8.98,
+        12.74
+      ],
+      "decode_ms": [
+        3.39,
+        4.07
+      ],
+      "capture_ui_ms": [
+        21.86,
+        26.05
+      ],
+      "send_ack_ms": [
+        15.97,
+        17.18
+      ],
+      "refresh_hints": 955,
+      "next_refresh_ms": [
+        7.13,
+        12.6
+      ],
+      "tls_down": 435.524,
+      "window_peak": 446.518,
+      "session_peak": 446.518,
+      "video": 955,
+      "coalesced": 0,
+      "max_send_gap": 45.8,
+      "first_ms": 258.71,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.94,
+          121.38,
+          122.42,
+          138.85
+        ],
+        "first_change_ms": 222.15,
+        "first_video_layer_ms": 138.85,
+        "max_layer_gap_ms": 83.3,
+        "max_ui_gap_ms": 94.59
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 2,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.75,
+      "ack_s": 59.75,
+      "accepted_s": 59.75,
+      "layer": 58.938,
+      "display_ticks": 60,
+      "layer_gap": 33.36,
+      "stalls_over_30ms": 17,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        26.32,
+        33.95
+      ],
+      "ui_layer_ms": [
+        5.72,
+        12.83
+      ],
+      "encode_ms": [
+        9.08,
+        13.46
+      ],
+      "decode_ms": [
+        3.36,
+        4.01
+      ],
+      "capture_ui_ms": [
+        20.92,
+        25.64
+      ],
+      "send_ack_ms": [
+        15.84,
+        17.19
+      ],
+      "refresh_hints": 956,
+      "next_refresh_ms": [
+        5.66,
+        12.33
+      ],
+      "tls_down": 435.951,
+      "window_peak": 448.305,
+      "session_peak": 448.305,
+      "video": 956,
+      "coalesced": 0,
+      "max_send_gap": 24.3,
+      "first_ms": 259.51,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.98,
+          125.94,
+          127.09,
+          153.42
+        ],
+        "first_change_ms": 220.18,
+        "first_video_layer_ms": 153.42,
+        "max_layer_gap_ms": 66.76,
+        "max_ui_gap_ms": 86.71
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 3,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 58.875,
+      "display_ticks": 60,
+      "layer_gap": 33.36,
+      "stalls_over_30ms": 18,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        26.31,
+        40.84
+      ],
+      "ui_layer_ms": [
+        3.78,
+        12.38
+      ],
+      "encode_ms": [
+        9.26,
+        13.93
+      ],
+      "decode_ms": [
+        3.42,
+        4.13
+      ],
+      "capture_ui_ms": [
+        22.13,
+        27.44
+      ],
+      "send_ack_ms": [
+        15.94,
+        17.23
+      ],
+      "refresh_hints": 958,
+      "next_refresh_ms": [
+        4.77,
+        12.81
+      ],
+      "tls_down": 436.624,
+      "window_peak": 447.018,
+      "session_peak": 447.018,
+      "video": 958,
+      "coalesced": 0,
+      "max_send_gap": 23.5,
+      "first_ms": 260.65,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.98,
+          125.22,
+          126.11,
+          150.11
+        ],
+        "first_change_ms": 217.17,
+        "first_video_layer_ms": 150.11,
+        "max_layer_gap_ms": 67.06,
+        "max_ui_gap_ms": 90.84
+      }
+    },
+    {
+      "scenario": "full60",
+      "order": 1,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "full60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.812,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 58.688,
+      "display_ticks": 60,
+      "layer_gap": 33.36,
+      "stalls_over_30ms": 21,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        27.66,
+        40.1
+      ],
+      "ui_layer_ms": [
+        3.71,
+        13.48
+      ],
+      "encode_ms": [
+        9.07,
+        12.37
+      ],
+      "decode_ms": [
+        3.5,
+        4.2
+      ],
+      "capture_ui_ms": [
+        24.13,
+        28.39
+      ],
+      "send_ack_ms": [
+        15.68,
+        18.15
+      ],
+      "refresh_hints": 958,
+      "next_refresh_ms": [
+        4.65,
+        13.64
+      ],
+      "tls_down": 436.778,
+      "window_peak": 459.058,
+      "session_peak": 459.058,
+      "video": 957,
+      "coalesced": 0,
+      "max_send_gap": 25.67,
+      "first_ms": 264.24,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.97,
+          126.86,
+          128.03,
+          147.39
+        ],
+        "first_change_ms": 230.73,
+        "first_video_layer_ms": 147.39,
+        "max_layer_gap_ms": 83.33,
+        "max_ui_gap_ms": 87.52
+      }
+    },
+    {
+      "scenario": "drag60",
+      "order": 1,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "drag60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.312,
+      "ack_s": 59.312,
+      "accepted_s": 59.25,
+      "layer": 57.688,
+      "display_ticks": 60,
+      "layer_gap": 67.15,
+      "stalls_over_30ms": 34,
+      "stalls_over_40ms": 2,
+      "layer_ms": [
+        28.88,
+        41.9
+      ],
+      "ui_layer_ms": [
+        6.87,
+        14.86
+      ],
+      "encode_ms": [
+        9.14,
+        14.36
+      ],
+      "decode_ms": [
+        3.07,
+        3.86
+      ],
+      "capture_ui_ms": [
+        22.22,
+        28.13
+      ],
+      "send_ack_ms": [
+        15.21,
+        17.64
+      ],
+      "refresh_hints": 945,
+      "next_refresh_ms": [
+        6.7,
+        14.77
+      ],
+      "tls_down": 387.71,
+      "window_peak": 495.95,
+      "session_peak": 495.95,
+      "video": 948,
+      "coalesced": 3,
+      "max_send_gap": 49.24,
+      "first_ms": 215.35,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          39.23,
+          83.5,
+          84.52,
+          104.04
+        ],
+        "first_change_ms": 170.7,
+        "first_video_layer_ms": 104.04,
+        "max_layer_gap_ms": 66.66,
+        "max_ui_gap_ms": 79.81
+      }
+    },
+    {
+      "scenario": "scroll60",
+      "order": 1,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "scroll60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.75,
+      "ack_s": 59.688,
+      "accepted_s": 59.75,
+      "layer": 53.688,
+      "display_ticks": 60,
+      "layer_gap": 50,
+      "stalls_over_30ms": 99,
+      "stalls_over_40ms": 1,
+      "layer_ms": [
+        16.05,
+        27.8
+      ],
+      "ui_layer_ms": [
+        3.74,
+        15.37
+      ],
+      "encode_ms": [
+        3.61,
+        5.43
+      ],
+      "decode_ms": [
+        3.96,
+        5.07
+      ],
+      "capture_ui_ms": [
+        12.24,
+        13.76
+      ],
+      "send_ack_ms": [
+        12.36,
+        14.12
+      ],
+      "refresh_hints": 0,
+      "next_refresh_ms": null,
+      "tls_down": 8.337,
+      "window_peak": 10.565,
+      "session_peak": 126.283,
+      "video": 0,
+      "coalesced": 0,
+      "max_send_gap": 41.5,
+      "first_ms": 131.4,
+      "startup": {
+        "preview_ms": [
+          0,
+          78.31,
+          111.01,
+          112.01,
+          138.07
+        ],
+        "first_h_ms": null,
+        "first_change_ms": 238.03,
+        "first_video_layer_ms": null,
+        "max_layer_gap_ms": 99.96,
+        "max_ui_gap_ms": 99.18
+      }
+    },
+    {
+      "scenario": "trial60",
+      "order": 1,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "trial60",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.562,
+      "ack_s": 59.562,
+      "accepted_s": 59.562,
+      "layer": 56.938,
+      "display_ticks": 60,
+      "layer_gap": 49.99,
+      "stalls_over_30ms": 45,
+      "stalls_over_40ms": 1,
+      "layer_ms": null,
+      "ui_layer_ms": [
+        11.32,
+        15.58
+      ],
+      "encode_ms": [
+        3.27,
+        4.15
+      ],
+      "decode_ms": [
+        0.4,
+        0.81
+      ],
+      "send_ack_ms": [
+        11.02,
+        13.36
+      ],
+      "static_exact": true,
+      "tls_down": 48.722,
+      "video": 0,
+      "coalesced": 0,
+      "max_send_gap": 38.58
+    },
+    {
+      "scenario": "w030",
+      "order": 1,
+      "device": "phone",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 59.438,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 9,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        25.81,
+        27.36
+      ],
+      "ui_layer_ms": [
+        10.35,
+        12.07
+      ],
+      "before_send_ms": [
+        4.78,
+        5.98
+      ],
+      "decode_ms": [
+        2.38,
+        2.63
+      ],
+      "capture_received_ms": [
+        13.2,
+        17.3
+      ],
+      "send_ack_ms": [
+        14.96,
+        16.63
+      ],
+      "tls_down": 469.642,
+      "window_peak": 507.554,
+      "session_peak": 509.369,
+      "video": 960,
+      "coalesced": 0,
+      "max_send_gap": 27.7,
+      "first_ms": 246.49,
+      "startup": {
+        "preview_ms": [
+          0,
+          50.04,
+          82.56,
+          83.1,
+          144.31
+        ],
+        "first_h_ms": [
+          129.27,
+          146.47,
+          167.56,
+          167.6,
+          null
+        ],
+        "first_change_ms": 198.39,
+        "first_video_layer_ms": 198.39,
+        "max_layer_gap_ms": 54.08,
+        "max_ui_gap_ms": 84.5
+      },
+      "origin": {
+        "write_ms": 163.39,
+        "ack_ms": 250.88,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 2,
+      "device": "phone",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 58.562,
+      "display_ticks": 60,
+      "layer_gap": 33.4,
+      "stalls_over_30ms": 23,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        21.78,
+        23.46
+      ],
+      "ui_layer_ms": [
+        5.22,
+        7.18
+      ],
+      "before_send_ms": [
+        4.83,
+        5.85
+      ],
+      "decode_ms": [
+        2.29,
+        2.62
+      ],
+      "capture_received_ms": [
+        13.27,
+        16.54
+      ],
+      "send_ack_ms": [
+        15.1,
+        16.41
+      ],
+      "tls_down": 469.568,
+      "window_peak": 507.292,
+      "session_peak": 508.727,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 29.21,
+      "first_ms": 205.27,
+      "startup": {
+        "preview_ms": [
+          0,
+          12.81,
+          46.31,
+          46.85,
+          72.76
+        ],
+        "first_h_ms": [
+          68.27,
+          85.43,
+          108.08,
+          null,
+          null
+        ],
+        "first_change_ms": 122.74,
+        "first_video_layer_ms": 122.74,
+        "max_layer_gap_ms": 50.01,
+        "max_ui_gap_ms": 71.87
+      },
+      "origin": {
+        "write_ms": 158.42,
+        "ack_ms": 209.89,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 3,
+      "device": "phone",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": false,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 56.875,
+      "display_ticks": 60,
+      "layer_gap": 50,
+      "stalls_over_30ms": 46,
+      "stalls_over_40ms": 4,
+      "layer_ms": [
+        17.27,
+        34.04
+      ],
+      "ui_layer_ms": [
+        1.68,
+        17.62
+      ],
+      "before_send_ms": [
+        4.83,
+        5.85
+      ],
+      "decode_ms": [
+        2.42,
+        2.71
+      ],
+      "capture_received_ms": [
+        13.28,
+        16.62
+      ],
+      "send_ack_ms": [
+        15,
+        16.13
+      ],
+      "tls_down": 469.007,
+      "window_peak": 509.08,
+      "session_peak": 510.129,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 28.42,
+      "first_ms": 202.89,
+      "startup": {
+        "preview_ms": [
+          0,
+          12.83,
+          45.87,
+          46.46,
+          73.57
+        ],
+        "first_h_ms": [
+          66.88,
+          84.02,
+          106.85,
+          null,
+          null
+        ],
+        "first_change_ms": 123.55,
+        "first_video_layer_ms": 123.55,
+        "max_layer_gap_ms": 50,
+        "max_ui_gap_ms": 72.86
+      },
+      "origin": {
+        "write_ms": 156.43,
+        "ack_ms": 207.37,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 4,
+      "device": "phone",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "video",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 59.312,
+      "display_ticks": 60,
+      "layer_gap": 33.38,
+      "stalls_over_30ms": 11,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        23.08,
+        24.76
+      ],
+      "ui_layer_ms": [
+        6.54,
+        8.52
+      ],
+      "before_send_ms": [
+        4.84,
+        5.88
+      ],
+      "decode_ms": [
+        2.3,
+        2.6
+      ],
+      "capture_received_ms": [
+        13.26,
+        16.9
+      ],
+      "send_ack_ms": [
+        15.14,
+        16.49
+      ],
+      "tls_down": 469.826,
+      "window_peak": 506.175,
+      "session_peak": 508.55,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 30.13,
+      "first_ms": 206.67,
+      "startup": {
+        "preview_ms": [
+          0,
+          12.79,
+          46.82,
+          47.33,
+          115.12
+        ],
+        "first_h_ms": [
+          68.12,
+          85.3,
+          107.33,
+          null,
+          null
+        ],
+        "first_change_ms": 127.54,
+        "first_video_layer_ms": 127.54,
+        "max_layer_gap_ms": 50.02,
+        "max_ui_gap_ms": 72.8
+      },
+      "origin": {
+        "write_ms": 159.34,
+        "ack_ms": 211.17,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 5,
+      "device": "phone",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "office",
+      "input": true,
+      "sent_s": 0.188,
+      "ack_s": 0.188,
+      "accepted_s": 0.188,
+      "decoded_s": 0.188,
+      "received_s": 0.188,
+      "layer": 0.188,
+      "display_ticks": 60,
+      "layer_gap": 4572.2,
+      "stalls_over_30ms": 4,
+      "stalls_over_40ms": 4,
+      "layer_ms": [
+        4579.79,
+        5016.41
+      ],
+      "ui_layer_ms": [
+        10.36,
+        15.35
+      ],
+      "before_send_ms": [
+        123.26,
+        123.5
+      ],
+      "decode_ms": [
+        1.95,
+        2.42
+      ],
+      "capture_received_ms": [
+        4569.63,
+        4998.49
+      ],
+      "send_ack_ms": [
+        24.47,
+        27.17
+      ],
+      "tls_down": 510.955,
+      "window_peak": 568.479,
+      "session_peak": 568.479,
+      "video": 0,
+      "coalesced": 0,
+      "max_send_gap": 4577.51,
+      "first_ms": 223.61,
+      "startup": {
+        "preview_ms": [
+          0,
+          10.32,
+          45.51,
+          46.65,
+          67.93
+        ],
+        "first_h_ms": null,
+        "first_change_ms": null,
+        "first_video_layer_ms": null,
+        "max_layer_gap_ms": 1932.07,
+        "max_ui_gap_ms": 1953.35
+      },
+      "origin": {
+        "write_ms": 176.96,
+        "ack_ms": 228.66,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 6,
+      "device": "phone",
+      "client": "release",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 1800,
+      "ms_rtt": 180,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 40.062,
+      "ack_s": 39.812,
+      "accepted_s": 39.875,
+      "decoded_s": 39.875,
+      "received_s": 39.875,
+      "layer": 39.688,
+      "display_ticks": 60,
+      "layer_gap": 100.03,
+      "stalls_over_30ms": 280,
+      "stalls_over_40ms": 16,
+      "layer_ms": [
+        196.12,
+        257.94
+      ],
+      "ui_layer_ms": [
+        8.76,
+        15.98
+      ],
+      "before_send_ms": [
+        6.05,
+        10.22
+      ],
+      "decode_ms": [
+        2.94,
+        3.92
+      ],
+      "capture_received_ms": [
+        185.5,
+        244.95
+      ],
+      "send_ack_ms": [
+        273.77,
+        334.34
+      ],
+      "tls_down": 224.041,
+      "window_peak": 226.164,
+      "session_peak": 226.454,
+      "video": 641,
+      "coalesced": 0,
+      "max_send_gap": 122.75,
+      "first_ms": 757.47,
+      "startup": {
+        "preview_ms": [
+          0,
+          565.33,
+          600.62,
+          601.69,
+          621.14
+        ],
+        "first_h_ms": [
+          497.83,
+          672.83,
+          691.85,
+          691.89,
+          721.13
+        ],
+        "first_change_ms": 721.13,
+        "first_video_layer_ms": 721.13,
+        "max_layer_gap_ms": 116.64,
+        "max_ui_gap_ms": 120.9
+      },
+      "origin": {
+        "write_ms": 155.79,
+        "ack_ms": 849.95,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "scaled",
+      "order": 1,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.688,
+      "ack_s": 59.688,
+      "accepted_s": 59.688,
+      "layer": 58.125,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 30,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        29.53,
+        40.99
+      ],
+      "ui_layer_ms": [
+        7.21,
+        16.54
+      ],
+      "encode_ms": [
+        9.45,
+        11.79
+      ],
+      "decode_ms": [
+        3.67,
+        4.25
+      ],
+      "capture_ui_ms": [
+        21.22,
+        25.31
+      ],
+      "send_ack_ms": [
+        16.15,
+        17.89
+      ],
+      "refresh_hints": 955,
+      "next_refresh_ms": [
+        6.43,
+        15.69
+      ],
+      "tls_down": 434.938,
+      "window_peak": 450.726,
+      "session_peak": 462.228,
+      "video": 955,
+      "coalesced": 0,
+      "max_send_gap": 24.57,
+      "first_ms": 144.34,
+      "startup": {
+        "preview_ms": [
+          0,
+          82.74,
+          121.98,
+          122.95,
+          144.92
+        ],
+        "first_h_ms": [
+          1097.64,
+          1170.17,
+          1216.67,
+          1216.7,
+          1228.25
+        ],
+        "first_change_ms": 514.71,
+        "first_video_layer_ms": 1228.25,
+        "max_layer_gap_ms": 713.54,
+        "max_ui_gap_ms": 705.49
+      },
+      "raster": [
+        1600,
+        900
+      ]
+    },
+    {
+      "scenario": "scaled",
+      "order": 2,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.75,
+      "ack_s": 59.75,
+      "accepted_s": 59.75,
+      "layer": 58.062,
+      "display_ticks": 60,
+      "layer_gap": 33.36,
+      "stalls_over_30ms": 31,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        24.39,
+        36.06
+      ],
+      "ui_layer_ms": [
+        4.67,
+        13.79
+      ],
+      "encode_ms": [
+        7.99,
+        8.98
+      ],
+      "decode_ms": [
+        3.44,
+        3.98
+      ],
+      "capture_ui_ms": [
+        19.86,
+        23.95
+      ],
+      "send_ack_ms": [
+        15.05,
+        18.61
+      ],
+      "refresh_hints": 956,
+      "next_refresh_ms": [
+        5.29,
+        13.84
+      ],
+      "tls_down": 436.875,
+      "window_peak": 449.429,
+      "session_peak": 449.429,
+      "video": 956,
+      "coalesced": 0,
+      "max_send_gap": 32.5,
+      "first_ms": 229.58,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          54.16,
+          100.03,
+          100.99,
+          174.24
+        ],
+        "first_change_ms": 179.21,
+        "first_video_layer_ms": 174.24,
+        "max_layer_gap_ms": 33.35,
+        "max_ui_gap_ms": 77.85
+      },
+      "raster": [
+        1280,
+        720
+      ]
+    },
+    {
+      "scenario": "scaled",
+      "order": 3,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.812,
+      "layer": 58.938,
+      "display_ticks": 60,
+      "layer_gap": 35.17,
+      "stalls_over_30ms": 17,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        25.97,
+        30.23
+      ],
+      "ui_layer_ms": [
+        5.15,
+        13.09
+      ],
+      "encode_ms": [
+        8.86,
+        12.5
+      ],
+      "decode_ms": [
+        3.38,
+        4.02
+      ],
+      "capture_ui_ms": [
+        20.72,
+        25.01
+      ],
+      "send_ack_ms": [
+        15.87,
+        17.17
+      ],
+      "refresh_hints": 958,
+      "next_refresh_ms": [
+        5.08,
+        12.92
+      ],
+      "tls_down": 436.574,
+      "window_peak": 448.318,
+      "session_peak": 448.318,
+      "video": 958,
+      "coalesced": 0,
+      "max_send_gap": 24.17,
+      "first_ms": 262.16,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.81,
+          123.12,
+          124.29,
+          150.18
+        ],
+        "first_change_ms": 216.83,
+        "first_video_layer_ms": 150.18,
+        "max_layer_gap_ms": 66.65,
+        "max_ui_gap_ms": 88.62
+      },
+      "raster": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "scenario": "scaled",
+      "order": 4,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 58.25,
+      "display_ticks": 60,
+      "layer_gap": 34.07,
+      "stalls_over_30ms": 28,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        24.84,
+        37.27
+      ],
+      "ui_layer_ms": [
+        5.87,
+        15.14
+      ],
+      "encode_ms": [
+        7.78,
+        8.73
+      ],
+      "decode_ms": [
+        3.48,
+        4.03
+      ],
+      "capture_ui_ms": [
+        19.09,
+        22.9
+      ],
+      "send_ack_ms": [
+        14.81,
+        18.28
+      ],
+      "refresh_hints": 958,
+      "next_refresh_ms": [
+        5.72,
+        12.04
+      ],
+      "tls_down": 437.884,
+      "window_peak": 450.997,
+      "session_peak": 450.997,
+      "video": 958,
+      "coalesced": 1,
+      "max_send_gap": 21.65,
+      "first_ms": 230.27,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          54.16,
+          98.91,
+          100.08,
+          115.71
+        ],
+        "first_change_ms": 182.34,
+        "first_video_layer_ms": 115.71,
+        "max_layer_gap_ms": 66.63,
+        "max_ui_gap_ms": 74.69
+      },
+      "raster": [
+        1280,
+        720
+      ]
+    },
+    {
+      "scenario": "scaled",
+      "order": 5,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.688,
+      "ack_s": 59.688,
+      "accepted_s": 59.688,
+      "layer": 58.938,
+      "display_ticks": 60,
+      "layer_gap": 33.77,
+      "stalls_over_30ms": 17,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        27.79,
+        40.06
+      ],
+      "ui_layer_ms": [
+        5.5,
+        15.3
+      ],
+      "encode_ms": [
+        9.38,
+        11.72
+      ],
+      "decode_ms": [
+        3.68,
+        4.29
+      ],
+      "capture_ui_ms": [
+        21.93,
+        26.08
+      ],
+      "send_ack_ms": [
+        16.17,
+        18.07
+      ],
+      "refresh_hints": 955,
+      "next_refresh_ms": [
+        6.27,
+        15.25
+      ],
+      "tls_down": 434.943,
+      "window_peak": 450.369,
+      "session_peak": 462.234,
+      "video": 955,
+      "coalesced": 0,
+      "max_send_gap": 25.5,
+      "first_ms": 113.81,
+      "startup": {
+        "preview_ms": [
+          0,
+          82.64,
+          94.67,
+          95,
+          146.41
+        ],
+        "first_h_ms": [
+          1040.17,
+          1112.71,
+          1146.94,
+          1147.63,
+          1153.41
+        ],
+        "first_change_ms": 520.07,
+        "first_video_layer_ms": 1153.41,
+        "max_layer_gap_ms": 633.33,
+        "max_ui_gap_ms": 641.23
+      },
+      "raster": [
+        1600,
+        900
+      ]
+    },
+    {
+      "scenario": "scaled",
+      "order": 6,
+      "device": "phone",
+      "client": "release",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.75,
+      "ack_s": 59.75,
+      "accepted_s": 59.75,
+      "layer": 59.125,
+      "display_ticks": 60,
+      "layer_gap": 33.36,
+      "stalls_over_30ms": 14,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        26.23,
+        30.45
+      ],
+      "ui_layer_ms": [
+        4.55,
+        10.05
+      ],
+      "encode_ms": [
+        9.1,
+        12.6
+      ],
+      "decode_ms": [
+        3.36,
+        4.07
+      ],
+      "capture_ui_ms": [
+        21.85,
+        26.49
+      ],
+      "send_ack_ms": [
+        15.8,
+        17.14
+      ],
+      "refresh_hints": 956,
+      "next_refresh_ms": [
+        5.65,
+        11.12
+      ],
+      "tls_down": 435.979,
+      "window_peak": 447.053,
+      "session_peak": 447.053,
+      "video": 956,
+      "coalesced": 0,
+      "max_send_gap": 25.23,
+      "first_ms": 256.9,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.97,
+          126.3,
+          127.49,
+          187.88
+        ],
+        "first_change_ms": 222.51,
+        "first_video_layer_ms": 187.88,
+        "max_layer_gap_ms": 50,
+        "max_ui_gap_ms": 90.82
+      },
+      "raster": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "scenario": "prepared",
+      "order": 1,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "layer": 60,
+      "display_ticks": 60,
+      "layer_gap": 18.23,
+      "stalls_over_30ms": 0,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        28.1,
+        29.12
+      ],
+      "ui_layer_ms": [
+        4.46,
+        7.19
+      ],
+      "encode_ms": [
+        8.97,
+        11.97
+      ],
+      "decode_ms": [
+        3.17,
+        3.45
+      ],
+      "capture_ui_ms": [
+        23.71,
+        26.12
+      ],
+      "send_ack_ms": [
+        17.33,
+        18.49
+      ],
+      "tls_down": 437.572,
+      "window_peak": 448.113,
+      "session_peak": 448.113,
+      "video": 960,
+      "coalesced": 0,
+      "max_send_gap": 24.73,
+      "first_ms": 280.37,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          77,
+          136.45,
+          137.29,
+          161.86
+        ],
+        "first_change_ms": 212.23,
+        "first_video_layer_ms": 161.86,
+        "max_layer_gap_ms": 66.29,
+        "max_ui_gap_ms": 74.72
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 2,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 59.938,
+      "layer": 58.312,
+      "display_ticks": 60,
+      "layer_gap": 33.34,
+      "stalls_over_30ms": 26,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        33.76,
+        35.12
+      ],
+      "ui_layer_ms": [
+        13.46,
+        15.86
+      ],
+      "encode_ms": [
+        8.58,
+        11.49
+      ],
+      "decode_ms": [
+        3.1,
+        3.5
+      ],
+      "capture_ui_ms": [
+        20.35,
+        23.19
+      ],
+      "send_ack_ms": [
+        17.09,
+        18.32
+      ],
+      "tls_down": 437.315,
+      "window_peak": 447.529,
+      "session_peak": 447.529,
+      "video": 960,
+      "coalesced": 0,
+      "max_send_gap": 25.81,
+      "first_ms": 258.31,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.98,
+          126.95,
+          128.18,
+          146.1
+        ],
+        "first_change_ms": 213.17,
+        "first_video_layer_ms": 146.1,
+        "max_layer_gap_ms": 67.07,
+        "max_ui_gap_ms": 82.88
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 3,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "layer": 43.562,
+      "display_ticks": 60,
+      "layer_gap": 36.04,
+      "stalls_over_30ms": 263,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        22.15,
+        35.14
+      ],
+      "ui_layer_ms": [
+        2.68,
+        13.91
+      ],
+      "encode_ms": [
+        8.19,
+        10.56
+      ],
+      "decode_ms": [
+        3.09,
+        3.44
+      ],
+      "capture_ui_ms": [
+        19.83,
+        22.31
+      ],
+      "send_ack_ms": [
+        16.73,
+        17.81
+      ],
+      "tls_down": 437.714,
+      "window_peak": 448.812,
+      "session_peak": 448.812,
+      "video": 960,
+      "coalesced": 0,
+      "max_send_gap": 25.61,
+      "first_ms": 265.3,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.98,
+          127.07,
+          128.26,
+          183.22
+        ],
+        "first_change_ms": 225.87,
+        "first_video_layer_ms": 183.22,
+        "max_layer_gap_ms": 50.42,
+        "max_ui_gap_ms": 81.27
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 1,
+      "device": "pad",
+      "client": "local-pacing",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 59.75,
+      "display_ticks": 60,
+      "layer_gap": 33.34,
+      "stalls_over_30ms": 3,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        32.8,
+        34.2
+      ],
+      "ui_layer_ms": [
+        11,
+        17.04
+      ],
+      "encode_ms": [
+        7.39,
+        10.85
+      ],
+      "decode_ms": [
+        2.8,
+        3.48
+      ],
+      "capture_ui_ms": [
+        21.15,
+        25.38
+      ],
+      "send_ack_ms": [
+        16.68,
+        18.86
+      ],
+      "tls_down": 436.576,
+      "window_peak": 449.241,
+      "session_peak": 459.66,
+      "video": 958,
+      "coalesced": 6,
+      "max_send_gap": 28.66,
+      "first_ms": 360.09,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          77.11,
+          130.61,
+          131.58,
+          298.27
+        ],
+        "first_change_ms": 392.07,
+        "first_video_layer_ms": 298.27,
+        "max_layer_gap_ms": 133.33,
+        "max_ui_gap_ms": 248.32
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 2,
+      "device": "pad",
+      "client": "local-pacing",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "layer": 59.812,
+      "display_ticks": 60,
+      "layer_gap": 33.34,
+      "stalls_over_30ms": 3,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        35.46,
+        36.98
+      ],
+      "ui_layer_ms": [
+        14.02,
+        19.46
+      ],
+      "encode_ms": [
+        7.61,
+        10.41
+      ],
+      "decode_ms": [
+        2.89,
+        3.38
+      ],
+      "capture_ui_ms": [
+        20.18,
+        24.78
+      ],
+      "send_ack_ms": [
+        15.84,
+        17.95
+      ],
+      "tls_down": 437.603,
+      "window_peak": 448.708,
+      "session_peak": 448.708,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 28.49,
+      "first_ms": 276.14,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.94,
+          126.25,
+          127.27,
+          200.56
+        ],
+        "first_change_ms": 224.11,
+        "first_video_layer_ms": 200.56,
+        "max_layer_gap_ms": 50.39,
+        "max_ui_gap_ms": 88.91
+      }
+    },
+    {
+      "scenario": "prepared",
+      "order": 3,
+      "device": "pad",
+      "client": "local-pacing",
+      "host": "mac",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "layer": 60,
+      "display_ticks": 60,
+      "layer_gap": 16.73,
+      "stalls_over_30ms": 0,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        32.56,
+        34.08
+      ],
+      "ui_layer_ms": [
+        11.1,
+        16.86
+      ],
+      "encode_ms": [
+        7.2,
+        10.54
+      ],
+      "decode_ms": [
+        2.78,
+        3.46
+      ],
+      "capture_ui_ms": [
+        20.9,
+        24.93
+      ],
+      "send_ack_ms": [
+        16.66,
+        18.51
+      ],
+      "tls_down": 437.766,
+      "window_peak": 448.067,
+      "session_peak": 448.067,
+      "video": 960,
+      "coalesced": 0,
+      "max_send_gap": 24.57,
+      "first_ms": 272.9,
+      "startup": {
+        "preview_ms": null,
+        "first_h_ms": [
+          0,
+          76.96,
+          113.17,
+          115.44,
+          177.32
+        ],
+        "first_change_ms": 227.72,
+        "first_video_layer_ms": 177.32,
+        "max_layer_gap_ms": 50.4,
+        "max_ui_gap_ms": 103.67
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 1,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 1800,
+      "ms_rtt": 180,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 40.812,
+      "ack_s": 40.5,
+      "accepted_s": 40.562,
+      "decoded_s": 40.562,
+      "received_s": 40.562,
+      "layer": 40.125,
+      "display_ticks": 60,
+      "layer_gap": 100.78,
+      "stalls_over_30ms": 278,
+      "stalls_over_40ms": 13,
+      "layer_ms": [
+        216.43,
+        278.23
+      ],
+      "ui_layer_ms": [
+        5.38,
+        13.28
+      ],
+      "before_send_ms": [
+        6.29,
+        10.27
+      ],
+      "decode_ms": [
+        2.63,
+        3.18
+      ],
+      "capture_received_ms": [
+        204.92,
+        268
+      ],
+      "send_ack_ms": [
+        294.99,
+        357.21
+      ],
+      "tls_down": 224.216,
+      "window_peak": 226.164,
+      "session_peak": 226.164,
+      "video": 653,
+      "coalesced": 0,
+      "max_send_gap": 107.33,
+      "first_ms": 892.96,
+      "startup": {
+        "preview_ms": [
+          0,
+          686.89,
+          723.45,
+          724.35,
+          744.97
+        ],
+        "first_h_ms": [
+          507.1,
+          769.94,
+          802.21,
+          821.47,
+          828.3
+        ],
+        "first_change_ms": 828.3,
+        "first_video_layer_ms": 828.3,
+        "max_layer_gap_ms": 136.04,
+        "max_ui_gap_ms": 143.89
+      },
+      "origin": {
+        "write_ms": 168.61,
+        "ack_ms": 987.34,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 2,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "windows-pc-on-mac",
+      "host_revision": "f677822cf204a72b4afda12a0beacca30c43a791",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 1800,
+      "ms_rtt": 180,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 40.75,
+      "ack_s": 40.5,
+      "accepted_s": 40.562,
+      "decoded_s": 40.562,
+      "received_s": 40.562,
+      "layer": 40.25,
+      "display_ticks": 59.938,
+      "layer_gap": 97.43,
+      "stalls_over_30ms": 279,
+      "stalls_over_40ms": 14,
+      "layer_ms": [
+        215.83,
+        276.55
+      ],
+      "ui_layer_ms": [
+        7.75,
+        15.87
+      ],
+      "before_send_ms": [
+        6.31,
+        9.98
+      ],
+      "decode_ms": [
+        2.64,
+        3.13
+      ],
+      "capture_received_ms": [
+        204.75,
+        262.87
+      ],
+      "send_ack_ms": [
+        294.61,
+        354.38
+      ],
+      "tls_down": 224.787,
+      "window_peak": 227.562,
+      "session_peak": 227.562,
+      "video": 652,
+      "coalesced": 0,
+      "max_send_gap": 168.37,
+      "first_ms": 805.66,
+      "startup": {
+        "preview_ms": [
+          0,
+          597.14,
+          629.45,
+          630.47,
+          648.66
+        ],
+        "first_h_ms": [
+          751.03,
+          931.88,
+          973.38,
+          973.51,
+          null
+        ],
+        "first_change_ms": 998.66,
+        "first_video_layer_ms": 998.66,
+        "max_layer_gap_ms": 350.01,
+        "max_ui_gap_ms": 343.04
+      },
+      "origin": {
+        "write_ms": 175.19,
+        "ack_ms": 899.39,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 3,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "windows-pc-on-mac",
+      "host_revision": "f677822cf204a72b4afda12a0beacca30c43a791",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 1800,
+      "ms_rtt": 180,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 40.625,
+      "ack_s": 40.312,
+      "accepted_s": 40.438,
+      "decoded_s": 40.438,
+      "received_s": 40.438,
+      "layer": 40.125,
+      "display_ticks": 60,
+      "layer_gap": 99.99,
+      "stalls_over_30ms": 280,
+      "stalls_over_40ms": 13,
+      "layer_ms": [
+        217.69,
+        281.38
+      ],
+      "ui_layer_ms": [
+        5.49,
+        13.24
+      ],
+      "before_send_ms": [
+        6.2,
+        9.86
+      ],
+      "decode_ms": [
+        2.64,
+        3.12
+      ],
+      "capture_received_ms": [
+        205.26,
+        268.94
+      ],
+      "send_ack_ms": [
+        295.38,
+        358.84
+      ],
+      "tls_down": 224.556,
+      "window_peak": 226.396,
+      "session_peak": 226.431,
+      "video": 650,
+      "coalesced": 1,
+      "max_send_gap": 110.92,
+      "first_ms": 810.89,
+      "startup": {
+        "preview_ms": [
+          0,
+          600.99,
+          636.49,
+          637.49,
+          663.66
+        ],
+        "first_h_ms": [
+          757.51,
+          937.84,
+          976.63,
+          980.19,
+          null
+        ],
+        "first_change_ms": 996.98,
+        "first_video_layer_ms": 996.98,
+        "max_layer_gap_ms": 333.32,
+        "max_ui_gap_ms": 342.7
+      },
+      "origin": {
+        "write_ms": 173.4,
+        "ack_ms": 905.71,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 4,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 1800,
+      "ms_rtt": 180,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 40.875,
+      "ack_s": 40.75,
+      "accepted_s": 40.812,
+      "decoded_s": 40.812,
+      "received_s": 40.875,
+      "layer": 40.5,
+      "display_ticks": 60,
+      "layer_gap": 103.04,
+      "stalls_over_30ms": 273,
+      "stalls_over_40ms": 13,
+      "layer_ms": [
+        204.7,
+        266.52
+      ],
+      "ui_layer_ms": [
+        8.25,
+        15.7
+      ],
+      "before_send_ms": [
+        6.43,
+        9.81
+      ],
+      "decode_ms": [
+        2.64,
+        3.14
+      ],
+      "capture_received_ms": [
+        192.07,
+        256.05
+      ],
+      "send_ack_ms": [
+        281.79,
+        346.16
+      ],
+      "tls_down": 224.414,
+      "window_peak": 226.164,
+      "session_peak": 226.164,
+      "video": 654,
+      "coalesced": 0,
+      "max_send_gap": 115.44,
+      "first_ms": 748.94,
+      "startup": {
+        "preview_ms": [
+          0,
+          561.72,
+          596.12,
+          597.1,
+          619.46
+        ],
+        "first_h_ms": [
+          497.84,
+          672.41,
+          691.71,
+          691.75,
+          702.77
+        ],
+        "first_change_ms": 702.77,
+        "first_video_layer_ms": 702.77,
+        "max_layer_gap_ms": 116.7,
+        "max_ui_gap_ms": 123.54
+      },
+      "origin": {
+        "write_ms": 151.83,
+        "ack_ms": 841.61,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 5,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 58.312,
+      "display_ticks": 60,
+      "layer_gap": 35.05,
+      "stalls_over_30ms": 27,
+      "stalls_over_40ms": 0,
+      "layer_ms": [
+        19.92,
+        21.56
+      ],
+      "ui_layer_ms": [
+        2.61,
+        4.29
+      ],
+      "before_send_ms": [
+        4.61,
+        5.85
+      ],
+      "decode_ms": [
+        2.18,
+        2.46
+      ],
+      "capture_received_ms": [
+        13.05,
+        16.79
+      ],
+      "send_ack_ms": [
+        15.72,
+        17.52
+      ],
+      "tls_down": 469.366,
+      "window_peak": 505.854,
+      "session_peak": 508.784,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 29.82,
+      "first_ms": 206.58,
+      "startup": {
+        "preview_ms": [
+          0,
+          12.79,
+          46.84,
+          47.37,
+          73.36
+        ],
+        "first_h_ms": [
+          68.02,
+          85.21,
+          108.99,
+          null,
+          null
+        ],
+        "first_change_ms": 139.99,
+        "first_video_layer_ms": 139.99,
+        "max_layer_gap_ms": 66.63,
+        "max_ui_gap_ms": 79.45
+      },
+      "origin": {
+        "write_ms": 159.21,
+        "ack_ms": 211.07,
+        "ack_offset": 0
+      }
+    },
+    {
+      "scenario": "w030",
+      "order": 6,
+      "device": "pad",
+      "client": "before-pacing",
+      "host": "windows-pc-on-mac",
+      "host_revision": "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d",
+      "source": "windows-prepared-16-v1",
+      "kbps_down": 10000,
+      "ms_rtt": 4,
+      "strategy": "auto",
+      "input": true,
+      "sent_s": 60,
+      "ack_s": 60,
+      "accepted_s": 60,
+      "decoded_s": 60,
+      "received_s": 60,
+      "layer": 55.125,
+      "display_ticks": 59.938,
+      "layer_gap": 49.9,
+      "stalls_over_30ms": 73,
+      "stalls_over_40ms": 4,
+      "layer_ms": [
+        17.58,
+        33.07
+      ],
+      "ui_layer_ms": [
+        2.41,
+        15.17
+      ],
+      "before_send_ms": [
+        4.41,
+        6.07
+      ],
+      "decode_ms": [
+        2.32,
+        2.57
+      ],
+      "capture_received_ms": [
+        12.93,
+        16.68
+      ],
+      "send_ack_ms": [
+        15.97,
+        17.61
+      ],
+      "tls_down": 470.167,
+      "window_peak": 509.134,
+      "session_peak": 509.134,
+      "video": 960,
+      "coalesced": 1,
+      "max_send_gap": 30.58,
+      "first_ms": 203.29,
+      "startup": {
+        "preview_ms": [
+          0,
+          12.77,
+          42.35,
+          42.91,
+          66.51
+        ],
+        "first_h_ms": [
+          63.19,
+          80.36,
+          102.39,
+          null,
+          null
+        ],
+        "first_change_ms": 133.18,
+        "first_video_layer_ms": 133.18,
+        "max_layer_gap_ms": 66.67,
+        "max_ui_gap_ms": 85.35
+      },
+      "origin": {
+        "write_ms": 160.38,
+        "ack_ms": 207.56,
+        "ack_offset": 0
+      }
+    }
+  ],
+  "interaction": {
+    "timing_ms": [
+      "median",
+      "p95",
+      "max"
+    ],
+    "method": "echo60 plus a separate reconnect test",
+    "runs": [
+      {
+        "device": "pad",
+        "clicks": 81,
+        "host_ms": [
+          2.95,
+          3.96,
+          5.57
+        ],
+        "arrival_ms": [
+          21.21,
+          29.83,
+          36.3
+        ],
+        "window_sample_ms": [
+          38,
+          47.55,
+          51.89
+        ],
+        "reconnect_ms": 1157,
+        "attempts": 1,
+        "reconnect_clicks": 2,
+        "reconnect_texts": 2
+      },
+      {
+        "device": "phone",
+        "clicks": 81,
+        "host_ms": [
+          2.96,
+          4.36,
+          5.48
+        ],
+        "arrival_ms": [
+          22.37,
+          32.73,
+          36.02
+        ],
+        "window_sample_ms": [
+          36.43,
+          46.7,
+          52.26
+        ],
+        "reconnect_ms": 1152,
+        "attempts": 1,
+        "reconnect_clicks": 2,
+        "reconnect_texts": 2
+      }
+    ]
+  }
+}

@@ -24,6 +24,8 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 
 **验收范围。** [iPad 复测单](collaboration/handy-device-check.html#apple49-pad)按构建区分记录。优先复测同一台 Mac 和 iPad 上的滚动、拖窗、鼠标，再单独记录全屏视频的流量、显示和输入延迟。机主确认的互通记录属于构建 47 与 48。49 在两台真机上仍待复核。
 
+[Apple 49 的分段结果](apple-mobile-acceptance.md#构建-49-的视频与交互复测)同时给出画面接收、图层、输入、流量与较小发送尺寸。iPhone、iPad 连接 Windows 的功能回环、视频策略、第一张视频与弱网结果见 [A-021](collaboration/apple-windows-video.md)。[真机验收表](collaboration/handy-device-check.html#apple49-padpc)已按对端版本和画面策略分组。移动选择「自动均衡」，桌面选择「自动平衡」，协议值一致。
+
 ## 构建 48
 
 **真机试用。** 机主在处理旧版签名对应的两项授权后，确认 iPad 47 可以连接 Mac 48。滚动网页、拖动窗口或移动指针时，用户观察到约 6 帧/秒，未达到交互要求。该数值来自现场反馈，未同步记录采集、编码、传输和绘制阶段。全屏视频须在同一时段核对下载低于 700 KB/s、时延低于 30 ms 和 60 Hz 三项要求。
