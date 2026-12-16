@@ -9,6 +9,16 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let button = app.buttons["统计"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 8))
+        if controller {
+            XCTAssertFalse((button.value as? String ?? "").contains("帧/秒"))
+        } else {
+            let expected = "下行 200.0 KB/s · 上行 120 B/s，界面接收 1.6 帧/秒"
+            let sample = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: button)
+            XCTAssertEqual(XCTWaiter.wait(for: [sample], timeout: 4), .completed)
+            let width = app.frame.width
+            XCTAssertEqual(button.frame.width, width < 342 ? 44 : (width < 476 ? 76 : 164), accuracy: 1)
+            XCTAssertFalse(button.frame.intersects(app.buttons["断开"].firstMatch.frame.insetBy(dx: 1, dy: 1)))
+        }
         button.tap()
         let throughput = app.staticTexts["desktop.throughput"].firstMatch
         XCTAssertTrue(throughput.waitForExistence(timeout: 3))
@@ -574,7 +584,11 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(app.frame.contains(app.buttons["发送"].firstMatch.frame))
         if !presentation.isHittable && app.scrollViews.firstMatch.exists { app.scrollViews.firstMatch.swipeUp() }
         XCTAssertTrue(presentation.isHittable)
-        app.buttons["统计"].firstMatch.tap()
+        let summary = app.buttons["统计"].firstMatch
+        XCTAssertTrue(summary.isHittable)
+        XCTAssertEqual(summary.value as? String, "下行 200.0 KB/s · 上行 120 B/s，界面接收 1.6 帧/秒")
+        XCTAssertFalse(summary.frame.intersects(app.buttons["断开"].firstMatch.frame.insetBy(dx: 1, dy: 1)))
+        summary.tap()
         XCTAssertFalse(rates.exists)
     }
 

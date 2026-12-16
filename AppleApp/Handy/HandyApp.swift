@@ -736,11 +736,19 @@ struct TrialConfirmation: View {
 struct DesktopRateLabels {
     let throughput: String
     let frames: String?
+    let compactTraffic: String?
+    let stackedTraffic: String?
+    let accepted: String?
+    let spoken: String
 
     init(_ metrics: PCMetrics) {
-        guard let rates = metrics.rates else {
+        guard let rates = metrics.rates, rates.interval.isFinite, rates.interval > 0 else {
             throughput = "速率采样中…"
+            spoken = throughput
             frames = nil
+            compactTraffic = nil
+            stackedTraffic = nil
+            accepted = nil
             return
         }
         func decimal(_ value: Double) -> String {
@@ -751,11 +759,19 @@ struct DesktopRateLabels {
             if value >= 1_000 { return "\(decimal(value / 1_000)) KB/s" }
             return "\(Int(value.rounded())) B/s"
         }
-        throughput = "下行 \(bytes(rates.receivedBytesPerSecond)) · 上行 \(bytes(rates.sentBytesPerSecond))"
+        let down = bytes(rates.receivedBytesPerSecond), up = bytes(rates.sentBytesPerSecond)
+        throughput = "下行 \(down) · 上行 \(up)"
+        compactTraffic = "↓ \(down)   ↑ \(up)"
+        stackedTraffic = "↓ \(down)\n↑ \(up)"
         if metrics.requestedRate != nil {
+            let label = "界面接收 \(decimal(rates.acceptedFPS)) 帧/秒"
+            accepted = label
+            spoken = throughput + "，" + label
             frames = "其中画面 \(bytes(rates.mediaBytesPerSecond))\n" +
-                "解码 \(decimal(rates.decodedFPS)) 帧/秒 · 界面接收 \(decimal(rates.acceptedFPS)) 帧/秒"
+                "解码 \(decimal(rates.decodedFPS)) 帧/秒 · " + label
         } else {
+            spoken = throughput
+            accepted = nil
             frames = nil
         }
     }
@@ -892,8 +908,11 @@ struct Desktop: View {
                             .measuredForLayoutCheck("header.pad")
                         }
                         Button { stats.toggle() } label: {
-                            Label("连接状态", systemImage: stats ? "chart.bar.fill" : "chart.bar")
+                            Label(statusTitle, systemImage: stats ? "chart.bar.fill" : "chart.bar")
+                                .font(.caption.monospacedDigit()).lineLimit(1)
                         }
+                        .accessibilityLabel("连接状态")
+                        .accessibilityValue(Text(verbatim: remote.activeRateLabels?.spoken ?? ""))
                         .help("连接状态、流量与延迟")
                         .measuredForLayoutCheck("header.status")
                         Divider().frame(height: 14)
@@ -1055,6 +1074,14 @@ struct Desktop: View {
     }
 
     #if os(macOS)
+    private var statusTitle: String {
+        guard let accepted = remote.activeRateLabels?.accepted, let image = remote.frame?.image else {
+            return "连接状态"
+        }
+        guard toolLabels.wide, let codec = remote.metrics?.codec, !codec.isEmpty else { return accepted }
+        return "\(image.width) × \(image.height) · \(codec) · \(accepted)"
+    }
+
     private var showsKeyboardMenu: Bool {
         remote.canInput && !remote.isTemporary && remote.mode != .text &&
             remote.actionToken == nil && remote.fileTarget == nil
@@ -1216,8 +1243,7 @@ struct Desktop: View {
                 Text("从连接到就绪 \(last.elapsedMS) ms（含人工核对）")
                     .font(.caption.monospacedDigit())
             }
-            if let m = remote.metrics {
-                let labels = DesktopRateLabels(m)
+            if let m = remote.metrics, let labels = remote.rateLabels {
                 let timing = DesktopTimingLabels(m, splitInput: remote.features?.splitInput == true)
                 Text(verbatim: labels.throughput)
                     .font(.caption.monospacedDigit().bold())

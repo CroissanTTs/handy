@@ -6,11 +6,19 @@ public struct PCMobileLayout {
     public let panel: CGRect
     public let pad: CGRect?
     public let inputButton: CGRect?
+    /// Replaces the same statistics button. The right edge and button height
+    /// stay fixed so the disconnect and collapse targets do not move.
+    public enum Status: CGFloat {
+        case icon = 44, traffic = 76, summary = 164
+    }
+    public let status: Status
+    public var statusWidth: CGFloat { status.rawValue }
     public let foldDraft: Bool
     public let singleRow: Bool
 
     public init(size: CGSize, expanded: Bool, pad requested: Bool,
-                reserveExpandedInput: Bool = false, compactDesktop: Bool = false) {
+                reserveExpandedInput: Bool = false, compactDesktop: Bool = false,
+                showRates: Bool = false) {
         let margin: CGFloat = 8
         let gap: CGFloat = 8
         let w = max(0, size.width - 2 * margin)
@@ -58,7 +66,19 @@ public struct PCMobileLayout {
         let available = button.minY - gap - margin
         let reserve = w >= 48 && (!expanded || reserveExpandedInput) && available >= minPanelHeight
         if reserve { panelHeight = min(panelHeight, available) }
-        panel = CGRect(x: margin + w - panelWidth, y: margin, width: panelWidth, height: panelHeight)
+        // Choose the input button and trackpad before offering spare horizontal
+        // space to the meter. Preserve the existing landscape row thresholds.
+        let normal = CGRect(x: margin + w - panelWidth, y: margin, width: panelWidth, height: panelHeight)
+        let extra = Status.summary.rawValue - Status.icon.rawValue
+        let wide = CGRect(x: normal.minX - extra, y: margin, width: panelWidth + extra, height: panelHeight)
+        // Leave five 44 pt buttons and at least 30 pt for the two-line mode
+        // label. The single row already includes 252 pt of secondary tools.
+        let controls: CGFloat = 5 * 44 + 30 + (strip ? 252 : 0)
+        let fitsTraffic = expanded && showRates && h >= 164 && panelWidth >= controls + Status.traffic.rawValue
+        let fitsSummary = fitsTraffic && panelWidth >= 340 &&
+            wide.minX >= margin && pad?.intersects(wide.insetBy(dx: -gap, dy: -gap)) != true
+        panel = fitsSummary ? wide : normal
+        status = fitsSummary ? .summary : (fitsTraffic ? .traffic : .icon)
         inputButton = reserve ? button : nil
     }
 }

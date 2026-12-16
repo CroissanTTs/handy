@@ -2,6 +2,42 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCMobileLayoutTests: XCTestCase {
+    func testSummaryUsesOnlySpareWidthAndKeepsEveryInputTarget() throws {
+        for (w, h, pad, expected) in [
+            (320, 568, false, 44), (341, 748, false, 44), (342, 748, false, 76),
+            (375, 224, false, 76), (390, 763, true, 76), (475, 900, false, 76),
+            (476, 900, false, 164), (507, 730, true, 164), (568, 276, false, 164),
+            (596, 300, false, 76), (715, 360, false, 76), (716, 360, false, 164),
+            (750, 382, false, 164), (744, 320, true, 76), (834, 330, true, 164),
+            (844, 188, false, 164), (1194, 834, true, 164)
+        ] {
+            let size = CGSize(width: w, height: h)
+            for expanded in [true, false] {
+                let normal = PCMobileLayout(size: size, expanded: expanded, pad: pad,
+                                            reserveExpandedInput: true, compactDesktop: true)
+                let status = PCMobileLayout(size: size, expanded: expanded, pad: pad,
+                                            reserveExpandedInput: true, compactDesktop: true, showRates: true)
+                let extend = expected == 164 && expanded
+                XCTAssertEqual(status.statusWidth, expanded ? CGFloat(expected) : 44, "size \(size)")
+                if expanded {
+                    let tools: CGFloat = 5 * 44 + (status.singleRow ? 252 : 0)
+                    XCTAssertGreaterThanOrEqual(status.panel.width - tools - status.statusWidth, 30)
+                }
+                XCTAssertEqual(status.panel.width, normal.panel.width + (extend ? 120 : 0))
+                XCTAssertEqual(status.panel.maxX, normal.panel.maxX)
+                XCTAssertEqual(status.panel.minY, normal.panel.minY)
+                XCTAssertEqual(status.panel.height, normal.panel.height)
+                XCTAssertEqual(status.pad, normal.pad)
+                XCTAssertEqual(status.inputButton, normal.inputButton)
+                XCTAssertEqual(status.foldDraft, normal.foldDraft)
+                XCTAssertEqual(status.singleRow, normal.singleRow)
+                XCTAssertFalse(status.pad?.intersects(status.panel.insetBy(dx: -7, dy: -7)) ?? false)
+                XCTAssertFalse(status.inputButton?.intersects(status.panel) ?? false)
+                XCTAssertTrue(CGRect(origin: .zero, size: size).contains(status.panel))
+            }
+        }
+    }
+
     func testShortDesktopFoldsTheDraftWithoutLosingToolsOrInput() throws {
         for (w, h, rows) in [(320, 216, 0), (568, 276, 2), (595, 300, 2), (596, 300, 1),
                              (750, 382, 1), (844, 188, 1), (834, 1194, 0), (1194, 834, 0)] {

@@ -53,6 +53,14 @@ struct MobileControls<Stats: View, Sender: View>: View {
         #endif
     }
 
+    private var showRates: Bool {
+        #if os(iOS)
+        remote.mode.displays && !remote.isTemporary && textSize <= .extraLarge
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         #if os(iOS)
         if remote.usingFullPad {
@@ -81,7 +89,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
         GeometryReader { proxy in
             let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
                                         pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)),
-                                        reserveExpandedInput: quickEnabled, compactDesktop: compactDesktop)
+                                        reserveExpandedInput: quickEnabled, compactDesktop: compactDesktop,
+                                        showRates: showRates)
             #if os(iOS)
             if let box = layout.inputButton, quickEnabled {
                 inputMenu(size: box.size, generation: remote.inputGeneration)
@@ -97,7 +106,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     .position(x: pad.midX, y: pad.midY)
             }
             VStack(alignment: .trailing, spacing: 4) {
-                toolbar(width: layout.panel.width, hasPad: layout.pad != nil, singleRow: layout.singleRow)
+                toolbar(width: layout.panel.width, hasPad: layout.pad != nil, singleRow: layout.singleRow,
+                        status: layout.status)
                     .measuredForLayoutCheck("toolbar")
                 if expanded && !layout.singleRow {
                     fittedDetails(inlineInput: quickEnabled && layout.inputButton == nil, foldDraft: layout.foldDraft)
@@ -140,12 +150,12 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
     }
 
-    private func toolbar(width: CGFloat, hasPad: Bool, singleRow: Bool) -> some View {
+    private func toolbar(width: CGFloat, hasPad: Bool, singleRow: Bool, status: PCMobileLayout.Status) -> some View {
         // Keep every action 44 pt, including at the split-view breakpoint.
         // Count the actual buttons, never reserve space for unavailable actions.
         let tools = 3 + (canSend && !remote.isTemporary ? 1 : 0)
             + (canSend && remote.mode == .desktop ? 1 : 0) + (hasCursorMenu || remote.canOpenFiles ? 1 : 0)
-        let room = width - 44 * CGFloat(tools) - (singleRow ? 252 : 0)
+        let room = width - 44 * CGFloat(tools - 1) - status.rawValue - (singleRow ? 252 : 0)
         return HStack(spacing: 0) {
             if expanded {
                 if canSend && remote.mode == .desktop && room >= 30 {
@@ -182,13 +192,14 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     tool("文件传输", icon: "folder") { remote.openFiles() }
                 }
                 #endif
-                tool("统计", icon: showStatistics ? "chart.bar.fill" : "chart.bar") { showStatistics.toggle() }
+                statisticsButton(status)
                 Button(role: .destructive) { remote.disconnect() } label: {
                     Label("断开", systemImage: "xmark.circle").labelStyle(.iconOnly)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("断开")
                 .foregroundStyle(palette.warning)
+                .measuredForLayoutCheck("disconnect")
             }
             Button {
                 if expanded { showDraft = false }
@@ -207,10 +218,44 @@ struct MobileControls<Stats: View, Sender: View>: View {
             .accessibilityIdentifier("工具栏")
             .accessibilityLabel(expanded ? "工具栏" : "工具")
             .accessibilityHint(expanded ? "收起工具栏，保留桌面" : "展开工具栏")
+            .measuredForLayoutCheck("collapse")
         }
         .buttonStyle(.plain)
         .font(.body)
         .frame(height: 46)
+    }
+
+    private func statisticsButton(_ status: PCMobileLayout.Status) -> some View {
+        let rates = remote.activeRateLabels
+        let icon = showStatistics ? "chart.bar.fill" : "chart.bar"
+        return Button { showStatistics.toggle() } label: {
+            HStack(spacing: status == .traffic ? 2 : 4) {
+                Image(systemName: icon).font(status == .traffic ? .caption2 : .body)
+                if status != .icon {
+                    if status == .traffic, let stacked = rates?.stackedTraffic {
+                        Text(verbatim: stacked)
+                            .font(.caption2.monospacedDigit()).multilineTextAlignment(.leading)
+                            .lineLimit(2).minimumScaleFactor(0.74)
+                            .measuredForLayoutCheck("statusTraffic")
+                    } else if let traffic = rates?.compactTraffic, let accepted = rates?.accepted {
+                        VStack(spacing: 1) {
+                            Text(verbatim: traffic)
+                            Text(verbatim: accepted).foregroundStyle(.primary)
+                        }
+                        .font(.caption2.monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.74)
+                        .measuredForLayoutCheck("statusSample")
+                    } else {
+                        Text(rates == nil ? "连接统计" : "采样中…").font(.caption).lineLimit(1)
+                    }
+                }
+            }
+            .frame(width: status.rawValue, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("统计")
+        .accessibilityValue(Text(verbatim: rates?.spoken ?? ""))
+        .accessibilityHint(showStatistics ? "收起统计详情" : "展开统计详情")
+        .measuredForLayoutCheck("statusButton")
     }
 
     private func tool(_ title: String, icon: String, action: @escaping () -> Void) -> some View {

@@ -240,7 +240,15 @@ final class Remote: ObservableObject {
             }
         }
     }
-    @Published var metrics: PCMetrics?
+    // Format on a metrics event, not on every new screen image or pointer.
+    @Published var metrics: PCMetrics? {
+        didSet { rateLabels = metrics.map(DesktopRateLabels.init) }
+    }
+    private(set) var rateLabels: DesktopRateLabels?
+    var activeRateLabels: DesktopRateLabels? {
+        guard ready, mode.displays, frame != nil, !needsResume, !isTemporary else { return nil }
+        return rateLabels
+    }
     @Published var fileTarget: FileTarget? {
         willSet {
             // End file access immediately, before the sheet's dismissal animation.

@@ -298,24 +298,31 @@ struct MacEntryCheck {
     private static func checkRateLabels() throws {
         var metrics = PCMetrics()
         let waiting = DesktopRateLabels(metrics)
-        guard waiting.throughput == "速率采样中…", waiting.frames == nil else {
+        guard waiting.throughput == "速率采样中…", waiting.spoken == waiting.throughput, waiting.frames == nil,
+              waiting.compactTraffic == nil, waiting.stackedTraffic == nil, waiting.accepted == nil else {
             throw Failure("Waiting for a sample should not show zero FPS")
         }
         metrics.rates = PCSessionRates(interval: 1.25, receivedBytes: 1550000, sentBytes: 150,
                                        mediaBytes: 64000, decodedFrames: 30, acceptedFrames: 25)
         let control = DesktopRateLabels(metrics)
-        guard control.throughput == "下行 1.2 MB/s · 上行 120 B/s", control.frames == nil else {
+        guard control.throughput == "下行 1.2 MB/s · 上行 120 B/s", control.spoken == control.throughput,
+              control.frames == nil,
+              control.compactTraffic == "↓ 1.2 MB/s   ↑ 120 B/s", control.accepted == nil else {
             throw Failure("Unexpected controller rates")
         }
         metrics.requestedRate = .kbps512
         let display = DesktopRateLabels(metrics)
-        guard display.frames == "其中画面 51.2 KB/s\n解码 24.0 帧/秒 · 界面接收 20.0 帧/秒" else {
+        guard display.frames == "其中画面 51.2 KB/s\n解码 24.0 帧/秒 · 界面接收 20.0 帧/秒",
+              display.spoken == "下行 1.2 MB/s · 上行 120 B/s，界面接收 20.0 帧/秒",
+              display.stackedTraffic == "↓ 1.2 MB/s\n↑ 120 B/s",
+              display.accepted == "界面接收 20.0 帧/秒", display.compactTraffic == control.compactTraffic else {
             throw Failure("Missing media or presentation rate")
         }
         metrics.rates = PCSessionRates(interval: 1, receivedBytes: 0, sentBytes: 0,
                                        mediaBytes: 0, decodedFrames: 0, acceptedFrames: 0)
         let idle = DesktopRateLabels(metrics)
-        guard idle.throughput == "下行 0 B/s · 上行 0 B/s",
+        guard idle.throughput == "下行 0 B/s · 上行 0 B/s", idle.compactTraffic == "↓ 0 B/s   ↑ 0 B/s",
+              idle.stackedTraffic == "↓ 0 B/s\n↑ 0 B/s", idle.accepted == "界面接收 0.0 帧/秒",
               idle.frames == "其中画面 0 B/s\n解码 0.0 帧/秒 · 界面接收 0.0 帧/秒" else {
             throw Failure("Idle desktop still displaying activity")
         }
@@ -1327,8 +1334,19 @@ struct MacEntryCheck {
         }
         try checkRow(["picture"] + common + ["fullScreen"] + end)
         let canvas = try SyntheticDesktop(compact: true).capture().image
+        var stream = PCMetrics()
+        stream.requestedRate = .kbps2048
+        stream.codec = "H.264"
+        stream.rates = PCSessionRates(interval: 1.25, receivedBytes: 1550000, sentBytes: 150,
+                                      mediaBytes: 64000, decodedFrames: 30, acceptedFrames: 25)
+        model.metrics = stream
+        guard model.activeRateLabels == nil else { throw Failure("Old rates without a current image") }
         model.frame = PCFrame(sequence: 1, image: canvas, x: 7, y: 5, visible: true)
         settle(desktop)
+        guard model.activeRateLabels?.accepted == "界面接收 20.0 帧/秒",
+              let summary = controls["header.status"], summary.width >= 100 else {
+            throw Failure("Missing measured Mac reception rate")
+        }
         let actions = try visible(desktop, "desktop.actions", size.width >= 800 ? "组合与语音" : "操作")
         try checkRow(desktopRow)
         let full = try visible(desktop, "desktop.fullScreen", "全屏")
@@ -1346,6 +1364,7 @@ struct MacEntryCheck {
                 settle(desktop)
                 try checkRow(desktopRow)
                 guard let bar = toolbar, bar.width > 0, desktop.bounds.insetBy(dx: -1, dy: -1).contains(bar),
+                      let meter = controls["header.status"], meter.width >= (width >= 800 ? 175 : 100),
                       let menu = find(desktop, "desktop.actions"), menu.title == (width >= 800 ? "组合与语音" : "操作"),
                       let exit = find(desktop, "desktop.fullScreen"), exit.title == "退出全屏",
                       menu.convert(menu.bounds, to: desktop).maxX < exit.convert(exit.bounds, to: desktop).minX,

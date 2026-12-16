@@ -25,9 +25,13 @@ class WindowContracts(unittest.TestCase):
         # routing. No Network, CryptoKit or UI calls are needed in this test.
         inputs = inputs[inputs.index('public enum PCStrategy:'):inputs.index('public struct PCMetrics')]
         wire = (core / 'OfficeWire.swift').read_text(encoding='utf-8')
+        # OfficeWire writes the negotiated codec name. Take its actual constants
+        # without pulling zlib and the Apple image decoder into this portable test.
+        tile = (core / 'PCTileCodec.swift').read_text(encoding='utf-8')
+        constants = tile[tile.index('enum PCTileCodec {'):tile.index('    static func unpack(')] + '}'
         recipes = (core / 'ActionRecipe.swift').read_text(encoding='utf-8')
         keys = (core / 'PCKeys.swift').read_text(encoding='utf-8')
-        routing = MODEL[MODEL.index('struct RemoteInputContext'):MODEL.index('@MainActor\nfinal class Remote')]
+        routing = MODEL[MODEL.index('enum RemoteActionPage'):MODEL.index('@MainActor\nfinal class Remote')]
         method = ENTRY[ENTRY.index('    private static func checkActionOwnership()'):
                        ENTRY.index('    private static func checkWindowIsolation()')]
         wrapper = '''@main struct Check {
@@ -37,7 +41,8 @@ class WindowContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / 'InputContextTests.swift'
             binary = Path(tmp) / ('check.exe' if shutil.which('swiftc').endswith('.exe') else 'check')
-            source.write_text('\n'.join(['import Foundation', wire, inputs, keys, recipes, routing, wrapper]), encoding='utf-8')
+            contents = ['import Foundation', constants, wire, inputs, keys, recipes, routing, wrapper]
+            source.write_text('\n'.join(contents), encoding='utf-8')
             subprocess.run(['swiftc', '-j', '1', '-parse-as-library', str(source), '-o', str(binary)], check=True, timeout=90)
             subprocess.run([str(binary)], check=True, timeout=15)
 
@@ -59,7 +64,9 @@ class WindowContracts(unittest.TestCase):
 
     def test_action_overlay_has_an_expiring_target_and_never_captures_the_canvas(self):
         self.assertTrue('RemoteActions(remote: remote, token: token' in UI)
-        self.assertTrue('remote.beginActions()' in UI and 'remote.endActions(token: token)' in UI)
+        self.assertIn('remote.beginActions(generation: generation)', UI)
+        self.assertIn('remote.beginActions(at: .clipboard, generation: generation)', UI)
+        self.assertIn('remote.endActions(token: token)', UI)
         self.assertTrue('remote.actionToken == nil' in UI)
         self.assertTrue('func sendActions(' in MODEL and 'RemoteInputContext' in MODEL)
         self.assertTrue('checkActionOwnership()' in ENTRY)

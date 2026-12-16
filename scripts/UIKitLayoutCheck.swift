@@ -65,8 +65,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         print("UIKit transfer, selection, read-only roots, withdrawal and recovery passed at 6 sizes")
         let cases: [(Int, Int, PCMode)] = [
-            (320, 480, .desktop), (390, 763, .control), (568, 276, .desktop),
-            (744, 320, .control), (507, 730, .desktop), (834, 1194, .desktop),
+            (320, 480, .desktop), (390, 763, .control), (390, 763, .desktop), (568, 276, .desktop),
+            (744, 320, .control), (744, 320, .desktop), (507, 730, .desktop), (834, 1194, .desktop),
             (1194, 834, .view), (375, 224, .text), (320, 216, .desktop), (844, 188, .desktop)
         ]
         for (width, height, mode) in cases {
@@ -82,6 +82,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try measure(CGSize(width: w, height: h), .desktop, production: true, shortWindow: true)
         }
         print("UIKit compact landscape toolbar passed at 5 sizes")
+        for category in [ContentSizeCategory.extraLarge, .accessibilityLarge] {
+            for width in [341, 342, 390, 475, 476, 834] {
+                try measure(CGSize(width: width, height: 730), .desktop, production: true, category: category)
+            }
+        }
+        print("UIKit traffic, expanded and icon-only status controls passed at 6 widths and 2 font sizes")
     }
 
     private static func checkInvitationAndRouting() throws {
@@ -487,7 +493,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     }
 
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
-                                shortWindow: Bool = false) throws {
+                                shortWindow: Bool = false, category: ContentSizeCategory = .large) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let remote = Remote()
@@ -511,6 +517,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             metrics.reportedRate = .kbps2048
             remote.displayRate = .kbps2048
         }
+        metrics.rates = PCSessionRates(interval: 1.25, receivedBytes: category == .large ? 1550000 : 1249800, sentBytes: 150,
+                                       mediaBytes: 64000, decodedFrames: 30, acceptedFrames: 25)
         metrics.transport.record(seconds: 0.035, input: false)
         if mode == .desktop {
             metrics.transport.record(seconds: 0.021, input: true)
@@ -521,6 +529,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.metrics = metrics
         remote.ready = true
         let overlay = Desktop(remote: remote, checkMobileLayout: !production)
+            .environment(\.sizeCategory, category)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
             .environment(\.locale, Locale(identifier: "zh-Hans"))
@@ -566,6 +575,27 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             node.subviews.forEach(collect)
         }
         collect(root)
+        let sidePad = frames["pad"] != nil && size.height < 526 && size.width >= 542
+        let roomForRates = mode.displays && category <= .extraLarge &&
+            (shortWindow && size.width >= 596 ? size.width >= 716 : size.width >= (sidePad ? 804 : 476))
+        let stacked = mode.displays && category <= .extraLarge && !roomForRates && size.width >= (sidePad ? 598 : 342)
+        guard let meter = frames["statusButton"], let statusBar = frames["toolbar"],
+              statusBar.insetBy(dx: -1, dy: -1).contains(meter), meter.height >= 43,
+              let exit = frames["disconnect"], let collapse = frames["collapse"],
+              exit.width >= 43, collapse.width >= 43, meter.maxX <= exit.minX + 0.5,
+              exit.maxX <= collapse.minX + 0.5, bounds.insetBy(dx: -1, dy: -1).contains(collapse),
+              abs(meter.width - (roomForRates ? 164 : (stacked ? 76 : 44))) < 1,
+              (frames["statusSample"] != nil) == roomForRates,
+              (frames["statusTraffic"] != nil) == stacked,
+              ["statusSample", "statusTraffic"].allSatisfy({ name in
+                  guard let sample = frames[name] else { return true }
+                  return sample.height >= 20 && sample.width >= 40 && meter.insetBy(dx: -1, dy: -1).contains(sample)
+              }),
+              ["more", "actions", "keyboard", "pad", "quickInput", "pointingMode", "collapse", "disconnect"]
+                .allSatisfy({ frames[$0]?.intersects(meter.insetBy(dx: 1, dy: 1)) != true }) else {
+            throw Failure(detail: "Status button collided with another control at \(size) \(frames)")
+        }
+        if category != .large { return }
         if shortWindow {
             let failure = Failure(detail: "Short landscape \(size) \(frames)")
             let single = size.width >= 596
@@ -690,7 +720,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 let image = remote.frame
                 remote.frame = nil
                 try verifyCanvases(0, after: "display invalidation")
-                guard remote.desktopZoom == DesktopZoom() else { throw Failure(detail: "Prior crop survived invalidation") }
+                guard remote.desktopZoom == DesktopZoom(), remote.activeRateLabels == nil else {
+                    throw Failure(detail: "Prior crop or rates survived invalidation")
+                }
                 remote.frame = image
                 try verifyCanvases(1, after: "new frame")
                 remote.features = try PCFeatures(platform: "windows", capabilities: [])
