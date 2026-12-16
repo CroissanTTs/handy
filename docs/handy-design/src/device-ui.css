@@ -1,0 +1,89 @@
+/* Keep the art itself available as a large target. The secondary menu
+   provides the same action without adding another primary button. */
+.artButton{display:flex;align-items:center;justify-content:center;width:100%;height:100%;position:absolute;inset:0;border-radius:10px}
+.artButton:focus-visible{outline-offset:-1.5px}
+.artHint{pointer-events:none;position:absolute;right:0;top:1px;display:flex;align-items:center;gap:4px;background:var(--menu);border:1px solid var(--border);font-size:11px;border-radius:6px;color:var(--second);padding:5px 8px;opacity:0;transition:opacity var(--time)}
+.artButton:hover .artHint,.artButton:focus-visible .artHint{opacity:1}
+.deviceSummary .machineMeta{max-width:100%}.machineMeta>span:last-of-type{white-space:nowrap}
+.modelLink{color:var(--accent)}
+.peerVisual{display:inline-flex;align-items:center;justify-content:center;width:42px;flex:0 0 42px;overflow:visible}
+.peerVisual .hardware{width:46px;height:37px}
+.peerList .peerVisual{width:36px;flex-basis:36px}.peerList .peerVisual .hardware{width:40px;height:33px}
+.peerTitle .peerImage{border-radius:10px;padding:4px 0;display:grid;place-items:center}
+.peerTitle .peerImage:hover{background:var(--soft)}
+.peerTitle .peerVisual{width:112px}
+.peerTitle .peerVisual .hardware{width:114px;height:96px}
+.peerTitle .peerWords{display:flex;flex-direction:column;gap:6px;min-width:0}
+.peerTitle .peerWords h2{display:flex;align-items:center;gap:7px;font-size:20px}
+.peerTitle .changePeerLook{margin-left:auto;color:var(--muted)}
+.peerTitle .peerWords small{font-size:13px}
+.peerList .peerVisual .hardware{width:46px;height:42px}
+.peerList .rowItem{min-height:77px}
+.smallDesktop .peerList .rowItem{padding-inline:8px;gap:6px}
+.smallDesktop .peerTitle .peerVisual{width:81px}
+.smallDesktop .peerTitle .peerVisual .hardware{width:86px;height:72px}
+.localFoot .localIcon{width:44px;background:none;border:0}
+.localIcon .hardware{width:45px;height:32px}
+.sheetBody .peerVisual{width:30px;flex-basis:30px}.sheetBody .peerVisual .hardware{width:42px;height:31px}
+.appearanceSheet .sheet{width:780px}
+.lookLayout{display:grid;grid-template-columns:40% minmax(0,1fr);align-items:start;gap:22px}
+.lookPreview{display:flex;align-items:center;flex-direction:column;justify-content:center;gap:12px;text-align:center}
+.lookLayout .lookPreview{position:sticky;top:0;min-height:310px;align-self:start;background:var(--soft);border:1px solid var(--border);border-radius:12px;padding:18px 10px 21px}
+.lookDrawing{width:100%;max-width:440px;position:relative;display:grid;place-items:center}
+.lookDrawing .hardware{display:block;width:98%;height:auto}
+.lookPreview h3{font-size:18px;line-height:1.25}.lookPreview .finishHint,.lookPreview p{font-size:12px;line-height:1.55;color:var(--muted)}
+.finishZone{display:flex;align-items:center;flex-direction:column;justify-content:center;gap:5px}
+.finishes{display:flex;justify-content:center}
+.finishChoice{display:flex;align-items:center;justify-content:center;width:34px;height:35px;border-radius:50%}
+.finishChoice span{display:block;width:21px;height:21px;box-shadow:inset 0 0 0 1px #18181b27;border-radius:50%}
+.finishChoice[aria-pressed=true] span{outline:2px solid var(--accent);outline-offset:2px}
+.touch .finishChoice{width:37px;height:42px}
+.lookAuto{display:flex;align-items:center;text-align:left;padding:11px 15px;width:100%;gap:13px;border-radius:10px;margin-bottom:10px;min-height:58px;border:1px solid var(--border)}
+.lookAuto>span{display:flex;flex:1;flex-direction:column;gap:4px}.lookAuto .ic{color:var(--muted)}
+.lookGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.modelTile{display:flex;align-items:center;justify-content:center;flex-direction:column;background:var(--soft);border:1px solid var(--border);border-radius:9px;position:relative;padding:9px 4px 7px;gap:5px}
+.modelTile>span{height:53px;width:98%;display:grid;place-items:center}
+.modelTile>span .hardware{height:53px;width:95%}
+.modelTile b{font-size:12px;font-weight:560;letter-spacing:-.15px;line-height:1.3}
+.modelTile>.ic{color:var(--accent);position:absolute;right:7px;top:6px}
+.modelTile:hover,.lookAuto:hover{background:var(--hover)}
+.modelTile.chosen,.lookAuto.chosen{border-color:var(--accent);background:var(--tint)}
+.modelTile.chosen b,.lookAuto.chosen .ic,.lookAuto.chosen b{color:var(--accent)}
+.catalogSheet .sheet{width:850px}.catalogSheet .sheetBody{padding-top:0}
+.catalogTabs{position:sticky;top:0;z-index:3;box-shadow:0 0 0 6px var(--menu)}
+.modelSections{padding-inline:2px}.modelSections h3{display:flex;align-items:center;gap:10px;font-size:16px;margin:20px 0 11px}
+.modelSections h3 small{color:var(--muted)}
+.catalogSheet .lookGrid{grid-template-columns:repeat(5,minmax(0,1fr))}
+.catalogSheet .modelTile>span,.catalogSheet .modelTile>span .hardware{height:72px}
+.catalogSheet .modelTile{padding:13px 5px 11px}.catalogSheet .modelTile b{font-size:13px}
+.sampleSheet .sheet{width:512px}
+.singleLook .lookDrawing{margin-bottom:4px}.singleLook p{font-size:13px}
+.touch.tablet .lookLayout{grid-template-columns:39% minmax(0,1fr);gap:16px}
+.touch.tablet .lookLayout .finishChoice{width:33px}
+.phone.tallDevice .lookLayout{display:flex;flex-direction:column;gap:12px}
+.phone.tallDevice .lookLayout .lookPreview{position:relative;width:100%;min-height:0;gap:6px;padding:9px 6px}
+.phone.tallDevice .lookDrawing{max-width:245px}.phone.tallDevice .lookLayout .lookDrawing{max-width:185px}
+.phone .lookPreview h3{font-size:15px}.phone .lookOptions{width:100%}
+.phone .lookGrid,.phone .catalogSheet .lookGrid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.phone .modelTile,.phone .catalogSheet .modelTile{padding:8px 3px}.phone .modelTile b,.phone .catalogSheet .modelTile b{font-size:11px}
+.phone .modelTile>span,.phone .modelTile>span .hardware,.phone .catalogSheet .modelTile>span,.phone .catalogSheet .modelTile>span .hardware{height:49px}
+.phone .sheetBody .catalogTabs button{padding:0 7px;font-size:12px}
+.phone .lookAuto{font-size:13px;padding:9px;min-height:48px}
+.phone .finishZone{gap:1px}
+.phone .lookPreview .finishHint{font-size:11px}
+.smallCanvas.phone .finishChoice{width:32px}
+.smallCanvas.phone.tallDevice .lookGrid,.smallCanvas.phone.tallDevice .catalogSheet .lookGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.smallCanvas.phone .sheetBody .catalogTabs button{padding:0 4px}
+.flatDevice.phone .catalogSheet .lookGrid{grid-template-columns:repeat(5,minmax(0,1fr))}
+.flatDevice.phone .lookLayout{gap:14px;grid-template-columns:40% minmax(0,1fr)}
+.flatDevice.phone .lookLayout .lookPreview{min-height:0;padding:6px;gap:2px}
+.flatDevice.phone .lookDrawing .hardware{height:91px}.flatDevice.phone .finishChoice{height:33px;width:27px}
+.flatDevice.phone .finishChoice span{width:17px;height:17px}
+.flatDevice.phone .lookLayout .finishHint,.flatDevice.phone .lookLayout .finishZone>small{display:none}
+.flatDevice.phone .singleLook{gap:4px}
+.flatDevice.phone .lookGrid{gap:6px}.flatDevice.phone .lookAuto{margin-bottom:7px}
+.flatDevice.phone .modelTile b{font-size:11px}
+.veryFlat.phone .catalogSheet .lookGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.veryFlat.phone .lookGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.veryFlat.phone .lookDrawing .hardware{height:76px}
+.veryFlat.phone .finishChoice{width:25px}

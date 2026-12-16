@@ -1,0 +1,699 @@
+[
+  {
+    "name": "win-landscape-dark",
+    "platform": "win",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "win-landscape-light",
+    "platform": "win",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "mac-landscape-dark",
+    "platform": "mac",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1180,
+    "height": 760
+  },
+  {
+    "name": "mac-landscape-light",
+    "platform": "mac",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1180,
+    "height": 760
+  },
+  {
+    "name": "ios-landscape-dark",
+    "platform": "ios",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 852,
+    "height": 393
+  },
+  {
+    "name": "ios-landscape-light",
+    "platform": "ios",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 852,
+    "height": 393
+  },
+  {
+    "name": "ios-portrait-dark",
+    "platform": "ios",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 393,
+    "height": 852
+  },
+  {
+    "name": "ios-portrait-light",
+    "platform": "ios",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 393,
+    "height": 852
+  },
+  {
+    "name": "android-landscape-dark",
+    "platform": "android",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 892,
+    "height": 412
+  },
+  {
+    "name": "android-landscape-light",
+    "platform": "android",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 892,
+    "height": 412
+  },
+  {
+    "name": "android-portrait-dark",
+    "platform": "android",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 412,
+    "height": 892
+  },
+  {
+    "name": "android-portrait-light",
+    "platform": "android",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 412,
+    "height": 892
+  },
+  {
+    "name": "harmony-landscape-dark",
+    "platform": "harmony",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 864,
+    "height": 400
+  },
+  {
+    "name": "harmony-landscape-light",
+    "platform": "harmony",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 864,
+    "height": 400
+  },
+  {
+    "name": "harmony-portrait-dark",
+    "platform": "harmony",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 400,
+    "height": 864
+  },
+  {
+    "name": "harmony-portrait-light",
+    "platform": "harmony",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 400,
+    "height": 864
+  },
+  {
+    "name": "ipad-landscape-dark",
+    "platform": "ipad",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1180,
+    "height": 820
+  },
+  {
+    "name": "ipad-landscape-light",
+    "platform": "ipad",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1180,
+    "height": 820
+  },
+  {
+    "name": "ipad-portrait-dark",
+    "platform": "ipad",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 820,
+    "height": 1180
+  },
+  {
+    "name": "ipad-portrait-light",
+    "platform": "ipad",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 820,
+    "height": 1180
+  },
+  {
+    "name": "droidpad-landscape-dark",
+    "platform": "droidpad",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "name": "droidpad-landscape-light",
+    "platform": "droidpad",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "name": "droidpad-portrait-dark",
+    "platform": "droidpad",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 800,
+    "height": 1280
+  },
+  {
+    "name": "droidpad-portrait-light",
+    "platform": "droidpad",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 800,
+    "height": 1280
+  },
+  {
+    "name": "matepad-landscape-dark",
+    "platform": "matepad",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1350,
+    "height": 900
+  },
+  {
+    "name": "matepad-landscape-light",
+    "platform": "matepad",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1350,
+    "height": 900
+  },
+  {
+    "name": "matepad-portrait-dark",
+    "platform": "matepad",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 900,
+    "height": 1350
+  },
+  {
+    "name": "matepad-portrait-light",
+    "platform": "matepad",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 900,
+    "height": 1350
+  },
+  {
+    "name": "windows-look",
+    "platform": "win",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "share",
+    "width": 1200,
+    "height": 760,
+    "example": true
+  },
+  {
+    "name": "windows-server",
+    "platform": "win",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1200,
+    "height": 760,
+    "model": "server",
+    "example": true
+  },
+  {
+    "name": "windows-android",
+    "platform": "win",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "access",
+    "width": 1200,
+    "height": 760,
+    "peer": "android",
+    "example": true
+  },
+  {
+    "name": "windows-fold",
+    "platform": "win",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "access",
+    "width": 1200,
+    "height": 760,
+    "peer": "fold",
+    "example": true
+  },
+  {
+    "name": "mac-iphone",
+    "platform": "mac",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "access",
+    "width": 1180,
+    "height": 760,
+    "peer": "iphone",
+    "example": true
+  },
+  {
+    "name": "mac-ipad",
+    "platform": "mac",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "access",
+    "width": 1180,
+    "height": 760,
+    "peer": "ipad",
+    "example": true
+  },
+  {
+    "name": "mac-look",
+    "platform": "mac",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "share",
+    "width": 1180,
+    "height": 760,
+    "example": true
+  },
+  {
+    "name": "mac-imac",
+    "platform": "mac",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "share",
+    "width": 1180,
+    "height": 760,
+    "model": "imac",
+    "example": true
+  },
+  {
+    "name": "ios-neo",
+    "platform": "ios",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "devices",
+    "width": 393,
+    "height": 852,
+    "model": "neo",
+    "example": true
+  },
+  {
+    "name": "ipad-studio",
+    "platform": "ipad",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "devices",
+    "width": 1180,
+    "height": 820,
+    "model": "macstudio",
+    "example": true
+  },
+  {
+    "name": "android-access-none",
+    "platform": "android",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "files",
+    "width": 412,
+    "height": 892,
+    "scope": "none"
+  },
+  {
+    "name": "android-access-read",
+    "platform": "android",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "files",
+    "width": 412,
+    "height": 892,
+    "scope": "read"
+  },
+  {
+    "name": "android-access-folder",
+    "platform": "android",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "files",
+    "width": 412,
+    "height": 892,
+    "scope": "folder"
+  },
+  {
+    "name": "android-access-write",
+    "platform": "android",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "files",
+    "width": 412,
+    "height": 892,
+    "scope": "write"
+  },
+  {
+    "name": "windows-sharing",
+    "platform": "win",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "share",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "windows-qr",
+    "platform": "win",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "share",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "windows-approval",
+    "platform": "win",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "approval",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "windows-permissions",
+    "platform": "win",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "access",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "windows-files",
+    "platform": "win",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "files",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "windows-dual",
+    "platform": "win",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "session",
+    "width": 1200,
+    "height": 760
+  },
+  {
+    "name": "mac-files",
+    "platform": "mac",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "files",
+    "width": 1180,
+    "height": 760
+  },
+  {
+    "name": "mac-shortcuts",
+    "platform": "mac",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "combos",
+    "width": 1180,
+    "height": 760
+  },
+  {
+    "name": "mac-session",
+    "platform": "mac",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "session",
+    "width": 1180,
+    "height": 760
+  },
+  {
+    "name": "android-view",
+    "platform": "android",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "session",
+    "width": 892,
+    "height": 412
+  },
+  {
+    "name": "android-mouse",
+    "platform": "android",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "mouse",
+    "width": 412,
+    "height": 892
+  },
+  {
+    "name": "android-keyboard",
+    "platform": "android",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "session",
+    "width": 412,
+    "height": 892
+  },
+  {
+    "name": "android-keys",
+    "platform": "android",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "shortcuts",
+    "width": 892,
+    "height": 412
+  },
+  {
+    "name": "android-files",
+    "platform": "android",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "files",
+    "width": 892,
+    "height": 412
+  },
+  {
+    "name": "ios-touch",
+    "platform": "ios",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "session",
+    "width": 393,
+    "height": 852
+  },
+  {
+    "name": "ios-hand",
+    "platform": "ios",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "mouse",
+    "width": 393,
+    "height": 852
+  },
+  {
+    "name": "ios-landscape",
+    "platform": "ios",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "session",
+    "width": 852,
+    "height": 393
+  },
+  {
+    "name": "ios-draft",
+    "platform": "ios",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "session",
+    "width": 393,
+    "height": 852
+  },
+  {
+    "name": "ios-files",
+    "platform": "ios",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "files",
+    "width": 393,
+    "height": 852
+  },
+  {
+    "name": "harmony-calibration",
+    "platform": "harmony",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "calibrate",
+    "width": 400,
+    "height": 864
+  },
+  {
+    "name": "harmony-input",
+    "platform": "harmony",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "input",
+    "width": 400,
+    "height": 864
+  },
+  {
+    "name": "harmony-display",
+    "platform": "harmony",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "view",
+    "width": 864,
+    "height": 400
+  },
+  {
+    "name": "harmony-voice",
+    "platform": "harmony",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "voice",
+    "width": 400,
+    "height": 864
+  },
+  {
+    "name": "harmony-control",
+    "platform": "harmony",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "session",
+    "width": 400,
+    "height": 864
+  },
+  {
+    "name": "ipad-display",
+    "platform": "ipad",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "view",
+    "width": 1180,
+    "height": 820
+  },
+  {
+    "name": "ipad-session",
+    "platform": "ipad",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "session",
+    "width": 1180,
+    "height": 820
+  },
+  {
+    "name": "ipad-portrait",
+    "platform": "ipad",
+    "theme": "light",
+    "orientation": "portrait",
+    "scene": "session",
+    "width": 820,
+    "height": 1180
+  },
+  {
+    "name": "matepad-files",
+    "platform": "matepad",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "files",
+    "width": 1350,
+    "height": 900
+  },
+  {
+    "name": "matepad-mouse",
+    "platform": "matepad",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "mouse",
+    "width": 900,
+    "height": 1350
+  },
+  {
+    "name": "matepad-shortcuts",
+    "platform": "matepad",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "combos",
+    "width": 900,
+    "height": 1350
+  },
+  {
+    "name": "droidpad-tools",
+    "platform": "droidpad",
+    "theme": "dark",
+    "orientation": "landscape",
+    "scene": "shortcuts",
+    "width": 1280,
+    "height": 800
+  },
+  {
+    "name": "droidpad-files",
+    "platform": "droidpad",
+    "theme": "dark",
+    "orientation": "portrait",
+    "scene": "files",
+    "width": 800,
+    "height": 1280
+  },
+  {
+    "name": "droidpad-preferences",
+    "platform": "droidpad",
+    "theme": "light",
+    "orientation": "landscape",
+    "scene": "settings",
+    "width": 1280,
+    "height": 800
+  }
+]

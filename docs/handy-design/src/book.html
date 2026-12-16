@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Handy · 多端界面设计</title>
+<style>
+@font-face{font-family:Manrope;font-weight:200 800;src:url(../assets/manrope.woff2) format('woff2')}
+@page{size:1600px 1040px;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}body{font-family:Manrope,'PingFang SC','Noto Sans SC','Microsoft YaHei UI',sans-serif;background:#191a1c;print-color-adjust:exact;-webkit-print-color-adjust:exact;text-rendering:optimizeLegibility}
+main{width:1600px}article{width:1600px;height:1040px;position:relative;isolation:isolate;--ground:#262729;--fg:#f3f2ed;--sub:#bebebb;--accent:#ffb45f;--line:#424346;--quiet:#939599;background:var(--ground);color:var(--fg);overflow:hidden;break-inside:avoid}
+article:not(:last-child){break-after:page}
+.light{--ground:#EDEBE5;--fg:#212220;--sub:#585a56;--accent:#a94320;--line:#cfccc5;--quiet:#6d6f69}
+header,footer{position:absolute;left:68px;right:68px;display:flex;align-items:center;justify-content:space-between}
+header{top:36px;border-bottom:1px solid var(--line);padding-bottom:22px;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:830;font-size:30px;line-height:1;letter-spacing:-1px}
+.brand svg{color:var(--accent);width:30px;height:30px}
+.brand em{font-size:18px;font-weight:530;font-style:normal;letter-spacing:0;color:var(--sub);margin-left:14px;border-left:1px solid var(--line);padding:3px 0 3px 22px}
+.folio{font-size:17px;color:var(--quiet);display:flex;gap:15px;align-items:center;font-weight:580;letter-spacing:.8px}
+.folio i{display:block;height:1px;width:34px;background:var(--quiet)}.folio b{color:var(--fg)}
+footer{bottom:29px;font-size:16px;letter-spacing:.2px;color:var(--quiet)}
+footer span{display:flex;align-items:center;gap:9px}footer i{height:10px;width:10px;background:var(--accent);display:inline-block;border-radius:2px}
+h1,h2,h3,p,figure{margin:0}h1{font-weight:670;font-size:42px;letter-spacing:-1.4px;line-height:1.24}
+p{font-size:20px;line-height:1.75;color:var(--sub);font-weight:460}
+.subtitle{position:absolute;left:68px;top:128px;right:68px;display:flex;align-items:baseline;gap:32px}
+.subtitle p{font-size:19px}
+.stage{position:absolute;inset:206px 68px 75px;display:flex;align-items:center;justify-content:space-around;gap:30px}
+figure{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;position:relative;flex:none}
+figure img{width:100%;height:auto;display:block}
+.screen{box-shadow:0 15px 30px #05060729,0 1.5px 4px #0909091a,0 0 0 1px #99989966;border-radius:13px;overflow:hidden;background:#202123;flex:none}
+.screen.mac{border-radius:16px}
+.screen.tablet,.screen.phone{border-radius:27px;border:9px solid #101113;outline:1px solid #757578;outline-offset:0}
+.screen.phone{border-radius:35px;border-width:7px}
+.screen.ios{border-radius:42px}.screen.ipad{border-radius:24px}
+figcaption{font-size:18px;font-weight:580;letter-spacing:.1px;color:var(--fg);display:flex;align-items:center;gap:13px;line-height:1.3;height:25px}
+figcaption small{font-size:16px;font-weight:470;color:var(--sub)}
+.cover .stage{inset:149px 64px 79px;justify-content:space-between;gap:24px}
+.cover header{height:82px;align-items:center;padding-bottom:26px}
+.cover .brand{font-size:46px;gap:13px;letter-spacing:-1.8px}
+.cover .brand svg{width:46px;height:46px}.cover .brand em{font-size:23px;font-weight:550;margin-left:19px;padding:5px 0 5px 27px}
+.palette{display:flex;gap:28px;color:var(--sub);font-size:17px}
+.palette span{display:flex;gap:10px;align-items:center}
+.palette span i{width:23px;height:23px;border-radius:50%;display:inline-block;background:linear-gradient(90deg,#1b1c1e 50%,#ffb45f 50%);box-shadow:0 0 0 1px var(--line)}
+.palette span+span i{background:linear-gradient(90deg,#fcfbf8 50%,#a94320 50%)}
+.cover .screen{border-radius:14px}.cover .screen.phone{border-radius:42px}
+.feature .stage{inset:124px 68px 79px;gap:54px;justify-content:space-between}
+.feature aside{flex:1;max-width:322px;display:flex;flex-direction:column;align-items:flex-start;gap:26px}
+.feature h1{font-size:42px}.feature h1 span{display:block;color:var(--accent);letter-spacing:.02em;font-weight:675;font-size:18px;margin-bottom:16px}
+.feature aside>p{font-size:19px}
+ol{list-style:none;margin:10px 0 0;padding:0;counter-reset:item;width:100%}
+li{margin-bottom:22px;display:flex;align-items:flex-start;gap:14px;color:var(--sub);line-height:1.6;font-size:18px;padding-top:16px;border-top:1px solid var(--line)}
+li:before{counter-increment:item;content:'0'counter(item);font-size:16px;color:var(--accent);font-weight:650;line-height:1.85}
+li:last-child{margin-bottom:0}
+.feature figcaption{justify-content:space-between;width:100%;margin-top:2px}
+.phones .stage{justify-content:space-evenly}
+.phones .screen.phone{border-radius:35px}
+.tablets .stage{gap:24px;justify-content:space-between}
+.tablets .screen.tablet{border-radius:21px;border-width:7px}
+.paired .stage{justify-content:space-around;gap:53px}
+.stack .stage{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;column-gap:46px;row-gap:25px;align-items:center;justify-items:center}
+.stack .screen.phone{border-radius:34px}
+.stack figure{gap:13px}.stack aside{width:630px}
+.stack li{font-size:19px;margin-bottom:16px}
+.sideBy .stage{justify-content:space-between;gap:42px}
+.crop{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:17px;box-shadow:0 9px 20px #0001}
+.crop img{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}
+.panelLabel{color:var(--accent);font-weight:650;font-size:17px}
+.specs .stage{display:grid;grid-template-columns:1fr 1fr;gap:48px}
+.toneSpec{background:var(--ground);color:var(--fg);height:522px;align-self:start;padding:35px 38px 30px;border-radius:18px;border:1px solid var(--line)}
+.toneSpec.dark{--ground:#1b1c1e;--fg:#f1f0ed;--sub:#c2c1be;--line:#363739;--accent:#ffb45f}
+.toneSpec.light{--ground:#fcfbf8;--fg:#222321}
+.toneSpec h2{font-weight:620;font-size:26px;line-height:1.25;margin-bottom:31px;display:flex;justify-content:space-between;align-items:center}
+.toneSpec .demoBtn{font-size:17px;font-weight:620;line-height:1;padding:17px 24px;background:var(--accent);color:var(--ground);border-radius:9px}
+.sw{display:flex;align-items:center;border-top:1px solid var(--line);height:73px;color:var(--sub);gap:20px;font-size:19px}
+.sw i{width:52px;height:36px;display:block;border:1px solid #88888844;border-radius:6px}
+.sw b{font-size:17px;letter-spacing:.4px;margin-left:auto;font-weight:570;font-variant-numeric:tabular-nums}
+.rules{grid-column:1/3;display:flex;gap:52px;border-top:1px solid var(--line);padding-top:26px;justify-content:space-between}
+.rules section{flex:1}.rules p{font-size:18px}.rules h3{font-weight:640;font-size:21px;margin-bottom:10px}
+.productSeries .stage{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;gap:14px 30px}
+.macSeries .stage{grid-template-columns:repeat(5,1fr)}
+.productSeries figure{width:100%;gap:21px;min-width:0}
+.productSeries img{height:205px;object-fit:contain;width:100%}
+.macSeries img{height:170px}
+.productSeries figcaption{font-size:20px;line-height:1.4}
+.productSeries small{margin-top:-12px;font-size:15px;color:var(--sub)}
+.identityPage .stage{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:416px 268px;gap:38px;align-content:center}
+.identityPage figure{height:100%;width:100%;gap:38px}
+.identityPage .word{border-radius:22px}.identityPage .word figcaption{color:inherit}
+.identityPage .word img{max-width:407px}
+.identityPage .word.graphite{background:#1b1c1e;color:#ffb45f}
+.identityPage .word.ivory{background:#fcfbf8;color:#a94320}
+.identityPage .apps{display:flex;align-items:flex-end;justify-content:center;gap:42px;height:139px}
+.identityPage .apps img{width:128px;height:auto}
+.identityPage .sizes img{width:auto}
+.identityPage .sizes{gap:33px;padding-bottom:18px}
+.identityPage .application{border-top:1px solid var(--line);justify-content:center;gap:25px}
+</style>
+</head>
+<body>
+<main id="book"></main>
+<script src="../assets/mark.js"></script>
+<script>
+const badge=mark(32);
+let pages=[];
+const fig=(name,width,title,desc='',cls='')=>{
+ const platform=name.split('-')[0];
+ const surface=({android:'phone',ios:'phone ios',harmony:'phone',ipad:'tablet ipad',droidpad:'tablet',matepad:'tablet',mac:'mac'})[platform]||'';
+ return `<figure><div class="screen ${surface} ${cls}" style="width:${width}px"><img src="../previews/screens/${name}.png" alt="${title}"></div><figcaption>${title}<small>${desc}</small></figcaption></figure>`
+};
+const list=notes=>'<ol>'+notes.map(txt=>'<li>'+txt+'</li>').join('')+'</ol>';
+const add=(section,tone,style,title,lead,markup)=>pages.push({section,tone,style,title,lead,markup});
+const feature=(section,tone,heading,label,desc,notes,screenshot,width,caption,detail)=>{
+ add(section,tone,'feature','','',`<aside><h1><span>${label}</span>${heading}</h1><p>${desc}</p>${list(notes)}</aside>${fig(screenshot,width,caption,detail)}`)
+};
+add('多端界面设计','dark','cover','','',
+ fig('win-landscape-dark',1074,'Windows','我的电脑 · 石墨琥珀')+fig('ios-portrait-light',328,'iPhone','我的电脑 · 暖白陶橙'));
+feature('桌面端','dark','连接远程电脑','Windows','选中一台电脑，再决定要打开桌面，还是只传输文件。',[
+ '设备图只标识机型。未连接前不会展示对方的真实桌面。',
+ '点主按钮连接桌面，展开右侧箭头可选「仅显示」。',
+ '电脑离线时，连接按钮会变为「重新检测」。'
+],'win-landscape-dark',1090,'我的电脑','1200 × 760');
+feature('桌面端','light','在 Mac 上连接','macOS','同一套设备列表与连接方式，窗口操作保留在左上角。',[
+ '搜索可匹配设备名称和地址。选择列表行不会直接进入会话。',
+ '设备已配对和当前在线分别判断。首次连接需在对端核对请求。',
+ '输入文字使用本机输入法。快捷操作按目标系统映射。'
+],'mac-landscape-light',1090,'我的电脑','1180 × 760');
+feature('共享与授权','dark','按需扫码配对','Windows  /  macOS','默认收起配对二维码。日常只显示本机信息、接入请求和当前连接。',[
+ '需要配对时，点「共享本机」中的「扫码配对」。',
+ '手机和平板从「添加电脑」进入扫码。也可查找附近设备或手动输入地址。',
+ '收起弹窗或离开页面后，二维码重新隐藏。'
+],'windows-sharing',1090,'共享本机','接收开启，未展示二维码');
+add('共享与授权','light','sideBy','按设备记住文件权限','开启一次即可。可先选范围再授权，之后随时能在被控电脑上关闭。',
+ `<figure><div class="crop" style="width:422px;height:596px"><img style="width:1200px" src="../previews/screens/windows-approval.png" alt="核对请求"></div><figcaption>首次批准<small>文件开关已打开的示例</small></figcaption></figure>`+
+ fig('windows-permissions',988,'设备与权限','全部文件、只读或仅传输目录'));
+add('共享与授权','light','phones','对方能看到什么','同一台手机在四种权限下的文件页。只有被控电脑能修改授权，手机不需要逐次申请。',
+ fig('android-access-none',324,'关闭','隐藏文件与路径')+fig('android-access-read',324,'只读','可浏览和下载')+
+ fig('android-access-folder',324,'仅传输目录','限定目录内收发')+fig('android-access-write',324,'全部文件','账户权限内收发'));
+add('文件传输','dark','paired','在目标文件夹里操作','始终显示电脑、当前位置和文件权限。可多选下载，也可把本地文件上传到当前目录。',
+ fig('windows-files',1055,'Windows','一次下载多份文件')+fig('ios-files',325,'iOS','查看目录与选择文件'));
+add('手机 · 竖屏','light','phones','一台电脑，三种用法','进入桌面之前就能选择独立鼠标或文件。竖屏会话把常用控制放在画面下方。',
+ fig('android-portrait-dark',329,'Android','选择电脑')+fig('ios-touch',329,'iOS','画面与控制')+fig('harmony-input',329,'鸿蒙','输入方式'));
+add('手机 · 横屏','dark','stack','为画面保留高度','常用工具留在顶栏。仅显示时隐藏输入工具，全屏后通过右侧把手恢复。',
+ fig('android-view',683,'Android','显示与控制')+fig('ios-landscape',683,'iOS','浅色工具栏')+fig('harmony-display',683,'鸿蒙','仅显示')+
+ '<aside>'+list(['单指移动指针，轻点左键，双指轻点右键。','双指上下滑动滚动页面，双指捏合只缩放本地画面。','按稳约 180 毫秒出现双圈，再移动开始拖拽。触感由真机与系统设置决定。'])+'</aside>');
+add('输入','light','phones','即时输入与整段发送','本地输入法确认后直接上屏。需要整理的长文字和语音先进入草稿，确认后再发送。',
+ fig('android-keyboard',330,'Android','虚拟键盘与功能键')+fig('ios-draft',330,'iOS','批量输出')+fig('harmony-voice',330,'鸿蒙','语音输入'));
+add('独立鼠标','dark','phones','手机单独做鼠标','无需先开视频。触控板、倾斜摇杆、桌面平移和遥控器共用一块大面积操作区。',
+ fig('android-mouse',330,'Android','触控板')+fig('harmony-calibration',330,'鸿蒙','选择平板画面并校准')+fig('ios-hand',330,'iOS','校准完成'));
+add('平板 · 竖屏','light','tablets','按任务使用纵向空间','控制桌面时，上方显示画面，下方放手势区。文件和组合操作保留侧栏。',
+ fig('ipad-portrait',474,'iPadOS','远程桌面')+fig('droidpad-files',450,'Android','文件传输')+fig('matepad-shortcuts',462,'鸿蒙','快捷操作'));
+feature('平板 · 横屏','dark','画面优先','iPadOS','连接后隐藏设备导航。输入和快捷键进入顶栏，右下角的远端任务栏保持可见。',[
+ '默认保持电脑分辨率，完整显示有效画面。',
+ '本页展示选择「临时适配窗口」后的设计效果。退出时应恢复原分辨率。',
+ '全屏时只留侧边把手，轻点恢复工具栏。'
+],'ipad-session',1060,'iPadOS','1180 × 820 · 临时适配');
+feature('平板 · 横屏','light','随用随开的工具','Android','临时面板贴近触发位置，无需离开远程会话。',[
+ '快捷键分常用、按键、组合，组合步骤在「快捷操作」页编辑。',
+ '自动均衡与清晰、流畅偏好都在「画面」里。',
+ '点状态读数查看上下行、累计流量和刷新率。'
+],'droidpad-tools',1090,'Android 平板','1280 × 800 · 快捷键');
+feature('平板 · 横屏','dark','保留完整路径','鸿蒙','横屏可以同时显示电脑、目录、文件大小和修改时间。',[
+ '点上级或路径中的目录名切换位置。',
+ '左侧多选，底部确认下载数量。上传按钮作用于当前目录。',
+ '传输记录独立显示进度和保存状态。'
+],'matepad-files',1090,'鸿蒙平板','1350 × 900 · 文件传输');
+const theme=(name,mode,swatches)=>`<section class="toneSpec ${mode}"><h2>${name}<span class="demoBtn">连接桌面</span></h2>${swatches.map(([label,h])=>`<div class="sw"><i style="background:#${h}"></i>${label}<b>#${h}</b></div>`).join('')}</section>`;
+add('视觉规范','light','specs','同一品牌，两套配色','状态同时用图标与文字表达。强调色留给主操作、选中项和焦点。',
+ theme('石墨琥珀','dark',[['工作区','1B1C1E'],['侧栏','151618'],['主文字','F1F0ED'],['次要文字','A2A3A6'],['主操作','FFB45F']])+
+ theme('暖白陶橙','light',[['工作区','FCFBF8'],['侧栏','F2F0EB'],['主文字','222321'],['次要文字','686A67'],['主操作','A94320']])+
+ `<div class="rules"><section><h3>文字</h3><p>英文与数字用 Manrope。中文采用平台中文字体。字号按任务密度和系统设置调整。</p></section><section><h3>留白与触控</h3><p>以 4 为间距基数。常用触控目标优先预留 44 至 48 个逻辑单位，紧凑工具栏保留独立热区。</p></section><section><h3>来源与边界</h3><p>布局参考 Fluent 2、Files 和 LocalSend。图标来自 Lucide。画面、授权、数据与输入均为模拟。</p></section></div>`);
+add('品牌标志','light','identityPage','两块屏幕，一个指针','前后错开的屏幕表示设备协作。前屏留白形成鼠标箭头。', 
+ ['graphite','ivory'].map((t,i)=>`<figure class="word ${t}"><img src="../assets/brand/wordmark-${t}.svg" alt="Handy"><figcaption>${i?'暖白陶橙':'石墨琥珀'}</figcaption></figure>`).join('')+
+ `<figure class="application"><div class="apps">${['graphite','ivory','clay'].map(k=>`<img src="../assets/brand/app-${k}.svg" alt="应用图标">`).join('')}</div><figcaption>应用图标<small>石墨、暖白、陶橙</small></figcaption></figure>
+ <figure class="application"><div class="apps sizes">${[16,20,24,32,48,64,96].map(n=>`<img src="../assets/handy${n<25?'-small':''}.svg" style="width:${n}px" alt="${n} px">`).join('')}</div><figcaption>小尺寸适配<small>16、20、24 像素使用简化轮廓</small></figcaption></figure>`);
+const series=rows=>rows.map(([key,title,desc])=>`<figure><img src="../assets/devices/svg/${key}.svg" alt="${title}"><figcaption>${title}</figcaption><small>${desc}</small></figure>`).join('');
+add('设备外观','dark','productSeries','Windows 与服务器','缺少机型信息时显示通用轮廓。点击电脑插画可以更改外观。',series([
+ ['pc','Windows 电脑','通用外观'],['tower','Windows 台式机','独立机箱'],['laptop','Windows 笔记本','转轴与键盘'],['aio','Windows 一体机','一体式屏幕与音箱'],
+ ['convertible','Windows 二合一','可拆卸键盘'],['winpad','Windows 平板','横屏与触控笔'],['winmini','Windows 迷你主机','紧凑机箱'],['server','机架式服务器','机架与硬盘位']
+]));
+add('设备外观','light','productSeries macSeries','Mac 系列','通用 Mac、桌面主机与一体机分别绘制。颜色由用户选择。',series([
+ ['mac','Mac','通用外观'],['macstudio','Mac Studio','高机身'],['macpro','Mac Pro','塔式机箱'],['mini','Mac mini','小型机身'],['imac','iMac','彩色一体机'],
+ ['imacpro','iMac Pro','深色一体机'],['book','MacBook','经典外观'],['air','MacBook Air','轻薄机身'],['pro','MacBook Pro','宽屏与深色键区'],['neo','MacBook Neo','彩色机身与键盘']
+]));
+add('设备外观','dark','productSeries','手机、平板与通用设备','设备列表优先展示轮廓。选中一台设备后，再看细节和权限。',series([
+ ['android','Android 手机','居中前置镜头'],['iphone','iPhone','胶囊形开孔'],['fold','折叠屏手机','半展开与跨屏图案'],['harmony','鸿蒙手机','圆角机身'],
+ ['ipad','iPad','宽幅屏幕'],['droidpad','Android 平板','横向长屏'],['matepad','鸿蒙平板','手写笔'],['unknown','通用电脑','系统待确认']
+]));
+feature('设备与权限','dark','辨认授权设备','Windows  /  macOS','左侧小图用于快速辨认，右侧大图确认当前选择。',[
+ '安卓手机、iPhone、折叠屏和 iPad 使用不同外观。',
+ '点击设备图或铅笔修改外观。更换图片不会改变设备的权限。',
+ '在控制端预览中，可展开或合上折叠屏，文件范围始终跟随同一设备。'
+],'windows-fold',1090,'设备与权限','折叠屏手机 · 仅传输目录');
+const digits=n=>('0'+n).slice(-2);
+document.querySelector('#book').innerHTML=pages.map((p,i)=>`<article class="${p.tone} ${p.style}"><header><div class="brand">${badge}Handy<em>${p.section}</em></div>${i?`<div class="folio"><b>${digits(i+1)}</b><i></i>${digits(pages.length)}</div>`:'<div class="palette"><span><i></i>石墨琥珀</span><span><i></i>暖白陶橙</span></div>'}</header>${p.title?`<div class="subtitle"><h1>${p.title}</h1><p>${p.lead}</p></div>`:''}<div class="stage">${p.markup}</div><footer><span><i></i>${i?'Handy　/　多端界面设计':'Windows　 macOS　 iOS　 iPadOS　 Android　 鸿蒙'}</span><span>${i?'设计预览　·　模拟数据':'设计预览　 /　 2.0'}</span></footer></article>`).join('');
+</script>
+</body>
+</html>
