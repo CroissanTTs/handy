@@ -1,0 +1,237 @@
+{
+  "groups": {
+    "win": "Windows",
+    "mac": "Mac",
+    "phone": "手机",
+    "tablet": "平板",
+    "other": "通用"
+  },
+  "finishes": {
+    "iron": ["曜石黑", "#474a50"],
+    "silver": ["银色", "#d2d3d4"],
+    "steel": ["雾蓝灰", "#8193a6"],
+    "graphite": ["深空黑色", "#55575d"],
+    "cream": ["星光色", "#e4d8c5"],
+    "sky": ["天蓝色", "#bbcfe1"],
+    "midnight": ["午夜色", "#3c495c"],
+    "mint": ["绿色", "#a8d6c8"],
+    "blush": ["粉色", "#f3b5b5"],
+    "blue": ["蓝色", "#adcbe5"],
+    "orange": ["橙色", "#f1ae8b"],
+    "butter": ["黄色", "#eed285"],
+    "violet": ["紫色", "#c7b6df"],
+    "rose": ["玫瑰金色", "#d9ad9d"],
+    "citron": ["柑橘黄色", "#e6ec97"],
+    "pink": ["桃粉色", "#e6c1c9"],
+    "indigo": ["靛蓝色", "#555b80"]
+  },
+  "models": {
+    "pc": {
+      "title": "Windows 电脑",
+      "group": "win",
+      "form": "display",
+      "finishes": ["iron", "silver"],
+      "wall": "slate"
+    },
+    "tower": {
+      "title": "Windows 台式机",
+      "group": "win",
+      "form": "desktop",
+      "finishes": ["iron", "silver"],
+      "wall": "ridge",
+      "chassis": [3, 4, 6, 7]
+    },
+    "laptop": {
+      "title": "Windows 笔记本",
+      "group": "win",
+      "form": "laptop",
+      "finishes": ["steel", "silver", "iron"],
+      "wall": "lake",
+      "chassis": [8, 9, 10, 14]
+    },
+    "aio": {
+      "title": "Windows 一体机",
+      "group": "win",
+      "form": "all-in-one",
+      "finishes": ["silver", "steel"],
+      "wall": "moss",
+      "chassis": [13]
+    },
+    "convertible": {
+      "title": "Windows 二合一",
+      "group": "win",
+      "form": "convertible",
+      "finishes": ["steel", "iron"],
+      "wall": "iris",
+      "chassis": [31, 32]
+    },
+    "winpad": {
+      "title": "Windows 平板",
+      "group": "win",
+      "form": "tablet",
+      "finishes": ["iron", "silver"],
+      "wall": "pool",
+      "chassis": [30]
+    },
+    "winmini": {
+      "title": "Windows 迷你主机",
+      "group": "win",
+      "form": "mini",
+      "finishes": ["iron", "steel"],
+      "wall": "dusk",
+      "chassis": [35]
+    },
+    "server": {
+      "title": "机架式服务器",
+      "group": "win",
+      "form": "rack",
+      "finishes": ["graphite", "silver"],
+      "wall": "neutral",
+      "chassis": [23, 28, 29]
+    },
+    "mac": {
+      "title": "Mac",
+      "group": "mac",
+      "form": "display",
+      "finishes": ["silver"],
+      "wall": "tide"
+    },
+    "macstudio": {
+      "title": "Mac Studio",
+      "group": "mac",
+      "form": "desktop",
+      "finishes": ["silver"],
+      "wall": "aurora",
+      "modelIDs": ["Mac17,14", "Mac17,15", "Mac16,9", "Mac15,14", "Mac14,13", "Mac14,14", "Mac13,1", "Mac13,2"],
+      "reference": "https://support.apple.com/zh-cn/102231"
+    },
+    "macpro": {
+      "title": "Mac Pro",
+      "group": "mac",
+      "form": "desktop",
+      "finishes": ["silver"],
+      "wall": "ember",
+      "modelIDs": ["Mac14,8"],
+      "reference": "https://support.apple.com/zh-cn/102887"
+    },
+    "mini": {
+      "title": "Mac mini",
+      "group": "mac",
+      "form": "mini",
+      "finishes": ["silver"],
+      "wall": "clay",
+      "modelIDs": ["Mac18,5", "Mac17,16", "Mac16,10", "Mac16,11", "Mac14,3", "Mac14,12"],
+      "reference": "https://support.apple.com/zh-cn/102852"
+    },
+    "imac": {
+      "title": "iMac",
+      "group": "mac",
+      "form": "all-in-one",
+      "finishes": ["mint", "blue", "blush", "orange", "butter", "violet", "silver"],
+      "wall": "bloom",
+      "modelIDs": ["Mac18,4", "Mac18,3", "Mac16,3", "Mac16,2", "Mac15,5", "Mac15,4"],
+      "reference": "https://support.apple.com/zh-cn/108054"
+    },
+    "imacpro": {
+      "title": "iMac Pro",
+      "group": "mac",
+      "form": "all-in-one",
+      "finishes": ["graphite"],
+      "wall": "dusk",
+      "modelIDs": ["iMacPro1,1"],
+      "reference": "https://support.apple.com/zh-cn/108054"
+    },
+    "book": {
+      "title": "MacBook",
+      "group": "mac",
+      "form": "laptop",
+      "finishes": ["rose", "silver", "graphite"],
+      "wall": "peach",
+      "modelIDs": ["MacBook10,1", "MacBook9,1", "MacBook8,1"],
+      "reference": "https://support.apple.com/zh-cn/103257"
+    },
+    "air": {
+      "title": "MacBook Air",
+      "group": "mac",
+      "form": "laptop",
+      "finishes": ["sky", "cream", "midnight", "silver"],
+      "wall": "air",
+      "modelIDs": ["Mac17,4", "Mac17,3", "Mac16,13", "Mac16,12", "Mac15,13", "Mac15,12", "Mac14,15", "Mac14,2"],
+      "reference": "https://support.apple.com/zh-cn/102869"
+    },
+    "pro": {
+      "title": "MacBook Pro",
+      "group": "mac",
+      "form": "laptop",
+      "finishes": ["graphite", "silver"],
+      "wall": "tide",
+      "modelIDs": ["Mac17,7", "Mac17,9", "Mac17,6", "Mac17,8", "Mac17,2", "Mac16,1", "Mac16,6", "Mac16,8", "Mac16,7", "Mac16,5", "Mac15,3", "Mac15,6", "Mac15,8", "Mac15,10", "Mac15,7", "Mac15,9", "Mac15,11", "Mac14,5", "Mac14,9", "Mac14,6", "Mac14,10", "Mac14,7"],
+      "reference": "https://support.apple.com/zh-cn/108052"
+    },
+    "neo": {
+      "title": "MacBook Neo",
+      "group": "mac",
+      "form": "laptop",
+      "finishes": ["citron", "pink", "indigo", "silver"],
+      "wall": "sun",
+      "modelIDs": ["Mac17,5"],
+      "reference": "https://everymac.com/ultimate-mac-lookup/?identify=Mac17%2C5"
+    },
+    "iphone": {
+      "title": "iPhone",
+      "group": "phone",
+      "form": "phone",
+      "finishes": ["graphite", "silver"],
+      "wall": "peach"
+    },
+    "fold": {
+      "title": "折叠屏手机",
+      "group": "phone",
+      "form": "foldable",
+      "finishes": ["midnight", "cream", "silver"],
+      "wall": "wing"
+    },
+    "android": {
+      "title": "Android 手机",
+      "group": "phone",
+      "form": "phone",
+      "finishes": ["steel", "silver"],
+      "wall": "iris"
+    },
+    "harmony": {
+      "title": "鸿蒙手机",
+      "group": "phone",
+      "form": "phone",
+      "finishes": ["cream", "iron"],
+      "wall": "bloom"
+    },
+    "ipad": {
+      "title": "iPad",
+      "group": "tablet",
+      "form": "tablet",
+      "finishes": ["silver", "midnight"],
+      "wall": "aurora"
+    },
+    "droidpad": {
+      "title": "Android 平板",
+      "group": "tablet",
+      "form": "tablet",
+      "finishes": ["steel", "silver"],
+      "wall": "lake"
+    },
+    "matepad": {
+      "title": "鸿蒙平板",
+      "group": "tablet",
+      "form": "tablet",
+      "finishes": ["cream", "graphite"],
+      "wall": "dusk"
+    },
+    "unknown": {
+      "title": "通用电脑",
+      "group": "other",
+      "form": "display",
+      "finishes": ["steel"],
+      "wall": "neutral"
+    }
+  }
+}

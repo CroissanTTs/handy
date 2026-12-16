@@ -1,0 +1,99 @@
+.homeScroll{display:flex;flex-direction:column}
+.homeBox{width:100%;margin:0 auto;max-width:1100px;display:flex;flex-direction:column;flex:1;min-height:min-content}
+.selection{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;flex:1 0 auto;min-height:252px;max-height:340px;padding:20px 3.6%;background:var(--soft);border:1px solid var(--border);border-radius:var(--rLarge);isolation:isolate}
+.deviceArt{width:45%;position:relative;display:flex;align-items:center;justify-content:center;min-width:0;align-self:stretch}
+.deviceArt:before{content:'';position:absolute;inset:-9% -6%;background-image:radial-gradient(circle at 1px 1px,var(--faint) .7px,transparent .95px);background-size:13px 13px;opacity:var(--artOpacity);mask-image:radial-gradient(ellipse,black 15%,#000b 57%,transparent 77%);-webkit-mask-image:radial-gradient(ellipse,black 15%,#000b 57%,transparent 77%)}
+.hardware{width:100%;height:auto;overflow:visible;user-select:none;pointer-events:none}
+.deviceArt .hardware{position:absolute;height:100%;max-height:252px;max-width:440px}
+.deviceSummary{min-width:0;display:flex;flex-direction:column;align-items:flex-start;z-index:1}
+.statusText,.machineMeta,.latency,.state{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;font-weight:530}
+.statusText{height:24px}
+.statusText span:first-of-type{color:var(--green);font-weight:590}
+.statusText>i:not(.dot),.machineMeta i{display:inline-block;flex:none;height:3px;width:3px;background:var(--faint);border-radius:50%;opacity:.68}
+.latency{gap:5px;margin-left:4px;font-size:12px}.latency .ic{stroke-width:2.4}
+.deviceSummary h2{font-size:33px;line-height:1.3;font-weight:670;letter-spacing:-.8px;margin:10px 0 4px;max-width:100%}
+.machineMeta{font-size:14px;gap:10px;color:var(--second);height:30px}
+.machineMeta .ib{margin-left:-9px;color:var(--muted);min-width:30px;min-height:30px;height:30px}
+.hostActions{display:flex;gap:12px;margin-top:25px}
+.primaryPair{display:inline-flex;align-items:stretch;flex-shrink:0}
+.primaryPair .main:not(:last-child){border-radius:var(--r) 0 0 var(--r);padding-right:15px}
+.splitAction.ib{position:relative;color:var(--onAccent);background:var(--accent);border-radius:0 var(--r) var(--r) 0;height:auto;min-width:35px}
+.splitAction:before{content:'';position:absolute;width:1px;height:52%;background:currentColor;opacity:.25;left:0;top:24%}
+.splitAction:hover{background:var(--accentHover)}
+.hostActions .btn:not(.main){background:transparent}.hostActions .btn:not(.main):hover{background:var(--hover)}
+.library{margin-top:28px;--cols:minmax(178px,1.48fr) minmax(105px,1fr) minmax(84px,.72fr) minmax(99px,.78fr)}
+.listNav{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.listNav h2{font-size:17px;display:flex;align-items:baseline;gap:10px;font-weight:640}
+.listNav h2 span{font-size:14px;font-weight:550;color:var(--muted)}
+.listNav>.line{gap:4px}
+.quickSearch{background:var(--base);border:1px solid var(--border);border-radius:8px;display:inline-flex;align-items:center;padding:0 10px;gap:7px;width:207px;height:34px;margin-right:7px;color:var(--muted);cursor:text}
+.quickSearch:focus-within{border-color:var(--accent)}
+.quickSearch input{font:inherit;outline:none;border:none;padding:0;font-size:13px;min-width:0;flex:1;color:var(--ink);background:transparent}
+input::placeholder,textarea::placeholder{color:var(--muted)}
+.directoryLabels,.deviceItem{display:grid;grid-template-columns:var(--cols);align-items:center;padding:0 13px;text-align:left;column-gap:10px}
+.directoryLabels{height:36px;color:var(--muted);margin-right:48px;font-size:12px;letter-spacing:.2px}
+.pcRow{display:flex;align-items:center;position:relative;border-radius:9px;min-height:69px;isolation:isolate}
+.pcRow+.pcRow:not(.current):before{content:'';height:1px;background:var(--thin);position:absolute;left:12px;right:6px;top:0;z-index:-1}
+.pcRow.current+.pcRow:not(.current):before{display:none}
+.pcRow:hover{background:var(--hover)}.pcRow.current{background:var(--soft)}
+.pcRow .other{margin:0 12px 0 0;min-width:36px;color:var(--muted)}.pcRow .other:hover{color:var(--ink);background:var(--active)}
+.deviceItem{flex:1;min-width:0;min-height:inherit;position:relative;border-radius:9px}
+.pcVisual{position:absolute;left:12px;width:54px}
+.pcName{display:flex;flex-direction:column;gap:4px;min-width:0;padding-left:67px;font-size:15px}
+.pcName strong{font-weight:600}.pcName small{font-size:12px}.pcAddr,.lastUse{font-size:13px;color:var(--second)}
+.state{color:var(--second);font-size:13px;gap:7px;white-space:nowrap}
+.dimmed .state,.dimmed .statusText span{color:var(--muted)}
+.dimmed .hardware{filter:grayscale(.7);opacity:.64}
+.tablet .hostActions{gap:8px}.tablet .hostActions .btn{padding:0 13px;font-size:14px}
+.tablet .selection{padding:24px;max-height:310px;min-height:235px}
+.tablet.tallDevice .selection{flex-direction:column-reverse;gap:12px;align-items:center;justify-content:center;min-height:378px;max-height:506px}
+.tablet.tallDevice .deviceArt{height:220px;align-self:center;width:86%;flex:1}
+.tablet.tallDevice .deviceSummary{align-items:center}
+.tablet.tallDevice .deviceSummary h2{font-size:26px;margin-top:6px}
+.tablet.tallDevice .hostActions{margin-top:15px}
+.tablet.tallDevice .hostActions .btn{padding:0 18px}
+.tablet.tallDevice .pcAddr,.tablet.tallDevice .directoryLabels>span:nth-child(2){display:none}
+.tablet.tallDevice .library{--cols:minmax(175px,1.5fr) 72px minmax(78px,.8fr)}
+.tablet .pcRow{min-height:76px}
+.tablet.tallDevice .quickSearch{width:154px}.tablet.tallDevice .listNav>.line{gap:0}
+.tablet.tallDevice .sidebar{width:180px}
+.tablet.tallDevice .deviceItem,.tablet.tallDevice .directoryLabels{column-gap:4px}
+.tablet .pcVisual{width:50px}
+.tablet .pcName{padding-left:60px}
+.phone .homeScroll{padding-bottom:12px}.phone .identity .wordmark b,.narrow .wordmark b{font-size:22px}
+.narrow .selection{flex-direction:column-reverse;background:none;border:none;padding:0;min-height:0;max-height:none;gap:6px;align-items:center;justify-content:center}
+.narrow .deviceSummary{align-items:center;width:100%}
+.narrow .deviceArt{align-self:center;height:158px;flex:none;width:min(88%,330px)}
+.narrow .deviceSummary h2{font-size:25px;margin:0 0 6px;line-height:1.35;order:-1}
+.narrow .machineMeta{display:none}
+.narrow .hostActions{width:100%;margin-top:18px;gap:8px;justify-content:center}
+.narrow .hostActions>.btn{padding:0 14px;font-size:14px;gap:6px;flex:1 1 auto;min-width:0;background:var(--panel);border-color:var(--border)}
+.narrow .primaryPair{flex:1 1 auto}.narrow .primaryPair .btn{font-size:14px;padding:0 12px;flex:1}
+.narrow .primaryPair .ib{min-width:35px}.narrow .library{margin-top:23px}
+.narrow .listNav{margin-bottom:2px}.narrow .listNav h2{font-size:16px;gap:8px}
+.narrow .listNav .line{gap:0;margin-right:-8px}.narrow .listNav .ib{min-width:38px}
+.narrow .pcAddr,.narrow .lastUse,.narrow .directoryLabels{display:none}
+.narrow .pcRow{min-height:66px;margin:0 -7px}.narrow .pcRow.current{background:none}
+.narrow .pcVisual{width:48px;left:6px}
+.narrow .pcName{padding-left:54px;gap:4px;font-size:15px}
+.narrow .deviceItem{grid-template-columns:minmax(0,1fr) 56px;padding:0 0 0 9px}
+.narrow .pcRow .other{margin:0;min-width:34px}
+.narrow .pcRow+.pcRow:before{display:block!important;left:64px;right:9px}
+.narrow .deviceItem>.state{font-size:12px;gap:5px;justify-content:flex-end;padding-right:5px}
+.narrow .dot{width:6px;height:6px}.narrow .quickSearch{width:100%;height:40px}
+.flatDevice .homeBox{display:grid;grid-template-columns:minmax(280px,1fr) minmax(240px,.94fr);gap:26px;padding:2px 0 0}
+.flatDevice .deviceArt{height:132px}.flatDevice .selection{align-self:center;flex:none}
+.flatDevice .library{margin:0}.flatDevice .deviceSummary h2{font-size:21px;margin:0}
+.flatDevice .hostActions{margin-top:10px}.flatDevice .hostActions .btn{padding:0 8px}
+.flatDevice .pcRow{min-height:60px}.flatDevice .listNav{height:37px}
+.flatDevice .pcName{font-size:14px}.flatDevice .state{font-size:11px}
+.flatDevice .pcVisual{width:40px}.flatDevice .pcName{padding-left:46px}
+#device.smallCanvas .hostActions .btn{padding:0 9px;gap:5px}
+#device.smallCanvas .hostActions>.btn .ic{display:none}
+#device.smallCanvas .deviceArt{height:124px}
+#device.smallCanvas .library{margin-top:12px}
+#device.veryFlat .homeBox{grid-template-columns:1fr 1fr;gap:19px}#device.veryFlat .deviceArt{height:92px}
+#device.veryFlat .hostActions .btn{padding:0 8px;font-size:13px}
+#device.veryFlat .hostActions>.btn .ic,#device.veryFlat .primaryPair .btn .ic{display:none}
+#device.veryFlat .pcRow .state{font-size:0}
+#device.veryFlat .deviceItem{grid-template-columns:1fr 12px}
