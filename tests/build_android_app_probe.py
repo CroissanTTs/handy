@@ -78,7 +78,8 @@ def build(source, out, sdk, java, tools, samples, pack=None):
         call(java/'bin/javac', '--release', 17, '-encoding', 'UTF-8', '-cp', jar,
              '-d', classes, ROOT/'tests/android/HandyAppProbe.java', ROOT/'tests/android/HandyInputProbe.java',
              ROOT/'tests/android/HandyMouseLayoutProbe.java', ROOT/'tests/android/HandyHomeLayoutProbe.java',
-             ROOT/'tests/android/HandyFileProbe.java', ROOT/'tests/android/HandyFileProvider.java')
+             ROOT/'tests/android/HandyWorkspaceProbe.java', ROOT/'tests/android/HandyFileProbe.java',
+             ROOT/'tests/android/HandyFileProvider.java')
         call(java/'bin/java', '-cp', bt/'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', 29,
              '--lib', jar, '--output', tmp, *classes.rglob('*.class'))
         apk = tmp/'unsigned.apk'

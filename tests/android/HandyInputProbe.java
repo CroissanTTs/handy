@@ -150,21 +150,36 @@ final class HandyInputProbe {
             throw new IllegalStateException("Unexpected cursor position or unreleased input");
     }
 
-    private static void near(float actual,float expected) {
-        if(!(Math.abs(actual-expected)<.05f))throw new IllegalStateException("Local crop mismatch");
+    private void near(String key,float actual,float expected) {
+        if(!(Math.abs(actual-expected)<.05f)) {
+            output.putString("crop",key);
+            output.putString("geometry",actual+" / "+expected);
+            throw new IllegalStateException("Local crop mismatch");
+        }
     }
 
     private void verifyCrop(float factor,float drift) throws Exception {
         View desk=(View)get(activity,"desktop"),layer=(View)get(activity,"videoLayer");
+        ViewGroup clip=(ViewGroup)get(activity,"mediaViewport");
+        if(desk.getParent()!=clip || layer.getParent()!=clip || !clip.getClipChildren() ||
+                clip.getWidth()!=desk.getWidth() || clip.getHeight()!=desk.getHeight() ||
+                clip.getWidth()!=layer.getWidth() || clip.getHeight()!=layer.getHeight())
+            throw new IllegalStateException("Video and bitmap must share the same visible bounds");
         float fit=Math.min(desk.getWidth()/1920f,desk.getHeight()/1080f);
         // A desktop point away from centre would move under a centre-only scale.
         float x=desk.getWidth()*.5f+120*fit,y=desk.getHeight()*.5f;
-        near((float)call(call(desk,"viewport"),"factor"),factor);
-        near((float)call(desk,"screenX",new Class<?>[]{int.class},1080),x+drift);
-        near((float)call(desk,"screenY",new Class<?>[]{int.class},540),y);
-        near(layer.getScaleX(),factor);near(layer.getScaleY(),factor);
-        near(x*factor+layer.getTranslationX(),x+drift);
-        near(y*factor+layer.getTranslationY(),y);
+        // At 1.5x on a short landscape phone, both side bars may still be visible.
+        // In that case only the centred image is possible. Otherwise preserve the
+        // original focus and pan, up to the nearest edge of the desktop.
+        float centred=desk.getWidth()*.5f+120*fit*factor;
+        float travel=Math.max(0,(1920*fit*factor-desk.getWidth())*.5f);
+        float expectedX=Math.max(centred-travel,Math.min(centred+travel,x+drift));
+        near("viewport",(float)call(call(desk,"viewport"),"factor"),factor);
+        near("desktop-x",(float)call(desk,"screenX",new Class<?>[]{int.class},1080),expectedX);
+        near("desktop-y",(float)call(desk,"screenY",new Class<?>[]{int.class},540),y);
+        near("layer-width",layer.getScaleX(),factor);near("layer-height",layer.getScaleY(),factor);
+        near("layer-x",x*factor+layer.getTranslationX(),expectedX);
+        near("layer-y",y*factor+layer.getTranslationY(),y);
     }
 
     private void pinch(View surface,long t,boolean open) throws Exception {
@@ -307,6 +322,43 @@ final class HandyInputProbe {
             return toWide==clickable(find(root,"全屏"));
         });
         SystemClock.sleep(520);
+        onUi(stage+"Controls",()->{
+            Object overlay=get(activity,"overlay"),plan=get(overlay,"portrait");
+            View deck=(View)get(overlay,"portraitDeck"),keys=(View)get(panel,"portraitKeys");
+            int rows=(int)get(panel,"portraitRows");
+            View media=(View)get(activity,"mediaViewport"),desk=(View)get(activity,"desktop");
+            View chrome=(View)get(activity,"chrome");
+            // The test scene is 16:9. Small split windows can legitimately keep the single surface.
+            boolean spare=chrome.getWidth()>=getDp(280) &&
+                    chrome.getHeight()-getDp(48)-Math.ceil(chrome.getWidth()*9./16)>=getDp(260);
+            if(toWide||plan==null) {
+                if(!toWide&&spare)return false;
+                if(plan!=null||rows!=0||deck.isShown()||keys!=null&&keys.isShown())return false;
+                if(!toWide)output.putInt("portraitRows",0);
+                return true;
+            }
+            View pad=(View)get(overlay,"pad"),stats=(View)get(overlay,"stats");
+            View input=(View)get(dock,"dock");
+            if(!deck.isShown()||!pad.isShown()||!input.isShown()||keys==null||!keys.isShown())return false;
+            if(rows<1||rows>2||desk.getHeight()!=media.getHeight()
+                    ||pad.getTop()!=media.getTop()-chrome.getTop()
+                    ||stats.getTop()!=pad.getTop()+desk.getHeight()||deck.getTop()!=stats.getTop()
+                    ||pad.getBottom()!=keys.getTop()||keys.getBottom()>input.getTop())return false;
+            ViewGroup buttons=(ViewGroup)keys;
+            for(int i=0;i<rows;i++) {
+                ViewGroup bar=(ViewGroup)buttons.getChildAt(i);
+                if(bar.getChildCount()!=3)return false;
+                for(int j=0;j<3;j++){
+                    Button action=(Button)bar.getChildAt(j);
+                    if(!clickable(action)||action.getHeight()<getDp(44))return false;
+                }
+            }
+            if (!clickable(find(input,"虚拟键盘"))||!clickable(find(input,"批量输出"))
+                    ||!clickable(find(input,"语音输入")))return false;
+            render("portrait",root);
+            output.putInt("portraitRows",rows);
+            return true;
+        });
     }
 
     void run(boolean rotateScreen) throws Exception {
@@ -337,7 +389,7 @@ final class HandyInputProbe {
                 Button edge=find(root,"工具"),entry=find(root,"展开输入菜单");
                 if(bar.isShown()||card.isShown()||tools.isShown()||!clickable(edge)||!clickable(entry)
                         ||edge.getHeight()<getDp(44))return false;
-                if(((View)get(activity,"desktop")).getTop()!=((View)get(activity,"chrome")).getTop())return false;
+                if(((View)get(activity,"mediaViewport")).getTop()!=((View)get(activity,"chrome")).getTop())return false;
                 render("focus",root);
                 output.putBoolean("focusDesktop",true);
                 return true;
@@ -506,16 +558,21 @@ final class HandyInputProbe {
             View live=(View)get(dock,"ime");
             View keys=(View)get(dock,"typing");
             int[] where=new int[2];
-            keys.getLocationOnScreen(where);
+            // Compare with window height in the same coordinate system. A tablet
+            // can center a landscape window below the physical display origin.
+            keys.getLocationInWindow(where);
             int height=activity.getWindowManager().getCurrentWindowMetrics().getBounds().height();
             int inset=live.getRootWindowInsets().getInsets(WindowInsets.Type.ime()).bottom;
             int gap=height-inset-where[1]-keys.getHeight();
             output.putInt("imeGap",gap);
             output.putInt("keyTop",where[1]);
+            output.putInt("winH",height);
+            output.putInt("insetPx",inset);
+            output.putInt("keyHeight",keys.getHeight());
             if(gap<0||where[1]<4)throw new IllegalStateException("Keyboard overlap");
             int top=where[1],left=where[0];
             View desk=(View)get(activity,"desktop");
-            desk.getLocationOnScreen(where);
+            desk.getLocationInWindow(where);
             if(where[1]+desk.getHeight()>top && where[0]+desk.getWidth()>left)
                 throw new IllegalStateException("Covered desktop");
             output.putInt("previewPx",desk.getHeight());
@@ -614,11 +671,12 @@ final class HandyInputProbe {
                     get(saved,"trip")!=null)throw new IllegalStateException("Unexpected handoff");
             int[] where=new int[2];
             entry.getLocationOnScreen(where);
-            int height=activity.getWindowManager().getCurrentWindowMetrics().getBounds().height();
-            int inset=entry.getRootWindowInsets().getInsets(WindowInsets.Type.ime()).bottom;
+            // Floating editors can have a different window origin from the activity.
+            android.view.WindowMetrics metrics=activity.getWindowManager().getCurrentWindowMetrics();
+            int keyboardTop=metrics.getBounds().bottom-metrics.getWindowInsets().getInsets(WindowInsets.Type.ime()).bottom;
             int visibleHeight=((View)get(entry,"editor")).getHeight();
             output.putInt("draftHeight",visibleHeight);
-            if(height-inset<where[1]+entry.getHeight()||visibleHeight<30)
+            if(keyboardTop<where[1]+entry.getHeight()||visibleHeight<30)
                 throw new IllegalStateException("Covered batch");
             if(entry.getWidth()>=getDp(480)&&entry.getHeight()<=getDp(180)) {
                 if(visibleHeight<entry.getHeight()*.80f)

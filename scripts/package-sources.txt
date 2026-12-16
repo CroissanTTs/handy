@@ -14,6 +14,7 @@ docs/collaboration/mac-native-input.md
 docs/collaboration/mac-native-input.patch
 docs/collaboration/windows-status.json
 docs/collaboration/windows-ui-014.md
+docs/collaboration/windows-video-015.md
 docs/combo-012.md
 docs/desktop-input-check.html
 docs/files-v2.md
@@ -26,6 +27,14 @@ docs/handy-design/tokens.json
 docs/handy-design/devices.json
 docs/handy-design/assets/icons.svg
 docs/handy-design/assets/brand/app-graphite.png
+docs/handy-design/assets/brand/android/res/drawable/handy_foreground.xml
+docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml
+docs/handy-design/assets/brand/android/res/mipmap-hdpi/ic_handy.png
+docs/handy-design/assets/brand/android/res/mipmap-mdpi/ic_handy.png
+docs/handy-design/assets/brand/android/res/mipmap-xhdpi/ic_handy.png
+docs/handy-design/assets/brand/android/res/mipmap-xxhdpi/ic_handy.png
+docs/handy-design/assets/brand/android/res/mipmap-xxxhdpi/ic_handy.png
+docs/handy-design/assets/brand/android/res/values/handy_colors.xml
 docs/handy-design/assets/brand/wordmark-graphite.svg
 docs/handy-design/assets/brand/wordmark-ivory.svg
 docs/handy-design/assets/brand/windows/Handy.ico
@@ -63,6 +72,7 @@ docs/release-0.13.0-rc.3.md
 docs/release-0.13.0-rc.4.md
 docs/release-0.14.0-rc.1.md
 docs/release-0.14.0-rc.2.md
+docs/release-0.15.0-rc.1.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -124,6 +134,7 @@ tests/android/HandyAppProbe.java
 tests/android/HandyFileProbe.java
 tests/android/HandyFileProvider.java
 tests/android/HandyHomeLayoutProbe.java
+tests/android/HandyWorkspaceProbe.java
 tests/android/HandyInputProbe.java
 tests/android/HandyMouseLayoutProbe.java
 tests/android/README.md
@@ -161,6 +172,8 @@ tests/java/NativeUtf8BridgeTest.java
 tests/java/OfficeActivityLifecycleTest.java
 tests/java/OfficeAuthTest.java
 tests/java/OfficeChannelsTest.java
+tests/java/OfficeMobileHintsTest.java
+tests/java/HandyKindTest.java
 tests/java/OfficeConnectionPolicyTest.java
 tests/java/OfficeDesktopLifecycleTest.java
 tests/java/OfficeFrameOrderTest.java
@@ -257,6 +270,7 @@ tests/test_office_display.py
 tests/test_office_dxgi.py
 tests/test_office_first_preview.py
 tests/test_office_hfr.py
+tests/test_pc_video_hfr.py
 tests/test_office_input.py
 tests/test_office_input_queue.py
 tests/test_office_media_heartbeat.py
@@ -328,6 +342,8 @@ tests/test_stream_policy.py
 tests/test_tablet_display.py
 tests/test_tray_lifecycle.py
 tests/test_video_delivery.py
+tests/test_video_path_probe.py
+tests/video_path_probe.py
 tests/test_voice_tokens.py
 tests/test_whisper_pack.py
 tests/test_windowed_cli.py

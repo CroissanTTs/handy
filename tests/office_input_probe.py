@@ -203,7 +203,7 @@ def run(lab, *, rotate=False):
             host.stop()
         if rotate and info.get('rotation') != 'true':
             raise RuntimeError('No round trip rotation')
-        return dict(rotated=rotate, **check(host, info))
+        return dict(rotated=rotate, portrait_rows=int(info.get("portraitRows", 0)), **check(host, info))
 
 
 def check_layouts(lab):

@@ -158,15 +158,23 @@ def test_speech_android_compile(tmp_path):
     sources = [SRC / (name + ".java") for name in
                ("Macro", "PanelInput", "OfficeAuth", "WhisperPack", "WhisperVocabulary", "OfflineVoice",
                 "BatchEditor", "MobileClipboardContent")]
-    compile_java(tmp_path, sources + [model, *SRC.glob("Speech*.java")], libraries(tmp_path) + [sdk])
+    compile_java(tmp_path, sources + [model, SRC.parent / "ui/HandyUi.java", *SRC.glob("Speech*.java")],
+                 libraries(tmp_path) + [sdk])
 
 
 def mock_sources(out, mocks):
     return [stub(out, *name.rsplit(".", 1), content) for name, content in mocks.items()]
 
 
+# Only the inert JVM controls need color tokens. The SDK test compiles HandyUi itself.
+MOCK_THEME = """public final class HandyUi {
+    public final int base=1, ink=2, accent=3, tint=4, red=5;
+}"""
+
+
 def test_speech_remember_opt_in(tmp_path):
     mocks = {
+        "com.limelight.ui.HandyUi": MOCK_THEME,
         "android.content.Context": """public class Context {
             public static final int MODE_PRIVATE=0;
             public SharedPreferences prefs=new SharedPreferences();
@@ -320,6 +328,7 @@ def test_speech_capture_stop_and_cancel(tmp_path):
 def test_speech_panel_focus_and_streaming(tmp_path):
     # The real panel, speech listener and state machine run against inert controls.
     mocks = {
+        "com.limelight.ui.HandyUi": MOCK_THEME,
         "android.Manifest": """public class Manifest {
             public static class permission {public static String RECORD_AUDIO = "mock";} }""",
         "android.content.pm.PackageManager": "public class PackageManager {public static int PERMISSION_GRANTED=0;}",

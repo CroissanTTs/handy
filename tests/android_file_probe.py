@@ -23,8 +23,9 @@ class FilesFixture(Loopback):
         self.client = client
         self.decisions, self.files, self.offsets = [], [], []
         self.scopes, self.operations, self.initial_roots = [], [], []
-        self.download_sizes = []
-        self.last_folder = None
+        self.download_sizes, self.channels = [], []
+        self.last_root = self.last_folder = None
+        self.check_transfer_selection = False
         self.file_grants = file_grants.RememberedGrants(data)
         self.preauthorized = preauthorized
         if preauthorized:
@@ -36,14 +37,21 @@ class FilesFixture(Loopback):
         if kind not in ('auth', 'roots', 'list', 'upload', 'download', 'finish'):
             raise ValueError('Only the synthetic mobile file channel may be tested.')
         if kind not in ('auth', 'finish'):
+            if not self.channels or self.channels[-1] is not None:
+                raise ValueError('A file operation must have its own authenticated connection.')
+            self.channels[-1] = kind
             self.operations.append(kind)
         if kind in ('upload', 'download', 'list'):
-            path = message.get('path')
-            if message.get('root') != 'V' or path not in ([], ['收件箱']):
+            path, root = message.get('path'), message.get('root')
+            if root == 'transfer':
+                if kind != 'list' or path != [] or message.get('offset') != 0:
+                    raise ValueError('Only the root of the synthetic transfer folder may be listed.')
+            elif root != 'V' or path not in ([], ['收件箱']):
                 raise ValueError('Unexpected volume or folder.')
             if kind == 'list':
-                self.last_folder = path
-                self.offsets.append(message['offset'])
+                self.last_root, self.last_folder = root, path
+                if root == 'V':
+                    self.offsets.append(message['offset'])
             else:
                 self.files.append((kind, path, message.get('name')))
         return message
@@ -68,20 +76,31 @@ class FilesFixture(Loopback):
         # explicitly refresh to discover the new scope on a fresh connection.
         kind = value.get('type')
         if kind == 'files':
+            self.channels.append(None)
             self.scopes.append((value['scope'], value['writable']))
         elif kind == 'root' and not self.decisions:
             self.initial_roots.append(value['id'])
         elif kind == 'end' and not self.decisions:
-            if self.operations != ['roots'] or self.initial_roots != ['transfer']:
+            if self.initial_roots != ['transfer'] or self.operations not in (['roots'], ['roots', 'list']):
                 raise RuntimeError('The initial session must expose only the transfer directory.')
-            self.grant_locally(False)
+            if self.operations[-1] == 'list':
+                if self.last_root != 'transfer':
+                    raise RuntimeError('The only accessible folder must open automatically.')
+                self.grant_locally(False)
         elif kind == 'end' and self.preauthorized:
             if (self.decisions == ['read', 'write'] and self.operations[-1] == 'list'
                     and self.last_folder == ['收件箱']):
                 self.file_grants.revoke(self.client)
                 self.decisions.append('revoke')
-            elif self.decisions[-1] == 'revoke' and self.operations[-1] == 'roots':
+            elif (self.decisions[-1] == 'revoke' and self.operations[-1] == 'list'
+                    and self.last_root == 'transfer'):
                 self.grant_locally(True)
+            elif len(self.files) == 4 and self.operations[-1] == 'list' and self.decisions[-1] == 'write':
+                if self.last_root == 'transfer':
+                    self.check_transfer_selection = True
+                elif self.check_transfer_selection and self.last_root == 'V' and self.last_folder == []:
+                    self.file_grants.revoke(self.client)
+                    self.decisions.append('download-revoke')
         elif kind == 'finish':
             self.download_sizes.append(value['size'])
             if len(self.download_sizes) == 2:
@@ -103,13 +122,23 @@ def populate(volume):
 def verify_permissions(host, info):
     if host.packets or host.keys.events or host.commands['request_access']:
         raise RuntimeError('Unexpected channel activity.')
-    decisions = ['read', 'write'] + (['revoke', 'write'] if host.preauthorized else [])
-    if host.decisions != decisions or info.get('hostRefreshes') != ('3' if host.preauthorized else '2'):
+    decisions = ['read', 'write'] + (['revoke', 'write', 'download-revoke'] if host.preauthorized else [])
+    if host.decisions != decisions or info.get('hostRefreshes') != ('4' if host.preauthorized else '2'):
         raise RuntimeError('Missing a local grant or Android refresh.')
-    if len(host.scopes) != len(host.operations) or len(host.scopes) != host.commands['auth']:
+    if (len(host.scopes) != len(host.channels) or len(host.scopes) != host.commands['auth']
+            or [op for op in host.channels if op] != host.operations):
         raise RuntimeError('Each file operation must have a fresh authenticated channel.')
+    # A mismatched download handshake must close before sending any operation.
+    if host.preauthorized and (info.get('checkedRevokedDownload') != 'true'
+            or host.channels[-3:] != [None, 'roots', 'list']
+            or host.scopes[-3:] != [('transfer', True)] * 3):
+        raise RuntimeError('Download did not discard the previous grant before requesting a file.')
+    if host.channels.count(None) != int(host.preauthorized):
+        raise RuntimeError('Unexpected connection without an operation.')
     phases = []
-    for scope, operation in zip(host.scopes, host.operations):
+    for scope, operation in zip(host.scopes, host.channels):
+        if operation is None:
+            continue
         if not phases or phases[-1] != scope:
             if operation != 'roots':
                 raise RuntimeError('Changed permissions must be discovered from locations.')
@@ -121,7 +150,7 @@ def verify_permissions(host, info):
     expected = [] if host.preauthorized else [('transfer', True)]
     expected += [('device', False), ('device', True)]
     if host.preauthorized:
-        expected += [('transfer', True), ('device', True)]
+        expected += [('transfer', True), ('device', True), ('transfer', True)]
     if phases != expected:
         raise RuntimeError(f'Incorrect host permission sequence: {phases}')
 
@@ -158,6 +187,9 @@ def run(lab, *, render=False, preauthorized=False):
         populate(volume)
         credentials = data / 'credentials'
         credentials.mkdir(parents=True)
+        transfer = data / 'Transfers'
+        transfer.mkdir()
+        (transfer / '授权检查.txt').write_bytes(b'synthetic-only')
         key, cert = identity()
         encoding = serialization.Encoding
         (credentials / 'cert.pem').write_bytes(cert.public_bytes(encoding.PEM))

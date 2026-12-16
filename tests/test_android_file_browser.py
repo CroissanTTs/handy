@@ -52,14 +52,177 @@ def test_android_file_activity_sdk(tmp_path):
             public static com.limelight.nvstream.http.LimelightCryptoProvider getCryptoProvider(
                 android.content.Context c){throw new AssertionError();}
         }''',
-        'com.limelight.utils.UiHelper': '''public class UiHelper {
-            public static void applyControlInsets(android.view.View v){}
+        'com.limelight.control.FileGrantTest': '''
+        import com.limelight.control.FileTransferActivity.GrantCheck;
+        import static com.limelight.control.FileTransfer.Protocol.V2;
+        import java.util.List;
+
+        public class FileGrantTest {
+            interface Operation { void run() throws FileTransfer.Problem; }
+
+            static void reject(String expected,Operation operation) throws Exception {
+                try { operation.run(); }
+                catch (FileTransfer.Problem failure) {
+                    assert expected.equals(failure.getMessage());
+                    return;
+                }
+                throw new AssertionError("unexpected grant");
+            }
+
+            static FileTransfer.Page roots(FileTransfer.Location... entries) {
+                FileTransfer.Page result=new FileTransfer.Page();
+                for (var root:entries) result.files.add(new FileTransfer.Entry(root.label,0,true,root));
+                return result;
+            }
+
+            public static void main(String[] args) throws Exception {
+                var inbox=FileTransfer.Location.TRANSFER;
+                var disk=new FileTransfer.Location("V","volume",true,List.of());
+                var readOnly=new FileTransfer.Location("V","volume",false,List.of());
+                var devices=roots(inbox,disk);
+                var transfer=roots(inbox);
+                for (String code:List.of("authorization","root_unavailable","grant_changed","read_only",
+                        "checksum","file_changed","phone_storage")) {
+                    var original=new FileTransfer.Problem(code);
+                    var cleanup=new FileTransfer.Problem("cleanup_failed");
+                    cleanup.initCause(original);
+                    boolean revoked=List.of("authorization","root_unavailable","grant_changed","read_only").contains(code);
+                    assert FileTransferActivity.invalidatesLocation(cleanup)==revoked;
+                    assert FileTransferActivity.deniedAccess(cleanup)==code.equals("authorization");
+                    assert FileTransferActivity.invalidatesLocation(original)==revoked;
+                    String notice=FileTransferActivity.failure(cleanup,"fixture");
+                    assert notice.contains("移除不完整的文件") && !notice.contains(code);
+                    if (revoked) assert notice.contains(FileTransferActivity.failure(original,"fixture"));
+                }
+                var local=new FileTransfer.Problem("cleanup_failed");
+                assert !FileTransferActivity.invalidatesLocation(local);
+                local.initCause(new SecurityException("authorization"));
+                assert !FileTransferActivity.invalidatesLocation(local);
+                assert !FileTransferActivity.deniedAccess(local);
+                assert !FileTransferActivity.failure(local,"fixture").contains("authorization");
+                var tls=new FileTransfer.Problem("cleanup_failed");
+                tls.initCause(new javax.net.ssl.SSLException("sensitive"));
+                assert FileTransferActivity.invalidatesLocation(tls);
+                assert !FileTransferActivity.deniedAccess(tls);
+                String detail=FileTransferActivity.failure(tls,"fixture");
+                assert detail.contains("安全连接失败") && detail.contains("本机目录") && !detail.contains("sensitive");
+                var wrapped=new java.io.IOException("provider",new FileTransfer.Problem("authorization"));
+                assert !FileTransferActivity.invalidatesLocation(wrapped);
+                assert !FileTransferActivity.deniedAccess(wrapped);
+                assert GrantCheck.soleTransfer(transfer,false)==inbox;
+                assert GrantCheck.soleTransfer(transfer,true)==null;
+                assert GrantCheck.soleTransfer(roots(disk),false)==null;
+                var child=disk.child("inbox");
+                for (String code:List.of("invalid_path","folder_unavailable")) {
+                    var problem=new FileTransfer.Problem(code);
+                    assert GrantCheck.lostFolder(child,readOnly.child("inbox"),problem);
+                    assert !GrantCheck.lostFolder(disk,child,problem);
+                    assert !GrantCheck.lostFolder(null,child,problem);
+                }
+                var selected=new FileBrowser.Selection();
+                selected.toggle(inbox,new FileTransfer.Entry("kept.txt",5));
+                selected.toggle(disk,new FileTransfer.Entry("revoked.txt",7));
+                var restored=FileBrowser.Selection.restore(selected.save()).snapshot();
+
+                try (var session=new FileTransfer()) {
+                    session.protocol=V2;
+                    session.writable=true;
+                    session.device=false;
+                    // Even when the first selection is still readable, V: must disappear.
+                    var preflight=new GrantCheck(false,V2,true,true,devices);
+                    reject("grant_changed",()->preflight.handshake(session));
+                    assert preflight.invalid!=null;
+                    reject("root_unavailable",()->GrantCheck.verifyDownloads(transfer,restored));
+
+                    // Cancelling a browse between the changed greeting and the final list
+                    // must not lose the evidence that the displayed roots were revoked.
+                    var refresh=new GrantCheck(true,V2,true,true,devices);
+                    refresh.handshake(session);
+                    assert refresh.invalid!=null && !refresh.verified;
+                    refresh.listed(transfer);
+                    refresh.handshake(session);
+                    assert refresh.verified && refresh.invalid!=null;
+                    session.device=true;
+                    reject("grant_changed",()->refresh.handshake(session));
+
+                    // A removed disk or one that became read-only can leave the top-level
+                    // greeting unchanged. Validate refreshed roots as well as greetings.
+                    var missing=new GrantCheck(false,V2,true,true,devices);
+                    missing.handshake(session);
+                    reject("grant_changed",()->missing.listed(transfer));
+                    var narrowed=new GrantCheck(false,V2,true,true,devices);
+                    narrowed.handshake(session);
+                    reject("grant_changed",()->narrowed.listed(roots(inbox,readOnly)));
+                    var stable=new GrantCheck(false,V2,true,true,devices);
+                    stable.handshake(session);
+                    stable.listed(roots(disk,inbox));
+                    assert stable.invalid==null && stable.verified;
+                    session.writable=false;
+                    reject("grant_changed",()->stable.handshake(session));
+
+                    // No writable grant survives process death. The first handshake after
+                    // the Android folder picker is the baseline, including for read-only.
+                    var fresh=new GrantCheck(false,V2,false,false,roots());
+                    fresh.handshake(session);
+                    fresh.listed(roots(readOnly,inbox));
+                    GrantCheck.verifyDownloads(roots(readOnly,inbox),restored);
+                    fresh.handshake(session);
+                    assert fresh.verified && fresh.invalid==null;
+                    var known=new GrantCheck(false,V2,true,false,roots(readOnly));
+                    known.handshake(session);
+                    known.listed(roots(readOnly));
+                    known.handshake(session);
+                    assert known.invalid==null;
+                    session.device=false;
+                    reject("grant_changed",()->fresh.handshake(session));
+                }
+            }
+        }''',
+        'com.limelight.control.FileLayoutTest': '''public class FileLayoutTest {
+            public static void main(String[] args) {
+                var phone = new FileTransferActivity.Layout(412, 820, 1);
+                assert !phone.oneBar && !phone.columns && phone.railWidth == 0;
+                var landscape = new FileTransferActivity.Layout(846, 352, 1);
+                assert landscape.oneBar && landscape.columns && landscape.joinedFooter;
+                assert landscape.railWidth == 0 && !landscape.footerFeedback;
+                var shortPhone = new FileTransferActivity.Layout(602, 251, 1);
+                assert shortPhone.foldHeading && shortPhone.joinedFooter;
+                var compact = new FileTransferActivity.Layout(510, 276, 1);
+                assert compact.oneBar && compact.smallTools && compact.pageInHeader && !compact.columns;
+                var tablet = new FileTransferActivity.Layout(800, 1190, 1);
+                assert tablet.railWidth > 0 && tablet.columns && !tablet.oneBar;
+                var large = new FileTransferActivity.Layout(800, 1190, 1.6f);
+                assert large.railWidth == 0 && !large.columns && large.compact && !large.footerFeedback;
+                // A transfer-only listing with one unchecked file shows both the hint and the
+                // page checkbox. Even two lines of scaled text must leave a complete tap target.
+                for (int width:new int[]{300,320,510}) for (int height:new int[]{240,260,276,319,320,352})
+                        for (float scale:new float[]{1,1.3f,1.6f,2}) {
+                    var limited=new FileTransferActivity.Layout(width,height,scale);
+                    assert limited.pageInHeader && limited.footerFeedback==(height<320);
+                    int hint=limited.footerFeedback?0:12+2*Math.round(16*scale);
+                    int list=height-44-48-44-3-44-2*limited.footerPadding-hint;
+                    assert list>=44;
+                }
+                for (int w=300; w<=1920; w+=25) for (int h : new int[]{260, 340, 620, 900}) {
+                    var layout = new FileTransferActivity.Layout(w, h, 1);
+                    assert layout.available + layout.railWidth + 2*layout.edge == w;
+                    assert layout.available >= 276 && layout.available <= 1001;
+                    if (h < 400) {
+                        assert layout.oneBar && layout.railWidth == 0;
+                        assert layout.pageInHeader != layout.joinedFooter;
+                    }
+                }
+            }
         }''',
     })
     compile_java(tmp_path, [*CORE, *stubs, CONTROL / 'FileTransferActivity.java',
+                            CONTROL.parent / 'ui/HandyUi.java',
                             CONTROL / 'FileDocuments.java', CONTROL / 'PcIdentity.java',
                             CONTROL.parent / 'nvstream/http/LimelightCryptoProvider.java'],
                  ['-cp', os.pathsep.join(map(str, (sdk, bc)))])
+    for name in ('FileLayoutTest', 'FileGrantTest'):
+        subprocess.run([java_tool('java'), '-ea', '-cp', os.pathsep.join(map(str, (tmp_path, sdk, bc))),
+                        'com.limelight.control.' + name], check=True, cwd=ROOT, timeout=20)
 
 
 def test_android_file_probe_sdk(tmp_path):

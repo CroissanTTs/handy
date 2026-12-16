@@ -56,6 +56,7 @@ public final class FileDocumentsTest {
         public boolean delete(Uri uri) {
             check(uri.equals(NEW));
             deletes++;
+            if (mode.equals("delete_denied")) throw new SecurityException("local document");
             return !mode.equals("no_delete");
         }
         public OutputStream openOutputStream(Uri uri,String write) {
@@ -126,6 +127,33 @@ public final class FileDocumentsTest {
             }
         }
         check(provider.writes==4 && provider.deletes==3);
+        // A failed cleanup must remain reportable even when the batch is cancelled, and the
+        // original rejection must still invalidate the remote location.
+        for (String reason:List.of("authorization","root_unavailable","file_unavailable")) {
+            String response=reason.equals("authorization")?"{\"type\":\"error\",\"code\":-2}":
+                    "{\"type\":\"error\",\"code\":-7,\"message\":\""+reason+"\"}";
+            for (String mode:List.of("","no_delete","delete_denied")) {
+                if (mode.isEmpty() && reason.equals("file_unavailable")) continue;
+                Provider local=new Provider();
+                local.mode=mode;
+                FileDocuments target=new FileDocuments(local);
+                try (FileTransfer session=channel(response)) {
+                    FileBrowser.Batch batch=new FileBrowser.Batch(2);
+                    batch.run(index->target.new Folder(TREE).download(session,remote,(done,size)->{}),
+                            ()->local.deletes>0 && mode.equals("delete_denied"));
+                    check(local.deletes==1 && local.writes==1);
+                    check(batch.failed()==1 && batch.skipped()==1);
+                    Exception error=batch.results.get(0).error;
+                    check(error instanceof FileTransfer.Problem);
+                    if (mode.isEmpty()) check(reason.equals(error.getMessage()));
+                    else {
+                        check(batch.cancelled==mode.equals("delete_denied") && "cleanup_failed".equals(error.getMessage()));
+                        check(error.getCause() instanceof FileTransfer.Problem);
+                        check(reason.equals(error.getCause().getMessage()));
+                    }
+                }
+            }
+        }
         ByteArrayOutputStream wire=new ByteArrayOutputStream();
         try (FileTransfer session=channel(wire,frames("{\"type\":\"accept\"}",
                 "{\"type\":\"saved\",\"name\":\""+NUMBERED+"\"}"))) {

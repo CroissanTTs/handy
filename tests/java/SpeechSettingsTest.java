@@ -85,6 +85,7 @@ public final class SpeechSettingsTest {
 }
 
 final class SpeechUi {
+    final com.limelight.ui.HandyUi theme = new com.limelight.ui.HandyUi();
     final Context activity;
     final Map<String,CheckBox> choices = new HashMap<>();
     final Map<String,Runnable> buttons = new HashMap<>();

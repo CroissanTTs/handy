@@ -182,7 +182,7 @@ public final class SpeechPanelTest implements SpeechPanel.Host {
 }
 
 final class SpeechUi {
-    static final int PAPER = 1, INK = 2, TEAL = 3;
+    final com.limelight.ui.HandyUi theme = new com.limelight.ui.HandyUi();
     static EditText draft;
     static TextView preview;
     static final ArrayList<Button> buttons = new ArrayList<>();

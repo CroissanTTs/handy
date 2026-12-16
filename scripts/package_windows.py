@@ -20,8 +20,8 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.1'
-ANDROID_BUILD = '0.14.0-rc.2'
+BUILD = '0.15.0-rc.2'
+ANDROID_BUILD = '0.15.0-rc.2'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',

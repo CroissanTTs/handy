@@ -12,6 +12,25 @@ $guest = @('-H','127.0.0.1','-P','5188','-s','emulator-5670')
 & $adb @guest shell wm size 1920x1080
 ```
 
+## 工作台与会话旋转
+
+在下文的空白测试模拟器安装临时签名的应用与测试副本后，可检查独立的工作台页面。只使用内存中的合成证书、保留示例地址和测试身份。动作记录到回调，不向目标建立连接。工作台用测试窗口的密度和字体比例，不需要改动主机分辨率。
+
+```powershell
+& $adb @guest shell am instrument -w -e fixture workspace -e widthDp 412 -e heightDp 860 -e density 240 -e theme dark -e render true org.handy.fixture/.HandyAppProbe
+& $adb @guest shell am instrument -w -e fixture workspace -e widthDp 800 -e heightDp 1230 -e density 200 -e theme light -e render true org.handy.fixture/.HandyAppProbe
+```
+
+每次确认 `complete=true`、`actions=3` 和 `INSTRUMENTATION_CODE: -1`。覆盖重复发现后高亮和动作 UUID、同名设备、删除副本、旧配对回执丢弃、发现弹层的实时状态、配对记录和画面偏好隔离。可将 `-e render true` 改为 `false` 跳过视图绘制。测试仅判断保存授权的前置条件，不会真正请求、确认或删除配对。
+
+```powershell
+& $adb @guest shell wm size 1080x2070
+& $adb @guest shell wm density 426
+python -m tests.office_input_probe @lab --rotate
+```
+
+旋转前后保持同一个会话。返回结果中的 `portrait_rows` 为 1 或 2 时会检查桌面底边、手势区、快捷键、输入菜单和返回横屏后的清理。显示空间不足时值为 0。`synthetic-portrait.png` 只绘制合成场景和应用本身的视图，不包含系统窗口。
+
 ## 横屏与文件窗口
 
 请先按下文「完整应用和回环 TLS」部分生成并安装临时签名的应用和测试副本，设置与上例同一个模拟器的 `$guest` 和 `$lab`。这些命令仅用于空白测试环境。组合测试会调整模拟器尺寸，运行结束后将尺寸和密度恢复为设备默认值。

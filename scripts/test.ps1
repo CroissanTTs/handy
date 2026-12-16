@@ -17,7 +17,7 @@ try {
     $source = Join-Path $projectRoot 'android\app\src\main\java\com\limelight\control'
     $zxing = Join-Path $projectRoot '.cache\core-3.5.3.jar'
     & "$JavaHome\bin\javac.exe" -encoding UTF-8 -cp $zxing -d $out `
-        "$source\ChineseUi.java" "$source\HostAddress.java" "$source\Macro.java" "$source\PanelInput.java" "$source\QrDecoder.java" "$source\ApprovalRequest.java" "$source\RtspDiagnostics.java" `
+        "$source\HandyKind.java" 'tests/java/HandyKindTest.java' "$source\ChineseUi.java" "$source\HostAddress.java" "$source\Macro.java" "$source\PanelInput.java" "$source\QrDecoder.java" "$source\ApprovalRequest.java" "$source\RtspDiagnostics.java" `
         "$source\SessionTraffic.java" "$source\TrackpadInput.java" "$source\LocalPointer.java" "$source\ScrollJoystick.java" "$source\StreamProfile.java" "$source\TiltPointer.java" "$source\OfficeStatus.java" `
         "$source\AbsoluteRemotePointer.java" "$source\DeskMotionPointer.java" "$source\MouseModeState.java" "$source\MouseJoystick.java" `
         "$source\OfficeInputQueue.java" "$source\MouseCoordinates.java" "$source\RemoteCalibration.java" `
@@ -35,7 +35,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'LAN discovery test compilation failed.' }
     & "$JavaHome\bin\java.exe" -cp $out LanDiscoveryProbeTest
     if ($LASTEXITCODE -ne 0) { throw 'LAN discovery test failed.' }
-    foreach ($test in @('ControlCoreTest', 'QrDecodeTest', 'ApprovalRequestTest', 'RtspDiagnosticsTest', 'SessionTrafficTest', 'DiagnosticEnvelopeTest', 'DiagnosticQueueTest', 'TrackpadInputTest', 'LocalPointerTest', 'ScrollJoystickTest', 'StreamProfileTest', 'OfficeFrameTest', 'OfficeAuthTest', 'com.limelight.control.OfficeFrameOrderTest', 'OfficePacketReaderTest', 'OfficeDesktopLifecycleTest', 'OfficeConnectionPolicyTest', 'TiltPointerTest', 'com.limelight.control.OfficeStatusTest', 'com.limelight.control.OfficeVideoFrameTest', 'com.limelight.control.OfficeVideoLifecycleTest', 'OfficeVideoSurfaceTest', 'OfficeActivityLifecycleTest', 'AbsoluteRemotePointerTest', 'DeskMotionPointerTest', 'MouseModeStateTest', 'MouseJoystickTest', 'MouseEntryTest', 'MouseSensorsLifecycleTest', 'MouseActivityLifecycleTest', 'OfficeInputQueueTest', 'MouseCoordinatesTest', 'RemoteCalibrationTest', 'GameDecoderSetupTest')) {
+    foreach ($test in @('ControlCoreTest', 'QrDecodeTest', 'ApprovalRequestTest', 'RtspDiagnosticsTest', 'SessionTrafficTest', 'DiagnosticEnvelopeTest', 'DiagnosticQueueTest', 'TrackpadInputTest', 'LocalPointerTest', 'ScrollJoystickTest', 'StreamProfileTest', 'OfficeFrameTest', 'OfficeAuthTest', 'com.limelight.control.OfficeFrameOrderTest', 'OfficePacketReaderTest', 'OfficeDesktopLifecycleTest', 'OfficeConnectionPolicyTest', 'TiltPointerTest', 'com.limelight.control.OfficeStatusTest', 'com.limelight.control.OfficeVideoFrameTest', 'com.limelight.control.OfficeVideoLifecycleTest', 'OfficeVideoSurfaceTest', 'OfficeActivityLifecycleTest', 'AbsoluteRemotePointerTest', 'DeskMotionPointerTest', 'HandyKindTest', 'MouseModeStateTest', 'MouseJoystickTest', 'MouseEntryTest', 'MouseSensorsLifecycleTest', 'MouseActivityLifecycleTest', 'OfficeInputQueueTest', 'MouseCoordinatesTest', 'RemoteCalibrationTest', 'GameDecoderSetupTest')) {
         & "$JavaHome\bin\java.exe" -cp "$out;$zxing" $test
         if ($LASTEXITCODE -ne 0) { throw "$test failed." }
     }

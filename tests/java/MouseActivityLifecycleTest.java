@@ -9,6 +9,16 @@ public final class MouseActivityLifecycleTest {
         Path scratch=Files.createTempDirectory("mouse-activity-jvm-");
         Path classes=Files.createDirectory(scratch.resolve("classes"));
         Map<String,String> sources=OfficeActivityLifecycleTest.baseSources();
+        sources.put("com/limelight/ui/HandyUi.java","""
+            package com.limelight.ui;
+            public final class HandyUi {
+                public final int base=0,accent=1,muted=2,panel=3,ink=4,border=5,blue=6,tint=7,faint=8,well=9,
+                    accentLine=10,control=11,green=12;
+                public void dots(android.view.View view,int fill,int radius,int stroke){}
+                public void systemBars(android.app.Activity page){}
+                public static HandyUi of(android.content.Context c){return new HandyUi();}
+            }
+            """);
         sources.put("android/os/SystemClock.java","package android.os;public class SystemClock {public static long now=1000;public static long uptimeMillis(){return now;}public static long elapsedRealtime(){return now;}}");
         sources.put("android/content/SharedPreferences.java","""
             package android.content;
@@ -82,6 +92,7 @@ public final class MouseActivityLifecycleTest {
         sources.put("android/view/HapticFeedbackConstants.java","package android.view;public class HapticFeedbackConstants {public static final int LONG_PRESS=0;}");
         sources.put("android/view/View.java","""
             package android.view;public class View {
+              public android.content.Context getContext(){return new android.content.Context();}
               public static final int VISIBLE=0,INVISIBLE=4,GONE=8;public interface OnClickListener{void onClick(View v);}public interface OnTouchListener{boolean onTouch(View v,MotionEvent e);}
               public View parent;public Object layout;public int visibility;public OnClickListener click;public OnTouchListener touch;
               public View(android.content.Context c){}public void setVisibility(int v){visibility=v;}public int getVisibility(){return visibility;}
@@ -235,6 +246,14 @@ public final class MouseActivityLifecycleTest {
                 var canvas=new android.graphics.Canvas();pad.onDraw(canvas);return canvas;
               }
               static void touchFeedback(MousePadView pad,OfficeConnection c){
+                var resting=frame(pad);
+                check(resting.labels.contains("滑动移动指针")&&resting.labels.contains("右键"),
+                    "idle touch surface explains movement and the alternate tap");
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN,355,30));
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP,355,30));
+                check(c.inputs.get(c.inputs.size()-3).equals("down:3")&&c.inputs.get(c.inputs.size()-1).equals("up:3"),
+                    "the visible upper right corner sends a single paired right click");
+                android.os.SystemClock.now+=200;
                 int before=c.inputs.size();
                 pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN,70,80));
                 check(frame(pad).rings==1&&pad.timer!=null,"contact draws a ring and arms long press");
@@ -300,6 +319,9 @@ public final class MouseActivityLifecycleTest {
                     &&((android.view.View)get(a,"deskGainRow")).getParent()==right&&((android.view.View)get(a,"cornerRow")).getParent()==right,
                     "split the two sensor rows across columns, leaving room for the pad");
                 check(c.controllerOnly&&c.starts==1&&c.configs.equals(java.util.List.of("1920,1080,false,false,false")),"direct mouse must request controller without display/adaptation/video before start");
+                check("droidpad".equals(c.deviceType),"mouse passes coarse device appearance");
+                c.listener.onDeviceKind("server");
+                check("server".equals(HandyDevices.remembered),"mouse receives authenticated host appearance");
                 t.click(1);sensors.relative.move(10,10);sensors.absolute.absolute(4095,4095);check(c.inputs.isEmpty()&&!sensors.active,"no input or sensors before authenticated state");
                 c.listener.onReady(1440,900);Handler.drain();t.click(1);check(c.inputs.isEmpty()&&!state.ready,"ready alone must not enable input");
                 check(controls.getVisibility()!=android.view.View.VISIBLE,"authenticated alone does not expose mouse controls");
@@ -397,6 +419,10 @@ public final class MouseActivityLifecycleTest {
                 buttons[1].performClick();
                 check(c.inputs.subList(atAim,c.inputs.size()).equals(java.util.List.of("press:1","release:1","press:3","release:3","press:1","release:1","press:1","release:1")),"remote buttons never replay the phone coordinates over the visible cursor");
                 check(!sensors.doubleTouch&&sensors.events.equals(java.util.List.of("1:true","1:false","3:true","3:false","1:true","1:false","1:true","1:false")),"left, right, and both double-click presses are guarded");
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN,355,30));
+                check(pointer.isHeld(),"remote mode retains its upper right left-button surface");
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP,355,30));
+                check(c.inputs.get(c.inputs.size()-1).equals("release:1"),"remote button must stay left through release");
                 buttons[1].touch.onTouch(buttons[1],new MotionEvent(MotionEvent.ACTION_DOWN));
                 buttons[1].touch.onTouch(buttons[1],new MotionEvent(MotionEvent.ACTION_CANCEL));
                 check(!sensors.doubleTouch,"cancelling double click releases the guard");

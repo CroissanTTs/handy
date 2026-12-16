@@ -195,9 +195,19 @@ public final class OfficeDesktopLifecycleTest {
             package android.view;
             import android.content.Context;
             public class ScaleGestureDetector {
-                public ScaleGestureDetector(Context context,SimpleOnScaleGestureListener listener) {}
-                public static class SimpleOnScaleGestureListener { public boolean onScale(ScaleGestureDetector detector) { return false; } }
-                public float getScaleFactor() { return 1; } public float getFocusX() { return 0; } public float getFocusY() { return 0; }
+                private final SimpleOnScaleGestureListener listener;
+                private float x,y,ratio;
+                public ScaleGestureDetector(Context context,SimpleOnScaleGestureListener listener) {this.listener=listener;}
+                public static class SimpleOnScaleGestureListener {
+                    public boolean onScaleBegin(ScaleGestureDetector detector) { return true; }
+                    public boolean onScale(ScaleGestureDetector detector) { return false; }
+                }
+                public boolean begin(float x,float y){this.x=x;this.y=y;return listener.onScaleBegin(this);}
+                public boolean move(float x,float y,float ratio){
+                    this.x=x;this.y=y;this.ratio=ratio;
+                    return listener.onScale(this);
+                }
+                public float getScaleFactor() { return ratio; } public float getFocusX() { return x; } public float getFocusY() { return y; }
                 public void onTouchEvent(MotionEvent event) {} public boolean isInProgress() { return false; }
             }
             """);
@@ -219,7 +229,150 @@ public final class OfficeDesktopLifecycleTest {
                 private static void near(float x,float y) {
                     check(Math.abs(x-y)<.01f,"unexpected crop coordinate "+x+" vs "+y);
                 }
-                private static void viewport() {
+                private static void pinchThroughLetterbox() {
+                    // 1280x720 at 340dpi, after system insets and the compact toolbar.
+                    DesktopViewport crop=new DesktopViewport();
+                    crop.resize(1280,448,1920,1080);
+                    float x=crop.screenX(1080),y=crop.screenY(540);
+                    crop.beginPinch();
+                    crop.pinch(x,y,x,y+32,1.5f);
+                    near(crop.screenX(960),640); // still narrower than the window
+                    crop.pinch(x,y+32,x,y,2f/1.5f);
+                    crop.pinch(x,y,x+19,y,1);
+                    near(crop.screenX(1080),x+19);near(crop.screenY(540),y);
+                    near(crop.factor(),2);
+                    crop.beginPinch();
+                    crop.pinch(x+19,y,x+19,y,.75f);
+                    near(crop.screenX(960),640);near(crop.screenX(1080),714.6667f);
+                    // A new pair uses the point currently under the fingers, even
+                    // if the previous gesture finished against a forced centre.
+                    float next=crop.screenX(840);
+                    crop.beginPinch();
+                    crop.pinch(next,y,next,y,4f/3);
+                    near(crop.screenX(840),next);
+                    crop.pinch(next,y,1210,y,1);near(crop.left(),0);
+                    crop.pinch(1210,y,1200,y,1);near(crop.left(),-10);
+                }
+                private static void checkBounds(DesktopViewport crop,int w,int h,int dw,int dh) {
+                    float fit=Math.min(w/(float)dw,h/(float)dh);
+                    float sw=dw*crop.scale(),sh=dh*crop.scale();
+                    near(crop.scale(),fit*crop.factor());
+                    if(crop.factor()==1) {
+                        check(crop.left()>=-.01f && crop.top()>=-.01f &&
+                                crop.screenX(dw)<=w+.01f && crop.screenY(dh)<=h+.01f,
+                                "all four desktop corners must fit");
+                        near(crop.videoX(),0);near(crop.videoY(),0);
+                    }
+                    if(sw<=w)near(crop.left(),(w-sw)*.5f);
+                    else check(crop.left()<=.01f && crop.screenX(dw)>=w-.01f,"horizontal pan bounds");
+                    if(sh<=h)near(crop.top(),(h-sh)*.5f);
+                    else check(crop.top()<=.01f && crop.screenY(dh)>=h-.01f,"vertical pan bounds");
+                    // Fitted video, raw desktop pixels and cursor coordinates agree,
+                    // including the last pixel and the exclusive far edge.
+                    for(int x:new int[]{0,123,dw-1,dw})
+                        near(crop.screenX(x),((w-dw*fit)*.5f+x*fit)*crop.factor()+crop.videoX());
+                    for(int y:new int[]{0,234,dh-1,dh})
+                        near(crop.screenY(y),((h-dh*fit)*.5f+y*fit)*crop.factor()+crop.videoY());
+                }
+                private static void viewportBounds() {
+                    portraitWorkspace();
+                    // Include 4:3, Mac Retina backing pixels, an odd-sized scaled
+                    // desktop and very tall/wide sources. No device DPI assumed.
+                    for(int[] src:new int[][]{{1920,1080},{1600,1200},{3024,1964},{3456,2234},
+                            {1711,1113},{3840,1080},{1080,3840}}) {
+                        int dw=src[0],dh=src[1];
+                        DesktopViewport crop=new DesktopViewport();
+                        for(int[] bounds:new int[][]{{360,800},{800,360},{1920,1080},{1515,627},
+                                {1280,448},{1024,768},{768,1024},{2361,97},{97,2361}}) {
+                            int w=bounds[0],h=bounds[1];
+                            crop.resize(w,h,dw,dh);
+                            checkBounds(crop,w,h,dw,dh);
+                            for(float delta:new float[]{.001f,1.4f,2.5f,4,1.8f,.01f}) {
+                                crop.beginPinch();
+                                crop.pinch(w*.32f,h*.41f,w*.44f,h*.34f,delta);
+                                checkBounds(crop,w,h,dw,dh);
+                                for(int x:new int[]{0,dw-1})for(int y:new int[]{0,dh-1}) {
+                                    crop.pan(x==0?-50000:50000,y==0?-50000:50000);
+                                    checkBounds(crop,w,h,dw,dh);
+                                    crop.reveal(x,y,42.5f);
+                                    checkBounds(crop,w,h,dw,dh);
+                                    check(crop.screenX(x)>=-.01f && crop.screenX(x)<w &&
+                                            crop.screenY(y)>=-.01f && crop.screenY(y)<h,"all corners reachable");
+                                }
+                                float zoom=crop.factor();
+                                crop.resize(h,w,dw,dh);near(crop.factor(),zoom);
+                                checkBounds(crop,h,w,dw,dh);
+                                crop.resize(w,h,dw,dh);near(crop.factor(),zoom);
+                                checkBounds(crop,w,h,dw,dh);
+                            }
+                            near(crop.factor(),1);
+                            check(!crop.pinch(100,100,100,100,Float.NaN) &&
+                                    !crop.pinch(100,100,Float.NaN,100,2) &&
+                                    !crop.pan(Float.POSITIVE_INFINITY,0),"ignore invalid gestures");
+                            checkBounds(crop,w,h,dw,dh);
+                        }
+                    }
+                }
+                private static void portraitWorkspace() {
+                    // Only spend space that would otherwise be letterboxed. The
+                    // full desktop must fit, including the last row of odd sizes.
+                    check(DesktopViewport.portrait(720,950,1920,1080,2.125f).rows==1,"short phone");
+                    check(DesktopViewport.portrait(800,1120,3024,1964,1).rows==2,"tablet");
+                    check(DesktopViewport.portrait(360,720,1080,1920,1)==null,"no room above controls");
+                    check(DesktopViewport.portrait(800,710,1920,1080,1)==null,"landscape");
+                    check(DesktopViewport.portrait(800,1120,0,0,1)==null,"pending first frame");
+                    for(int[] src:new int[][]{{1920,1080},{1711,1113},{1600,1200},{3440,1440}}) {
+                        for(float density:new float[]{1,1.25f,2.125f,2.75f}) {
+                            int width=Math.round(380*density),room=Math.round(790*density);
+                            DesktopViewport.Portrait plan=DesktopViewport.portrait(width,room,src[0],src[1],density);
+                            check(plan!=null&&plan.rows==2,"portrait must retain both key rows");
+                            check(plan.padHeight>=Math.round(84*density),"dedicated gesture space");
+                            check(plan.mediaHeight+plan.meterHeight+plan.padHeight+plan.keysHeight+plan.dockHeight==room,
+                                    "no overrun, overlap or missing space");
+                            DesktopViewport crop=new DesktopViewport();
+                            crop.resize(width,plan.mediaHeight,src[0],src[1]);
+                            checkBounds(crop,width,plan.mediaHeight,src[0],src[1]);
+                            near(crop.screenX(src[0]),width);
+                            crop.beginPinch();
+                            crop.pinch(width*.5f,plan.mediaHeight*.5f,width*.5f,plan.mediaHeight*.5f,2);
+                            crop.resize(width,room,src[0],src[1]);
+                            crop.resize(width,plan.mediaHeight,src[0],src[1]);
+                            near(crop.factor(),2);
+                            checkBounds(crop,width,plan.mediaHeight,src[0],src[1]);
+                        }
+                    }
+                }
+                private static void directPinch() throws Exception {
+                    // With mouse input off, the platform detector drives the same
+                    // local viewport over a synthetic, odd-sized Mac JPEG stream.
+                    try(OfficeDesktopView screen=new OfficeDesktopView(new Context());
+                            OfficeDesktopView.Decoder mac=new OfficeDesktopView.Decoder()) {
+                        mac.enablePcVisuals();
+                        screen.w=1280;screen.h=448;
+                        apply(screen,mac,visual(1,1711,1113));
+                        checkBounds(screen.viewport(),1280,448,1711,1113);
+                        var gesture=(android.view.ScaleGestureDetector)field(screen,"scaleGesture");
+                        float x=screen.screenX(945),y=screen.screenY(557);
+                        check(gesture.begin(x,y) && gesture.move(x,y+32,1.5f) &&
+                                gesture.move(x+19,y+13,4f/3),"accept local pinch with a moving centre");
+                        near(screen.screenX(945),x+19);near(screen.screenY(557),y+13);
+                        apply(screen,mac,visual(2,1711,1113));
+                        near(screen.screenX(945),x+19);near(screen.screenY(557),y+13);
+                        x=screen.screenX(821);y=screen.screenY(490);
+                        check(gesture.begin(x,y) && gesture.move(x,y,1.25f),"new direct gesture");
+                        near(screen.screenX(821),x);near(screen.screenY(490),y);
+                        screen.w=448;screen.h=1280;
+                        screen.onSizeChanged(448,1280,1280,448);
+                        near(screen.viewport().factor(),2.5f);checkBounds(screen.viewport(),448,1280,1711,1113);
+                        screen.fitToScreen();
+                        near(screen.viewport().factor(),1);checkBounds(screen.viewport(),448,1280,1711,1113);
+                    }
+                    check(Bitmap.live==0,"release the synthetic JPEG desktop");
+                }
+                private static void viewport() throws Exception {
+                    pinchThroughLetterbox();
+                    viewportBounds();
+                    directPinch();
                     Context context=new Context();
                     OfficeDesktopView screen=new OfficeDesktopView(context);
                     OfficeCursorOverlay cursor=new OfficeCursorOverlay(context,screen);
@@ -276,27 +429,6 @@ public final class OfficeDesktopLifecycleTest {
                     screen.pinch(300,250,300,250,3);
                     cursor.setDesktop(1280,720);near(video.sx,1);near(video.tx,0);near(video.ty,0);
                     cursor.close();screen.close();
-                    for(int[] bounds:new int[][]{{360,800},{800,360},{1920,1080},{1515,627}}) {
-                        DesktopViewport crop=new DesktopViewport();
-                        int w=bounds[0],h=bounds[1];
-                        crop.resize(w,h,1920,1080);
-                        float fit=Math.min(w/1920f,h/1080f);
-                        for(float delta:new float[]{0.001f,1.4f,2.5f,4,1.8f,.01f}) {
-                            crop.pinch(w/2,h/2,w/2,h/2,delta);
-                            for(int move:new int[]{10000,-10000}) {
-                                crop.pan(move,-move);
-                                float sw=1920*crop.scale(),sh=1080*crop.scale();
-                                if(sw<=w)near(crop.left(),(w-sw)*.5f);
-                                else check(crop.left()<=.01f && crop.left()+sw>=w-.01f,"horizontal pan bounds");
-                                if(sh<=h)near(crop.top(),(h-sh)*.5f);
-                                else check(crop.top()<=.01f && crop.top()+sh>=h-.01f,"vertical pan bounds");
-                                near(crop.screenX(123),((w-1920*fit)*.5f+123*fit)*crop.factor()+crop.videoX());
-                                near(crop.screenY(234),((h-1080*fit)*.5f+234*fit)*crop.factor()+crop.videoY());
-                            }
-                        }
-                        near(crop.factor(),1);
-                        crop.pinch(100,100,100,100,Float.NaN);near(crop.factor(),1);
-                    }
                 }
                 private static byte[] image(String format,int width,int height,int color) throws Exception {
                     BufferedImage image=new BufferedImage(width,height,BufferedImage.TYPE_INT_RGB);

@@ -30,7 +30,7 @@ public final class PcIdentityTest {
         final CountDownLatch closed=new CountDownLatch(1);
         final boolean controller;
         int frames,error;
-        String failedStage;
+        String failedStage,kind;
         Desktop(Context context,int port,PcIdentity.Entry peer,boolean controller) {
             this.controller=controller;
             order.enablePcVisuals();
@@ -38,9 +38,14 @@ public final class PcIdentityTest {
                     (raw,host,pin,notify)->OfficeChannel.connect(raw,host,pin,notify,port));
             channel.setPcPeer((fp,n,codec,session)->PcIdentity.open(context,peer.host,peer.pin,peer.client).auth(fp,n,codec,session));
             channel.setControllerOnly(controller);
+            channel.deviceKind("fold");
+        }
+        public void onDeviceKind(String value) {
+            check(kind==null);
+            kind=value;
         }
         public void onReady(int w,int h) {
-            check(w==320&&h==200&&channel.isMacPeer());
+            check(kind!=null&&w==320&&h==200&&channel.isMacPeer());
             channel.sendUtf8Text("discard before ready");
         }
         public void onState(int w,int h,boolean display,boolean adapted,String reason) {
@@ -65,9 +70,13 @@ public final class PcIdentityTest {
         public void onError(String stage,int code,String message) {failedStage=stage;error=code;}
         public void onClosed() {closed.countDown();}
         void verify(boolean split,boolean rejectSide) throws Exception {
+            verify(split,rejectSide,"mac");
+        }
+        void verify(boolean split,boolean rejectSide,String expectedKind) throws Exception {
             channel.start();
             try {
                 check(closed.await(8,TimeUnit.SECONDS));
+                check(expectedKind.equals(kind));
                 check(channel.isVersion4()==split&&!channel.isInputChannelReady());
                 if(rejectSide)check("input".equals(failedStage)&&error==-1&&frames==0);
                 else check(error==-6&&frames==(controller?0:2));
@@ -126,6 +135,8 @@ public final class PcIdentityTest {
             new Desktop(context,port,peer,true).verify(false,false);
             // The next input connection loses ALPN, then another one replaces the TLS certificate.
             for(int i=0;i<2;i++)new Desktop(context,port,peer,false).verify(true,true);
+            new Desktop(context,port,peer,false).verify(true,false,"air");
+            new Desktop(context,port,peer,true).verify(false,false,"air");
         }
         PcPairing changed=new PcPairing(context,address,port);
         reject(()->changed.run(code->{throw new AssertionError("displayed approval on replaced cert");}));

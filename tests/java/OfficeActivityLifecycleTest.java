@@ -81,7 +81,7 @@ public final class OfficeActivityLifecycleTest {
         sources.put("android/view/Window.java","package android.view;public class Window {public void addFlags(int f){}public void clearFlags(int f){}}");
         sources.put("android/widget/FrameLayout.java","package android.widget;public class FrameLayout extends android.view.ViewGroup {public FrameLayout(android.content.Context c){super(c);}public static class LayoutParams extends android.view.ViewGroup.LayoutParams {public int topMargin,bottomMargin,end;public int getMarginEnd(){return end;}public void setMarginEnd(int margin){end=margin;}public LayoutParams(int w,int h){super(w,h);}public LayoutParams(int w,int h,int g){super(w,h);}}}");
         sources.put("android/widget/LinearLayout.java","package android.widget;public class LinearLayout extends android.view.ViewGroup {public LinearLayout(android.content.Context c){super(c);}}");
-        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row,android.widget.Button secondary){super(a);addView(row);}public void bind(android.widget.FrameLayout h,SessionOverlay o,ControlPanel p,boolean v,boolean c,android.view.View... media){}public void enter(){}public void leave(){}public void typing(boolean v){}public void refresh(){}}");
+        sources.put("com/limelight/control/OfficeToolbar.java","package com.limelight.control;public class OfficeToolbar extends android.widget.HorizontalScrollView {public OfficeToolbar(android.app.Activity a,android.widget.LinearLayout row,android.widget.Button secondary,String name){super(a);addView(row);}public void bind(android.widget.FrameLayout h,SessionOverlay o,ControlPanel p,boolean v,boolean c,android.view.View... media){}public void enter(){}public void leave(){}public void typing(boolean v){}public void refresh(){}public void desktopSize(int width,int height){}}");
         sources.put("android/widget/HorizontalScrollView.java","package android.widget;public class HorizontalScrollView extends FrameLayout {public HorizontalScrollView(android.content.Context c){super(c);}public void setHorizontalScrollBarEnabled(boolean v){}}");
         sources.put("android/widget/Button.java","package android.widget;public class Button extends android.view.View {public String text;public Button(android.content.Context c){super(c);}public void setText(String s){text=s;}public void setTextSize(int s){}public void setMinWidth(int w){}public void setMinimumWidth(int w){}public void setAllCaps(boolean b){}}");
         sources.put("android/app/Activity.java","""
@@ -124,10 +124,22 @@ public final class OfficeActivityLifecycleTest {
                 String auth(String host,String nonce,String codec,String session){return "pc_auth";}
             }
             """);
+        sources.put("com/limelight/control/HandyDevices.java","""
+            package com.limelight.control;
+            public class HandyDevices {
+                public static String automatic(android.content.Context c){return "droidpad";}
+                public static String localKind(android.content.Context c){throw new AssertionError("Local appearance on wire");}
+                public static String remembered;
+                public static void remember(android.content.Context c,java.security.cert.X509Certificate p,String type){remembered=type;}
+            }
+            """);
         sources.put("com/limelight/control/OfficeConnection.java","""
             package com.limelight.control;
             public class OfficeConnection implements RemoteInput {
+                public String deviceType;
+                public void deviceKind(String kind){deviceType=kind;}
                 public interface Listener {
+                    default void onDeviceKind(String kind){}
                     void onReady(int w,int h);void onFrame(OfficeFrame f);void onVideo(OfficeVideoFrame f);
                     default void onUnsupportedVideo(long seq,int width,int height,boolean reset){}
                     default void onUnsupportedVideo(long seq,int width,int height,boolean reset,boolean regional){onUnsupportedVideo(seq,width,height,reset);}
@@ -203,6 +215,8 @@ public final class OfficeActivityLifecycleTest {
                 public OfficeDesktopView(android.content.Context c){super(c);}public void fitToScreen(){}boolean direct;void setHighRefresh(boolean v){direct=v;}
                 float zoom=1; int revealX,revealY,rx,ry,rw,rh;
                 public void videoWindow(int x,int y,int w,int h){rx=x;ry=y;rw=w;rh=h;}
+                int pinchStarts;
+                void beginPinch(){pinchStarts++;}
                 void pinch(float x,float y,float u,float v,float factor){zoom*=factor;}
                 void revealCursor(int x,int y){revealX=x;revealY=y;}
                 public void setContentVisible(boolean v){content=v;}boolean bitmap;boolean hasBitmap(){return bitmap;}
@@ -236,6 +250,7 @@ public final class OfficeActivityLifecycleTest {
         sources.put("com/limelight/control/ConnectionScreen.java","""
             package com.limelight.control;
             public class ConnectionScreen extends android.widget.FrameLayout {
+                public static void sessionTheme(android.app.Activity page){}
                 public static final int BACKGROUND=0,ACCENT=1,MUTED=2,SURFACE=3,BORDER=4,TEXT=5;
                 public static void styleAction(android.widget.Button button,boolean primary){}
                 public static int barDp(android.content.Context c){return c.getResources().getConfiguration().orientation==2?40:48;}
@@ -278,7 +293,7 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/OfficeCursorOverlay.java",(key,s)->s
                 .replace("void reading(android.view.View layer,boolean enabled)", "int size=-1;int pointerSize(){return size;}void setPointerSize(int value){size=value;}void setVideoLayer(android.view.View layer){}void reading(boolean enabled)"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s
-                .replace("public void close()", "interface Zoom{void zoom(float x,float y,float u,float v,float k);} Zoom pinch;void setPinchListener(Zoom z){pinch=z;}public void pause(){}public void resume(){}public void close()"));
+                .replace("public void close()", "interface Zoom{void zoom(float x,float y,float u,float v,float k);} Zoom pinch;Runnable beginPinch;void setPinchListener(Runnable begin,Zoom z){beginPinch=begin;pinch=z;}public void pause(){}public void resume(){}public void close()"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public String info;",
                 "public String info,summary=\"\";public void setStreamStatus(String label,String detail){summary=label;info=detail;}public String details(){return summary+info+transport;}"));
         sources.compute("android/os/Handler.java",(key,s)->s.replace("queue.add(new Entry(r,token))","if(time<=SystemClock.uptimeMillis())queue.add(new Entry(r,token))"));
@@ -695,6 +710,10 @@ public final class OfficeActivityLifecycleTest {
                     OfficeConnection c=(OfficeConnection)get(s,"connection");
                     check(c.configs.get(0).equals("1920,1080,true,false,true"),"first config must preserve the PC desktop, independent of phone orientation");
                     OfficeDesktopView png=(OfficeDesktopView)get(a,"desktop");OfficeVideoSurface h=(OfficeVideoSurface)get(a,"video");
+                    View viewport=(View)get(a,"mediaViewport");
+                    check(png.getParent()==viewport && ((View)get(a,"cursor")).getParent()==viewport &&
+                            ((View)get(a,"videoLayer")).getParent()==viewport && viewport.getParent()==get(a,"root"),
+                            "the transformed video must stay inside the same unscaled viewport as PNG and cursor");
                     SessionOverlay overlay=(SessionOverlay)get(a,"overlay");ControlPanel panel=(ControlPanel)get(a,"panel");
                     ConnectionScreen loading=(ConnectionScreen)get(a,"connectionScreen");
                     View chrome=(View)get(a,"chrome");
@@ -722,8 +741,8 @@ public final class OfficeActivityLifecycleTest {
                     Object[] started=ClientDiagnostics.records.stream().filter(r->"started".equals(r[3])).findFirst().orElseThrow();
                     check(started[6].toString().contains("ready_ms=10; state_ms=30; first_packet_ms=60; first_draw_ms=120"),"started message must retain deterministic monotonic startup timings outside truncated profile");
                     check(((LocalPointer)get(a,"pointer")).isHover(),"desktop must default to real pointer movement");
-                    overlay.pinch.zoom(110,60,120,70,2);
-                    check(png.zoom==2 && c.inputs.isEmpty() && c.configs.size()==1,"pinch and first frame must not send input or reconfigure host");
+                    overlay.beginPinch.run();overlay.pinch.zoom(110,60,120,70,2);
+                    check(png.pinchStarts==1 && png.zoom==2 && c.inputs.isEmpty() && c.configs.size()==1,"pinch and first frame must not send input or reconfigure host");
                     overlay.input.sendMouseButtonDown((byte)1);overlay.input.sendMouseButtonUp((byte)1);
                     check(c.actionX==10 && c.actionY==20 && c.inputs.equals(java.util.List.of("down:1","up:1")),"first click must target host cursor without extra moves");
                     c.inputs.clear();
@@ -735,8 +754,8 @@ public final class OfficeActivityLifecycleTest {
                     check(png.visibility==View.VISIBLE&&c.acks.size()==1,"first H must keep PNG until actual render");
                     h.render();check(png.visibility==View.INVISIBLE&&c.acks.get(1)==2L,"rendered H must reveal video and ACK");
                     check(((LocalPointer)get(a,"pointer")).getX()==18,"late video must not rewind a new gesture");
-                    overlay.pinch.zoom(100,100,100,100,1.5f);
-                    check(png.zoom==3 && c.inputs.size()==3,"video pinch must reach the same crop and avoid remote input");
+                    overlay.beginPinch.run();overlay.pinch.zoom(100,100,100,100,1.5f);
+                    check(png.pinchStarts==2 && png.zoom==3 && c.inputs.size()==3,"video pinch must reach the same crop and avoid remote input");
                     android.os.SystemClock.now+=300;
                     reader(()->events.onFrame(new OfficeFrame(3,false,false)));Handler.drain();
                     LocalPointer controlled=(LocalPointer)get(a,"pointer");

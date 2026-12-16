@@ -176,12 +176,14 @@ public final class LiveImeViewTest {
         BaseInputConnection next = attach(view);
         check(!first.finishComposingText() && !first.commitText("迟",1));
         first.closeConnection();
+        check(first.frameworkCloses==1);
         check(next.setComposingText("x",1));
         view.resetContext();
         check(!next.commitText("旧",1));
         BaseInputConnection again = attach(view);
         check(again.setComposingText("pending",1));
         again.closeConnection();
+        check(again.frameworkCloses==1 && again.getEditable().toString().isEmpty());
         check(!again.finishComposingText());
         BaseInputConnection current = attach(view);
         check(current.setComposingText("半",1));
@@ -206,6 +208,7 @@ public final class LiveImeViewTest {
         check(current.setComposingText("close",1));
         check(view.onKeyPreIme(KeyEvent.KEYCODE_BACK,new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_BACK,0,0)));
         check(!current.finishComposingText()); r.expect();
+        current.closeConnection();check(current.frameworkCloses==0); r.expect();
     }
     public static void main(String[] args) {
         edits(); pasteConnection(); keys(); stale();

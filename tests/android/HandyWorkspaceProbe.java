@@ -1,0 +1,303 @@
+package org.handy.fixture;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Bundle;
+import android.view.ContextThemeWrapper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import java.io.FileOutputStream;
+import java.lang.reflect.Proxy;
+import java.math.BigInteger;
+import java.security.Principal;
+import java.security.PublicKey;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import static org.handy.fixture.HandyAppProbe.call;
+
+/** Only detached native views in the throwaway instrumentation build. No service, network or settings activity. */
+final class HandyWorkspaceProbe {
+    private final Instrumentation lab;
+    private final Bundle options, output;
+    private final List<String> actions = new ArrayList<>();
+    private final List<String> destinations = new ArrayList<>();
+    private final List<Object> items=new ArrayList<>();
+    private Context context;
+    private SharedPreferences prefs;
+    private String oldTheme,oldSelection;
+    private final List<String> keys=new ArrayList<>();
+    private ViewGroup root;
+    private int width, height;
+    private float scale;
+
+    HandyWorkspaceProbe(Instrumentation lab, Bundle options, Bundle output) {
+        this.lab=lab; this.options=options; this.output=output;
+    }
+
+    // Deliberately not parseable as a real certificate. The workspace must only hash its DER bytes.
+    static final class Token extends X509Certificate {
+        final int i;
+        Token(int index) {i=index;}
+        public byte[] getEncoded() {return new byte[]{0x49,0x44,(byte)i};}
+        public String toString() {return "synthetic";}
+        public void checkValidity() {} public void checkValidity(Date d) {}
+        public void verify(PublicKey k) {} public void verify(PublicKey k, String p) {}
+        public Principal getIssuerDN(){return null;} public Principal getSubjectDN(){return null;}
+        public int getVersion(){return 0;} public BigInteger getSerialNumber(){return null;}
+        public Date getNotAfter(){return null;} public Date getNotBefore(){return null;}
+        public byte[] getTBSCertificate(){return null;} public byte[] getSignature(){return null;}
+        public String getSigAlgName(){return null;} public String getSigAlgOID(){return null;}
+        public byte[] getSigAlgParams(){return null;} public boolean[] getIssuerUniqueID(){return null;}
+        public boolean[] getSubjectUniqueID(){return null;} public boolean[] getKeyUsage(){return null;}
+        public int getBasicConstraints(){return -1;} public PublicKey getPublicKey(){return null;}
+        public boolean hasUnsupportedCriticalExtension(){return false;}
+        public Set<String> getCriticalExtensionOIDs(){return null;}
+        public Set<String> getNonCriticalExtensionOIDs(){return null;}
+        public byte[] getExtensionValue(String key){return null;}
+    }
+
+    private void check(boolean valid, String test) {
+        if (!valid) {output.putString("check",test); throw new IllegalStateException(test);}
+    }
+    private void measure() {
+        for (int n=0;n<2;n++) {
+            root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+            root.layout(0,0,width,height);
+        }
+    }
+    private View find(View v, String label) {
+        if (v.getVisibility() != View.VISIBLE) return null;
+        if (label.contentEquals(v.getContentDescription()==null?"":v.getContentDescription())) return v;
+        if (v instanceof TextView && label.contentEquals(((TextView)v).getText())) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++) {
+                View child=find(g.getChildAt(i),label);
+                if(child!=null)return child;
+            }
+        }
+        return null;
+    }
+    private void click(String label) {
+        View found=find(root,label);
+        while(found!=null&&!found.isClickable()) found=(View)found.getParent();
+        check(found!=null && found.isEnabled(),"missing-"+label);
+        check(found.getWidth()>=38*scale-1 && found.getHeight()>=38*scale-1,"size-"+label);
+        check(found.performClick(),"tap-"+label);
+        measure();
+    }
+
+    private void render(String name) throws Exception {
+        if(!options.getString("render","false").equals("true"))return;
+        check(!root.isAttachedToWindow()&&root.getParent()==null,"attached");
+        Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        try (FileOutputStream out=context.openFileOutput("synthetic-workspace-"+name+".png",Context.MODE_PRIVATE)) {
+            root.draw(new Canvas(bitmap));
+            check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out),"render");
+        } finally {bitmap.recycle();}
+    }
+
+    private void create() throws Exception {
+        int w=Integer.parseInt(options.getString("widthDp","412"));
+        int h=Integer.parseInt(options.getString("heightDp","892"));
+        Context target=lab.getTargetContext();
+        Configuration cfg=new Configuration(target.getResources().getConfiguration());
+        cfg.screenWidthDp=w;cfg.screenHeightDp=h;cfg.smallestScreenWidthDp=Math.min(w,h);
+        cfg.orientation=w>h?Configuration.ORIENTATION_LANDSCAPE:Configuration.ORIENTATION_PORTRAIT;
+        cfg.setLocale(Locale.SIMPLIFIED_CHINESE);
+        cfg.densityDpi=Integer.parseInt(options.getString("density","240"));
+        cfg.fontScale=Float.parseFloat(options.getString("fontScale","1"));
+        check(cfg.fontScale>=.75f&&cfg.fontScale<=2&&cfg.densityDpi>=120&&cfg.densityDpi<=480,"scale");
+        context=new ContextThemeWrapper(target.createConfigurationContext(cfg),
+                Class.forName("com.limelight.R$style").getField("AppTheme").getInt(null));
+        scale=context.getResources().getDisplayMetrics().density;
+        width=Math.round(w*scale);height=Math.round(h*scale);
+        check(w>=320&&h>=220&&width<=2600&&height<=2600,"geometry");
+        prefs=context.getSharedPreferences("handy_appearance_v2",Context.MODE_PRIVATE);
+        oldTheme=prefs.getString("theme",null);oldSelection=prefs.getString("selection",null);
+        prefs.edit().putString("selection","stream/station-0").putString("theme",options.getString("theme","dark")).apply();
+        Class<?> home=Class.forName("com.limelight.control.HandyWorkspace");
+        Class<?> callback=Class.forName(home.getName()+"$Actions");
+        Object events=Proxy.newProxyInstance(callback.getClassLoader(),new Class<?>[]{callback},
+                (targetProxy,method,args)->{
+                    actions.add(String.valueOf(args[0]));
+                    if (args[1]!=null)
+                        destinations.add(String.valueOf(args[1].getClass().getField("uuid").get(args[1])));
+                    return null;
+                });
+        root=(ViewGroup)home.getConstructor(Context.class,callback).newInstance(context,events);
+        call(root,"searching",new Class<?>[]{boolean.class},false);
+        measure();
+    }
+
+    private void fill() throws Exception {
+        measure();render("empty");
+        Class<?> details=Class.forName("com.limelight.nvstream.http.ComputerDetails");
+        Class<?> addr=Class.forName(details.getName()+"$AddressTuple");
+        Class<?> art=Class.forName("com.limelight.control.HandyDevices");
+        String[] kinds={"tower","pro","laptop","imac","server"};
+        String[] titles={"工作室主机","MacBook Pro","随身笔记本","iMac","文件服务器"};
+        for(int i=0;i<kinds.length;i++) {
+            Token pin=new Token(i);
+            String key=(String)call(art,"key",new Class<?>[]{X509Certificate.class},pin);
+            check(!prefs.contains(key)&&!prefs.contains("used/"+key),"fixture-key");
+            keys.add(key);
+            call(art,"remember",new Class<?>[]{Context.class,X509Certificate.class,String.class},
+                    context,pin,kinds[i]);
+            Object pc=details.getConstructor().newInstance();
+            details.getField("uuid").set(pc,"station-"+i);
+            details.getField("name").set(pc,titles[i]);
+            details.getField("serverCert").set(pc,pin);
+            Object address=addr.getConstructor(String.class,int.class).newInstance("192.0.2."+(16+i),47989);
+            details.getField("localAddress").set(pc,address);
+            if(i<3)details.getField("activeAddress").set(pc,address);
+            for(String name:new String[]{"state","pairState"}) {
+                var field=details.getField(name);
+                String status=name.equals("state")?(i<3?"ONLINE":"OFFLINE"):"PAIRED";
+                field.set(pc,field.getType().getField(status).get(null));
+            }
+            items.add(pc);
+        }
+        // The discovery service reports the same snapshot repeatedly before the next tap.
+        call(root,"submit",new Class<?>[]{List.class},items);
+        call(root,"submit",new Class<?>[]{List.class},items);
+        measure();
+    }
+
+    private void verifyUpdates() throws Exception {
+        Class<?> pc=Class.forName("com.limelight.PcView");
+        Class<?> details=items.get(0).getClass();
+        Object copy=details.getConstructor(details).newInstance(items.get(0));
+        Class<?>[] pair={details,details};
+        check((Boolean)call(pc,"sameComputer",pair,copy,items.get(0)),"remove-copy");
+        Class<?>[] checks={boolean.class,details,details,details};
+        Object live=items.get(0);
+        check((Boolean)call(pc,"approvalMatches",checks,true,live,live,copy),"approval-live");
+        check(!(Boolean)call(pc,"approvalMatches",checks,true,live,null,copy),"approval-after-delete");
+        check(!(Boolean)call(pc,"approvalMatches",checks,false,live,live,copy),"service-lost");
+        check(!(Boolean)call(pc,"approvalMatches",checks,true,live,copy,copy),"removed-and-added");
+        Object newAddress=details.getConstructor(details).newInstance(live);
+        details.getField("activeAddress").set(newAddress,details.getField("activeAddress").get(items.get(1)));
+        check(!(Boolean)call(pc,"approvalMatches",checks,true,live,live,newAddress),"stale-address");
+        details.getField("name").set(copy,"MacBook Pro");
+        check(!(Boolean)call(pc,"sameComputer",pair,copy,items.get(1)),"distinct-same-name");
+        details.getField("uuid").set(copy,"new-host");
+        Object sheet=call(root,"nearbySheet");
+        View page=(View)HandyAppProbe.get(sheet,"page");
+        check(find(page,"手动输入地址")!=null,"sheet-manual");
+        call(root,"searching",new Class<?>[]{boolean.class},true);
+        check(find(page,"正在搜索附近的电脑…")!=null,"sheet-search");
+        details.getField("pairState").set(copy,null);
+        details.getField("serverCert").set(copy,null);
+        items.add(copy);
+        call(root,"submit",new Class<?>[]{List.class},items);
+        check(find(page,"MacBook Pro · 192.0.2.16")!=null,"new-peer");
+        items.remove(copy);
+        call(root,"submit",new Class<?>[]{List.class},items);
+        check(find(page,"MacBook Pro · 192.0.2.16")==null,"removed-peer");
+        call(root,"searching",new Class<?>[]{boolean.class},false);
+        check(find(page,"附近的电脑")!=null,"sheet-done");
+        Object chosen=items.get(1);
+        var state=details.getField("state");
+        state.set(chosen,state.getType().getField("UNKNOWN").get(null));
+        call(root,"submit",new Class<?>[]{List.class},items);
+        check(find(root,"刷新状态")!=null&&find(root,"连接桌面")==null,"stale-pair");
+        Class<?> ident=Class.forName("com.limelight.control.PcIdentity");
+        Class<?> entry=Class.forName(ident.getName()+"$Entry");
+        // Construct a throwaway PC identity in memory only. No keystore, addresses or real credentials.
+        var ctor=ident.getDeclaredConstructors()[0];
+        ctor.setAccessible(true);
+        var keyType=ctor.getParameterTypes()[3];
+        Object key=keyType.getConstructor(byte[].class,int.class).newInstance(new byte[32],0);
+        Object fake=ctor.newInstance(context,"192.0.2.233",new Token(35),key);
+        var constructor=entry.getDeclaredConstructor(ident);
+        constructor.setAccessible(true);
+        var peers=root.getClass().getDeclaredField("pcPeers");
+        peers.setAccessible(true);
+        peers.set(root,java.util.Collections.singletonList(constructor.newInstance(fake)));
+        call(root,"submit",new Class<?>[]{List.class},items);
+        measure();
+        click("选择 192.0.2.233，已配对");
+        check(find(root,"连接桌面")!=null&&find(root,"浏览 192.0.2.233 的文件")!=null,"saved-peer");
+        check(actions.size()==3,"no-auto-connect");
+    }
+
+    private void profiles() throws Exception {
+        Context sandbox=new android.content.ContextWrapper(context) {
+            @Override public SharedPreferences getSharedPreferences(String name,int mode) {
+                if (!"office_policy".equals(name)&&!"pc_media".equals(name))
+                    throw new IllegalStateException("Unexpected profile store");
+                return super.getSharedPreferences("test-only-profiles-"+name,mode);
+            }
+        };
+        SharedPreferences desktop=sandbox.getSharedPreferences("office_policy",0);
+        SharedPreferences pc=sandbox.getSharedPreferences("pc_media",0);
+        desktop.edit().clear().apply();pc.edit().clear().apply();
+        try {
+            Class<?> profiles=Class.forName("com.limelight.control.StreamProfiles");
+            Class<?>[] summary={Context.class,boolean.class};
+            Class<?>[] rate={Context.class,boolean.class,int.class};
+            check(call(profiles,"desktopSummary",summary,sandbox,false).toString().contains("自动均衡"),"auto-profile");
+            check(call(profiles,"desktopSummary",summary,sandbox,true).toString().contains("1024"),"pc-default");
+            call(profiles,"desktopRate",rate,sandbox,false,4096);
+            call(profiles,"desktopStrategy",new Class<?>[]{Context.class,String.class},sandbox,"video");
+            check(pc.getAll().isEmpty()&&desktop.getInt("rate_kbps",0)==4096,"only-ordinary-store");
+            call(profiles,"desktopRate",rate,sandbox,true,2048);
+            check(pc.getInt("rate_kbps",0)==2048&&!pc.contains("strategy"),"pc-limits");
+            check("video".equals(desktop.getString("strategy",""))&&desktop.getInt("rate_kbps",0)==4096,"desktop-kept");
+            check(call(profiles,"desktopSummary",summary,sandbox,false).toString().contains("视频优先"),"profile-summary");
+        } finally {desktop.edit().clear().apply();pc.edit().clear().apply();}
+    }
+
+    private void verify() throws Exception {
+        measure();render("home");
+        check(find(root,"添加电脑")!=null,"add");
+        click("选择 MacBook Pro，在线");
+        check(actions.isEmpty(),"no-implicit-session");
+        check(find(root,"选择 MacBook Pro，在线").isSelected(),"highlight-after-repeat");
+        check(find(root,"连接桌面")!=null,"desktop");
+        click("连接桌面");click("鼠标");click("浏览 MacBook Pro 的文件");
+        check(actions.equals(java.util.Arrays.asList("desktop","mouse","files")),"destinations");
+        check(destinations.equals(java.util.Collections.nCopies(3,"station-1")),"selected-uuid");
+        verifyUpdates();
+        click("快捷操作");render("shortcuts");
+        click("设置");render("settings");
+        profiles();
+        output.putInt("actions",actions.size());
+        output.putBoolean("complete",true);
+    }
+    void run() throws Exception {
+        AtomicReference<Throwable> failure=new AtomicReference<>();
+        lab.runOnMainSync(()->{try {create();}catch(Throwable e){failure.set(e);}});
+        if (failure.get()==null) {
+            android.os.SystemClock.sleep(380);
+            lab.runOnMainSync(()->{try {fill();}catch(Throwable e){failure.set(e);}});
+        }
+        if (failure.get()==null) {
+            // Allow the real asynchronous full illustration to replace its thumbnail.
+            android.os.SystemClock.sleep(380);
+            lab.runOnMainSync(()->{try {verify();}catch(Throwable e){failure.set(e);}});
+        }
+        if(prefs!=null) {
+            SharedPreferences.Editor restore=prefs.edit().putString("theme",oldTheme).putString("selection",oldSelection);
+            for(String key:keys)restore.remove(key).remove("used/"+key);
+            restore.commit();
+        }
+        if (failure.get()!=null) {
+            output.putString("workspaceProblem",failure.get().getClass().getSimpleName());
+            throw new IllegalStateException("Workspace fixture failed",failure.get());
+        }
+    }
+}

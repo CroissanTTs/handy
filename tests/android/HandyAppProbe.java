@@ -141,6 +141,8 @@ public final class HandyAppProbe extends Instrumentation {
                 pcFixture(ctx,scenario.equals("pcIdentity"));
             } else if (scenario.equals("mouseLayout")) {
                 new HandyMouseLayoutProbe(this,options,output).run();
+            } else if (scenario.equals("workspace")) {
+                new HandyWorkspaceProbe(this,options,output).run();
             } else if (scenario.equals("homeLayout")) {
                 new HandyHomeLayoutProbe(this,options,output).run();
             } else if (scenario.equals("files")) {

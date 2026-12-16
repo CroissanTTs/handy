@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 
 import pytest
@@ -352,8 +353,17 @@ def test_compile_activity_and_real_file_recognizer_if_sdk_cached(tmp_path):
     helper = tmp_path/'UiHelper.java'
     helper.write_text('package com.limelight.utils; public class UiHelper {'
                       ' public static void applyControlInsets(android.view.View v) {} }', encoding='utf8')
+    # Standalone javac has no aapt-generated R. Check the two real resource
+    # names first and provide only their IDs, compiling the full theme code.
+    styles = ET.parse(ROOT/'android/app/src/main/res/values/remote_ui.xml').findall('style')
+    assert {'HandyGraphiteStream', 'HandyIvoryStream'} <= {style.get('name') for style in styles}
+    resources = tmp_path/'R.java'
+    resources.write_text('package com.limelight; public final class R {'
+                         ' public static final class style {'
+                         ' public static final int HandyGraphiteStream=1, HandyIvoryStream=2; } }', encoding='utf8')
     subprocess.run([tool('javac'), '-encoding', 'UTF-8', '--release', '17', '-d', tmp_path, '-cp',
-                    os.pathsep.join(map(str,[api,jar])), helper, MAIN/'ConnectionScreen.java', MAIN/'ChineseUi.java',
+                    os.pathsep.join(map(str,[api,jar])), helper, resources, MAIN.parent/'ui/HandyUi.java',
+                    MAIN/'ConnectionScreen.java', MAIN/'ChineseUi.java',
                     MAIN/'WhisperPack.java', MAIN/'WhisperVocabulary.java', MAIN/'WhisperPackActivity.java', MAIN/'OfflineVoice.java',
                     VOICE/'WhisperModel.java'], check=True, timeout=40)
     bytecode = subprocess.check_output([tool('javap'), '-cp', jar, '-p', '-c',

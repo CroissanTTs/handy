@@ -1,4 +1,5 @@
-"""Handy Android pair flow with generated TLS identities and an isolated loopback peer."""
+"""Android pairing and office sessions with generated TLS identities on loopback."""
+import hashlib
 import os
 import io
 import struct
@@ -14,7 +15,7 @@ from cryptography.hazmat.primitives import serialization, hashes
 import pytest
 from PIL import Image
 
-from tests.test_office_server import b64, identity, receive, send
+from tests.test_office_server import b64, identity, receive, send, service
 from windows import pc_pairing
 
 
@@ -47,13 +48,15 @@ def java(tmp_path_factory):
         }''', encoding='utf8')
     system = classes / 'Build.java'
     system.write_text('''package android.os;
-        public class Build { public static class VERSION {public static final int SDK_INT=33;} }
+        public class Build { public static class VERSION {public static final int SDK_INT=Integer.getInteger("test.sdk",33);} }
         ''', encoding='utf8')
     platform = classes / 'PlatformBinding.java'
     platform.write_text('''package com.limelight.binding;
         public class PlatformBinding {
+            public static com.limelight.nvstream.http.LimelightCryptoProvider identity;
             public static com.limelight.nvstream.http.LimelightCryptoProvider getCryptoProvider(android.content.Context context) {
-                throw new AssertionError("Sunshine identity must not run during PC pairing");
+                if(identity==null)throw new AssertionError("Sunshine identity must not run during PC pairing");
+                return identity;
             }
         }''', encoding='utf8')
     production = ['OfficeChannel', 'OfficeConnection', 'OfficeInputQueue', 'OfficeFrame', 'OfficeFrameOrder',
@@ -62,7 +65,8 @@ def java(tmp_path_factory):
                     source/'OfficeAuth.java', source/'OfficePacketReader.java', source/'PcIdentity.java',
                     *(source/(name+'.java') for name in production), system, platform,
                     source.parent/'nvstream/input/KeyboardPacket.java', source.parent/'nvstream/http/LimelightCryptoProvider.java',
-                    source/'PcPairing.java', context, atomic, 'tests/java/PcIdentityTest.java'],
+                    source/'PcPairing.java', context, atomic, 'tests/java/PcIdentityTest.java',
+                    'tests/java/OfficeMobileHintsTest.java'],
                    check=True, timeout=30)
     return str(classes) + os.pathsep + str(BC)
 
@@ -78,11 +82,14 @@ def host(directory, name):
     return tls, cert.fingerprint(hashes.SHA256()).hex()
 
 
-def verify_desktop(server, tls, fingerprint, public, controller, split=False, rejected_tls=None):
+def verify_desktop(server, tls, fingerprint, public, controller, split=False, rejected_tls=None, hints=False):
     raw, _ = server.accept()
     raw.settimeout(8)
     with tls.wrap_socket(raw, server_side=True) as peer, ExitStack() as connections:
-        assert peer.selected_alpn_protocol() == ('handy-pc-v4' if split else None)
+        expected = 'handy-pc-v4' if split else None
+        if hints:
+            expected = 'handy-hints-v1' if controller else 'handy-pc-hints-v1'
+        assert peer.selected_alpn_protocol() == expected
         codec = 'adaptive-v4' if split else 'adaptive-v3'
         nonce = b64(os.urandom(32))
         send(peer, dict(type='hello', host=fingerprint, nonce=nonce))
@@ -92,8 +99,10 @@ def verify_desktop(server, tls, fingerprint, public, controller, split=False, re
         assert receive(peer)==(b'J', dict(type='config', width=1920, height=1080, display=not controller,
                                         adapt=False, video=False, strategy='office', rate_kbps=1024,
                                         role='controller' if controller else 'display',
+                                        **({'device_kind': 'fold'} if hints else {}),
                                         **({'input': True} if split else {})))
         send(peer, dict(type='ready', width=320, height=200, fps_limit=24, tile=64, codec=codec,
+                        **({'device_kind': 'air'} if hints else {}),
                         platform='macos', capabilities=['input','files-v2'] + (['input-v1'] if split else [])))
         send(peer, dict(type='state', width=320, height=200, display=not controller, adapted=False, reason='disabled'))
 
@@ -192,6 +201,9 @@ def test_pair_android_pc(java, tmp_path, mode):
             changed.set_alpn_protocols(['handy-pc-v4'])
             for refusal in [legacy, changed]:
                 verify_desktop(server,tls,fingerprint,public,False,split=True,rejected_tls=refusal)
+            tls.set_alpn_protocols(['handy-pc-hints-v1', 'handy-hints-v1', 'handy-pc-v4'])
+            verify_desktop(server, tls, fingerprint, public, False, split=True, hints=True)
+            verify_desktop(server, tls, fingerprint, public, True, hints=True)
         if mode in ('approved','desktop'):
             raw, _ = server.accept()
             raw.settimeout(8)
@@ -207,3 +219,49 @@ def test_pair_android_pc(java, tmp_path, mode):
                 proof = json.loads(line)
                 assert proof['codec']==codec
                 assert pc_pairing.verify(proof, fingerprint, data_nonce)==public
+
+
+@pytest.mark.parametrize('mode', ['desktop', 'viewer', 'controller', 'legacy', 'denied', 'revoked'])
+def test_android_mobile_device_hint(java, service, monkeypatch, mode):
+    from tests.test_office_session_v3 import setup
+    from tests.test_pc_split_client import record_requests
+    from windows import device_profiles
+
+    receiver, _, _, captures, inputs, paired, directory = service
+    setup(receiver)
+    monkeypatch.setattr(device_profiles, '_local', 'tower')
+    requests = record_requests(receiver, monkeypatch)
+    if mode == 'denied':
+        paired(False)
+    elif mode == 'revoked':
+        read = receiver._read
+
+        async def revoke_before_config(reader):
+            message = await read(reader)
+            if message['type'] == 'config':
+                paired(False)
+            return message
+
+        monkeypatch.setattr(receiver, '_read', revoke_before_config)
+    sdk = 28 if mode == 'legacy' else 33
+    subprocess.run([JDK/'java.exe', f'-Dtest.sdk={sdk}', '-cp', java, 'com.limelight.control.OfficeMobileHintsTest',
+                    directory, str(receiver.port), mode], check=True, timeout=15)
+    assert device_profiles._idle.wait(5)
+    if mode in ('denied', 'revoked'):
+        assert not (directory / 'device-hints.json').exists()
+        assert not captures and not inputs
+        return
+    hints = [(v['type'], v['device_kind']) for _, v in requests if 'device_kind' in v]
+    auth = [v['codec'] for _, v in requests if v['type'] == 'auth']
+    if mode == 'legacy':
+        assert not hints and not (directory / 'device-hints.json').exists()
+        assert auth == ['adaptive-v4', 'input-v1'] and captures
+        return
+    identity_key = 'mobile:' + hashlib.sha256((directory / 'client.der').read_bytes()).hexdigest()
+    assert device_profiles.kind_for(directory, identity_key) == 'droidpad'
+    assert hints == [('config', 'droidpad')]
+    if mode == 'controller':
+        assert auth == ['adaptive-v3'] and not captures
+    else:
+        assert auth == (['adaptive-v4', 'input-v1'] if mode == 'desktop' else ['adaptive-v4'])
+        assert captures

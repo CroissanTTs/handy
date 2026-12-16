@@ -80,7 +80,7 @@ class Lab:
         result = self.execute(*command, PROBE)
         values = dict(re.findall(r'INSTRUMENTATION_RESULT:\s+([A-Za-z0-9]+)=([^\r\n]+)',result))
         if 'INSTRUMENTATION_CODE: -1' not in result or 'failure' in values:
-            detail = {k: values[k][:110] for k in ('failure','stage','check','location','imeGap','keyTop','draftHeight') if k in values}
+            detail = {k: values[k][:110] for k in ('failure','stage','check','location','imeGap','keyTop','keyHeight','insetPx','winH','draftHeight','crop','geometry') if k in values}
             raise RuntimeError('Fixture did not complete: '+fixture+' '+repr(detail))
         return values
 

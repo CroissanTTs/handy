@@ -215,7 +215,8 @@ def test_live_ime_connection(tmp_path):
             public boolean sendKeyEvent(KeyEvent e){throw new AssertionError("redispatched");}
             public boolean performEditorAction(int a){return false;}
             public boolean performContextMenuAction(int a){return false;}
-            public void closeConnection(){finishComposingText();}
+            public int frameworkCloses;
+            public void closeConnection(){frameworkCloses++;finishComposingText();}
             public boolean replaceText(int a,int b,CharSequence s,int n,TextAttribute t){return false;}
         }''',
     }

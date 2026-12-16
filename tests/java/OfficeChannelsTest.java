@@ -41,18 +41,24 @@ public final class OfficeChannelsTest {
         final String challenge;
         volatile boolean blockAck;
         boolean supportsPcSplit,pcOffered;
+        String selected;
+        String[] offered;
         private ByteBuffer bytes=ByteBuffer.allocate(0);
         Wire(String host,int id) {
             challenge=nonce(id);
             json("{\"type\":\"hello\",\"host\":\""+host+"\",\"nonce\":\""+challenge+"\"}");
         }
         Wire splitCapable() {supportsPcSplit=true;return this;}
+        Wire select(String protocol) {selected=protocol;return this;}
         void packet(char tag,byte[] data) {
             incoming.add(ByteBuffer.allocate(data.length+5).putInt(data.length+1).put((byte)tag).put(data).array());
         }
         void json(String message) {packet('J',message.getBytes(StandardCharsets.UTF_8));}
         void ready(int version) {
-            json("{\"type\":\"ready\",\"width\":800,\"height\":400,\"fps_limit\":60,\"tile\":64,\"codec\":\"adaptive-v"+version+"\"}");
+            ready(version,"");
+        }
+        void ready(int version,String extra) {
+            json("{\"type\":\"ready\",\"width\":800,\"height\":400,\"fps_limit\":60,\"tile\":64,\"codec\":\"adaptive-v"+version+"\""+extra+"}");
         }
         void state(boolean display) {
             state(display,800,400);
@@ -114,6 +120,9 @@ public final class OfficeChannelsTest {
         final AtomicInteger opened=new AtomicInteger(),errors=new AtomicInteger(),closes=new AtomicInteger();
         final OfficeConnection connection;
         volatile int error;
+        volatile String deviceKind;
+        volatile int hintCount;
+        boolean failHint;
         Session(X509Certificate pin,Wire... paths) {
             ArrayDeque<Wire> wires=new ArrayDeque<>(Arrays.asList(paths));
             connection=new OfficeConnection(new android.content.Context(),"fixture.invalid",pin,this,
@@ -124,11 +133,17 @@ public final class OfficeChannelsTest {
                         securing.run();channel.attach(wire);
                         check(!channel.offerPcSplit||!channel.offerSpatial,"Mobile and PC protocols must not mix");
                         wire.pcOffered=channel.offerPcSplit;
-                        channel.pcSplit=wire.supportsPcSplit&&wire.pcOffered;
+                        wire.offered=channel.protocols();
+                        channel.selectProtocol(wire.supportsPcSplit&&wire.pcOffered?"handy-pc-v4":wire.selected);
                         channel.bind(wire,wire.output,millis->check(millis>0,"Finite packet deadline required"));
                     });
         }
-        public void onReady(int w,int h){ready.countDown();}
+        public void onDeviceKind(String kind) {
+            check(hintCount++==0&&ready.getCount()==1,"Host kind must precede ready exactly once");
+            if(failHint)throw new IllegalStateException("Synthetic hint storage failure");
+            deviceKind=kind;
+        }
+        public void onReady(int w,int h){check(hintCount==1,"Missing device callback");ready.countDown();}
         public void onInputReady(){bound.countDown();}
         public void onUnsupportedVideo(long seq,int w,int h,boolean reset){
             check(seq==3 && w==800 && h==400 && reset,"unsupported video must retain validated envelope metadata");
@@ -446,6 +461,168 @@ public final class OfficeChannelsTest {
             }
         }
     }
+    private static void mobileHints(X509Certificate pin,String host) throws Exception {
+        for(boolean viewer:new boolean[]{false,true}) {
+            Wire first=new Wire(host,410).select("handy-spatial-v1");
+            String protocol=viewer?"handy-spatial-hints-v1":"handy-mobile-edit-hints-v1";
+            Wire display=new Wire(host,411).select(protocol);
+            try(Session s=new Session(pin,first,display)) {
+                OfficeConnection c=s.connection;
+                c.deviceKind("droidpad");c.setDisplayOnly(viewer);c.configurePolicy("auto",1024,true);c.start();
+                check(first.take("auth").size()==4&&!first.take("config").containsKey("device_kind"),"Legacy v4 wire changed");
+                check(Arrays.equals(first.offered,viewer?
+                        new String[]{"handy-mobile-regions-hints-v1","handy-mobile-regions-v1","handy-spatial-v1"}:
+                        new String[]{"handy-mobile-regions-hints-v1","handy-mobile-regions-v1","handy-mobile-edit-v1","handy-spatial-v1"}),
+                        "Only v4 hints may be offered with v4 auth");
+                first.json("{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}");
+                check("adaptive-v3".equals(display.take("auth").get("codec")),"Expected v3 after exact legacy refusal");
+                check(Arrays.equals(display.offered,viewer?new String[]{protocol,"handy-spatial-v1"}:
+                        new String[]{protocol,"handy-mobile-edit-v1","handy-spatial-v1"}),"v3 mobile ALPN order");
+                Map<String,Object> cfg=display.take("config");
+                check("compact".equals(cfg.get("video_scale"))&&"droidpad".equals(cfg.get("device_kind"))&&
+                        !cfg.containsKey("input")&&!cfg.containsKey("tile_codec"),"v3 compact main offer");
+                check(s.hintCount==0,"Host kind before ready");
+                display.ready(3,",\"device_kind\":\"convertible\"");await(s.ready,"Missing v3 ready");
+                check("convertible".equals(s.deviceKind)&&c.supportsCompact()&&c.canOutput()!=viewer&&!c.canSync(),
+                        "v3 hints changed compact display or edit capabilities");
+                c.configurePolicy("auto",512,true);
+                check(!display.take("config").containsKey("device_kind"),"Hint repeated on reconfiguration");
+            }
+        }
+        for(boolean hints:new boolean[]{true,false}) {
+            Wire mouse=new Wire(host,412).select(hints?"handy-mobile-edit-hints-v1":"handy-mobile-edit-v1");
+            try(Session s=new Session(pin,mouse)) {
+                OfficeConnection c=s.connection;c.setControllerOnly(true);c.deviceKind("fold");c.start();
+                check(mouse.take("auth").size()==4,"Mobile main auth shape");
+                check(Arrays.equals(mouse.offered,new String[]{"handy-mobile-edit-hints-v1","handy-mobile-edit-v1"}),
+                        "Controller must never offer display capabilities");
+                Map<String,Object> config=mouse.take("config");
+                check("fold".equals(config.get("device_kind"))==hints&&!config.containsKey("video_scale")
+                        &&Boolean.FALSE.equals(config.get("display")),"Controller config changed");
+                mouse.ready(3,hints?",\"device_kind\":\"laptop\"":"");await(s.ready,"Missing controller ready");
+                check(c.canOutput()&&!c.canSync()&&!c.supportsCompact()&&(hints?"laptop":"pc").equals(s.deviceKind),
+                        "Keep batch output independent from display and sync");
+            }
+        }
+        Wire media=new Wire(host,413).select("handy-mobile-60-hints-v1"),input=new Wire(host,414);
+        try(Session s=new Session(pin,media,input)) {
+            OfficeConnection c=s.connection;c.deviceKind("android");c.setScreenRefreshRate(120);c.start();
+            check(media.take("auth").size()==4,"Unexpected mobile auth field");
+            Map<String,Object> cfg=media.take("config");
+            check(Arrays.equals(media.offered,new String[]{"handy-mobile-60-hints-v1","handy-mobile-60-v1",
+                    "handy-mobile-regions-v1","handy-mobile-edit-v1","handy-spatial-v1"}),"v4 high refresh ordering");
+            check("android".equals(cfg.get("device_kind"))&&"dict-v1".equals(cfg.get("tile_codec"))
+                    &&"ping-v1".equals(cfg.get("timing")),"Mobile v4 capabilities");
+            media.ready(4,",\"device_kind\":\"winmini\"");
+            check(input.take("auth").size()==5&&input.offered.length==0,"No hints on mobile input");
+            input.json("{\"type\":\"input_ready\"}");await(s.bound,"No input ready");
+            check(s.hintCount==1&&"winmini".equals(s.deviceKind)&&c.highRefreshEnabled()&&c.canSync()&&c.supportsCompact(),
+                    "Extended high refresh lost capabilities");
+            c.deviceKind("matepad");c.configurePolicy("auto",512);
+            check(!media.take("config").containsKey("device_kind"),"Updated kind leaked after first config");
+        }
+    }
+    private static void hintBoundaries(X509Certificate pin,String host) throws Exception {
+        Wire media=new Wire(host,417).select("handy-mobile-regions-hints-v1"),input=new Wire(host,418);
+        try(Session s=new Session(pin,media,input)) {
+            s.failHint=true;
+            s.connection.start();media.take("auth");media.take("config");
+            media.ready(4,",\"device_kind\":\"tower\"");
+            await(s.ready,"A failed appearance callback suppressed onReady");
+            check("input-v1".equals(input.take("auth").get("codec")),"Expected bound input after onReady");
+            input.json("{\"type\":\"input_ready\"}");await(s.bound,"A failed appearance callback suppressed onInputReady");
+            media.frame(1);media.take("ack");
+            s.connection.sendUtf8Text("active");input.take("text");
+            check(s.hintCount==1&&s.deviceKind==null&&s.errors.get()==0&&s.opened.get()==2,
+                    "Optional appearance failure interrupted the session");
+        }
+        Wire other=new Wire("0".repeat(64),419).select("handy-mobile-regions-hints-v1");
+        try(Session s=new Session(pin,other)) {
+            s.connection.deviceKind("android");s.connection.start();
+            await(s.closed,"Mismatched hello was accepted");
+            check(s.hintCount==0&&s.opened.get()==1&&other.sent.isEmpty(),"Proof or kind disclosed to the wrong host");
+        }
+        for(String value:new String[]{"","\"unknown\"","\"android\"","123","false","null","[]","{\"nested\":[true,-3.1e5]}"}) {
+            Wire viewer=new Wire(host,420).select("handy-mobile-regions-hints-v1");
+            try(Session s=new Session(pin,viewer)) {
+                OfficeConnection c=s.connection;c.setDisplayOnly(true);c.deviceKind("Synthetic model number");c.start();
+                viewer.take("auth");
+                check(!viewer.take("config").containsKey("device_kind"),"Unknown model identifier escaped");
+                viewer.ready(4,value.isEmpty()?"":",\"device_kind\":"+value);await(s.ready,"Ignore irrelevant hint "+value);
+                check("pc".equals(s.deviceKind)&&!c.highRefreshEnabled()&&!c.canUseInput()&&!c.canOutput()&&c.supportsCompact(),
+                        "Unknown hints must not grant features");
+            }
+        }
+        for(String invalid:new String[]{"[1,]","01","{\"nested\":true,\"nested\":false}","[".repeat(17)+"]".repeat(17)}) {
+            byte[] bytes=("{\"device_kind\":"+invalid+"}").getBytes(StandardCharsets.UTF_8);
+            try {OfficeAuth.parseMessage(bytes,false,true);throw new AssertionError("Malformed hint accepted: "+invalid);}
+            catch(IOException expected) {}
+        }
+        for(String error:new String[]{"-2","-4","-1","wrong-version","legacy-extra","duplicate","wrong-channel","extra"}) {
+            Wire wire=new Wire(host,421).select(error.equals("legacy-extra")?"handy-mobile-regions-v1":
+                    error.equals("wrong-channel")?"handy-mobile-edit-hints-v1":"handy-mobile-regions-hints-v1");
+            try(Session s=new Session(pin,wire)) {
+                OfficeConnection c=s.connection;c.deviceKind("harmony");c.setDisplayOnly(true);c.start();
+                if(!error.equals("wrong-channel")) {
+                    wire.take("auth");Map<String,Object> config=wire.take("config");
+                    check("harmony".equals(config.get("device_kind"))!=error.equals("legacy-extra"),"Hint negotiation mismatch");
+                    if(error.startsWith("-"))wire.json("{\"type\":\"error\",\"code\":"+error+",\"message\":\"Invalid office request\"}");
+                    else wire.ready(error.equals("wrong-version")?3:4,",\"device_kind\":\"tower\""+
+                            (error.equals("duplicate")?",\"device_kind\":\"pc\"":error.equals("extra")?",\"platform\":\"windows\"":""));
+                }
+                await(s.closed,"Invalid response accepted: "+error);
+                check(s.hintCount==0&&s.opened.get()==1&&s.errors.get()==1&&wire.sent.isEmpty(),"Unsafe fallback or hint: "+error);
+                if(error.startsWith("-"))check(s.error==Integer.parseInt(error),"Authorization code lost");
+            }
+        }
+    }
+    private static void pcHints(X509Certificate pin,String host) throws Exception {
+        for(String[] row:new String[][]{{"macos","air","air"},{"macos","tower","mac"},{"windows","mini","pc"},
+                {"windows","aio","aio"},{"windows","unknown","pc"},{"macos","","mac"}}) {
+            Wire main=new Wire(host,430).select("handy-pc-hints-v1"),side=new Wire(host,431).splitCapable();
+            try(Session s=new Session(pin,main,side)) {
+                OfficeConnection c=s.connection;
+                c.deviceKind("matepad");
+                c.setPcPeer((fp,n,codec,session)->"{\"type\":\"pc_auth\",\"codec\":\""+codec+"\"}");c.start();
+                check("adaptive-v4".equals(main.take("pc_auth").get("codec"))&&Arrays.equals(main.offered,
+                        new String[]{"handy-pc-hints-v1","handy-pc-v4"}),"PC display ALPN");
+                Map<String,Object> cfg=main.take("config");
+                check("matepad".equals(cfg.get("device_kind"))&&Boolean.TRUE.equals(cfg.get("input"))&&
+                        !cfg.containsKey("tile_codec")&&!cfg.containsKey("timing"),"PC does not offer dictionary tiles");
+                String ready=splitReady(row[0],"[\"input\",\"input-v1\",\"reconfigure\"]");
+                main.json(row[1].isEmpty()?ready:ready.replace("}",",\"device_kind\":\""+row[1]+"\"}"));
+                check("input-v1".equals(side.take("pc_auth").get("codec"))&&Arrays.equals(side.offered,
+                        new String[]{"handy-pc-v4"}),"Old PC input ALPN required");
+                side.json("{\"type\":\"input_ready\"}");await(s.bound,"No PC input ready");
+                check(s.hintCount==1&&row[2].equals(s.deviceKind)&&c.isMacPeer()==row[0].equals("macos")&&!c.canUseFiles(),
+                        "Host art must respect platform without changing permissions");
+                if(c.canReconfigure()) {
+                    c.configurePolicy("auto",512);
+                    check(!main.take("config").containsKey("device_kind"),"Repeated PC hint");
+                }
+            }
+        }
+        for(boolean allowed:new boolean[]{false,true}) {
+            Wire main=new Wire(host,432).select("handy-hints-v1");
+            try(Session s=new Session(pin,main)) {
+                OfficeConnection c=s.connection;c.deviceKind("pc");c.setControllerOnly(true);
+                c.setPcPeer((fp,n,codec,session)->"{\"type\":\"pc_auth\",\"codec\":\""+codec+"\"}");c.start();
+                check("adaptive-v3".equals(main.take("pc_auth").get("codec"))&&
+                        Arrays.equals(main.offered,new String[]{"handy-hints-v1"}),"PC controller ALPN");
+                Map<String,Object> cfg=main.take("config");
+                check(!cfg.containsKey("device_kind")&&"controller".equals(cfg.get("role"))&&!cfg.containsKey("input"),
+                        "Desktop kind cannot be sent as Android identity");
+                main.json(splitReady("macos",allowed?"[\"input\"]":"[]").replace("v4","v3").replace("}",",\"device_kind\":\"neo\"}"));
+                if(allowed) {
+                    await(s.ready,"Missing PC controller ready");
+                    check("neo".equals(s.deviceKind)&&c.canUseInput()&&!c.canSync(),"PC controller capabilities");
+                } else {
+                    await(s.closed,"Unauthorized PC controller accepted");
+                    check(s.hintCount==0&&s.error==-2&&s.opened.get()==1,"Unauthorized PC hint or fallback");
+                }
+            }
+        }
+    }
     private static void heldDuringRecovery(X509Certificate pin,String host) throws Exception {
         for(boolean split:new boolean[]{true,false}) {
             Wire first=new Wire(host,301),other=new Wire(host,302);
@@ -517,6 +694,7 @@ public final class OfficeChannelsTest {
                 &&!OfficeConnection.supportsHighRefresh(50f)&&!OfficeConnection.supportsHighRefresh(0f)
                 &&!OfficeConnection.supportsHighRefresh(Float.NaN)&&!OfficeConnection.supportsHighRefresh(Float.POSITIVE_INFINITY),"real screen cadence eligibility");
         split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
+        mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);
         String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
         Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));
         check("files-v2".equals(files.get("codec"))&&files.size()==4,"Invalid file challenge shape");

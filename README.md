@@ -2,11 +2,11 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上并排打开不同主机。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Android 0.14.0-rc.2**　横屏工具栏和快捷键面板更紧凑，默认光标缩小，保留尖端和圆角肩部。按住出现双圈时即可拖拽。详见 [Android 本版说明](docs/release-0.14.0-rc.2.md)。
+**Android 0.15.0-rc.2**　手机、平板横竖屏共用「电脑、文件、快捷操作、设置」。先选设备再连接。独立鼠标增加点阵触控区和右键区，双指缩放保留手势焦点。[Android 本版说明](docs/release-0.15.0-rc.2.md)。
 
-**Windows 0.15.0-rc.1**　在「我的电脑」选择主机，「共享本机」展开扫码配对。新版提供石墨琥珀和暖白陶橙两套主题，按已核验设备保存外观。[设计稿](docs/handy-design/README.md)与[机型交换协议](docs/protocol/device-hints.md)可供 Apple 端对齐。配合新版 Windows 完整版，符合条件的安卓可按画面变化升至每秒 60 次更新。iPhone 与 iPad 的最低部署目标降至 15.0，完整 Apple 工程和签名步骤见 [iPad 直连 Windows](docs/ipad-handoff.md)。
+**Windows 0.15.0-rc.2**　在「我的电脑」选择主机，「共享本机」展开扫码配对。新版提供石墨琥珀和暖白陶橙两套主题，按已核验设备保存外观。[设计稿](docs/handy-design/README.md)与[机型交换协议](docs/protocol/device-hints.md)可供 Apple 端对齐。自动与视频模式支持按确认速度调整高刷视频采样，兼容既有 PC H1 和移动协议。详见[视频对照](docs/collaboration/windows-video-015.md)。iPhone 与 iPad 的最低部署目标降至 15.0，完整 Apple 工程和签名步骤见 [iPad 直连 Windows](docs/ipad-handoff.md)。
 
-[Windows 版说明](docs/release-0.15.0-rc.1.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[Windows 版说明](docs/release-0.15.0-rc.2.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -156,7 +156,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python .\scripts\package-handy-pc.py
 ```
 
-完整版输出到 `dist\Handy-Windows-0.15.0-rc.1.zip`，独立版输出到 `dist\HandyPC-0.15.0-rc.1.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
+完整版输出到 `dist\Handy-Windows-0.15.0-rc.2.zip`，独立版输出到 `dist\HandyPC-0.15.0-rc.2.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
 
 </details>
 
