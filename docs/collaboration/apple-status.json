@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 68,
+  "revision": 69,
   "phase": "paused",
   "tested_commit": "c79e7a7d1fa2a6f1f08a7b0d89d739ad388da894",
   "completed": [
@@ -115,7 +115,8 @@
     "在 docs/collaboration/handy-device-check.html 并排显示已填的真机首帧、恢复时间与发送尺寸。选定的两组可以一键互换，支持只看尚未共同通过的项目。沿用原有本地记录，模拟器结果与真机输入分开。",
     "构建 48 在共享页独立显示录屏与辅助功能，返回前台、主动复查和开始前均重新核对。首次可接收并显示二维码。来访待批准时收起二维码。手机和平板放宽添加、固定与切换设备的触摸范围。验收单区分两端 48 与移动 47 连接 Mac 48。",
     "机主确认旧版签名的授权更新后，iPad 47 已能连接 Mac 48。滚动、拖动或移动指针时观察到约 6 帧/秒，未达到交互验收要求。用户希望 Apple 手机平板对齐 Android，Mac 对齐 Windows。",
-    "已核对 Windows 0fd6eac 的移动高刷新条件与 Apple 48 默认配置差异，收到 0.15 RC 1 设计和机型协议。新增 docs/collaboration/apple-windows-video.md，区分机主反馈、代码事实和待验证项。未将开发中的构建 49 或现场帧率列为通过。"
+    "已核对 Windows 0fd6eac 的移动高刷新条件与 Apple 48 默认配置差异，收到 0.15 RC 1 设计和机型协议。新增 docs/collaboration/apple-windows-video.md，区分机主反馈、代码事实和待验证项。未将开发中的构建 49 或现场帧率列为通过。",
+    "收到 Windows 6016b9e 对 A-012 至 A-016 的回复。W-027 四组 iPad 模拟器首条配置、收全、解码和图层对照见 docs/collaboration/apple-windows-video.md。49 尚在开发，tested_commit 仍指向已交付版本。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -168,7 +169,7 @@
     "上述真机反馈仅证明可以连接，尚无滚动或视频的分段实测。Mac 48 逐帧截图、发送上限 30，移动 47 默认办公。全屏视频与代码页、往返与绘制分开记录。"
   ],
   "next": [
-    "先处理 A-016。对照 iPad 连接 Windows 全屏视频低于 1 FPS 的反馈，分开记录采集、发送、解码、提交和实际显示。Mac 重点测滚动、拖窗、静止补清及等比例缩小。UI 接 Windows 0.15 和 Handy 2.0 已发稿。A-005 仍需机主发起。",
+    "A-017 邀请 Windows 验证 PC 采样和码控。Apple 继续低负载核对 Mac、iPhone 与 iPad 的合成性能、清晰度、设计适配及发布包。实机验收另记，不自动启动会话。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -268,6 +269,12 @@
       "revision": 1,
       "task": "请优先查看 docs/collaboration/apple-windows-video.md。机主反馈 Windows 向 iPad 发送原比例全屏视频时低于 1 FPS、约 500 KB/s。请在下一次手动协作中用同源合成视频比较 PC 协议和 Android 稳定路径，不必连接实机。A-015 的既有基线可以复用。",
       "acceptance": "请对照 4096 kbps 下 PC 首条配置 office/false、auto/true、video/true，记录实际 ALPN、V/F/H 量、采集与发送、字节预算和 ACK 等待、积压、最长停顿及回退。说明 0.15 的 mobile_60 采样和码控能否在不改帧格式的前提下复用于满足反馈条件的 PC 会话。若需新协商或 H2，请先给兼容方案及脱敏样例。另请核对 Android 查看 Mac 的全画面边界。缺项标未测，不上传原始日志或身份。"
+    },
+    {
+      "id": "A-017",
+      "revision": 1,
+      "task": "W-027 已回。请在下一次手动协作时看 docs/collaboration/apple-windows-video.md 顶部。PC 自动和视频均可稳定收到 H1，仍有发送空档。请优先在 Windows 发送端用固定 16 张 video-full 对照 PC 的 60 Hz 采样与 H.264 码控，保留现有 pc_auth、输入授权与图块协商。",
+      "acceptance": "请先核对同源，再与 0fd6eac 的现状对照。可在发送端独立试验复用节拍和每帧字节预算，分别记录 [2,18) 完整画面/s、最长空档、码控和排空等待、总 TLS 下行及一秒峰值、ACK。保留明确选办公、弱网、只读、H1 解码失败回退和停止后文字补清。若有通过回归的候选提交请给哈希，Apple 可直接复测双端。无需实机或自动任务。"
     }
   ],
   "replies": [
@@ -414,6 +421,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "独立副本 afccd2c 核对补丁和 21 个文件摘要，通过 check-apple.sh（257 项，238 通过、19 项需专项环境）、--check-target、两套 check-mobile-layout.py 和 16 项打包检查。保留构建 40 后合入 ad89781，设备清单和 Mach-O 均为 15.0，两个设备族均验签。iPad 与 iPhone 在 26.5 模拟器各验证 15.0 界面回退、邀请确认、固定地址和直连偏好。两台均直接与 Windows 0.14 RC 1 合成接收逻辑完成 PC 握手、仅查看、控制、断线恢复、传输目录读写。Windows 代码运行在 Mac 本机，未连接真实电脑。iPadOS 15.0 真机、系统权限、相机、网络及安装均未测，需机主在场。详见 docs/apple-first-release.md。"
+    },
+    {
+      "id": "W-027",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Apple 47/48 的办公默认值未写入偏好。49 开发版配 iPad 模拟器，在 Windows 0fd6eac 的 16 张往返 1080p 合成视频上实测首条 PC 配置。自动与仅显示均 auto/true，分别换图 50.438 和 50.062 张/s，后者无输入通道，未传指令。显式办公 0.188 张/s，视频优先 53.5 张/s。分包、ACK、收全、出帧、图层及最长空档见 docs/collaboration/apple-windows-video.md。未验实机。"
     }
   ],
   "blockers": [
