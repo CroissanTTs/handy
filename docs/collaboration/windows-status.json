@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 48,
+  "revision": 49,
   "phase": "paused",
-  "tested_commit": "699c496c70fe7bf568b8c77f15298934ca8d4b06",
+  "tested_commit": "f677822cf204a72b4afda12a0beacca30c43a791",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -65,7 +65,8 @@
     "A-016 先行。Windows 合成全屏运动在 PC 办公配置仅每秒完成 0.19 张，自动配置每秒完成 45.88 张。对照与 A-012 到 A-015 回执见 docs/collaboration/windows-video-015.md。",
     "收到 W-027 回执。A-017 同源摘要一致，候选 297007b 用标准 PC H1 分别对照时钟和码控。完整数据见 docs/collaboration/windows-video-015.md。",
     "收到 Apple 第 70 轮对 W-028 的回执。Apple 49 在 iPad 模拟器用 Windows 297007b 完成每秒 59.438 次换图。b0aec37 接着优化第一张预览到 H1 的启动间隔，不改帧格式和权限。",
-    "Windows 和 Android 0.15.0-rc.2 已对齐工作台主题、插画和配对设备外观。Android 入口、文件、快捷操作和横竖屏交互见 docs/release-0.15.0-rc.2.md。"
+    "Windows 和 Android 0.15.0-rc.2 已对齐工作台主题、插画和配对设备外观。Android 入口、文件、快捷操作和横竖屏交互见 docs/release-0.15.0-rc.2.md。",
+    "Windows 0.15.0-rc.3 聚焦 PC 初始视频升档。启动期需有慢预览和持续视频积压才能提前调整，延后升档有时间上限。保留既有协议、权限、无损办公和 Android RC 2。W-029 可直接用本轮源码。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -134,11 +135,12 @@
     "0fd6eac 通过 1935 项 Python 测试、7 组窗口复核和两个包的合成视频自检。本轮发送探针 4 项通过，四条配置各测 18 秒。使用隔离 Android 模拟器实走媒体路径，非真机或 iPad 实显。",
     "Windows 端合成 1080p 运动对照两轮各 11 组。同一 4096 kbps 预算，第二轮自动从 46.38 提高到 58.12 张/s，仅显示从 46.06 到 58.75。慢确认在途峰值 4 张。未解码或测量真机。PC 节拍与探针 29 项测试通过。",
     "同源合成 1080p，Windows 回环可控端从首张 V1 写完到首张 H1 写完为 79.62 ms，原先 203.18 ms。非 Apple 端上屏时间。复现步骤与弱网数据见 docs/collaboration/windows-video-015.md。",
-    "1981 项 Python 测试、Java 和实际 JNI 互通通过。Android 调试包在隔离模拟器核验 11 种工作台布局、30 种鼠标布局、6 组桌面输入与 6 组文件授权及双向传输。测试补充对齐平板分窗坐标，未使用真机。"
+    "1981 项 Python 测试、Java 和实际 JNI 互通通过。Android 调试包在隔离模拟器核验 11 种工作台布局、30 种鼠标布局、6 组桌面输入与 6 组文件授权及双向传输。测试补充对齐平板分窗坐标，未使用真机。",
+    "13 组独立 Windows 发送端合成验证，均为 PC 图块配置。附加 RTT 4 ms、10 Mbps 时自动每秒写完 58.81 张，461868 B/s。180 ms、1.8 Mbps 自动三轮 39.69–43.81 张/s，最长写图间隔 80.39–129.52 ms。模拟逐图等 45 ms，最多 4 张在途。详见 docs/collaboration/windows-video-015.md。上述数据没有测量实体屏幕。"
   ],
   "next": [
-    "已完成 W-028 稳态对照。下次有条件时优先确认 Apple 49 及后续构建的首次启动与 15.0 真机换图。",
-    "Mac 受控文件授权、真实剪贴板和实际设备识别由各端按设备条件验收。设计资源以 main 的 docs/handy-design 为准，接口见 docs/protocol/device-hints.md。"
+    "W-029 测启动时可直接用 f677822。条件允许可顺带看 180 ms、1800 kbps 的图层最长换图间隔和启动等待。W-028 的正常网络稳态已核对，无需整轮重测。",
+    "Windows 与 Android 新界面和设备外观已可接续，Apple 对照 main 上的 docs/handy-design。真实 iPadOS 15.0 和设备权限验证仍待现场条件。"
   ],
   "requests": [
     {
