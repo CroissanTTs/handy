@@ -1,0 +1,455 @@
+{
+  "source": "9473e36daf95a5fc95a7c2e34131fa0c845e195a",
+  "tools": "8099ad942846020d7d636b3d1ed47f76fc82c273",
+  "reference": "docs/benchmarks/handy-field-source-v1.json",
+  "material": "01bed72bbce34d32a8cc0b227398131b519c505eecf641ac44e08ef47985a587",
+  "measurement": "mac-headless",
+  "platform": "macOS, synthetic MacReceiver and local PCSession decoder, TLS loopback",
+  "screen": [
+    1920,
+    1080
+  ],
+  "font": [
+    "Aileron",
+    "Regular"
+  ],
+  "pillow": "13.0.0",
+  "scope": "Receiver acknowledges after decode. No UI, simulator, physical screen, system input or display capture. Only trial60 changes the host limit in a private copy. Each of the three settings appears first, second and last in one of the three rounds. Older 42 and 43 observations used an earlier caret cycle and are not paired with these runs.",
+  "units": "Window is seconds [begin, end) from first media write. Rates are events per second. Media is decimal kB/s excluding TLS. Timing pairs are median and p95 in milliseconds. Peak and skipped counts cover the entire connection. Decode and send timestamps straddling a boundary can differ by one packet.",
+  "host_tools": "75de73539c971608bf0b463fa12104880d48f196",
+  "tools_note": "Normal host and portable assets at host_tools, trial host, decoder and runner at tools. The only shared source change among the Mac inputs adds a conditional iOS-only test fixture.",
+  "observations": [
+    {
+      "order": 1,
+      "round": 1,
+      "build": 47,
+      "pixels_s": 30,
+      "media_kB_s": 24.902,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 45.08,
+      "scene": "coding",
+      "source_hz": 30,
+      "fps_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": false,
+      "decoded_s": 30,
+      "capture_ms": [
+        2.18,
+        4.81
+      ],
+      "encode_ms": [
+        6.37,
+        7.6
+      ],
+      "ack_ms": [
+        6.93,
+        7.64
+      ],
+      "peak_session": 1,
+      "skipped_session": 2,
+      "requested_ms": [
+        19.94,
+        26.38
+      ],
+      "wake_late_ms": [
+        4.81,
+        10.08
+      ],
+      "waits": 480,
+      "late_over_sixth": 219,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 2,
+      "round": 1,
+      "build": 47,
+      "pixels_s": 30,
+      "media_kB_s": 25.424,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 46.98,
+      "scene": "source60",
+      "source_hz": 60,
+      "fps_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": false,
+      "decoded_s": 30.062,
+      "capture_ms": [
+        1.8,
+        3.09
+      ],
+      "encode_ms": [
+        5.57,
+        7.93
+      ],
+      "ack_ms": [
+        6.83,
+        7.75
+      ],
+      "peak_session": 1,
+      "skipped_session": 0,
+      "requested_ms": [
+        20.37,
+        30.21
+      ],
+      "wake_late_ms": [
+        5.36,
+        10.06
+      ],
+      "waits": 480,
+      "late_over_sixth": 205,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 3,
+      "round": 1,
+      "build": 47,
+      "pixels_s": 59.625,
+      "media_kB_s": 46.876,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 35.31,
+      "scene": "trial60",
+      "source_hz": 60,
+      "fps_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": true,
+      "decoded_s": 59.625,
+      "capture_ms": [
+        1.14,
+        1.51
+      ],
+      "encode_ms": [
+        3.72,
+        4.43
+      ],
+      "ack_ms": [
+        6.68,
+        7.6
+      ],
+      "peak_session": 1,
+      "skipped_session": 4,
+      "requested_ms": [
+        9.04,
+        11.74
+      ],
+      "wake_late_ms": [
+        3.02,
+        5.78
+      ],
+      "waits": 957,
+      "late_over_sixth": 500,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 4,
+      "round": 2,
+      "build": 47,
+      "pixels_s": 30,
+      "media_kB_s": 25.391,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 45.42,
+      "scene": "source60",
+      "source_hz": 60,
+      "fps_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": false,
+      "decoded_s": 30,
+      "capture_ms": [
+        2.5,
+        2.99
+      ],
+      "encode_ms": [
+        6.53,
+        7.78
+      ],
+      "ack_ms": [
+        6.93,
+        7.69
+      ],
+      "peak_session": 1,
+      "skipped_session": 0,
+      "requested_ms": [
+        19.09,
+        26.72
+      ],
+      "wake_late_ms": [
+        6.03,
+        10.08
+      ],
+      "waits": 480,
+      "late_over_sixth": 270,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 5,
+      "round": 2,
+      "build": 47,
+      "pixels_s": 59.625,
+      "media_kB_s": 46.856,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 37.43,
+      "scene": "trial60",
+      "source_hz": 60,
+      "fps_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": true,
+      "decoded_s": 59.625,
+      "capture_ms": [
+        1.15,
+        1.45
+      ],
+      "encode_ms": [
+        3.74,
+        4.45
+      ],
+      "ack_ms": [
+        6.7,
+        7.43
+      ],
+      "peak_session": 1,
+      "skipped_session": 5,
+      "requested_ms": [
+        8.69,
+        11.64
+      ],
+      "wake_late_ms": [
+        3.4,
+        5.75
+      ],
+      "waits": 956,
+      "late_over_sixth": 516,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 6,
+      "round": 2,
+      "build": 47,
+      "pixels_s": 29.688,
+      "media_kB_s": 24.581,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 71.86,
+      "scene": "coding",
+      "source_hz": 30,
+      "fps_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": false,
+      "decoded_s": 29.75,
+      "capture_ms": [
+        2.59,
+        3.01
+      ],
+      "encode_ms": [
+        6.59,
+        7.97
+      ],
+      "ack_ms": [
+        6.88,
+        7.74
+      ],
+      "peak_session": 1,
+      "skipped_session": 5,
+      "requested_ms": [
+        20.47,
+        25.66
+      ],
+      "wake_late_ms": [
+        4.51,
+        10.07
+      ],
+      "waits": 479,
+      "late_over_sixth": 194,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 7,
+      "round": 3,
+      "build": 47,
+      "pixels_s": 59.375,
+      "media_kB_s": 46.805,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 39.42,
+      "scene": "trial60",
+      "source_hz": 60,
+      "fps_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": true,
+      "decoded_s": 59.375,
+      "capture_ms": [
+        1.13,
+        1.43
+      ],
+      "encode_ms": [
+        3.65,
+        4.28
+      ],
+      "ack_ms": [
+        6.68,
+        7.49
+      ],
+      "peak_session": 1,
+      "skipped_session": 6,
+      "requested_ms": [
+        8.75,
+        12.07
+      ],
+      "wake_late_ms": [
+        3.8,
+        5.88
+      ],
+      "waits": 954,
+      "late_over_sixth": 591,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 8,
+      "round": 3,
+      "build": 47,
+      "pixels_s": 30,
+      "media_kB_s": 24.866,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 53.73,
+      "scene": "coding",
+      "source_hz": 30,
+      "fps_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": false,
+      "decoded_s": 30,
+      "capture_ms": [
+        2.49,
+        3.09
+      ],
+      "encode_ms": [
+        6.6,
+        7.93
+      ],
+      "ack_ms": [
+        6.93,
+        7.81
+      ],
+      "peak_session": 1,
+      "skipped_session": 2,
+      "requested_ms": [
+        20.47,
+        25.17
+      ],
+      "wake_late_ms": [
+        4.31,
+        10.05
+      ],
+      "waits": 480,
+      "late_over_sixth": 189,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "order": 9,
+      "round": 3,
+      "build": 47,
+      "pixels_s": 30,
+      "media_kB_s": 25.231,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 46.19,
+      "scene": "source60",
+      "source_hz": 60,
+      "fps_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "experimental": false,
+      "decoded_s": 30,
+      "capture_ms": [
+        2.62,
+        3.05
+      ],
+      "encode_ms": [
+        6.66,
+        7.83
+      ],
+      "ack_ms": [
+        6.92,
+        7.66
+      ],
+      "peak_session": 1,
+      "skipped_session": 0,
+      "requested_ms": [
+        19.69,
+        24.89
+      ],
+      "wake_late_ms": [
+        5.1,
+        10.07
+      ],
+      "waits": 480,
+      "late_over_sixth": 205,
+      "work_over_period": 0,
+      "measurement": "mac-headless",
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    }
+  ]
+}
