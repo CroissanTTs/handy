@@ -107,6 +107,8 @@ def export():
         android='<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">\n'
         android+='  <group android:translateX="27.6" android:translateY="27.6" android:scaleX="1.1" android:scaleY="1.1">\n'
         android+=''.join(f'    <path android:fillColor="#FFB45F" android:pathData="{path}" />\n' for path in re.findall(' d="([^"]+)"',glyph))
+        # Some older Android path parsers require leading zeros on decimals.
+        android=re.sub(r'(?<![0-9])\.(?=[0-9])','0.',android)
         write('android/res/drawable/handy_foreground.xml',android+'  </group>\n</vector>\n')
         write('android/res/values/handy_colors.xml','<resources><color name="handy_icon_background">#1B1C1E</color></resources>\n')
         write('android/res/mipmap-anydpi-v26/ic_handy.xml','<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n  <background android:drawable="@color/handy_icon_background"/>\n  <foreground android:drawable="@drawable/handy_foreground"/>\n</adaptive-icon>\n')
