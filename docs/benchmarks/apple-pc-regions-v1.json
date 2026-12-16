@@ -1,0 +1,1246 @@
+{
+  "date": "2026-12-16",
+  "scope": "Synthetic local 1920 x 1080 samples. No device, simulator, real desktop, UI or physical display. No release build enabled regional media.",
+  "initial": "b0bd15887ccae9f42b9b74721c1dbc92220a2385",
+  "plain": "53caadf3e6c8089fcb38e38e0874720d47fbc5b0",
+  "windows": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
+  "reference_handoff": "1de03b61de3614533ec1880804b6cfe782d284c8",
+  "windows_packets": {
+    "scope": "Offline Windows RC 1 encoder to Swift decoder. The fixed clip and aligned bounds use exclusive right and bottom. Each H3 or V2 triple counts mismatches outside the material, outside the announced region and outside the material with an extra locally known exact clip. The last mask is a counterfactual.",
+    "H3": [
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ],
+      [
+        84992,
+        0,
+        0
+      ]
+    ],
+    "V2": [
+      84992,
+      0,
+      0
+    ],
+    "advertised": [
+      832,
+      320,
+      1536,
+      768
+    ],
+    "av": "17.0.1",
+    "base_errors": 0,
+    "base_sha256": "5635adce2cc59073d010723c10fa664bd131174b4a753a54f5a77fe345b93a3b",
+    "changed_inside": [
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400,
+      230400
+    ],
+    "clip": [
+      853,
+      360,
+      1493,
+      720
+    ],
+    "fallback": {
+      "base_errors": 0,
+      "changed_inside": [
+        315392,
+        315392,
+        344064,
+        372736,
+        875520,
+        972800
+      ],
+      "full_after_motion": 3,
+      "outside": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "regional": 6,
+      "repair_packets": 9,
+      "repaired_errors": 0,
+      "standard_rejected": 6,
+      "wire_sha256": "d18e195419fa6f469aa989bcabd883e0912b74b94381e3ff567d9e0c06f198ef"
+    },
+    "font": [
+      "Aileron",
+      "Regular"
+    ],
+    "moving": {
+      "base_errors": 0,
+      "changed_inside": [
+        315392,
+        315392,
+        344064,
+        372736,
+        875520,
+        972800,
+        972800,
+        972800,
+        972800
+      ],
+      "full_after_motion": 0,
+      "outside": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "regional": 9,
+      "repair_packets": 7,
+      "repaired_errors": 0,
+      "standard_rejected": 9,
+      "wire_sha256": "301a5506252de1fd0be9d3390caebbe60e82acdcc653a5c3054e2555381bb97a"
+    },
+    "pillow": "13.0.0",
+    "repair_packets": 6,
+    "repaired_errors": 0,
+    "size": [
+      1920,
+      1080
+    ],
+    "standard_rejected": 9,
+    "windows": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
+    "wire_sha256": "87a598c9351a6c68841e0be72d00440a169c48a2e0d4cd93ed0287a9130e3cda",
+    "workers": 1
+  },
+  "encoder_quality": {
+    "scope": "Separate offline test built from plain. Use the same 209 input phases, 1 through 209, after the first JPEG. No transmission, ACKs, rate pacing, display or dropped phases. Preserve the full exterior or replace it with plain padding in the same encoder. Only the moving 640 x 360 source rectangle enters the error counts.",
+    "units": "Mean absolute error (MAE) over all RGB channels on the 0–255 scale. PSNR in dB uses pooled squared errors. Bytes count Annex B only. The numbers are independent of TLS runs.",
+    "observations": [
+      {
+        "avc_bytes": 778698,
+        "frames": 209,
+        "idr_bytes": [
+          28707,
+          63057
+        ],
+        "idr_phases": [
+          1,
+          151
+        ],
+        "kbps": 1024,
+        "mae": 4.47,
+        "psnr": 31.814,
+        "source": "full",
+        "worst_frame_mae": 6.112
+      },
+      {
+        "avc_bytes": 757647,
+        "frames": 209,
+        "idr_bytes": [
+          12762,
+          17781
+        ],
+        "idr_phases": [
+          1,
+          151
+        ],
+        "kbps": 1024,
+        "mae": 5.534,
+        "psnr": 30.236,
+        "source": "plain",
+        "worst_frame_mae": 6.341
+      },
+      {
+        "avc_bytes": 1727836,
+        "frames": 209,
+        "idr_bytes": [
+          20267,
+          49969
+        ],
+        "idr_phases": [
+          1,
+          151
+        ],
+        "kbps": 4096,
+        "mae": 2.98,
+        "psnr": 34.281,
+        "source": "plain",
+        "worst_frame_mae": 4.591
+      },
+      {
+        "avc_bytes": 2171807,
+        "frames": 209,
+        "idr_bytes": [
+          45491,
+          95707
+        ],
+        "idr_phases": [
+          1,
+          151
+        ],
+        "kbps": 4096,
+        "mae": 2.801,
+        "psnr": 34.615,
+        "source": "full",
+        "worst_frame_mae": 4.609
+      }
+    ]
+  },
+  "mac_tls": {
+    "scope": "MacReceiver to PCSession over a loopback bridge using ephemeral identities. Initial host and sink use the initial revision. Plain changes the host only, retaining the same sink. Off is ordinary dictionary mode. Host and sink each indicate one-sided support for the optional extension. Both enables the extension. View is read-only. No external or Windows TLS session in this series.",
+    "timing": "Window [9,15) seconds after the first completed host media write. Synthetic source and host cap 30 Hz. ACK on decoding. Events in each direction are counted independently. Gap includes window edges. Downstream kbps shared across TLS streams, upstream uncapped. RTT in ms denotes added round trip delay.",
+    "units": "Rates per second. Media and encrypted throughput in decimal kB/s. Millisecond pairs give P50 and P95 by nearest rank. Peak is the maximum number of pending frames. H1, H3, V1, V2 and repair counts cover the entire run. RGB counts use one decoded H frame sampled in the active window. Initial and final errors cover all 2073600 pixels.",
+    "window_static_sha256": "e471f35db426f2639ec9a58d7b6cd00c70acb673912c8fb48c7a5fc9d00f91e9",
+    "material_outside_sha256": "f2480c5860d8f841889bc9647cb93c4d69879454a33cb3ff2de58c45f5966e60",
+    "ordered_runs": [
+      {
+        "order": 1,
+        "encoder": "initial",
+        "pixels_s": 29,
+        "media_kB_s": 300.567,
+        "video": 174,
+        "cursor": 0,
+        "max_gap_ms": 124.59,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 301.872,
+        "up_kB_s": 1.937,
+        "decoded_s": 29.167,
+        "ack_ms": [
+          17.68,
+          20.07
+        ],
+        "decode_ms": [
+          4.31,
+          5.18
+        ],
+        "encode_ms": [
+          16.62,
+          18.54
+        ],
+        "scene": "window",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 2,
+        "repairs": 11,
+        "ack_s": 29.167,
+        "H1": 0,
+        "H3": 195,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 2,
+        "encoder": "initial",
+        "pixels_s": 27.833,
+        "media_kB_s": 269.14,
+        "video": 167,
+        "cursor": 0,
+        "max_gap_ms": 77.41,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 270.061,
+        "up_kB_s": 1.84,
+        "decoded_s": 27.833,
+        "ack_ms": [
+          15.05,
+          19.45
+        ],
+        "decode_ms": [
+          2.06,
+          3.38
+        ],
+        "encode_ms": [
+          16.71,
+          22.3
+        ],
+        "scene": "window",
+        "regions": "off",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1725056,
+        "outside_aligned": 1640064,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 16,
+        "ack_s": 27.833,
+        "H1": 182,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 3,
+        "encoder": "initial",
+        "pixels_s": 25.5,
+        "media_kB_s": 93.237,
+        "video": 153,
+        "cursor": 0,
+        "max_gap_ms": 259.97,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 95.503,
+        "up_kB_s": 1.677,
+        "decoded_s": 25.833,
+        "ack_ms": [
+          201.85,
+          220.66
+        ],
+        "decode_ms": [
+          2.29,
+          3.6
+        ],
+        "encode_ms": [
+          17.62,
+          19.39
+        ],
+        "scene": "weak",
+        "regions": "off",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1731889,
+        "outside_aligned": 1646897,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 7,
+        "repairs": 16,
+        "ack_s": 25.333,
+        "H1": 157,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 4,
+        "encoder": "initial",
+        "pixels_s": 25.333,
+        "media_kB_s": 93.23,
+        "video": 152,
+        "cursor": 0,
+        "max_gap_ms": 242.46,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 95.101,
+        "up_kB_s": 1.667,
+        "decoded_s": 25.5,
+        "ack_ms": [
+          204.09,
+          221.24
+        ],
+        "decode_ms": [
+          4.77,
+          6.79
+        ],
+        "encode_ms": [
+          17.17,
+          19.86
+        ],
+        "scene": "weak",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 7,
+        "repairs": 11,
+        "ack_s": 25.167,
+        "H1": 0,
+        "H3": 156,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 5,
+        "encoder": "initial",
+        "pixels_s": 28,
+        "media_kB_s": 270.702,
+        "video": 168,
+        "cursor": 0,
+        "max_gap_ms": 80,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 271.638,
+        "up_kB_s": 1.857,
+        "decoded_s": 28,
+        "ack_ms": [
+          15.31,
+          18.96
+        ],
+        "decode_ms": [
+          2.15,
+          3.32
+        ],
+        "encode_ms": [
+          16.67,
+          21.16
+        ],
+        "scene": "window",
+        "regions": "host",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1725056,
+        "outside_aligned": 1640064,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 16,
+        "ack_s": 28,
+        "H1": 184,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 6,
+        "encoder": "initial",
+        "pixels_s": 27.667,
+        "media_kB_s": 267.44,
+        "video": 166,
+        "cursor": 0,
+        "max_gap_ms": 75.74,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 268.361,
+        "up_kB_s": 1.847,
+        "decoded_s": 27.833,
+        "ack_ms": [
+          15.17,
+          18.47
+        ],
+        "decode_ms": [
+          2.05,
+          3.35
+        ],
+        "encode_ms": [
+          16.43,
+          21.83
+        ],
+        "scene": "window",
+        "regions": "sink",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1725125,
+        "outside_aligned": 1640133,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 16,
+        "ack_s": 27.833,
+        "H1": 181,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 7,
+        "encoder": "initial",
+        "pixels_s": 28.333,
+        "media_kB_s": 272.812,
+        "video": 170,
+        "cursor": 0,
+        "max_gap_ms": 74.04,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 273.744,
+        "up_kB_s": 1.869,
+        "decoded_s": 28.333,
+        "ack_ms": [
+          17.2,
+          21.06
+        ],
+        "decode_ms": [
+          4.52,
+          6.96
+        ],
+        "encode_ms": [
+          16.68,
+          18.83
+        ],
+        "scene": "window",
+        "regions": "both",
+        "view": true,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 11,
+        "ack_s": 28.333,
+        "H1": 0,
+        "H3": 189,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 8,
+        "encoder": "initial",
+        "pixels_s": 28.167,
+        "media_kB_s": 272.277,
+        "video": 169,
+        "cursor": 0,
+        "max_gap_ms": 83.25,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 273.216,
+        "up_kB_s": 1.873,
+        "decoded_s": 28.167,
+        "ack_ms": [
+          15.56,
+          19.84
+        ],
+        "decode_ms": [
+          2.31,
+          3.51
+        ],
+        "encode_ms": [
+          17.29,
+          22.99
+        ],
+        "scene": "window",
+        "regions": "off",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1725056,
+        "outside_aligned": 1640064,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 16,
+        "ack_s": 28.167,
+        "H1": 184,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 9,
+        "encoder": "initial",
+        "pixels_s": 27,
+        "media_kB_s": 261.811,
+        "video": 162,
+        "cursor": 0,
+        "max_gap_ms": 178.82,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 263.774,
+        "up_kB_s": 1.787,
+        "decoded_s": 27,
+        "ack_ms": [
+          16.76,
+          21.82
+        ],
+        "decode_ms": [
+          4.18,
+          6.13
+        ],
+        "encode_ms": [
+          16.07,
+          18.92
+        ],
+        "scene": "window",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 11,
+        "ack_s": 27,
+        "H1": 0,
+        "H3": 182,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 10,
+        "encoder": "initial",
+        "pixels_s": 25.333,
+        "media_kB_s": 93.218,
+        "video": 152,
+        "cursor": 0,
+        "max_gap_ms": 258.06,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 94.314,
+        "up_kB_s": 1.658,
+        "decoded_s": 25.167,
+        "ack_ms": [
+          203.77,
+          217.29
+        ],
+        "decode_ms": [
+          4.77,
+          6.26
+        ],
+        "encode_ms": [
+          16.76,
+          18.72
+        ],
+        "scene": "weak",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 7,
+        "repairs": 11,
+        "ack_s": 25,
+        "H1": 0,
+        "H3": 155,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 11,
+        "encoder": "initial",
+        "pixels_s": 26.5,
+        "media_kB_s": 97.158,
+        "video": 159,
+        "cursor": 0,
+        "max_gap_ms": 255.63,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 96.308,
+        "up_kB_s": 1.721,
+        "decoded_s": 26.167,
+        "ack_ms": [
+          201.73,
+          222.54
+        ],
+        "decode_ms": [
+          2.49,
+          3.52
+        ],
+        "encode_ms": [
+          18.08,
+          19.25
+        ],
+        "scene": "weak",
+        "regions": "off",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1731889,
+        "outside_aligned": 1646897,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 8,
+        "repairs": 16,
+        "ack_s": 26,
+        "H1": 163,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 12,
+        "encoder": "initial",
+        "pixels_s": 25.667,
+        "media_kB_s": 94.114,
+        "video": 154,
+        "cursor": 0,
+        "max_gap_ms": 257.13,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 95.73,
+        "up_kB_s": 1.686,
+        "decoded_s": 25.667,
+        "ack_ms": [
+          201.59,
+          220.65
+        ],
+        "decode_ms": [
+          2.33,
+          3.64
+        ],
+        "encode_ms": [
+          17.34,
+          19.25
+        ],
+        "scene": "weak",
+        "regions": "off",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1732247,
+        "outside_aligned": 1647255,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 7,
+        "repairs": 16,
+        "ack_s": 25.5,
+        "H1": 158,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 13,
+        "encoder": "initial",
+        "pixels_s": 26.5,
+        "media_kB_s": 97.496,
+        "video": 159,
+        "cursor": 0,
+        "max_gap_ms": 262.91,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 97.335,
+        "up_kB_s": 1.73,
+        "decoded_s": 26.333,
+        "ack_ms": [
+          204.05,
+          222.02
+        ],
+        "decode_ms": [
+          4.81,
+          6.68
+        ],
+        "encode_ms": [
+          17.91,
+          19.98
+        ],
+        "scene": "weak",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 8,
+        "repairs": 11,
+        "ack_s": 26.167,
+        "H1": 0,
+        "H3": 163,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 14,
+        "encoder": "initial",
+        "pixels_s": 27.833,
+        "media_kB_s": 270.102,
+        "video": 167,
+        "cursor": 0,
+        "max_gap_ms": 78.44,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 271.03,
+        "up_kB_s": 1.848,
+        "decoded_s": 27.833,
+        "ack_ms": [
+          16.97,
+          22.11
+        ],
+        "decode_ms": [
+          4.39,
+          6.75
+        ],
+        "encode_ms": [
+          16.67,
+          18.81
+        ],
+        "scene": "window",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 11,
+        "ack_s": 27.833,
+        "H1": 0,
+        "H3": 188,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 15,
+        "encoder": "initial",
+        "pixels_s": 28.5,
+        "media_kB_s": 272.839,
+        "video": 171,
+        "cursor": 0,
+        "max_gap_ms": 74.18,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 274.876,
+        "up_kB_s": 1.901,
+        "decoded_s": 28.667,
+        "ack_ms": [
+          15.4,
+          19.07
+        ],
+        "decode_ms": [
+          2.16,
+          3.4
+        ],
+        "encode_ms": [
+          16.81,
+          22.38
+        ],
+        "scene": "window",
+        "regions": "off",
+        "view": false,
+        "live_version": 1,
+        "changed_inside": 230400,
+        "outside_material": 1725056,
+        "outside_aligned": 1640064,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 16,
+        "ack_s": 28.667,
+        "H1": 188,
+        "H3": 0,
+        "V1": 2,
+        "V2": 0,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 16,
+        "encoder": "plain",
+        "pixels_s": 27.5,
+        "media_kB_s": 100.768,
+        "video": 165,
+        "cursor": 0,
+        "max_gap_ms": 52.58,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 100.34,
+        "up_kB_s": 1.775,
+        "decoded_s": 27.167,
+        "ack_ms": [
+          199.49,
+          245.79
+        ],
+        "decode_ms": [
+          4.46,
+          6.88
+        ],
+        "encode_ms": [
+          16.65,
+          19.43
+        ],
+        "scene": "weak",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 8,
+        "repairs": 11,
+        "ack_s": 26.833,
+        "H1": 0,
+        "H3": 170,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 17,
+        "encoder": "plain",
+        "pixels_s": 28.5,
+        "media_kB_s": 215.891,
+        "video": 171,
+        "cursor": 0,
+        "max_gap_ms": 72.59,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 215.952,
+        "up_kB_s": 1.876,
+        "decoded_s": 28.333,
+        "ack_ms": [
+          15.43,
+          18.97
+        ],
+        "decode_ms": [
+          4.25,
+          5.54
+        ],
+        "encode_ms": [
+          16.89,
+          18.81
+        ],
+        "scene": "window",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 11,
+        "ack_s": 28.333,
+        "H1": 0,
+        "H3": 191,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 18,
+        "encoder": "plain",
+        "pixels_s": 28.167,
+        "media_kB_s": 212.939,
+        "video": 169,
+        "cursor": 0,
+        "max_gap_ms": 78.27,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 213.87,
+        "up_kB_s": 1.867,
+        "decoded_s": 28.167,
+        "ack_ms": [
+          15.21,
+          20.28
+        ],
+        "decode_ms": [
+          4.34,
+          6.55
+        ],
+        "encode_ms": [
+          17.24,
+          18.58
+        ],
+        "scene": "window",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 11,
+        "ack_s": 28.167,
+        "H1": 0,
+        "H3": 188,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      },
+      {
+        "order": 19,
+        "encoder": "plain",
+        "pixels_s": 26.333,
+        "media_kB_s": 97.426,
+        "video": 158,
+        "cursor": 0,
+        "max_gap_ms": 165.16,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 97.7,
+        "up_kB_s": 1.73,
+        "decoded_s": 26.167,
+        "ack_ms": [
+          199.38,
+          247.36
+        ],
+        "decode_ms": [
+          4.51,
+          7.51
+        ],
+        "encode_ms": [
+          17.16,
+          19.83
+        ],
+        "scene": "weak",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 8,
+        "repairs": 11,
+        "ack_s": 26.167,
+        "H1": 0,
+        "H3": 163,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 20,
+        "encoder": "plain",
+        "pixels_s": 27.5,
+        "media_kB_s": 100.609,
+        "video": 165,
+        "cursor": 0,
+        "max_gap_ms": 83.76,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 100.607,
+        "up_kB_s": 1.8,
+        "decoded_s": 27.333,
+        "ack_ms": [
+          199.57,
+          245.74
+        ],
+        "decode_ms": [
+          4.56,
+          6.59
+        ],
+        "encode_ms": [
+          17.11,
+          19.78
+        ],
+        "scene": "weak",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 8,
+        "repairs": 11,
+        "ack_s": 27.167,
+        "H1": 0,
+        "H3": 170,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 180,
+        "kbps_down": 1600,
+        "kbps_media": 1024
+      },
+      {
+        "order": 21,
+        "encoder": "plain",
+        "pixels_s": 27.5,
+        "media_kB_s": 236.554,
+        "video": 165,
+        "cursor": 0,
+        "max_gap_ms": 72,
+        "window": [
+          9,
+          15
+        ],
+        "down_kB_s": 237.461,
+        "up_kB_s": 1.823,
+        "decoded_s": 27.5,
+        "ack_ms": [
+          16.2,
+          19.19
+        ],
+        "decode_ms": [
+          4.2,
+          5.88
+        ],
+        "encode_ms": [
+          15.66,
+          18.28
+        ],
+        "scene": "window",
+        "regions": "both",
+        "view": false,
+        "live_version": 3,
+        "changed_inside": 230400,
+        "outside_material": 84992,
+        "outside_aligned": 0,
+        "initial_errors": 0,
+        "final_errors": 0,
+        "peak": 3,
+        "repairs": 11,
+        "ack_s": 27.5,
+        "H1": 0,
+        "H3": 188,
+        "V1": 1,
+        "V2": 1,
+        "measurement": "mac-headless",
+        "ms_rtt": 4,
+        "kbps_down": 10000,
+        "kbps_media": 4096
+      }
+    ]
+  }
+}

@@ -142,8 +142,46 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" pad dispose
 使用前述 Apple 开发环境、PyAV 和本地已有的 [Windows 0.14 RC 1 源码对象](https://github.com/CroissanTTs/handy/tree/ef2c237)。在仓库根目录单独执行 `nice -n 15 .venv/apple/bin/python -B scripts/mobile-lab/region.py`。不需要 Xcode 设备、网络或系统授权。
 
 - 生成过程复用 [Windows 探针](https://github.com/CroissanTTs/handy/blob/1de03b6/tests/pc_region_probe.py) 的固定时刻和种子。在私有临时目录只读取固定提交中的素材、图块、策略、预算与 AVC 模块。为控制本机负载，把该副本的颜色转换和编码限制为一个工作线程。记录编码字节摘要、字体、Pillow、PyAV 与底图摘要。结束时清理临时目录。
-- 在一份临时 Swift 源码中追加同文件测试。未经协商的正式解码器须拒绝全部 9 份区域消息。仅在探针里核对固定 27 字节头、序号、右下界和载荷长度，保留压缩数据，将 H3 作为整幅 AVC、V2 作为局部 JPEG 交给原解码器。把声明区域贴回底图，核对缓存清空，继续用实际 F 包修复。此路径只适用于这份样例，没有为正式会话新增协商或解码分支。
+- 在临时 Swift 副本中追加同文件测试，读取缓存和画布状态。实验解码器直接使用 Windows 编码的完整 H3、V2、F 包，不重写版本、区域、尺寸和载荷。未开启局部模式的解码器须拒绝固定场景的 9 份局部头。另验证拖动、右下角、窗外单像素编辑和合并范围超过半屏的回退，分别拒绝 9 和 6 份未协商的局部头。
 - 输出的 `H3` 每行和 `V2` 依次为原始素材框外、实际声明区外、假设发送端另提供精确边界时素材框外的 RGB 不一致像素数。右侧和下侧边界不含。精确边界取自编码前的实际变化并集。每份画面还要检查素材框内确实有变化，防止完全没贴图却得到窗外全对。最后核对 `repaired_errors` 覆盖整张画面。不同平台即使像素计数相同，颜色误差也可能不同。
+
+## 局部视频的本机加密对照
+
+只使用 Mac 回环。用新的私有目录逐条运行，等前一项退出后再开始下一项。这里使用 `assets`，与本轮的合成样本一致。无需模拟器或屏幕权限。初版代码和原始整帧对照见 [b0bd158](https://github.com/CroissanTTs/handy/tree/b0bd158/scripts/mobile-lab)，填充实验见 [53caadf](https://github.com/CroissanTTs/handy/tree/53caadf/scripts/mobile-lab)。各版本使用独立目录。
+
+```sh
+py=.venv/apple/bin/python
+lab=scripts/mobile-lab
+folder="$(nice -n 15 "$py" -B "$lab/build.py" new)"
+nice -n 15 "$py" -B "$lab/build.py" assets "$folder"
+nice -n 15 "$py" -B "$lab/build.py" mac "$folder"
+nice -n 15 "$py" -B "$lab/build.py" sink "$folder"
+nice -n 15 "$py" -B "$lab/build.py" region-host "$folder"
+nice -n 15 "$py" -B "$lab/build.py" region-sink "$folder"
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" window --regions off
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" window --regions host
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" window --regions sink
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" window --regions both
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" window --regions both --view
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" weak --regions off
+nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" weak --regions both
+```
+
+- 仅 `region-host`、`region-sink` 使用 `HANDY_REGION_LAB`。额外的 TLS 协商限定于本机回环、已绑定指纹的主画面。主机核对分路身份和首次配置的 `dict-v1`。只选 `host` 或 `sink` 时，对面没有实验标志，应只看到 H1、V1 和 F。首次配对与独立输入不提议局部协议。只看画面时，客户端尝试发送文字，主机必须收到零次。
+- 每次只连一个合成接收端。结果追加在私有目录的 `clock.jsonl`。每个场景按首个画面包写完后第 9–15 秒单独统计发送、解码、ACK 和流量。H1、H3、V1、V2 计数覆盖整个会话，`video` 只统计取样窗内 H 包。界面未参与，不能换算应用绘制或实显。普通和受限场景的播放时间、链路和预算见[对照结果](../../docs/apple-mobile-acceptance.md#局部视频的加密回环)。
+- 播放前、播放中和停播后各保留一张合成图的内存引用，连接结束后再数 RGB 差异。播放中的样本必须对应取样窗内同一序号的 H 帧。先检查素材内有变化，再分别检查 640 × 360 素材和 704 × 448 对齐区之外的像素。单次采样不能代表每帧。原图、身份、时间轨迹、地址和原始会话文件不进入仓库。
+
+### 单独核对素材内部画质
+
+在填充实验目录继续逐条运行。每次只使用一套编码器和解码器。取相同的 209 个视频相位。两组都按 1920 × 1080 编解码，`full` 保留完整桌面，`plain` 在视频编码输入缓冲区将对齐区外清零，原始桌面和修复依据不变。只比较原始视频框内的 RGB。整段采样给出平均绝对误差、最差单帧的平均绝对误差和峰值信噪比。关键帧和总字节数均为 Annex B 正文，不含包头或加密开销。这项离线实验没有网络限速或 ACK。
+
+```sh
+nice -n 15 "$py" -B "$lab/build.py" quality "$folder"
+nice -n 15 "$folder/quality" "$folder" full 1024
+nice -n 15 "$folder/quality" "$folder" plain 1024
+nice -n 15 "$folder/quality" "$folder" plain 4096
+nice -n 15 "$folder/quality" "$folder" full 4096
+```
 
 ## 链路与取样
 
