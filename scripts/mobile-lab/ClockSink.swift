@@ -42,13 +42,19 @@ private struct ClockSink {
         let client = PCSession(identity: key, mode: .desktop, pair: false, strategy: .auto, rate: .kbps4096) { event in
             switch event {
             case .features(let f):
-                split = f.splitDesktop && f.splitInput && f.macOS && f.dictionaryTiles
+                split = f.splitDesktop && f.splitInput && f.dictionaryTiles &&
+                    f.macOS == (env["LAB_WINDOWS"] != "1")
             case .frame(let frame):
                 let now = labClock()
-                guard frame.image.width == 1920, frame.image.height == 1080, frame.includesPixels else {
+                guard frame.image.width == 1920, frame.image.height == 1080 else {
                     done.signal()
                     return
                 }
+                if !frame.includesPixels && env["LAB_WINDOWS"] == "1" {
+                    sink?.presented(frame.sequence)
+                    return
+                }
+                guard frame.includesPixels else { done.signal(); return }
                 received.append(now)
                 sink?.presented(frame.sequence)
                 let elapsed = now - received[0]

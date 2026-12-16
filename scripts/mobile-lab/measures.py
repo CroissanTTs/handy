@@ -118,6 +118,31 @@ def region_window(scene, mode, view, host, client, down, up):
     return row
 
 
+def windows_clock(hz, packets, feedback, client, down, up, peak):
+    """PC sender on macOS. Use the sender's timestamps, never the Android draw clock."""
+    if hz not in (30, 60) or client['split'] is not True or peak < 1:
+        raise ValueError('Incomplete Windows PC control')
+    times = client['times']
+    row = report(packets, down, up, times, 2, 18)
+    base = packets[0][0]
+    if (not 0 < times[0] - base < 15 or row['cursor'] or row['video']
+            or not all(row[k] for k in ('down_kB_s', 'up_kB_s', 'accepted_s', 'pixels_s'))):
+        raise ValueError('Expected synthetic code and a live PC decoder')
+    samples, previous = [], 0
+    for t, duration in feedback:
+        if not math.isfinite(t) or t < previous or not math.isfinite(duration) or duration < 0:
+            raise ValueError('Invalid PC receipt')
+        if base+2 <= t < base+18:
+            samples.append(duration)
+        previous = t
+    if not samples:
+        raise ValueError('Missing PC receipts')
+    row.update(scene='coding' if hz == 30 else 'source60', source_hz=hz, measurement='windows-pc-on-mac',
+               decoded_s=row.pop('accepted_s'), ack_s=round(len(samples)/16, 3),
+               ack_ms=[percentile(samples, p) for p in (.5, .95)], peak_session=peak)
+    return row
+
+
 def headless_window(scene, host, client, begin=2, end=18):
     """Delivery to a decoder on the Mac. There is no GUI, simulator or screen presentation."""
     expected = {'coding': (30, 30), 'source60': (60, 30), 'trial60': (60, 60)}

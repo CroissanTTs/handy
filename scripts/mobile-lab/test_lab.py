@@ -5,6 +5,34 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_windows_clock_keeps_pc_ack_and_decode_distinct(self):
+        from measures import windows_clock
+        packets = [[5, 40, 'V'], [7, 600, 'F'], [10, 1200, 'F'], [23, 900, 'F'], [23.5, 600, 'F']]
+        data = dict(split=True, times=[5.1, 7.1, 10.1, 23.1, 23.6])
+        feedback = [[5.2, 50], [7.2, 12], [10.3, 17], [23.2, 90]]
+        down, up = [(7.1, 2000)], [(10.3, 120)]
+
+        def measure(**changes):
+            args = dict(hz=60, packets=packets, feedback=feedback, client=data, down=down, up=up, peak=2)
+            return windows_clock(**dict(args, **changes))
+
+        row = measure()
+        self.assertEqual((row['pixels_s'], row['decoded_s'], row['ack_s']), (.125, .125, .125))
+        self.assertEqual(row['ack_ms'], [12, 17])
+        self.assertEqual(row['media_kB_s'], .113)
+        self.assertEqual(row['scene'], 'source60')
+        self.assertEqual(measure(hz=30)['scene'], 'coding')
+        self.assertEqual(measure(feedback=feedback[:2])['ack_s'], .062)
+        for wrong in [dict(hz=45), dict(peak=0), dict(down=[]), dict(up=[]),
+                      dict(client=dict(data, split=False)), dict(client=dict(data, times=[4, 9, 24])),
+                      dict(client=dict(data, times=[5.1, 7.1, 10.1])), dict(packets=packets[:3]),
+                      dict(feedback=[]), dict(feedback=[[8, -1]]), dict(feedback=[[9, float('nan')]]),
+                      dict(feedback=[[9, 1], [8, 3]]), dict(feedback=[[9, 1], [float('nan'), 1]]),
+                      dict(packets=[packets[0], [7, 24, 'F'], *packets[2:]]),
+                      dict(packets=[packets[0], [7, 98, 'H'], *packets[2:]])]:
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                measure(**wrong)
+
     def test_hidden_link_requires_the_same_saved_host_and_correct_visible_replies(self):
         from hidden import check_evidence
         host = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0, ack=[[1, 5]])

@@ -80,6 +80,24 @@ class FieldSource(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(image.tobytes()).hexdigest(), frame['sha256'])
 
     @unittest.skipUnless(sys.platform == 'darwin', 'requires the macOS SDK')
+    def test_pc_fixture_loads_only_the_matching_synthetic_code(self):
+        from windows_clock import Source
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scenes.prepare(root, seconds=70, video=False, font=ImageFont.load_default())
+            source = Source(root, 60)
+            self.assertEqual(source.source, json.loads(REFERENCE.read_text())['id'])
+            self.assertEqual(source.picture(151, 60).tobytes(), full_image('source60', 151, 60).tobytes())
+            with (root/'editor').open('r+b') as stream:
+                changed = stream.read(1)[0] ^ 1
+                stream.seek(0)
+                stream.write(bytes([changed]))
+            with self.assertRaises(ValueError):
+                Source(root, 30)
+            (root/'icons').write_bytes(b'')
+            with self.assertRaises(ValueError):
+                Source(root, 60)
+
     def test_native_rgb_matches_reference_at_each_selected_tick(self):
         from build import LAB, compiler
         frames = json.loads(REFERENCE.read_text(encoding='utf-8'))['frames']
