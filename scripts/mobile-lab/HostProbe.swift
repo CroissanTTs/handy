@@ -8,6 +8,7 @@ enum PacketProbe {
     static var records: [[Any]] = []
     static var times: [[Double]] = []
     static var acks: [[Double]] = []
+    static var sleeps: [[Double]] = []
     static func wrote(_ size: Int, _ kind: UInt8) {
         records.append([labClock(), size, String(UnicodeScalar(kind))])
     }
@@ -100,7 +101,7 @@ private final class HostProbe {
         receiver?.stop()
         var data: [String: Any] = ["packets": PacketProbe.records, "ack": PacketProbe.acks,
             "source_hz": pictures.sourceHz, "fps_limit": MacFrameWindow.fpsLimit,
-            "times": PacketProbe.times,
+            "times": PacketProbe.times, "sleeps": PacketProbe.sleeps,
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,
             "incorrect": incorrect, "peak": peak, "skipped": skipped, "repairs": repairs, "fallback": fallback]
         if let hardware { data["hardware"] = hardware }

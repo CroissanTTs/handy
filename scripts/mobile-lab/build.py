@@ -45,6 +45,12 @@ def mac(path, *, trial60=False):
         if text.count(needle) != 1:
             raise ValueError('MacReceiver instrumentation point changed')
         text = text.replace(needle, measurement+'\n                '+needle)
+    # Wake delay includes the handoff back to the receiver's main actor.
+    sleep = 'try await Task.sleep(for: .nanoseconds(nanos), tolerance: .microseconds(500))'
+    if text.count(sleep) != 1:
+        raise ValueError('MacReceiver timer changed')
+    text = text.replace(sleep, sleep + '\n                            PacketProbe.sleeps.append('
+                        '[labClock(), wait*1000, (ProcessInfo.processInfo.systemUptime-now-wait)*1000])')
     copy = path/source.name
     copy.write_text(text)
     sources = sorted(p for p in CORE.glob('*.swift') if p != source)
@@ -104,7 +110,7 @@ def mobile(path, core=True):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets'])
+    parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'sink'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -114,6 +120,9 @@ if __name__ == '__main__':
         folder = check_output_dir(args.path)
         if args.part in ('mac', 'trial60'):
             mac(folder, trial60=args.part == 'trial60')
+        elif args.part == 'sink':
+            subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
+                            LAB/'LabShared.swift', LAB/'ClockSink.swift', '-o', folder/'clock-sink'], check=True)
         elif args.part == 'assets':
             from scenes import prepare
             art = prepare(folder)

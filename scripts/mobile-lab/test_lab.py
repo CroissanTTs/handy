@@ -5,6 +5,81 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_headless_clock_turns_measured_delays_into_half_open_aggregates(self):
+        from measures import headless_window
+        packets = [[10.0, 5120, 'V'], [11.8, 99, 'F'], [12.0, 100, 'F'], [13.2, 120, 'F'],
+                   [14.0, 130, 'F'], [14.5, 130, 'F']]
+        host = dict(packets=packets, source_hz=60, fps_limit=30, reviews=1, pairs=1, texts=1, streams=1,
+                    incorrect=0, fallback=False, peak=1, skipped=1, clicks=0,
+                    times=[[11.79, 1, 3], [11.99, 2, 5], [12.4, 4, 7], [13.9, 2, 4], [14.0, 50, 1]],
+                    sleeps=[[11.9, 30, 10], [12, 25, 4], [13, 26, 9], [14.0, 10, 80]],
+                    ack=[[12.1, 6], [13.3, 8]])
+        client = dict(split=True, times=[10.01, 12.01, 13.22, 14.1])
+        report = headless_window('source60', host, client, begin=2, end=4)
+        self.assertEqual(report['pixels_s'], 1)
+        self.assertEqual(report['decoded_s'], 1)
+        self.assertEqual(report['capture_ms'], [2, 4])
+        self.assertEqual(report['encode_ms'], [4, 7])
+        self.assertEqual(report['wake_late_ms'], [4, 9])
+        self.assertEqual(report['late_over_sixth'], 1)
+        self.assertEqual(report['work_over_period'], 0)
+        self.assertEqual(report['ack_ms'], [6, 8])
+        self.assertNotIn('accepted_s', report)
+        for bad in [dict(fps_limit=60), dict(source_hz=30), dict(sleeps=[]), dict(ack=[]),
+                    dict(times=[[12, -2, 3]]), dict(sleeps=[[12, 15, float('nan')]]),
+                    dict(incorrect=1), dict(texts=0), dict(streams=2), dict(fallback=True),
+                    dict(packets=packets[:4])]:
+            with self.subTest(values=bad), self.assertRaises(ValueError):
+                headless_window('source60', dict(host, **bad), client, begin=2, end=4)
+        for bad in [dict(split=False), dict(times=[10.01, 13]), dict(times=[10, 12, 11, 15])]:
+            with self.subTest(values=bad), self.assertRaises(ValueError):
+                headless_window('source60', host, dict(client, **bad), begin=2, end=4)
+        for scene in ('coding', 'trial60', 'link'):
+            with self.subTest(scene=scene), self.assertRaises(ValueError):
+                headless_window(scene, host, client, begin=2, end=4)
+
+    def test_display_link_counts_unique_layer_contents_not_ticks_or_callbacks(self):
+        from measures import layer_window
+        # Sequence 1 was already visible at the start, 3 was coalesced, 5
+        # reached the layer exactly at the excluded end of the window.
+        times = [1, 2.01, 2.02, 2.04, 2.08]
+        samples = [[1.99, 1], [2, 1], [2.02, 2], [2.04, 2], [2.06, 4], [2.08, 4], [2.1, 5]]
+        row = layer_window(times, [1, 2, 3, 4, 5], samples, 2, 2.1)
+        self.assertEqual(row['ticks_s'], 50)
+        self.assertEqual(row['distinct_s'], 20)
+        self.assertEqual(row['matched_percent'], 100)
+        self.assertEqual(row['to_layer_ms'], [10, 20])
+
+    def test_layer_coverage_never_substitutes_acceptance_for_missing_content(self):
+        from measures import layer_window
+        samples = [[1.95, 1], [2, -1], [2.05, 1], [2.1, 2]]
+        row = layer_window([1, 2.07], [1, 2], samples, 2, 2.1)
+        self.assertEqual(row['matched_percent'], 50)
+        self.assertIsNone(row['distinct_s'])
+        self.assertIsNone(row['to_layer_ms'])
+
+    def test_layer_requires_a_known_baseline_immediately_before_the_window(self):
+        from measures import layer_window
+        # Without the last pre-window tick we cannot tell if the first image
+        # in the interval was already on the layer.
+        before = [[1.94, 1], [1.98, -1]]
+        samples = [*before, [2, 2], [2.05, 2], [2.1, 2]]
+        row = layer_window([1, 1.99], [1, 2], samples, 2, 2.1)
+        self.assertEqual(row['matched_percent'], 100)
+        self.assertFalse(row['baseline_known'])
+        self.assertIsNone(row['distinct_s'])
+        self.assertIsNone(row['to_layer_ms'])
+
+    def test_layer_timeline_rejects_truncation_reordering_and_unknown_images(self):
+        from measures import layer_window
+        with self.assertRaises(ValueError):
+            layer_window([1, 2.01], [1, 2], [[1.99, 1], [2, 1], [2.02, 1]], 2, 2.1)
+        for part in [[[2, 2], [2.04, 1]], [[2, 4], [2.02, 1]],
+                     [[2, 1], [2.02, 2], [2.04, 1]], [[2, 1], [2.02, 2], [2.02, 2]],
+                     [[2, 1], [float('nan'), 1]], [[2, 1], [2.04, 2.5]]]:
+            with self.subTest(samples=part), self.assertRaises(ValueError):
+                layer_window([1, 2.01], [1, 2], [[1.99, 1], *part, [2.10, 2]], 2, 2.1)
+
     def test_high_refresh_keeps_the_product_limit_distinct_from_the_experiment(self):
         from run import CASES
         host = dict(pairs=1, reviews=1, streams=1, texts=1, clicks=0, incorrect=0,
@@ -133,6 +208,39 @@ class RegionComparison(unittest.TestCase):
 
 
 class SimulatorSelection(unittest.TestCase):
+    def test_alternate_host_reuses_art_and_refuses_ambiguous_directories(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import build
+        import run
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'ROOT', Path(tmp).resolve()):
+            first = build.ROOT/'.tmp/mobile-lab-first'
+            second = build.ROOT/'.tmp/mobile-lab-second'
+            for root in (first, second):
+                root.mkdir(mode=0o700, parents=True)
+                (root/'scene.json').write_text('{"source": 30}')
+                for name in ('host', 'host60'):
+                    (root/name).touch(mode=0o700)
+            choose = run.measurement_host
+            self.assertEqual(choose(first, 'source60', None), first/'host')
+            self.assertEqual(choose(first, 'trial60', second), second/'host60')
+            self.assertEqual(choose(first, 'link', second), second/'host')
+            for scene, root in [('install', second), ('dispose', second), ('weak', first)]:
+                with self.assertRaises(ValueError):
+                    choose(first, scene, root)
+            (second/'device').touch()
+            with self.assertRaises(ValueError):
+                choose(first, 'coding', second)
+            (second/'device').unlink()
+            (second/'host60').unlink()
+            (second/'host60').symlink_to(first/'host60')
+            with self.assertRaises(ValueError):
+                choose(first, 'trial60', second)
+            (second/'scene.json').write_text('{"source": 60}')
+            with self.assertRaises(ValueError):
+                choose(first, 'coding', second)
+
     def test_new_device_refuses_an_unrelated_active_simulator(self):
         from unittest.mock import patch
         from pathlib import Path
@@ -185,7 +293,7 @@ class SimulatorSelection(unittest.TestCase):
                     self.assertTrue(all(call.args == ("list", "devices", "--json")
                                         for call in child.call_args_list))
             # Disposing the lab must stay possible without touching the other device.
-            with patch.object(run, "sim", return_value=reply) as child:
+            with patch.object(run, "sim", return_value=reply) as child, patch("builtins.print"):
                 run.run(folder, "pad", "dispose")
                 self.assertEqual([call.args for call in child.call_args_list], [
                     ("list", "devices", "--json"), ("shutdown", identifier), ("delete", identifier)])

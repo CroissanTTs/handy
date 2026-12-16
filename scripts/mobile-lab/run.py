@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from bridge import Bridge
 from build import APP, BUNDLE, ROOT, check_output_dir
-from measures import full_video_window, live_background, percentile, report, validate
+from measures import full_video_window, layer_window, live_background, percentile, report, validate
 
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
 DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
@@ -162,6 +162,8 @@ def summary(kind, scene, host, app, link, art):
         if scene == 'full':
             info['full8'] = full_video_window(packets, link.down.delivered, link.up.delivered, frames, host['ack'])
         first = packets[0][0]
+        if 'layers' in app:
+            info['layers'] = layer_window(frames, app['sequences'], app['layers'], first+begin, first+end)
         acks = [v for t, v in host['ack'] if first+begin <= t < first+end]
         info.update(ack_ms=[percentile(acks, q) for q in (.5, .95)],
                     ack_s=round(len(acks)/(end-begin), 3))
@@ -187,15 +189,30 @@ def summary(kind, scene, host, app, link, art):
     return info
 
 
-async def measure(path, directory, kind, scene, device):
+def measurement_host(path, scene, host_folder):
+    """Use the same private simulator and assets when comparing two builds."""
+    if scene not in CASES:
+        raise ValueError('alternate hosts are for measurements only')
+    base = path
+    if host_folder is not None:
+        base = check_output_dir(host_folder)
+        if (base == path or (base/'device').exists()
+                or (base/'scene.json').read_bytes() != (path/'scene.json').read_bytes()):
+            raise ValueError('use a second idle host folder with the same scene metadata')
+    host = base/('host60' if scene == 'trial60' else 'host')
+    if not host.is_file() or host.is_symlink() or not os.access(host, os.X_OK):
+        raise ValueError('build the requested host in its private directory first')
+    return host
+
+
+async def measure(path, directory, kind, scene, device, *, binary, layers=False):
     nonce = str(uuid4())
     container = Path(sim('get_app_container', device, BUNDLE, 'data'))
     if not container.is_absolute() or device not in container.parts or not container.is_dir():
         raise RuntimeError('Unexpected simulator application directory')
     tmp = container/'tmp'/nonce
     seconds = CASES[scene][0]
-    binary = 'host60' if scene == 'trial60' else 'host'
-    host = await asyncio.create_subprocess_exec(path/binary, directory, scene, nonce)
+    host = await asyncio.create_subprocess_exec(binary, directory, scene, nonce)
     launched = False
     try:
         listener = await rendezvous(host, directory)
@@ -204,6 +221,7 @@ async def measure(path, directory, kind, scene, device):
             # Keep the viewer and final static digest identical across coding runs.
             viewer = 'coding' if scene in ('source60', 'trial60') else scene
             env = {**os.environ, 'SIMCTL_CHILD_LAB_NONCE': nonce, 'SIMCTL_CHILD_LAB_SCENE': viewer,
+                   'SIMCTL_CHILD_LAB_LAYERS': '1' if layers else '0',
                    'SIMCTL_CHILD_LAB_DURATION': str(seconds), 'SIMCTL_CHILD_LAB_PORT': str(link.local),
                    'SIMCTL_CHILD_LAB_LEAF': listener['leaf']}
             sim('launch', '--terminate-running-process', device, BUNDLE, env=env)
@@ -220,10 +238,16 @@ async def measure(path, directory, kind, scene, device):
             sim('terminate', device, BUNDLE, check=False)
     if host.returncode:
         raise RuntimeError('lab host stopped')
+    if layers != ('layers' in app):
+        raise ValueError('simulator sampling mode does not match this run')
     return summary(kind, scene, load(directory/'host.json'), app, link, load(path/'scene.json'))
 
 
-def run(path, kind, action):
+def run(path, kind, action, *, layers=False, host_folder=None):
+    if host_folder is not None and action not in CASES:
+        raise ValueError('alternate hosts are for measurements only')
+    if layers and action not in ('source60', 'trial60'):
+        raise ValueError('layer sampling requires the 60 Hz code scene')
     if action == 'new':
         return new(path, kind)
     if action == 'dispose':
@@ -241,11 +265,15 @@ def run(path, kind, action):
         sim('install', device, path/(APP+'.app'), timeout=90)
         print(DEVICES[kind], 'app installed')
         return
+    binary = measurement_host(path, action, host_folder)
     with tempfile.TemporaryDirectory(dir=path, prefix='run-') as tmp:
         directory = Path(tmp)
-        result = asyncio.run(measure(path, directory, kind, action, device))
+        result = asyncio.run(measure(path, directory, kind, action, device, binary=binary, layers=layers))
+    if host_folder is not None:
+        result['alternate_host'] = True
     line = json.dumps(result, ensure_ascii=False)
-    with (path/'summaries.jsonl').open('a') as f:
+    filename = 'alternate.jsonl' if host_folder is not None else 'summaries.jsonl'
+    with (path/filename).open('a') as f:
         print(line, file=f)
     print(line)
 
@@ -255,7 +283,9 @@ if __name__ == '__main__':
     parser.add_argument('path', type=Path)
     parser.add_argument('kind', choices=DEVICES)
     parser.add_argument('action', choices=['new', 'boot', 'install', *CASES, 'dispose'])
+    parser.add_argument('--layers', action='store_true', help='sample layer image identity on the 60 Hz code scene')
+    parser.add_argument('--host-folder', type=Path, help='use another private build with identical scene metadata')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(check_output_dir(args.path), args.kind, args.action)
+        run(check_output_dir(args.path), args.kind, args.action, layers=args.layers, host_folder=args.host_folder)

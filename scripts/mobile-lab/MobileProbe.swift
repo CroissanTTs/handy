@@ -65,6 +65,64 @@ private func digest(_ image: CGImage, outsideWindow: Bool = false) throws -> Str
     return SHA256.hash(data: rgb).map { String(format: "%02x", $0) }.joined()
 }
 
+/// Test-only, passive observation. Match identity against this run's synthetic
+/// frames. Never copy layer contents, force display or inspect another window.
+@MainActor
+private final class LayerSamples: NSObject {
+    private final class Frame {
+        weak var image: CGImage?
+        let sequence: UInt32
+        init(_ frame: PCFrame) { image = frame.image; sequence = frame.sequence }
+    }
+    private weak var anchor: UIView?
+    private var frames: [Frame] = []
+    private var link: CADisplayLink?
+    private(set) var samples: [[Double]] = []
+
+    func start(_ view: UIView?) {
+        anchor = view
+        let clock = CADisplayLink(target: self, selector: #selector(tick))
+        clock.preferredFramesPerSecond = 60
+        link = clock
+        clock.add(to: .main, forMode: .common)
+    }
+
+    func note(_ frame: PCFrame) {
+        frames.removeAll { $0.image == nil }
+        if frames.count == 12 { frames.removeFirst() }
+        frames.append(Frame(frame))
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func match(_ layer: CALayer) -> UInt32? {
+        guard !layer.isHidden, layer.opacity > 0, !layer.bounds.isEmpty,
+              let content = layer.contents as AnyObject? else { return nil }
+        return frames.last(where: { $0.image === content })?.sequence
+    }
+
+    private func find(_ layer: CALayer) -> UInt32? {
+        guard !layer.isHidden, layer.opacity > 0 else { return nil }
+        if let result = match(layer) { return result }
+        for child in layer.sublayers ?? [] {
+            if let result = find(child) { return result }
+        }
+        return nil
+    }
+
+    @objc private func tick() {
+        let now = labClock()
+        var observed: Double = -1
+        if let window = anchor?.window, window.isKeyWindow, !frames.isEmpty {
+            if let seq = find(window.layer) { observed = Double(seq) }
+        }
+        samples.append([now, observed])
+    }
+}
+
 @MainActor
 private final class Probe: ObservableObject {
     let remote: Remote
@@ -75,6 +133,7 @@ private final class Probe: ObservableObject {
     let seconds: Double
     let device: String
     weak var anchor: UIView?
+    private let layerSamples: LayerSamples?
     var started = false
     var errorStep = "setup"
     var delivered: [Double] = []
@@ -99,6 +158,7 @@ private final class Probe: ObservableObject {
             fatalError("The private simulator runner is required.")
         }
         self.name = name
+        layerSamples = env["LAB_LAYERS"] == "1" ? LayerSamples() : nil
         self.expected = expected
         self.token = nonce
         self.seconds = seconds
@@ -126,6 +186,7 @@ private final class Probe: ObservableObject {
         if frame.includesPixels {
             delivered.append(t)
             sequences.append(frame.sequence)
+            layerSamples?.note(frame)
             // Retain just one decoded snapshot. Hash it after the timed playback.
             if live == nil, name == "window" || name == "weak", let first = delivered.first, t - first >= 12 {
                 live = (frame.sequence, frame.image)
@@ -200,10 +261,12 @@ private final class Probe: ObservableObject {
     func run() async {
         guard !started else { return }
         started = true
+        defer { layerSamples?.stop() }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             try await wait("window", limit: 12) { anchor?.window?.isKeyWindow == true }
             try await orientation(name == "link" ? .portrait : .landscapeRight)
+            layerSamples?.start(anchor)
             watch = remote.$frame.compactMap { $0 }.sink { [weak self] in self?.receive($0) }
             let began = labClock()
             remote.connect()
@@ -260,6 +323,7 @@ private final class Probe: ObservableObject {
             payload["dictionary"] = remote.features?.dictionaryTiles == true
             payload["accepted"] = delivered
             payload["sequences"] = sequences
+            if let layerSamples { payload["layers"] = layerSamples.samples }
             payload["decode"] = DecodeProbe.shared.snapshot()
             payload["viewport_pt"] = sizes
             payload["arrive_ms"] = arrivals

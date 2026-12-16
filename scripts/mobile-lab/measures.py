@@ -56,6 +56,99 @@ def report(packets, down, up, accepted, begin, end):
     return row
 
 
+def headless_window(scene, host, client, begin=2, end=18):
+    """Delivery to a decoder on the Mac. There is no GUI, simulator or screen presentation."""
+    expected = {'coding': (30, 30), 'source60': (60, 30), 'trial60': (60, 60)}
+    cap = host['fps_limit']
+    if (expected.get(scene) != (host['source_hz'], cap) or client['split'] is not True
+            or any(host[k] != 1 for k in ('pairs', 'reviews', 'texts', 'streams'))
+            or host['incorrect'] or host['clicks'] or host['fallback']):
+        raise ValueError('unverified synthetic clock session')
+    packets = host['packets']
+    row = packet_window(packets, begin, end)
+    base = packets[0][0]
+    lo, hi = base + begin, base + end
+    period = 1000 / cap
+    delivered = client['times']
+    if (not delivered or packets[-1][0] < hi or delivered[-1] < hi
+            or not 0 < delivered[0] - base < 15
+            or any(not math.isfinite(t) for t in delivered)
+            or any(b < a for a, b in zip(delivered, delivered[1:]))):
+        raise ValueError('partial decoder trace')
+
+    def interval(events, width):
+        inside = []
+        previous = -1
+        for t, *values in events:
+            if (not math.isfinite(t) or t < previous or len(values) != width
+                    or any(not math.isfinite(x) or x < 0 for x in values)):
+                raise ValueError('invalid host timing')
+            previous = t
+            if lo <= t < hi:
+                inside.append(values)
+        if not inside:
+            raise ValueError('no matching observations')
+        return inside
+
+    work = interval(host['times'], 2)
+    waits = interval(host['sleeps'], 2)
+    ack = interval(host['ack'], 1)
+    decoded = sum(lo <= t < hi for t in delivered)
+    if not decoded or not row['pixels_s'] or row['video'] or row['cursor']:
+        raise ValueError('expected code image packets')
+
+    def summary(values):
+        values = list(values)
+        return [percentile(values, p) for p in (.5, .95)]
+
+    row.update(scene=scene, source_hz=host['source_hz'], fps_limit=cap, window=[begin, end],
+               experimental=scene == 'trial60', decoded_s=round(decoded/(end-begin), 3),
+               capture_ms=summary(a for a, _ in work), encode_ms=summary(b for _, b in work),
+               ack_ms=summary(a for a, in ack), peak_session=host['peak'], skipped_session=host['skipped'],
+               requested_ms=summary(a for a, _ in waits), wake_late_ms=summary(b for _, b in waits),
+               waits=len(waits), late_over_sixth=sum(b > period / 6 for _, b in waits),
+               work_over_period=sum(a + b > period for a, b in work))
+    return row
+
+
+def layer_window(accepted, sequences, samples, begin, end):
+    """Distinct source images observed on the application's layer at display-link ticks."""
+    if (not 0 <= begin < end or not samples or samples[0][0] >= begin or samples[-1][0] < end
+            or not accepted or len(accepted) != len(sequences) or len(set(sequences)) != len(sequences)
+            or any(not math.isfinite(t) for t in accepted) or any(b < a for a, b in zip(accepted, accepted[1:]))):
+        raise ValueError('incomplete layer or delivery interval')
+    order = {seq: idx for idx, seq in enumerate(sequences)}
+    previous_time = previous_index = -1
+    baseline_known = False
+    ticks = matched = 0
+    delays = []
+    for t, seq in samples:
+        if not math.isfinite(t) or t <= previous_time:
+            raise ValueError('invalid display-link clock')
+        previous_time = t
+        inside = begin <= t < end
+        ticks += int(inside)
+        if t < begin:
+            baseline_known = seq != -1
+        if seq == -1:
+            continue
+        i = order.get(seq)
+        if i is None or i < previous_index or t < accepted[i]:
+            raise ValueError('unknown, stale or premature image on layer')
+        if inside:
+            matched += 1
+            if i != previous_index:
+                delays.append((t - accepted[i]) * 1000)
+        previous_index = i
+    if not ticks:
+        raise ValueError('no display-link callback inside window')
+    # Missing content is an unsupported observation, never a zero frame rate.
+    full = matched == ticks and baseline_known
+    return dict(baseline_known=baseline_known, ticks_s=round(ticks/(end-begin), 3), matched_percent=round(100*matched/ticks, 2),
+                distinct_s=round(len(delays)/(end-begin), 3) if full else None,
+                to_layer_ms=[percentile(delays, p) for p in (.5, .95)] if full and delays else None)
+
+
 def full_video_window(packets, down, up, accepted, receipts):
     """Compare only the video portion of the peer's video-to-code workload."""
     row = report(packets, down, up, accepted, 2, 10)
