@@ -4,9 +4,9 @@
 
 **Android 0.14.0-rc.2**　横屏工具栏和快捷键面板更紧凑，默认光标缩小，保留尖端和圆角肩部。按住出现双圈时即可拖拽。详见 [Android 本版说明](docs/release-0.14.0-rc.2.md)。
 
-**Windows 0.14.0-rc.1**　接收、设备权限与诊断分开。配合新版 Windows 完整版，符合条件的安卓可按画面变化升至每秒 60 次更新。iPhone 与 iPad 的最低部署目标降至 15.0，完整 Apple 工程和签名步骤见 [iPad 直连 Windows](docs/ipad-handoff.md)。
+**Windows 0.15.0-rc.1**　在「我的电脑」选择主机，「共享本机」展开扫码配对。新版提供石墨琥珀和暖白陶橙两套主题，按已核验设备保存外观。[设计稿](docs/handy-design/README.md)与[机型交换协议](docs/protocol/device-hints.md)可供 Apple 端对齐。配合新版 Windows 完整版，符合条件的安卓可按画面变化升至每秒 60 次更新。iPhone 与 iPad 的最低部署目标降至 15.0，完整 Apple 工程和签名步骤见 [iPad 直连 Windows](docs/ipad-handoff.md)。
 
-[Windows 版说明](docs/release-0.14.0-rc.1.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[Windows 版说明](docs/release-0.15.0-rc.1.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -17,7 +17,7 @@
 | 手机看桌面、改文档、看视频 | 打开 Windows 完整版的 `LANRemote.exe`，Android 选择「桌面」 | 全屏鼠标、实时打字、批量输出、语音、可选双向剪贴板和动态画质 |
 | 只用手机当鼠标 | 从电脑菜单选择「鼠标」 | 触控、倾斜摇杆、桌面平移和指向遥控，全程不下载桌面 |
 | 平板看、手机指 | 平板选「仅显示」，另一台设备以控制器身份加入 | Windows 可接收一路画面和最多三路独立控制器 |
-| 在一台电脑上并排看不同主机 | Windows 选择「连接电脑」，Mac 打开新连接窗口 | 每个窗口独立认证、控制、传输和断开 |
+| 在一台电脑上并排看不同主机 | Windows 选择「我的电脑」，Mac 打开新连接窗口 | 每个窗口独立认证、控制、传输和断开 |
 | 连接 Mac 或按设备核对安全码 | Android 选「添加 Mac / Handy PC」，电脑或 Apple 移动端使用电脑连接入口 | Ed25519 配对，安卓的该入口目前仅使用 JPEG/PNG |
 | 只上传或下载 | 直接打开「文件传输」 | 每次传输独立建立加密连接，接收端决定可见范围和能否上传 |
 
@@ -27,7 +27,7 @@
 
 ### 1. 启动被控电脑
 
-将 Windows x64 测试包完整解压，保留 `_internal` 和 `Sunshine` 文件夹。运行 `LANRemote.exe`，在「连接」页查看本机接收状态，必要时点「开始接收」。在「设备与权限」管理文件和剪贴板，网络授权与日志在「设置与诊断」。升级前请先右键托盘图标退出旧版，避免端口冲突。
+将 Windows x64 测试包完整解压，保留 `_internal` 和 `Sunshine` 文件夹。运行 `LANRemote.exe`，在「共享本机」页查看本机接收状态，必要时点「开始接收」。在「设备与权限」管理文件和剪贴板，网络授权与日志在「设置」。升级前请先右键托盘图标退出旧版，避免端口冲突。
 
 让设备接入同一个可信局域网。跨网络时也可使用已有的虚拟局域网，例如 Tailscale。手动添加时填写**被控电脑的虚拟 IP**。
 
@@ -37,7 +37,7 @@
 
 **Mac、iPhone 或 iPad**　在「连接电脑」中填写目标地址，从「仅显示」开始。要使用键鼠或传文件，请在被控端分别允许相应权限。Mac 用「共享此 Mac」作为接收端。
 
-**Windows**　在第二台电脑运行同一款程序，点「连接电脑」，选择搜索结果或输入地址。选择「远程桌面」或「文件传输」，核对两边显示的安全码，在被控端点「允许连接」。交换控制方向时需单独授权。
+**Windows**　在第二台电脑运行同一款程序，在「我的电脑」选择搜索结果或点「添加电脑」输入地址。选择「连接桌面」、旁边的「仅显示」或「文件传输」，核对两边显示的安全码，在被控端点「允许连接」。交换控制方向时需单独授权。
 
 ### 3. 操作与退出
 
@@ -94,7 +94,7 @@ Android 状态卡显示最近一秒的画面更新、操作或画面心跳往返
 
 ## 文件与权限
 
-- **在被控电脑设置一次**　打开 Windows 完整版的「文件访问」，选中已配对的设备，核对名称和身份摘要。选「只读」或「读写」和「长期记住」，点「保存授权」。需要短期访问也可选 15、30 或 60 分钟。若该电脑的文件传输已关闭，可先在同一页点「开启文件传输」。
+- **在被控电脑设置一次**　打开 Windows 完整版的「设备与权限」，选中已配对的设备，核对名称和身份摘要。在「文件访问」一行选择「全部文件 · 只读」或「全部文件 · 读写」并确认。需要 15、30 或 60 分钟的限时授权时用页面底部的「文件访问」。若该电脑的文件传输已关闭，可先在同一页点「开启文件传输」。
 - **在控制端直接打开**　Android 或 Windows 打开「文件传输」，从已开放的磁盘选择目录和多个文件下载。上传时先选本机文件，进入被控电脑的目标目录，再点「上传到这里」。已打开的页面在权限变化后点「刷新」或「刷新位置」。
 - **收回磁盘权限**　回到「文件访问」，选择设备并点「收回所选」。仍有文件传输权限的设备可继续收发传输目录中的文件。Windows 默认位置为 `%LOCALAPPDATA%\LANRemote\Transfers`。独立 Handy PC 在「本次权限」中设置范围，Mac 在「共享此 Mac」中设置。
 - 目录、上传和下载分别使用独立的 TLS 连接，数据与画面、操作分开。使用 Handy 的 files-v2 协议，无需架设 FTP 或 SFTP 服务。上传同名文件自动编号，完成后核对 SHA-256。详见[路径限制和旧版回退](docs/files-v2.md)。
@@ -156,7 +156,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python .\scripts\package-handy-pc.py
 ```
 
-完整版输出到 `dist\Handy-Windows-0.14.0-rc.1.zip`，独立版输出到 `dist\HandyPC-0.14.0-rc.1.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
+完整版输出到 `dist\Handy-Windows-0.15.0-rc.1.zip`，独立版输出到 `dist\HandyPC-0.15.0-rc.1.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
 
 </details>
 

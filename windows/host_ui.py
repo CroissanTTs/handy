@@ -1,87 +1,32 @@
 """Tk widgets for the Windows receiver. All commands stay on Companion."""
+
 import tkinter as tk
 from tkinter import ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
-BUILD = '0.14.0-rc.1'
+from windows import visuals as v
+from windows.visuals import (
+    BASE as INK,
+    PANEL,
+    LINE,
+    INK as WHITE,
+    TEXT as SOFT,
+    MUTED,
+    ACCENT as MINT,
+    TINT,
+    RAIL as DARK,
+    RED as WARN,
+    symbol as glyph,
+)
+
+BUILD = '0.15.0-rc.1'
 VERSION = BUILD.replace('-rc.', ' RC ')
-INK, PANEL, LINE = '#101820', '#172631', '#2b414c'
-WHITE, SOFT, MUTED, MINT = '#f1f7fa', '#b3c6d2', '#94abbc', '#63dfc1'
-TINT, DARK, WARN = '#1b3b3b', '#0f1d26', '#ffad9e'
 FONT = 'Microsoft YaHei UI'
 
 
 def window_size(screen_width, screen_height, scale):
-    return min(round(960 * scale), screen_width - 24), min(round(710 * scale), screen_height - 88)
-
-
-def glyph(name, color, size):
-    """Small line icons on a 24-unit grid, supersampled for Windows."""
-    image = Image.new('RGBA', (96, 96))
-    d = ImageDraw.Draw(image)
-
-    def line(*points, width=1.8):
-        d.line(tuple(round(v*4) for v in points), color, round(width*4), joint='curve')
-
-    def box(x, y, w, h, radius=2, fill=None, width=1.8):
-        d.rounded_rectangle(tuple(round(v*4) for v in (x, y, x+w, y+h)),
-                            radius*4, fill=fill, outline=color, width=round(width*4))
-
-    if name == 'brand':
-        d.rounded_rectangle((0, 0, 95, 95), 25, MINT)
-        box(3.6, 4.8, 16.8, 12, 2.3, width=1.65)
-        line(8, 19.6, 16, 19.6, width=1.65)
-        line(12, 16.2, 12, 19.3)
-        line(9.2, 8, 9.2, 13.6)
-        line(14.8, 8, 14.8, 13.6)
-        line(9.2, 10.8, 14.8, 10.8)
-    elif name == 'monitor':
-        box(1.8, 3.5, 20.4, 14, 2.6)
-        line(7, 21, 17, 21)
-        line(12, 17.5, 12, 21)
-    elif name == 'out':
-        line(4.5, 19.5, 18.7, 5.3, width=2.3)
-        line(5.8, 5, 19, 5, 19, 18.2, width=2.3)
-    elif name == 'copy':
-        box(8, 8, 13, 14, 2.8)
-        line(5, 16, 4, 16, 3, 15, 3, 4, 4.5, 2.5, 14.5, 2.5, 16, 4, 16, 5)
-    elif name == 'refresh':
-        d.arc((15, 15, 81, 81), 0, 303, fill=color, width=8)
-        line(20, 2, 20, 8, 14, 8, width=2)
-    elif name == 'inbox':
-        line(2.5, 12, 6.2, 5, 17.8, 5, 21.5, 12, 21.5, 18, 20, 19.5,
-             4, 19.5, 2.5, 18, 2.5, 12, 8, 12, 10, 15, 14, 15, 16, 12, 21.5, 12)
-    elif name == 'shield':
-        line(12, 2, 20, 5.2, 20, 12, 19, 15.5, 16.6, 18.6, 12, 22,
-             7.4, 18.6, 5, 15.5, 4, 12, 4, 5.2, 12, 2)
-        line(8, 11, 11, 14, 16, 9)
-    elif name == 'stop':
-        box(5, 5, 14, 14, 3, color)
-    elif name == 'play':
-        d.polygon([22, 14, 81, 48, 22, 82], color)
-    elif name == 'folder':
-        line(2, 18, 2, 5, 3, 4, 9, 4, 12, 7, 21, 7, 22, 8, 22, 18, 20, 20, 4, 20, 2, 18)
-        line(2, 10, 22, 10)
-    elif name == 'phone':
-        box(5, 1.5, 14, 21, 3)
-        line(10, 18.5, 14, 18.5)
-    elif name == 'network':
-        for r in (6, 10, 14):
-            d.arc(((12-r)*4, (19-r)*4, (12+r)*4, (19+r)*4), 224, 316, fill=color, width=7)
-        d.ellipse((42, 69, 54, 81), fill=color)
-    elif name == 'log':
-        box(4, 2, 16, 20)
-        for y in (8, 12, 16):
-            line(8, y, 16 if y < 16 else 13, y)
-    elif name == 'transfer':
-        line(2, 7, 20, 7, 15, 2)
-        line(22, 17, 4, 17, 9, 22)
-    elif name == 'info':
-        d.ellipse((8, 8, 88, 88), outline=color, width=7)
-        line(12, 11, 12, 17, width=2)
-        d.ellipse((43, 25, 53, 35), fill=color)
-    return image.resize((size, size), Image.Resampling.LANCZOS)
+    return min(round(1200 * scale), screen_width - 24), min(round(760 * scale), screen_height - 88)
 
 
 class Button(ttk.Button):
@@ -94,49 +39,213 @@ class Button(ttk.Button):
 
 class Theme:
     """Use ttk's native button bindings with scalable, rounded image borders."""
+
     def __init__(self, root, scale):
         self.root = root
         self.scale = scale
         self.icons = {}
         self.skins = []
-        style = self.style = ttk.Style(root)
-        style.theme_use('clam')
+        self.style = ttk.Style(root)
+        self.style.theme_use('clam')
+        self.apply()
+
+    def apply(self):
+        root, style = self.root, self.style
+        self.skin_pos = 0
         style.configure('.', font=self.font(14), background=PANEL, foreground=WHITE)
-        style.configure('TEntry', fieldbackground=DARK, foreground=WHITE, insertcolor=MINT,
-                        bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, padding=7)
-        style.map('TEntry', foreground=[('disabled', MUTED)],
-                  bordercolor=[('focus', MINT), ('active', SOFT)],
-                  lightcolor=[('focus', MINT)], darkcolor=[('focus', MINT)])
-        style.configure('TCombobox', fieldbackground=DARK, foreground=WHITE, insertcolor=MINT,
-                        background=DARK, arrowcolor=SOFT, bordercolor=LINE,
-                        lightcolor=DARK, darkcolor=DARK, padding=7)
-        style.map('TCombobox', fieldbackground=[('readonly', DARK)], foreground=[('disabled', MUTED), ('readonly', WHITE)],
-                  selectbackground=[('readonly', DARK)], selectforeground=[('readonly', WHITE)],
-                  bordercolor=[('focus', MINT), ('active', SOFT)],
-                  arrowcolor=[('active', MINT)], background=[('active', DARK)])
+        style.configure(
+            'TEntry',
+            fieldbackground=DARK,
+            foreground=WHITE,
+            insertcolor=MINT,
+            bordercolor=LINE,
+            lightcolor=LINE,
+            darkcolor=LINE,
+            padding=7,
+        )
+        style.map(
+            'TEntry',
+            foreground=[('disabled', MUTED)],
+            bordercolor=[('focus', MINT), ('active', SOFT)],
+            lightcolor=[('focus', MINT)],
+            darkcolor=[('focus', MINT)],
+        )
+        style.configure(
+            'TCombobox',
+            fieldbackground=DARK,
+            foreground=WHITE,
+            insertcolor=MINT,
+            background=DARK,
+            arrowcolor=SOFT,
+            bordercolor=LINE,
+            lightcolor=DARK,
+            darkcolor=DARK,
+            padding=7,
+        )
+        style.map(
+            'TCombobox',
+            fieldbackground=[('readonly', DARK)],
+            foreground=[('disabled', MUTED), ('readonly', WHITE)],
+            selectbackground=[('readonly', DARK)],
+            selectforeground=[('readonly', WHITE)],
+            bordercolor=[('focus', MINT), ('active', SOFT)],
+            arrowcolor=[('active', MINT)],
+            background=[('active', DARK)],
+        )
         style.configure('Address.TCombobox', padding=(self.u(13), self.u(7)), arrowsize=self.u(19))
         root.option_add('*TCombobox*Listbox.background', PANEL)
         root.option_add('*TCombobox*Listbox.foreground', WHITE)
         root.option_add('*TCombobox*Listbox.selectBackground', TINT)
         root.option_add('*TCombobox*Listbox.selectForeground', MINT)
-        style.configure('Vertical.TScrollbar', troughcolor=INK, background=LINE, bordercolor=INK,
-                        lightcolor=LINE, darkcolor=LINE, arrowcolor=MUTED)
+        style.configure(
+            'Vertical.TScrollbar',
+            troughcolor=INK,
+            background=LINE,
+            bordercolor=INK,
+            lightcolor=LINE,
+            darkcolor=LINE,
+            arrowcolor=MUTED,
+        )
         self.frame_style('Panel', PANEL, LINE, 15)
-        self.frame_style('Tile', '#213a44', '#213a44', 11)
+        self.frame_style('Plain', INK, INK, 9)
+        self.frame_style('Hero', v.SOFT, LINE, 15)
+        self.frame_style('Selection', v.SOFT, v.SOFT, 9)
+        self.frame_style('Rail', DARK, DARK, 9)
+        self.frame_style('Tile', v.HOVER, v.HOVER, 11)
         self.frame_style('Code', DARK, LINE, 13)
         self.frame_style('Ready', TINT, TINT, 13)
-        self.frame_style('Idle', '#24343f', '#24343f', 13)
+        self.frame_style('Idle', v.SOFT, v.SOFT, 13)
         self.switch_style()
-        self.button_style('TButton', '#253c4b', '#315062', WHITE)
-        self.button_style('Accent.TButton', MINT, '#86efd5', INK)
-        self.button_style('Primary.TButton', MINT, '#86efd5', INK)
-        self.button_style('Quiet.TButton', PANEL, '#233e4a', SOFT, compact=True)
-        self.button_style('Outline.TButton', INK, '#22343f', SOFT, edge='#3b525e')
-        self.button_style('Warning.TButton', '#352c31', '#533639', WARN)
-        self.button_style('Tab.TButton', INK, '#1b2b37', SOFT, compact=True)
-        self.button_style('Selected.TButton', TINT, '#244747', MINT, compact=True)
+        self.button_style('TButton', v.SOFT, v.ACTIVE, WHITE, edge=v.CONTROL)
+        self.button_style('Accent.TButton', MINT, v.ACCENT_HOVER, v.ON_ACCENT)
+        self.button_style('Primary.TButton', MINT, v.ACCENT_HOVER, v.ON_ACCENT)
+        self.button_style('Quiet.TButton', PANEL, v.HOVER, SOFT, compact=True)
+        self.button_style('Ghost.TButton', INK, v.HOVER, SOFT, compact=True)
+        self.button_style('Outline.TButton', INK, v.HOVER, WHITE, edge=v.CONTROL)
+        self.button_style('Warning.TButton', PANEL, v.ACTIVE, WARN, edge=LINE)
+        self.button_style('Tab.TButton', DARK, v.HOVER, SOFT, compact=True)
+        self.button_style('Selected.TButton', TINT, TINT, MINT, compact=True)
+        for nav in ('Tab.TButton', 'Selected.TButton'):
+            style.configure(nav, anchor='w', padding=(self.u(14), self.u(11)))
+        style.configure(
+            'Peers.Treeview',
+            fieldbackground=PANEL,
+            foreground=WHITE,
+            background=PANEL,
+            lightcolor=PANEL,
+            darkcolor=PANEL,
+            bordercolor=PANEL,
+        )
+        style.configure('Peers.Treeview.Heading', background=DARK, foreground=SOFT, bordercolor=LINE)
+        style.map('Peers.Treeview.Heading', background=[('active', DARK)])
+        style.map('Peers.Treeview', background=[('selected', TINT)], foreground=[('selected', WHITE)])
+        style.configure(
+            'Remote.Treeview',
+            fieldbackground=INK,
+            background=INK,
+            foreground=WHITE,
+            rowheight=self.u(54),
+            borderwidth=0,
+            font=self.font(15),
+            bordercolor=INK,
+            lightcolor=INK,
+            darkcolor=INK,
+        )
+        style.configure(
+            'Remote.Treeview.Heading',
+            background=INK,
+            foreground=MUTED,
+            relief='flat',
+            bordercolor=LINE,
+            padding=(0, self.u(10)),
+            font=self.font(13),
+        )
+        style.map('Remote.Treeview.Heading', background=[('active', v.HOVER)])
+        style.map('Remote.Treeview', background=[('selected', TINT)], foreground=[('selected', WHITE)])
+        style.configure('Compact.Remote.Treeview', rowheight=self.u(37), font=self.font(14))
+        style.configure('TFrame', background=INK)
+        style.configure('TLabel', background=INK, foreground=SOFT, font=self.font(14))
+        style.configure('TCheckbutton', background=INK, foreground=WHITE)
+        style.map('TCheckbutton', background=[('active', v.HOVER)], foreground=[('disabled', MUTED)])
+        style.configure(
+            'Treeview',
+            background=PANEL,
+            foreground=WHITE,
+            fieldbackground=PANEL,
+            bordercolor=LINE,
+            rowheight=self.u(29),
+        )
+        style.map('Treeview', background=[('selected', TINT)], foreground=[('selected', WHITE)])
+        style.configure('Treeview.Heading', background=DARK, foreground=SOFT, bordercolor=LINE)
+        style.map('Treeview.Heading', background=[('active', v.HOVER)])
+        style.map('TEntry', fieldbackground=[('readonly', DARK), ('disabled', v.SOFT)])
+        style.configure(
+            'Transfer.Horizontal.TProgressbar',
+            troughcolor=DARK,
+            background=MINT,
+            bordercolor=LINE,
+            lightcolor=MINT,
+            darkcolor=MINT,
+        )
         # The picker and receiver share one Tcl interpreter and its named styles.
         root.handy_theme = self
+
+    def change(self, mode):
+        """Keep live sessions, dialog state and timers intact while switching themes."""
+        if v.MODE == mode:
+            return
+        previous = v.PALETTES[v.MODE]
+        v.set_mode(mode)
+        replacement = {}
+        for role, color in previous.items():
+            if color.startswith('#') and len(color) == 7 and role != 'well':
+                # White is both a panel and the label on a primary button.
+                replacement.setdefault(color.lower(), v.PALETTES[v.MODE][role])
+        self.apply()
+        for (name, color, size), photo in self.icons.items():
+            photo.paste(glyph(name, color, self.u(size)))
+
+        def recolor(widget):
+            if not isinstance(widget, ttk.Widget):
+                options = {}
+                for key in widget.keys():
+                    if key in (
+                        'background',
+                        'foreground',
+                        'activebackground',
+                        'activeforeground',
+                        'selectcolor',
+                        'disabledforeground',
+                        'selectbackground',
+                        'selectforeground',
+                        'highlightbackground',
+                        'highlightcolor',
+                        'insertbackground',
+                    ):
+                        old = str(widget.cget(key)).lower()
+                        if old in replacement:
+                            if 'foreground' in key and old == previous['onAccent'].lower():
+                                options[key] = v.ON_ACCENT
+                            else:
+                                options[key] = replacement[old]
+                if options:
+                    widget.configure(**options)
+            for child in widget.winfo_children():
+                recolor(child)
+
+        recolor(self.root)
+
+    def photo(self, image):
+        if self.skin_pos == len(self.skins):
+            self.skins.append(ImageTk.PhotoImage(image, master=self.root))
+        else:
+            self.skins[self.skin_pos].paste(image)
+        self.skin_pos += 1
+        return self.skins[self.skin_pos - 1]
+
+    def element(self, name, *args, **kw):
+        if name not in self.style.element_names():
+            self.style.element_create(name, *args, **kw)
 
     def u(self, pixels):
         return round(pixels * self.scale)
@@ -154,67 +263,134 @@ class Theme:
         radius = self.u(radius)
         # Tk tiles the middle region. A narrow strip can require tens of
         # thousands of native image draws for one resizable card.
-        side = radius*2 + tile_size
-        tile = Image.new('RGBA', (side*3, side*3))
-        ImageDraw.Draw(tile).rounded_rectangle((0, 0, side*3-1, side*3-1), radius*3, fill,
-                                               edge, self.u(stroke)*3)
-        photo = ImageTk.PhotoImage(tile.resize((side, side), Image.Resampling.LANCZOS), master=self.root)
-        self.skins.append(photo)
-        return photo
+        side = radius * 2 + tile_size
+        tile = Image.new('RGBA', (side * 3, side * 3))
+        ImageDraw.Draw(tile).rounded_rectangle(
+            (0, 0, side * 3 - 1, side * 3 - 1), radius * 3, str(fill), str(edge), self.u(stroke) * 3
+        )
+        return self.photo(tile.resize((side, side), Image.Resampling.BOX))
 
     def frame_style(self, name, fill, border, radius):
-        self.style.element_create(name, 'image', self.skin(fill, border, radius, tile_size=160),
-                                  width=1, height=1, border=self.u(radius)+1, sticky='nsew')
+        self.element(
+            name,
+            'image',
+            self.skin(fill, border, radius, tile_size=160),
+            width=1,
+            height=1,
+            border=self.u(radius) + 1,
+            sticky='nsew',
+        )
         self.style.layout(name + '.TFrame', [(name, dict(sticky='nsew'))])
-        self.style.configure(name + '.TFrame', background=PANEL if name in ('Tile', 'Code') else INK, padding=0)
+        self.style.configure(
+            name + '.TFrame', background=PANEL if name in ('Tile', 'Code') else INK, padding=0
+        )
 
     def switch_style(self):
-        def track(on, focus=False):
+        def track(on, focus=False, surface=PANEL):
             width, height = self.u(46), self.u(26)
-            tile = Image.new('RGBA', (width*3, height*3), PANEL)
+            tile = Image.new('RGBA', (width * 3, height * 3), str(surface))
             draw = ImageDraw.Draw(tile)
-            color = MINT if on else '#48616e'
-            draw.rounded_rectangle((0, 0, width*3-1, height*3-1), height*1.5, color,
-                                   WHITE if focus else color, 5)
-            x = (width-height if on else 0)*3
-            pad = self.u(4)*3
-            draw.ellipse((x+pad, pad, x+height*3-pad-1, height*3-pad-1), INK if on else WHITE)
-            photo = ImageTk.PhotoImage(tile.resize((width, height), Image.Resampling.LANCZOS), master=self.root)
-            self.skins.append(photo)
-            return photo
-        self.style.element_create('Switch', 'image', track(False),
-                                  ('selected', 'focus', track(True, True)),
-                                  ('selected', 'active', track(True, True)),
-                                  ('selected', track(True)), ('focus', track(False, True)),
-                                  ('active', track(False, True)))
-        self.style.layout('Switch.TCheckbutton', [
-            ('Switch', dict(side='right')), ('Checkbutton.label', dict(side='left'))])
-        self.style.configure('Switch.TCheckbutton', background=PANEL, foreground=SOFT)
-        self.style.map('Switch.TCheckbutton', background=[('active', PANEL)], foreground=[('selected', MINT)])
+            color = MINT if on else v.CONTROL
+            draw.rounded_rectangle(
+                (0, 0, width * 3 - 1, height * 3 - 1),
+                height * 1.5,
+                str(color),
+                str(WHITE if focus else color),
+                5,
+            )
+            x = (width - height if on else 0) * 3
+            pad = self.u(4) * 3
+            draw.ellipse(
+                (x + pad, pad, x + height * 3 - pad - 1, height * 3 - pad - 1),
+                str(v.ON_ACCENT if on else WHITE),
+            )
+            return self.photo(tile.resize((width, height), Image.Resampling.LANCZOS))
+
+        for name, bg in (('Switch', PANEL), ('PageSwitch', INK)):
+            self.element(
+                name,
+                'image',
+                track(False, surface=bg),
+                ('selected', 'focus', track(True, True, bg)),
+                ('selected', 'active', track(True, True, bg)),
+                ('selected', track(True, surface=bg)),
+                ('focus', track(False, True, bg)),
+                ('active', track(False, True, bg)),
+            )
+            self.style.layout(
+                name + '.TCheckbutton', [(name, dict(side='right')), ('Checkbutton.label', dict(side='left'))]
+            )
+            self.style.configure(name + '.TCheckbutton', background=bg, foreground=SOFT)
+            self.style.map(
+                name + '.TCheckbutton', background=[('active', bg)], foreground=[('selected', MINT)]
+            )
 
     def button_style(self, name, fill, hover, fg, *, compact=False, edge=None):
         style = self.style
         element = 'Surface.' + name
-        down = '#48b99f' if fill == MINT else '#1d313d'
-        style.element_create(element, 'image', self.skin(fill, edge or fill, 9),
-                             ('disabled', self.skin('#21313b', '#293a43', 9)),
-                             ('pressed', self.skin(down, down, 9)),
-                             ('focus', self.skin(fill, WHITE if fill == MINT else MINT, 9, 2)),
-                             ('active', self.skin(hover, edge or hover, 9)),
-                             width=1, height=1, border=self.u(10), padding=0, sticky='nsew')
-        style.layout(name, [(element, dict(sticky='nsew', children=[
-            ('Button.padding', dict(sticky='nsew', children=[('Button.label', dict(sticky='nsew'))]))]))])
-        shell = INK if fill in (INK, TINT) or name == 'Primary.TButton' else PANEL
-        style.configure(name, foreground=fg, background=shell,
-                        width=0, anchor='center', borderwidth=0,
-                        font=self.font(14, fill == MINT or name.endswith('Selected.TButton')),
-                        padding=(self.u(12 if compact else 16), self.u(7 if compact else 9)))
-        style.map(name, foreground=[('disabled', '#849aa8'), ('active', fg)],
-                  background=[('disabled', shell), ('active', shell), ('pressed', shell)])
+        down = v.ACCENT_HOVER if fill == MINT else v.ACTIVE
+        self.element(
+            element,
+            'image',
+            self.skin(fill, edge or fill, 9),
+            ('disabled', self.skin(v.SOFT, LINE, 9)),
+            ('pressed', self.skin(down, down, 9)),
+            ('focus', self.skin(fill, WHITE if fill == MINT else MINT, 9, 2)),
+            ('active', self.skin(hover, edge or hover, 9)),
+            width=1,
+            height=1,
+            border=self.u(10),
+            padding=0,
+            sticky='nsew',
+        )
+        style.layout(
+            name,
+            [
+                (
+                    element,
+                    dict(
+                        sticky='nsew',
+                        children=[
+                            (
+                                'Button.padding',
+                                dict(sticky='nsew', children=[('Button.label', dict(sticky='nsew'))]),
+                            )
+                        ],
+                    ),
+                )
+            ],
+        )
+        shell = DARK if name in ('Tab.TButton', 'Selected.TButton') else (INK if fill == INK else PANEL)
+        style.configure(
+            name,
+            foreground=fg,
+            background=shell,
+            width=0,
+            anchor='center',
+            borderwidth=0,
+            font=self.font(14, fill == MINT or name.endswith('Selected.TButton')),
+            padding=(self.u(12 if compact else 16), self.u(7 if compact else 9)),
+        )
+        style.map(
+            name,
+            foreground=[('disabled', MUTED), ('active', fg)],
+            background=[('disabled', shell), ('active', shell), ('pressed', shell)],
+        )
 
     def label(self, parent, text='', size=14, color=WHITE, bg=PANEL, bold=False, **kw):
-        return tk.Label(parent, text=text, bg=bg, fg=color, font=self.font(size, bold),
-                        anchor='w', justify='left', padx=0, pady=0, borderwidth=0, **kw)
+        return tk.Label(
+            parent,
+            text=text,
+            bg=bg,
+            fg=color,
+            font=self.font(size, bold),
+            anchor='w',
+            justify='left',
+            padx=0,
+            pady=0,
+            borderwidth=0,
+            **kw,
+        )
 
     def button(self, parent, text, command, style='TButton', icon=None, color=SOFT, **kw):
         if icon:
@@ -223,17 +399,33 @@ class Theme:
         return Button(parent, text=text, command=command, style=style, cursor='hand2', **kw)
 
 
+def native_bar(window):
+    """Match the native caption and retain the Windows resize/snap affordances."""
+    import ctypes
+
+    try:
+        user = ctypes.WinDLL('user32')
+        user.GetParent.restype = ctypes.c_void_p
+        parent = user.GetParent(ctypes.c_void_p(window.winfo_id()))
+        value = ctypes.c_int(v.MODE == 'dark')
+        if parent:
+            ctypes.WinDLL('dwmapi').DwmSetWindowAttribute(ctypes.c_void_p(parent), 20, ctypes.byref(value), 4)
+    except (AttributeError, OSError, tk.TclError):
+        pass
+
+
 class ReceiverWindow:
     """Shared responsive window and keyboard-accessible scrolling content."""
+
     def __init__(self, app):
         self.app = app
         root = self.root = app.root
-        scale = min(1.5, max(1, round(float(root.tk.call('tk', 'scaling')) * .75 * 8) / 8))
+        scale = min(1.5, max(1, round(float(root.tk.call('tk', 'scaling')) * 0.75 * 8) / 8))
         width, height = window_size(root.winfo_screenwidth(), root.winfo_screenheight(), scale)
         root.geometry(f'{width}x{height}')
         root.minsize(min(width, 780), min(height, 540))
         root.configure(bg=INK)
-        self.theme = Theme(root, min(scale, max(1, width/850), max(1, height/620), 1.25))
+        self.theme = Theme(root, min(scale, max(1, width / 850), max(1, height / 620), 1.25))
         self.compact = False
         self.wheel = 0
 
@@ -244,15 +436,33 @@ class ReceiverWindow:
         header.pack(fill='x')
         logo = t.icon('brand', INK, 38)
         root.iconphoto(True, logo)
-        tk.Label(header, text=' ' + name, image=logo, compound='left', bg=INK, fg=WHITE,
-                 font=t.font(24, True, 'Segoe UI'), padx=0, pady=0, borderwidth=0).pack(side='left')
+        tk.Label(
+            header,
+            text=' ' + name,
+            image=logo,
+            compound='left',
+            bg=INK,
+            fg=WHITE,
+            font=t.font(24, True, 'Segoe UI'),
+            padx=0,
+            pady=0,
+            borderwidth=0,
+        ).pack(side='left')
         return header
 
     def _viewport(self):
         root, u = self.root, self.theme.u
         self.scroll = ttk.Scrollbar(root, orient='vertical')
-        self.canvas = tk.Canvas(root, width=1, height=1, bg=INK, highlightthickness=0, borderwidth=0,
-                                yscrollincrement=u(22), yscrollcommand=self.scroll.set)
+        self.canvas = tk.Canvas(
+            root,
+            width=1,
+            height=1,
+            bg=INK,
+            highlightthickness=0,
+            borderwidth=0,
+            yscrollincrement=u(22),
+            yscrollcommand=self.scroll.set,
+        )
         self.canvas.pack(fill='both', expand=True)
         self.scroll.configure(command=self.canvas.yview)
         self.content = tk.Frame(self.canvas, bg=INK)
@@ -285,11 +495,13 @@ class ReceiverWindow:
             canvas.yview_moveto(0)
 
     def _wheel(self, event):
+        if isinstance(event.widget, ttk.Treeview) and event.widget.yview() != (0.0, 1.0):
+            return 'break'
         if self.scroll.winfo_manager():
             self.wheel += event.delta / 120
             steps = int(self.wheel)
             if steps:
-                self.canvas.yview_scroll(-steps*3, 'units')
+                self.canvas.yview_scroll(-steps * 3, 'units')
                 self.wheel -= steps
         return 'break'
 
@@ -299,86 +511,205 @@ class ReceiverWindow:
         y = event.widget.winfo_rooty() - self.canvas.winfo_rooty()
         below = y + event.widget.winfo_height() - self.canvas.winfo_height()
         if y < 0 or below > 0:
-            self.canvas.yview_moveto((self.canvas.canvasy(0) + (y - 12 if y < 0 else below + 12))
-                                      / self.content.winfo_height())
+            self.canvas.yview_moveto(
+                (self.canvas.canvasy(0) + (y - 12 if y < 0 else below + 12)) / self.content.winfo_height()
+            )
 
 
 class Home(ReceiverWindow):
+    """Receiver and outgoing sessions in one workspace, with stable tab identifiers."""
+
+    names = ('share', 'access', 'settings', 'devices', 'files', 'combos')
+    order = (3, 0, 4, 5, 1, 2)
+
     def __init__(self, app, addresses):
+        from windows import device_profiles
+        from windows.devices_ui import Devices
+        from windows.workspace_pages import ActionsPage
+        from windows.files_ui import FilesPage
+        from windows.access_page import AccessPage
+
+        self.prefs = v.Preferences(app.runtime.data)
+        v.set_mode(self.prefs.mode)
+        device_profiles.warm_up()
         super().__init__(app)
-        u = self.theme.u
+        t, u = self.theme, self.theme.u
         self.qr_size = u(200)
-        self.headings = []
-        self.rows = []
+        self.headings, self.rows = [], []
         self.tab = -1
+        self.qr_open = False
+        self.current = ''
         self._header()
         self._footer()
         self._viewport()
-        self.pages = [tk.Frame(self.content, bg=INK, padx=u(32), pady=u(22)) for _ in self.tabs]
+        self.pages = [tk.Frame(self.content, bg=INK, padx=u(34), pady=u(22)) for _ in self.tabs]
         self._receive(self.pages[0], addresses)
-        self._permissions(self.pages[1])
+        self.access = AccessPage(self, self.pages[1])
         self._settings(self.pages[2])
-        self.select(0)
+        self.files = FilesPage(self, self.pages[4])
+        self.combos = ActionsPage(self, self.pages[5])
+        self.hub = app.pc_hub = Devices(self, self.pages[3], addresses)
+        self.select(3)
         self.sync()
+        self.refresh_art()
+        self.root.after(350, self.refresh_art)
+        self.root.after(3000, self.refresh_art)
 
     def _density(self, compact):
-        # Keep the font readable at 125/150%. Reallocate spacing and the QR
-        # area on a small screen without recreating controls or losing focus.
         self.compact = compact
-        u = self.theme.u
+        t, u = self.theme, self.theme.u
+        narrow = self.root.winfo_width() < u(942)
+        self.rail.configure(width=u(169 if narrow else 210))
         for page in self.pages:
-            page.configure(padx=22 if compact else u(32), pady=12 if compact else u(22))
+            page.configure(padx=16 if narrow else u(36), pady=12 if compact else u(21))
         for heading in self.headings:
             heading.pack_configure(pady=(0, 10 if compact else u(18)))
         for row in self.rows:
-            row.configure(pady=10 if compact else u(13))
-        self.address_panel.configure(padding=(18, 12) if compact else (u(26), u(18)))
-        self.request_panel.configure(padding=(18, 12) if compact else (u(26), u(17)))
-        self.request_panel.pack_configure(pady=(12 if compact else u(16), 0))
-        self.address.pack_configure(pady=(10, 8) if compact else (u(15), u(11)))
-        self.address_tools.pack_configure(pady=(12 if compact else u(18), 0))
-        self.qr_size = 186 if compact else u(200)
+            row.configure(pady=6 if compact else u(12))
+            if compact and narrow:
+                row.note.pack_forget()
+            elif not row.note.winfo_manager():
+                row.note.pack(fill='x', pady=(u(5), 0))
+        self.address_panel.configure(padding=(16, 11) if compact else (u(26), u(17)))
+        self.request_panel.configure(padding=(16, 10) if compact else (u(25), u(16)))
+        self.qr_size = 166 if compact else u(200)
         self.holder.configure(width=self.qr_size, height=self.qr_size)
         self.app.qr_label.configure(wraplength=self.qr_size - u(30))
         self.request_state()
         if self.app.qr_source is not None:
             self.paint_qr()
 
+    def _resize(self, event=None):
+        super()._resize(event)
+        if self.canvas.winfo_width() < 5:
+            return
+        u = self.theme.u
+        narrow = self.root.winfo_width() < u(942)
+        desired = u(169 if narrow else 210)
+        if int(self.rail['width']) != desired:
+            self._density(self.compact)
+        if self.current == 'access':
+            self.access.resize(self.canvas.winfo_width())
+        if self.current == 'share':
+            self._update_case()
+
+    def refresh_art(self):
+        from windows.device_profiles import local_kind
+        from windows.look_editor import artwork
+
+        self.detected = local_kind()
+        self.local_look = self.prefs.look('local', self.detected)
+        u = self.theme.u
+        artwork(self.local_image, self.local_look, u(42), u(32), small=True)
+        self.local_name.config(text=v.model_name(self.local_look[0]).replace('Windows ', ''))
+        self.machine_name.config(text=v.model_name(self.local_look[0]))
+        artwork(self.machine, self.local_look, u(244), u(137))
+        self._update_case()
+
+    def edit_local(self):
+        from windows.look_editor import edit
+
+        self.local_editor = edit(self.root, self.theme, self.prefs, 'local', self.detected, self.refresh_art)
+
+    def change_mode(self, mode):
+        if self.app.closed or self.app.closing:
+            return
+        try:
+            self.prefs.set_mode(mode)
+        except OSError:
+            self.app.status.set('主题未保存，请检查数据目录的写入权限')
+            return
+        self.theme.change(mode)
+        self._logo()
+        self._nav_state()
+        self.mode.set('暖白陶橙' if v.MODE == 'light' else '石墨琥珀')
+        self.app.pc_hub.refresh()
+        self.access.refresh()
+        self.refresh_art()
+        native_bar(self.root)
+
+    def update_target(self, ip, caption, model):
+        self.files.target(ip, caption, model)
+
     def empty_qr(self, message):
-        self.app.qr_label.configure(image=self.theme.icon('shield', MUTED, 38), bg=DARK,
-                                    text='\n' + message)
+        self.app.qr_label.configure(image=self.theme.icon('shield', MUTED, 38), bg=DARK, text='\n' + message)
         self.app.qr_label.pack_configure(padx=14, pady=14)
 
     def paint_qr(self):
         size = self.qr_size
         source = self.app.qr_source.resize((size, size), Image.Resampling.NEAREST)
         mask = Image.new('L', (size, size))
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size-1, size-1), size//16, fill=255)
-        picture = Image.new('RGB', (size, size), PANEL)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), size // 16, fill=255)
+        picture = Image.new('RGB', (size, size), str(PANEL))
         picture.paste(source, mask=mask)
         self.app.qr_image = ImageTk.PhotoImage(picture, master=self.root)
         self.app.qr_label.configure(image=self.app.qr_image, text='', bg=PANEL)
         self.app.qr_label.pack_configure(padx=0, pady=0)
 
+    def _logo(self):
+        self.logo = ImageTk.PhotoImage(v.wordmark(self.theme.u(110)), master=self.root)
+        self.logo_label.configure(image=self.logo)
+
     def _header(self):
-        t, root = self.theme, self.root
-        u = t.u
-        header = self._brand('Handy')
-        self.connect = t.button(header, '连接电脑', self.app.connect_pc, 'Primary.TButton', 'out', INK)
-        self.connect.pack(side='right')
-        nav = tk.Frame(header, bg=INK)
-        nav.pack(expand=True)
-        self.tabs = []
-        for i, title in enumerate(('连接', '设备与权限', '设置与诊断')):
-            button = t.button(nav, title, lambda idx=i: self.select(idx), 'Tab.TButton')
-            button.pack(side='left', padx=u(3))
-            self.tabs.append(button)
-            button.bind('<Left>', lambda _, idx=i: self._navigate(idx-1))
-            button.bind('<Right>', lambda _, idx=i: self._navigate(idx+1))
-            root.bind(f'<Control-Key-{i+1}>', lambda _, idx=i: self._navigate(idx), add='+')
-        root.bind('<Control-Tab>', lambda _: self._navigate(self.tab+1), add='+')
-        root.bind('<Control-Shift-Tab>', lambda _: self._navigate(self.tab-1), add='+')
-        tk.Frame(root, bg=LINE, height=1).pack(fill='x')
+        from windows.devices_ui import clickable
+
+        t, root, u = self.theme, self.root, self.theme.u
+        native_bar(root)
+        root.iconphoto(True, t.icon('brand', MINT, 48))
+        rail = self.rail = tk.Frame(root, bg=DARK, width=u(210))
+        rail.pack(side='left', fill='y')
+        rail.pack_propagate(False)
+        tk.Frame(root, bg=LINE, width=1).pack(side='left', fill='y')
+        self.logo_label = t.label(rail, bg=DARK)
+        self.logo_label.pack(anchor='w', padx=u(24), pady=(u(23), u(32)))
+        self._logo()
+        self.tabs = [None] * len(self.names)
+        titles = ('共享本机', '设备与权限', '设置', '我的电脑', '文件传输', '快捷操作')
+        self.nav_icons = ('monitor-up', 'shield-check', 'settings', 'monitor', 'folder', 'command')
+
+        def show_device():
+            self.select_page('share')
+
+        local = tk.Frame(rail, bg=DARK, pady=u(16))
+        local.pack(side='bottom', fill='x', padx=u(17))
+        self.local_image = t.label(local, bg=DARK)
+        self.local_image.pack(side='left', padx=(0, u(10)))
+        t.label(local, image=t.icon('chevron-right', MUTED, 14), bg=DARK).pack(side='right')
+        self.local_name = t.label(local, '本机', 13, WHITE, DARK, True, width=1)
+        self.local_name.pack(fill='x', pady=(0, u(3)))
+        self.local_status = t.label(local, '准备中', 12, MUTED, DARK)
+        self.local_status.pack(fill='x')
+        clickable(local, show_device)
+        tk.Frame(rail, bg=LINE, height=1).pack(side='bottom', fill='x', padx=u(18))
+        self.heading_titles = list(titles)
+        for index in self.order:
+            button = t.button(rail, '', lambda i=index: self.select(i), 'Tab.TButton')
+            button.pack(
+                side='bottom' if index == 2 else 'top', fill='x', padx=u(13), pady=u(12 if index == 2 else 3)
+            )
+            self.tabs[index] = button
+            for key, delta in (('Up', -1), ('Left', -1), ('Down', 1), ('Right', 1)):
+                button.bind('<' + key + '>', lambda _, i=index, d=delta: self._navigate(i, d))
+            root.bind(f'<Control-Key-{index+1}>', lambda _, i=index: self._navigate(i, 0), add='+')
+        root.bind('<Control-Tab>', lambda _: self._navigate(self.tab, 1), add='+')
+        root.bind('<Control-Shift-Tab>', lambda _: self._navigate(self.tab, -1), add='+')
+        root.bind('<Escape>', self._escape, add='+')
+        self._nav_state()
+
+    def _escape(self, _):
+        if self.qr_open:
+            self.toggle_qr()
+            return 'break'
+
+    def _nav_state(self):
+        for idx, b in enumerate(self.tabs):
+            selected = idx == self.tab
+            b.configure(
+                style='Selected.TButton' if selected else 'Tab.TButton',
+                text='    ' + self.heading_titles[idx],
+                image=self.theme.icon(self.nav_icons[idx], MINT if selected else SOFT, 18),
+                compound='left',
+            )
 
     def _footer(self):
         t, root = self.theme, self.root
@@ -394,20 +725,38 @@ class Home(ReceiverWindow):
         self.viewer_address = None
         self.app.pc_banner = t.label(root, size=14, color=MINT, bg=TINT, bold=True)
 
-    def _navigate(self, index):
-        self.select(index % len(self.tabs))
-        self.tabs[self.tab].focus_set()
+    def _navigate(self, index, delta):
+        chosen = self.order[(self.order.index(index) + delta) % len(self.order)]
+        self.select(chosen)
+        self.tabs[chosen].focus_set()
         return 'break'
+
+    def select_page(self, name):
+        self.select(self.names.index(name))
 
     def select(self, index):
         if index == self.tab:
             return
         if self.tab >= 0:
             self.pages[self.tab].grid_remove()
-            self.tabs[self.tab].configure(style='Tab.TButton')
+            if self.tab == 4:
+                self.files.detach()
+        if self.qr_open:
+            self.toggle_qr()
         self.tab = index
-        self.tabs[index].configure(style='Selected.TButton')
+        self.current = self.names[index]
+        self._nav_state()
         self.pages[index].grid(row=0, column=0, sticky='nsew')
+        if index == 0:
+            self.refresh_art()
+        elif index == 1:
+            self.access.refresh()
+        elif index == 3:
+            self.app.pc_hub.refresh()
+        elif index == 4:
+            self.files.refresh()
+        elif index == 5:
+            self.combos.refresh()
         self.canvas.yview_moveto(0)
         self.canvas.after_idle(self._resize)
 
@@ -422,10 +771,12 @@ class Home(ReceiverWindow):
     def _receive(self, page, addresses):
         t, app = self.theme, self.app
         u = t.u
-        heading = self._heading(page, '本机接收')
+        from windows.devices_ui import clickable
+
+        heading = self._heading(page, '共享本机')
         self.badge = ttk.Frame(heading, style='Idle.TFrame', padding=(u(10), u(3)))
         self.badge.pack(side='left', padx=u(13))
-        self.state = t.label(self.badge, size=13, color=SOFT, bg='#24343f')
+        self.state = t.label(self.badge, size=13, color=SOFT, bg=v.SOFT)
         self.state.pack()
         self.toggle = t.button(heading, '', self._toggle)
         self.toggle.pack(side='right')
@@ -433,22 +784,33 @@ class Home(ReceiverWindow):
         self._notice = (None, None)
         panel = self.address_panel = ttk.Frame(page, style='Panel.TFrame', padding=(u(26), u(18)))
         panel.pack(fill='both', expand=True)
-        qr = tk.Frame(panel, bg=PANEL)
-        qr.pack(side='right', padx=(u(25), u(20)))
+        self.case = tk.Frame(panel, bg=PANEL)
+        self.machine = t.label(self.case, bg=PANEL)
+        self.machine.pack()
+        self.machine_name = t.label(self.case, '本机外观', 13, SOFT)
+        self.machine_name.pack(pady=(u(8), 0))
+        clickable(self.case, self.edit_local)
+        qr = self.qr_frame = tk.Frame(panel, bg=PANEL)
         holder = self.holder = ttk.Frame(qr, style='Code.TFrame', width=self.qr_size, height=self.qr_size)
         holder.pack()
         holder.pack_propagate(False)
-        app.qr_label = t.label(holder, bg=DARK, color=SOFT, wraplength=self.qr_size-u(30))
+        app.qr_label = t.label(holder, bg=DARK, color=SOFT, wraplength=self.qr_size - u(30))
         app.qr_label.configure(anchor='center', justify='center', compound='top')
         app.qr_label.pack(fill='both', expand=True)
-        t.label(qr, '用 Handy 扫码添加', 14, SOFT).pack(pady=(u(10), 0))
-        tk.Frame(panel, bg=LINE, width=1).pack(side='right', fill='y', padx=(u(34), u(10)), pady=u(8))
-        address = tk.Frame(panel, bg=PANEL)
+        t.label(qr, '用 Handy 扫码添加', 13, SOFT).pack(pady=(u(6), 0))
+        address = self.address_area = tk.Frame(panel, bg=PANEL)
         address.pack(side='left', expand=True, fill='x')
-        t.label(address, '  电脑地址', 17, WHITE, bold=True, image=t.icon('monitor', MINT, 21),
-                compound='left').pack(anchor='w')
-        self.address = ttk.Combobox(address, width=5, textvariable=app.address, values=addresses,
-                                    font=t.font(26, True, 'Consolas'), style='Address.TCombobox')
+        t.label(
+            address, '  电脑地址', 17, WHITE, bold=True, image=t.icon('monitor', MINT, 21), compound='left'
+        ).pack(anchor='w')
+        self.address = ttk.Combobox(
+            address,
+            width=5,
+            textvariable=app.address,
+            values=addresses,
+            font=t.font(26, True, 'Consolas'),
+            style='Address.TCombobox',
+        )
         self.address.pack(fill='x', pady=(u(15), u(11)))
         self.address.bind('<<ComboboxSelected>>', lambda _: app.update_qr())
         self.address.bind('<Return>', lambda _: app.update_qr())
@@ -461,8 +823,10 @@ class Home(ReceiverWindow):
         tools.pack(anchor='w', pady=(u(18), 0))
         self.copy = t.button(tools, '复制地址', app.copy_address, 'TButton', 'copy', WHITE)
         self.copy.pack(side='left')
+        self.qr_toggle = t.button(tools, '扫码配对', self.toggle_qr, 'Quiet.TButton', 'qr-code')
+        self.qr_toggle.pack(side='left', padx=(u(7), 0))
         self.regenerate = t.button(tools, '更新二维码', app.update_qr, 'Quiet.TButton')
-        self.regenerate.pack(side='left', padx=(u(8), 0))
+        panel.bind('<Configure>', lambda _: self._update_case())
         box = self.request_panel = ttk.Frame(page, style='Panel.TFrame', padding=(u(26), u(17)))
         box.pack(fill='both', expand=True, pady=(u(16), 0))
         row = tk.Frame(box, bg=PANEL)
@@ -474,11 +838,16 @@ class Home(ReceiverWindow):
         self.empty.pack(expand=True, pady=(u(10), u(12)))
         t.label(self.empty, image=t.icon('inbox', MUTED, 44)).pack(side='left', padx=(0, u(16)))
         t.label(self.empty, textvariable=app.request_summary, size=15, color=WHITE).pack(anchor='w')
-        t.label(self.empty, '新设备请求连接时，请核对名称和地址后再允许。', 13, MUTED).pack(anchor='w', pady=(u(4), 0))
+        t.label(self.empty, '新设备请求连接时，请核对名称和地址后再允许。', 13, MUTED).pack(
+            anchor='w', pady=(u(4), 0)
+        )
         self.review = tk.Frame(box, bg=PANEL)
-        t.label(self.review, textvariable=app.request_summary, size=13, color=SOFT).pack(anchor='w', pady=(0, u(8)))
-        app.requests = ttk.Combobox(self.review, width=5, textvariable=app.selection,
-                                    state='readonly', font=t.font(14))
+        t.label(self.review, textvariable=app.request_summary, size=13, color=SOFT).pack(
+            anchor='w', pady=(0, u(8))
+        )
+        app.requests = ttk.Combobox(
+            self.review, width=5, textvariable=app.selection, state='readonly', font=t.font(14)
+        )
         app.requests.bind('<<ComboboxSelected>>', lambda _: self.request_state())
         app.requests.bind('<MouseWheel>', self._wheel)
         app.requests.pack(side='left', fill='x', expand=True)
@@ -487,9 +856,40 @@ class Home(ReceiverWindow):
         app.allow_button = t.button(self.review, '核对并允许', app.pair, 'Accent.TButton', state='disabled')
         app.allow_button.pack(side='right', padx=(u(12), 0))
 
+    def _update_case(self):
+        u = self.theme.u
+        width = self.address_panel.winfo_width()
+        effective = width / self.theme.scale
+        wide = effective >= 715
+        if getattr(self, 'case_state', None) == (wide, self.qr_open):
+            return
+        self.case_state = wide, self.qr_open
+        self.case.pack_forget()
+        self.qr_frame.pack_forget()
+        self.address_area.pack_forget()
+        if wide:
+            (self.qr_frame if self.qr_open else self.case).pack(side='right', padx=(u(24), u(6)))
+        self.address_area.pack(side='left' if wide else 'top', expand=True, fill='x')
+        if self.qr_open and not wide:
+            self.qr_frame.pack(pady=(u(12), 0))
+
+    def toggle_qr(self):
+        if not self.qr_open:
+            if not self.can_share:
+                return
+            self.app.update_qr()
+        self.qr_open = not self.qr_open
+        self.qr_toggle.config(text='  收起二维码' if self.qr_open else '  扫码配对')
+        if self.qr_open:
+            self.regenerate.pack(side='left', padx=(self.theme.u(4), 0))
+        else:
+            self.regenerate.pack_forget()
+        self._update_case()
+
     def request_state(self):
         app = self.app
-        self.tabs[0].configure(text=f'连接 ({len(app.pending)})' if app.pending else '连接')
+        self.heading_titles[0] = f'共享本机 ({len(app.pending)})' if app.pending else '共享本机'
+        self.tabs[0].configure(text='    ' + self.heading_titles[0])
         if app.pending:
             self.empty.pack_forget()
             self.review.pack(fill='x', expand=True, pady=(self.theme.u(6), self.theme.u(8)))
@@ -510,60 +910,62 @@ class Home(ReceiverWindow):
         self.rows.append(row)
         tile = ttk.Frame(row, style='Tile.TFrame', padding=u(10))
         tile.pack(side='left', padx=(0, u(16)))
-        t.label(tile, image=t.icon(icon, WARN if warning else MINT, 22), bg='#213a44').pack()
+        t.label(tile, image=t.icon(icon, WARN if warning else MINT, 22), bg=v.HOVER).pack()
         action = tk.Frame(row, bg=PANEL)
         action.pack(side='right', padx=(u(18), 0))
         body = tk.Frame(row, bg=PANEL)
         body.pack(fill='x', expand=True, side='left')
         t.label(body, title, 16, WARN if warning else WHITE, bold=True).pack(anchor='w')
-        note = t.label(body, description, 13, SOFT)
+        row.note = note = t.label(body, description, 13, SOFT)
         note.pack(fill='x', pady=(u(5), 0))
         note.bind('<Configure>', lambda e: note.configure(wraplength=max(1, e.width)))
         return action
 
-    def _permissions(self, page):
-        t, app = self.theme, self.app
-        self._heading(page, '设备与权限')
-        group = ttk.Frame(page, style='Panel.TFrame', padding=(t.u(24), t.u(6)))
-        group.pack(fill='both', expand=True)
-        slot = self._row(group, 'monitor', '已授权的电脑', '逐台查看、更改或撤销已授予的权限。', first=True)
-        self.trusted = t.button(slot, '管理电脑', app.trusted_pcs)
-        self.trusted.pack()
-        slot = self._row(group, 'folder', '本机磁盘', '为指定设备开放磁盘，选择只读或允许上传。')
-        app.grant_button = t.button(slot, '文件访问', app.manage_files)
-        app.grant_button.pack()
-        slot = self._row(group, 'phone', '手机与电脑同步', '核对手机请求，允许或停止双向同步剪贴板文字。')
-        app.clipboard_button = t.button(slot, '手机剪贴板', app.manage_clipboard)
-        app.clipboard_button.pack()
-        slot = self._row(group, 'transfer', '快捷传输目录', '查看其他设备上传到传输目录的文件。')
-        self.transfers = t.button(slot, '打开目录', app.open_transfers)
-        self.transfers.pack()
-        slot = self._row(group, 'shield', '清除全部授权', '接收端运行时可撤销所有配对，并断开当前会话。', warning=True)
-        self.revoke = t.button(slot, '撤销全部设备', app.revoke, 'Warning.TButton')
-        self.revoke.pack()
-
     def _settings(self, page):
         t, app = self.theme, self.app
-        self._heading(page, '设置与诊断')
+        self._heading(page, '设置')
+        appearance = ttk.Frame(page, style='Panel.TFrame', padding=(t.u(24), t.u(6)))
+        appearance.pack(fill='x', pady=(0, t.u(12)))
+        slot = self._row(appearance, 'sun-moon', '外观', '切换配色不会中断连接。', first=True)
+        self.mode = tk.StringVar(self.root, '暖白陶橙' if v.MODE == 'light' else '石墨琥珀')
+        mode = ttk.Combobox(
+            slot,
+            textvariable=self.mode,
+            state='readonly',
+            width=11,
+            font=t.font(14),
+            values=('石墨琥珀', '暖白陶橙'),
+        )
+        mode.pack()
+        mode.bind('<<ComboboxSelected>>', lambda _: self.change_mode(('dark', 'light')[mode.current()]))
+        mode.bind('<MouseWheel>', self._wheel)
+        slot = self._row(appearance, 'monitor-smartphone', '本机外观', '自动识别或手选机型和颜色。')
+        t.button(slot, '更改外观', self.edit_local).pack()
         group = ttk.Frame(page, style='Panel.TFrame', padding=(t.u(24), t.u(8)))
         group.pack(fill='both', expand=True)
-        slot = self._row(group, 'monitor', '视频模式空闲省流',
-                         '画面静止时减少重复帧，不改变画质。下次启动接收端生效。', first=True)
-        self.saving = ttk.Checkbutton(slot, style='Switch.TCheckbutton', variable=app.desktop_mode,
-                                      command=app.change_stream_mode, cursor='hand2')
+        slot = self._row(group, 'monitor', '视频模式空闲省流', '静止时减少重复帧，重启接收生效。', first=True)
+        self.saving = ttk.Checkbutton(
+            slot,
+            style='Switch.TCheckbutton',
+            variable=app.desktop_mode,
+            command=app.change_stream_mode,
+            cursor='hand2',
+        )
+
         def update_switch(*_):
             self.saving.configure(text='已启用   ' if app.desktop_mode.get() else '已关闭   ')
+
         app.desktop_mode.trace_add('write', update_switch)
         update_switch()
         self.saving.pack()
         if app.network:
-            slot = self._row(group, 'network', '专用网络', '停止接收后可检查授权、使用已有规则或撤销本目录规则。')
+            slot = self._row(group, 'network', '专用网络', '停止接收后可检查或撤销授权。')
             self.network = t.button(slot, '网络授权', app.network_options)
             self.network.pack()
-        slot = self._row(group, 'log', '连接日志', '查看连接进度、接收端错误和手机同步的诊断信息。')
+        slot = self._row(group, 'log', '连接日志', '查看两端的连接进度和错误。')
         self.logs = t.button(slot, '查看日志', app.open_logs)
         self.logs.pack()
-        slot = self._row(group, 'folder', '本机日志目录', '在资源管理器中查看本机保存的日志文件。')
+        slot = self._row(group, 'folder', '日志目录', '在资源管理器中打开。')
         self.folder = t.button(slot, '打开日志目录', app.open_logs_folder)
         self.folder.pack()
 
@@ -584,17 +986,26 @@ class Home(ReceiverWindow):
         if getattr(self, '_last_state', None) == state:
             return
         self._last_state = state
-        label = {'starting': '正在启动', 'stopping': '正在停止'}.get(app.transition,
-                '已就绪' if ready else '未就绪' if live else '已停止')
+        self.can_share = bool(ready)
+        self.local_status.config(text='●  正在接收' if ready else '接收已暂停', fg=v.GREEN if ready else MUTED)
+        self.qr_toggle.state(['!disabled' if ready else 'disabled'])
+        if not ready and self.qr_open:
+            self.toggle_qr()
+        label = {'starting': '正在启动', 'stopping': '正在停止'}.get(
+            app.transition, '已就绪' if ready else '未就绪' if live else '已停止'
+        )
         self.badge.configure(style='Ready.TFrame' if ready else 'Idle.TFrame')
-        self.state.configure(text='●  ' + label, fg=MINT if ready else SOFT, bg=TINT if ready else '#24343f')
-        self.toggle.configure(text='  ' + ('取消启动' if app.transition == 'starting' else
-                                           '停止接收' if stop else '开始接收'),
-                              style='Outline.TButton' if stop else 'Primary.TButton',
-                              image=t.icon('stop' if stop else 'play', SOFT if stop else INK, 16), compound='left')
+        self.state.configure(text='●  ' + label, fg=v.GREEN if ready else SOFT, bg=TINT if ready else v.SOFT)
+        self.toggle.configure(
+            text='  ' + ('取消启动' if app.transition == 'starting' else '停止接收' if stop else '开始接收'),
+            style='Outline.TButton' if stop else 'Primary.TButton',
+            image=t.icon('stop' if stop else 'play', SOFT if stop else INK, 16),
+            compound='left',
+        )
         self.toggle.state(['disabled' if app.transition == 'stopping' or app.closing else '!disabled'])
-        self.refresh.configure(image=t.icon('refresh', SOFT, 17) if ready else '',
-                               text='  刷新' if ready else '刷新')
+        self.refresh.configure(
+            image=t.icon('refresh', SOFT, 17) if ready else '', text='  刷新' if ready else '刷新'
+        )
         for action in (self.refresh, self.revoke):
             action.state(['!disabled' if ready else 'disabled'])
 
@@ -605,7 +1016,9 @@ class Home(ReceiverWindow):
         self.viewer_address = address
         banner = self.app.pc_banner
         if viewer:
-            banner.configure(text=f'远程桌面连接中    {address}    ·    可在「设备与权限」中撤销', anchor='center')
+            banner.configure(
+                text=f'远程桌面连接中    {address}    ·    可在「设备与权限」中撤销', anchor='center'
+            )
             banner.pack(before=self.canvas, fill='x', ipady=self.theme.u(7))
         else:
             banner.pack_forget()
@@ -617,28 +1030,51 @@ class Home(ReceiverWindow):
         width = u(458)
         body = tk.Frame(window, bg=INK, padx=u(22), pady=u(18))
         body.pack(fill='both', expand=True)
-        t.label(body, '  允许这台设备连接吗？', 20, WHITE, INK, True, image=t.icon('shield', MINT, 23),
-                compound='left').pack(anchor='w')
-        t.label(body, '请确认是你刚刚发起的连接，再核对设备名称和来源地址。', 13, SOFT, INK,
-                wraplength=width).pack(anchor='w', pady=(u(6), u(14)))
+        t.label(
+            body,
+            '  允许这台设备连接吗？',
+            20,
+            WHITE,
+            INK,
+            True,
+            image=t.icon('shield', MINT, 23),
+            compound='left',
+        ).pack(anchor='w')
+        t.label(
+            body, '请确认是你刚刚发起的连接，再核对设备名称和来源地址。', 13, SOFT, INK, wraplength=width
+        ).pack(anchor='w', pady=(u(6), u(14)))
         identity = ttk.Frame(body, style='Panel.TFrame', padding=(u(16), u(12)))
         identity.pack(fill='x')
-        t.label(identity, item['name'], 16, WHITE, PANEL, True, wraplength=width-u(32)).pack(anchor='w')
-        t.label(identity, item['address'], 14, SOFT, wraplength=width-u(32)).pack(anchor='w', pady=(u(3), 0))
+        from windows.look_editor import artwork
+
+        summary = tk.Frame(identity, bg=PANEL)
+        summary.pack(fill='x')
+        art = t.label(summary, bg=PANEL)
+        art.pack(side='left', padx=(0, u(12)))
+        # The reported model is unverified at this point. Show only the pairing family.
+        artwork(art, v.normalized('unknown' if item.get('check') else 'android'), u(65), u(45), small=True)
+        t.label(
+            summary, v.clean(item['name'], 64) or '新设备', 16, WHITE, PANEL, True, wraplength=width - u(112)
+        ).pack(anchor='w')
+        t.label(summary, item['address'], 14, SOFT, wraplength=width - u(112)).pack(anchor='w', pady=(u(3), 0))
         access = None
         if item.get('check'):
             from windows.pc_ui import AccessForm
+
             tk.Frame(identity, bg=LINE, height=1).pack(fill='x', pady=u(9))
             code = tk.Frame(identity, bg=PANEL)
             code.pack(fill='x')
             t.label(code, '请核对两端安全码', 13, SOFT).pack(side='left')
-            tk.Label(code, text=item['check'], bg=PANEL, fg=MINT,
-                     font=t.font(22, True, 'Consolas'), padx=0, pady=0).pack(side='right')
+            tk.Label(
+                code, text=item['check'], bg=PANEL, fg=MINT, font=t.font(22, True, 'Consolas'), padx=0, pady=0
+            ).pack(side='right')
             note = '默认仅显示。可在「设备与权限」中更改已授权电脑的权限。'
             access = AccessForm(body)
         else:
-            note = ('允许后，对方可以查看和控制这台电脑，并收发传输目录中的文件。'
-                    '访问本机磁盘还需你在「文件访问」中另行授权。')
+            note = (
+                '允许后，对方可以查看和控制这台电脑，并收发传输目录中的文件。'
+                '访问本机磁盘还需你在「文件访问」中另行授权。'
+            )
         t.label(body, note, 13, SOFT, INK, wraplength=width).pack(anchor='w', pady=u(12))
         buttons = tk.Frame(body, bg=INK)
         buttons.pack(fill='x')
@@ -649,10 +1085,13 @@ class Home(ReceiverWindow):
         return access
 
     def notice(self, clipboard, files):
+        if self.current == 'access':
+            self.access.refresh()
         if self._notice == (clipboard, files):
             return
         self._notice = clipboard, files
-        self.tabs[1].configure(text='设备与权限' + ('  •' if clipboard or files else ''))
+        self.heading_titles[1] = '设备与权限' + ('  •' if clipboard or files else '')
+        self.tabs[1].configure(text='    ' + self.heading_titles[1])
         if clipboard or files:
             self.attention.configure(text=clipboard or files)
             self.attention.pack(side='right', padx=(0, self.theme.u(10)))

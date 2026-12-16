@@ -46,6 +46,9 @@ pc-authorized.json
 file-access.json
 mobile-clipboard.json
 pc-peers.json
+handy-ui.json
+device-hints.json
+handy-actions.json
 targets.json
 sunshine.conf
 sunshine_state.json

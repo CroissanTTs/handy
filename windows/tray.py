@@ -3,6 +3,22 @@
 import threading
 
 
+def tray_image():
+    from PIL import Image
+    from windows.visuals import ASSETS
+    style = 'dark'
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                 r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as key:
+            if winreg.QueryValueEx(key, 'SystemUsesLightTheme')[0] == 1:
+                style = 'light'
+    except (ImportError, OSError):
+        pass
+    with Image.open(ASSETS/'brand/windows'/f'Handy-tray-{style}.ico') as icon:
+        return icon.convert('RGBA')
+
+
 class TrayIcon:
     def __init__(self, on_action):
         self.on_action = on_action
@@ -17,16 +33,10 @@ class TrayIcon:
     def _run(self):
         try:
             import pystray
-            from PIL import Image, ImageDraw
-            image = Image.new('RGBA', (64, 64), '#111d30')
-            draw = ImageDraw.Draw(image)
-            draw.rounded_rectangle((8, 10, 56, 45), radius=5, outline='#54d8c8', width=4)
-            draw.line((22, 54, 42, 54), fill='#54d8c8', width=4)
-            draw.line((32, 45, 32, 54), fill='#54d8c8', width=4)
-            self._icon = pystray.Icon('LANRemote', image, 'LAN Remote · 右键打开或退出', pystray.Menu(
+            self._icon = pystray.Icon('LANRemote', tray_image(), 'Handy · 右键打开或退出', pystray.Menu(
                 pystray.MenuItem('打开主窗口', lambda: self.on_action('open'), default=True),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem('退出 LAN Remote', lambda: self.on_action('exit'))))
+                pystray.MenuItem('退出 Handy', lambda: self.on_action('exit'))))
             def setup(icon):
                 icon.visible = True
                 self._ready.set()

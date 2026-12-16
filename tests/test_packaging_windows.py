@@ -143,9 +143,9 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.14.0-rc.1'
-    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.14.0-rc.1'
-    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.14.0-rc.1'
+    assert release.BUILD == '0.15.0-rc.1'
+    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.15.0-rc.1'
+    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.15.0-rc.1'
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
         assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
 
@@ -162,10 +162,17 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, pc, monkeypat
         assert not pc
         return ['--add-data', str(scratch/'HandyNetwork.exe')+';HandyNetwork']
     monkeypatch.setattr(release, 'network_helper', helper)
-    release.freeze(tmp_path, tmp_path/'scratch', tmp_path/'bin', program, pc)
+    release.freeze(release.ROOT, tmp_path/'scratch', tmp_path/'bin', program, pc)
     command, = commands
     assert '--windowed' in command and '--onedir' in command and 'av' in command
     assert command[command.index('--name') + 1] == program
+    assert Path(command[command.index('--icon') + 1]).name == 'Handy.ico'
+    root=tmp_path/'scratch'/'interface'
+    assert (root/'windows/art/icons.png').is_file()
+    assert (root/'docs/handy-design/devices.json').is_file()
+    assert len(list(root.glob('docs/handy-design/assets/devices/*/*.png'))) == 116
+    assert not (root/'docs/handy-design/index.html').exists()
+    assert not list(root.rglob('*.py'))
     if pc:
         assert command[-1] == 'windows/pc_share.py'
         assert 'handy-share-temporary.ps1' in command[command.index('--add-data') + 1]
@@ -184,7 +191,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.14.0-rc.1.md', b'new release')
+    put(tmp_path/'docs/release-0.15.0-rc.1.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -200,7 +207,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.14.0-rc.1.md']}
+            'source/' + name for name in files + ['docs/release-0.15.0-rc.1.md']}
         if not pc:
             assert {'start.cmd', 'firewall.ps1'} <= entries
             assert z.read(prefix + 'README.md') == b'new release'
@@ -248,6 +255,7 @@ def test_unexpected_voice_file_blocks_archive(tmp_path, voice):
 
 
 @pytest.mark.parametrize('name', ['../outside.py', 'android/local.properties', 'windows/.cache/old.py',
+                                  'windows/handy-ui.json','windows/device-hints.json',
                                   'windows/handy-actions.json', 'windows/file-access.json', 'voice/base-tokens.txt'])
 def test_manifest_cannot_reintroduce_private_paths(tmp_path, name):
     put(tmp_path/'scripts/package-sources.txt', name.encode())

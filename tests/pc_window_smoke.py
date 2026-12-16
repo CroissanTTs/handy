@@ -203,7 +203,12 @@ def main():
         runtime = host.HostRuntime(data/'unused.exe', data)
         with patch.object(host.Companion, 'start', lambda self: None):
             app = host.Companion(root, runtime)
-        app.trusted_pcs()
+        with patch.object(Hidden,'grab_set'):
+            for open_dialog, name in ((app.trusted_pcs,'trust_window'), (app.manage_clipboard,'clipboard_window')):
+                open_dialog()
+                assert runtime.file_grants.reviewing.is_set()
+                getattr(app,name).destroy()
+                assert not runtime.file_grants.reviewing.is_set()
         check_file_grants(app)
         app.approval_prompt = True
         import time

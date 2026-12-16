@@ -12,6 +12,7 @@ from windows.pc_controls import Controls, WindowMessages, fit, map_point
 from windows.pc_desktop import update_box
 from windows.host_ui import FONT, LINE, SOFT, TINT
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
+from windows import visuals as v
 
 SHORTCUTS = (
     ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
@@ -107,12 +108,13 @@ class SessionBar(tk.Frame):
 
     def menu(self, title):
         widget = tk.Menubutton(self, text=title + ' ▾', bg=CARD, fg=TEXT, activebackground=LINE,
-                               activeforeground=MINT, disabledforeground='#839aa6', borderwidth=0,
+                               activeforeground=MINT, disabledforeground=v.MUTED, borderwidth=0,
                                relief='flat', cursor='hand2', takefocus=True, highlightthickness=1,
                                highlightbackground=CARD, highlightcolor=MINT, pady=6)
         widget.pack(side='left', padx=1)
         self.buttons.append((widget, title, '', None))
-        dropdown = tk.Menu(widget, tearoff=False, font=(FONT, 10))
+        dropdown = tk.Menu(widget, tearoff=False, font=(FONT, 10),bg=v.MENU,fg=TEXT,
+                           activebackground=v.TINT,activeforeground=MINT,disabledforeground=v.MUTED)
         widget.configure(menu=dropdown)
         return dropdown
 
@@ -242,7 +244,7 @@ class Viewer:
         summary.pack(side='right')
         notice = header.theme.label(footer, color=SOFT, textvariable=self.note)
         notice.pack(side='left', fill='x', expand=True)
-        self.canvas = tk.Canvas(self.window, bg='#080f15', highlightthickness=0, takefocus=True)
+        self.canvas = tk.Canvas(self.window, bg='#101113', highlightthickness=0, takefocus=True)
         self.canvas.pack(fill='both', expand=True)
         # Details sit over the picture. Text reflow must not resize the desktop
         # or change the mapping between local and remote pointer coordinates.

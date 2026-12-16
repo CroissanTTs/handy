@@ -10,14 +10,14 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from windows import file_transfer, pc_fingerprint, pc_pairing
+from windows import file_transfer, pc_fingerprint, pc_pairing, visuals as v
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import (FILE_PERMISSION, AccessRevoked, AuthorizationRequired, CertificateChanged,
                                FilePage, IdentityChanged, Location, Peer, PeerError, RemoteRejection, StreamLost, UploadUnconfirmed,
                                address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
-from windows.host_ui import (DARK, FONT, INK as BG, LINE, MINT, PANEL as CARD, SOFT as MUTED,
+from windows.host_ui import (TINT, DARK, FONT, INK as BG, LINE, MINT, PANEL as CARD, SOFT as MUTED,
                              WHITE as TEXT, Theme)
 
 STAGES = {
@@ -156,7 +156,7 @@ def table(parent, names, headings):
     style.configure('Peers.Treeview.Heading', background=DARK, foreground=MUTED,
                     bordercolor=LINE, relief='flat', padding=(t.u(7), t.u(6)), font=t.font(13))
     style.map('Peers.Treeview.Heading', background=[('active', DARK)])
-    style.map('Peers.Treeview', background=[('selected', '#275458')], foreground=[('selected', TEXT)])
+    style.map('Peers.Treeview', background=[('selected', TINT)], foreground=[('selected', TEXT)])
     frame = tk.Frame(parent, bg=CARD)
     frame.pack(fill='both', expand=True, pady=(0, 12))
     listing = ttk.Treeview(frame, columns=names, show='headings', style='Peers.Treeview', height=6)
@@ -166,6 +166,28 @@ def table(parent, names, headings):
         listing.column(name, width=t.u(176 if index else 280), stretch=index == 0, anchor='w')
     listing.pack(fill='both', expand=True)
     return listing
+
+
+def show_report(window,report):
+    summary, destination, rows = report
+    box, body = panel(window, '传输结果')
+    box.transient(window)
+    line(body, summary, 16, TEXT).pack(fill='x')
+    path = ttk.Entry(body)
+    path.insert(0, destination)
+    path.configure(state='readonly')
+    path.pack(fill='x', pady=(8, 12))
+    path.xview_moveto(1)
+    controls = tk.Frame(body, bg=BG)
+    controls.pack(side='bottom', fill='x')
+    button(controls, '关闭', box.destroy, side='right')
+    listing = table(body, ('source', 'name', 'status'), ('来源文件', '实际文件名', '状态'))
+    listing.column('status', width=100)
+    listing.column('name', width=250)
+    for values in rows:
+        listing.insert('', 'end', values=values)
+    box.bind('<Escape>', lambda _: box.destroy())
+    box.grab_set()
 
 
 def panel(parent, title, layout=None):
@@ -210,7 +232,7 @@ class AccessForm:
             value = self.flags[key] = tk.BooleanVar(parent, getattr(access, key))
             item = tk.Checkbutton(self.panel, text=label, variable=value, command=self.changed,
                                   fg=TEXT, bg=CARD, activeforeground=MINT, activebackground=CARD,
-                                  disabledforeground='#8192a7', selectcolor=BG, font=('Microsoft YaHei UI', -14),
+                                  disabledforeground=v.MUTED, selectcolor=BG, font=('Microsoft YaHei UI', -14),
                                   anchor='w', padx=0, pady=3, highlightthickness=0)
             item.pack(fill='x')
             if key == 'clipboard':
@@ -226,7 +248,7 @@ class AccessForm:
         try:
             self.summary.config(text='授权范围    ' + self.access().summary(), fg=MINT)
         except ValueError:
-            self.summary.config(text='请选择至少一项权限', fg='#ffbd87')
+            self.summary.config(text='请选择至少一项权限', fg=v.RED)
 
     def access(self):
         return pc_pairing.Access(**{key: v.get() for key, v in self.flags.items()})
@@ -317,6 +339,7 @@ def trusted_pcs(root, data):
     info.pack(side='left', fill='x', expand=True)
     button(head, '刷新', refresh, side='right', style='Outline.TButton')
     refresh()
+    return window
 
 
 @dataclass(frozen=True)
@@ -399,6 +422,13 @@ class Job:
             self.note = prefix + f'{name[:36]}    {size_text(count)} / {size_text(total)}    {current:.0%}'
 
 
+def desktop_options(rate, adapt, control=True):
+    config = configuration(rate=rate, adapt=bool(control and adapt))
+    if not control:
+        config['input'] = False
+    return config
+
+
 class Hub:
     # The OS clipboard is process-external. A cancelled worker must exit before
     # another window may exchange data, including after reopening the picker.
@@ -418,10 +448,10 @@ class Hub:
     def picture_settings(self):
         return {}
 
-    def __init__(self, root, data, local, search=True):
+    embedded = False
+
+    def setup_connections(self, data, local):
         self.data, self.local = Path(data), local
-        self.window, body = panel(root, '连接电脑', 'hub')
-        self.window.protocol('WM_DELETE_WINDOW', self.dismiss)
         self.results = queue.SimpleQueue()
         self.book = self.data / 'pc-peers.json'
         self.nearby = []
@@ -429,6 +459,11 @@ class Hub:
         self.renewal = self.changed = None
         self.transfers = {}
         self.searching = self.closed = self.show_search_note = False
+
+    def __init__(self, root, data, local, search=True):
+        self.setup_connections(data, local)
+        self.window, body = panel(root, '连接电脑', 'hub')
+        self.window.protocol('WM_DELETE_WINDOW', self.dismiss)
         t = _theme(self.window)
         u = t.u
         top = row(body, (0, u(14)))
@@ -478,7 +513,7 @@ class Hub:
         self.devices = table(peers, ('ip','record','network'), ('电脑地址','连接状态','局域网发现'))
         self.devices.configure(selectmode='browse')
         self.devices.tag_configure('active', foreground=MINT)
-        self.devices.tag_configure('waiting', foreground='#ffcd8b')
+        self.devices.tag_configure('waiting', foreground=v.ACCENT)
         self.empty_hint = t.label(self.devices, '   还没有设备，可搜索局域网或直接输入地址', 14, MUTED,
                                   image=t.icon('inbox', MUTED, 24), compound='left')
         self.address.trace_add('write', self._clear_stale_row)
@@ -550,7 +585,7 @@ class Hub:
             self.reconnect(plan, detached=True)
         else:
             self.refresh()
-        if not self.viewers and self.window.state() == 'withdrawn':
+        if not self.viewers and not self.embedded and self.window.state() == 'withdrawn':
             self.show()
 
     def selected(self):
@@ -677,7 +712,10 @@ class Hub:
             self.note.set('对方未授权此桌面。请确认已开启共享，点击「重新授权并连接」后在两端核对。')
         else:
             return
-        self.recover_button.pack(side='left', padx=(6, 0))
+        if self.embedded:
+            self.recover_button.pack(before=self.status,side='right',padx=(6,0))
+        else:
+            self.recover_button.pack(side='left', padx=(6, 0))
 
     def recover(self):
         if self.closed or self.job or self.selected() in self.viewers or self.selected() in self.retries:
@@ -736,7 +774,7 @@ class Hub:
                 # The closed desktop owns this retry. Never use the picker's
                 # current address, display settings or pairing state.
                 peer = Peer(self.data, address, resume_pin=plan.fingerprint)
-                attempt.desktop = Desktop(peer, ack_on_paint=True)
+                attempt.desktop = Desktop(peer, ack_on_paint=True, device_hints=True)
                 attempt.job = Job(peer, lambda job: attempt.desktop.run(dict(plan.config)))
                 attempt.job.resume = plan
                 return
@@ -789,7 +827,7 @@ class Hub:
         self.rate_box.state(state)
         self.adapt_box.state(state)
 
-    def start(self, mode, *, resume=None, renewal=None):
+    def start(self, mode, *, resume=None, renewal=None, control=True):
         self.show_search_note = False
         if self.closed or self.job:
             return
@@ -827,14 +865,14 @@ class Hub:
         if mode == 'desktop':
             plan = resume or renewal
             config = (dict(plan.config) if plan else
-                      configuration(adapt=self.adapt.get(), rate=self.rate.get()))
+                      desktop_options(self.rate.get(), self.adapt.get(), control))
             if plan:
                 self.rate.set(config['rate_kbps'])
                 self.adapt.set(config['adapt'])
             self.picture_address = ip
             self.picture_settings[ip] = config['rate_kbps'], config['adapt']
             self._display_controls(False)
-        desk = self.desktop = Desktop(peer, ack_on_paint=True) if mode == 'desktop' else None
+        desk = self.desktop = Desktop(peer, ack_on_paint=True, device_hints=True) if mode == 'desktop' else None
         def operation(job):
             peer.on_stage = job.stage
             if not resume:
@@ -932,7 +970,8 @@ class Hub:
             viewer.close()
         for transfer in list(self.transfers.values()):
             transfer.close()
-        self.window.destroy()
+        if not self.embedded:
+            self.window.destroy()
 
 
 class Transfers:
@@ -953,14 +992,11 @@ class Transfers:
         # Keep exact root ids and components for every item, never a display path.
         return {}
 
-    def __init__(self, hub, address, listing=None, paths=None, *, expected_pin=None,
-                 expected_public_id=None, offset=0, previous_offsets=()):
+    def initialize(self, hub, address, expected_pin, expected_public_id, offset=0, previous_offsets=()):
         self.hub, self.address = hub, address
         self.expected_pin = expected_pin
         self.expected_public_id = expected_public_id
         self.registry_key = address
-        self.window, body = panel(hub.window, '文件传输  ·  ' + address, 'files')
-        self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.offset = offset
         self.previous_offsets = previous_offsets
         self.writable = False
@@ -968,6 +1004,12 @@ class Transfers:
         self.closed = False
         self.drops = queue.SimpleQueue()
         self.entries = {}
+
+    def __init__(self, hub, address, listing=None, paths=None, *, expected_pin=None,
+                 expected_public_id=None, offset=0, previous_offsets=()):
+        self.initialize(hub,address,expected_pin,expected_public_id,offset,previous_offsets)
+        self.window, body = panel(hub.window, '文件传输  ·  ' + address, 'files')
+        self.window.protocol('WM_DELETE_WINDOW', self.close)
         t = _theme(self.window)
         u = t.u
         heading = row(body, (0, u(13)))
@@ -1501,29 +1543,14 @@ class Transfers:
         self.report = f'{action}完成 {len(saved)} / {len(sources)}', destination, rows
         if hasattr(self, 'result_btn'):
             self.result_btn.state(['!disabled'])
+        remember = getattr(getattr(self,'hub',None),'transfer_completed',None)
+        if remember:
+            remember(self.address,self.report)
 
     def results(self):
         if self.closed or not self.report:
             return
-        summary, destination, rows = self.report
-        box, body = panel(self.window, '传输结果')
-        box.transient(self.window)
-        line(body, summary, 16, TEXT).pack(fill='x')
-        path = ttk.Entry(body)
-        path.insert(0, destination)
-        path.configure(state='readonly')
-        path.pack(fill='x', pady=(8, 12))
-        path.xview_moveto(1)
-        controls = tk.Frame(body, bg=BG)
-        controls.pack(side='bottom', fill='x')
-        button(controls, '关闭', box.destroy, side='right')
-        listing = table(body, ('source', 'name', 'status'), ('来源文件', '实际文件名', '状态'))
-        listing.column('status', width=100)
-        listing.column('name', width=250)
-        for values in rows:
-            listing.insert('', 'end', values=values)
-        box.bind('<Escape>', lambda _: box.destroy())
-        box.grab_set()
+        show_report(self.window,self.report)
 
     def poll(self):
         if self.closed:

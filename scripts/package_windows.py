@@ -20,7 +20,7 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.14.0-rc.1'
+BUILD = '0.15.0-rc.1'
 ANDROID_BUILD = '0.14.0-rc.2'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
@@ -34,6 +34,7 @@ PRIVATE = {
     'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'connection.json',
     'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json', 'file-access.json',
     'network-manual', 'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
+    'handy-ui.json', 'device-hints.json',
 }
 OMIT = ('.pyc', '.pyo', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',
         '.log', '.jsonl', '.wav', '.pcm', '.onnx', '.sqlite', '.sqlite3')
@@ -107,12 +108,27 @@ def copy_voice(root, stage):
 def omitted(name):
     lower = name.casefold()
     return (lower in PRIVATE or lower.endswith(OMIT) or lower in LIBRARIES + MODELS
-            or lower.startswith(('paired-state.backup-', 'client-diagnostics.jsonl.')))
+            or lower.startswith(('paired-state.backup-', 'client-diagnostics.jsonl.', 'handy-ui-', 'device-hints-')))
+
+
+def device_art(root):
+    """Expand only the reviewed catalog. Never walk an editable artwork folder."""
+    design = 'docs/handy-design'
+    models = json.loads(checked_file(root, design+'/devices.json').read_text('utf8'))['models']
+    for kind, model in models.items():
+        for i, finish in enumerate(model['finishes']):
+            stem = kind + ('--' + finish if i else '')
+            if not re.fullmatch('[a-z0-9-]+',stem):
+                raise ValueError('Invalid device asset name')
+            for size in ('small','png'):
+                yield f'{design}/assets/devices/{size}/{stem}.png'
 
 
 def source_paths(root, version):
     manifest = checked_file(root, 'scripts/package-sources.txt')
     paths = {line for line in manifest.read_text('utf8').splitlines() if line and not line.startswith('#')}
+    if 'docs/handy-design/devices.json' in paths:
+        paths.update(device_art(root))
     for note in ('release', 'rtsp-timeout-comparison'):
         name = f'docs/{note}-{version}.md'
         if (root/name).is_file():
@@ -146,7 +162,8 @@ def copy_sources(root, stage, version, pc, windows_only):
     source = stage/'source'
     for name in source_paths(root, version):
         copy(root/name, source/name)
-        if name.startswith('third_party/') or (not pc and name.startswith('docs/')):
+        if name.startswith('third_party/') or (not pc and name.startswith('docs/') and
+                                              not name.startswith('docs/handy-design/')):
             copy(source/name, stage/name)
     copy(source/'LICENSE', stage/'LICENSE')
     if pc:
@@ -268,10 +285,19 @@ def freeze(root, scratch, destination, program, pc):
         extra = ['--add-data', str(root/'scripts/handy-share-temporary.ps1') + ';.', 'windows/pc_share.py']
     else:
         extra = [*network_helper(root, scratch), '--hidden-import', 'pystray._win32', 'windows/host.py']
+    interface = scratch/'interface'
+    interface.mkdir(parents=True)
+    for name in source_paths(root, BUILD):
+        if (name.startswith('windows/art/') or name.startswith('docs/handy-design/')) and (
+                name.endswith(('.png','.ico','.json')) or name.endswith('/NOTICE.txt')):
+            copy(root/name, interface/name)
+    icon = checked_file(interface, 'docs/handy-design/assets/brand/windows/Handy.ico')
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--onedir', '--windowed', '--name', program,
                     '--paths', str(root), '--log-level', 'WARN', '--distpath', str(destination),
                     '--specpath', str(scratch), '--workpath', str(scratch/'work'), *exclude,
-                    '--collect-all', 'av', *extra], cwd=root, check=True, creationflags=NO_WINDOW)
+                    '--collect-all', 'av', '--icon', str(icon),
+                    *extra[:-1], '--add-data', str(interface)+';.', extra[-1]],
+                   cwd=root, check=True, creationflags=NO_WINDOW)
 
 
 def write_archive(stage, voice):

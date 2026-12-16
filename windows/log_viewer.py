@@ -2,22 +2,29 @@
 
 import tkinter as tk
 from tkinter import ttk
+from windows import visuals as v
 
 
 def show_logs(parent, runtime):
     from windows.diagnostics import read_diagnostics
 
     window = tk.Toplevel(parent)
-    window.title('LAN Remote · 连接日志')
-    window.geometry('960x640')
+    window.title('Handy  ·  连接日志')
+    window.geometry(f'{min(960,window.winfo_screenwidth()-24)}x{min(640,window.winfo_screenheight()-80)}')
     window.minsize(640, 400)
-    frame = ttk.Frame(window, padding=12)
+    frame = ttk.Frame(window, padding=20)
     frame.pack(fill='both', expand=True)
     state = tk.StringVar()
-    ttk.Label(frame, textvariable=state, wraplength=900).pack(fill='x', pady=(0, 8))
+    ttk.Label(frame,text='连接日志',font=('Microsoft YaHei UI',-21,'bold'),foreground=v.INK).pack(anchor='w')
+    summary=ttk.Label(frame,textvariable=state,wraplength=900)
+    summary.pack(fill='x', pady=(9,14))
+    summary.bind('<Configure>',lambda e:summary.configure(wraplength=max(50,e.width)))
     content = ttk.Frame(frame)
     content.pack(fill='both', expand=True)
-    text = tk.Text(content, wrap='word', state='disabled', font=('Consolas', 10))
+    text = tk.Text(content, wrap='word', state='disabled', font=('Consolas',-14),
+                   bg=v.PANEL,fg=v.INK,selectbackground=v.TINT,selectforeground=v.INK,
+                   relief='flat',highlightthickness=1,highlightbackground=v.LINE,highlightcolor=v.ACCENT,
+                   padx=12,pady=12,spacing3=3)
     scroll = ttk.Scrollbar(content, orient='vertical', command=text.yview)
     text.configure(yscrollcommand=scroll.set)
     scroll.pack(side='right', fill='y')

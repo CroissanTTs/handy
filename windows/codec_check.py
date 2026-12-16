@@ -9,6 +9,7 @@ def synthetic_check(result):
     import av
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from windows import pc_pairing
+    from windows import visuals
     from windows.pc_desktop import Decoder
     from windows.office_delta import TileEncoder
     from windows.office_adaptive import VIDEO_HEADER
@@ -37,6 +38,17 @@ def synthetic_check(result):
     frame = decoder.decode(b'F', TileEncoder().encode(sample)[0])
     if count != 8 or frame[1].tobytes() != sample.tobytes():
         raise RuntimeError('Synthetic codec verification failed')
+    # Catch missing frozen assets without starting a receiver or making a Tk window.
+    visuals.masks()
+    for mode in ('graphite','ivory'):
+        with Image.open(visuals.ART/f'wordmark-{mode}.png') as mark:
+            mark.verify()
+    cases = 0
+    for kind, model in visuals.MODELS.items():
+        for finish in model['finishes']:
+            for small in (True,False):
+                visuals.device_image(kind,finish,small)
+            cases += 1
     result.write_text(json.dumps({'synthetic_frames':count,'encoded_bytes':total,
-        'size':size,'chunked_rgb':encoder._pack,
+        'size':size,'chunked_rgb':encoder._pack,'device_art':cases,
         'av':av.__version__, 'windows_peer':'signature, h264, tiles'}),encoding='utf-8')

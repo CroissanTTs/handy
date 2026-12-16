@@ -159,6 +159,8 @@ def check(scale, width, height, name):
                                       process=SimpleNamespace(poll=lambda: None))
             app = host.Companion(root, runtime)
             assert root.handy_theme is app.home.theme
+            assert app.home.current == 'devices'
+            app.home.select_page('share')
             app.status.set(app.READY_HINT)
             app.update_files()
             root.geometry(f'{width}x{height}+30000+30000')
@@ -176,7 +178,12 @@ def check(scale, width, height, name):
             assert app.qr_image and not app.home.review.winfo_ismapped()
             assert app.home.canvas.winfo_height() >= app.home.content.winfo_reqheight()
             assert app.home.copy.winfo_width() == app.home.copy.winfo_reqwidth()
+            assert not app.home.regenerate.winfo_ismapped()
+            app.home.toggle_qr()
+            root.update()
+            assert app.home.regenerate.winfo_ismapped()
             assert app.home.regenerate.winfo_width() == app.home.regenerate.winfo_reqwidth()
+            app.home.toggle_qr()
             if name == 'home':
                 runtime.process = runtime.client = None
                 app.clear_qr('接收端就绪后显示二维码')

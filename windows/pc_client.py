@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from windows import file_transfer as files, lan_discovery, pc_pairing
+from windows import device_profiles, file_transfer as files, lan_discovery, pc_pairing
 from windows.office_delta import MAX_FRAME
 
 PORT = 47993
@@ -224,6 +224,7 @@ class Channel:
         self.traffic = traffic
         self.codec = self.nonce = None
         self.dict_tiles = False
+        self.device_hints = False
 
     def __enter__(self):
         return self
@@ -487,13 +488,16 @@ class Peer:
             side.cancel()
         return side.connect('input-v1', session=session, traffic=traffic)
 
-    def connect(self, codec, progress=lambda note: None, *, traffic=None, split=False, session=None, dict_tiles=False):
+    def connect(self, codec, progress=lambda note: None, *, traffic=None, split=False, session=None,
+                dict_tiles=False, device_hints=False):
         if self.cancelled.is_set():
             raise PeerError('已取消')
         if dict_tiles and not (split and codec == 'adaptive-v3'):
             raise PeerError('仅双通道显示连接支持压缩图块协商')
         if split and codec != 'adaptive-v3':
             raise PeerError('当前连接不支持双通道协商')
+        if device_hints and codec != 'adaptive-v3':
+            raise PeerError('仅桌面连接支持设备外观协商')
         if (codec == 'input-v1') != (session is not None):
             raise PeerError('输入通道缺少有效的画面绑定')
         self.stage('identity')
@@ -526,9 +530,19 @@ class Peer:
             raise PeerError('本机设备身份已变化，请重新连接')
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
-        negotiate = split or codec in ('adaptive-v4', 'input-v1')
-        if negotiate and ssl.HAS_ALPN:
-            context.set_alpn_protocols([PC_TILES_ALPN, PC_SPLIT_ALPN] if dict_tiles else [PC_SPLIT_ALPN])
+        offers = []
+        if dict_tiles:
+            if device_hints:
+                offers.append(device_profiles.PC_TILES)
+            offers.append(PC_TILES_ALPN)
+        if split or codec in ('adaptive-v4', 'input-v1'):
+            if device_hints:
+                offers.append(device_profiles.PC_SPLIT)
+            offers.append(PC_SPLIT_ALPN)
+        if device_hints:
+            offers.append(device_profiles.V3)
+        if offers and ssl.HAS_ALPN:
+            context.set_alpn_protocols(offers)
         context.check_hostname = False
         # Self-signed receiver. Verify the exact DER pin before signing any session.
         context.verify_mode = ssl.CERT_NONE
@@ -554,18 +568,18 @@ class Peer:
             hello = channel.receive('hello')
             if self.cancelled.is_set() or hello.get('host') != fingerprint:
                 raise PeerError('接收端身份验证失败或连接已取消')
-            if negotiate:
+            if offers:
                 selected = sock.selected_alpn_protocol() if ssl.HAS_ALPN else None
                 # Absence on the first, verified connection is the only legacy
                 # path. No second proof or downgrade after a failed attempt.
-                if selected == PC_TILES_ALPN and dict_tiles:
-                    channel.dict_tiles = True
-                    codec = 'adaptive-v4'
-                elif selected == PC_SPLIT_ALPN:
-                    if split:
-                        codec = 'adaptive-v4'
-                elif selected is not None or not split:
+                if ((selected is not None and selected not in offers)
+                        or (selected is None and codec != 'adaptive-v3')):
                     raise PeerError('独立输入通道协商失败')
+                channel.device_hints = selected in (device_profiles.PC_TILES, device_profiles.PC_SPLIT,
+                                                    device_profiles.V3)
+                channel.dict_tiles = selected in (PC_TILES_ALPN, device_profiles.PC_TILES)
+                if split and selected not in (None, device_profiles.V3):
+                    codec = 'adaptive-v4'
             channel.codec, channel.nonce = codec, hello['nonce']
             auth = pc_pairing.proof(key, fingerprint, channel.nonce, codec, session=session)
             self.stage('pair' if codec == 'pair' else 'auth')

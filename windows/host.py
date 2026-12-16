@@ -135,7 +135,35 @@ class Companion:
 
     def trusted_pcs(self):
         from windows.pc_ui import trusted_pcs
-        trusted_pcs(self.root, self.runtime.data)
+        self._local_dialog('trust_window', lambda: trusted_pcs(self.root, self.runtime.data))
+
+    def _local_dialog(self, key, build):
+        from contextlib import ExitStack
+        from windows.access_page import local_review
+        window = getattr(self,key,None)
+        if window is not None and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+            return
+        if self.runtime.file_grants.reviewing.is_set() or self.approval_prompt:
+            self.status.set('请先完成当前授权核对。')
+            return
+        with ExitStack() as pending:
+            pending.enter_context(local_review(self.runtime))
+            window = build()
+            # Avoid nested event loops. Keep remote input paused until dismissal.
+            def done(event):
+                if event.widget is window:
+                    guard.close()
+            try:
+                window.transient(self.root)
+                window.grab_set()
+                setattr(self,key,window)
+                window.bind('<Destroy>',done,add='+')
+            except tk.TclError:
+                window.destroy()
+                raise
+            guard = pending.pop_all()
 
     def update_qr(self):
         try:
@@ -291,12 +319,7 @@ class Companion:
 
     def manage_clipboard(self):
         from windows.mobile_sync_ui import manage
-        window = getattr(self, 'clipboard_window', None)
-        if window is not None and window.winfo_exists():
-            window.deiconify()
-            window.lift()
-        else:
-            self.clipboard_window = manage(self.root, self.runtime)
+        self._local_dialog('clipboard_window',lambda: manage(self.root,self.runtime))
 
     def manage_files(self):
         from windows.file_grants_ui import manage
@@ -304,7 +327,7 @@ class Companion:
         if window is not None and window.winfo_exists():
             window.deiconify()
             window.lift()
-        else:
+        elif not self.runtime.file_grants.reviewing.is_set():
             self.grants_window = manage(self.root, self.runtime)
 
     def update_files(self):
@@ -498,9 +521,10 @@ class Companion:
         if self.closing or self.closed:
             return
         if self.tray.is_ready():
-            panel = getattr(self, 'grants_window', None)
-            if panel is not None and panel.winfo_exists():
-                panel.destroy()
+            for key in ('grants_window','clipboard_window','trust_window'):
+                panel = getattr(self,key,None)
+                if panel is not None and panel.winfo_exists():
+                    panel.destroy()
             self.root.withdraw()
         else:
             self.status.set('托盘尚未就绪，窗口保持打开；请稍候再关闭')

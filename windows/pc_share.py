@@ -11,9 +11,9 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from windows import pc_fingerprint
+from windows import pc_fingerprint, visuals as v
 from windows.host_ui import (INK as BG, LINE, MINT as ACCENT, MUTED, PANEL, SOFT, TINT, VERSION as BUILD,
-                             WHITE as TEXT, WARN, ReceiverWindow)
+                             WHITE as TEXT, WARN, ReceiverWindow, native_bar)
 from windows.office_server import OfficeReceiver, ProtocolError
 from windows.pc_pairing import Access, PcPairs
 from windows.pc_input_status import InputTotals, ObservedInput
@@ -210,15 +210,22 @@ class OneSessionReceiver(ViewReceiver):
 class ShareHome(ReceiverWindow):
     """PC-only session controls. Nothing here requests access or starts a server."""
     def __init__(self, app):
+        from windows import device_profiles
+        self.prefs = v.Preferences(app.data)
+        v.set_mode(self.prefs.mode)
+        device_profiles.warm_up()
         super().__init__(app)
         t, root = self.theme, self.root
         u = t.u
+        native_bar(root)
         self._shown = None
         header = self._brand('Handy PC')
-        app.outbound = t.button(header, '连接其他电脑', app.connect, 'Primary.TButton', 'out', BG)
+        app.outbound = t.button(header, '连接其他电脑', app.connect, 'Primary.TButton', 'out', v.ON_ACCENT)
         app.outbound.pack(side='right')
         app.check_btn = t.button(header, '本机鼠标自检', app.mouse_check, 'Outline.TButton')
         app.check_btn.pack(side='right', padx=(0, u(10)))
+        self.appearance=t.button(header,'',self.change_theme,'Ghost.TButton',image=t.icon('sun-moon',SOFT))
+        self.appearance.pack(side='right',padx=(0,u(8)))
         tk.Frame(root, bg=LINE, height=1).pack(fill='x')
 
         # Keep the time limit and Stop above the scrolling region.
@@ -227,7 +234,7 @@ class ShareHome(ReceiverWindow):
         t.label(bar, '共享主屏幕', 25, TEXT, BG, True).pack(side='left')
         self.badge = ttk.Frame(bar, style='Idle.TFrame', padding=(u(10), u(3)))
         self.badge.pack(side='left', padx=u(12))
-        self.state = t.label(self.badge, '●  未接收', 13, SOFT, '#24343f')
+        self.state = t.label(self.badge, '●  未接收', 13, SOFT, v.SOFT)
         self.state.pack()
         app.start_btn = t.button(bar, '开始接收  ·  7 分钟', app.start, 'Primary.TButton')
         app.stop_btn = t.button(bar, '停止共享', app.stop, 'Outline.TButton', 'stop', WARN)
@@ -239,13 +246,25 @@ class ShareHome(ReceiverWindow):
         tk.Frame(root, bg=LINE, height=1).pack(side='bottom', fill='x')
         t.label(footer, 'Windows   /   ' + BUILD, 12, MUTED, BG).pack(side='right', padx=(u(10), 0))
         t.label(footer, image=t.icon('info', MUTED, 16), bg=BG).pack(side='left', padx=(0, u(8)))
-        app.summary = self._line(footer, '首次连接请核对安全码。可在完整版「已授权的电脑」中撤销配对。', bg=BG)
+        app.summary = self._line(footer, '首次连接请核对安全码。可在完整版「设备与权限」中撤销配对。', bg=BG)
 
         self._viewport()
         self.page = tk.Frame(self.content, bg=BG, padx=u(32))
         self.page.grid(row=0, column=0, sticky='nsew', pady=(0, u(20)))
         self._setup()
         self._session()
+
+    def change_theme(self):
+        mode = 'light' if v.MODE=='dark' else 'dark'
+        try:
+            self.prefs.set_mode(mode)
+        except OSError:
+            self.app.summary.config(text='配色未保存，请检查偏好设置目录。')
+            return
+        self.theme.change(mode)
+        native_bar(self.root)
+        if self.app.hub and not self.app.hub.closed:
+            native_bar(self.app.hub.window)
 
     def _line(self, parent, text, size=13, color=SOFT, bg=PANEL, bold=False, gap=0):
         label = self.theme.label(parent, text, size, color, bg, bold)
@@ -360,7 +379,7 @@ class ShareHome(ReceiverWindow):
         label = ('正在准备' if app.preparing else '接收中' if active else
                  '正在清理' if app.rule is not None else '未接收')
         self.badge.configure(style='Ready.TFrame' if active else 'Idle.TFrame')
-        self.state.configure(text='●  ' + label, bg=TINT if active else '#24343f', fg=ACCENT if active else SOFT)
+        self.state.configure(text='●  ' + label, bg=TINT if active else v.SOFT, fg=ACCENT if active else SOFT)
         if active:
             app.start_btn.pack_forget()
             app.stop_btn.pack(side='right')
@@ -492,8 +511,8 @@ class Share:
         if self.hub is not None and not self.hub.closed:
             self.hub.show()
             return
-        from windows.pc_ui import Hub
-        self.hub = Hub(self.root, self.data, [self.addresses[0].get()], search=False)
+        from windows.pc_picker import Picker
+        self.hub = Picker(self, [self.addresses[0].get()]).hub
         self.hub.address.set(self.addresses[1].get())
 
     def set_scope(self, key=None, scope=None, file_scope='transfer'):

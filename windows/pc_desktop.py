@@ -9,6 +9,7 @@ import zlib
 
 from PIL import Image
 
+from windows import device_profiles
 from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
@@ -375,7 +376,7 @@ class _InputTraffic:
 
 
 class Desktop:
-    def __init__(self, peer, *, ack_on_paint=False, split=True, dict_tiles=True):
+    def __init__(self, peer, *, ack_on_paint=False, split=True, dict_tiles=True, device_hints=False):
         self.peer = peer
         self.commands = LatestInputQueue(256)
         self.frames = queue.Queue(1)
@@ -387,6 +388,7 @@ class Desktop:
         self.input_wake = None
         self.prefer_split = split
         self.prefer_dict_tiles = dict_tiles
+        self.device_hints = device_hints
         self.dict_tiles = False
         self.split_input = False
         self._media_commands = None
@@ -429,6 +431,7 @@ class Desktop:
         result = dict(config)
         result.pop('input', None)
         result.pop('tile_codec', None)
+        result.pop('device_kind', None)
         if not allow_resize:
             result.update(adapt=False)
             result.pop('display_target', None)
@@ -759,8 +762,10 @@ class Desktop:
             raise PeerError('无效的控制请求')
         config = self._configuration(config, control)
         self._opening = True
+        if self.device_hints:
+            device_profiles.warm_up()
         channel = self.peer.connect('adaptive-v3', traffic=self.traffic, split=split,
-                                    dict_tiles=split and self.prefer_dict_tiles)
+                                    dict_tiles=split and self.prefer_dict_tiles, device_hints=self.device_hints)
         packets = self._packets = queue.Queue(maxsize=4)
         wake = self.wake = StreamWake()
         worker = input_worker = side = None
@@ -771,6 +776,8 @@ class Desktop:
                     config['input'] = control
                     if channel.dict_tiles:
                         config['tile_codec'] = 'dict-v1'
+                if channel.device_hints:
+                    config['device_kind'] = device_profiles.local_kind()
                 channel.send(config)
                 try:
                     ready = channel.receive('ready')
@@ -801,6 +808,10 @@ class Desktop:
                 worker = threading.Thread(target=self._decode, args=(packets, wake),
                                           name='Handy desktop decoder', daemon=True)
                 worker.start()
+                if self.device_hints:
+                    device_profiles.remember_host(self.peer.data, self.peer.fingerprint, self.receiver.platform,
+                                                  ready.get('device_kind') if channel.device_hints else None,
+                                                  background=True)
                 take = self._take_media if self.split_input else self._take_commands
                 for kind, value in channel.duplex(take, self.peer.cancelled,
                                                   wake, lambda: not packets.full(), desktop_stream=True,

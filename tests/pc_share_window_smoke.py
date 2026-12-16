@@ -137,6 +137,11 @@ def main():
         app.addresses[1].set('100.64.0.2')
         app.connect()
         assert app.hub.address.get() == '100.64.0.2' and not app.hub.job and not app.hub.searching
+        assert app.hub.home.current=='devices' and not app.hub.auto_discover
+        app.hub.home.select_page('files')
+        assert app.hub.home.files.hub is app.hub
+        app.hub.home.select_page('devices')
+        picker=app.hub.window
         app.mouse_check()
         assert not app.diagnostic
         # No actual listener creation even if the receiver button is pressed.
@@ -144,6 +149,7 @@ def main():
             app.start()
             start.assert_not_called()
         app.hub.close()
+        assert not picker.winfo_exists() and root.winfo_exists()
         with patch.object(pc_share.ViewReceiver, 'start'), patch.object(pc_share.ViewReceiver, 'stop'):
             app.start()
             app.server._host_hash = '0'*64

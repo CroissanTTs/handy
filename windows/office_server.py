@@ -20,7 +20,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from windows import diagnostics, file_grants, file_transfer, mobile_clipboard, mobile_paste, mobile_sync, pc_pairing
+from windows import (device_profiles, diagnostics, file_grants, file_transfer, mobile_clipboard,
+                     mobile_paste, mobile_sync, pc_pairing)
 from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
 from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
@@ -29,6 +30,16 @@ from windows.office_input_queue import LatestInputQueue
 MOBILE_EDIT_ALPN = 'handy-mobile-edit-v1'
 MOBILE_REGIONS_ALPN = 'handy-mobile-regions-v1'
 MOBILE_60_ALPN = 'handy-mobile-60-v1'
+SPATIAL_ALPN = 'handy-spatial-v1'
+_HINT_PROTOCOLS = {
+    device_profiles.PC_TILES: pc_pairing.PC_TILES_ALPN,
+    device_profiles.PC_SPLIT: pc_pairing.PC_SPLIT_ALPN,
+    device_profiles.MOBILE_60: MOBILE_60_ALPN,
+    device_profiles.MOBILE_REGIONS: MOBILE_REGIONS_ALPN,
+    device_profiles.MOBILE_EDIT: MOBILE_EDIT_ALPN,
+    device_profiles.SPATIAL: SPATIAL_ALPN,
+    device_profiles.V3: None,
+}
 MAX_JSON = 32768
 MAX_LOG = 262144
 IO_TIMEOUT = 5
@@ -156,9 +167,6 @@ class _ReadOnlyDisplay:
 
     async def close(self):
         pass
-
-
-SPATIAL_ALPN = 'handy-spatial-v1'
 
 
 def _view_config(value, version3=False, role=None, spatial=False):
@@ -781,7 +789,7 @@ class OfficeReceiver:
         if ssl.HAS_SNI:
             context.sni_callback = _note_client_hello
         if ssl.HAS_ALPN:
-            protocols = ([pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN,
+            protocols = ([*_HINT_PROTOCOLS, pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN,
                           MOBILE_60_ALPN, MOBILE_REGIONS_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
                          if self.pc_split else [SPATIAL_ALPN])
             context.set_alpn_protocols(protocols)
@@ -1244,6 +1252,14 @@ class OfficeReceiver:
             fields = set(auth)
             pc = auth.get('type') == 'pc_auth'
             alpn = writer.get_extra_info('ssl_object').selected_alpn_protocol() if ssl.HAS_ALPN else None
+            hints = alpn in _HINT_PROTOCOLS
+            if hints:
+                # Only the primary display/controller proof can select an extension.
+                alpn = _HINT_PROTOCOLS[alpn]
+                expected = 'adaptive-v3' if alpn in (None, MOBILE_EDIT_ALPN, SPATIAL_ALPN) else 'adaptive-v4'
+                if (auth.get('codec') != expected or
+                        (alpn and pc != (alpn in (pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN)))):
+                    raise _SessionError(-2, 'Invalid display protocol')
             pc_tiles = alpn == pc_pairing.PC_TILES_ALPN
             # This opt-in applies exclusively to a PC display stream. In
             # particular, selecting it never enables pairing or side inputs.
@@ -1395,7 +1411,10 @@ class OfficeReceiver:
             configuration = None
             timing = False
             if version2:
+                if hints:
+                    device_profiles.warm_up()
                 request = await _timed(self._read(reader), IO_TIMEOUT)
+                client_kind = request.pop('device_kind', None) if hints else None
                 if version4:
                     timing = 'timing' in request
                     if timing and (pc or request.pop('timing') != 'ping-v1'):
@@ -1406,11 +1425,17 @@ class OfficeReceiver:
                         raise ProtocolError('Unknown split tile codec')
                     request, split_control = _split_config(request)
                 configuration = _view_config(request, version3, spatial=spatial)
-            if pc:
+            if pc or version2:
+                # The authenticated peer may have waited up to IO_TIMEOUT to send
+                # its config. Check current grants before claiming any session.
                 try:
-                    lease.check(refresh=True)
+                    if pc:
+                        lease.check(refresh=True)
+                    else:
+                        self._authorize(cert)
                 except PermissionError as exc:
                     raise _SessionError(-4, 'Authorization revoked') from exc
+            if pc:
                 if not (access.control if configuration['role'] == 'controller' else access.view):
                     raise _SessionError(-2, 'Permission not granted')
                 if version4:
@@ -1464,6 +1489,11 @@ class OfficeReceiver:
                                 features.append('clipboard-runs-v1')
                                 self._pc_clipboard_view = view
                     view.pc_ready = dict(platform='windows', capabilities=features)
+                if hints:
+                    view.pc_ready['device_kind'] = device_profiles.local_kind()
+                    if isinstance(client_kind, str):
+                        identity = 'pc:' + cert.hex() if pc else 'mobile:' + cert.fingerprint(hashes.SHA256()).hex()
+                        device_profiles.remember(self.data, identity, client_kind, background=True)
                 view.spatial = spatial
                 view.mobile_60 = mobile_60
                 view.split_control = split_control
