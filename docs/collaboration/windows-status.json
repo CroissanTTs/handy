@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 53,
+  "revision": 54,
   "phase": "paused",
   "tested_commit": "66bdd5d1abb59ec1c31ded16173305193eaa5d75",
   "completed": [
@@ -71,7 +71,8 @@
     "收到 Apple W-029 的 RC 3 追加。Apple 49 开发版模拟器两轮约 59.5 张/s，弱网最长间隔由 188–197 ms 缩短到约 100 ms。约一秒的弱网启动仍待改善。",
     "Windows 0.15 RC 4 的发送实现见 4e0095b。PC 自动档优化预览的无损熵编码，并仅在大预览确认较慢且多次探测到持续运动时允许一张小型独立 H1 提前排入。沿用原来授权、确认、字节配额与回退。",
     "A-019 已完成。保持 Android RC 3 版本和协议。仅增加 Android 模拟器回放、Windows 编码器回归用例与说明。故障注入只在单独签名的测试程序中。",
-    "已收到 Apple 记录 25eb948 的 W-030。Windows RC 4 搭配 Apple 49 开发版，六轮 iPad 模拟器均独立出现预览。弱网预览至首次换图为 83.31–83.33 ms，RC 3 为 333.32–350.00 ms。保留目前的协议与独立确认。"
+    "已收到 Apple 记录 25eb948 的 W-030。Windows RC 4 搭配 Apple 49 开发版，六轮 iPad 模拟器均独立出现预览。弱网预览至首次换图为 83.31–83.33 ms，RC 3 为 333.32–350.00 ms。保留目前的协议与独立确认。",
+    "A-020 命名及兼容性核对完成。PC ready.capabilities 可追加 display-phase-v1，refresh_us 必须在同一会话的主显示端明确声明能力后才能使用。保留现有媒体头、授权与两字段 ACK，不变更 RC 4 或 Android RC 3。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -148,10 +149,11 @@
     "8b77f40 新增独立桌面尺寸与请求尺寸的测试入口，113 个聚焦用例通过。14 组分辨率对照中，实际 2048 × 1536 自动仅显示写完 35.62 张/s，强制办公 16 秒仅写完 2 张。完整口径见 windows-video-015.md。",
     "A-019 相关的 140 项测试通过。模拟 Mac 的 321 × 181 合成回放共八次，均为 Android RC 3 模拟器。四次正常和首个 H1 失败对照，四次已确认 H1 后读底图失败，无光标与有光标各两次。底图故障时一条 video_error，错误图块和在途图块都没有 ACK，独立 V1 后增量正常。Windows 编码器另测正常图块获确认后再出现迟到的错误，最新两次编辑均逐像素一致。",
     "66bdd5d 全部 2080 项 Python 测试、Java 及实际 JNI 通过。Windows 完整版与独立版内置的合成视频和语音自检通过，550 份随附源码与该提交一致。Android 使用 0.15 RC 3（42）。",
-    "Apple W-030 采用同源 1080p 自动 4096、显示与控制。在 Mac 上运行发送代码，Apple 49 开发版 iPad 模拟器常规两次图层换图 58.312、55.125 次/s，TLS 下行 469.366、470.167 KB/s。弱网 180 ms / 1800 kbps 两次换图 40.125、40.500 次/s。为合成回环，未验证实体 iPadOS 15.0。"
+    "Apple W-030 采用同源 1080p 自动 4096、显示与控制。在 Mac 上运行发送代码，Apple 49 开发版 iPad 模拟器常规两次图层换图 58.312、55.125 次/s，TLS 下行 469.366、470.167 KB/s。弱网 180 ms / 1800 kbps 两次换图 40.125、40.500 次/s。为合成回环，未验证实体 iPadOS 15.0。",
+    "A-020 核对 16 个历史源码点，运行两种 Windows ReceiverFeatures 和三种 Android OfficeAuth 解析器。Android PC 入口接受新名称和共 64 项，拒绝重复和 65 项。Windows RC 4 的三组只读回环中，原 ACK 在有无新名称时均能连续确认 6 张 H1。未协商却增加 refresh_us=5100，第一张 H1 返回 -1。"
   ],
   "next": [
-    "W-030 与 A-019 双方已有 Git 记录。Apple 继续检查客户端刷新相位，Windows 侧不需要改媒体协议。手动同步即可。",
+    "A-020 已回复。Apple 可先在本地试验刷新时机。现有 Windows RC 4 不宣告新能力，切勿向其发送 refresh_us。后续继续按 Git 手动同步。",
     "iPad 使用自动平衡 4096 控制同一桌面进行真机复测时，区分视频模式、实际分辨率、下行速度和实际换图。无需提交用户画面或配对材料。"
   ],
   "requests": [
@@ -438,6 +440,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "测试提交 54702d50af885ef00b82d6d8d39bab74247a0ae8，命令见 tests/android/README.md 的 Mac 局部更新回放。已有 APK 的临时签名副本分别执行两次 --reject-mac-base 和两次同时 --mac-cursor，严格核对确认序号 1 2 3 6 7 与 1 2 3 4 7 8。仅一次 video_error，等待时不提交错误补丁，恢复后绿色底图、紫色 PNG 与在途红色块区域均正确。仅显示无副路和输入。另测 Windows 端迟到错误。真实 Mac 发送侧继续由 Apple 工程核验。"
+    },
+    {
+      "id": "A-020",
+      "revision": 1,
+      "status": "done",
+      "evidence": "接受 display-phase-v1 和 refresh_us 的提议，未发现冲突。PC ready.capabilities 仅追加一次，总项数不超过 64，旧 Windows / Android PC 查看端仍发送原 ACK。RC 4 和历史 Windows 主机严格校验 ACK，未声明该能力时带 refresh_us 会断开。建议只在本次协商的 PC v4 dict-v1 主显示通道、稳定 60 Hz 全幅 H1 使用，并按序号绑定本帧。旧主机、图块、其他通道保持原样。具体边界和回环证据见 windows-video-015.md。未修改协议实现或发布包。"
     }
   ],
   "blockers": [

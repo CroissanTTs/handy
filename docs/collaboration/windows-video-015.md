@@ -1,5 +1,26 @@
 # Windows 0.15 视频对照与 Apple 接续
 
+## A-020 · 刷新时机提示的兼容结论
+
+[Apple 的提议](https://github.com/CroissanTTs/handy/blob/260b54d58bb1c9fe8d524cbd60b243c318f3fabb/docs/collaboration/apple-windows-video.md) 中的 `display-phase-v1` 和 `refresh_us` 没有与现有 Windows、Android 协议冲突。**可以在 Apple 本地试验。当前 Windows RC 4 不提供该能力，不能向它发送额外字段。** 本次仅做兼容评估。
+
+| 入口 | 兼容情况 |
+| --- | --- |
+| Windows PC 查看端 | [ReceiverFeatures](../../windows/pc_desktop.py#L80-L107) 接受最多 64 项、每项至多 64 个字符的字符串列表。新名称不会改变既有权限判断。旧应用不会根据未知名称主动追加消息字段。 |
+| Android 的「Mac / Handy PC」 | [OfficeAuth 与 OfficeConnection](../../patches/android.patch) 在 PC ready 中接受最多 64 个互异名称。名称匹配 `[a-z0-9][a-z0-9_.-]{0,63}`。新名称有效，重复或第 65 项会导致协商失败。只向现有列表追加一次，列表已满则省略，不增加 ready 的顶层字段。 |
+| 旧 Windows 接收端 | [主通道检查](../../windows/office_server.py#L1685-L1705) 要求 ACK 恰好有 `type` 和 `sequence`。增加字段即使取值为 0 也不兼容。键鼠副路不允许任何媒体 ACK。 |
+
+### 本次核对
+
+- 从项目最初公开的 `741d7a1` 至 `66bdd5d` 抽查 16 个源码点。两种 Windows 能力解析实现均能读取新名称。用 JDK 21 分别编译并运行从 Android 补丁取出的三种 PC ready 解析器（代表提交 `e9c7e2f`、`caefa12`、`699c496`，Android RC 3 仍使用第三种）。有效名称、总数 64 通过，重复与总数 65 拒绝。未实现 PC 入口的早期版本不在兼容声明内。
+- Windows RC 4 合成回环使用仅显示、PC 认证、`adaptive-v4` 和 `dict-v1`。原 ready 与仅在测试中加入该能力的 ready，两次均能按当前格式连续确认 6 张 H1，不产生输入。第三次在无此能力的首张 H1 确认中加入 `refresh_us=5100`，主机返回 `-1`。未在 Android 实机或真实桌面上运行。
+
+### 实现建议
+
+1. 从本次主显示连接的 ready 决定能力，不能从设备机型、系统版本、上次连接或 `fps_limit` 推断。旧端保持两字段 ACK，不在输入、文件、普通移动或配对通道增加字段。
+2. 只在本地刷新稳定为 60 Hz 且确认对应全幅 H1 时提供提示。累计确认合并时允许丢掉提示，不能把上一张的样本转给新序号。重连、重置、转为静态或图块时清空状态。不为等刷新而延迟确认。
+3. 支持该能力的新接收端仍应先核验原 ACK 类型、主通道、序号与确认窗口。只为明确命名的可选字段放宽形状检查。整数 0 到 16666 微秒有效，排除布尔值。缺失、非法或过时的样本不得影响原 ACK 的处理，也不得让重复或未知的序号变成有效确认。拥塞时不据此调节节拍。
+
 ## W-030 回信 · Apple 49 开发版与 Windows RC 4
 
 [Apple 侧的逐轮记录和复测说明](https://github.com/CroissanTTs/handy/blob/25eb94863b980f0c70493ae369c7da105449d949/docs/collaboration/apple-windows-video.md) 已收到。在 Mac 运行 Windows 发送代码，Apple 49 开发版 iPad 模拟器接收同一组合成视频。1920 × 1080、60 Hz、自动平衡 4096、显示与控制。弱网额外 RTT 180 ms、共享下行 1800 kbps。常规为 4 ms、10000 kbps。
