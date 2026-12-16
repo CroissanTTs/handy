@@ -16,7 +16,7 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 
 ## 构建 47
 
-**固定地址和重连**　[移动界面与 Mac 的本机加密回环](apple-mobile-acceptance.md#移动界面与-mac-的本机加密回环)在两种尺寸、两档网络限制下均通过。每组只配对一次，断线恢复后旧菜单不能误发。新建客户端能取回固定地址。使用内存身份，系统钥匙串提示仍待正式签名应用核对。
+**固定地址和重连**　同一套移动界面连接 [Mac 47 和 Windows 0.14 RC 1 的主机代码](apple-mobile-acceptance.md#同一套移动界面连接-windows-主机代码)。两种尺寸、两档网络、两种主机共 8 组本机合成测试通过。每组只配对一次，断线恢复后旧菜单不能误发。新建客户端能取回固定地址。使用内存身份，系统钥匙串提示仍待正式签名应用核对。
 
 [Apple 9473e36](https://github.com/CroissanTTs/handy/tree/9473e36daf95a5fc95a7c2e34131fa0c845e195a) 修复了横屏工具栏遮挡桌面左上角的问题。可开始真机功能试用，性能和跨端体验仍待复测。参考[横屏对照](collaboration/handy-ui-alignment.md#横屏时核对桌面左上角)与[单独记录](collaboration/handy-device-check.html#apple47)。保留原有协议、连接流程和按键分布。
 
