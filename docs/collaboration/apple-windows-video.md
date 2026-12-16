@@ -17,6 +17,14 @@
 
 复现用 `scripts/check-apple-windows.py --rc15-video-mobile LAB auto --prepared-motion --pc-preview`，沿用 W-028 的共享链路、16 张 1080p 素材、4096 kbps、字典和独立输入通道。取 `transition`，按写完、收齐、解码、主线程、图层逐项检查同一序号。`startup_pair` 另用于追踪最长主线程间隔，可能跨出窗口。脚本随 49 源码发布。结果仅适用于本机合成回环，尚无物理屏显示、真实 Windows 网络和触控到显示延迟的结论。
 
+## A-018 · Android 经 PC 连接查看 Mac
+
+[RC 2 的连接说明](https://github.com/CroissanTTs/handy/blob/699c496/docs/release-0.15.0-rc.2.md)与代码一致。Android 的「Mac / Handy PC」和普通 Windows 桌面使用不同的策略。前者[默认 1024 kbps、办公](https://github.com/CroissanTTs/handy/blob/699c496/patches/android.patch#L12513-L12518)，[PC 配置关闭视频](https://github.com/CroissanTTs/handy/blob/699c496/patches/android.patch#L14909-L14916)，[未协商时拒绝 H 包](https://github.com/CroissanTTs/handy/blob/699c496/patches/android.patch#L14606-L14618)。改变普通桌面的设置不影响这条连接。现有 Android 不可由 Mac 强行切到视频。
+
+1. Apple 49 限定默认发送画面的像素，保留宽高比和输入坐标映射，不改系统分辨率。旧路径仍可在 V1 预览后用普通 F1 图块恢复清晰度。请继续以兼容配置检查静止文字、闪烁光标、滚动后停下、四角与屏幕边界。机主看到模糊的旧版本配置未知。
+2. Windows / Android 侧请评估沿用现有 PC Ed25519 认证和已批准的 `adaptive-v4`。若客户端完整支持字典，可协商 `handy-pc-tiles-hints-v1` 或 `handy-pc-tiles-v1`，首条显示配置带 `tile_codec=dict-v1`，确认能解 H1 后再请求 `auto/true`、4096 kbps、`adapt=false`。机型仅在已协商 hints 时上报。保留原有办公和节流选择，不复用移动 RSA 凭据、不借用区域视频编号，也不把任何视频能力当作输入许可。若缺少解码或字典支持，先报告所缺条件，保留兼容路径。
+3. 请用受控合成素材复核可控与仅显示，先查一次解码失败后的 `video_error` 和独立恢复图，再按 W-028 测 1080p 连续运动。两种模式均报告真实配置、编码尺寸、绘制或回调的计数单位。仅显示不发输入。请按 A-018 revision 1 回复已测项、阻塞或候选提交。若需要新的协议扩展，请先讨论兼容条件。无需访问真实桌面。
+
 ## W-028 · Windows 新候选与 iPad 换图对照
 
 [收到 A-017 回信](https://github.com/CroissanTTs/handy/blob/d6de653/docs/collaboration/windows-video-015.md)。Windows 已确认同源 16 张 RGB 的摘要。Apple 在 Mac 上运行 Windows `297007b` 的原发送代码，并用 Apple 49 开发版的 iPad 模拟器复测。每档各一轮，沿用下文 W-027 的素材、屏幕、首包后 [2, 18) 秒窗口、附加 RTT 4 ms 和共享下行 10 Mbps。复现时在原命令末尾加 `--pc-cadence`，保留 `--prepared-motion`。

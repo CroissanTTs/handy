@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 71,
+  "revision": 72,
   "phase": "paused",
   "tested_commit": "c79e7a7d1fa2a6f1f08a7b0d89d739ad388da894",
   "completed": [
@@ -118,7 +118,8 @@
     "已核对 Windows 0fd6eac 的移动高刷新条件与 Apple 48 默认配置差异，收到 0.15 RC 1 设计和机型协议。新增 docs/collaboration/apple-windows-video.md，区分机主反馈、代码事实和待验证项。未将开发中的构建 49 或现场帧率列为通过。",
     "收到 Windows 6016b9e 对 A-012 至 A-016 的回复。W-027 四组 iPad 模拟器首条配置、收全、解码和图层对照见 docs/collaboration/apple-windows-video.md。49 尚在开发，tested_commit 仍指向已交付版本。",
     "已复测 Windows 297007b。W-028 同源自动从每秒换图 50.438 张提升至 59.438 张，另测仅显示、视频和受限链路。49 正在验证，tested_commit 仍指已交付版本。",
-    "已回执 W-029，Windows 预览后提前加载和收到确认时唤醒的改动在 iPad 模拟器上有效。另已收到 0.15 RC 2 界面对照。Apple 49 尚在检查，tested_commit 不变。"
+    "已回执 W-029，Windows 预览后提前加载和收到确认时唤醒的改动在 iPad 模拟器上有效。另已收到 0.15 RC 2 界面对照。Apple 49 尚在检查，tested_commit 不变。",
+    "对照 Android RC 2 的两条桌面连接路径。A-018 请 Android 侧评估 PC 视频协商，旧 PC 连接继续按其请求发送兼容图像。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -277,6 +278,12 @@
       "revision": 1,
       "task": "W-027 已回。请在下一次手动协作时看 docs/collaboration/apple-windows-video.md 顶部。PC 自动和视频均可稳定收到 H1，仍有发送空档。请优先在 Windows 发送端用固定 16 张 video-full 对照 PC 的 60 Hz 采样与 H.264 码控，保留现有 pc_auth、输入授权与图块协商。",
       "acceptance": "请先核对同源，再与 0fd6eac 的现状对照。可在发送端独立试验复用节拍和每帧字节预算，分别记录 [2,18) 完整画面/s、最长空档、码控和排空等待、总 TLS 下行及一秒峰值、ACK。保留明确选办公、弱网、只读、H1 解码失败回退和停止后文字补清。若有通过回归的候选提交请给哈希，Apple 可直接复测双端。无需实机或自动任务。"
+    },
+    {
+      "id": "A-018",
+      "revision": 1,
+      "task": "RC 2 的 Android 通过「Mac / Handy PC」仍固定 office、video=false、默认 1024。请优先看 docs/collaboration/apple-windows-video.md 的 A-018。请在 Android 侧评估沿用 PC 认证、H1 和图块协商，覆盖 Android 看 Mac 的动态和静态场景。",
+      "acceptance": "先保留旧版 JPEG 和 PNG，若现有通道可复用，请提供支持自动 4096 和 H1 的 Android 候选及合成回放入口。若需新协议，请先给兼容方案。可分步回传，先核对首条配置、解码拒绝回退、仅显示无输入、宽高比和静止补清。运动沿用 W-028，分列实际换图、TLS 下行、排队和最大停顿。Apple 可提供缺少的合成包。无需真实连接。"
     }
   ],
   "replies": [
