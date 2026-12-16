@@ -1,0 +1,295 @@
+{
+  "apple": "9473e36daf95a5fc95a7c2e34131fa0c845e195a",
+  "tools": "fedd7c7254a62a506f66866a386b0cf3ffba0076",
+  "windows": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
+  "reference": "docs/benchmarks/handy-field-source-v1.json",
+  "material": "01bed72bbce34d32a8cc0b227398131b519c505eecf641ac44e08ef47985a587",
+  "measurement": "windows-pc-on-mac",
+  "platform": "macOS, synthetic OfficeReceiver (Windows 0.14 RC 1), PC split desktop and input, local Swift PCSession decoder, TLS loopback",
+  "screen": [
+    1920,
+    1080
+  ],
+  "font": [
+    "Aileron",
+    "Regular"
+  ],
+  "pillow": "13.0.0",
+  "scope": "PC auto, dict-v1, fixed pointer. Fresh synthetic identity and one in-memory text event per run. Each desktop uses a code page at 30 or 60 Hz and a 60/s sender cap. The sink acknowledges after decode. No Windows OS capture, Android client, mobile cadence negotiation, simulator, display composition or physical input.",
+  "units": "Window in seconds [2,18) after first media write. Rates count pixel writes, decoded frames and received acknowledgments separately. Media excludes TLS. Down and up are delivered ciphertext in decimal kB/s. Maximum gap includes window edges. ACK timing is [p50, p95] in ms from entry to the sender media write to receipt of its ACK. Peak counts pending packets across the session.",
+  "order": "Use observations only for the three-round medians. The pilots used a private draft without the ack_s counter. The final Mac control checks the updated clock sink and is separate from the earlier three Mac runs. Different runs were serial, not paired.",
+  "mac_reference": "docs/benchmarks/apple-mac-clock-47.json",
+  "observations": [
+    {
+      "order": 1,
+      "round": 1,
+      "pixels_s": 30,
+      "media_kB_s": 23.171,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 42.08,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 23.969,
+      "up_kB_s": 1.761,
+      "scene": "coding",
+      "source_hz": 30,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 30,
+      "ack_s": 30,
+      "ack_ms": [
+        6.98,
+        7.5
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "fps_limit": 60
+    },
+    {
+      "order": 2,
+      "round": 1,
+      "pixels_s": 56.062,
+      "media_kB_s": 43.129,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 56.69,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 44.541,
+      "up_kB_s": 3.226,
+      "scene": "source60",
+      "source_hz": 60,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 56.125,
+      "ack_s": 56.125,
+      "ack_ms": [
+        6.77,
+        7.25
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "fps_limit": 60
+    },
+    {
+      "order": 3,
+      "round": 2,
+      "pixels_s": 56.312,
+      "media_kB_s": 42.769,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 25.79,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 44.145,
+      "up_kB_s": 3.236,
+      "scene": "source60",
+      "source_hz": 60,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 56.312,
+      "ack_s": 56.312,
+      "ack_ms": [
+        6.74,
+        7.27
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "fps_limit": 60
+    },
+    {
+      "order": 4,
+      "round": 2,
+      "pixels_s": 30.062,
+      "media_kB_s": 23.224,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 41.85,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 23.969,
+      "up_kB_s": 1.761,
+      "scene": "coding",
+      "source_hz": 30,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 30,
+      "ack_s": 30,
+      "ack_ms": [
+        6.97,
+        7.49
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "fps_limit": 60
+    },
+    {
+      "order": 5,
+      "round": 3,
+      "pixels_s": 30,
+      "media_kB_s": 23.171,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 44.05,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 23.969,
+      "up_kB_s": 1.761,
+      "scene": "coding",
+      "source_hz": 30,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 30,
+      "ack_s": 30,
+      "ack_ms": [
+        6.95,
+        7.48
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "fps_limit": 60
+    },
+    {
+      "order": 6,
+      "round": 3,
+      "pixels_s": 56.188,
+      "media_kB_s": 42.574,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 23.3,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 43.888,
+      "up_kB_s": 3.229,
+      "scene": "source60",
+      "source_hz": 60,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 56.125,
+      "ack_s": 56.188,
+      "ack_ms": [
+        6.74,
+        7.23
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096,
+      "fps_limit": 60
+    }
+  ],
+  "pilots": [
+    {
+      "pixels_s": 30,
+      "media_kB_s": 23.171,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 42.68,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 23.969,
+      "up_kB_s": 1.761,
+      "scene": "coding",
+      "source_hz": 30,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 30,
+      "ack_ms": [
+        6.95,
+        7.5
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    },
+    {
+      "pixels_s": 56.312,
+      "media_kB_s": 42.732,
+      "video": 0,
+      "cursor": 0,
+      "max_gap_ms": 25.21,
+      "window": [
+        2,
+        18
+      ],
+      "down_kB_s": 44.108,
+      "up_kB_s": 3.236,
+      "scene": "source60",
+      "source_hz": 60,
+      "measurement": "windows-pc-on-mac",
+      "decoded_s": 56.312,
+      "ack_ms": [
+        6.77,
+        7.32
+      ],
+      "peak_session": 2,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "kbps_media": 4096
+    }
+  ],
+  "mac_control": {
+    "pixels_s": 30,
+    "media_kB_s": 25.031,
+    "video": 0,
+    "cursor": 0,
+    "max_gap_ms": 46.08,
+    "scene": "source60",
+    "source_hz": 60,
+    "fps_limit": 30,
+    "window": [
+      2,
+      18
+    ],
+    "experimental": false,
+    "decoded_s": 30,
+    "capture_ms": [
+      2.59,
+      5.09
+    ],
+    "encode_ms": [
+      6.59,
+      7.73
+    ],
+    "ack_ms": [
+      7.01,
+      7.79
+    ],
+    "peak_session": 1,
+    "skipped_session": 0,
+    "requested_ms": [
+      18.09,
+      24.96
+    ],
+    "wake_late_ms": [
+      5.91,
+      9.72
+    ],
+    "waits": 480,
+    "late_over_sixth": 257,
+    "work_over_period": 0,
+    "measurement": "mac-headless",
+    "ms_rtt": 4,
+    "kbps_down": 10000,
+    "kbps_media": 4096
+  }
+}
