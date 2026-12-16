@@ -220,7 +220,8 @@ def main():
             continue
         if (p.stat().st_dev, p.stat().st_ino) != identities[p]:
             continue
-        if kind in {"release", "duplicate"} and in_use(p, processes()):
+        # A user may have launched a product from a cache after the plan.
+        if in_use(p, processes()):
             continue
         shutil.rmtree(p)
         removed[kind] += 1

@@ -36,6 +36,65 @@ def mobile(target, version):
     (p / "HandyMobile").chmod(0o755)
 
 
+def test_mac_build_uses_a_private_product_and_never_relinks_a_running_bundle(tmp_path):
+    root = tmp_path.resolve() / "Handy workspace"
+    tools = root / "tools"
+    tools.mkdir(parents=True)
+    (root / "AppleApp").mkdir()
+    (root / "scripts").mkdir()
+    script = root / "scripts/build-mac-local.sh"
+    shutil.copy2(Path(__file__).with_name(script.name), script)
+    (root / "AppleApp/project.yml").write_text("CURRENT_PROJECT_VERSION: 49\n")
+    active = root / ".tmp/HandyMacLocal/Build/Products/Release"
+    bundle(active, 48)
+    current = active / "HandyMac.app/Contents/MacOS/HandyMac"
+    before = current.stat().st_ino, current.read_bytes()
+
+    # Record the actual derived-data argument. Do not invoke Xcode, open
+    # a keychain or use a real identity in this directory-isolation test.
+    def stub(name, body):
+        path = tools / name
+        path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+        path.chmod(0o700)
+
+    stub("security", """echo '1) 0000000000000000000000000000000000000000 "Apple Development: Fixture"'""")
+    stub("codesign", "echo 'designated => anchor apple generic'")
+    stub("plutil", """if [[ "$2" == CFBundleVersion ]]; then echo 49; else echo org.lanremote.handy.mac; fi""")
+    stub("xcodebuild", """
+while [[ $# -gt 0 && "$1" != -derivedDataPath ]]; do shift; done
+echo "$2" >> locations
+path="$2/Build/Products/Release/HandyMac.app/Contents/MacOS"
+mkdir -p "$path"
+echo candidate > "$path/HandyMac"
+""")
+    stub("ditto", 'cp -R "$1" "$2"')
+    env = dict(os.environ, PATH=str(tools)+os.pathsep+"/usr/bin:/bin")
+
+    def build():
+        return subprocess.run(["/bin/bash", str(script)], env=env, cwd=root, capture_output=True)
+
+    out = root / "build/Apple-049"
+    assert build().returncode == 0
+    assert (current.stat().st_ino, current.read_bytes()) == before
+    assert (out / "HandyMac.app/Contents/MacOS/HandyMac").read_text().strip() == "candidate"
+    repeated = build()
+    assert repeated.returncode != 0 and "未覆盖".encode() in repeated.stderr
+    assert len((root / "locations").read_text().splitlines()) == 1
+    out.rename(root / "first-export")
+    assert build().returncode == 0
+    paths = [root / line for line in (root / "locations").read_text().splitlines()]
+    assert len(paths) == len(set(paths)) == 2
+    for path in paths:
+        assert path.parent == root / ".tmp"
+        assert not (path / "Build/Products/Release/HandyMac.app").exists()
+    out.rename(root / "second-export")
+    (root / ".tmp").rename(root / "other")
+    (root / ".tmp").symlink_to(root / "other")
+    linked = build()
+    assert linked.returncode != 0 and "构建目录异常".encode() in linked.stderr
+    assert len((root / "locations").read_text().splitlines()) == 2
+
+
 def test_retention_skips_running_unrecognized_and_extra_files(tmp_path):
     root = tmp_path.resolve()
     for version in range(1, 9):

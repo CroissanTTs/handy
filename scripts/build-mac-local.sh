@@ -7,7 +7,7 @@ version="$(awk '$1 == "CURRENT_PROJECT_VERSION:" { print $2 }' AppleApp/project.
 [[ "$version" =~ ^[1-9][0-9]*$ ]] || { echo "无法读取构建号" >&2; exit 1; }
 destination="$(printf 'build/Apple-%03d' "$version")"
 if [[ -e "$destination" || -L "$destination" ]]; then
-    echo "已存在 $destination，未覆盖。" >&2
+    echo "已存在 ${destination}，未覆盖。" >&2
     exit 1
 fi
 
@@ -18,9 +18,19 @@ if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
     exit 1
 fi
 
+# Launch Services may still be running an old build from DerivedData.
+# Never let a new link, asset copy or signature touch that product.
+for folder in .tmp build; do
+    if [[ -L "$folder" || ( -e "$folder" && ! -d "$folder" ) ]]; then
+        echo "构建目录异常，未写入 ${folder}。" >&2
+        exit 1
+    fi
+done
+mkdir -p .tmp build
+derived="$(mktemp -d ".tmp/HandyMacLocal-${version}.XXXXXXXX")"
+
 # A Release Swift package can force whole-module optimization. Xcode expects
 # one object per source. Request that output with a single compiler thread.
-derived=.tmp/HandyMacLocal
 nice -n 15 xcodebuild -project AppleApp/Handy.xcodeproj -scheme HandyMac \
     -configuration Release -sdk macosx -destination "platform=macOS,arch=$(uname -m)" \
     -derivedDataPath "$derived" -jobs 1 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
@@ -33,8 +43,8 @@ codesign --force --options runtime --entitlements AppleApp/HandyMac.entitlements
 codesign --verify --deep --strict "$app"
 requirement="$(codesign -d -r- "$app" 2>&1)"
 [[ "$requirement" == *'anchor apple generic'* && "$requirement" != *cdhash* ]]
-mkdir -p build
+# Reserve the version atomically. Keep only the verified export launchable.
 mkdir "$destination"
-ditto "$app" "$destination/HandyMac.app"
+mv "$app" "$destination/HandyMac.app"
 codesign --verify --deep --strict "$destination/HandyMac.app"
 echo "$destination/HandyMac.app"

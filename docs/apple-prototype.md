@@ -56,7 +56,7 @@ python3 scripts/build-mobile-local.py
 
 旧版保存的地址会自动沿用。固定地址不授予控制权。首次正式配对需双方核对安全码。已授权时仍校验证书和签名，缺少已保存的身份或指纹时会停止。核实设备后可在「管理配对」里重新请求授权。测试工具的临时配对不能用作正式授权。
 
-Mac 开发版可运行 `bash scripts/build-mac-local.sh`，使用本地唯一可用的 Apple Development 身份签名，保留旧构建。始终沿用同一开发身份和应用标识，便于 macOS 跨版本识别应用。临时签名的旧构建切换到新版时，系统可能分别询问本机身份和主机指纹的访问权限。核实是自己安装的 HandyMac 请求访问 Handy 的钥匙串项后，用户可选择「始终允许」。不需要把 Mac 登录密码发给对端。参见 [Apple 的签名说明](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)和[钥匙串权限说明](https://support.apple.com/en-gb/guide/mac-help/kychn002/26/mac/26)。
+Mac 开发版可运行 `bash scripts/build-mac-local.sh`，使用本地唯一可用的 Apple Development 身份签名，保留旧构建。每次构建使用独立的 Xcode 目录，签名通过后将应用移到 `build/Apple-版本号/HandyMac.app`。从构建脚本输出的完整路径启动。旧版若仍从缓存目录运行，先保留对应的导出包和缓存，等待机主退出。始终沿用同一开发身份和应用标识，便于 macOS 跨版本识别应用。临时签名的旧构建切换到新版时，系统可能分别询问本机身份和主机指纹的访问权限。核实是自己安装的 HandyMac 请求访问 Handy 的钥匙串项后，用户可选择「始终允许」。不需要把 Mac 登录密码发给对端。参见 [Apple 的签名说明](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)和[钥匙串权限说明](https://support.apple.com/en-gb/guide/mac-help/kychn002/26/mac/26)。
 
 「联调与诊断」收起了临时测试、单次诊断和 TCP/TLS 对照，平常连接可跳过。优先直连仍由用户手动选择，退出应用或换目标后清除。
 
