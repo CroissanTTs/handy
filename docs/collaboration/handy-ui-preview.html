@@ -75,6 +75,7 @@ code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 .desk{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#060c15}
 #display{display:block;position:absolute;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain}
 #display.zoom{object-fit:cover}
+#mobile-pointer{pointer-events:none;stroke:none;position:absolute}
 #screen[data-stack=true] .desk:has(.bottom) #display:not(.zoom){top:0;height:calc(100% - 228px)}
 .desk .pin{position:absolute;left:12px;top:12px;display:flex;align-items:center;gap:7px;font-size:.85em;padding:5px 10px;border-radius:9px;color:#eaf5ff;background:#0b182cee;border:1px solid #425570}
 .control-pad{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;width:min(78%,500px);padding:14px;margin-bottom:48px;color:#e3f0fe;border-radius:20px;background:linear-gradient(145deg,#182c46,#091a32);border:1px solid #364e70}
@@ -87,6 +88,15 @@ code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 #screen button.fab{position:absolute;right:14px;bottom:12px;min-height:52px;padding:10px 20px;border-radius:18px;box-shadow:0 4px 18px #0005}
 .sheet{display:flex;flex-direction:column;gap:12px;background:var(--face);color:var(--ink);position:absolute;z-index:2;right:10px;top:10px;max-height:calc(100% - 20px);width:min(360px,calc(100% - 20px));padding:14px;box-shadow:0 12px 34px #0006;border-radius:18px;border:1px solid var(--line);overflow:auto}
 .sheet.bottom{top:auto;bottom:10px;width:min(484px,calc(100% - 20px))}
+#screen[data-edge=true] .fab{min-height:48px;width:48px;padding:6px}
+#screen[data-edge=true] .fab span{display:none}
+.common-keys,.function-keys,.key-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.common-keys button,.function-keys button,.key-tabs button{padding:7px 3px;min-width:0}
+.common-keys button{flex-direction:column;gap:3px;background:var(--base)}
+.common-keys small{color:var(--sub);font:500 .85em ui-monospace,monospace}
+.function-keys{grid-template-columns:repeat(5,minmax(0,1fr))}
+#screen[data-large=true] .common-keys{grid-template-columns:repeat(2,minmax(0,1fr))}
+#screen[data-large=true] .function-keys{grid-template-columns:repeat(3,minmax(0,1fr))}
 .sheet .row>h3{flex:1;font-size:1.05em}
 .sheet .options{display:grid;gap:6px}.options button{justify-content:flex-start;gap:12px;text-align:left;background:var(--base)}
 .options button svg{color:var(--accent)}
@@ -218,7 +228,7 @@ const cases={
 }
 const defaultState=()=>({kind:'phone',wide:false,large:false,light:false,page:'session',state:'ready',
   id:'S3',panel:'input',mode:'直接触摸',draft:'',voice:'idle',fixed:true,host:'书房电脑',
-  sharing:false,selected:'显示与控制',zoom:false,full:false,grants:new Set(['画面'])})
+  sharing:false,selected:'显示与控制',zoom:false,full:false,pointer:1,grants:new Set(['画面'])})
 let s=defaultState()
 const desktop=()=>s.kind==='desktop'
 const controlled=()=>s.state==='ready'
@@ -247,6 +257,13 @@ function guide(){
   if(s.panel==='more'){
     $('case-title').textContent='工具栏收纳'
     $('hint').textContent='保留操作顺序。宽度不足时将末项依次移入「更多」。手机始终能返回，电脑始终保留全屏和断开。'
+  }
+  if(s.panel==='shortcuts'||s.panel==='keys'){
+    $('case-title').textContent='快捷键与组合'
+    $('hint').textContent='展开后隐藏输入，收起后恢复。常用操作随目标电脑切换键位。这里仅模拟点击，没有实际发送。'
+  } else if(s.panel==='cursor'){
+    $('case-title').textContent='本机光标'
+    $('hint').textContent='精细、标准和醒目分别使用 0.8、1 和 1.33 倍。切换后尖端仍指向同一点。缩放画面不会放大光标。'
   }
   $('walk').innerHTML=Object.keys(cases).map(id=>btn(id,id,'','','title="'+cases[id][0]+'" aria-pressed="'+(s.id===id)+'"')).join('')
   const [w,h]=size()
@@ -299,14 +316,26 @@ function home(){
 const otherHost=()=>s.host==='书房电脑'?'工作电脑':'书房电脑'
 const mobInput=[['key','虚拟键盘','keyboard'],['draft','批量输出','document'],['voice','语音输入','mic']]
 const actions=[['combo','组合操作','action'],...mobInput.slice(1)]
+const pointerNames=['精细','标准','醒目']
+function shortcuts(keys){
+  const mac=s.host==='工作电脑'
+  const cmd=mac?'⌘':'Ctrl+'
+  const common=[['远端复制',cmd+'C'],['远端粘贴',cmd+'V'],['撤销',cmd+'Z'],['保存',cmd+'S'],
+    mac?['切换应用','⌘Tab']:['切换窗口','Alt+Tab'],mac?['系统搜索','⌘Space']:['显示桌面','Win+D']]
+  const specials=['Esc','Tab','回车','退格','删除','←','↑','↓','→','空格',...Array.from({length:12},(_,i)=>'F'+(i+1))]
+  return sheet('快捷键','<div class="key-tabs">'+toggle('shortcuts','常用',!keys)+toggle('keys','按键',keys)+btn('combo','组合')+'</div>'+
+    (keys?'<div class="function-keys">'+specials.map(key=>btn('simulate',key)).join('')+'</div>':
+      '<div class="common-keys">'+common.map(([title,key])=>btn('simulate',title+'<small>'+key+'</small>')).join('')+'</div>')+
+    '<p class="muted">目标 · '+s.host+(mac?' · Mac':' · Windows')+'</p>')
+}
 let folded=[]
 function toolbar(){
   const [w]=size(),desk=desktop(),go=controlled()
   const pool=desk?
     [['view','画面','pc'],...(go?[['pointer','键盘与鼠标','keyboard'],['clip','剪贴板','clipboard'],['actions',w>=800?'组合与语音':'操作','action']]:[]),
      ['files','文件传输','folder'],['machine','电脑','pc'],['stats','连接状态','status']]:
-    [...(go?[['pointer',s.mode,'pointer']]:[]),['view','画面','pc'],...(go?[['clip','剪贴板','clipboard']]:[]),
-     ...(displays()?[['full','全屏','full']]:[]),['files','文件传输','folder'],['stats','连接状态','status']]
+    [...(go&&!textOnly()?[['pointer',s.mode,'pointer'],['shortcuts','快捷键','keyboard']]:[]),
+     ['view','画面','pc'],...(displays()?[['full','全屏','full']]:[]),...(go?[['clip','剪贴板','clipboard']]:[]),['stats','连接状态','status']]
   const tools=pool.filter(([id])=>!(id==='view'&&!displays())&&!(id==='pointer'&&!desk&&textOnly()))
   const end=desk?btn('full',s.full?'退出全屏':'全屏','full','plain')+btn('disconnect','断开','close','warn'):''
   const first=desk?'':iconBtn('back','返回','back')
@@ -316,7 +345,8 @@ function toolbar(){
   bar.className='bar'
   bar.style.cssText='position:absolute;visibility:hidden;width:'+w+'px'
   $('screen').append(bar)
-  const extra=desk?[]:[...(go?[['combo','组合操作','action']]:[]),['disconnect','断开','close']]
+  const extra=desk?[]:[...(displays()?[['cursor','光标大小','pointer']]:[]),['files','文件传输','folder'],
+    ...(go?[['combo','组合操作','action']]:[]),['disconnect','断开','close']]
   let n=tools.length
   for(;n>=0;n--){
     folded=tools.slice(n).concat(extra)
@@ -343,6 +373,9 @@ function overlay(){
   }
   switch(s.panel){
     case 'more':return sheet('更多',menu(folded))
+    case 'shortcuts':case 'keys':return controlled()&&!textOnly()?shortcuts(s.panel==='keys'):''
+    case 'cursor':return sheet('光标大小','<div class="options">'+pointerNames.map((v,i)=>
+      toggle('size'+i,v,s.pointer===i,'pointer')).join('')+'</div><p class="sub">只改变本机显示，保持点击位置。</p>')
     case 'input':return sheet('输入',menu(mobInput,!s.large&&size()[0]>=540)+host,true)
     case 'actions':return sheet('操作',menu(actions))
     case 'machine':return sheet('电脑',host+menu([['choose','切换到'+otherHost(),'swap']]))
@@ -386,7 +419,7 @@ function session(){
   return (viewable()&&!immersive?toolbar():'')+'<div class="remote-area'+(side?' side':'')+'"><div class="desk">'+
     (viewable()?demo+
       '<span class="pin">'+s.host+(s.state==='view'?' · 仅显示':'')+'</span>':'')+
-    ((!desktop()&&controlled()&&!s.panel)?btn('input','输入','keyboard','fab main'):'')+restore+overlay()+
+    ((!desktop()&&controlled()&&!s.panel)?btn('input','<span>输入</span>','keyboard','fab main','aria-label="输入"'):'')+restore+overlay()+
     '</div>'+(s.panel==='key'&&controlled()?keyboard():'')+'</div>'
 }
 function draw(){
@@ -422,6 +455,17 @@ function draw(){
     }
   })
   box(680,349,2,25,'#8be4cf');box(0,694,1280,26,'#205064');label(21,713,'✓   main                                                  Swift     UTF-8     Ln 9','#d0e8f1','15px monospace')
+  if(!desktop()){
+    const w=canvas.clientWidth,h=canvas.clientHeight
+    const k=(s.zoom?Math.max:Math.min)(w/1280,h/720)
+    const x=canvas.offsetLeft+w/2+(854-640)*k,y=canvas.offsetTop+h/2+(292-360)*k
+    const u=[.8,1,1.33][s.pointer]
+    canvas.dataset.pointer=pointerNames[s.pointer]
+    canvas.insertAdjacentHTML('afterend','<svg id="mobile-pointer" aria-hidden="true" viewBox="0 0 13 16" style="left:'+x+'px;top:'+y+'px;width:'+13*u+'px;height:'+16*u+'px">'+
+      '<path fill="#08151e" d="M0 0L11.45 8.65Q13.1 10 11.1 10.48L7.48 11.2Q6.83 11.33 6.38 11.8L3.52 14.62Q1.98 15.98 1.77 13.89Z"/>'+
+      '<path fill="#fff" d="M1.25 2.19L10.64 9.24Q11.02 9.55 10.51 9.61L7.3 10.26Q6.37 10.44 5.7 11.1L3.1 13.71Q2.75 14.04 2.7 13.56Z"/></svg>')
+    return
+  }
   c.translate(854,292);c.scale(1.9,1.9);c.lineWidth=3.2;c.lineJoin='round';c.strokeStyle='#0c1924f2';c.fillStyle='#fff'
   c.beginPath();c.moveTo(0,0);c.quadraticCurveTo(1.2,-1,3.2,.6)
   c.lineTo(15.2,10.4);c.quadraticCurveTo(18.8,13.5,14.3,14.3)
@@ -497,6 +541,8 @@ function act(id){
   else if(id==='speak')s.voice='record'
   else if(id==='finish')s.voice='review'
   else if(id==='apply'){s.draft+=(s.draft?'\n':'')+'下一步请打开项目文件。';s.panel='draft';s.id='I2';s.voice='idle'}
+  else if(/^size[0-2]$/.test(id)){s.pointer=Number(id.slice(4));resetPanel();msg='光标 · '+pointerNames[s.pointer]}
+  else if(id==='keys'||id==='shortcuts'){if(!controlled()||textOnly())return;s.panel=id;s.id='S3'}
   else if(id.startsWith('mode')){s.mode=['直接触摸','触控板','本机查看'][Number(id.slice(4))];resetPanel();msg=s.mode}
   else if(id==='fit'||id==='zoom'){s.zoom=id==='zoom';resetPanel()}
   else if(id==='full'||id==='restore'){

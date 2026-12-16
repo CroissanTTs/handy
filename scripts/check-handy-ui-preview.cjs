@@ -29,6 +29,34 @@ async function run(){
   await hit('close')
   await hit('restore')
   assert.equal(await page.locator('.bar').count(),1)
+  await hit('more')
+  await hit('cursor')
+  await hit('size2')
+  assert.equal(await page.getAttribute('#display','data-pointer'),'醒目')
+  await hit('small')
+  assert.equal(await page.getAttribute('#display','data-pointer'),'醒目')
+  const shortcutTray=async()=>{
+    if(!await page.locator('.bar [data-action=shortcuts]').count())await hit('more')
+    await hit('shortcuts')
+    assert.equal(await page.locator('[data-action=input]').count(),0)
+    assert.equal(await page.locator('.common-keys button').count(),6)
+    assert((await page.innerText('.common-keys')).includes('Ctrl+C'))
+    await hit('keys')
+    assert((await page.innerText('.sheet')).includes('F12'))
+    await hit('close')
+    assert.equal(await page.locator('[data-action=input]').count(),1)
+  }
+  await shortcutTray()
+  await hit('wide')
+  await shortcutTray()
+  await hit('small')
+  await hit('shortcuts')
+  await page.selectOption('#situation','lost')
+  assert.equal(await page.locator('.common-keys').count(),0)
+  await hit('rejoin')
+  assert.equal(await page.locator('[data-action=input]').count(),0)
+  await hit('ready')
+  assert.equal(await page.locator('.common-keys').count(),0)
   await hit('input')
   await hit('draft')
   assert.equal(await page.inputValue('#draft'),'保留这份草稿')
@@ -73,6 +101,11 @@ async function run(){
   await hit('choose')
   await hit('confirm')
   await hit('session')
+  if(!await page.locator('.bar [data-action=shortcuts]').count())await hit('more')
+  await hit('shortcuts')
+  assert((await page.innerText('.common-keys')).includes('⌘C'))
+  assert(!(await page.innerText('.common-keys')).includes('Ctrl+C'))
+  await hit('close')
   await hit('I2')
   assert.equal(await page.inputValue('#draft'),'')
   await page.selectOption('#platform','desktop')
@@ -123,9 +156,26 @@ async function run(){
           if(s.panel==='draft'&&!device.querySelector('#draft'))note({box:'no draft'})
           layouts++
         }
+        if(kind!=='desktop'){
+          for(const panel of ['shortcuts','keys','cursor']){
+            s.page='session';s.selected='显示与控制';s.full=false;s.panel=panel;s.state='ready';render()
+            const view=$('screen')
+            const sheet=view.querySelector('.sheet')
+            if(!sheet||view.querySelector('[data-action=input]')||!view.querySelector('#mobile-pointer'))
+              issues.push({kind,wide,large,panel,missing:true})
+            for(const child of view.querySelectorAll('.sheet,.bar,.sheet button,.key-tabs,.common-keys,.function-keys')){
+              if(child.scrollWidth>child.clientWidth+1)issues.push({kind,wide,large,panel,clip:child.textContent.slice(0,14)})
+              if(child.tagName==='BUTTON'&&(child.offsetHeight<44||child.offsetWidth<44))
+                issues.push({kind,wide,large,panel,tiny:child.textContent.slice(0,14)})
+            }
+            const choices=view.querySelectorAll('.common-keys button')
+            if(choices.length&&!large&&choices[2].offsetTop!==choices[0].offsetTop)issues.push({kind,wide,large,panel,columns:true})
+            layouts++
+          }
+        }
         for(const state of ['view','waiting','lost','resume','denied','identity']){
           s.page='session';s.state=state;s.panel='';render()
-          const banned=['pointer','input','actions','clip','key','draft','voice','combo','send']
+          const banned=['pointer','input','actions','clip','key','draft','voice','combo','send','shortcuts','keys']
           if([...$('screen').querySelectorAll('button')].some(b=>banned.includes(b.dataset.action)))issues.push({kind,state,unsafe:true})
           if(state==='view'&&folded.some(row=>banned.includes(row[0])))issues.push({kind,state,unsafe:true})
           if(state!=='view'&&!$('screen').querySelector('[role=alertdialog]'))issues.push({kind,state,noDialog:true})
@@ -179,6 +229,18 @@ async function run(){
       assert.equal((await page.innerText("#guide")).includes("Windows 0.14 RC 1 完整版"),route.endsWith("pc"))
       assert.equal((await page.inputValue("#note")).includes("Windows 0.14 RC 1"),route.includes("pc"))
       const mobile=!["macpc","pcmac"].includes(route)
+      assert((await page.inputValue("#note")).includes("Apple 42"))
+      for (const item of ["cursor","hold","shortcuts"]) {
+        assert.equal(await page.locator('[data-id="'+item+'"]').count(),mobile?1:0)
+      }
+      if(mobile){
+        const keys=await page.innerText("[data-id=shortcuts]")
+        const windows=route.endsWith("pc")
+        for(const title of ["Ctrl+C","Ctrl+Z","Alt+Tab","Win+E"])assert.equal(keys.includes(title),windows)
+        for(const title of ["⌘C","⌘Z","⌘Tab","⌘Space"])assert.equal(keys.includes(title),!windows)
+        const external=await page.innerText("[data-id=keyboard]")
+        assert(external.includes("实体键")&&external.includes("直通中"))
+      }
       assert.equal(await page.isVisible("#reference"),mobile)
       const reference=await page.textContent("#reference-detail")
       if(route==="phone"||route==="pad") {
@@ -195,7 +257,7 @@ async function run(){
   await page.selectOption("#route","pad")
   await choose("approve","pending")
   assert.equal(await page.isVisible("#stop"),false)
-  await page.evaluate(()=>{localStorage.clear(); localStorage.setItem("handy-check-41","{")})
+  await page.evaluate(()=>{localStorage.clear(); localStorage.setItem("handy-check-42","{")})
   await page.reload()
   assert.equal(await chosen(),"pending")
   await page.addInitScript(()=>{ Object.defineProperty(window,"localStorage",{get(){throw Error("storage blocked")}}) })

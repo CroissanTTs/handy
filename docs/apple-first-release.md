@@ -14,6 +14,17 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
 
+## 构建 42
+
+[Apple a5c6f72](https://github.com/CroissanTTs/handy/tree/a5c6f724572e146e16238e339598b7edd224d679) 按 [Android 0.14 RC 2 与 Windows 0.14 RC 1 对照表](collaboration/handy-ui-alignment.md)调整本机交互，沿用构建 41 的接收端、画面协议和 30 次/秒上限。**可开始真机功能试用。性能、真实输入法、触感和跨系统体验仍需验收。**
+
+- [手机与平板操作](apple-prototype.md#iphone-与-ipad-操作)包括短横屏工具栏、常驻输入入口、按受控系统切换的快捷键、三档光标和全屏触控板的长按反馈。Mac 沿用宽窄窗口布局。「快捷键」和移动端共用按键定义。试用时请按方向打开[真机记录页](collaboration/handy-device-check.html)，分别在 Mac、Windows 上核对实际效果。
+- 标准版位于 `build/Apple-042`，离线语音版位于 `build/Apple-042-Voice`。每套都含 HandyMac 和 HandyMobile。Mac 最低系统分别为 13.0 和 13.4，开发签名身份及签名要求与构建 41 对应版本一致。两套移动包通过签名、权限、最低系统与设备族检查，支持 iOS / iPadOS 15.0 起的 iPhone 和 iPad，不要求全屏。实际设备可用性按[安装前核对](apple-prototype.md#现场安装前核对)单独判断。
+- Swift 默认检查共 282 项，263 项通过，19 项需要专项环境，零失败。Mac 预览与 iOS 15 类型检查通过。另行通过 22 项 Windows 0.14 RC 1 与 Mac 本机加密回环、4 项离线语音测试，7 份资源和 50,257 行词表核对一致。不同套件含重叠测试，分开计数。
+- Mac 离屏核对 600、960 点宽度与 799/800 点切换。两条 UIKit 布局路径均检查快捷键、输入法组词、手动草稿、手势区和局部窗口。移动端 21 项界面测试已完成编译，尚待本构建逐台运行。四端离线交互稿通过 344 组浏览器检查，验收单另通过 36 组。网站演示和离屏排版不能替代原生触控与设备授权。
+
+[验收对照](apple-mobile-acceptance.md)逐项注明实测版本。构建 41 的连接结果与构建 40 的视频结果不作为 42 的复测结果。
+
 ## 构建 41
 
 [Apple ad89781](https://github.com/CroissanTTs/handy/tree/ad897810f28056d409b5d4649ed2cd2ebcebff25) 保留构建 40 的显示通道和输入协议。iPhone 和 iPad 都可以作为控制端直接连接 Windows 或 Mac。首次确认设备的操作留给机主。

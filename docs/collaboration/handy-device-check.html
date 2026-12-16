@@ -63,7 +63,7 @@ footer{padding:20px 2px}
 </head>
 <body>
 <header>
-<div><b>Handy</b><span>Apple 41</span></div>
+<div><b>Handy</b><span>Apple 42</span></div>
 <a href="handy-ui-preview.html">对照交互稿 ↗</a>
 </header>
 <div class="title"><h1>真机功能验收</h1><select id="route" aria-label="连接方向"></select></div>
@@ -108,7 +108,8 @@ const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows'
 const statuses={pending:'未测',pass:'通过',issue:'有问题'}
 const metrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
 const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
-const key='handy-check-41'
+// A result is valid only for the build and connection direction tested.
+const key='handy-check-42'
 for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
 function steps(id) {
  const mobile=['phone','pad','padpc','phonepc'].includes(id)
@@ -118,8 +119,13 @@ function steps(id) {
   ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
   ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(mobile?'试直接触摸、浮动触控板和全屏触控板。':'进入和退出全屏后，检查指针位置与按键释放。')],
   ['text','中文与按键','在空白文档里选词、回车、退格。确认中文只出现一次，候选词不提前发出。切换窗口后不再向原目标发送按键。',true],
-  mobile?['orientation','横屏、竖屏与草稿','收起工具栏，点右下「输入」。依次核对虚拟键盘、批量输出和语音输入。编辑草稿并旋转两次。收起再打开，未点发送前，远端文档不变。',true]:
+  mobile?['orientation','横屏、竖屏与草稿','分别展开和收起工具栏，点右下键盘图标。短窗口可在文字框旁打开。依次检查虚拟键盘、批量输出和语音输入。写草稿后旋转两次。未点发送时远端文档不变。',true]:
    ['resize','缩放窗口与操作入口','宽窗找「组合与语音」，窄窗找「操作」。查看统计不移动画面。全屏与断开互相独立，切换电脑不带走草稿。'],
+  ...(mobile?[
+   ['cursor','光标三档与落点','在「更多」打开「光标大小」。逐一选精细、标准、醒目，点击同一文字边缘。换档后尖端不能偏移。缩放桌面不改变光标大小，重新打开仍是上次选择。'],
+   ['hold','长按与松键','进入全屏触控板。在桌面按稳约 180 毫秒，在仅控制按稳约 500 毫秒。双圈只出现一次，支持触感时核对一次提示。持续按住不移动应无拖拽。移动后拖拽，松开立即结束。双指缩放动作不应误点。',true],
+   ['shortcuts','快捷键与旧操作','打开「快捷键」，右下输入入口应隐藏。'+(macHost?'核对 ⌘C 复制、⌘Z 撤销、⌘Tab 切换和 ⌘Space 搜索。':'核对 Ctrl+C 复制、Ctrl+Z 撤销、Alt+Tab 切换和 Win+E 打开文件资源管理器。')+'选 Shift 再切到常用，返回按键页点 Tab，不能带上 Shift。掉线再恢复，旧按钮不能发到新会话。',true]
+  ]:[]),
   ...(id.startsWith('pad')?[['split','iPad 分屏与键盘','从全屏缩到窄窗再恢复，软键盘不能挡住发送和退出。触控板与输入入口不能重叠。']]:[]),
   ['rejoin','同次共享重连','仅断开控制端，保持接收。重选刚才的设备，不用重填地址。在原授权有效时可重连。'],
   ['restore','短时掉线与恢复','短时断网后恢复，按键和拖动已释放。暂停期间不发送文字或指令。确认目标后再继续控制。',true],
@@ -131,7 +137,7 @@ function steps(id) {
   ['files','双向文件','仅开放测试目录。试下载、取消与重名上传。核实最终文件内容，撤权后不能再访问。'],
   ['clipboard','手动剪贴板','使用测试内容，分别验证发送、取回和拒绝后的提示。仅在授权后主动操作。'],
   ['voice','语音与组合','语音版必须点开始才录音，确认草稿后才发送。试一个无副作用的组合，再切换窗口确认中止。'],
-  ...(mobile?[['keyboard','外接键盘与后台切换','用实体键盘试组合键。拖动时切到后台，检查远端没有卡住的鼠标键。']]:[])
+  ...(mobile?[['keyboard','外接键盘与后台切换','点「实体键」，显示「直通中」后试组合键。按 ⌘. 或再点一次退出。右下键盘图标只打开输入菜单。拖动时切到后台，检查远端没有卡住的鼠标键。']]:[])
  ]
  return {required,extra}
 }
@@ -165,7 +171,7 @@ function report(){
  $('result').textContent=(pending||issues?'待测 '+pending+' 项，有问题 '+issues+' 项。':'核心操作已逐项确认。')+
   '扩展通过 '+optional+' / '+extra.length+'，有问题 '+more+' 项。'
  $('stop').hidden=!required.some(([k,,,critical])=>critical&&data[k]==='issue')
- const note=['Handy 真机手动记录 · '+routes[id],'参考构建 Apple 41'+(['phone','pad'].includes(id)?'':' · Windows 0.14 RC 1'),
+ const note=['Handy 真机手动记录 · '+routes[id],'参考构建 Apple 42'+(['phone','pad'].includes(id)?'':' · Windows 0.14 RC 1'),
   $('count').textContent,$('result').textContent,...all.map(([k,title])=>title+'　'+statuses[data[k]]),
   ...Object.entries(metrics).map(([k,label])=>label+'　'+(data[k]??'未测')),'性能另行验收']
  $('note').value=note.join('\n')
