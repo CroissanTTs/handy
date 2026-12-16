@@ -111,7 +111,10 @@ def test_late_cumulative_receipts_cannot_set_the_new_stream_clock():
     policy.sent(3, 100, .06, video=True)
     assert policy.ack(1, .07)
     assert policy._pc_flight.floor is None
+    assert policy.min_rtt is None
+    assert policy.outstanding_bytes == 200
     assert policy.ack(3, .25)
+    assert policy.min_rtt == pytest.approx(.19)
     assert policy._pc_flight.floor == pytest.approx(.19)
     assert policy._pc_flight.completed == 1
     assert policy.delivery()[0] == 0
@@ -330,3 +333,63 @@ def test_actual_encoded_area_limits_pc_cadence_and_video_opt_out_is_respected(mo
         assert len(clocks) == before
     finally:
         e.close()
+
+
+def _pc_rate_with_receipts(strategy, rtts, *, pc=True, desktop=(960, 540)):
+    """Drive the real encoder with a propagating path and ordered synthetic receipts."""
+    policy = server.AdaptivePolicy(pc_cadence=pc)
+    encoder = AdaptiveEncoder(policy=policy, enable_video=True)
+    encoder.pc_tiles = encoder.pc_cadence = pc
+    encoder.mobile_tiles = encoder.mobile_60 = not pc
+    encoder.dict_tiles = True
+    encoder.configure_strategy(strategy, 4096)
+    image = Image.new('RGB', desktop, '#906cad')
+    try:
+        encoder._h264(image, (0, 0, False), 0)
+        assert encoder.video_parameters[2] == 2_000_000
+        pending = deque()
+        when = 0.
+        results = []
+        for receipts in rtts:
+            for delay in receipts:
+                when += .05
+                while pending and pending[0][0] <= when:
+                    t, seq = pending.popleft()
+                    assert policy.ack(seq, now=t)
+                sequence = 10 + round(20 * when)
+                policy.sent(sequence, 6800, now=when, video=True)
+                policy.drained(6800, .001)
+                pending.append((max(pending[-1][0] + .001 if pending else 0., when + delay), sequence))
+            assert policy.settings()[1] >= 88 and policy.video_limit() == 4_000_000
+            encoder._h264(image, (0, 0, False), when)
+            results.append(encoder.video_parameters[2])
+        return results
+    finally:
+        encoder.close()
+
+
+@pytest.mark.parametrize('strategy', ['auto', 'video'])
+def test_pc_video_rate_can_recover_without_doubling_into_a_busy_path(strategy):
+    ramp = [.18] * 44 + [.245] * 24
+    # Several frames complete 65 ms above the path floor. Their independent
+    # confirmation window is not as noisy as the most recent single ACK.
+    assert _pc_rate_with_receipts(strategy, [ramp, [.18] * 32]) == [2_000_000, 4_000_000]
+
+
+@pytest.mark.parametrize('next_path', [.245, .27])
+def test_a_new_stable_rtt_cannot_permanently_hold_the_pc_starting_rate(next_path):
+    # The route baseline may still reflect the previous network when the
+    # new delay stays within the existing jitter allowance.
+    flights = [[.18] * 44 + [next_path] * 24, [next_path] * 120]
+    assert _pc_rate_with_receipts('auto', flights) == [2_000_000, 4_000_000]
+
+
+@pytest.mark.parametrize('rtts', [[.18] * 70, [.18] * 60 + [.23] * 2 + [.18] * 8])
+def test_slow_propagation_or_a_short_ack_spike_does_not_block_the_pc_upgrade(rtts):
+    assert _pc_rate_with_receipts('auto', [rtts]) == [4_000_000]
+
+
+@pytest.mark.parametrize('pc,desktop', [(False, (960, 540)), (True, (1922, 1080))])
+def test_only_the_1080p_pc_cadence_can_defer_a_rate_increase(pc, desktop):
+    assert _pc_rate_with_receipts('auto', [[.18] * 44 + [.245] * 24],
+                                  pc=pc, desktop=desktop) == [4_000_000]

@@ -43,6 +43,7 @@ class _VideoDelivery:
         self.healthy_since = None
         self.preview = self.route_ms = self.seed = self.repair_batch = None
         self.repairs = deque(maxlen=3)
+        self.pc_ramp = False
 
     def note_repair(self, now, size, rtt):
         if self.preview is not None and size >= 8192 and 0 <= now - self.preview[0] <= 4:
@@ -84,6 +85,7 @@ class _VideoDelivery:
                 self.healthy_since = self.preview = None
 
     def reset_preview(self, preview=None):
+        self.pc_ramp = False
         self.seed = None
         self.preview = preview
         self.repair_batch = None
@@ -193,9 +195,17 @@ class _VideoDelivery:
         # arrive together while the queue is already draining. Require time
         # under pressure as well as a count, and disregard a falling tail.
         stressed_since = now
-        if lower >= .10:
+        # On the PC's initial 2 Mbps band, sustained moderate queue growth
+        # can precede an expensive jump to 4 Mbps. React earlier only when
+        # both a recent large preview and actual H1 deliveries corroborate it.
+        # The preview uses the best observed RTT as a conservative floor.
+        # Its duration never determines the target bandwidth.
+        probing = (self.pc_ramp and self.limit == self.MAX and 1_250_000 <= rate < 2_500_000
+                   and self._preview_rate(now, (rtt - delay) * 1000) is not None)
+        threshold = .05 if probing else .10
+        if lower >= threshold:
             for when, _, queued, _ in reversed(recent):
-                if queued < .10:
+                if queued < threshold:
                     break
                 stressed_since = when
         # A severe backlog needs a quicker cut than modest decoder jitter.
@@ -310,6 +320,12 @@ class AdaptivePolicy:
         with self.lock:
             self._video_delivery.begin_motion(now)
 
+    def set_pc_startup(self, active):
+        # This eligibility belongs to the first 2 Mbps encoder only. A
+        # transition retires it without discarding a real bandwidth cap.
+        with self.lock:
+            self._video_delivery.pc_ramp = active
+
     def repair_target(self, maximum):
         with self.lock:
             return min(maximum, self._video_delivery.repair_batch or maximum)
@@ -338,6 +354,16 @@ class AdaptivePolicy:
     def video_budget_limited(self):
         with self.lock:
             return self._video_budget_waits >= 3
+
+    def pc_upgrade_ready(self):
+        """A long, stable round trip alone is not a reason to hold back an upgrade."""
+        with self.lock:
+            if self._constrained or self.drain_ewma >= .012 or self.queue_ewma >= .04:
+                return False
+            # Do not let one fresh ACK erase recent congestion. Samples are
+            # already bounded to a single run and a short feedback interval.
+            samples = self._video_delivery.samples
+            return len(samples) < 6 or sum(delay >= .04 for _, _, delay, _ in samples) < 4
 
     def high_refresh_ready(self, *, video=False):
         """A fast local socket alone cannot justify a faster capture clock."""
@@ -548,6 +574,23 @@ class AdaptivePolicy:
                 return
         self._route_samples = now, now, rtt, rtt, rtt, 1
 
+    def _retire_locked(self, sequence):
+        # TLS and UI delivery are ordered. A later applied frame also confirms
+        # earlier frames; uint32 wrap is handled by insertion order.
+        confirmed_video = 0
+        for key, record in self.history.items():
+            if not record[2]:
+                if (self._pc_flight is not None and record[4] is not None
+                        and record[4] > self._pc_flight.start_bytes):
+                    confirmed_video += 1
+                self.outstanding_bytes -= record[1]
+                record[2] = True
+                if self._preview_sequence == key:
+                    self._preview_sequence = None
+            if key == sequence:
+                break
+        return confirmed_video
+
     def ack(self, sequence, now=None):
         now = time.perf_counter() if now is None else now
         with self.lock:
@@ -556,6 +599,12 @@ class AdaptivePolicy:
                 return False
             if entry[2]:
                 return True  # Repeated known ACK is harmless, with no policy update.
+            if (self._pc_flight is not None and entry[4] is not None
+                    and entry[4] <= self._pc_flight.start_bytes):
+                # A receipt from the previous PC video run still releases
+                # bytes, but cannot set the current path's latency floor.
+                self._retire_locked(sequence)
+                return True
             rtt = max(0, now - entry[0])
             self._last_ack_ms = int(rtt * 1000)
             # A cold codec can take longer than half a second to admit its
@@ -609,20 +658,7 @@ class AdaptivePolicy:
             # Stable propagation delay is not congestion. Only delay above the
             # observed baseline, write blocking and outstanding bytes matter.
             self.queue_ewma = .5 * self.queue_ewma + .5 * excess
-            # TLS and UI delivery are ordered. A later applied frame also confirms
-            # earlier frames; uint32 wrap is handled by insertion order.
-            confirmed_video = 0
-            for key, record in self.history.items():
-                if not record[2]:
-                    if (self._pc_flight is not None and record[4] is not None
-                            and record[4] > self._pc_flight.start_bytes):
-                        confirmed_video += 1
-                    self.outstanding_bytes -= record[1]
-                    record[2] = True
-                    if self._preview_sequence == key:
-                        self._preview_sequence = None
-                if key == sequence:
-                    break
+            confirmed_video = self._retire_locked(sequence)
             if self._pc_flight is not None and entry[4] is not None and self._consecutive_video:
                 self._pc_flight.observe(now, rtt, confirmed_video)
             saturated = self.outstanding_bytes >= MAX_OUTSTANDING_BYTES
@@ -794,6 +830,8 @@ class AdaptiveEncoder:
                 and (changed or self.limit_kbps != limit_kbps or self.compact_video != compact_video)):
             self._picture_times.clear()
             self._fast_picture_at = self._lower_cadence_at = None
+            if self.pc_cadence:
+                self.policy.set_pc_startup(False)
         self.strategy, self.limit_kbps = strategy, limit_kbps
         self.compact_video = compact_video
         self.policy.configure_strategy(strategy)
@@ -856,6 +894,8 @@ class AdaptiveEncoder:
         self._window = None
         self._motion_probe = None
         if self.video_encoder is not None:
+            if self.pc_cadence:
+                self.policy.set_pc_startup(False)
             self.video_encoder.close()
         self.video_encoder = None
         self.video_parameters = None
@@ -1013,6 +1053,8 @@ class AdaptiveEncoder:
         if scaled:
             bitrate //= 2
             cap //= 2
+        eligible = (self.strategy in ('auto', 'video') and size[0] * size[1] <= 1920 * 1080)
+        pc_ramp = eligible and self.pc_cadence and self.limit_kbps == 4096
         if self.strategy in ('auto', 'video'):
             if self.video_encoder is None:
                 self.policy.begin_motion(now)
@@ -1025,19 +1067,22 @@ class AdaptiveEncoder:
         # rate-control cadence only at the top feedback band. The token
         # bucket, lossless repair and actual desktop dimensions do not change.
         fps = 30
-        eligible = (self.strategy in ('auto', 'video') and size[0] * size[1] <= 1920 * 1080)
-        if eligible and ((self.mobile_tiles and self.mobile_60) or self.pc_cadence) and self.limit_kbps == 4096:
+        if pc_ramp or (eligible and self.mobile_tiles and self.mobile_60 and self.limit_kbps == 4096):
             full_rate = 2000000 if scaled else 4000000
             # Leave room for the first motion observations on a warm desktop.
             # 30 Hz at the full bitrate could otherwise exhaust all the tokens.
             if self.video_encoder is None and self.policy.max_fps >= 60 and self.policy.high_refresh_ready(video=True):
                 bitrate = min(bitrate, full_rate // 2)
             fps = self._feedback_video_fps(now, changed, sampling, bitrate == full_rate)
+            # Coalesce the cold bitrate and clock changes. Avoid a large
+            # IDR while receipts show pressure, but let the normal policy
+            # probe again after eight seconds. A new stable route can stay
+            # above the previous RTT floor without a real queue.
+            age = now - self.video_parameter_time
             if (self.video_fps == 30 and fps < 60 and bitrate == full_rate
                     and self.video_parameters[2] < bitrate and self.policy.max_fps >= 60
-                    and sampling >= 39 and now - self.video_parameter_time < 2.75):
-                # One decoder reset instead of two while sampling climbs
-                # past the intermediate 45 Hz band after a cold first frame.
+                    and ((sampling >= 39 and age < 2.75)
+                         or (pc_ramp and age < 8 and not self.policy.pc_upgrade_ready()))):
                 fps, bitrate = self.video_fps, self.video_parameters[2]
             if (self.video_fps in (45, 60) and fps < self.video_fps
                     and bitrate == full_rate and sampling >= 45):
@@ -1060,7 +1105,8 @@ class AdaptiveEncoder:
             # instead of encoding at 30 Hz and discarding most of its budget.
             fps = 12
         parameters = (*size, bitrate)
-        reset = self.video_encoder is None
+        starting = self.video_encoder is None
+        reset = starting
         if not reset and (parameters[:2] != self.video_parameters[:2] or
                           (constrained and not self._bounded_video) or
                           (self.strategy is not None and self.video_parameters[2] > cap) or
@@ -1078,6 +1124,8 @@ class AdaptiveEncoder:
                 self.video_parameters = parameters
                 self.video_fps = fps
                 self.video_parameter_time = now
+                if starting and pc_ramp and fps == 30 and bitrate == 2_000_000:
+                    self.policy.set_pc_startup(True)
             unit = self.video_encoder.encode_compact(image) if scaled else self.video_encoder.encode(image)
             if not unit or len(unit) + header.size > MAX_FRAME:
                 raise ValueError('Oversized H.264 access unit')

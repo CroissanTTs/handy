@@ -12,6 +12,76 @@ def sample(policy, seq, at, lag, size=6400, *, video=True, repeat=False):
         assert policy.ack(seq, now=at + lag + .001)
 
 
+def _start_pc_motion(*, preview_size=140000, preview_rtt=.66, start=1., scene='steady', switch=None,
+                     pc=True, size=(960, 540), budget=4096, sample_size=7000):
+    # Exercise the same preview, H1 encoder start and ACK path as a real session.
+    p = AdaptivePolicy(pc_cadence=pc)
+    e = AdaptiveEncoder(policy=p, enable_video=True)
+    e.dict_tiles = True
+    e.pc_tiles = e.pc_cadence = pc
+    e.mobile_60 = e.mobile_tiles = not pc
+    e.configure_strategy('auto', budget)
+    try:
+        p.sent(1, preview_size, 0, preview=True)
+        assert p.ack(1, preview_rtt)
+        assert p.video_limit() == 4_000_000
+        e._h264(Image.new('RGB', size), (0, 0, False), start)
+        if switch is not None:
+            if switch in ('config', 'rate'):
+                e.configure_strategy('auto', 2048)
+            if switch in ('rate', 'area'):
+                next_size = size if switch == 'rate' else (1922, 1080)
+                e._h264(Image.new('RGB', next_size), (0, 0, False), start+.01)
+            if switch == 'disabled':
+                e.configure_video(False)
+            if switch == 'fast':
+                # A newly warmed 60 Hz decoder must not remain eligible
+                # for the special 2 Mbps startup estimate.
+                for i in range(148):
+                    at = start+(i+1)/60
+                    e._h264(Image.new('RGB', size), (0, 0, False), at)
+                    sample(p, i+2, at, .009, 3500)
+                assert e.video_fps == 60 and e.video_parameters[2] == 4_000_000
+                for i in range(48):
+                    sample(p, i+150, start+2.5+i/60, .074, 3500)
+                return p
+        latest = preview_rtt
+        for i in range(52):
+            # Only steady, repeated pressure should qualify. 65 ms of excess
+            # is below the normal estimator's 100 ms threshold.
+            above = (i >= 9 and scene == 'steady') or (12 <= i < 16 and scene == 'brief')
+            at = start+i/30
+            latest = max(latest+.001, at+.205+(.065 if above else 0))
+            sample(p, i+2, at, latest-at, sample_size)
+        return p
+    finally:
+        e.close()
+
+
+def test_pc_motion_can_use_a_slow_preview_and_a_full_window_of_video_receipts():
+    p = _start_pc_motion()
+    assert 1_250_000 <= p.video_limit() <= 1_500_000
+    assert not p.constrained()
+    # A new session or strategy must not inherit this ceiling.
+    p.configure_strategy('office')
+    p.configure_strategy('auto')
+    assert p.video_limit() == 4_000_000
+
+
+@pytest.mark.parametrize('case', [
+    {'preview_size': 8192}, {'preview_rtt': .23}, {'start': 6.},
+    {'scene': 'brief'}, {'scene': 'clean'}, {'sample_size': 14000}, {'sample_size': 2100},
+    {'pc': False}, {'budget': 2048}, {'size': (1922, 1080)},
+])
+def test_pc_motion_early_cap_requires_fresh_matching_evidence(case):
+    assert _start_pc_motion(**case).video_limit() == 4_000_000
+
+
+@pytest.mark.parametrize('switch', ['config', 'rate', 'area', 'disabled', 'fast'])
+def test_pc_startup_measurement_stops_when_the_initial_band_ends(switch):
+    assert _start_pc_motion(switch=switch, size=(320, 240)).video_limit() == 4_000_000
+
+
 def crowded(strategy='auto'):
     policy = AdaptivePolicy(max_fps=60)
     policy.configure_strategy(strategy)
