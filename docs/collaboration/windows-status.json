@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 44,
+  "revision": 45,
   "phase": "paused",
-  "tested_commit": "ef2c2379d98ee92e85c36351428efea0b45bd22d",
+  "tested_commit": "04aa46ce88d36212a066ddadd618248d937e4ace",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -59,9 +59,11 @@
     "Android 与 Windows 控制端移除磁盘申请。打开文件页时直接读取已开放的位置。Windows 拒绝旧申请消息并在授权变更后废止旧连接。已按 Apple r45 准备移除申请入口的兼容补丁，未改动 Apple 分支。",
     "0.13.0-rc.4。Windows 完整版与 Android v4 使用可选的 handy-mobile-regions-v1，在无损底图上显示局部视频和 JPEG 恢复区。改进连续滚动、零星动效、文字补清和延迟光标回显。PC 与 Apple 协议保持不变。",
     "0.14.0-rc.1。Windows 按接收、设备权限和诊断分组，控制端会话工具按窗口宽度排列。安卓桌面和仅显示默认横屏，输入与快捷键分组，两端统一圆润指针。安卓常规桌面支持可选的 handy-mobile-60-v1，原系统要求、电脑分辨率和 PC 画面协商保持不变。",
-    "基于 Apple 构建 39 准备 iOS 与 iPadOS 15.0 兼容补丁，包含相机扫码回退、移动界面、按地址优先直连与设备构建检查。可直接验证 iPad 连接 Windows 和安卓单独控制，不依赖 iPad 先连 Mac。"
+    "基于 Apple 构建 39 准备 iOS 与 iPadOS 15.0 兼容补丁，包含相机扫码回退、移动界面、按地址优先直连与设备构建检查。可直接验证 iPad 连接 Windows 和安卓单独控制，不依赖 iPad 先连 Mac。",
+    "Android 0.14.0-rc.2 调整横屏工具栏、快捷键、输入和全屏入口。光标尖端指向落点，大小可选三档。桌面单指停稳 180 毫秒，触控板 500 毫秒，分别提示一次系统触感和双圈。仅涉及安卓本地交互，Windows 仍为 RC 1，Apple 无需修改协议。"
   ],
   "checks": [
+    "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
     "0.14.0-rc.1 通过 1876 项 Python 测试、Java 与实际 JNI 检查。独立窗口与 Android 模拟器测试使用合成画面和模拟输入。1080p 代码页每秒约 59 至 60 次绘制，连续滚动 55.39 次，预生成全屏视频每秒 47.78 次像素更新。非物理面板实显。详见 docs/release-0.14.0-rc.1.md。",
     "Windows 合成 TLS 会话验证 Apple 39 消息与安卓鼠标同时工作。Apple 补丁双向还原、Swift 语法分析和设备脚本的 15 项用例通过。另有 1 项本地打包保护用例的符号链接步骤受 Windows 权限限制。未在本机进行 Apple 原生编译、签名或真机调试。",
     "0.13.0-rc.4 通过 1789 项 Python 测试和 Java、JNI 测试。Windows 与 Android RC 3 和 RC 4 两种新旧混合连接均完成全屏视频返回代码页的独立模拟器检查。未共享真实桌面，未修改防火墙。",
