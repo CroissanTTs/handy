@@ -203,11 +203,16 @@ struct MacFrameWindow {
             videoPaidThrough = nil
             paid = (early != nil ? max(now, earliest) : now) + charge
         }
-        // Do not permanently shift the 30 Hz clock on every slightly late
-        // wake-up. Re-anchor on a stall. ACK spacing and byte charges still win.
+        // On a clear split link, a small delta can tolerate a late wake
+        // without moving every later deadline. Never recover more than a
+        // third of one period or carry a missed frame into the next slot.
         let slip = start - earliest
-        let onTime = pipelineVideo && early == nil && earliest > 0 && slip >= 0 && slip <= period / 6
-        earliest = max((onTime ? earliest : start) + period, paid)
+        let lightDelta = moving && !video && !draining && pending.count == 1
+            && charge <= period / 4 && lastPresentationDelay < period
+        let tolerance = lightDelta ? period / 2 : period / 6
+        let onTime = pipelineVideo && early == nil && earliest > 0 && slip >= 0 && slip <= tolerance
+        let anchor = onTime ? max(earliest, start - period / 3) : start
+        earliest = max(anchor + period, paid)
         let allowCursor = early != nil || (!video && draining && charge >= 0.125)
         nextCursor = allowCursor ? now + Self.cursorInterval : nil
         if early == .cursor, edit.requested != nil, edit.bytes >= 40, edit.attempts > 0 {

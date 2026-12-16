@@ -183,6 +183,58 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertEqual(w.remaining(at: 4.05), 100000.0 / 512000, accuracy: 0.00001)
     }
 
+    func testLightSplitDeltasKeepTheirClockAfterRepeatedLateWakes() throws {
+        let period = 1.0 / Double(MacFrameWindow.fpsLimit)
+        var w = MacFrameWindow(pipelineVideo: true)
+        try w.sent(start: 1, now: 1, bytes: 1024, delta: false)
+        XCTAssertFalse(w.written(1))
+        _ = try w.acknowledge(1, at: 1.007)
+        let delays = [0.29, 0.04, 0.25, 0.31, 0.03, 0.22]
+        for i in 1...120 {
+            let planned = 1 + Double(i) * period
+            let due = planned + delays[i % delays.count] * period
+            let wait = w.remaining(at: due)
+            guard wait == 0 else { return XCTFail("Lost the original cadence on frame \(i)") }
+            try w.sent(start: due, now: due + 0.007, bytes: 700, delta: true)
+            XCTAssertTrue(w.written(w.sequence))
+            _ = try w.acknowledge(w.sequence, at: due + 0.014)
+            let next = w.remaining(at: due)
+            guard abs(next - (planned + period - due)) < 0.000001 else {
+                return XCTFail("A short late wake moved the next deadline on frame \(i)")
+            }
+        }
+    }
+
+    func testSplitCorrectionIsBoundedAndStillPaysForTheLastWrite() throws {
+        let period = 1.0 / Double(MacFrameWindow.fpsLimit)
+        func delay(_ slip: Double, split: Bool = true, ack: Double? = 0.007, size: Int = 700,
+                   video: Bool = false, encoding: Double = 0.007) throws -> Double {
+            var w = MacFrameWindow(pipelineVideo: split)
+            try w.sent(start: 1, now: 1, bytes: 1024, delta: false)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 1.007)
+            let start = 2.0
+            try w.sent(start: start, now: start, bytes: 700, delta: true)
+            _ = w.written(2)
+            if let ack { _ = try w.acknowledge(2, at: start + ack) }
+            let t = start + period * (1 + slip)
+            XCTAssertEqual(w.remaining(at: t), 0, accuracy: 0.000001)
+            try w.sent(start: t, now: t + encoding, bytes: size, delta: !video, video: video)
+            return w.remaining(at: t)
+        }
+        XCTAssertEqual(try delay(0.28), period * 0.72, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.46), period * 2 / 3, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.51), period, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.28, split: false), period, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.28, ack: nil), period, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.28, ack: period * 1.1), period, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.28, size: 24), period, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.28, size: 5000), period, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.28, video: true), period, accuracy: 0.000001)
+        XCTAssertEqual(try delay(0.46, size: 4096, encoding: 0.021),
+                       0.021 + 4096 / 512_000.0, accuracy: 0.000001)
+    }
+
     func testOneDuplicateInContinuousMotionGetsOneExtraTickOnly() throws {
         var w = MacFrameWindow(pipelineVideo: true)
         try w.sent(start: 0, now: 0, bytes: 1000, delta: false)
