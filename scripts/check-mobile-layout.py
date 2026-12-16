@@ -1,4 +1,5 @@
 """Measure the shared UIKit desktop without booting a simulator or opening a window."""
+import argparse
 import os
 from pathlib import Path
 import platform
@@ -12,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--link", action="store_true", help="run synthetic loopback pairing and recovery instead")
+    args = parser.parse_args()
     if sys.platform != "darwin":
         raise SystemExit("Requires Xcode on a Mac")
     os.chdir(ROOT)
@@ -23,6 +27,10 @@ def main():
                 "-I", support / "usr/include", "-L", support / "usr/lib"]
     core = sorted(Path("ipad/Sources/OfficeDisplayCore").glob("*.swift"))
     sources = sorted(Path("AppleApp/Handy").glob("*.swift"))
+    harness = ["scripts/touch-ui/FileFixture.swift", "scripts/UIKitLayoutCheck.swift"]
+    if args.link:
+        harness += ["-D", "HANDY_LINK_CHECK", "scripts/mobile-lab/LabShared.swift",
+                    "scripts/mobile-lab/HiddenLink.swift"]
     with tempfile.TemporaryDirectory(prefix="handy-layout-") as folder:
         out = Path(folder)
         app = out / "HandyLayoutCheck.app"
@@ -37,8 +45,13 @@ def main():
                         "-emit-module", "-emit-module-path", out / "OfficeDisplayCore.swiftmodule",
                         "-emit-object", *core, "-o", out / "OfficeDisplayCore.o"], check=True)
         subprocess.run([*compiler, "-D", "HANDY_ENTRY_CHECK", "-I", out, out / "OfficeDisplayCore.o",
-                        *sources, "scripts/touch-ui/FileFixture.swift", "scripts/UIKitLayoutCheck.swift", "-o", binary], check=True)
+                        *sources, *harness, "-o", binary], check=True)
         subprocess.run(["codesign", "--force", "--timestamp=none", "--sign", "-", app], check=True)
+        if args.link:
+            sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
+            from hidden import run_suite
+            run_suite(binary)
+            return
         subprocess.run([binary], check=True, timeout=30)
         # Also exercise the iOS 15 control and file layouts on a newer Catalyst runtime.
         subprocess.run([binary, "--ios15-layout"], check=True, timeout=30)

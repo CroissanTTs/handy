@@ -5,6 +5,25 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_hidden_link_requires_the_same_saved_host_and_correct_visible_replies(self):
+        from hidden import check_evidence
+        host = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0, ack=[[1, 5]])
+        client = dict(case='phone', runtime='hidden-catalyst', split=True, pinned=True, resumed=True,
+                      sizes=[[402, 778], [750, 382]], colors=[2, 0, 0, 0, 1, 1, 0])
+        check_evidence('phone', host, client, 7)
+        check_evidence('pad', host, dict(client, case='pad', sizes=[[834, 1153], [1210, 777]]), 7)
+        for changes in (dict(reviews=2), dict(pairs=2), dict(streams=2), dict(texts=4),
+                        dict(clicks=2), dict(incorrect=1), dict(ack=[])):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                check_evidence('phone', dict(host, **changes), client, 7)
+        for changes in (dict(case='pad'), dict(runtime='simulator'), dict(colors=[2, 0, 1]),
+                        dict(split=False), dict(pinned=False), dict(resumed=False),
+                        dict(sizes=[[402, 778], [402, 778]])):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                check_evidence('phone', host, dict(client, **changes), 7)
+        with self.assertRaises(ValueError):
+            check_evidence('phone', host, client, 6)
+
     def test_window_separates_negotiation_decode_and_two_outside_masks(self):
         from measures import region_window
         packets = [[10, 3000, 'V'], [12, 200, 'F'], [18, 128, 'V'], [19, 400, 'H'],

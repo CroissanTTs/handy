@@ -1,6 +1,22 @@
 import CryptoKit
 import Foundation
 
+#if HANDY_ENTRY_CHECK && (targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && HANDY_LINK_CHECK))
+// One process, one temporary identity. Never consult or mutate Keychain.
+enum MemoryStore: ClientDeviceStore {
+    static let key = Curve25519.Signing.PrivateKey()
+    static var saved: String?
+    static func read(_ account: String) -> Data? { account == "ed25519" ? key.rawRepresentation : nil }
+    static func identity() -> Curve25519.Signing.PrivateKey { key }
+    static func pin(_ address: String) -> String? { saved }
+    static func remember(_ address: String, fingerprint: String) throws {
+        guard address == "127.0.0.1", saved == nil else { throw LabError.invalid }
+        saved = fingerprint
+    }
+    static func forget(_ address: String) { saved = nil }
+}
+#endif
+
 enum LabError: Error { case invalid }
 
 func labClock() -> Double {

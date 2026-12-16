@@ -1,0 +1,192 @@
+// Hidden Catalyst runs only. No simulator, real display or system input.
+#if targetEnvironment(macCatalyst) && HANDY_ENTRY_CHECK && HANDY_LINK_CHECK
+import UIKit
+import SwiftUI
+import OfficeDisplayCore
+
+private struct SyntheticDesktop: View {
+    @ObservedObject var remote: Remote
+    let size: CGSize
+
+    var body: some View {
+        Desktop(remote: remote)
+            .environment(\.sizeCategory, .large)
+            .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
+            .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .frame(width: size.width, height: size.height)
+            .ignoresSafeArea()
+    }
+}
+
+@MainActor
+final class HiddenLink {
+    private var window: UIWindow?
+    private var colors: [Int] = []
+    private var sizes: [[Int]] = []
+    private(set) var step = "configuration"
+
+    private func wait(_ label: String, _ seconds: Double = 4, _ predicate: () -> Bool) async throws {
+        step = label
+        let until = labClock() + seconds
+        while !predicate() {
+            guard labClock() < until else { throw LabError.invalid }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+    }
+
+    private func show(_ remote: Remote, size: CGSize) throws -> UIView {
+        let bounds = CGRect(origin: .zero, size: size)
+        let view = SyntheticDesktop(remote: remote, size: size)
+        let host: UIHostingController<SyntheticDesktop>
+        if let window {
+            // Retain the existing controller across the size change.
+            guard let current = window.rootViewController as? UIHostingController<SyntheticDesktop>,
+                  current.rootView.remote === remote else { throw LabError.invalid }
+            window.frame = bounds
+            current.rootView = view
+            host = current
+        } else {
+            host = UIHostingController(rootView: view)
+            let hidden = UIWindow(frame: bounds)
+            hidden.rootViewController = host
+            guard let root = host.view else { throw LabError.invalid }
+            if root.superview == nil { hidden.addSubview(root) }
+            window = hidden
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+        }
+        guard let root = host.view else { throw LabError.invalid }
+        root.frame = bounds
+        root.setNeedsLayout()
+        root.layoutIfNeeded()
+        guard window?.isHidden == true, window?.isKeyWindow == false, root.bounds == bounds else { throw LabError.invalid }
+        let shape = [Int(root.bounds.width), Int(root.bounds.height)]
+        if sizes.last != shape { sizes.append(shape) }
+        return root
+    }
+
+    private func clear() {
+        if let host = window?.rootViewController {
+            host.beginAppearanceTransition(false, animated: false)
+            host.endAppearanceTransition()
+            host.view.removeFromSuperview()
+            window?.rootViewController = nil
+        }
+        window = nil
+    }
+
+    // Sample only the hidden fixture. Never treat this as a display timestamp.
+    private func marker(_ channel: Int, in root: UIView) async throws {
+        try await wait("corner \(channel) at \(Int(root.bounds.width))") {
+            root.layoutIfNeeded()
+            guard root.window === self.window,
+                  let sample = UIKitLayoutCheck.sampleCorner(in: root) else { return false }
+            let rgb = sample.rgb
+            return rgb[channel] > 155 && rgb[(channel+1)%3] < 95 && rgb[(channel+2)%3] < 95
+        }
+        colors.append(channel)
+    }
+
+    private func click(_ button: Int, _ remote: Remote, in root: UIView) async throws {
+        step = "click"
+        guard let sample = UIKitLayoutCheck.sampleCorner(in: root), remote.canInput,
+              try remote.sendDraft("Handy 端侧合成校验", generation: remote.inputGeneration)
+        else { throw LabError.invalid }
+        let send = remote.routedInput
+        send(.click(sample.x, sample.y, button, true))
+        send(.click(sample.x, sample.y, button, false))
+        try await marker(button == 1 ? 0 : 1, in: root)
+    }
+
+    func check() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let name = env["LAB_CASE"], name == "phone" || name == "pad",
+              let nonce = env["LAB_NONCE"], UUID(uuidString: nonce) != nil,
+              let leaf = env["LAB_LEAF"], let port = UInt16(env["LAB_PORT"] ?? ""), port > 1024,
+              let base = env["LAB_RUN"], let prefs = UserDefaults(suiteName: "HandyHidden."+nonce)
+        else { throw LabError.invalid }
+        let parent = URL(fileURLWithPath: base, isDirectory: true)
+        guard parent.lastPathComponent.hasPrefix("case-"),
+              parent.deletingLastPathComponent().lastPathComponent.hasPrefix("mobile-lab-"),
+              parent.path == parent.resolvingSymlinksInPath().path else { throw LabError.invalid }
+        let folder = parent.appendingPathComponent(nonce)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { prefs.removePersistentDomain(forName: "HandyHidden."+nonce) }
+
+        let portrait = name == "phone" ? CGSize(width: 402, height: 778) : CGSize(width: 834, height: 1153)
+        let landscape = name == "phone" ? CGSize(width: 750, height: 382) : CGSize(width: 1210, height: 777)
+        func model() -> Remote {
+            let client = Remote(store: MemoryStore.self, preferences: prefs, port: port)
+            client.strategy = .auto
+            client.preferDirect = true
+            client.displayRate = .kbps4096
+            client.sceneActivity(true)
+            return client
+        }
+        let remote = model()
+        defer { clear(); remote.disconnect() }
+        step = "preparation"
+        guard !remote.ready, !remote.canInput, remote.address.isEmpty, MemoryStore.saved == nil else { throw LabError.invalid }
+        remote.address = "127.0.0.1"
+        remote.togglePreferredHost()
+        guard remote.preferredHost == "127.0.0.1" else { throw LabError.invalid }
+        remote.connect()
+        try await wait("pairing", 12) { remote.code != nil }
+        guard !remote.canInput, !remote.ready, let code = remote.code else { throw LabError.invalid }
+        remote.input(.text("blocked before approval"))
+        try proof(code, nonce: nonce).write(to: folder.appendingPathComponent("proof"), options: .atomic)
+        try await wait("approval", 10) { remote.pending != nil }
+        guard remote.pending == leaf, !remote.ready else { throw LabError.invalid }
+        remote.confirm()
+        try await wait("first desktop", 20) { remote.ready && remote.frame != nil && remote.canInput }
+        guard remote.features?.macOS == true, remote.features?.splitDesktop == true, remote.features?.splitInput == true,
+              remote.features?.dictionaryTiles == true, MemoryStore.saved == leaf else { throw LabError.invalid }
+        let root = try show(remote, size: portrait)
+        try await marker(2, in: root)
+        let previous = remote.routedInput
+        try await click(1, remote, in: root)
+        let wide = try show(remote, size: landscape)
+        guard root === wide else { throw LabError.invalid }
+        try await marker(0, in: wide)
+
+        step = "open shortcuts"
+        guard remote.beginShortcuts(generation: remote.inputGeneration), remote.showingShortcuts else { throw LabError.invalid }
+        let menu = remote.inputGeneration
+        try Data().write(to: folder.appendingPathComponent("interrupt"), options: .atomic)
+        try await wait("recovery", 20) { remote.ready && remote.recovery != nil && remote.frame != nil }
+        guard remote.needsResume, !remote.canInput, remote.inputGeneration != menu,
+              !remote.showingShortcuts, remote.recovery?.interruptions == 1 else { throw LabError.invalid }
+        remote.input(.text("blocked during recovery"))
+        remote.resumeInput()
+        try await wait("resume") { remote.canInput }
+        guard !remote.sendShortcut([9], generation: menu), !remote.beginDirectTyping(generation: menu),
+              try !remote.sendDraft("stale draft", generation: menu) else { throw LabError.invalid }
+        previous(.text("stale canvas"))
+        try await marker(0, in: wide)
+        try await click(3, remote, in: wide)
+        clear()
+        remote.disconnect()
+        try await Task.sleep(nanoseconds: 320_000_000)
+
+        // Recreate the model using only private preferences and a memory identity.
+        let reopened = model()
+        defer { reopened.disconnect() }
+        step = "pinned address"
+        guard !reopened.busy, !reopened.ready, !reopened.canInput, reopened.address == "127.0.0.1",
+              reopened.preferredHost == reopened.address, reopened.devices.first == reopened.address else { throw LabError.invalid }
+        reopened.connect()
+        try await wait("saved identity", 15) { reopened.ready && reopened.frame != nil && reopened.canInput }
+        guard reopened.code == nil, reopened.pending == nil, MemoryStore.saved == leaf else { throw LabError.invalid }
+        let another = try show(reopened, size: landscape)
+        try await marker(1, in: another)
+        try await click(1, reopened, in: another)
+        try await Task.sleep(nanoseconds: 170_000_000)
+        clear()
+        reopened.disconnect()
+        try output(["case": name, "runtime": "hidden-catalyst", "split": true,
+                    "pinned": true, "resumed": true, "sizes": sizes, "colors": colors],
+                   to: folder.appendingPathComponent("mobile.json"))
+    }
+}
+#endif

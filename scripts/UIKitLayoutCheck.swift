@@ -43,12 +43,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         setbuf(stdout, nil)
+        #if HANDY_LINK_CHECK
+        Task { @MainActor in
+            let link = HiddenLink()
+            do { try await link.check(); exit(0) }
+            catch { print("Hidden link failed at", link.step); exit(1) }
+        }
+        #else
         // Let the run loop drain pending UIKit callbacks inside each fixture.
         // Running the whole suite on the main dispatch queue blocks its own callbacks.
         RunLoop.main.perform {
             do { try Self.check(); exit(0) }
             catch { print("Layout check failed", error); exit(1) }
         }
+        #endif
         return true
     }
 
@@ -499,24 +507,31 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit one direct editor survived 7 keyboard inset and rotation layouts")
     }
 
-    private static func checkCorner(in root: UIView, panel: CGRect) throws {
+    static func sampleCorner(in root: UIView) -> (area: CGRect, rgb: [UInt8], x: Int, y: Int)? {
         let bounds = root.bounds
-        guard root.window?.isHidden == true,
+        guard root.window?.isHidden == true, root.window?.isKeyWindow == false,
               let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: bounds),
               let point = viewport.position(x: 32, y: 32),
+              let coord = viewport.pixel(at: point), coord.x == 32, coord.y == 32,
+              root.hitTest(point, with: nil) is TouchCanvas,
               let pixel = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                     space: CGColorSpaceCreateDeviceRGB(),
                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let rgb = pixel.data?.assumingMemoryBound(to: UInt8.self)
-        else { throw Failure(detail: "Missing hidden desktop fixture") }
+        else { return nil }
         // Keep the same remote coordinate and threshold as MobileProbe.
         // Only render this hidden synthetic view into a one-pixel buffer.
         pixel.translateBy(x: -point.x, y: -point.y)
         root.layer.render(in: pixel)
         let corner = CGRect(origin: viewport.visibleRect.origin, size: CGSize(width: 44, height: 44))
-        guard rgb[2] > 155, rgb[0] < 95, rgb[1] < 95, !corner.intersects(panel),
-              root.hitTest(point, with: nil) is TouchCanvas else {
-            throw Failure(detail: "Obscured desktop corner \(bounds.size), panel \(panel), RGB \(rgb[0]) \(rgb[1]) \(rgb[2])")
+        return (corner, [rgb[0], rgb[1], rgb[2]], coord.x, coord.y)
+    }
+
+    private static func checkCorner(in root: UIView, panel: CGRect) throws {
+        guard let sample = sampleCorner(in: root) else { throw Failure(detail: "Corner missed the desktop") }
+        let rgb = sample.rgb
+        guard rgb[2] > 155, rgb[0] < 95, rgb[1] < 95, !sample.area.intersects(panel) else {
+            throw Failure(detail: "Obscured desktop corner \(root.bounds.size), panel \(panel), RGB \(rgb)")
         }
     }
 
