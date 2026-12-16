@@ -1,0 +1,130 @@
+"""Hidden mobile UI against an isolated reviewed Windows PC endpoint on macOS."""
+import asyncio
+from copy import copy
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+from uuid import uuid4
+
+from bridge import Bridge
+from build import ROOT, check_output_dir
+from hidden import check_evidence, finish, SIZES
+from windows_clock import match_pair, Source, temporary_peer
+
+
+def validate_events(events):
+    expected = []
+    for button in (1, 3, 1):
+        expected.append(dict(type='text', text='Handy 端侧合成校验'))
+        for down in (True, False):
+            expected.extend((dict(type='move_abs', x=32, y=32), dict(type='button', button=button, down=down)))
+    if events != expected:
+        raise ValueError('Unexpected text, pointer position or button in the synthetic input target')
+
+
+def observe(endpoint, source):
+    receiver, _, _, captures, inputs, _, _ = endpoint
+    auth, settings, acks = [], [], []
+    original_read = receiver._read
+
+    async def read(reader):
+        message = await original_read(reader)
+        if message['type'] == 'pc_auth':
+            auth.append(message['codec'])
+        elif message['type'] == 'config':
+            settings.append([message.get(k) for k in ('role', 'strategy', 'rate_kbps', 'tile_codec')])
+        elif message['type'] == 'ack':
+            acks.append(len(settings))
+        return message
+
+    def capture():
+        # Independent clock per desktop, with the marker preserved by the peer.
+        current = copy(source)
+        original = current.read
+
+        async def draw():
+            image, cursor = await original()
+            released = [m['button'] for target in inputs for m in target.events
+                        if m['type'] == 'button' and not m['down']]
+            color = {1: '#ff0000', 3: '#00ff00'}[released[-1]] if released else '#0000ff'
+            image.paste(color, (0, 0, 64, 64))
+            return image, cursor
+
+        current.read = draw
+        captures.append(current)
+        return current
+
+    receiver._read = read
+    receiver.capture_factory = capture
+    return auth, settings, acks
+
+
+async def connect(binary, endpoint, shape, rtt, kbps):
+    receiver, _, _, _, _, _, case = endpoint
+    nonce = str(uuid4())
+    mobile = case/nonce
+    leaf = hashlib.sha256((case/'host.der').read_bytes()).hexdigest()
+    async with Bridge(receiver.port, rtt, kbps) as bridge:
+        env = dict(os.environ, LAB_NONCE=nonce, LAB_LEAF=leaf, LAB_PORT=str(bridge.local),
+                   LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='1')
+        client = await asyncio.create_subprocess_exec(binary, env=env)
+        try:
+            await match_pair(endpoint, client, nonce, mobile/'proof')
+            for _ in range(800):
+                if client.returncode is not None:
+                    raise ValueError('Hidden PC client ended before recovery')
+                if (mobile/'interrupt').is_file():
+                    if len(bridge.writers) != 4 or bridge.count != 3:
+                        raise ValueError('Expected two active desktop and input streams')
+                    bridge.interrupt()
+                    break
+                await asyncio.sleep(.03)
+            else:
+                raise ValueError('Missing synthetic interruption')
+            if await asyncio.wait_for(client.wait(), timeout=40):
+                raise ValueError('Hidden PC recovery failed')
+        finally:
+            await finish(client)
+    if bridge.failed or not bridge.up.delivered or not bridge.down.delivered:
+        raise ValueError('Incomplete PC transport')
+    return json.loads((mobile/'mobile.json').read_text()), bridge.count
+
+
+def measure(binary, case, service, source, shape, rtt, kbps):
+    with temporary_peer(case, service) as endpoint:
+        auth, settings, acks = observe(endpoint, source)
+        payload, streams = asyncio.run(connect(binary, endpoint, shape, rtt, kbps))
+    _, _, _, captures, inputs, _, _ = endpoint
+    if (auth != ['pair'] + ['adaptive-v4', 'input-v1']*3 or set(acks) != {1, 2, 3}
+            or settings != [['display', 'auto', 4096, 'dict-v1']]*3
+            or len(captures) != 3 or not all(c.closed for c in captures)):
+        raise ValueError('Missing pinned sessions, split input, capture or acknowledgment evidence')
+    events = [value for target in inputs for value in target.events]
+    validate_events(events)
+    host = dict(reviews=auth.count('pair'), pairs=auth.count('pair'), streams=len(settings), ack=acks,
+                texts=sum(e['type'] == 'text' for e in events),
+                clicks=sum(e['type'] == 'button' and not e['down'] for e in events), incorrect=0)
+    check_evidence(shape, host, payload, streams, platform='windows')
+    print(f'Hidden Windows PC {shape} {rtt} ms / {kbps} kbps passed, one pair, three desktops, '
+          'three input channels, three clicks, three texts and no extra input', flush=True)
+
+
+def run_suite(binary, service):
+    from field_source import native_assets
+    tmp = ROOT/'.tmp'
+    tmp.mkdir(exist_ok=True)
+    if tmp.resolve() != tmp:
+        raise ValueError('Private lab must be local')
+    with (tmp/'mobile-lab.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with tempfile.TemporaryDirectory(dir=tmp, prefix='mobile-lab-') as directory:
+            root = check_output_dir(directory)
+            native_assets(root)
+            source = Source(root, 30)
+            for rtt, kbps in ((4, 10000), (180, 1600)):
+                for shape in SIZES:
+                    with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:
+                        measure(binary, Path(folder), service, source, shape, rtt, kbps)

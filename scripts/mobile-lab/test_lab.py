@@ -5,6 +5,52 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_windows_fixture_requires_the_two_exact_pointer_positions_per_click(self):
+        from windows_link import validate_events
+        events = []
+        for button in (1, 3, 1):
+            events.append(dict(type='text', text='Handy 端侧合成校验'))
+            for down in (True, False):
+                events += [dict(type='move_abs', x=32, y=32), dict(type='button', button=button, down=down)]
+        validate_events(events)
+        for sequence in [events[:-1], events + [events[-1]], events[:5] + events[:5] + events[10:]]:
+            with self.assertRaises(ValueError):
+                validate_events(sequence)
+        for i in range(len(events)):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                validate_events(events[:i] + [dict(type='text', text='stale')] + events[i+1:])
+
+    def test_loopback_proof_never_resolves_a_mismatched_or_ambiguous_review(self):
+        import asyncio
+        import hashlib
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import Mock
+        from windows_clock import match_pair
+        pair = Mock()
+        pair.decide.return_value = True
+        receiver = Mock(host='127.0.0.1', pc_pairs=pair, mobile_clipboard=None, fps=60, pc_split=True)
+        endpoint = receiver, None, None, [], [], None, None
+        item = dict(id='sample', address='127.0.0.1', check='synthetic')
+        with tempfile.TemporaryDirectory() as tmp:
+            proof = Path(tmp)/'proof'
+            proof.write_bytes(hashlib.sha256(b'one|synthetic').digest())
+            for rows in [[dict(item, address='example.invalid')], [dict(item, check='wrong')], [item, item]]:
+                pair.reviews.return_value = rows
+                with self.assertRaises(ValueError):
+                    asyncio.run(match_pair(endpoint, Mock(returncode=None), 'one', proof))
+            pair.reviews.return_value = [item]
+            with self.assertRaises(ValueError):
+                asyncio.run(match_pair(endpoint, Mock(returncode=None), 'old', proof))
+            for i in (3, 4):
+                endpoint[i].append('early')
+                with self.assertRaises(ValueError):
+                    asyncio.run(match_pair(endpoint, Mock(returncode=None), 'one', proof))
+                endpoint[i].clear()
+            pair.decide.assert_not_called()
+            asyncio.run(match_pair(endpoint, Mock(returncode=None), 'one', proof))
+            pair.decide.assert_called_once_with('sample', True)
+
     def test_windows_clock_keeps_pc_ack_and_decode_distinct(self):
         from measures import windows_clock
         packets = [[5, 40, 'V'], [7, 600, 'F'], [10, 1200, 'F'], [23, 900, 'F'], [23.5, 600, 'F']]
@@ -38,7 +84,11 @@ class Measurements(unittest.TestCase):
         host = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0, ack=[[1, 5]])
         client = dict(case='phone', runtime='hidden-catalyst', split=True, pinned=True, resumed=True,
                       sizes=[[402, 778], [750, 382]], colors=[2, 0, 0, 0, 1, 1, 0])
+        client['platform'] = 'macos'
         check_evidence('phone', host, client, 7)
+        check_evidence('phone', host, dict(client, platform='windows'), 7, platform='windows')
+        with self.assertRaises(ValueError):
+            check_evidence('phone', host, client, 7, platform='windows')
         check_evidence('pad', host, dict(client, case='pad', sizes=[[834, 1153], [1210, 777]]), 7)
         for changes in (dict(reviews=2), dict(pairs=2), dict(streams=2), dict(texts=4),
                         dict(clicks=2), dict(incorrect=1), dict(ack=[])):

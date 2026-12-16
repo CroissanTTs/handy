@@ -105,7 +105,10 @@ def test_ios_15_deployment_agrees_across_app_core_and_fixtures():
     values = [line.split("=")[-1].strip() for line in project.splitlines() if "IPHONEOS_DEPLOYMENT_TARGET =" in line]
     assert values == ["15.0;", "15.0;"]
     assert ".iOS(.v15)" in (root / "ipad/Package.swift").read_text(encoding="utf-8")
-    assert "-apple-ios15.0-macabi" in (root / "scripts/check-mobile-layout.py").read_text(encoding="utf-8")
+    build = (root / "scripts/mobile-lab/build.py").read_text(encoding="utf-8")
+    assert "-apple-ios15.0-macabi" in build.split("def catalyst(", 1)[1].split("\ndef ", 1)[0]
+    for file in ["scripts/check-mobile-layout.py", "scripts/check-apple-windows.py"]:
+        assert "with catalyst(link=" in (root / file).read_text(encoding="utf-8")
     smoke = (root / "scripts/check-apple.sh").read_text(encoding="utf-8")
     assert "-apple-ios15.0-simulator" in smoke and "-typecheck AppleApp/Handy/*.swift" in smoke
 

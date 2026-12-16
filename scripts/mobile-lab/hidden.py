@@ -14,11 +14,12 @@ from run import collect, load, rendezvous
 SIZES = {'phone': [[402, 778], [750, 382]], 'pad': [[834, 1153], [1210, 777]]}
 
 
-def check_evidence(shape, host, client, transports):
+def check_evidence(shape, host, client, transports, platform='macos'):
     # Pair once, then a display/input pair for each of three sessions.
     counts = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0)
     if (shape not in SIZES or transports != 7 or not host.get('ack')
             or any(host.get(k) != v for k, v in counts.items())
+            or platform not in ('macos', 'windows') or client.get('platform') != platform
             or client.get('runtime') != 'hidden-catalyst' or client.get('case') != shape
             or client.get('sizes') != SIZES[shape]
             or any(client.get(k) is not True for k in ('split', 'pinned', 'resumed'))
@@ -45,7 +46,7 @@ async def measure(folder, binary, case, shape, rtt, kbps):
         listener = await rendezvous(host, case)
         async with Bridge(listener['port'], rtt, kbps) as bridge:
             env = dict(os.environ, LAB_NONCE=nonce, LAB_LEAF=listener['leaf'], LAB_PORT=str(bridge.local),
-                       LAB_CASE=shape, LAB_RUN=str(case))
+                       LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='0')
             client = await asyncio.create_subprocess_exec(binary, env=env)
             # The same nonce proof and the same two-stream interruption as the simulator.
             pending = asyncio.create_task(collect(host, case, case/nonce, bridge, 'link'))

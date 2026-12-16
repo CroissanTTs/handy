@@ -1,5 +1,6 @@
 """One synthetic PC session on macOS, using only the reviewed Windows sender."""
 import asyncio
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -10,8 +11,6 @@ import tempfile
 from time import monotonic
 from uuid import uuid4
 
-from PIL import Image
-
 from bridge import Bridge
 from build import ROOT, check_output_dir
 from measures import windows_clock
@@ -19,6 +18,7 @@ from measures import windows_clock
 
 class Source:
     def __init__(self, root, hz):
+        from PIL import Image
         data = json.loads((root/'scene.json').read_text())
         if hz not in (30, 60) or data['icons'] < 1200:
             raise ValueError('Expected the portable code source')
@@ -96,18 +96,48 @@ class Trace:
         receiver._read, receiver._write = read, write
 
 
+@contextmanager
+def temporary_peer(path, service):
+    # The reviewed pytest fixture generates a temporary host, uses FakeInput
+    # and stops the TLS listener when the generator is resumed.
+    fixture = service.__wrapped__(path)
+    endpoint = next(fixture)
+    receiver = endpoint[0]
+    try:
+        if (receiver.host != '127.0.0.1' or not receiver.pc_split or receiver.fps != 60
+                or receiver.mobile_clipboard is not None):
+            raise ValueError('Expected only a synthetic PC service')
+        receiver.display_factory = receiver.readonly_display_factory = lambda _: Display()
+        yield endpoint
+    finally:
+        next(fixture, None)
+
+
+async def match_pair(endpoint, client, nonce, proof):
+    receiver, _, _, captures, inputs, _, _ = endpoint
+    deadline = monotonic() + 11
+    while monotonic() < deadline and client.returncode is None:
+        reviews = receiver.pc_pairs.reviews()
+        if reviews and proof.is_file():
+            item, = reviews
+            expected = hashlib.sha256((nonce+'|'+item['check']).encode()).digest()
+            if (receiver.host != '127.0.0.1' or captures or inputs or item['address'] != '127.0.0.1'
+                    or proof.is_symlink() or proof.read_bytes() != expected
+                    or not receiver.pc_pairs.decide(item['id'], True)):
+                raise ValueError('Synthetic pairing failed')
+            return
+        await asyncio.sleep(.02)
+    raise ValueError('Missing fresh synthetic proof')
+
+
 async def synthetic_trial(root, service, source):
-    receiver, _, _, captures, inputs, _, work = service
-    if (receiver.host != '127.0.0.1' or not receiver.pc_split or receiver.fps != 60
-            or receiver.mobile_clipboard is not None):
-        raise ValueError('Expected only a synthetic PC service')
+    receiver, _, _, captures, _, _, work = service
 
     def capture():
         captures.append(source)
         return source
 
     receiver.capture_factory = capture
-    receiver.display_factory = receiver.readonly_display_factory = lambda _: Display()
     trace = Trace(receiver)
     nonce = str(uuid4())
     leaf = hashlib.sha256((work/'host.der').read_bytes()).hexdigest()
@@ -116,20 +146,7 @@ async def synthetic_trial(root, service, source):
                    LAB_CLOCK_DIR=str(work), LAB_NONCE=nonce)
         client = await asyncio.create_subprocess_exec(root/'clock-sink', env=env, stderr=asyncio.subprocess.DEVNULL)
         try:
-            deadline = monotonic() + 11
-            proof = work/'proof'
-            while monotonic() < deadline and client.returncode is None:
-                reviews = receiver.pc_pairs.reviews()
-                if reviews and proof.is_file():
-                    item, = reviews
-                    expected = hashlib.sha256((nonce+'|'+item['check']).encode()).digest()
-                    if (captures or inputs or item['address'] != '127.0.0.1' or proof.read_bytes() != expected
-                            or not receiver.pc_pairs.decide(item['id'], True)):
-                        raise ValueError('Synthetic pairing failed')
-                    break
-                await asyncio.sleep(.02)
-            else:
-                raise ValueError('Missing fresh synthetic proof')
+            await match_pair(service, client, nonce, work/'proof')
             if await asyncio.wait_for(client.wait(), timeout=36) or link.failed or link.count != 3:
                 raise ValueError('Incomplete PC session')
         finally:
@@ -152,14 +169,8 @@ def measure(folder, scene, revision, service):
         if not sink.is_file() or sink.is_symlink() or sink.stat().st_uid != os.getuid():
             raise ValueError('Build the local clock sink first')
         with tempfile.TemporaryDirectory(dir=root, prefix='pc-') as tmp:
-            # The reviewed pytest fixture generates a temporary host, uses FakeInput
-            # and stops the TLS listener when the generator is resumed.
-            fixture = service.__wrapped__(Path(tmp))
-            endpoint = next(fixture)
-            try:
+            with temporary_peer(Path(tmp), service) as endpoint:
                 trace, data, link = asyncio.run(synthetic_trial(root, endpoint, source))
-            finally:
-                next(fixture, None)
             _, _, _, captures, inputs, _, _ = endpoint
             events = [v for target in inputs for v in target.events]
             if (captures != [source] or not source.closed or data.get('split') is not True

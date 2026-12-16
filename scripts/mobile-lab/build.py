@@ -1,5 +1,6 @@
 """Build a test-only local host and iOS simulator app, one compiler job at a time."""
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import platform
@@ -87,6 +88,41 @@ def sink(path, *, regions=False):
     subprocess.run([*compiler('macosx', 'macos14.0'), *flags, *sources, copy,
                     LAB/'LabShared.swift', LAB/'WindowSink.swift', LAB/'ClockSink.swift',
                     '-o', path/binary], check=True)
+
+
+@contextmanager
+def catalyst(*, link):
+    """Build an isolated UIKit harness once for the selected serial checks."""
+    if Path.cwd().resolve() != ROOT:
+        raise ValueError('Run the layout harness from the repository root')
+    sdk = Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
+    support = sdk / "System/iOSSupport"
+    compiler = ["xcrun", "swiftc", "-j", "1", "-sdk", sdk, "-target", platform.machine() + "-apple-ios15.0-macabi",
+                "-parse-as-library", "-whole-module-optimization", "-Fsystem", support / "System/Library/Frameworks",
+                "-I", support / "usr/include", "-L", support / "usr/lib"]
+    core = sorted(Path("ipad/Sources/OfficeDisplayCore").glob("*.swift"))
+    sources = sorted(Path("AppleApp/Handy").glob("*.swift"))
+    harness = ["scripts/touch-ui/FileFixture.swift", "scripts/UIKitLayoutCheck.swift"]
+    if link:
+        harness += ["-D", "HANDY_LINK_CHECK", "scripts/mobile-lab/LabShared.swift",
+                    "scripts/mobile-lab/HiddenLink.swift"]
+    with tempfile.TemporaryDirectory(prefix="handy-layout-") as folder:
+        out = Path(folder)
+        app = out / "HandyLayoutCheck.app"
+        binary = app / "Contents/MacOS/HandyLayoutCheck"
+        binary.parent.mkdir(parents=True)
+        info = dict(CFBundleName=binary.name, CFBundleExecutable=binary.name, CFBundleVersion="1",
+                    CFBundleIdentifier="org.lanremote.handy.tests.layout", CFBundleShortVersionString="1",
+                    CFBundlePackageType="APPL", LSUIElement=True, UIApplicationSupportsIndirectInputEvents=True,
+                    UIDeviceFamily=[2], LSMinimumSystemVersion="13.0")
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        subprocess.run([*compiler, "-enable-testing", "-module-name", "OfficeDisplayCore",
+                        "-emit-module", "-emit-module-path", out / "OfficeDisplayCore.swiftmodule",
+                        "-emit-object", *core, "-o", out / "OfficeDisplayCore.o"], check=True)
+        subprocess.run([*compiler, "-D", "HANDY_ENTRY_CHECK", "-I", out, out / "OfficeDisplayCore.o",
+                        *sources, *harness, "-o", binary], check=True)
+        subprocess.run(["codesign", "--force", "--timestamp=none", "--sign", "-", app], check=True)
+        yield binary
 
 
 def mobile(path, core=True):

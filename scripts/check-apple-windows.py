@@ -73,12 +73,14 @@ def main():
                         help="check 0.14 RC 1 using the PC paths, without Android-only negotiation")
     checks.add_argument("--rc14-mobile", type=Path, metavar="LAB",
                         help="run the mobile PC client against the reviewed 0.14 receiver on loopback")
+    checks.add_argument("--rc14-link", action="store_true",
+                        help="check hidden Catalyst pairing and recovery on the 0.14 PC paths")
     checks.add_argument("--rc14-clock", nargs=2, metavar=("LAB", "SCENE"),
                         help="measure one 0.14 PC sender on macOS with portable coding or source60")
     args = parser.parse_args()
     if args.rc14_clock and args.rc14_clock[1] not in ("coding", "source60"):
         parser.error("--rc14-clock needs a lab directory and coding or source60")
-    if args.rc14_mobile is not None or args.rc14_clock:
+    if args.rc14_mobile is not None or args.rc14_clock or args.rc14_link:
         args.rc14 = True
     pc_media = args.rc4 or args.rc14
     local_files = args.rc3 or pc_media
@@ -140,9 +142,15 @@ def main():
         for module in modules:
             if not Path(module.__file__).resolve().is_relative_to(peer):
                 raise RuntimeError("Unexpected receiver source")
-        if args.rc14_clock:
+        if args.rc14_clock or args.rc14_link:
             sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
             try:
+                if args.rc14_link:
+                    from build import catalyst
+                    from windows_link import run_suite
+                    with catalyst(link=True) as binary:
+                        run_suite(binary, test_office_server.service)
+                    return 0
                 from windows_clock import measure
                 folder, scene = args.rc14_clock
                 measure(Path(folder), scene, reviewed, test_office_server.service)

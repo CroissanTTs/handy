@@ -140,7 +140,8 @@ final class HiddenLink {
         guard remote.pending == leaf, !remote.ready else { throw LabError.invalid }
         remote.confirm()
         try await wait("first desktop", 20) { remote.ready && remote.frame != nil && remote.canInput }
-        guard remote.features?.macOS == true, remote.features?.splitDesktop == true, remote.features?.splitInput == true,
+        let windows = env["LAB_WINDOWS"] == "1"
+        guard remote.features?.macOS == !windows, remote.features?.splitDesktop == true, remote.features?.splitInput == true,
               remote.features?.dictionaryTiles == true, MemoryStore.saved == leaf else { throw LabError.invalid }
         let root = try show(remote, size: portrait)
         try await marker(2, in: root)
@@ -177,7 +178,9 @@ final class HiddenLink {
               reopened.preferredHost == reopened.address, reopened.devices.first == reopened.address else { throw LabError.invalid }
         reopened.connect()
         try await wait("saved identity", 15) { reopened.ready && reopened.frame != nil && reopened.canInput }
-        guard reopened.code == nil, reopened.pending == nil, MemoryStore.saved == leaf else { throw LabError.invalid }
+        guard reopened.code == nil, reopened.pending == nil, MemoryStore.saved == leaf,
+              reopened.features?.macOS == !windows, reopened.features?.splitInput == true,
+              reopened.features?.dictionaryTiles == true else { throw LabError.invalid }
         let another = try show(reopened, size: landscape)
         try await marker(1, in: another)
         try await click(1, reopened, in: another)
@@ -185,7 +188,8 @@ final class HiddenLink {
         clear()
         reopened.disconnect()
         try output(["case": name, "runtime": "hidden-catalyst", "split": true,
-                    "pinned": true, "resumed": true, "sizes": sizes, "colors": colors],
+                    "platform": windows ? "windows" : "macos", "pinned": true, "resumed": true,
+                    "sizes": sizes, "colors": colors],
                    to: folder.appendingPathComponent("mobile.json"))
     }
 }
