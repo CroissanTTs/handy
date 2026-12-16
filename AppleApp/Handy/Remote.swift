@@ -35,7 +35,13 @@ struct RemoteInputContext {
     private(set) var actionToken: UUID?
     private(set) var actionPage = RemoteActionPage.recipes
     private(set) var directMode: PCMode?
+    private(set) var shortcutMode: PCMode?
     private(set) var fullPad = false
+
+    mutating func beginShortcuts(mode: PCMode) {
+        reset()
+        shortcutMode = mode
+    }
 
     mutating func beginFullPad() {
         reset()
@@ -47,6 +53,7 @@ struct RemoteInputContext {
         actionToken = nil
         actionPage = .recipes
         self.directMode = directMode
+        shortcutMode = nil
         fullPad = false
     }
 
@@ -150,6 +157,13 @@ final class Remote: ObservableObject {
     @Published var mode = PCMode.desktop
     @Published var strategy = PCStrategy.office
     @Published var displayRate = PCDisplayRate.kbps4096
+    #if os(iOS)
+    @Published var pointerSize: PCMobilePointerSize = .standard {
+        didSet { preferences.set(pointerSize.rawValue, forKey: "mobilePointerSize") }
+    }
+    #else
+    let pointerSize = PCMobilePointerSize.standard
+    #endif
     @Published var autoReconnect = true
     @Published var recovery: PCRecoveryReport?
     @Published var features: PCFeatures?
@@ -177,11 +191,13 @@ final class Remote: ObservableObject {
     var typingDirectly: Bool { routing.directMode != nil }
     private var interactive: Bool { supportsInput && !inputPaused && !adjustingZoom }
     var usingFullPad: Bool { routing.fullPad }
-    var canInput: Bool { interactive && !typingDirectly && !usingFullPad }
+    var showingShortcuts: Bool { routing.shortcutMode != nil }
+    private var normalControls: Bool { !typingDirectly && !usingFullPad && !showingShortcuts }
+    var canInput: Bool { interactive && normalControls }
     private var currentTarget: Bool { foreground && fileTarget == nil && target == address && session != nil }
     private var acceptsInput: Bool { canInput && currentTarget }
     var needsResume: Bool { supportsInput && inputPaused }
-    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom && !typingDirectly && !usingFullPad }
+    var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom && normalControls }
     @Published private(set) var isTemporary = false
     @Published private(set) var diagnostics: [Milestone] = []
     @Published private(set) var comparison: [PCCheckAttempt] = []
@@ -216,7 +232,7 @@ final class Remote: ObservableObject {
     @Published private(set) var adjustingZoom = false
     @Published var frame: PCFrame? {
         didSet {
-            if (adjustingZoom || desktopZoom.scale > 1 || typingDirectly || usingFullPad),
+            if (adjustingZoom || desktopZoom.scale > 1 || !normalControls),
                oldValue?.image.width != frame?.image.width || oldValue?.image.height != frame?.image.height {
                 adjustingZoom = false
                 desktopZoom = DesktopZoom()
@@ -269,6 +285,10 @@ final class Remote: ObservableObject {
         self.preferences = preferences
         self.port = port
         self.limits = limits
+        #if os(iOS)
+        if let raw = preferences.object(forKey: "mobilePointerSize") as? Int,
+           let choice = PCMobilePointerSize(rawValue: raw) { _pointerSize = Published(initialValue: choice) }
+        #endif
         // An address is only a form default. Never load credentials or dial on launch.
         devices = []
         preferredHost = nil
@@ -672,7 +692,7 @@ final class Remote: ObservableObject {
     @discardableResult
     func beginZoom(generation: UUID) -> Bool {
         guard generation == inputGeneration, ready, foreground, session != nil, target == address,
-              mode.displays, frame != nil, !adjustingZoom, !needsResume, !typingDirectly, !usingFullPad,
+              mode.displays, frame != nil, !adjustingZoom, !needsResume, normalControls,
               actionToken == nil, fileTarget == nil else { return false }
         releaseInputs()
         adjustingZoom = true
@@ -701,7 +721,7 @@ final class Remote: ObservableObject {
     }
 
     var canChangeDisplayRate: Bool {
-        ready && !adjustingZoom && !typingDirectly && !usingFullPad && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
+        ready && !adjustingZoom && normalControls && !isTemporary && mode.displays && frame != nil && (mode == .view || !inputPaused)
             && features?.canReconfigure == true && actionToken == nil && fileTarget == nil
     }
 
@@ -750,6 +770,32 @@ final class Remote: ObservableObject {
     }
 
     #if os(iOS)
+    /// The shortcut tray owns a separate interval, like direct typing. Opening
+    /// and folding it invalidate the canvas and keyboard callbacks behind it.
+    @discardableResult
+    func beginShortcuts(generation: UUID) -> Bool {
+        guard generation == inputGeneration, acceptsInput, !isTemporary, actionToken == nil,
+              mode == .desktop || mode == .control else { return false }
+        session?.releaseInputs()
+        routing.beginShortcuts(mode: mode)
+        return true
+    }
+
+    func endShortcuts(generation: UUID) {
+        guard showingShortcuts, generation == inputGeneration else { return }
+        releaseInputs()
+    }
+
+    @discardableResult
+    func sendShortcut(_ keys: [Int], generation: UUID) -> Bool {
+        guard generation == inputGeneration, routing.shortcutMode == mode, interactive,
+              currentTarget, !isTemporary, actionToken == nil, let session,
+              (1...5).contains(keys.count), Set(keys).count == keys.count,
+              keys.allSatisfy({ (1...254).contains($0) }) else { return false }
+        PCKeys.chord(keys).forEach(session.input)
+        return true
+    }
+
     @discardableResult
     func beginFullPad(generation: UUID) -> Bool {
         guard generation == inputGeneration, acceptsInput, actionToken == nil,

@@ -1,0 +1,218 @@
+import SwiftUI
+import OfficeDisplayCore
+
+/// Keep shortcut names and the actual wire keys together for both Apple clients.
+private struct RemoteShortcut: Identifiable {
+    let id, title, hint: String
+    let keys: [Int]
+
+    init(_ id: String, _ title: String, _ hint: String, _ keys: [Int]) {
+        self.id = id
+        self.title = title
+        self.hint = hint
+        self.keys = keys
+    }
+
+    static func common(mac: Bool) -> [Self] {
+        let key = mac ? "⌘" : "Ctrl+"
+        let modifier = mac ? 91 : 17
+        return [
+            Self("copy", "远端复制", key + "C", [modifier, 67]),
+            Self("paste", "远端粘贴", key + "V", [modifier, 86]),
+            Self("undo", "撤销", key + "Z", [modifier, 90]),
+            Self("save", "保存", key + "S", [modifier, 83]),
+            Self("switch", mac ? "切换应用" : "切换窗口", mac ? "⌘Tab" : "Alt+Tab", [mac ? 91 : 18, 9]),
+            mac ? Self("search", "系统搜索", "⌘Space", [91, 32]) : Self("desktop", "显示桌面", "Win+D", [91, 68])
+        ]
+    }
+
+    static let explorer = Self("explorer", "文件资源管理器", "Win+E", [91, 69])
+    static let arrows = ["←", "↑", "→", "↓"]
+}
+
+#if os(macOS)
+struct RemoteShortcutItems: View {
+    private let mac: Bool
+    private let send: (PCInput) -> Void
+
+    init(remote: Remote) {
+        mac = remote.features?.macOS == true
+        // A menu can outlive the session in which it was opened.
+        send = remote.routedInput
+    }
+
+    var body: some View {
+        ForEach(RemoteShortcut.common(mac: mac)) { item in
+            Button(item.title + "  " + item.hint) { PCKeys.chord(item.keys).forEach(send) }
+        }
+        if !mac {
+            let item = RemoteShortcut.explorer
+            Button(item.title + "  " + item.hint) { PCKeys.chord(item.keys).forEach(send) }
+        }
+        Button("回车") { PCKeys.chord([13]).forEach(send) }
+        Button("退格") { PCKeys.chord([8]).forEach(send) }
+        Button("Esc") { PCKeys.chord([27]).forEach(send) }
+        Section("方向键") {
+            ForEach(37...40, id: \.self) { code in
+                Button(RemoteShortcut.arrows[code - 37]) { PCKeys.chord([code]).forEach(send) }
+            }
+        }
+    }
+}
+#elseif os(iOS)
+struct MobileShortcutPanel: View {
+    @ObservedObject var remote: Remote
+    let generation: UUID
+    @State private var keys = false
+    @State private var modifiers: Set<Int> = []
+    @Environment(\.sizeCategory) private var textSize
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+    private var mac: Bool { remote.features?.macOS == true }
+    private let modifierOrder = [17, 18, 16, 91]
+
+    var body: some View {
+        GeometryReader { area in
+            let width = min(380, max(0, area.size.width - 16))
+            let large = textSize.isAccessibilityCategory
+            VStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    section("常用", selected: !keys) { selectKeys(false) }
+                    section("按键", selected: keys) { selectKeys(true) }
+                    section("组合") {
+                        guard generation == remote.inputGeneration, remote.showingShortcuts else { return }
+                        remote.endShortcuts(generation: generation)
+                        remote.beginActions(generation: remote.inputGeneration)
+                    }
+                    Button { remote.endShortcuts(generation: generation) } label: {
+                        Image(systemName: "chevron.up")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("收起快捷键")
+                    .measuredForLayoutCheck("shortcutClose")
+                }
+                ScrollView {
+                    if keys {
+                        keyGrid(width: width, large: large)
+                    } else {
+                        commonGrid(columns: large ? 1 : (width < 280 || textSize > .extraLarge ? 2 : 3))
+                        if !mac { explorerButton.padding(.top, 6) }
+                    }
+                }
+                .id(keys)
+            }
+            .padding(8)
+            .buttonStyle(.plain)
+            .frame(width: width, height: min(large || keys ? 392 : (mac ? 194 : 256), max(0, area.size.height - 16)))
+            .handyPanel(16)
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+    }
+
+    private func section(_ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title).font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.65)
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .foregroundStyle(selected ? palette.onAccent : palette.accent)
+        .background(selected ? palette.accent : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func selectKeys(_ next: Bool) {
+        modifiers.removeAll()
+        keys = next
+    }
+
+    private func commonGrid(columns: Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+            ForEach(RemoteShortcut.common(mac: mac)) { item in
+                Button { remote.sendShortcut(item.keys, generation: generation) } label: {
+                    VStack(spacing: 2) {
+                        Text(verbatim: item.title).font(.callout.weight(.semibold))
+                        Text(verbatim: item.hint).font(.caption.monospaced()).foregroundStyle(palette.muted)
+                    }
+                    .lineLimit(2).minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(palette.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(verbatim: item.title + " " + item.hint))
+                .accessibilityIdentifier("shortcut." + item.id)
+                .measuredForLayoutCheck("shortcut." + item.id)
+            }
+        }
+    }
+
+    private var explorerButton: some View {
+        let item = RemoteShortcut.explorer
+        return Button { remote.sendShortcut(item.keys, generation: generation) } label: {
+            HStack {
+                Label(item.title, systemImage: "folder").font(.callout.weight(.medium))
+                Spacer(minLength: 4)
+                Text(verbatim: item.hint).font(.caption.monospaced()).foregroundStyle(palette.muted)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 48)
+            .background(palette.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(verbatim: item.title + " " + item.hint))
+        .accessibilityIdentifier("shortcut." + item.id)
+    }
+
+    private func keyGrid(width: CGFloat, large: Bool) -> some View {
+        VStack(spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: large ? 2 : 4), spacing: 4) {
+                ForEach(modifierOrder, id: \.self) { code in
+                    section(modifierName(code), selected: modifiers.contains(code)) {
+                        if !modifiers.insert(code).inserted { modifiers.remove(code) }
+                    }
+                    .accessibilityIdentifier("shortcut.modifier.\(code)")
+                    .accessibilityHint("只与下一次按键组合")
+                }
+            }
+            Text("修饰键只用于下一次按键").font(.caption).foregroundStyle(palette.muted)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4),
+                                     count: large ? 2 : (width < 316 ? 4 : 5)), spacing: 4) {
+                ForEach([27, 9, 13, 8, 46, 37, 38, 40, 39, 32] + Array(112...123), id: \.self) { code in
+                    Button {
+                        let chord = modifierOrder.filter { modifiers.contains($0) } + [code]
+                        modifiers.removeAll()
+                        remote.sendShortcut(chord, generation: generation)
+                    } label: {
+                        Text(verbatim: keyName(code)).font(.callout).lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(palette.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("shortcut.key.\(code)")
+                }
+            }
+        }
+    }
+
+    private func modifierName(_ code: Int) -> String {
+        switch code {
+        case 17: return "Ctrl"
+        case 18: return mac ? "⌥" : "Alt"
+        case 16: return "Shift"
+        default: return mac ? "⌘" : "Win"
+        }
+    }
+
+    private func keyName(_ code: Int) -> String {
+        switch code {
+        case 27: return "Esc"
+        case 9: return "Tab"
+        case 13: return "回车"
+        case 8: return "退格"
+        case 46: return "删除"
+        case 32: return "空格"
+        case 37...40: return RemoteShortcut.arrows[code - 37]
+        default: return "F\(code - 111)"
+        }
+    }
+}
+#endif

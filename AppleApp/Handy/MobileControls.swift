@@ -16,9 +16,11 @@ struct MobileControls<Stats: View, Sender: View>: View {
     let statistics: Stats
     let textSender: Sender
     var focusDraft: (UUID) -> Void = { _ in }
+    var editingDraft = false
     @State var expanded = true
     @State var showStatistics = false
     @State var showPad = false
+    @State private var showDraft = false
     @State var detailsHeight: CGFloat? = nil
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
@@ -27,10 +29,37 @@ struct MobileControls<Stats: View, Sender: View>: View {
         remote.canInput && remote.actionToken == nil && remote.fileTarget == nil
     }
 
+    private var quickEnabled: Bool {
+        #if os(iOS)
+        canSend && !remote.isTemporary && (!expanded || !editingDraft)
+        #else
+        false
+        #endif
+    }
+
+    private var compactDesktop: Bool {
+        #if os(iOS)
+        remote.mode == .desktop && !showStatistics && !showDraft && textSize <= .extraLarge
+        #else
+        false
+        #endif
+    }
+
+    private var hasCursorMenu: Bool {
+        #if os(iOS)
+        remote.mode.displays && remote.frame != nil && !remote.isTemporary
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         #if os(iOS)
         if remote.usingFullPad {
             fullPad
+        } else if remote.showingShortcuts {
+            MobileShortcutPanel(remote: remote, generation: remote.inputGeneration)
+                .id(remote.inputGeneration)
         } else if remote.typingDirectly {
             DirectTypingPanel(remote: remote, generation: remote.inputGeneration)
                 .id(remote.inputGeneration)
@@ -51,9 +80,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
     private var controls: some View {
         GeometryReader { proxy in
             let layout = PCMobileLayout(size: proxy.size, expanded: expanded,
-                                        pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)))
+                                        pad: canSend && (remote.mode == .control || (remote.mode == .desktop && showPad)),
+                                        reserveExpandedInput: quickEnabled, compactDesktop: compactDesktop)
             #if os(iOS)
-            if let box = layout.inputButton, canSend && !remote.isTemporary {
+            if let box = layout.inputButton, quickEnabled {
                 inputMenu(size: box.size, generation: remote.inputGeneration)
                     .measuredForLayoutCheck("quickInput")
                     .position(x: box.midX, y: box.midY)
@@ -67,10 +97,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     .position(x: pad.midX, y: pad.midY)
             }
             VStack(alignment: .trailing, spacing: 4) {
-                toolbar(width: layout.panel.width, hasPad: layout.pad != nil)
+                toolbar(width: layout.panel.width, hasPad: layout.pad != nil, singleRow: layout.singleRow)
                     .measuredForLayoutCheck("toolbar")
-                if expanded {
-                    fittedDetails
+                if expanded && !layout.singleRow {
+                    fittedDetails(inlineInput: quickEnabled && layout.inputButton == nil, foldDraft: layout.foldDraft)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
                 }
@@ -82,19 +112,21 @@ struct MobileControls<Stats: View, Sender: View>: View {
             .position(x: layout.panel.midX, y: layout.panel.midY)
         }
         .coordinateSpace(name: "mobileRoot")
+        .tint(palette.accent)
+        .onChange(of: editingDraft) { active in if active { showDraft = true } }
     }
 
-    @ViewBuilder private var fittedDetails: some View {
+    @ViewBuilder private func fittedDetails(inlineInput: Bool, foldDraft: Bool) -> some View {
         if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
             ViewThatFits(in: .vertical) {
-                details.fixedSize(horizontal: false, vertical: true)
-                ScrollView { details }
+                details(inlineInput: inlineInput, foldDraft: foldDraft).fixedSize(horizontal: false, vertical: true)
+                ScrollView { details(inlineInput: inlineInput, foldDraft: foldDraft) }
             }
         } else {
             // Keep menu space scrollable over a keyboard, without blocking the
             // entire right side of a tall iPad when only one row is visible.
             ScrollView {
-                details.fixedSize(horizontal: false, vertical: true)
+                details(inlineInput: inlineInput, foldDraft: foldDraft).fixedSize(horizontal: false, vertical: true)
                     .background {
                         GeometryReader { area in
                             Color.clear.preference(key: DetailsHeight.self, value: area.size.height)
@@ -108,18 +140,18 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
     }
 
-    private func toolbar(width: CGFloat, hasPad: Bool) -> some View {
+    private func toolbar(width: CGFloat, hasPad: Bool, singleRow: Bool) -> some View {
         // Keep every action 44 pt, including at the split-view breakpoint.
         // Count the actual buttons, never reserve space for unavailable actions.
         let tools = 3 + (canSend && !remote.isTemporary ? 1 : 0)
-            + (canSend && remote.mode == .desktop ? 1 : 0) + (remote.canOpenFiles ? 1 : 0)
-        let room = width - 44 * CGFloat(tools)
+            + (canSend && remote.mode == .desktop ? 1 : 0) + (hasCursorMenu || remote.canOpenFiles ? 1 : 0)
+        let room = width - 44 * CGFloat(tools) - (singleRow ? 252 : 0)
         return HStack(spacing: 0) {
             if expanded {
                 if canSend && remote.mode == .desktop && room >= 30 {
                     let mode = hasPad ? "直接触摸和浮动触控板" : "直接触摸"
                     let short = hasPad ? "触摸\n触控板" : "直接\n触摸"
-                    Text(verbatim: room >= 68 ? (hasPad ? "触摸＋触控板" : mode) : short)
+                    Text(verbatim: room >= 64 ? (hasPad ? "触摸＋触控板" : mode) : short)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.accent)
                         .lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
@@ -129,6 +161,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                         .accessibilityIdentifier("desktop.pointingMode")
                         .measuredForLayoutCheck("pointingMode")
                 }
+                if singleRow { secondaryTools(singleRow: true) }
                 if canSend && !remote.isTemporary {
                     tool(remote.canExchangeClipboard ? "组合、语音与剪贴板" : "组合与语音", icon: "waveform") { _ = remote.beginActions() }
                         .accessibilityIdentifier("desktop.actions")
@@ -137,17 +170,30 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 if canSend && remote.mode == .desktop {
                     tool("触控板", icon: showPad ? "hand.draw.fill" : "hand.draw") { showPad.toggle() }
                 }
+                #if os(iOS)
+                if hasCursorMenu {
+                    moreMenu(generation: remote.inputGeneration)
+                        .measuredForLayoutCheck("more")
+                } else if remote.canOpenFiles {
+                    tool("文件传输", icon: "folder") { remote.openFiles() }
+                }
+                #else
                 if remote.canOpenFiles {
                     tool("文件传输", icon: "folder") { remote.openFiles() }
                 }
+                #endif
                 tool("统计", icon: showStatistics ? "chart.bar.fill" : "chart.bar") { showStatistics.toggle() }
                 Button(role: .destructive) { remote.disconnect() } label: {
                     Label("断开", systemImage: "xmark.circle").labelStyle(.iconOnly)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("断开")
+                .foregroundStyle(palette.warning)
             }
-            Button { expanded.toggle() } label: {
+            Button {
+                if expanded { showDraft = false }
+                expanded.toggle()
+            } label: {
                 Group {
                     if expanded {
                         Image(systemName: "chevron.right")
@@ -175,7 +221,61 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .accessibilityLabel(Text(verbatim: title))
     }
 
-    private var details: some View {
+    private func secondaryTools(singleRow: Bool) -> some View {
+        HStack(spacing: singleRow ? 0 : 8) {
+            if remote.mode.displays {
+                fitButton(iconOnly: singleRow)
+                if remote.frame != nil && !remote.needsResume {
+                    let generation = remote.inputGeneration
+                    tool(remote.desktopZoom.scale > 1 ? "调整缩放" : "放大画面",
+                         icon: remote.desktopZoom.scale > 1 ? "magnifyingglass.circle.fill" : "plus.magnifyingglass") {
+                        remote.beginZoom(generation: generation)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("desktop.zoom")
+                    .accessibilityHint("暂停远端操作，在本机缩放和移动画面")
+                    .measuredForLayoutCheck("zoom")
+                }
+            }
+            #if os(iOS)
+            if canSend && (remote.mode == .desktop || remote.mode == .control) {
+                let generation = remote.inputGeneration
+                tool("全屏触控板", icon: "hand.tap") {
+                    remote.beginFullPad(generation: generation)
+                }
+                .accessibilityIdentifier("desktop.fullPad")
+                .accessibilityHint("在整个窗口滑动光标，轻点左键，双指轻点右键")
+                .buttonStyle(.plain)
+                .measuredForLayoutCheck("fullPadStart")
+            }
+            #endif
+            if canSend && !remote.isTemporary && remote.mode != .text {
+                #if os(iOS)
+                HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
+                                       send: remote.routedInput)
+                    .id(remote.inputGeneration)
+                    .frame(width: 56, height: 44)
+                    .handyHelp("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
+                let generation = remote.inputGeneration
+                Button {
+                    remote.beginShortcuts(generation: generation)
+                } label: {
+                    Text("快捷键").font(.callout.weight(.medium))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(width: singleRow ? 64 : 52, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("常用操作、按键与组合")
+                .measuredForLayoutCheck("shortcuts")
+                #else
+                Menu("快捷键") { RemoteShortcutItems(remote: remote) }.fixedSize()
+                #endif
+            }
+        }
+    }
+
+    private func details(inlineInput: Bool, foldDraft: Bool) -> some View {
         VStack(alignment: .trailing, spacing: 8) {
             if remote.needsResume {
                 Button(remote.isTemporary ? "确认是测试图，启用操作" : "已重连，继续控制") { remote.resumeInput() }
@@ -187,52 +287,25 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 Label("仅查看", systemImage: "eye").font(.caption)
             }
             if remote.mode.displays || (canSend && remote.mode == .control) {
-                HStack {
-                    if remote.mode.displays {
-                        fitButton
-                        if remote.frame != nil && !remote.needsResume {
-                            let generation = remote.inputGeneration
-                            tool(remote.desktopZoom.scale > 1 ? "调整缩放" : "放大画面",
-                                 icon: remote.desktopZoom.scale > 1 ? "magnifyingglass.circle.fill" : "plus.magnifyingglass") {
-                                remote.beginZoom(generation: generation)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("desktop.zoom")
-                            .accessibilityHint("暂停远端操作，在本机缩放和移动画面")
-                            .measuredForLayoutCheck("zoom")
-                        }
-                    }
-                    #if os(iOS)
-                    if canSend && (remote.mode == .desktop || remote.mode == .control) {
-                        let generation = remote.inputGeneration
-                        tool("全屏触控板", icon: "hand.tap") {
-                            remote.beginFullPad(generation: generation)
-                        }
-                        .accessibilityIdentifier("desktop.fullPad")
-                        .accessibilityHint("在整个窗口滑动光标，轻点左键，双指轻点右键")
-                        .buttonStyle(.plain)
-                        .measuredForLayoutCheck("fullPadStart")
-                    }
-                    #endif
-                    if canSend && !remote.isTemporary && remote.mode != .text {
-                        #if os(iOS)
-                        HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
-                                               send: remote.routedInput)
-                            .id(remote.inputGeneration)
-                            .frame(width: 44, height: 44)
-                            .handyHelp("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
-                        #endif
-                        Menu("快捷键") { RemoteShortcutItems(remote: remote) }.fixedSize()
-                    }
-                }
+                secondaryTools(singleRow: false)
             }
-            if canSend {
+            if canSend && !foldDraft {
                 if remote.isTemporary {
                     HStack {
                         Button("测试按键") { remote.chord([65]) }
                         Button("测试文字") { remote.input(.text("Handy test")) }
                     }
-                } else { textSender.measuredForLayoutCheck("sender") }
+                } else {
+                    HStack(spacing: 4) {
+                        textSender.measuredForLayoutCheck("sender")
+                        #if os(iOS)
+                        if inlineInput {
+                            inputMenu(size: CGSize(width: 48, height: 48), generation: remote.inputGeneration)
+                                .measuredForLayoutCheck("quickInput")
+                        }
+                        #endif
+                    }
+                }
             }
             if showStatistics { statistics }
         }
@@ -243,6 +316,36 @@ struct MobileControls<Stats: View, Sender: View>: View {
     #if os(iOS)
     @State private var legacyInput: UUID?
     @Environment(\.sizeCategory) private var textSize
+
+    private func moreMenu(generation: UUID) -> some View {
+        Menu {
+            Menu("光标大小") {
+                ForEach(PCMobilePointerSize.allCases, id: \.self) { size in
+                    Button {
+                        guard generation == remote.inputGeneration else { return }
+                        remote.pointerSize = size
+                    } label: {
+                        if size == remote.pointerSize {
+                            Label(size.title, systemImage: "checkmark")
+                        } else { Text(verbatim: size.title) }
+                    }
+                }
+            }
+            if remote.canOpenFiles {
+                Button {
+                    guard generation == remote.inputGeneration else { return }
+                    remote.openFiles()
+                } label: {
+                    Label("文件传输", systemImage: "folder")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("更多")
+        .accessibilityValue(Text(verbatim: remote.pointerSize.title))
+        .accessibilityIdentifier("desktop.more")
+    }
 
     private func inputMenu(size: CGSize, generation: UUID) -> some View {
         Group {
@@ -270,6 +373,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .accessibilityLabel("输入")
         .accessibilityHint("虚拟键盘、批量输出或语音输入")
         .accessibilityIdentifier("desktop.quickInput")
+        .buttonStyle(.plain)
         .onChange(of: generation) { _ in legacyInput = nil }
         .onDisappear { legacyInput = nil }
     }
@@ -302,6 +406,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
         Button {
             guard let key = remote.prepareBatch(generation: generation) else { return }
             showStatistics = false
+            showDraft = true
             focusDraft(key)
             expanded = true
         } label: {
@@ -380,7 +485,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 
-    private var fitButton: some View {
+    private func fitButton(iconOnly: Bool) -> some View {
         Button {
             // Stop the old gesture before switching both the image and the touch map.
             remote.releaseInputs()
@@ -388,7 +493,10 @@ struct MobileControls<Stats: View, Sender: View>: View {
         } label: {
             let title = stretch ? "恢复等比" : "铺满窗口"
             let icon = stretch ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
-            if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
+            if iconOnly {
+                Image(systemName: icon).accessibilityLabel(Text(verbatim: title))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            } else if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
                 ViewThatFits(in: .horizontal) {
                     Label(title, systemImage: icon).fixedSize()
                     Image(systemName: icon).accessibilityLabel(title)
@@ -403,6 +511,16 @@ struct MobileControls<Stats: View, Sender: View>: View {
 }
 
 #if os(iOS)
+private extension PCMobilePointerSize {
+    var title: String {
+        switch self {
+        case .fine: return "精细（小）"
+        case .standard: return "标准"
+        case .prominent: return "醒目（大）"
+        }
+    }
+}
+
 private struct FullPadControls: View {
     let finish: () -> Void
     @State private var hints = true
@@ -433,31 +551,6 @@ private struct FullPadControls: View {
     }
 }
 #endif
-
-struct RemoteShortcutItems: View {
-    @ObservedObject var remote: Remote
-
-    var body: some View {
-        let mac = remote.features?.macOS == true
-        let modifier = mac ? 91 : 17
-        let key = mac ? "⌘" : "Ctrl+"
-        Group {
-            Button("远端复制  \(key)C") { remote.chord([modifier, 67]) }
-            Button("远端粘贴  \(key)V") { remote.chord([modifier, 86]) }
-            Button("保存  \(key)S") { remote.chord([modifier, 83]) }
-            Button(mac ? "切换应用  ⌘Tab" : "切换窗口  Alt+Tab") { remote.chord([mac ? 91 : 18, 9]) }
-            if !mac { Button("文件资源管理器  Win+E") { remote.chord([91, 69]) } }
-            Button("回车") { remote.chord([13]) }
-            Button("退格") { remote.chord([8]) }
-            Button("Esc") { remote.chord([27]) }
-            Section("方向键") {
-                ForEach([37, 38, 39, 40], id: \.self) { code in
-                    Button(["←", "↑", "→", "↓"][code - 37]) { remote.chord([code]) }
-                }
-            }
-        }
-    }
-}
 
 #if HANDY_ENTRY_CHECK && os(macOS)
 struct MobileWidgetFrames: PreferenceKey {

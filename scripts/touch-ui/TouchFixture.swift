@@ -123,11 +123,14 @@ private struct RateFixture: View {
     let mode: PCMode
     @StateObject private var remote = Remote()
     @StateObject private var sink = TouchInputRecorder()
+    @State private var holds = 0
     private let resize = CommandLine.arguments.contains("--input-sizes")
+    private let shortWindow = CommandLine.arguments.contains("--short-toolbar")
     @State private var narrow = true
 
     private var desktop: some View {
         Desktop(remote: remote)
+            .frame(maxWidth: shortWindow ? 650 : nil, maxHeight: shortWindow ? 320 : nil)
             .frame(width: resize && narrow ? 320 : nil, height: resize && narrow ? 216 : nil)
             .frame(maxWidth: resize ? .infinity : nil, maxHeight: resize ? .infinity : nil)
             .overlay(alignment: .top) {
@@ -144,7 +147,17 @@ private struct RateFixture: View {
     }
 
     var body: some View {
-        desktop.overlay(alignment: .bottomLeading) {
+        desktop.overlay(alignment: .bottomTrailing) {
+            if holds > 0 {
+                Text(verbatim: "\(holds)").accessibilityIdentifier("fixture.holds").allowsHitTesting(false)
+            }
+        }.onReceive(NotificationCenter.default.publisher(for: Notification.Name("HandyTestHold"))) { note in
+            // Only count requests that reached a visible two-ring overlay.
+            guard let canvas = note.object as? TouchCanvas, canvas.window != nil,
+                  let cue = canvas.layer.sublayers?.first(where: { $0.name == "holdFeedback" }),
+                  cue.sublayers?.count == 2, !cue.isHidden else { return }
+            holds += 1
+        }.overlay(alignment: .bottomLeading) {
             if sink.pointerEvents > 0 {
                 Text(verbatim: "\(sink.pointerEvents)").accessibilityIdentifier("fixture.events").allowsHitTesting(false)
             } else if let requested = sink.requested {

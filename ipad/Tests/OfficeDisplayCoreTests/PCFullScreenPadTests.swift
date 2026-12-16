@@ -6,6 +6,92 @@ final class PCFullScreenPadTests: XCTestCase {
     private let a = CGPoint(x: 7, y: 9), b = CGPoint(x: 109, y: 9)
     private let moved = CGPoint(x: 27, y: 8)
 
+    func testHoldFeedbackIsLocalOnceAndOnlyMotionStartsADrag() throws {
+        for (role, delay) in [(PCFullScreenPad.Role.desktop, 0.180), (.control, 0.500)] {
+            var pad = PCFullScreenPad(bounds: bounds, role: role)
+            XCTAssertNil(pad.feedbackDeadline)
+            XCTAssertEqual(pad.sample([a], at: 12), [])
+            let fire = try XCTUnwrap(pad.feedbackDeadline)
+            XCTAssertEqual(fire, 12 + delay, accuracy: 0.00001)
+            XCTAssertFalse(pad.takeHoldFeedback(at: fire - 0.001))
+            XCTAssertFalse(pad.takeHoldFeedback(at: .nan))
+            XCTAssertEqual(pad.sample([CGPoint(x: 9, y: 11)], at: fire), [])
+            XCTAssertTrue(pad.takeHoldFeedback(at: fire))
+            XCTAssertNil(pad.feedbackDeadline)
+            XCTAssertTrue(pad.showingHold)
+            XCTAssertFalse(pad.takeHoldFeedback(at: fire + 0.1))
+            XCTAssertEqual(pad.sample([moved], at: fire + 0.1), [.button(1, true), .relative(20, -1)])
+            XCTAssertFalse(pad.takeHoldFeedback(at: fire + 0.2))
+            XCTAssertEqual(pad.cancel(), [.button(1, false)])
+            XCTAssertFalse(pad.showingHold)
+            XCTAssertFalse(pad.takeHoldFeedback(at: 20))
+        }
+    }
+
+    func testMovementBeatingTheHoldCallbackAndLateTimers() {
+        var desktop = PCFullScreenPad(bounds: bounds, role: .desktop)
+        XCTAssertEqual(desktop.sample([a], at: 0), [])
+        XCTAssertEqual(desktop.sample([moved], at: 0.18), [.button(1, true), .relative(20, -1)])
+        XCTAssertTrue(desktop.takeHoldFeedback(at: 0.18))
+        XCTAssertEqual(desktop.sample([moved], at: 0.2, ending: true), [.button(1, false)])
+        XCTAssertFalse(desktop.showingHold)
+        for role in [PCFullScreenPad.Role.desktop, .control] {
+            for stop in 0..<5 {
+                var pad = PCFullScreenPad(bounds: bounds, role: role)
+                _ = pad.sample([a], at: 0)
+                switch stop {
+                case 0: _ = pad.cancel()
+                case 1: _ = pad.sample([a], at: 0.1, ending: true)
+                case 2: _ = pad.sample([a,b], at: 0.1)
+                case 3: _ = pad.sample([CGPoint(x: -1, y: 9)], at: 0.1)
+                default:
+                    let early = role == .desktop ? 0.179 : 0.499
+                    XCTAssertEqual(pad.sample([moved], at: early), [.relative(20, -1)])
+                }
+                XCTAssertNil(pad.feedbackDeadline)
+                XCTAssertFalse(pad.takeHoldFeedback(at: 2))
+                XCTAssertFalse(pad.showingHold)
+            }
+        }
+    }
+
+    func testDesktopTapAndFingerJoinWindowsMatchMobile() {
+        for (lift, click) in [(0.250, true), (0.251, false)] {
+            var pad = PCFullScreenPad(bounds: bounds)
+            XCTAssertEqual(pad.sample([a], at: 0), [])
+            XCTAssertEqual(pad.sample([a], at: lift, ending: true), click ? [.button(1, true), .button(1, false)] : [])
+        }
+        for (join, lift, click) in [(0.220, 0.320, true), (0.221, 0.30, false), (0.1, 0.321, false)] {
+            var pad = PCFullScreenPad(bounds: bounds)
+            XCTAssertEqual(pad.sample([a], at: 0), [])
+            XCTAssertEqual(pad.sample([a, b], at: join), [])
+            XCTAssertEqual(pad.sample([a, b], at: lift, ending: true), click ? [.button(3, true), .button(3, false)] : [])
+        }
+    }
+
+    func testBothFingersMustTravelBeforeTheWheelCanMove() {
+        var pad = PCFullScreenPad(bounds: bounds)
+        let far = CGPoint(x: 370, y: 9)
+        let raised = CGPoint(x: 370, y: 57)
+        XCTAssertEqual(pad.sample([a, far], at: 0), [])
+        // A long arc around one still finger barely changes the span.
+        XCTAssertEqual(pad.sample([raised, a], at: 0.1), [])
+        XCTAssertEqual(pad.sample([CGPoint(x: 7, y: 57), raised], at: 0.2), [.scroll(240, 0)])
+        // Some separation after a committed scroll must not kill the wheel.
+        XCTAssertEqual(pad.sample([CGPoint(x: 378, y: 81), CGPoint(x: 7, y: 81)], at: 0.3), [.scroll(120, 0)])
+        XCTAssertEqual(pad.cancel(), [])
+    }
+
+    func testPinchNeverScrollsOrClicksInRelativeMode() {
+        var pad = PCFullScreenPad(bounds: bounds)
+        XCTAssertEqual(pad.sample([a, b], at: 0), [])
+        for y in stride(from: 24, through: 84, by: 12) {
+            let d = CGFloat(y / 2)
+            XCTAssertEqual(pad.sample([CGPoint(x: b.x + d, y: CGFloat(y)), a], at: Double(y) / 500), [])
+        }
+        XCTAssertEqual(pad.sample([a, b], at: 0.30, ending: true), [])
+    }
+
     func testTapJitterDoesNotMoveCursorAndLiftCannotClickTwice() {
         var pad = PCFullScreenPad(bounds: bounds)
         XCTAssertEqual(pad.sample([a], at: 12), [])

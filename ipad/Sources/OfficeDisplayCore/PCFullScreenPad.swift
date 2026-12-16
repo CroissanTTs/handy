@@ -3,18 +3,40 @@ import Foundation
 /// One opt-in relative gesture. A stationary hold alone sends no mouse down.
 /// The floating pad keeps its existing move-only behavior.
 public struct PCFullScreenPad {
+    public enum Role { case desktop, control }
     private enum Phase { case idle, pending, moving, dragging, two, ended }
     private let area: CGRect
+    private let holdDelay: TimeInterval
+    private var signalled = false
     private var phase = Phase.idle
     private var start: TimeInterval = 0
     private var last: TimeInterval = 0
     private var origin = CGPoint.zero
     private var tapPair: (CGPoint, CGPoint)?
+    private var scrollStart: (CGPoint, CGPoint)?
     private var motion: PCTouchGesture
 
-    public init(bounds: CGRect) {
+    public init(bounds: CGRect, role: Role = .desktop) {
         area = bounds
+        holdDelay = role == .desktop ? 0.180 : 0.500
         motion = PCTouchGesture(surface: .trackpad, bounds: bounds)
+    }
+
+    public var feedbackDeadline: TimeInterval? {
+        phase == .pending && !signalled ? start + holdDelay : nil
+    }
+
+    public var showingHold: Bool {
+        signalled && (phase == .pending || phase == .dragging)
+    }
+
+    /// A timer can race the first dragged sample. Whichever arrives first
+    /// consumes only the local cue, never a button event or a touch timestamp.
+    public mutating func takeHoldFeedback(at time: TimeInterval) -> Bool {
+        guard !signalled, time.isFinite, time >= start + holdDelay,
+              phase == .pending || phase == .dragging else { return false }
+        signalled = true
+        return true
     }
 
     public mutating func sample(_ points: [CGPoint], at time: TimeInterval, ending: Bool = false) -> [PCInput] {
@@ -30,24 +52,35 @@ public struct PCFullScreenPad {
             start = time
             origin = points[0]
         }
-        let duration = time - start
         if points.count == 2 {
             if phase == .dragging { return cancel() }
             let a = points[0], b = points[1]
             if phase != .two {
                 // A second finger can join a swipe to scroll, never to click.
-                if phase == .idle || (phase == .pending && (near(a, origin) || near(b, origin))) {
+                if phase == .idle || (phase == .pending && time <= start + 0.220 &&
+                                      (near(a, origin) || near(b, origin))) {
                     tapPair = (a, b)
                 }
+                scrollStart = (a, b)
                 phase = .two
+                return motion.sample(points, ending: ending)
             }
             if let (p, q) = tapPair,
                !((near(a, p) && near(b, q)) || (near(a, q) && near(b, p))) {
                 tapPair = nil
             }
-            let scroll = motion.sample(points, ending: ending)
-            if ending, tapPair != nil, duration <= 0.30 { return tap(3) }
-            return scroll
+            if ending, tapPair != nil, time <= start + 0.320 { return tap(3) }
+            if let (p, q) = scrollStart {
+                // An arc around one finger can move the midpoint by an entire
+                // wheel notch with almost no change in span. Wait for both
+                // fingers. Once committed, allow normal drift while scrolling.
+                let span = hypot(p.x - q.x, p.y - q.y)
+                guard abs(hypot(a.x - b.x, a.y - b.y) - span) <= 4 else { return cancel() }
+                guard parallel(a, b, from: p, q) || parallel(b, a, from: p, q) else { return [] }
+                scrollStart = nil
+                tapPair = nil
+            }
+            return motion.sample(points, ending: ending)
         }
         guard phase != .two else { return cancel() }
         if phase == .idle {
@@ -57,9 +90,9 @@ public struct PCFullScreenPad {
         var events: [PCInput] = []
         if phase == .pending {
             if near(origin, points[0]) {
-                return ending && duration <= 0.30 ? tap(1) : []
+                return ending && time <= start + 0.250 ? tap(1) : []
             }
-            if duration >= 0.45 && !ending {
+            if time >= start + holdDelay && !ending {
                 phase = .dragging
                 events.append(.button(1, true))
             } else { phase = .moving }
@@ -75,7 +108,15 @@ public struct PCFullScreenPad {
     }
 
     private func near(_ a: CGPoint, _ b: CGPoint) -> Bool {
-        hypot(a.x - b.x, a.y - b.y) < 6
+        hypot(a.x - b.x, a.y - b.y) <= 4
+    }
+
+    // Contacts can arrive in either order. Preserve horizontal wheel gestures.
+    private func parallel(_ a: CGPoint, _ b: CGPoint, from p: CGPoint, _ q: CGPoint) -> Bool {
+        let ax = a.x - p.x, ay = a.y - p.y
+        let bx = b.x - q.x, by = b.y - q.y
+        return abs(ax - bx) <= 4 && abs(ay - by) <= 4 &&
+            (min(abs(ax), abs(bx)) >= 8 || min(abs(ay), abs(by)) >= 8)
     }
 
     private func tap(_ button: Int) -> [PCInput] {

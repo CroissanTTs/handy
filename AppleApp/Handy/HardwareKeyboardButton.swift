@@ -14,6 +14,7 @@ struct HardwareKeyboardButton: UIViewRepresentable {
     }
 
     func updateUIView(_ view: KeyTarget, context: Context) {
+        view.scheme = context.environment.colorScheme
         view.apply(command: command, send: send)
     }
 
@@ -25,13 +26,15 @@ struct HardwareKeyboardButton: UIViewRepresentable {
         private var send: (PCInput) -> Void
         private var captured = Set<Int>()
         private var activating = false
+        var scheme = ColorScheme.light {
+            didSet { if scheme != oldValue { refresh() } }
+        }
 
         init(command: PCKeyboard.Command, send: @escaping (PCInput) -> Void) {
             self.command = command
             keyboard = PCHardwareKeyboard(command: command)
             self.send = send
             super.init(frame: .zero)
-            configuration = .tinted()
             accessibilityIdentifier = "desktop.hardwareKeyboard"
             refresh()
             addTarget(self, action: #selector(toggle), for: .touchUpInside)
@@ -80,8 +83,19 @@ struct HardwareKeyboardButton: UIViewRepresentable {
 
         private func refresh() {
             let on = isFirstResponder
-            configuration = on ? .filled() : .tinted()
-            configuration?.image = UIImage(systemName: on ? "keyboard.fill" : "keyboard")
+            let palette = HandyPalette(scheme: scheme)
+            var style = on ? UIButton.Configuration.filled() : .tinted()
+            style.title = on ? "直通中" : "实体键"
+            style.baseBackgroundColor = UIColor(palette.accent)
+            style.baseForegroundColor = UIColor(on ? palette.onAccent : palette.accent)
+            style.contentInsets = .zero
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { input in
+                var output = input
+                output.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+                    for: UIFont.systemFont(ofSize: 13, weight: .semibold), maximumPointSize: 16)
+                return output
+            }
+            configuration = style
             accessibilityLabel = on ? "停止转发实体键盘" : "转发实体键盘"
             accessibilityHint = "再次点按或按 Command 加句号退出，中文请用文字框"
             accessibilityValue = on ? "已开启" : "已关闭"

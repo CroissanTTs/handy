@@ -2,6 +2,73 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCMobileLayoutTests: XCTestCase {
+    func testShortDesktopFoldsTheDraftWithoutLosingToolsOrInput() throws {
+        for (w, h, rows) in [(320, 216, 0), (568, 276, 2), (595, 300, 2), (596, 300, 1),
+                             (750, 382, 1), (844, 188, 1), (834, 1194, 0), (1194, 834, 0)] {
+            let size = CGSize(width: w, height: h)
+            for withPad in [true, false] {
+                let layout = PCMobileLayout(size: size, expanded: true, pad: withPad,
+                                            reserveExpandedInput: true, compactDesktop: true)
+                let slim = !withPad && rows > 0
+                XCTAssertEqual(layout.foldDraft, slim)
+                XCTAssertEqual(layout.singleRow, slim && rows == 1)
+                if slim {
+                    let input = try XCTUnwrap(layout.inputButton)
+                    XCTAssertFalse(layout.panel.intersects(input))
+                    XCTAssertTrue(CGRect(origin: .zero, size: size).contains(layout.panel))
+                    XCTAssertEqual(layout.panel.width, rows == 1 ? 580 : 340)
+                }
+            }
+        }
+    }
+
+    func testShortLandscapeKeepsOnlyAKeyboardIconAtTheSameHitSize() throws {
+        for pad in [false, true] {
+            for expanded in [false, true] {
+                for size in [CGSize(width: 568, height: 276), CGSize(width: 750, height: 382),
+                             CGSize(width: 812, height: 413)] {
+                    let layout = PCMobileLayout(size: size, expanded: expanded, pad: pad, reserveExpandedInput: true)
+                    let input = try XCTUnwrap(layout.inputButton)
+                    XCTAssertEqual(input.size, CGSize(width: 48, height: 48))
+                    XCTAssertEqual(input.maxX, size.width - 8)
+                    XCTAssertFalse(layout.pad?.intersects(input) ?? false)
+                    XCTAssertFalse(layout.panel.intersects(input))
+                }
+                for size in [CGSize(width: 402, height: 778), CGSize(width: 1210, height: 777)] {
+                    let layout = PCMobileLayout(size: size, expanded: expanded, pad: pad, reserveExpandedInput: true)
+                    XCTAssertEqual(layout.inputButton?.width, 92)
+                }
+            }
+        }
+    }
+
+    func testExpandedInputReservesSpaceBesideOrAbovePadAndFallsBackToInline() throws {
+        for (w,h) in [(320,480), (390,763), (744,320), (568,276), (507,730), (1194,834),
+                      (834,1194), (375,224), (320,216), (844,188)] {
+            let bounds = CGRect(x: 0, y: 0, width: w, height: h)
+            for pad in [true, false] {
+                let plain = PCMobileLayout(size: bounds.size, expanded: true, pad: pad)
+                let active = PCMobileLayout(size: bounds.size, expanded: true, pad: pad,
+                                            reserveExpandedInput: true)
+                XCTAssertEqual(active.pad, plain.pad)
+                XCTAssertGreaterThanOrEqual(active.panel.height, 164)
+                XCTAssertEqual(active.panel.width, plain.panel.width)
+                if h <= 224 {
+                    XCTAssertNil(active.inputButton)
+                    XCTAssertEqual(active.panel, plain.panel)
+                    continue
+                }
+                let input = try XCTUnwrap(active.inputButton)
+                XCTAssertTrue(bounds.contains(input))
+                XCTAssertFalse(active.panel.intersects(input))
+                XCTAssertFalse(active.pad?.intersects(input) ?? false)
+                XCTAssertEqual(input.maxX, bounds.maxX - 8)
+                XCTAssertEqual(input.height, 48)
+                XCTAssertGreaterThanOrEqual(input.width, 48)
+            }
+        }
+    }
+
     func testPortraitLandscapeAndNarrowPadNeverOverlapOrClipTools() throws {
         for (width, height) in [(320, 480), (390, 763), (744, 320), (568, 276), (507, 730), (834, 1194), (1194, 834)] {
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)

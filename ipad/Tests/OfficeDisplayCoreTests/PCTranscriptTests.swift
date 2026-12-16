@@ -27,6 +27,23 @@ final class PCTranscriptTests: XCTestCase {
     }
 
     #if canImport(SwiftUI)
+    func testMobilePointerChangesSizeAroundTheTipWithoutMovingIt() throws {
+        XCTAssertEqual(PCMobilePointerSize.allCases, [.fine, .standard, .prominent])
+        XCTAssertEqual(PCMobilePointerSize.allCases.map { $0.scale }, [0.8, 1, 1.33])
+        for tip in [CGPoint.zero, CGPoint(x: 150.25, y: 207.75), CGPoint(x: 1919, y: 1079)] {
+            for size in PCMobilePointerSize.allCases {
+                let outline = DesktopPointer.mobile(at: tip, size: size)
+                let inside = DesktopPointer.mobile(at: tip, size: size, inset: true)
+                XCTAssertEqual(outline.boundingRect.minX, tip.x, accuracy: 0.001)
+                XCTAssertEqual(outline.boundingRect.minY, tip.y, accuracy: 0.001)
+                XCTAssertEqual(outline.boundingRect.width / size.scale, 12.2, accuracy: 0.18)
+                XCTAssertEqual(outline.boundingRect.height / size.scale, 15.2, accuracy: 0.18)
+                XCTAssertTrue(outline.boundingRect.contains(inside.boundingRect))
+                XCTAssertGreaterThan(inside.boundingRect.minX, tip.x)
+            }
+        }
+    }
+
     func testPointerNoseStaysOnTheInputPixelAtEveryScale() throws {
         let origin = DesktopPointer.path(at: .zero).boundingRect
         for area in [CGSize(width: 320, height: 568), CGSize(width: 1194, height: 834),

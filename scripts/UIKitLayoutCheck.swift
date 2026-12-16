@@ -77,6 +77,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try measure(CGSize(width: 844, height: 390), mode, production: true)
             print("UIKit desktop input surface \(mode.rawValue) passed")
         }
+        for (w, h) in [(568, 276), (595, 300), (596, 300), (750, 382), (844, 188)] {
+            try measure(CGSize(width: w, height: h), .desktop, production: true, shortWindow: true)
+        }
+        print("UIKit compact landscape toolbar passed at 5 sizes")
     }
 
     private static func checkInvitationAndRouting() throws {
@@ -116,6 +120,17 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let sink = LayoutInput()
         sink.edits = []
         remote.attachFixture(sink)
+        guard remote.pointerSize == .standard else { throw Failure(detail: "Unexpected pointer default") }
+        for choice in PCMobilePointerSize.allCases {
+            remote.pointerSize = choice
+            guard Remote(preferences: defaults).pointerSize == choice else {
+                throw Failure(detail: "Pointer choice did not survive a new window")
+            }
+        }
+        defaults.set(99, forKey: "mobilePointerSize")
+        guard Remote(preferences: defaults).pointerSize == .standard else {
+            throw Failure(detail: "Unknown pointer size did not fall back to standard")
+        }
         let granted = try PCFeatures(platform: "windows", capabilities: ["input", "input-v1"],
                                      splitMode: .desktop)
         let revoked = try PCFeatures(platform: "windows", capabilities: ["input"], splitMode: .desktop)
@@ -126,6 +141,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let frame = PCFrame(sequence: 1, image: cg, x: 0, y: 0, visible: false)
         func blocked(_ menu: UUID) throws {
             guard !remote.beginDirectTyping(generation: menu),
+                  !remote.beginShortcuts(generation: menu),
+                  !remote.sendShortcut([17, 67], generation: menu),
                   remote.prepareBatch(generation: menu) == nil,
                   remote.beginActions(at: .voice, generation: menu) == nil,
                   try !remote.sendDraft("stale", generation: menu),
@@ -137,13 +154,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.fixtureEvent(.frame(frame))
         guard remote.canInput else { throw Failure(detail: "Missing initial input grant") }
         let firstMenu = remote.inputGeneration
+        guard remote.beginShortcuts(generation: firstMenu) else { throw Failure(detail: "No shortcut panel") }
+        let firstPanel = remote.inputGeneration
         remote.fixtureEvent(.features(revoked))
         try blocked(firstMenu)
+        try blocked(firstPanel)
         remote.fixtureEvent(.features(granted))
         try blocked(firstMenu)
+        try blocked(firstPanel)
         let secondMenu = remote.inputGeneration
+        guard remote.beginShortcuts(generation: secondMenu) else { throw Failure(detail: "Panel remained blocked") }
+        let secondPanel = remote.inputGeneration
         remote.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "synthetic interruption"))
         try blocked(secondMenu)
+        try blocked(secondPanel)
         remote.fixtureEvent(.features(granted))
         remote.fixtureEvent(.frame(frame))
         remote.fixtureEvent(.restored(PCRecoveryReport(interruptions: 1, attempts: 1, elapsedMS: 1001)))
@@ -151,6 +175,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try blocked(remote.inputGeneration)
         remote.resumeInput()
         try blocked(secondMenu)
+        try blocked(secondPanel)
         guard let fresh = remote.prepareBatch(generation: remote.inputGeneration),
               try remote.sendDraft("fresh", generation: fresh), sink.edits == [.text("fresh")] else {
             throw Failure(detail: "Expected exactly one confirmed edit after resuming")
@@ -313,7 +338,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit marked text, confirmed insertion, cancellation, deletion and focus passed")
     }
 
-    private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false) throws {
+    private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
+                                shortWindow: Bool = false) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let remote = Remote()
@@ -382,6 +408,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
             if let key = node as? HardwareKeyboardButton.KeyTarget {
                 frames["keyboard"] = key.convert(key.bounds, to: root)
+                if key.configuration?.title != "实体键" || key.accessibilityLabel != "转发实体键盘" {
+                    frames["ambiguousKeyboard"] = .zero
+                }
                 if key.isFirstResponder || key.canBecomeFirstResponder {
                     frames["unexpectedFocus"] = .zero
                 }
@@ -389,6 +418,23 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             node.subviews.forEach(collect)
         }
         collect(root)
+        if shortWindow {
+            let failure = Failure(detail: "Short landscape \(size) \(frames)")
+            let single = size.width >= 596
+            let limit = bounds.insetBy(dx: -1, dy: -1)
+            guard frames["ambiguousKeyboard"] == nil, let pane = frames["panel"],
+                  pane.height <= (single ? 48 : 108), limit.contains(pane),
+                  let input = frames["quickInput"], input.width >= 47, limit.contains(input),
+                  !pane.intersects(input), frames["sender"] == nil, frames["directStart"] == nil else { throw failure }
+            let ids = ["shortcuts", "keyboard", "fullPadStart", "zoom", "actions", "more"]
+            for id in ids {
+                guard let control = frames[id], control.width >= 43, control.height >= 43,
+                      pane.insetBy(dx: -1, dy: -1).contains(control),
+                      ids.filter({ $0 != id }).allSatisfy({ frames[$0]?.intersects(control.insetBy(dx: 1, dy: 1)) != true })
+                else { throw failure }
+            }
+            return
+        }
         if production {
             let expected = mode == .desktop || mode == .control ? 1 : 0
             guard container.isHidden, canvases.count == expected else {
@@ -517,12 +563,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               let bar = frames["toolbar"], bar.height >= 44, bar.width > 0,
               let panel = frames["panel"], tolerance.contains(panel), panel.insetBy(dx: -1, dy: -1).contains(bar),
               (frames["sender"] != nil) == (mode != .view),
+              (frames["quickInput"] != nil) == (mode != .view),
+              (frames["more"] != nil) == mode.displays,
               (frames["pointingMode"] != nil) == (mode == .desktop),
               (frames["directStart"] != nil) == (mode != .view),
               (frames["rate"] != nil) == mode.displays,
               (frames["zoom"] != nil) == mode.displays,
               (frames["pad"] != nil) == wantsPad, (frames["keyboard"] != nil) == permitsKeys,
-              frames["unexpectedFocus"] == nil else { throw error }
+              frames["ambiguousKeyboard"] == nil, frames["unexpectedFocus"] == nil else { throw error }
         if let tag = frames["pointingMode"] {
             guard tolerance.contains(tag), bar.insetBy(dx: -1, dy: -1).contains(tag),
                   tag.width >= 24, tag.height >= 12,
@@ -531,6 +579,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if let pad = frames["pad"] {
             guard tolerance.contains(pad), pad.width >= 248, !panel.intersects(pad) else { throw error }
+        }
+        if let quick = frames["quickInput"] {
+            guard tolerance.contains(quick), quick.width >= 43, quick.height >= 43,
+                  ["toolbar", "sender", "pad", "keyboard", "fullPadStart", "shortcuts"].allSatisfy({
+                      frames[$0]?.intersects(quick.insetBy(dx: 1, dy: 1)) != true
+                  }) else { throw error }
         }
         if let sender = frames["sender"] {
             guard tolerance.contains(sender), !bar.intersects(sender), sender.height >= 24,
@@ -594,8 +648,41 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             sink.edits = nil
         }
         let priorMenu = remote.inputGeneration
-        guard (remote.prepareBatch(generation: priorMenu) != nil) == (mode != .view),
-              remote.beginActions(at: .voice, generation: priorMenu) == nil else {
+        guard remote.beginShortcuts(generation: priorMenu) == permitsKeys else { throw error }
+        if permitsKeys {
+            let key = remote.inputGeneration
+            sink.edits = []
+            previous(.button(1, true))
+            guard key != priorMenu, remote.showingShortcuts, !remote.canInput, !remote.canOpenFiles,
+                  !remote.beginZoom(generation: key), remote.beginActions() == nil,
+                  remote.prepareBatch(generation: key) == nil, !remote.beginFullPad(generation: key),
+                  !remote.beginDirectTyping(generation: key),
+                  !remote.sendShortcut([91, 67], generation: priorMenu),
+                  !remote.sendShortcut([91, 91], generation: key),
+                  !remote.sendShortcut([], generation: key), !remote.sendShortcut([300], generation: key),
+                  remote.sendShortcut([91, 67], generation: key) else { throw error }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            root.layoutIfNeeded()
+            frames.removeAll()
+            canvases.removeAll()
+            collect(root)
+            guard let close = frames["shortcutClose"], tolerance.contains(close), close.height >= 43,
+                  let copy = frames["shortcut.copy"], tolerance.contains(copy), copy.height >= 43,
+                  !copy.intersects(close), ["quickInput", "keyboard", "sender", "pad", "toolbar"].allSatisfy({
+                      frames[$0] == nil
+                  }), canvases.isEmpty else { throw Failure(detail: "Shortcut panel \(size) \(frames)") }
+            remote.endShortcuts(generation: priorMenu)
+            guard remote.showingShortcuts else { throw error }
+            remote.endShortcuts(generation: key)
+            guard !remote.showingShortcuts, remote.canInput,
+                  !remote.sendShortcut([91, 67], generation: key),
+                  !remote.sendShortcut([91, 67], generation: remote.inputGeneration),
+                  sink.edits == PCKeys.chord([91, 67]) else { throw error }
+            sink.edits = nil
+        }
+        let inputMenu = remote.inputGeneration
+        guard (remote.prepareBatch(generation: inputMenu) != nil) == (mode != .view),
+              remote.beginActions(at: .voice, generation: inputMenu) == nil else {
             throw Failure(detail: "Inactive or outdated input shortcut was accepted")
         }
         if mode == .desktop {

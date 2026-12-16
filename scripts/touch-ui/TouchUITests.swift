@@ -155,6 +155,9 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["desktop.pointingMode"].exists)
         XCTAssertFalse(app.buttons["desktop.fullPad"].exists)
+        XCTAssertFalse(app.buttons["快捷键"].exists)
+        XCTAssertFalse(app.buttons["desktop.quickInput"].exists)
+        XCTAssertTrue(app.buttons["desktop.more"].firstMatch.isHittable)
         toolbar.tap()
         XCTAssertEqual(toolbar.label, "工具")
         XCTAssertGreaterThanOrEqual(toolbar.frame.width, 44)
@@ -258,6 +261,144 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testShortcutsHideInputUseTargetKeysAndClearModifiers() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let launch = app.buttons["快捷键"].firstMatch
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        let events = app.staticTexts["fixture.events"].firstMatch
+        XCTAssertTrue(launch.waitForExistence(timeout: 8))
+        XCTAssertTrue(quick.isHittable)
+        launch.tap()
+        let copy = app.buttons["shortcut.copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertTrue(copy.label.contains("Ctrl+C"))
+        XCTAssertFalse(quick.exists)
+        XCTAssertFalse(app.buttons["发送"].exists)
+        XCTAssertFalse(events.exists)
+        let save = app.buttons["shortcut.save"].firstMatch
+        let explorer = app.buttons["shortcut.explorer"].firstMatch
+        XCTAssertTrue(explorer.label.contains("Win+E"))
+        XCTAssertGreaterThan(explorer.frame.width, copy.frame.width * 2)
+        XCTAssertGreaterThanOrEqual(copy.frame.height, 44)
+        XCTAssertGreaterThan(save.frame.minY, copy.frame.minY)
+        copy.tap()
+        XCTAssertTrue(events.waitForExistence(timeout: 3))
+        XCTAssertEqual(events.label, "4")
+        app.buttons["按键"].firstMatch.tap()
+        let shift = app.buttons["shortcut.modifier.16"].firstMatch
+        XCTAssertTrue(shift.waitForExistence(timeout: 3))
+        shift.tap()
+        XCTAssertEqual(events.label, "4")
+        app.buttons["常用"].firstMatch.tap()
+        app.buttons["按键"].firstMatch.tap()
+        let tab = app.buttons["shortcut.key.9"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 3))
+        tab.tap()
+        XCTAssertEqual(events.label, "6")
+        shift.tap()
+        tab.tap()
+        XCTAssertEqual(events.label, "10")
+        tab.tap()
+        XCTAssertEqual(events.label, "12")
+        app.buttons["收起快捷键"].firstMatch.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 3))
+        XCTAssertTrue(launch.isHittable)
+        XCTAssertEqual(events.label, "12")
+    }
+
+    @MainActor
+    func testLandscapeToolsRestoreBatchDraftOnDemand() {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let initial = device.orientation
+        defer { device.orientation = initial == .unknown ? .portrait : initial }
+        device.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--short-toolbar"]
+        app.launch()
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        let toolbar = app.buttons["工具栏"].firstMatch
+        let keys = app.buttons["快捷键"].firstMatch
+        let send = app.buttons["发送"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 8))
+        XCTAssertEqual(quick.frame.width, 48, accuracy: 1)
+        XCTAssertFalse(send.exists)
+        XCTAssertTrue(keys.isHittable)
+        XCTAssertEqual(keys.frame.midY, toolbar.frame.midY, accuracy: 2)
+        func batch() {
+            quick.tap()
+            let open = app.buttons["批量输出"].firstMatch
+            XCTAssertTrue(open.waitForExistence(timeout: 4))
+            open.tap()
+            XCTAssertTrue(send.waitForExistence(timeout: 4))
+        }
+        batch()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText("Handy")
+        toolbar.tap()
+        XCTAssertFalse(send.exists)
+        toolbar.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 3))
+        batch()
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertFalse(app.staticTexts["fixture.textAccepted"].exists)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["fixture.textAccepted"].firstMatch.waitForExistence(timeout: 3))
+    }
+
+    @MainActor
+    func testMacShortcutsAndCompactHeight() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--controller", "--input-sizes", "--ios15-layout"]
+        app.launch()
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 8))
+        XCTAssertTrue(quick.isHittable)
+        XCTAssertFalse(quick.frame.intersects(app.buttons["发送"].firstMatch.frame))
+        app.buttons["快捷键"].firstMatch.tap()
+        let copy = app.buttons["shortcut.copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertTrue(copy.label.contains("⌘C"))
+        XCTAssertTrue(copy.isHittable)
+        XCTAssertFalse(quick.exists)
+        XCTAssertFalse(app.buttons["shortcut.explorer"].exists)
+        let close = app.buttons["收起快捷键"].firstMatch
+        XCTAssertTrue(close.isHittable)
+        XCTAssertFalse(close.frame.intersects(copy.frame))
+        close.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+    }
+
+    @MainActor
+    func testLocalPointerSizeAndFileMenu() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let more = app.buttons["desktop.more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        for name in ["精细（小）", "醒目（大）", "标准"] {
+            more.tap()
+            XCTAssertTrue(app.buttons["文件传输"].firstMatch.waitForExistence(timeout: 3))
+            let sizes = app.buttons["光标大小"].firstMatch
+            XCTAssertTrue(sizes.waitForExistence(timeout: 3))
+            sizes.tap()
+            let choice = app.buttons[name].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 3))
+            choice.tap()
+            let update = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", name), object: more)
+            XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 3), .completed)
+            XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+        }
+    }
+
+    @MainActor
     func testCompactInputShortcutsPreserveDraftAndDoNotStartRecording() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -266,8 +407,7 @@ final class TouchUITests: XCTestCase {
         let toolbar = app.buttons["工具栏"].firstMatch
         let quick = app.buttons["desktop.quickInput"].firstMatch
         XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
-        XCTAssertFalse(quick.exists)
-        toolbar.tap()
+        XCTAssertTrue(quick.isHittable)
         func select(_ title: String) {
             XCTAssertTrue(quick.waitForExistence(timeout: 4))
             XCTAssertTrue(quick.isHittable)
@@ -412,11 +552,41 @@ final class TouchUITests: XCTestCase {
         let events = app.staticTexts["fixture.events"].firstMatch
         XCTAssertTrue(events.waitForExistence(timeout: 3))
         XCTAssertEqual(events.label, "2")
-        finger.press(forDuration: 0.55, thenDragTo: finger.withOffset(CGVector(dx: 90, dy: 0)))
+        let cues = app.staticTexts["fixture.holds"].firstMatch
+        XCTAssertFalse(cues.exists)
+        finger.press(forDuration: 0.45)
+        XCTAssertTrue(cues.waitForExistence(timeout: 2))
+        XCTAssertEqual(cues.label, "1")
+        XCTAssertEqual(events.label, "2")
+        finger.press(forDuration: 0.32, thenDragTo: finger.withOffset(CGVector(dx: 90, dy: 0)))
+        XCTAssertEqual(cues.label, "2")
         XCTAssertGreaterThanOrEqual(Int(events.label) ?? 0, 5)
         exit.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 3))
         XCTAssertEqual(mode.label, "直接触摸")
+    }
+
+    @MainActor
+    func testControllerHoldDelayDoesNotSendAStationaryPress() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--controller"]
+        app.launch()
+        let start = app.buttons["desktop.fullPad"].firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 8))
+        start.tap()
+        let close = app.buttons["desktop.fullPadDone"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        let finger = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.65))
+        let cues = app.staticTexts["fixture.holds"].firstMatch
+        finger.press(forDuration: 0.34)
+        XCTAssertFalse(cues.exists)
+        finger.press(forDuration: 0.70)
+        XCTAssertTrue(cues.waitForExistence(timeout: 2))
+        XCTAssertEqual(cues.label, "1")
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+        close.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 3))
     }
 
     @MainActor

@@ -821,7 +821,7 @@ struct Desktop: View {
             if let frame = remote.frame {
                 OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
                                      cursor: frame.visible ? (frame.x, frame.y) : nil, stretch: stretch,
-                                     zoom: remote.desktopZoom) {
+                                     zoom: remote.desktopZoom, pointerSize: remote.pointerSize) {
                     Image(decorative: frame.image, scale: 1).resizable()
                 }
                 #if os(macOS)
@@ -865,7 +865,7 @@ struct Desktop: View {
             }
             #if os(iOS)
             MobileControls(remote: remote, stretch: $stretch, statistics: statistics, textSender: textSender,
-                           focusDraft: { draftRequest = $0 })
+                           focusDraft: { draftRequest = $0 }, editingDraft: draftFocused)
             #else
             if remote.canInput && remote.actionToken == nil && remote.fileTarget == nil && (remote.mode == .control || pad) {
                 Trackpad(remote: remote)
@@ -1055,6 +1055,14 @@ struct Desktop: View {
         }
     }
 
+    #if os(iOS)
+    private func focusRequestedDraft() {
+        guard let requested = draftRequest else { return }
+        draftRequest = nil
+        draftFocused = requested == remote.inputGeneration && remote.canInput
+    }
+    #endif
+
     private var textSender: some View {
         let generation = remote.inputGeneration
         return VStack(alignment: .leading, spacing: 4) {
@@ -1075,11 +1083,8 @@ struct Desktop: View {
                     .onChange(of: draft) { _ in draftHint = "" }
                     #if os(iOS)
                     .focused($draftFocused)
-                    .onAppear {
-                        guard let requested = draftRequest else { return }
-                        draftRequest = nil
-                        draftFocused = requested == remote.inputGeneration && remote.canInput
-                    }
+                    .onAppear(perform: focusRequestedDraft)
+                    .onChange(of: draftRequest) { _ in focusRequestedDraft() }
                     .accessibilityLabel("批量输出")
                     #endif
                 Button("发送") {

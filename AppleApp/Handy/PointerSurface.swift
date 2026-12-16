@@ -199,6 +199,8 @@ final class TouchCanvas: UIView {
     private var gesture: PCTouchGesture?
     private(set) var relativeTouches: Bool
     private var pad: PCFullScreenPad?
+    private var holdTimer: Task<Void, Never>?
+    private var holdCue: CALayer?
     private var initialBounds = CGRect.zero
     private var contacts = Set<UITouch>()
     private var mouse: PCHardwarePointer?
@@ -324,7 +326,66 @@ final class TouchCanvas: UIView {
         mouse = PCHardwarePointer(surface: surface, bounds: bounds, zoom: zoom)
     }
 
+    private func clearHold() {
+        holdTimer?.cancel()
+        holdTimer = nil
+        holdCue?.removeFromSuperlayer()
+        holdCue = nil
+    }
+
+    /// UITouch timestamps share the system uptime clock. Schedule one callback
+    /// for a stationary finger and also check on movement if UIKit wakes first.
+    private func updateHold(at time: TimeInterval) {
+        guard pointerActive, initialBounds == bounds, contacts.count == 1,
+              let finger = contacts.first, finger.type == .direct else { return clearHold() }
+        let trigger = pad?.takeHoldFeedback(at: time) == true
+        if let deadline = pad?.feedbackDeadline {
+            guard holdTimer == nil else { return }
+            let delay = max(0, min(0.5, deadline - ProcessInfo.processInfo.systemUptime))
+            holdTimer = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard !Task.isCancelled, let self else { return }
+                self.holdTimer = nil
+                self.updateHold(at: ProcessInfo.processInfo.systemUptime)
+            }
+            return
+        }
+        guard pad?.showingHold == true else { return clearHold() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if trigger {
+            holdTimer?.cancel()
+            holdTimer = nil
+            let cue = CALayer()
+            cue.name = "holdFeedback"
+            let radius: CGFloat = surface == .trackpad ? 24 : 15
+            cue.bounds = CGRect(x: 0, y: 0, width: radius * 2, height: radius * 2)
+            let accent = UIColor(red: 99 / 255, green: 223 / 255, blue: 193 / 255, alpha: 1)
+            for inset: CGFloat in [0, 4] {
+                let ring = CAShapeLayer()
+                ring.path = UIBezierPath(ovalIn: cue.bounds.insetBy(dx: inset, dy: inset)).cgPath
+                ring.lineWidth = inset == 0 ? 2 : 1.5
+                ring.strokeColor = (inset == 0 ? accent : .white).cgColor
+                ring.fillColor = (inset == 0 ? accent.withAlphaComponent(0.12) : .clear).cgColor
+                cue.addSublayer(ring)
+            }
+            layer.addSublayer(cue)
+            holdCue = cue
+        }
+        holdCue?.position = finger.location(in: self)
+        CATransaction.commit()
+        if trigger {
+            #if !targetEnvironment(macCatalyst)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            #if HANDY_ENTRY_CHECK
+            NotificationCenter.default.post(name: Notification.Name("HandyTestHold"), object: self)
+            #endif
+        }
+    }
+
     func cancel() {
+        clearHold()
         let events = (gesture?.cancel() ?? []) + (mouse?.cancel() ?? []) + (pad?.cancel() ?? [])
         pad = nil
         gesture = nil
@@ -341,6 +402,7 @@ final class TouchCanvas: UIView {
         if relativeTouches {
             guard pointerActive, let time = contacts.map(\.timestamp).max() else { return cancel() }
             events = pad?.sample(points, at: time, ending: ending) ?? []
+            if ending { clearHold() } else { updateHold(at: time) }
         } else {
             events = gesture?.sample(points, ending: ending) ?? []
         }
@@ -364,8 +426,11 @@ final class TouchCanvas: UIView {
         if relativeTouches && contacts.contains(where: { $0.type == .indirectPointer }) { return cancel() }
         if first {
             cancel()
-            if relativeTouches { pad = PCFullScreenPad(bounds: bounds) }
-            else { gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom) }
+            if relativeTouches {
+                pad = PCFullScreenPad(bounds: bounds, role: surface == .trackpad ? .control : .desktop)
+            } else {
+                gesture = PCTouchGesture(surface: surface, bounds: bounds, zoom: zoom)
+            }
         }
         sample()
     }

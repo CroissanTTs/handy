@@ -1,9 +1,49 @@
 #if canImport(SwiftUI)
 import SwiftUI
 
-/// Android uses this same rounded nose as the hot spot. Only the hot spot
-/// follows the video transform. Pointer size remains in local display points.
+public enum PCMobilePointerSize: Int, CaseIterable, Sendable {
+    case fine, standard, prominent
+
+    var scale: CGFloat {
+        switch self {
+        case .fine: return 0.8
+        case .standard: return 1
+        case .prominent: return 1.33
+        }
+    }
+}
+
+/// Only the hot spot follows the video transform. All offsets are local points.
 enum DesktopPointer {
+    /// Mobile 0.14 RC 2 uses two filled paths so a rounded stroke cannot
+    /// extend the pointer past the exact pixel that receives the click.
+    static func mobile(at tip: CGPoint, size: PCMobilePointerSize, inset: Bool = false) -> Path {
+        let scale = size.scale
+        func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: tip.x + x * scale, y: tip.y + y * scale)
+        }
+        var path = Path()
+        if inset {
+            path.move(to: at(1.25, 2.19))
+            path.addLine(to: at(10.64, 9.24))
+            path.addQuadCurve(to: at(10.51, 9.61), control: at(11.02, 9.55))
+            path.addLine(to: at(7.30, 10.26))
+            path.addQuadCurve(to: at(5.70, 11.10), control: at(6.37, 10.44))
+            path.addLine(to: at(3.10, 13.71))
+            path.addQuadCurve(to: at(2.70, 13.56), control: at(2.75, 14.04))
+        } else {
+            path.move(to: tip)
+            path.addLine(to: at(11.45, 8.65))
+            path.addQuadCurve(to: at(11.10, 10.48), control: at(13.10, 10.00))
+            path.addLine(to: at(7.48, 11.20))
+            path.addQuadCurve(to: at(6.38, 11.80), control: at(6.83, 11.33))
+            path.addLine(to: at(3.52, 14.62))
+            path.addQuadCurve(to: at(1.77, 13.89), control: at(1.98, 15.98))
+        }
+        path.closeSubpath()
+        return path
+    }
+
     static func path(at tip: CGPoint) -> Path {
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: tip.x + x, y: tip.y + y) }
         var path = Path()
@@ -28,16 +68,19 @@ public struct OfficeDisplaySurface<Desktop: View>: View {
     private let height: Int
     private let stretch: Bool
     private let zoom: DesktopZoom
+    private let pointerSize: PCMobilePointerSize
     private let cursor: (x: Int, y: Int)?
     private let desktop: Desktop
 
     public init(width: Int, height: Int, cursor: (x: Int, y: Int)? = nil,
-                stretch: Bool = false, zoom: DesktopZoom = DesktopZoom(), @ViewBuilder desktop: () -> Desktop) {
+                stretch: Bool = false, zoom: DesktopZoom = DesktopZoom(),
+                pointerSize: PCMobilePointerSize = .standard, @ViewBuilder desktop: () -> Desktop) {
         self.width = width
         self.height = height
         self.cursor = cursor
         self.stretch = stretch
         self.zoom = zoom
+        self.pointerSize = pointerSize
         self.desktop = desktop()
     }
 
@@ -53,11 +96,17 @@ public struct OfficeDisplaySurface<Desktop: View>: View {
                         .clipped()
                         .position(x: viewport.rect.midX, y: viewport.rect.midY)
                     if let cursor, let point = viewport.position(x: cursor.x, y: cursor.y) {
-                        let pointer = DesktopPointer.path(at: point)
                         ZStack(alignment: .topLeading) {
+                            #if os(iOS)
+                            DesktopPointer.mobile(at: point, size: pointerSize)
+                                .fill(Color(red: 8 / 255, green: 21 / 255, blue: 30 / 255))
+                            DesktopPointer.mobile(at: point, size: pointerSize, inset: true).fill(.white)
+                            #else
+                            let pointer = DesktopPointer.path(at: point)
                             pointer.stroke(Color(red: 12 / 255, green: 25 / 255, blue: 36 / 255, opacity: 0.95),
                                            style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
                             pointer.fill(.white)
+                            #endif
                         }
                         .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
                         .allowsHitTesting(false)

@@ -10,6 +10,7 @@
 		0DA23090B61EBADBECFB226B /* DeviceSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45242C54C8B49719F971CD0 /* DeviceSetup.swift */; };
 		0E8D5791D4687E617F4FC241 /* MacKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 588F6EF430205698AB0CB58A /* MacKeyboard.swift */; };
 		1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
+		22965B5D48732A05CD8DAF37 /* RemoteShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF215832325BB4478810586 /* RemoteShortcuts.swift */; };
 		2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF93EB6D253710838EE893A8 /* Devices.swift */; };
 		29A8BAA6F414E8426FF1196D /* NearbyComputers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */; };
 		2DC969B946A830E77FC93A70 /* RemoteActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */; };
@@ -28,6 +29,7 @@
 		6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */; };
 		78AB9854385E71BC3D6488D9 /* FileReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ADB86CD335A10C33D587F42 /* FileReview.swift */; };
 		89E3D6FD56824D665FAF6B16 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */; };
+		8D0C6227270DF0B3A87D7D52 /* RemoteShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFF215832325BB4478810586 /* RemoteShortcuts.swift */; };
 		92FD02E242A3A0F30103461C /* NearbyComputers.swift in Sources */ = {isa = PBXBuildFile; fileRef = E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */; };
 		9B303062BAD081BEF49F066E /* MobileControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCCB0EFE5C7E1B9C7AD5E5AC /* MobileControls.swift */; };
 		A4410B3DDDAEDFB5EC30D935 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = E7AB810A699E674330794FF3 /* OfficeDisplayCore */; };
@@ -60,6 +62,7 @@
 		852B2A7455F939A6867B43C6 /* PointerSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PointerSurface.swift; sourceTree = "<group>"; };
 		9287C9756D5A5327E700388C /* FileBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowser.swift; sourceTree = "<group>"; };
 		9ADB86CD335A10C33D587F42 /* FileReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileReview.swift; sourceTree = "<group>"; };
+		AFF215832325BB4478810586 /* RemoteShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteShortcuts.swift; sourceTree = "<group>"; };
 		B79C2B0CC06F28B4B44E39AC /* HandyMac.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = HandyMac.xcconfig; sourceTree = "<group>"; };
 		BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HardwareKeyboardButton.swift; sourceTree = "<group>"; };
 		BF93EB6D253710838EE893A8 /* Devices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Devices.swift; sourceTree = "<group>"; };
@@ -140,6 +143,7 @@
 				852B2A7455F939A6867B43C6 /* PointerSurface.swift */,
 				D00F217B04D6CF147551C93F /* Remote.swift */,
 				C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */,
+				AFF215832325BB4478810586 /* RemoteShortcuts.swift */,
 			);
 			path = Handy;
 			sourceTree = "<group>";
@@ -251,6 +255,7 @@
 				2EA439E0C9C8A55B9D9C9C51 /* PointerSurface.swift in Sources */,
 				466854E4AAA203A68DB7316E /* Remote.swift in Sources */,
 				2DC969B946A830E77FC93A70 /* RemoteActions.swift in Sources */,
+				22965B5D48732A05CD8DAF37 /* RemoteShortcuts.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -276,6 +281,7 @@
 				4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */,
 				5A217F423877F4381936FCF0 /* Remote.swift in Sources */,
 				D84AB2288AC590EACC6B1A9D /* RemoteActions.swift in Sources */,
+				8D0C6227270DF0B3A87D7D52 /* RemoteShortcuts.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -354,7 +360,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 42;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -424,7 +430,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 41;
+				CURRENT_PROJECT_VERSION = 42;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
