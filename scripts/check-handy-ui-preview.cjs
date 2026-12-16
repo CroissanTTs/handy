@@ -17,6 +17,30 @@ async function run(){
   const check=()=>assert.deepEqual(bad,[])
   check()
   const hit=async id=>page.locator('[data-action="'+id+'"]').first().click()
+  assert.equal(await page.locator('#paths').count(),1)
+  assert((await page.innerText('header small')).includes('第 4 稿'))
+  const paths=async(left,right)=>{
+    const cols=await page.locator('#paths dd').allTextContents()
+    assert.equal(cols.length,2)
+    assert(cols[0].includes(left)&&cols[1].includes(right),JSON.stringify(cols))
+  }
+  await paths('右下','右下')
+  await page.click('#paths summary')
+  await hit('I1')
+  assert.equal(await page.locator('#paths[open]').count(),0)
+  await page.click('#paths summary')
+  await hit('wide')
+  await paths('功能键','侧边')
+  assert((await page.innerText('#apple-name')).includes('Apple 45'))
+  await hit('small')
+  await paths('功能键','收起')
+  const hints=page.locator('.hints button')
+  assert.deepEqual(await hints.allTextContents(),['复制','粘贴','Esc','Tab','撤销','←','→','↑','↓','全选','剪切','保存','退格','删除','回车'])
+  await hints.last().click()
+  assert((await page.innerText('#toast')).includes('未发送按键'))
+  assert(await page.locator('.hints').evaluate(row=>row.scrollLeft>0&&row.scrollTop===0))
+  await page.selectOption('#situation','lost')
+  assert.equal(await hints.count(),0)
   await hit('session')
   if(!await page.locator('[data-action=full]').count())await hit('more')
   await hit('full')
@@ -53,7 +77,9 @@ async function run(){
   await hit('shortcuts')
   await page.selectOption('#situation','lost')
   assert.equal(await page.locator('.common-keys').count(),0)
+  await paths('失效','关闭')
   await hit('rejoin')
+  await paths('继续控制','重新')
   assert.equal(await page.locator('[data-action=input]').count(),0)
   await hit('ready')
   assert.equal(await page.locator('.common-keys').count(),0)
@@ -84,6 +110,12 @@ async function run(){
     assert.equal(await page.locator('#display').count(),display?1:0)
     assert.equal(await page.locator('.control-pad').count(),display?0:1)
     if(purpose==='纯文字输入')assert.equal(await page.locator('[data-action=pointer]').count(),0)
+    if(purpose!=='仅显示'){
+      await hit('input')
+      await hit('key')
+      assert.equal(await hints.count(),purpose==='纯文字输入'?0:15)
+      await hit('close')
+    }
   }
   await hit('S5')
   await hit('save')
@@ -110,6 +142,14 @@ async function run(){
   assert.equal(await page.inputValue('#draft'),'')
   await page.selectOption('#platform','desktop')
   await hit('small')
+  await hit('I2')
+  await paths('操作','操作')
+  await hit('wide')
+  await paths('组合与语音','组合与语音')
+  await hit('small')
+  await page.selectOption('#situation','view')
+  await paths('隐藏','禁用')
+  await page.selectOption('#situation','ready')
   await page.click('#large')
   if(await page.locator('.bar [data-action=more]').count())await hit('more')
   await hit('share')
@@ -178,6 +218,13 @@ async function run(){
           openCase(id);render()
           const device=$('screen')
           const note=extra=>issues.push({kind,wide,large,id,...extra})
+          const comparison=$('paths')
+          const labels=[...comparison.querySelectorAll('dt')].map(v=>v.textContent)
+          const descriptions=[...comparison.querySelectorAll('dd')].map(v=>v.textContent)
+          const deviceName={phone:'iPhone',tablet:'iPad',split:'iPad',desktop:'Mac'}[kind]
+          if(labels.length!==2||!labels[0].includes(deviceName)||!labels[1].includes(kind==='desktop'?'Windows':'Android')
+            ||descriptions.length!==2||descriptions.some(v=>v.length<8||v.includes('undefined'))||!comparison.querySelector('summary').textContent.includes(id))
+            note({box:'platform paths',labels,descriptions})
           if(device.scrollWidth>device.clientWidth+1||device.scrollHeight>device.clientHeight+1)
             note({box:'screen',width:device.scrollWidth,height:device.scrollHeight})
           for(const child of device.querySelectorAll('.sheet,.bar,.card,.home,.kbd,article,.options,button')){
@@ -188,7 +235,15 @@ async function run(){
             const all=inline.concat(folded.map(row=>row[0]))
             if(new Set(all).size!==all.length||!all.includes('disconnect')||!all.includes('stats')||!all.includes('files'))note({box:'routing'})
           }
-          if(s.panel==='key'&&!device.querySelector('.kbd'))note({box:'no keyboard'})
+          if(s.panel==='key'&&desktop()){
+            if(device.querySelector('.kbd')||device.querySelectorAll('.common-keys button').length!==6)
+              note({box:'desktop shortcuts'})
+          }else if(s.panel==='key'){
+            const row=device.querySelector('.kbd .hints')
+            if(!row||row.children.length!==15||row.scrollHeight>row.clientHeight+1||
+              [...row.children].some(key=>key.offsetWidth<48||key.offsetHeight<44))
+              note({box:'clipped direct keys'})
+          }
           if(s.panel==='draft'&&!device.querySelector('#draft'))note({box:'no draft'})
           layouts++
         }
@@ -221,6 +276,17 @@ async function run(){
     return {layouts,issues}
   })
   console.log(JSON.stringify({layouts:result.layouts,issues:result.issues.length,first:result.issues.slice(0,6)}))
+  for(const width of [320,390,568,744,850,920,1194]){
+    await page.setViewportSize({width,height:844})
+    for(const device of ['phone','tablet','split','desktop']){
+      await page.selectOption('#platform',device)
+      await hit('I1')
+      assert(await page.isVisible('#paths dd:first-of-type'))
+      const fits=await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&
+        [...$('paths').querySelectorAll('summary,dt,dd')].every(v=>v.scrollWidth<=v.clientWidth+1))
+      assert(fits,'Path comparison overflow '+width+' '+device)
+    }
+  }
   await page.setViewportSize({width:390,height:844})
   await page.click('#reset')
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390)
@@ -229,7 +295,9 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
-  assert.equal(await page.inputValue("#build"),"44")
+  assert.equal(await page.inputValue("#build"),"45")
+  assert.equal(await page.locator("[data-id=editKeys]").count(),1)
+  assert((await page.innerText("[data-id=editKeys]")).includes("纯文字"))
   assert.equal(await chosen(),"pending")
   assert.equal(await page.inputValue("#first"),"")
   assert.equal(await page.inputValue("#recover"),"")
@@ -307,6 +375,11 @@ async function run(){
   assert.equal(await chosen(),"pass")
   assert.equal(await page.inputValue("#first"),"243")
   await page.selectOption("#build","44")
+  assert.equal(await chosen(),"pending")
+  assert.equal(await page.locator("[data-id=editKeys]").count(),0)
+  assert((await page.innerText("[data-id=landscape]")).includes("没有功能键条"))
+  await choose("approve","issue")
+  await page.selectOption("#build","45")
   assert.equal(await chosen(),"pass")
   assert.equal(await page.inputValue("#first"),"")
   await page.selectOption("#route","androidpc")
@@ -314,7 +387,7 @@ async function run(){
   assert((await page.inputValue("#note")).includes("竖屏"))
   if(!await page.isVisible("#peer"))await page.click("#compare summary")
   await page.selectOption("#peer","pad")
-  assert((await page.textContent("#build option:checked")).includes("对照 Apple 44"))
+  assert((await page.textContent("#build option:checked")).includes("对照 Apple 45"))
   await page.selectOption("#build","42")
   assert.equal(await page.inputValue("#first"),"208.33")
   assert((await page.textContent("#pair-hint")).includes("Apple 42"))
@@ -323,7 +396,7 @@ async function run(){
   assert(await page.isVisible("#stop"))
   await choose("menu","pending")
   assert(!(await page.isVisible("#stop")))
-  await page.selectOption("#build","44")
+  await page.selectOption("#build","45")
   assert(await page.isVisible("#peer"))
   for (const width of [320,390,507,744,960,1194]) {
     await page.setViewportSize({width,height:550})
@@ -339,7 +412,7 @@ async function run(){
       const mobile=!["macpc","pcmac"].includes(route)
       const android=route==="androidpc"
       const note=await page.inputValue("#note")
-      assert.equal(note.includes("Apple 44"),!android)
+      assert.equal(note.includes("Apple 45"),!android)
       assert.equal(note.includes("Android 0.14 RC 2"),android)
       assert.equal(await page.locator("#peer option").count(),mobile?4:1)
       assert.equal(await page.locator('#peer option[value="'+route+'"]').count(),0)
@@ -347,10 +420,14 @@ async function run(){
       assert.equal(await page.locator("[data-id=portrait]").count(),mobile?1:0)
       if(width>710)assert(await page.evaluate(()=>document.getElementById('build').offsetTop===document.getElementById('route').offsetTop))
       assert.equal(await page.locator("#pairs").evaluate(el=>el.scrollWidth<=el.parentNode.clientWidth),true)
-      for (const item of ["cursor","hold","shortcuts"]) {
+      for (const item of ["cursor","hold","shortcuts","editKeys"]) {
         assert.equal(await page.locator('[data-id="'+item+'"]').count(),mobile?1:0)
       }
       if(mobile){
+        const direct=await page.innerText("[data-id=editKeys]")
+        assert.equal(direct.includes("后台"),android)
+        assert.equal(direct.includes("⌘"),!route.endsWith("pc"))
+        assert.equal(direct.includes("Ctrl+"),route.endsWith("pc")&&!android)
         const keys=await page.innerText("[data-id=shortcuts]")
         const windows=route.endsWith("pc")
         for(const title of ["Ctrl+C","Ctrl+V","Ctrl+Z","Ctrl+S","Alt+Tab","Win+D"])assert.equal(keys.includes(title),windows)
@@ -386,7 +463,13 @@ async function run(){
   assert.equal(await page.inputValue("#build"),"43")
   assert.equal(await page.inputValue("#first"),"243")
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
-  await page.evaluate(()=>{localStorage.clear(); localStorage.setItem("handy-check-44","{")})
+  await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href+'#apple44')
+  await page.waitForFunction(()=>document.getElementById('build').value==='44',null,{timeout:1000})
+  assert.equal(await chosen(),"issue")
+  await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href+'#apple45')
+  await page.waitForFunction(()=>document.getElementById('build').value==='45',null,{timeout:1000})
+  assert.equal(await chosen(),"pass")
+  await page.evaluate(()=>{localStorage.clear(); localStorage.setItem("handy-check-45","{")})
   await page.reload()
   assert.equal(await chosen(),"pending")
   await page.addInitScript(()=>{ Object.defineProperty(window,"localStorage",{get(){throw Error("storage blocked")}}) })

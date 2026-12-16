@@ -6,6 +6,8 @@
 
 ## 最新对照范围
 
+[Apple 构建 45](apple-first-release.md#构建-45) 给 iPhone 和 iPad 的虚拟键盘增加 15 个常用编辑键，短横屏可在一行内完成直输。[对照入口](collaboration/handy-ui-preview.html)按当前设备、动作和状态列出两端入口。[现场记录](collaboration/handy-device-check.html#apple45)独立保存 45 的结果。下方模拟器性能仍按实际测试版本标注，键盘离屏检查没有测量端到端延迟。
+
 [Apple 构建 44](apple-first-release.md#构建-44) 更新 Mac 控制窗口，并将原有的在线画面上限选项复用到「画面」菜单。没有修改 Mac 发送与移动传输逻辑。移动端的 UIKit 两套离屏布局已复核，未将这些检查计入手机或平板的网络、绘制、输入与恢复成绩。[真机记录](collaboration/handy-device-check.html#apple44)与 42、43 分开保存。
 
 [Windows 交接第 45 轮](https://github.com/CroissanTTs/handy/blob/94054c8/docs/collaboration/windows-status.json#L66)新增了 Android 0.14 RC 2 的结果。对方使用 1080p 合成代码页，在 60 Hz 本机回环中切换到全屏，应用每秒绘制 **59.38 次**。此处全屏指代码页铺满窗口，不是全屏视频。对方未在该记录中列出同次发送数、计时窗口和模拟网络条件。[RC 2 只更新了 Android](https://github.com/CroissanTTs/handy/blob/04aa46c/docs/release-0.14.0-rc.2.md)，Windows 两个接收端仍为 0.14 RC 1。

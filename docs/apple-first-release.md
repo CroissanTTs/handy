@@ -14,6 +14,15 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
 
+## 构建 45
+
+[Apple 960f62c](https://github.com/CroissanTTs/handy/tree/960f62c1e754c005f214f2986d2002864521e0e6) 给 iPhone 和 iPad 的软键盘增加与 Android 顺序一致的 15 个编辑键。打开「虚拟键盘」，横向滑到回车。退格先改本机组词。复制和粘贴只向所选电脑发按键，按目标使用 ⌘ 或 Ctrl。纯文字模式没有功能条。详情见[两端入口](collaboration/handy-ui-alignment.md#键盘展开时的操作)。
+
+- UIKit 离屏检查复现并修复两处问题。退格清空整段组词后，测试直接调用已禁用的删除按钮，曾额外收到一次删除。现在禁用回调和未确认组词均不会向远端发编辑键。剩余 568 × 52 点时，原输入框和「完成」超出下缘 25.5 点。短窗口改用单行。同一输入框连续切换 7 种尺寸，功能条切换 8 次宽度并滑到回车。默认和 iOS 15 兼容路径均通过。真实键盘高度、候选栏和触摸仍待确认。
+- 验证了中文和表情、候选取消、超长文字拒绝、纯文字限制、按键释放、失焦、换帧、撤权与重连。默认 Swift 测试共 284 项，265 项通过，19 项依赖专项环境，零失败。另通过 Mac 预览、iOS 15 类型检查、AppKit 离屏检查和 22 项 Mac 与 Windows 0.14 RC 1 本机合成加密回环。各套件有重叠。22 项移动触控测试完成编译，待逐台运行。
+- [交互稿](collaboration/handy-ui-preview.html)通过 344 组布局与状态检查、16 组电脑端菜单对照及 28 组入口布局检查。[真机记录](collaboration/handy-device-check.html#apple45)按 7 个方向和 6 个宽度核对版本隔离、填写和对照。**可开始真机功能试用，暂缓签收性能和跨端一致性。** [测量版本和结果](apple-mobile-acceptance.md)单列。
+- 本地开发签名包位于 `build/Apple-045` 和 `build/Apple-045-Voice`。两种 Mac 包的签名要求分别与 44 一致，最低系统分别是 macOS 13.0、13.4。移动包均支持 iOS / iPadOS 15.0 起的 iPhone 和 iPad，没有强制全屏。语音版通过 4 项离线检查。尚未在实际设备确认系统输入法、钥匙串提示、语音识别和权限。
+
 ## 构建 44
 
 [Apple fba4f9f](https://github.com/CroissanTTs/handy/tree/fba4f9f8579cec7f69a3289c70e893ecf8bea534) 将 Mac「画面」和「键盘」移到会话主栏。顺序按 [Windows 0.14 RC 1 的会话栏](https://github.com/CroissanTTs/handy/blob/ef2c237/windows/pc_viewer.py#L185-L236)核对，详见[第 4 稿](collaboration/handy-ui-alignment.md)。移动端保留右下输入和「快捷键」。Mac 捕获和传输与构建 43 相同。**适合开始真机功能试用。模拟器新版回归与实际设备性能仍未签收。**
