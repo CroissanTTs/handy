@@ -119,9 +119,21 @@ python -m tests.office_emulator_benchmark @lab @mac --output .cache/mac-patch.js
 python -m tests.office_emulator_benchmark @lab @mac --mac-cursor --output .cache/mac-cursor.json
 python -m tests.office_emulator_benchmark @lab @mac --reject-first-h1 --output .cache/mac-recover.json
 python -m tests.office_emulator_benchmark @lab @mac --reject-first-h1 --mac-cursor --output .cache/mac-inflight.json
+python -m tests.office_emulator_benchmark @lab @mac --reject-mac-base --output .cache/mac-base.json
+python -m tests.office_emulator_benchmark @lab @mac --reject-mac-base --mac-cursor --output .cache/mac-cursor-base.json
 ```
 
-初始 V1 后发送 321 × 181 的独立 H1 和预测 H1，再发送非重置 F1，含一处复制和一块 PNG。`--mac-cursor` 在局部图块前插入一次仅更新光标的 F1。工具检查更新区 PNG 精确颜色、复制源与目标、移动色块和未动区域，AVC 各通道容差为 14。拒绝首 H1 时等待错误后改发一次独立 V1，再验证局部更新。两个开关同时使用时，模拟主机紧跟在被拒绝的 H1 后发送一张在途光标 F1。客户端必须校验这两张图的序号，均不回送显示确认。主机收到视频错误才发送恢复图。其余画面逐张等待确认，脚本结束后保留静止画面。
+初始 V1 后发送 321 × 181 的独立 H1 和预测 H1，再发送非重置 F1，含一处复制和一块 PNG。`--mac-cursor` 在局部图块前插入一次仅更新光标的 F1。工具检查更新区 PNG 精确颜色、复制源与目标、移动色块和未动区域，AVC 各通道容差为 14。拒绝首 H1 时等待错误后改发一次独立 V1，再验证局部更新。`--reject-first-h1` 和 `--mac-cursor` 同时使用时，模拟主机紧跟在被拒绝的 H1 后发送一张在途光标 F1。客户端必须校验这两张图的序号，均不回送显示确认。主机收到视频错误才发送恢复图。其余画面逐张等待确认，脚本结束后保留静止画面。
+
+#### 视频已显示，首张局部更新读不到底图
+
+`--reject-mac-base` 仅用于上述只读回放，不能与 `--reject-first-h1` 同时使用。测试程序观察第二张 H1 上屏后，只清除合成会话的底图读取引用，保留解码器和显示纹理。正式 APK 无注入代码。第一张局部更新需读取视频底图，第二张为在途的红色补丁。以下条件需同时满足。
+
+- 两张 H1 均收到确认。加 `--mac-cursor` 时，先确认仅更新光标的 F1。
+- 第一张依赖底图的 F1 触发一次 `video_error`。两张依赖旧图的 F1 均未提交画布，也没有确认。测试端在收到错误后才发带重置标记的独立 V1。
+- V1 和紧接的复制、PNG 增量按顺序确认。恢复图的绿色区域和 PNG 的紫色像素正确，在途红块没有留下。`baseUnavailable`、`baseWaiting`、`baseRecovered` 与 `macPatch` 均为 `true`，`side=false`。主机核对整个会话无输入认证和操作。
+
+该测试只验证 Android 和模拟发送端。实际 Mac 发送端对迟到错误和序号回绕的处理需要在 Apple 工程复核。
 
 ## 高刷新、缩放与快捷键
 

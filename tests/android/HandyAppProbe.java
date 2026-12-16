@@ -501,6 +501,34 @@ public final class HandyAppProbe extends Instrumentation {
             throw new IllegalStateException("Unexpected synthetic Mac patch or AVC base");
     }
 
+    /** Only in the signed synthetic replay. Simulate a lost surface after the second H1
+     * has been displayed. Keep the actual decoder and texture alive. The next dependent
+     * patch must reach the application's real readback failure handler. */
+    private void observeMacReadback(Object session, boolean input) throws Exception {
+        if (!options.containsKey("testPcPublic") || !"true".equals(options.getString("pcVideo")) ||
+                input || (boolean)get(session,"controlsEnabled"))
+            throw new IllegalStateException("Mac readback replay must remain display-only");
+        if (!output.containsKey("baseUnavailable")) {
+            java.util.concurrent.Semaphore slots=(java.util.concurrent.Semaphore)get(session,"slots");
+            if (!(boolean)get(session,"videoShowing") || slots.availablePermits()!=2 ||
+                    (long)get(session,"previousVideoSequence")!=3L) return;
+            Object video=get(session,"video");
+            synchronized(get(video,"monitor")) {
+                Object latched=call(video,"displayedSurface",new Class<?>[]{int.class,int.class},321,181);
+                if (latched==null) return;
+                Field current=video.getClass().getDeclaredField("latchedSurface");
+                current.setAccessible(true);
+                current.set(video,null);
+                output.putBoolean("baseUnavailable",true);
+            }
+        }
+        if ((boolean)get(session,"pcRecovering") && (boolean)get(session,"needsIndependentImage")) {
+            if ((long)get(session,"latestBitmapSequence")!=1L || (boolean)get(session,"videoAllowed"))
+                throw new IllegalStateException("Dependent patch rendered before a fresh Mac base");
+            output.putBoolean("baseWaiting",true);
+        }
+    }
+
     private void checkMacPatch() throws Exception {
         Object session=get(view,"session");
         View desktop=(View)get(view,"desktop");
@@ -510,7 +538,17 @@ public final class HandyAppProbe extends Instrumentation {
             throw new IllegalStateException("Missing odd-sized Mac composition");
         output.putString("check","png");
         checkSample(bitmap,17,17,132,29,232,0);
-        if("recovery".equals(options.getString("macPatch"))) {
+        boolean readback="readback".equals(options.getString("macPatch"));
+        if(readback) {
+            if(!output.getBoolean("baseUnavailable") || !output.getBoolean("baseWaiting") ||
+                    (boolean)get(session,"pcRecovering") || (boolean)get(session,"needsIndependentImage") ||
+                    (boolean)get(session,"controlsEnabled"))
+                throw new IllegalStateException("Missing an independent Mac readback recovery");
+            // This location was red in the dependent in-flight F1. It must be from the new JPEG.
+            checkSample(bitmap,271,78,40,190,84,5);
+            output.putBoolean("baseRecovered",true);
+        }
+        if(readback || "recovery".equals(options.getString("macPatch"))) {
             output.putString("check","jpegRecovery");
             checkSample(bitmap,110,76,40,190,84,5);
             checkSample(bitmap,206,76,40,190,84,5);
@@ -693,6 +731,7 @@ public final class HandyAppProbe extends Instrumentation {
                     output.putBoolean("side",input);
                     output.putBoolean("spatial",(boolean)call(link,"supportsCompact"));
                     output.putBoolean("enabled",(boolean)get(session,"videoAllowed"));
+                    if ("readback".equals(options.getString("macPatch"))) observeMacReadback(session,input);
                     long now=SystemClock.elapsedRealtime();
                     if(now>=tick[0]){
                         tick[0]=now+950;

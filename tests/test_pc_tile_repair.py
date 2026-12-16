@@ -129,6 +129,45 @@ def test_transition_discards_outstanding_work_and_preserves_sequence(action):
         e.close()
 
 
+def test_late_video_error_after_acked_pc_patch_keeps_the_latest_edit_and_next_tile():
+    """Model a delayed error from a PC peer while the sender is back on F1."""
+    encoder, decoder = sender(), Decoder()
+    image = document()
+
+    def deliver(source, now):
+        frames = encoder.encode(source, now=now)
+        seq, bitmap, _ = apply(decoder, frames)
+        typ = frames[0][0]
+        encoder.policy.sent(seq, sum(len(payload)+5 for _, payload in frames), now=now,
+                            preview=typ == b'V', video=typ == b'H')
+        assert encoder.policy.ack(seq, now=now+.01)
+        return seq, bitmap, frames
+
+    try:
+        deliver(image, 0)
+        deliver(image, .4)
+        noisy = Image.frombytes('RGB', image.size, random.Random(138).randbytes(3*1280*720))
+        assert deliver(noisy, .55)[2][0][0] == b'H'
+        assert deliver(image, .72)[2][0][0] == b'H'
+        assert encoder.encode(image, now=1) == []
+        previous, _, update = deliver(image, 3.1)
+        check_pass(update, 256)
+
+        encoder.configure_video(False, decode_failed=True)
+        edited = image.copy()
+        edited.paste((91,31,233), (25,32,78,84))
+        seq, bitmap, reset = deliver(edited, 3.2)
+        assert seq == previous+1 and reset[0][0] == b'F' and reset[0][1][1]&1
+        assert bitmap.tobytes() == edited.tobytes()
+        latest = edited.copy()
+        latest.paste((37,148,70), (100,110,119,127))
+        seq, bitmap, patch = deliver(latest, 3.3)
+        assert seq == previous+2 and patch[0][0] == b'F' and not patch[0][1][1]&1
+        assert bitmap.tobytes() == latest.tobytes()
+    finally:
+        encoder.close()
+
+
 def test_motion_interrupts_a_repair_then_h264_returns_to_exact_tiles():
     e, d = sender(), Decoder()
     image = document()

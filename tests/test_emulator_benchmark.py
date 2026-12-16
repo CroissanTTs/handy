@@ -456,7 +456,7 @@ def _pc_args(**changes):
     from types import SimpleNamespace
     options = dict(pc=False, pc_video=True, pc_legacy=False, rate=4096, scene='static', mode=0, ms=6000,
                    rtt_ms=4, view_only=True, switch_purpose=False, echo_clicks=False, fixed_pointer=True,
-                   mac_cursor=False, reject_first_h1=False, verify_editor=False)
+                   mac_cursor=False, reject_first_h1=False, reject_mac_base=False, verify_editor=False)
     return SimpleNamespace(**dict(options, **changes))
 
 
@@ -464,7 +464,9 @@ def _pc_args(**changes):
     dict(pc_video=False, pc_legacy=True), dict(mode=2), dict(rate=512), dict(echo_clicks=True),
     dict(switch_purpose=True), dict(mac_cursor=True), dict(scene='mac-patch', view_only=False),
     dict(scene='mac-patch', pc_legacy=True), dict(scene='video-to-static', reject_first_h1=True),
-    dict(reject_first_h1=True, scene='mac-patch', pc_legacy=True)
+    dict(reject_first_h1=True, scene='mac-patch', pc_legacy=True),
+    dict(reject_mac_base=True), dict(reject_mac_base=True, pc_video=False),
+    dict(reject_mac_base=True, scene='mac-patch', reject_first_h1=True)
 ])
 def test_pc_invalid_experiments_are_rejected_before_pairing(changes):
     from tests.office_emulator_benchmark import run
@@ -513,8 +515,9 @@ def test_pc_dictionary_usage_excludes_copies_and_cache_references():
     assert packed_count(header + body) == 2
 
 
-@pytest.mark.parametrize('cursor,reject', [(False,False), (True,False), (False,True), (True,True)])
-def test_pc_mac_odd_canvas_transition_over_pinned_synthetic_tls(tmp_path, cursor, reject):
+@pytest.mark.parametrize('cursor', [False, True])
+@pytest.mark.parametrize('reject,base', [(False,False), (True,False), (False,True)])
+def test_pc_mac_odd_canvas_transition_over_pinned_synthetic_tls(tmp_path, cursor, reject, base):
     """Use a local software sink to validate the replay itself. No Android score is inferred."""
     from contextlib import ExitStack
     import json
@@ -524,7 +527,8 @@ def test_pc_mac_odd_canvas_transition_over_pinned_synthetic_tls(tmp_path, cursor
     from tests.video_path_probe import credentials, channels
     from tests.test_office_server import receive, send
     from windows.pc_desktop import Decoder
-    args = _pc_args(scene='mac-patch', mac_cursor=cursor, reject_first_h1=reject)
+    args = _pc_args(scene='mac-patch', mac_cursor=cursor, reject_first_h1=reject, reject_mac_base=base)
+    fault = 4 + int(cursor)
     config = dict(type='config', width=1920, height=1080, display=True, role='display',
                   adapt=False, video=True, strategy='auto', rate_kbps=4096, input=False, tile_codec='dict-v1')
     with ExitStack() as stack:
@@ -550,6 +554,16 @@ def test_pc_mac_odd_canvas_transition_over_pinned_synthetic_tls(tmp_path, cursor
             if reject and cursor and seq == 3:
                 assert kind == b'F' and len(body) == 19
                 continue
+            if base and seq in (fault, fault + 1):
+                assert kind == b'F' and body[1] == 2 and len(body) > 19
+                if seq == fault:
+                    assert set(host.received) == set(range(1, fault))
+                    send(screen, dict(type='video_error'))
+                continue
+            if base and seq == fault + 2:
+                # A receiver starting with no desktop must be able to apply this V1.
+                assert kind == b'V' and body[1] == 3
+                decoder = Decoder(source_platform='macos')
             _, image, _ = decoder.decode(kind, body)
             if seq == 1:
                 assert image.getpixel((110,76))[1] < 40
@@ -559,7 +573,7 @@ def test_pc_mac_odd_canvas_transition_over_pinned_synthetic_tls(tmp_path, cursor
                 assert image.getpixel((17,17)) == (132,29,232)
                 source = image.getpixel((110,76))
                 assert image.getpixel((206,76)) == source
-                if reject:
+                if reject or base:
                     assert max(abs(a-b) for a,b in zip(source, (40,190,84))) <= 5
                 else:
                     assert max(abs(a-b) for a,b in zip(source, (241,158,73))) <= 14
@@ -570,15 +584,36 @@ def test_pc_mac_odd_canvas_transition_over_pinned_synthetic_tls(tmp_path, cursor
                 break
         else:
             pytest.fail('No non-reset Mac frame')
-    flags = dict(v4='true', side='false', enabled=str(not reject).lower(),
+    flags = dict(v4='true', side='false', enabled=str(not reject and not base).lower(),
                  sawVideo=str(not reject).lower(), macPatch='true')
+    if base:
+        flags.update(baseUnavailable='true', baseWaiting='true', baseRecovered='true')
     report = pc_report(host, flags, args)
     assert report['screen'] == [321,181] and not report['side']
     assert report['warmup_and_run']['h1_acks'] == (0 if reject else 2)
     assert report['warmup_and_run']['tls_down_B_s'] > 0
     assert report['warmup_and_run']['inflight_peak'][0] >= 1
-    assert report['recovery'] == ('V1' if reject else None)
+    assert report['recovery'] == ('V1' if reject or base else None)
     assert '127.0.0.1' not in json.dumps(report)
+    if base:
+        assert list(host.received) == [*range(1, fault), fault+2, fault+3]
+        assert report['video_errors'] == 1
+        for flag in ('sawVideo','baseUnavailable','baseWaiting','baseRecovered'):
+            with pytest.raises(RuntimeError, match='readback'):
+                pc_report(host, {**flags, flag:'false'}, args)
+        for seq in (fault,fault+1):
+            host.received[seq] = host.trace.started
+            with pytest.raises(RuntimeError, match='readback'):
+                pc_report(host, flags, args)
+            del host.received[seq]
+        host.commands['video_error'] += 1
+        with pytest.raises(RuntimeError, match='readback'):
+            pc_report(host, flags, args)
+        host.commands['video_error'] -= 1
+        host.pictures[fault+2] = ('V1',False)
+        with pytest.raises(RuntimeError, match='readback'):
+            pc_report(host, flags, args)
+        host.pictures[fault+2] = ('V1',True)
     if reject:
         host.received[2] = host.trace.started
         with pytest.raises(RuntimeError, match='no presentation ACK'):

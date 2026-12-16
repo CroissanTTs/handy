@@ -515,7 +515,7 @@ def device_window(info, window_ms):
                 polls=polls)
 
 
-def mac_packets(cursor=False, reject=False):
+def mac_packets(cursor=False, reject=False, reject_base=False):
     """Odd-sized, multi-slice Mac fixture. There are no user-selected files."""
     from PIL import Image
 
@@ -524,6 +524,8 @@ def mac_packets(cursor=False, reject=False):
         Image.new('RGB', size, rgb).save(out, fmt)
         return out.getvalue()
 
+    if reject and reject_base:
+        raise ValueError('Use only one Mac recovery point.')
     path = Path(__file__).resolve().parents[1]/'docs/protocol/pc-v3-video.json'
     packets = json.loads(path.read_text('utf8'))['packets']
     w, h = 321, 181
@@ -552,6 +554,17 @@ def mac_packets(cursor=False, reject=False):
     # The second video picture's moving orange block is now at (110,76).
     # The PNG is deliberately unlike either the initial JPEG or the video.
     moved = COPY.pack(94,60,190,60,32,32)
+    if reject_base:
+        # First patch needs the already ACKed H1 as its canvas. Include a
+        # second dependent image in flight before waiting for video_error.
+        damaged = solid((32,32), 'PNG', (248,3,9))
+        yield b'F', (HEADER.pack(1,2,seq,w,h,13,17,1,1,1) + moved +
+                     PATCH.pack(0,0,32,32,1,len(damaged)) + damaged)
+        yield b'F', (HEADER.pack(1,2,seq+1,w,h,13,17,1,0,1) +
+                     PATCH.pack(256,64,32,32,1,len(damaged)) + damaged)
+        preview = solid((w,h), 'JPEG', (40,190,84))
+        yield b'V', VIDEO_HEADER.pack(1,3,seq+2,w,h,0,0,0,len(preview))+preview
+        seq += 3
     patch = solid((32,32), 'PNG', (132,29,232))
     yield b'F', (HEADER.pack(1,2,seq,w,h,13,17,1,1,1) + moved +
                  PATCH.pack(0,0,32,32,1,len(patch)) + patch)
@@ -562,7 +575,8 @@ async def replay_mac(host, writer, lock, encoder, closing, ready, args):
                       codec='adaptive-v4', platform='macos', capabilities=[], fps_limit=24))
     await host._write(writer, lock, b'J', dict(type='state', display=True, width=321, height=181,
                       adapted=False, reason='disabled'))
-    for kind, body in mac_packets(args.mac_cursor, args.reject_first_h1):
+    readback = args.reject_mac_base
+    for kind, body in mac_packets(args.mac_cursor, args.reject_first_h1, readback):
         seq = struct.unpack_from('!I', body, 2)[0]
 
         def queued():
@@ -570,14 +584,15 @@ async def replay_mac(host, writer, lock, encoder, closing, ready, args):
             ready.set()
 
         await host._write(writer, lock, kind, body, queued=queued, timing=dict(budget_wait=0., drain=0.))
-        # The in-flight cursor follows the rejected H immediately, before
-        # waiting for video_error. Neither item may produce an ACK.
-        inflight = args.reject_first_h1 and args.mac_cursor
+        # The rejected H plus cursor, or failed readback plus second
+        # dependent patch, have no ACK. The next reset needs a real error.
+        inflight = (args.reject_first_h1 and args.mac_cursor) or readback
         if inflight and seq == host.rejected_seq:
             continue
-        # Use the real Android ACK, never a timer, to release the next picture.
+        # Use the real Android ACK or error, never a timer, to release the next picture.
+        after_fault = (host.rejected_seq is not None and seq == host.rejected_seq + int(inflight))
         while not closing.is_set():
-            if seq == host.rejected_seq or (inflight and seq == 3):
+            if after_fault:
                 if host.commands['video_error']:
                     break
             elif seq in host.received:
@@ -585,7 +600,11 @@ async def replay_mac(host, writer, lock, encoder, closing, ready, args):
             await asyncio.sleep(.005)
         if closing.is_set():
             return
-        if kind == b'H' and seq != host.rejected_seq:
+        if readback and (seq == 3 or after_fault):
+            # Only AFTER actual ACK/error. Leave the latched video and then
+            # the paused renderer observable to the instrumentation.
+            await asyncio.sleep(.6)
+        elif kind == b'H' and seq != host.rejected_seq:
             await asyncio.sleep(.2)  # Leave the live surface visible through one UI sampling interval.
     await closing.wait()
 
@@ -618,6 +637,7 @@ def pc_host(root, args, link, stack, **params):
             self.patched_pictures = set()
             self.rejected_seq = None
             self.error_after_injection = False
+            self.before_error = ()
             self.packed = Counter()
             if args.pc_legacy:
                 self.fixture_alpn = pc_pairing.PC_SPLIT_ALPN
@@ -634,6 +654,7 @@ def pc_host(root, args, link, stack, **params):
                 self.received.setdefault(req['sequence'], time.perf_counter())
             elif req['type'] == 'video_error':
                 self.error_after_injection = self.rejected_seq is not None
+                self.before_error = tuple(self.received)
             return req
 
         async def _write(self, writer, lock, typ, value, *rest, **kwargs):
@@ -642,6 +663,8 @@ def pc_host(root, args, link, stack, **params):
                 if typ == b'F':
                     if HEADER.unpack_from(value)[-1]:
                         self.patched_pictures.add(seq)
+                        if args.reject_mac_base and self.rejected_seq is None:
+                            self.rejected_seq = seq
                     count = packed_count(value)
                     if count:
                         self.packed[seq] += count
@@ -718,7 +741,21 @@ def pc_report(host, info, args):
     drained = {3} if mac and args.mac_cursor and args.reject_first_h1 else set()
     if drained and (host.pictures.get(3) != ('F1', False) or 3 in host.received):
         raise RuntimeError('Cursor-only F1 before PC recovery must be drained without ACK.')
-    if args.reject_first_h1:
+    if args.reject_mac_base:
+        first = 4 + int(args.mac_cursor)
+        # Both video frames and the optional cursor are already acknowledged.
+        # A new JPEG starts a clean canvas. No failed delta may be presented.
+        before = tuple(range(1, first))
+        drained = {first, first+1}
+        if (not mac or host.rejected_seq != first or h1 != [2,3] or host.before_error != before
+                or errors != 1 or not host.error_after_injection or info.get('enabled') != 'false'
+                or not all(info.get(k) == 'true' for k in ('sawVideo','baseUnavailable','baseWaiting','baseRecovered'))
+                or tuple(host.received) != (*before, first+2, first+3)
+                or any(host.pictures.get(seq) != ('F1', False) for seq in (*drained, first+3))
+                or host.pictures.get(first+2) != ('V1', True)):
+            raise RuntimeError('Missing independent Mac readback recovery or out-of-order ACK.')
+        recovery = 'V1'
+    elif args.reject_first_h1:
         # In-flight H1 pictures sent before the error reached the sender do not
         # count as recovery. Require a new, independently decodable bitmap.
         if (not h1 or h1[0] != host.rejected_seq or not host.error_after_injection or errors != 1 or info.get('enabled') != 'false'
@@ -739,7 +776,7 @@ def pc_report(host, info, args):
         # The trace deliberately ends in a still patch. Verify *all* scripted
         # receipts rather than imposing the moving-video cadence on this scene.
         if (set(host.pictures)-{host.rejected_seq}-drained != set(host.received)
-                or info.get('macPatch') != 'true' or host.versions['F1'] != 1 + int(args.mac_cursor)):
+                or info.get('macPatch') != 'true' or host.versions['F1'] != 1 + int(args.mac_cursor) + 2*int(args.reject_mac_base)):
             raise RuntimeError('Incomplete Mac AVC to non-reset F1 replay.')
     times = [when-trace.started for seq, when in host.received.items()
              if host.pictures.get(seq, (None,))[0] == 'H1']
@@ -766,7 +803,8 @@ def pc_report(host, info, args):
 def validate_pc_options(args):
     if not getattr(args, 'pc_video', False):
         if (getattr(args,'pc_legacy',False) or getattr(args,'reject_first_h1',False) or
-                getattr(args,'mac_cursor',False) or args.scene in ('mac-patch','scroll-to-static','video-to-static')):
+                getattr(args,'mac_cursor',False) or getattr(args,'reject_mac_base',False)
+                or args.scene in ('mac-patch','scroll-to-static','video-to-static')):
             raise ValueError('This synthetic scenario requires --pc-video.')
         return
     args.pc = True
@@ -774,6 +812,8 @@ def validate_pc_options(args):
         raise ValueError('PC video requires mode 0, >=1024 kbps and no input/role experiments.')
     if args.scene == 'mac-patch' and (not args.view_only or args.pc_legacy or args.verify_editor):
         raise ValueError('The scripted Mac test requires --pc-video --view-only without editor verification.')
+    if args.reject_mac_base and (args.scene != 'mac-patch' or args.reject_first_h1):
+        raise ValueError('Reject an imported Mac base only on the scripted Mac path after successful H1.')
     if args.mac_cursor and args.scene != 'mac-patch':
         raise ValueError('Use --mac-cursor with --scene mac-patch.')
     if args.reject_first_h1 and (args.pc_legacy or args.scene not in ('video-to-static','mac-patch')):
@@ -858,7 +898,8 @@ def run(lab, args):
             if args.scene == 'video-full' and not args.pc_legacy:
                 options.update(measurePcCallbacks='true')
             if args.scene == 'mac-patch':
-                options.update(macPatch='recovery' if args.reject_first_h1 else 'video')
+                options.update(macPatch='readback' if args.reject_mac_base else
+                               'recovery' if args.reject_first_h1 else 'video')
         if getattr(args,"immersive",False):
             if args.view_only or switching:
                 raise ValueError("The viewer already uses full screen. Do not combine immersive and role testing.")
@@ -1030,6 +1071,7 @@ def main():
     parser.add_argument('--pc-video',action='store_true',help='PC adaptive-v4 auto with dictionary ALPN (implies --pc)')
     parser.add_argument('--pc-legacy',action='store_true',help='offer only plain PC v4 to the auto client')
     parser.add_argument('--reject-first-h1',action='store_true',help='deliver one incompatible SPS, then require independent V1/F1 recovery')
+    parser.add_argument('--reject-mac-base',action='store_true',help='lose the displayed base at the first Mac patch after two H1 ACKs')
     parser.add_argument('--mac-cursor',action='store_true',help='insert a cursor-only F1 in the synthetic Mac replay')
     parser.add_argument('--view-only',action='store_true')
     parser.add_argument('--switch-purpose',action='store_true',help='exercise pause, releases and resume with a mock driver')
@@ -1071,6 +1113,8 @@ def main():
         verify_delivery(result, switching=args.switch_purpose)
     if args.scene == 'window-fallback':
         print('Verified one injected decoder failure and local JPEG recovery:', result['versions'])
+    elif args.reject_mac_base:
+        print('Verified missing Mac video base and independent recovery:', result['pc_delivery']['recovery'])
     elif args.reject_first_h1:  # pc_report already checked both the rejection and the recovery ACK.
         print('Verified one incompatible H1 and independent recovery:', result['pc_delivery']['recovery'])
     elif result['counts'].get('video_error'):
