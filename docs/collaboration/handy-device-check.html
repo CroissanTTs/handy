@@ -81,7 +81,7 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
 </div></div>
 <p id="guide"></p>
@@ -172,7 +172,11 @@ function steps(id) {
    ['portrait','竖屏的按钮位置',(android?'从「更多」选择旋转，切到竖屏。':'在允许旋转的情况下切到竖屏。')+'展开输入菜单，检查三项都在可点区域。工具栏折叠后仍能恢复。打开统计后再收起，画面上的点击点保持一致。'],
    ['menu','掉线时的旧菜单','打开输入菜单再中断会话。恢复后，旧菜单不能发送内容。重新选择输入方式，确认目标后再操作。',true]
   ]:[
-   ['narrow','窄窗与宽窗的按钮位置','从宽窗缩窄到「操作」出现，记录键盘、剪贴板与组合的顺序。退出全屏和断开必须能单独操作。放宽窗口后，检查入口是否恢复。']
+   ['narrow','窄窗与宽窗的按钮位置',(id==='pcmac'?
+     '在 Windows 查看器按系统缩放，跨过 750 与 595 两档。检查「组合与语音」「文件传输」缩短后仍能操作。':
+     $('build').value==='44'?'在 Mac 从 960 点缩到 900、899、800、799 和 600 点。核对画面、键盘、剪贴板、操作、文件、电脑的顺序。只读时隐藏键盘和操作。':
+     '从宽窗缩窄到「操作」出现，记录键盘、剪贴板与组合的顺序。')+
+     '核对「退出全屏」和「断开」文字完整、可分别点击。再放宽窗口，检查入口是否恢复。']
   ]),
   ['video','播放与恢复','依次试静止文字、代码动效、小窗视频和全屏。核对小窗外文字、停播后的清晰度、卡顿、流量与温升。'],
   ['files','双向文件','仅开放测试目录。试下载、取消与重名上传。核实最终文件内容，撤权后不能再访问。'],
@@ -327,11 +331,17 @@ for(const name of Object.keys(metrics))$(name).oninput=()=>{
  current($('route').value)[name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
  report(true)
 }
-if(location.hash==='#apple42')$('build').value='42'
+function openBuild(){
+ const requested=location.hash.match(/^#apple(42|43|44)$/)
+ if(requested)$('build').value=requested[1]
+ else if(!location.hash)$('build').selectedIndex=0
+ render(true)
+}
+window.addEventListener('hashchange',openBuild)
 $('build').onchange=()=>render(true)
 $('peer').onchange=compare
 $('route').onchange=()=>render()
-render()
+openBuild()
 </script>
 </body>
 </html>

@@ -111,7 +111,7 @@ async function run(){
   await page.selectOption('#platform','desktop')
   await hit('small')
   await page.click('#large')
-  await hit('more')
+  if(await page.locator('.bar [data-action=more]').count())await hit('more')
   await hit('share')
   await hit('offer')
   await hit('stop')
@@ -130,6 +130,42 @@ async function run(){
   await page.click('#theme')
   assert.equal(await page.getAttribute('#screen','data-light'),'true')
   await hit('home')
+  const deskRoutes=await page.evaluate(()=>{
+    s=defaultState()
+    s.kind='desktop'
+    s.panel=''
+    const routes=[]
+    for(const wide of [false,true])for(const large of [false,true])
+      for(const selected of ['显示与控制','仅显示','仅控制','纯文字输入']){
+        s.selected=selected
+        s.wide=wide
+        s.large=large
+        s.state=selected==='仅显示'?'view':'ready'
+        render()
+        const inline=[...$('screen').querySelectorAll('.bar button')].map(b=>[b.dataset.action,b.textContent])
+        const all=inline.flatMap(([id,name])=>id==='more'?folded.map(([k,title])=>[k,title]):[[id,name]])
+        routes.push({wide,large,selected,inline,all})
+      }
+    return routes
+  })
+  assert.equal(deskRoutes.length,16)
+  for(const {wide,selected,inline,all} of deskRoutes){
+    const display=['显示与控制','仅显示'].includes(selected)
+    const expected=[...(display?['view']:[]),...(['显示与控制','仅控制'].includes(selected)?['pointer']:[]),
+        ...(selected==='显示与控制'?['clip']:[]),...(selected==='仅显示'?[]:['actions']),
+        'files','machine','stats',...(display?['full']:[]),'disconnect']
+    assert.deepEqual(all.map(row=>row[0]),expected)
+    const labels=Object.fromEntries(all)
+    if(labels.pointer)assert.equal(labels.pointer,'键盘')
+    assert.equal(labels.files,wide?'文件传输':'文件')
+    if(labels.actions)assert.equal(labels.actions,wide?'组合与语音':'操作')
+    assert.equal(inline.at(-1)[1],'断开')
+    if(display)assert.equal(inline.at(-2)[1],'全屏')
+  }
+  await hit('S2')
+  assert((await page.innerText('#hint')).includes('180 ms'))
+  assert((await page.innerText('#hint')).includes('500 ms'))
+  assert(!(await page.innerText('#hint')).includes('450 ms'))
   const result=await page.evaluate(()=>{
     let layouts=0
     let issues=[]
@@ -193,6 +229,7 @@ async function run(){
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
+  assert.equal(await page.inputValue("#build"),"44")
   assert.equal(await chosen(),"pending")
   assert.equal(await page.inputValue("#first"),"")
   assert.equal(await page.inputValue("#recover"),"")
@@ -247,6 +284,18 @@ async function run(){
   assert.equal(await page.locator("#peer option").count(),1)
   assert.equal(await page.locator("#pairs [data-step=portrait]").count(),0)
   assert.equal(await page.locator("#pairs [data-step=resize]").count(),1)
+  const narrow=page.locator('[data-id="narrow"]')
+  assert((await narrow.textContent()).includes('800'))
+  assert((await narrow.textContent()).includes('断开'))
+  await page.selectOption("#route","pcmac")
+  assert((await narrow.textContent()).includes('750'))
+  await page.selectOption("#build","43")
+  await page.selectOption("#route","macpc")
+  assert(!(await narrow.textContent()).includes('800'))
+  await page.selectOption("#route","phone")
+  assert.equal(await chosen(),"pending")
+  await choose("approve","pass")
+  await page.fill("#first","243")
   await page.selectOption("#build","42")
   await page.selectOption("#route","phone")
   assert.equal(await chosen(),"pending")
@@ -256,12 +305,16 @@ async function run(){
   assert.equal(await chosen(),"issue")
   await page.selectOption("#build","43")
   assert.equal(await chosen(),"pass")
+  assert.equal(await page.inputValue("#first"),"243")
+  await page.selectOption("#build","44")
+  assert.equal(await chosen(),"pass")
+  assert.equal(await page.inputValue("#first"),"")
   await page.selectOption("#route","androidpc")
   assert.equal(await page.inputValue("#first"),"208.33")
   assert((await page.inputValue("#note")).includes("竖屏"))
   if(!await page.isVisible("#peer"))await page.click("#compare summary")
   await page.selectOption("#peer","pad")
-  assert((await page.textContent("#build option:checked")).includes("对照 Apple 43"))
+  assert((await page.textContent("#build option:checked")).includes("对照 Apple 44"))
   await page.selectOption("#build","42")
   assert.equal(await page.inputValue("#first"),"208.33")
   assert((await page.textContent("#pair-hint")).includes("Apple 42"))
@@ -270,7 +323,7 @@ async function run(){
   assert(await page.isVisible("#stop"))
   await choose("menu","pending")
   assert(!(await page.isVisible("#stop")))
-  await page.selectOption("#build","43")
+  await page.selectOption("#build","44")
   assert(await page.isVisible("#peer"))
   for (const width of [320,390,507,744,960,1194]) {
     await page.setViewportSize({width,height:550})
@@ -286,7 +339,7 @@ async function run(){
       const mobile=!["macpc","pcmac"].includes(route)
       const android=route==="androidpc"
       const note=await page.inputValue("#note")
-      assert.equal(note.includes("Apple 43"),!android)
+      assert.equal(note.includes("Apple 44"),!android)
       assert.equal(note.includes("Android 0.14 RC 2"),android)
       assert.equal(await page.locator("#peer option").count(),mobile?4:1)
       assert.equal(await page.locator('#peer option[value="'+route+'"]').count(),0)
@@ -326,8 +379,14 @@ async function run(){
   await page.reload()
   assert.equal(await page.inputValue("#build"),"42")
   assert.equal(await chosen(),"issue")
+  await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href+'#apple43')
+  await page.waitForFunction(()=>document.getElementById('build').value==='43',null,{timeout:1000})
+  assert.equal(await page.inputValue("#first"),"243")
+  await page.reload()
+  assert.equal(await page.inputValue("#build"),"43")
+  assert.equal(await page.inputValue("#first"),"243")
   await page.goto(pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href)
-  await page.evaluate(()=>{localStorage.clear(); localStorage.setItem("handy-check-43","{")})
+  await page.evaluate(()=>{localStorage.clear(); localStorage.setItem("handy-check-44","{")})
   await page.reload()
   assert.equal(await chosen(),"pending")
   await page.addInitScript(()=>{ Object.defineProperty(window,"localStorage",{get(){throw Error("storage blocked")}}) })

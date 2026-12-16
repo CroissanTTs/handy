@@ -215,7 +215,7 @@ const cases={
  H2:['添加与固定','没有发现设备也可以手动添加。固定地址省掉重复输入，配对和授权仍单独核对。'],
  H3:['共享此电脑','只在电脑端展示。画面、键鼠、文件、剪贴板分别授权。停止共享需要明确确认。'],
  S1:['画面','本地缩放不移动远端指针。手机点全屏隐藏顶栏，右上工具恢复。安卓桌面默认横屏，Apple 跟随可用窗口。'],
- S2:['鼠标与键盘','苹果默认直接触摸，安卓默认相对触控板。全屏相对移动的拖动等待分别为 450 ms、180 ms。此处只切换模式。'],
+ S2:['鼠标与键盘','Apple 默认直接触摸，安卓默认相对触控板。桌面触控板按住 180 ms 后移动开始拖拽。独立触控板为 500 ms，Apple 仍要移动，安卓到时可按下。此处只演示入口。'],
  S3:['输入','手机和窄分屏从右下展开。桌面实时输入从键盘进入，草稿和语音放在操作菜单。'],
  S4:['剪贴板','手动发送、取回和持续同步分开。没有相应授权就说明原因，不读取内容。'],
  S5:['文件传输','设备页与会话均可进入。标明范围和写入权限。刷新失败仍保留保存回执。'],
@@ -256,7 +256,7 @@ function guide(){
   $('hint').textContent=cases[s.id][1]
   if(s.panel==='more'){
     $('case-title').textContent='工具栏收纳'
-    $('hint').textContent='保留操作顺序。宽度不足时将末项依次移入「更多」。手机始终能返回，电脑始终保留全屏和断开。'
+    $('hint').textContent='保留操作顺序。宽度不足时将末项依次移入「更多」。手机始终能返回，电脑保留断开，有画面时保留全屏。'
   }
   if(s.panel==='shortcuts'||s.panel==='keys'){
     $('case-title').textContent='快捷键与组合'
@@ -332,15 +332,17 @@ let folded=[]
 function toolbar(){
   const [w]=size(),desk=desktop(),go=controlled()
   const pool=desk?
-    [['view','画面','pc'],...(go?[['pointer','键盘与鼠标','keyboard'],['clip','剪贴板','clipboard'],['actions',w>=800?'组合与语音':'操作','action']]:[]),
-     ['files','文件传输','folder'],['machine','电脑','pc'],['stats','连接状态','status']]:
+    [['view','画面','pc'],...(go&&!textOnly()?[['pointer','键盘','keyboard']]:[]),
+     ...(go&&displays()?[['clip','剪贴板','clipboard']]:[]),
+     ...(go?[['actions',w>=800?'组合与语音':'操作','action']]:[]),
+     ['files',w>=800?'文件传输':'文件','folder'],['machine','电脑','pc'],['stats','连接状态','status']]:
     [...(go&&!textOnly()?[['pointer',s.mode,'pointer'],['shortcuts','快捷键','keyboard']]:[]),
      ['view','画面','pc'],...(displays()?[['full','全屏','full']]:[]),...(go?[['clip','剪贴板','clipboard']]:[]),['stats','连接状态','status']]
   const tools=pool.filter(([id])=>!(id==='view'&&!displays())&&!(id==='pointer'&&!desk&&textOnly()))
-  const end=desk?btn('full',s.full?'退出全屏':'全屏','full','plain')+btn('disconnect','断开','close','warn'):''
+  const end=desk?(displays()?btn('full',s.full?'退出全屏':'全屏','full','plain'):'')+btn('disconnect','断开','close','warn'):''
   const first=desk?'':iconBtn('back','返回','back')
   const overflow=iconBtn('more','更多','more').replace('<button','<button aria-expanded="'+(s.panel==='more')+'"')
-  const button=([id,label,icon])=>btn(id,label,icon,'plain')
+  const button=([id,label,icon])=>btn(id,label,desk&&w<800?'':icon,'plain')
   const bar=document.createElement('div')
   bar.className='bar'
   bar.style.cssText='position:absolute;visibility:hidden;width:'+w+'px'
@@ -381,8 +383,8 @@ function overlay(){
     case 'machine':return sheet('电脑',host+menu([['choose','切换到'+otherHost(),'swap']]))
     case 'view':return sheet('画面','<div class="row">'+toggle('fit','等比显示',!s.zoom)+toggle('zoom','本机放大',s.zoom)+'</div>'+
       '<p class="sub">画质 · 自动　流量 · 4096 kbps</p><p class="muted">只改变本机视图，保持远端分辨率。</p>')
-    case 'pointer':return sheet(desktop()?'键盘与鼠标':'鼠标',desktop()?
-      menu([['key','键盘和快捷键','keyboard']])+'<p class="sub">按系统映射 · 中文先本机组词<br>右键用原生按键，Esc 退出预览。</p>':
+    case 'pointer':return sheet(desktop()?'键盘':'鼠标',desktop()?
+      menu([['key','键盘和快捷键','keyboard']])+'<p class="sub">Mac 控制 Windows 可将 ⌘ 映射为 Ctrl。Windows 控制 Mac 可将左 Ctrl 映射为 ⌘。中文先在本机组词。</p>':
       '<div class="row">'+['直接触摸','触控板','本机查看'].map((v,i)=>toggle('mode'+i,v,s.mode===v)).join('')+'</div><p class="sub">模式切换会释放按住的键。触控板上双指轻点为右键，双指平移为滚动。</p>')
     case 'draft':return sheet('批量输出',host+'<textarea maxlength="300" placeholder="在这里编辑，点发送才提交" aria-label="本机草稿" id="draft"></textarea>'+
       btn('send','发送','send','main',s.draft.trim()?'':'disabled'),true)
