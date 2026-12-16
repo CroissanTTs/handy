@@ -28,13 +28,13 @@ def _font(size):
 class Workload:
     """Publish immutable, synthetic RGB captures with separate pointer metadata."""
 
-    def __init__(self, spec, scene):
+    def __init__(self, spec, scene, *, font=None):
         if scene not in SCENES:
             raise ValueError('unknown scene')
         self.spec, self.scene = spec, scene
         w, h = spec.size
         self.size = max(10, min(24, h // 58))
-        self.font = _font(self.size)
+        self.font = _font(self.size) if font is None else font
         self.base = Image.new('RGB', spec.size, '#161c26')
         self.top = max(26, h//16)
         self.left = w//6
@@ -138,31 +138,44 @@ def outside_digest(image):
     return key.hexdigest()
 
 
-def prepare(folder, seconds=70, video=True):
+def prepare(folder, seconds=70, video=True, *, font=None):
     """Keep one static bitmap and small dynamic strips, never a movie on disk."""
-    code = Workload(SPEC, 'coding')
+    code = Workload(SPEC, 'coding', font=font)
     (folder / 'editor').write_bytes(bgra(code.base))
     with (folder / 'icons').open('wb') as f:
         for i in range(30 * seconds):
             f.write(bgra(code._avatar(i)))
     # Match Workload.frame: the caret alternates every half second at 8 glyphs/s.
+    # Text and caret repeat independently. At eight glyphs/s an odd
+    # number of half-seconds per round trip inverts the next blink.
+    maximum = len(code.widths)-1
+    text_period = 2*maximum
+    row_count = math.lcm(text_period, 8)
+    # Leave the solid, unchanged end of this line in the original editor.
+    # Retain full width for any font whose neighbouring text overflows.
+    x, y = code.origin
+    span = min(code.line.width, max(code.widths)+2)
+    if span < code.line.width:
+        tail = code.base.crop((x+span, y, x+code.line.width, y+code.row))
+        if tail.getextrema() != ((22, 22), (28, 28), (38, 38)):
+            span = code.line.width
     with (folder / 'rows').open('wb') as f:
-        for n in range(2 * (len(code.widths)-1)):
-            row = Image.new('RGB', code.line.size, '#161c26')
-            width = code.widths[len(code.widths)-1-abs(n-(len(code.widths)-1))]
+        for n in range(row_count):
+            row = Image.new('RGB', (span, code.row), '#161c26')
+            width = code.widths[maximum-abs(n % text_period-maximum)]
             row.paste(code.line.crop((0, 0, width, code.row)))
             if (n//4) % 2 == 0:
                 ImageDraw.Draw(row).line((width, 0, width, code.row-2), '#71d7cf', width=2)
             f.write(bgra(row))
     info = dict(font=getattr(code.font, 'getname', lambda: ("Pillow", "default"))(),
-                static=static_digest(code.base), icons=seconds*30, rows=2*(len(code.widths)-1),
-                x=code.origin[0], y=code.origin[1], width=code.line.width, height=code.row,
+                static=static_digest(code.base), icons=seconds*30, rows=row_count,
+                x=code.origin[0], y=code.origin[1], width=span, height=code.row,
                 film={})
     if video:
         # Panning offsets, sprite positions and the exact rasterized circles
         # from Workload._clip, computed once to avoid re-rendering in Python.
         for name in ('window', 'full'):
-            source = Workload(SPEC, 'video-'+name)
+            source = Workload(SPEC, 'video-'+name, font=font)
             if name == 'window':
                 (folder / 'still').write_bytes(bgra(source.base))
                 info['windowStatic'] = static_digest(source.base)

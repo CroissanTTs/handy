@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "id": "01bed72bbce34d32a8cc0b227398131b519c505eecf641ac44e08ef47985a587",
+  "pillow": "13.0.0",
+  "font": [
+    "Aileron",
+    "Regular"
+  ],
+  "width": 1920,
+  "height": 1080,
+  "scope": "Synthetic RGB bytes, row-major order before scaling, capture or coding. No actual desktop. Scene names and zero-based ticks refer to Pictures.swift. The browser full case switches to code at 10 s.",
+  "frames": [
+    {
+      "name": "code0",
+      "scene": "coding",
+      "tick": 0,
+      "hz": 30,
+      "sha256": "c133baf98e8b8e66a232aacc06750deeb1f59df27f9e2266e816fc705aaeea69"
+    },
+    {
+      "name": "code75",
+      "scene": "coding",
+      "tick": 75,
+      "hz": 30,
+      "sha256": "31c1d15e6aa84c3a65d40f8f722ba7b5aa367094d3bce541b601a344a967552c"
+    },
+    {
+      "name": "code60",
+      "scene": "source60",
+      "tick": 151,
+      "hz": 60,
+      "sha256": "840b7c39504a70153032c8a8f6b0ab9ba71e93f9a5624b1b51ac850879f1acde"
+    },
+    {
+      "name": "last",
+      "scene": "coding",
+      "tick": 1199,
+      "hz": 30,
+      "sha256": "9416759b3d431b39f83883c077deea88ea6f9360437675e0d5e1af3f52fb8e40"
+    },
+    {
+      "name": "caretOff",
+      "scene": "coding",
+      "tick": 465,
+      "hz": 30,
+      "sha256": "47ceb019a829682c0ef41320889929df0899bddc8ee686b010918e3eea9ed76f"
+    },
+    {
+      "name": "caretOn",
+      "scene": "coding",
+      "tick": 480,
+      "hz": 30,
+      "sha256": "7d978f455bcade187e9bcf324b562cd793171d7aee3f60838f99cc388129da79"
+    },
+    {
+      "name": "still",
+      "scene": "window",
+      "tick": 0,
+      "hz": 30,
+      "sha256": "5635adce2cc59073d010723c10fa664bd131174b4a753a54f5a77fe345b93a3b"
+    },
+    {
+      "name": "win0",
+      "scene": "window",
+      "tick": 240,
+      "hz": 30,
+      "sha256": "63a11c5084eedea1e8c10ade02f8bb97f9660c5b89e4b21a1b2ad2ae2b54c384"
+    },
+    {
+      "name": "win75",
+      "scene": "window",
+      "tick": 315,
+      "hz": 30,
+      "sha256": "7378a13a58b33e8be47485a72383db93e85055135276229f73a9f5de869c37a5"
+    },
+    {
+      "name": "full0",
+      "scene": "full",
+      "tick": 0,
+      "hz": 30,
+      "sha256": "1812b36ec9d7805b0fa247af7ed848cc95738f25a6ff73b56b2ed888bab74c06"
+    },
+    {
+      "name": "full75",
+      "scene": "full",
+      "tick": 75,
+      "hz": 30,
+      "sha256": "743bffc8f3638de5b87a93bd96faefebed6881bd1dbc3ad7dd4933b160116d13"
+    }
+  ]
+}

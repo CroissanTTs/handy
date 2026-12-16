@@ -110,7 +110,7 @@ def mobile(path, core=True):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'sink'])
+    parser.add_argument('part', choices=['new', 'mac', 'trial60', 'mobile', 'ui', 'assets', 'portable', 'sink'])
     parser.add_argument('path', type=Path, nargs='?')
     args = parser.parse_args()
     if args.part == 'new':
@@ -123,8 +123,11 @@ if __name__ == '__main__':
         elif args.part == 'sink':
             subprocess.run([*compiler('macosx', 'macos14.0'), *sorted(CORE.glob('*.swift')),
                             LAB/'LabShared.swift', LAB/'ClockSink.swift', '-o', folder/'clock-sink'], check=True)
-        elif args.part == 'assets':
-            from scenes import prepare
+        elif args.part in ('assets', 'portable'):
+            if args.part == 'portable':
+                from field_source import native_assets as prepare
+            else:
+                from scenes import prepare
             art = prepare(folder)
             print('Font', art['font'], 'frame strips', art['icons'], art['rows'])
         else:
