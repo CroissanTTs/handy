@@ -63,11 +63,15 @@ class Trace:
         self.alpn, self.screen, self.config = None, None, None
         self.pc_cadence = False
         self.reader_start = None
+        self.first_media, self.first_arrivals = {}, {}
+        self.first_receipt = None
 
     def written(self, when, kind, body):
         if self.started is None:
             self.started = when
         last = bool(body[1] & 2)
+        if last and kind in (b'V', b'H') and body[0] == 1:
+            self.first_media.setdefault(kind, (struct.unpack_from('!I', body, 2)[0], when))
         width, height = struct.unpack_from('!HH', body, 6)
         self.screen = [width, height]
         self.partial_pixels |= kind != b'F' or len(body) > server.TILE_HEADER.size
@@ -85,6 +89,8 @@ class Trace:
 
     def ack(self, when, seq):
         if seq in self.pending:
+            if self.first_receipt is None:
+                self.first_receipt = seq, when
             self.acks.append((when, 1000 * (when - self.pending[seq][0])))
             for key in list(self.pending):
                 del self.pending[key]
@@ -94,6 +100,40 @@ class Trace:
 
     def waited(self, key, end, seconds):
         self.spans.append((key, end - seconds, end))
+
+    def received(self, when, kind, seq):
+        if kind in (b'V', b'H'):
+            self.first_arrivals.setdefault(kind, (seq, when))
+
+    def initial_path(self):
+        """V1 startup including its own pacing, independent of the steady window.
+
+        A local sink receipt excludes decoding and display. Its read may start
+        after side authentication. Never infer a V1 ACK from a later picture.
+        """
+        if not self.captures or not self.packets or self.packets[0][1] != 'V1' or b'V' not in self.first_media:
+            return None
+        origin = self.captures[0][0] - self.captures[0][1] / 1000
+
+        def ms(when):
+            return round((when-origin)*1000, 2) if when is not None else None
+
+        def arrival(kind):
+            item = self.first_arrivals.get(kind)
+            if item and kind in self.first_media and self.first_media[kind][0] == item[0]:
+                return ms(item[1])
+            return None
+
+        seq, preview = self.first_media[b'V']
+        ack = self.first_receipt
+        video = self.first_media.get(b'H')
+        cost = next((elapsed for when, elapsed, count, _ in self.encodes if count and when <= preview), None)
+        return dict(origin='first_capture_start', preview_bytes=self.packets[0][2],
+                    preview_encode_ms=round(cost, 2) if cost is not None else None,
+                    preview_budget_wait_ms=round(self.timings[0][1], 2) if self.timings else None,
+                    preview_written_ms=ms(preview), preview_received_ms=arrival(b'V'),
+                    preview_ack_ms=ms(ack[1]) if ack and ack[0] == seq else None,
+                    h1_written_ms=ms(video[1]) if video else None, h1_received_ms=arrival(b'H'))
 
     def startup(self):
         # Packet fragments and cursor-only batches are never fresh desktop images.
@@ -344,9 +384,12 @@ def collect(sockets, trace, end, ack_delay_ms):
             while not stop.is_set():
                 kind, body = receive(sock)
                 if kind in MEDIA and body[1] & 2:
+                    seq = struct.unpack_from('!I', body, 2)[0]
+                    if sock is sockets[0] and body[0] == 1:
+                        trace.received(clock(), kind, seq)
                     if ack_delay_ms:
                         stop.wait(ack_delay_ms / 1000)
-                    send(sock, dict(type='ack', sequence=struct.unpack_from('!I', body, 2)[0]))
+                    send(sock, dict(type='ack', sequence=seq))
                 elif kind == b'J' and body.get('type') == 'ping':
                     send(sock, {'type': 'pong', **{k: body[k] for k in ('probe', 'fence') if k in body}})
         except Exception as exc:
@@ -416,7 +459,8 @@ def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0,
                     extra_rtt_ms=rtt_ms, down_kbps=down_kbps, sink_ack_delay_ms=ack_delay_ms,
                     alpn=trace.alpn, config=trace.config, configs=host.commands['config'],
                     side=len(sockets) == 2, pc_cadence=trace.pc_cadence,
-                    video_errors=host.commands['video_error'], startup=trace.startup(), stable=trace.window(start, end),
+                    video_errors=host.commands['video_error'], startup=trace.startup(),
+                    initial_path=trace.initial_path(), stable=trace.window(start, end),
                     warmup_and_run=trace.window(0, end))
 
 

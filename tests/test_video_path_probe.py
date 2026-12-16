@@ -37,6 +37,45 @@ def test_startup_timestamps_are_relative_to_the_first_complete_picture():
     assert Trace().startup() is None
 
 
+def test_initial_path_tracks_first_capture_preview_size_and_client_receipt_separately():
+    trace = Trace()
+    assert trace.initial_path() is None
+    trace.captures = [(10.04, 40), (10.8, 50)]
+    trace.encodes = [(10.06, 19.5, 1, 'first_frame'), (10.83, 22, 1, 'motion_cost')]
+    trace.timings = [(10.2, 128, .5), (10.84, 0, .7)]
+    trace.written(10.2, *picture(b'V', 0xffffffff, payload=142001))
+    trace.written(10.84, *picture(b'H', 0, payload=23456))
+    trace.sent(10.199, 0xffffffff, 142006)
+    trace.ack(10.78, 0xffffffff)
+    trace.received(10.36, b'F', 120)
+    trace.received(10.7, b'V', 0xffffffff)
+    trace.received(10.9, b'H', 0)
+    trace.received(10.95, b'H', 1)
+    assert trace.initial_path() == dict(origin='first_capture_start', preview_bytes=142006,
+        preview_encode_ms=19.5, preview_budget_wait_ms=128, preview_written_ms=200,
+        preview_received_ms=700, preview_ack_ms=780, h1_written_ms=840, h1_received_ms=900)
+    assert trace.startup()['first_h1_ms'] == 640
+
+
+def test_initial_path_does_not_call_other_pictures_a_startup_preview():
+    trace = Trace()
+    trace.captures = [(10.001, 1)]
+    trace.written(10.02, *picture(b'F', 42))
+    trace.written(10.07, *picture(b'V', 43))
+    assert trace.initial_path() is None
+    other = Trace()
+    other.captures = trace.captures
+    other.written(10.02, *picture(b'V', 42))
+    other.received(10.08, b'V', 43)
+    other.sent(10.02, 42, 25)
+    other.sent(10.04, 43, 25)
+    other.ack(10.12, 43)
+    path = other.initial_path()
+    assert path['preview_bytes'] == 25 and path['preview_written_ms'] == 20
+    assert all(path[key] is None for key in ('preview_received_ms', 'preview_ack_ms',
+               'preview_encode_ms', 'preview_budget_wait_ms', 'h1_written_ms', 'h1_received_ms'))
+
+
 def test_segments_and_receipts_are_not_presentations():
     trace = Trace()
     trace.written(10, *picture(b'V', 1))
@@ -101,6 +140,13 @@ def test_synthetic_tablet_appearance_does_not_change_the_pc_contract():
     result = run('pc-auto', start=.2, end=1.6, pc_hints=True)
     assert result['alpn'] == 'handy-pc-tiles-hints-v1'
     assert result['config']['device_kind'] == 'ipad'
+    path = result['initial_path']
+    assert path['origin'] == 'first_capture_start'
+    assert path['preview_bytes'] > 65536 and path['preview_encode_ms'] > 0
+    assert path['preview_budget_wait_ms'] >= 0 and path['preview_written_ms'] > 0
+    assert path['h1_received_ms'] >= path['preview_received_ms'] > 0
+    assert path['preview_ack_ms'] >= path['preview_received_ms']
+    assert path['h1_written_ms'] >= path['preview_written_ms']
     assert 'timing' not in result['config'] and 'video_scale' not in result['config']
     assert result['pc_cadence'] and result['side']
     assert result['warmup_and_run']['avc_nominal']

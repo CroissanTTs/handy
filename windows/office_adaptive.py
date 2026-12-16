@@ -405,6 +405,21 @@ class AdaptivePolicy:
         with self.lock:
             return self._prime_allowed(now)
 
+    def may_prime_pc_video(self, sequence, now):
+        """One small IDR on a clean, still unconfirmed PC startup preview.
+
+        The PC protocol has no separate route estimate. Neither this wait
+        nor the JPEG size provides evidence for increasing the flight.
+        """
+        with self.lock:
+            if (self._pc_flight is None or self._preview_sequence != sequence
+                    or len(self.history) != 1 or self._constrained or self.drain_ewma >= .025
+                    or self.strategy not in ('auto', 'video')):
+                return False
+            sent, size, retired, _, _ = self.history[sequence]
+            return (not retired and 98304 <= size <= 163840 and self.outstanding_bytes == size
+                    and max(.32, size / 327680) <= now - sent <= .85)
+
     def preview_pending(self):
         with self.lock:
             return self._preview_sequence is not None
@@ -627,7 +642,14 @@ class AdaptivePolicy:
                 self._small_receipts.clear()
                 self._interactive_flight = 0
             if adaptive and sequence == self._preview_sequence:
+                # The first IDR may be encoding (only the V1 in history),
+                # waiting for its byte budget or already enqueued. Its 2 Mbps
+                # ramp must survive the V1 receipt in each of those cases.
+                keep_ramp = (self._pc_flight is not None and self._video_delivery.pc_ramp
+                             and (len(self.history) == 1 or self._consecutive_video == 1))
                 self._video_delivery.reset_preview((now, entry[1], rtt))
+                if keep_ramp:
+                    self._video_delivery.pc_ramp = True
             elif adaptive and entry[4] is None and not self._consecutive_video:
                 self._video_delivery.note_repair(now, entry[1], rtt)
             if adaptive:
@@ -715,6 +737,11 @@ class AdaptivePolicy:
             pending = [record for record in self.history.values() if not record[2]]
             if pending and now - pending[0][0] >= ACK_TIMEOUT:
                 raise TimeoutError('Render acknowledgment timed out')
+            # No dependent video or queued tile repair behind the single
+            # provisional IDR. ACK timeout and real cumulative receipts above
+            # remain authoritative, even if the decoder never shows the JPEG.
+            if self._pc_flight is not None and self._preview_sequence is not None and self._consecutive_video:
+                return False
             # While the preview is pending the encoder already holds back
             # pixel updates. A large first image must not block cursor metadata.
             self._interactive_flight = 0
@@ -803,6 +830,7 @@ class AdaptiveEncoder:
         self._switch_time = None
         self._force_png = False
         self.pc_tiles = False
+        self._pc_prime = False
         self._prime_sample = None
         self.mobile_tiles = False  # v4 accepts exact progressive repairs over a JPEG base.
         self.regions = False
@@ -831,6 +859,7 @@ class AdaptiveEncoder:
             self._picture_times.clear()
             self._fast_picture_at = self._lower_cadence_at = None
             if self.pc_cadence:
+                self._pc_prime = False
                 self.policy.set_pc_startup(False)
         self.strategy, self.limit_kbps = strategy, limit_kbps
         self.compact_video = compact_video
@@ -909,6 +938,8 @@ class AdaptiveEncoder:
         v3's video_error operation explicitly supplies decode_failed=True. A
         display/video toggle is reversible and never fabricates a failure.
         """
+        if not enabled:
+            self._pc_prime = False
         if not enabled and self._repair is not None:
             self._repair = None
             self._force_png = True
@@ -929,6 +960,7 @@ class AdaptiveEncoder:
 
     def request_reset(self):
         """Forget delivered pixels after a display/config transition, not sequence."""
+        self._pc_prime = False
         self._close_video()
         self._repair = None
         self.previous = None
@@ -1033,7 +1065,7 @@ class AdaptiveEncoder:
             return 45 if rate >= 34 else 30
         return 45 if ready and rate >= 39 else 30
 
-    def _h264(self, image, cursor, now, window=None, *, changed=True):
+    def _h264(self, image, cursor, now, window=None, *, changed=True, provisional=False):
         # Feedback maps to broad bands, sampled at most every two seconds.
         sampling, quality = self.policy.settings()
         constrained = self.strategy in ('auto', 'video') and self.policy.constrained()
@@ -1127,6 +1159,11 @@ class AdaptiveEncoder:
                 if starting and pc_ramp and fps == 30 and bitrate == 2_000_000:
                     self.policy.set_pc_startup(True)
             unit = self.video_encoder.encode_compact(image) if scaled else self.video_encoder.encode(image)
+            if provisional and len(unit) + header.size + 5 > DEFAULT_BURST_BYTES:
+                # No sequence, reference or bitmap has been published. Retry
+                # from a fresh keyframe only after ordinary admission resumes.
+                self._close_video()
+                return None
             if not unit or len(unit) + header.size > MAX_FRAME:
                 raise ValueError('Oversized H.264 access unit')
         except Exception:
@@ -1154,13 +1191,24 @@ class AdaptiveEncoder:
         image.save(stream, format='JPEG', quality=self.policy.settings()[1], subsampling=0)
         return stream.getvalue()
 
-    def _startup_jpeg(self,image):
+    def _startup_jpeg(self,image, *, optimize_large=False):
         # A temporary native-pixel preview, not the later lossless office canvas.
-        # Do at most three bounded encodes; complex images need not fit 64 KiB.
+        # Try up to three qualities. Complex images need not fit 64 KiB.
         best=None
         for quality in (65,45,30):
             stream=io.BytesIO()
-            image.save(stream,format='JPEG',quality=quality,subsampling=2)
+            # Keep the same sampling and quantization. Only change the
+            # Huffman coding of a large final candidate, never its pixels.
+            compact = optimize_large and quality == 30 and len(best) >= 160 * 1024
+            try:
+                image.save(stream, format='JPEG', quality=quality, subsampling=2, optimize=compact)
+            except OSError:
+                if not compact:
+                    raise
+                # Some encoders cannot allocate the optional Huffman tables.
+                # Do not re-use a partially written stream for the retry.
+                stream = io.BytesIO()
+                image.save(stream, format='JPEG', quality=quality, subsampling=2)
             data=stream.getvalue()
             if best is None or len(data)<len(best):
                 best=data
@@ -1298,6 +1346,11 @@ class AdaptiveEncoder:
 
     def _preview(self, image, cursor, reason, max_bytes=MAX_FRAME, *, window=None):
         self._prime_sample = None
+        self._pc_prime = (reason == 'first_frame' and self.sequence == 0 and self.previous is None
+                          and self.pc_cadence and self.pc_tiles and self.dict_tiles and not self.mobile_tiles
+                          and self.strategy in ('auto', 'video') and self.limit_kbps == 4096
+                          and self.enable_video and not self.video_failed and not window
+                          and 360 <= min(image.size) and image.width * image.height <= 1920 * 1080)
         desktop = image
         header = REGION_HEADER if window else VIDEO_HEADER
         if window:
@@ -1327,7 +1380,7 @@ class AdaptiveEncoder:
                     if compact.tell() + header.size <= budget:
                         jpeg = compact.getvalue()
         if jpeg is None:
-            jpeg = self._startup_jpeg(image)
+            jpeg = self._startup_jpeg(image, optimize_large=self._pc_prime)
         split_repair = False
         if self.mobile_tiles and reason == 'video_decode_failed':
             # Fall back to a self-contained native-size preview, then repair
@@ -1398,9 +1451,13 @@ class AdaptiveEncoder:
 
     def _prime_motion(self, image, cursor, now):
         """Two dense changes while waiting for a distant first presentation."""
-        if (not self.mobile_tiles or self.strategy not in ('auto', 'video')
-                or self._force_png or self.video_failed or not self.enable_video
-                or min(image.size) < 360 or not self.policy.may_prime_video(now)):
+        if (self.strategy not in ('auto', 'video') or self._force_png or self.video_failed
+                or not self.enable_video or min(image.size) < 360):
+            return None
+        if self.mobile_tiles:
+            if not self.policy.may_prime_video(now):
+                return None
+        elif not self._pc_prime or not self.policy.may_prime_pc_video(self.sequence, now):
             return None
         size = (64, 36)
         previous = self._prime_sample
@@ -1415,7 +1472,11 @@ class AdaptiveEncoder:
         if previous is None or ImageChops.difference(sample, previous[1]).convert('L').histogram()[0] > 960:
             return None
         image = image if image.mode == 'RGB' else image.convert('RGB')
-        frames = self._h264(image, cursor, now)
+        if self._pc_prime:
+            self._pc_prime = False
+            frames = self._h264(image, cursor, now, provisional=True)
+        else:
+            frames = self._h264(image, cursor, now)
         if frames:
             self._prime_sample = None
             self.last_change = self._motion_probe = self._expensive_since = now

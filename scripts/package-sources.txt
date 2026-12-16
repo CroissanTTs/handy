@@ -74,6 +74,7 @@ docs/release-0.14.0-rc.1.md
 docs/release-0.14.0-rc.2.md
 docs/release-0.15.0-rc.1.md
 docs/release-0.15.0-rc.2.md
+docs/release-0.15.0-rc.3.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -303,6 +304,7 @@ tests/test_pc_efficiency.py
 tests/test_pc_file_locations.py
 tests/test_pc_file_pause.py
 tests/test_pc_files_resilience.py
+tests/test_pc_first_video.py
 tests/test_pc_frame_comparison.py
 tests/test_pc_hub_ui.py
 tests/test_pc_identity_continuity.py
