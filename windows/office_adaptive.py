@@ -4,6 +4,7 @@ Image/cache state belongs to the encoder worker. Only the small feedback policy
 crosses threads; its lock never covers image encoding or network operations.
 """
 from collections import OrderedDict, deque
+from itertools import pairwise
 import io
 import struct
 import threading
@@ -224,11 +225,61 @@ class _VideoDelivery:
             self.healthy_since = None
 
 
+class _PcVideoFlight:
+    """Cap PC picture debt without a separate path-delay measurement.
+
+    Equal ACK delays can reflect a full decoder queue. Reusing that delay as
+    network transit, then multiplying it by the *requested* FPS makes the queue
+    grow again. Use the best delay of this uninterrupted run and the observed
+    completion rate as a second, strictly smaller-or-equal allowance.
+    """
+    def __init__(self):
+        self.receipts = deque(maxlen=12)
+        self.reset()
+
+    def reset(self, start_bytes=0):
+        # Delayed ACKs from a different strategy still clear old byte debt,
+        # but cannot establish this run's delay or presentation cadence.
+        self.start_bytes = start_bytes
+        self.receipts.clear()
+        self.floor = None
+        self.completed = 0
+
+    def observe(self, now, rtt, count):
+        if not count:
+            return
+        samples = self.receipts
+        if samples:
+            average = (samples[-1][0] - samples[0][0]) / max(1, len(samples) - 1)
+            # Even the first two pictures may straddle a path change. Gaps
+            # within one trip are normal on long routes with a small flight.
+            if now - samples[-1][0] > max(.08, self.floor, 2.5 * average):
+                self.reset(self.start_bytes)
+        self.floor = rtt if self.floor is None else min(self.floor, rtt)
+        self.completed += count
+        samples.append((now, self.completed))
+
+    def limit(self, fps):
+        samples = self.receipts
+        if len(samples) < 6:
+            return 64
+        # The faster quartile leaves room to probe past link jitter and
+        # occasional large frames. One batched receipt cannot raise the cap.
+        # Serial decoding sets a floor even on paths with long propagation.
+        intervals = sorted((b - a) / (n - m)
+                           for (a, m), (b, n) in pairwise(samples))
+        period = intervals[len(intervals) // 4]
+        if period > 0:
+            fps = min(fps, 1 / period)
+        return max(3, 2 + round(fps * self.floor))
+
+
 class AdaptivePolicy:
     # Feedback must stay on one high-resolution clock. Python 3.10 on
     # Windows can quantize monotonic() to 15.625 ms, hiding short delays.
-    def __init__(self, max_fps=60):
+    def __init__(self, max_fps=60, *, pc_cadence=False):
         self.lock = threading.Lock()
+        self._pc_flight = _PcVideoFlight() if pc_cadence else None
         self.max_fps = max(1, min(60, int(max_fps)))
         self.min_fps = 1
         self.fps, self.quality = min(30, self.max_fps), 85
@@ -353,6 +404,8 @@ class AdaptivePolicy:
             if strategy==self.strategy:
                 return
             self.strategy=strategy
+            if self._pc_flight is not None:
+                self._pc_flight.reset(self._video_bytes)
             self._small_receipts.clear()
             self._interactive_flight = 0
             self._video_delivery = _VideoDelivery()
@@ -382,6 +435,8 @@ class AdaptivePolicy:
     def reset_delivery(self):
         """Cancel render debt on a display pause while retaining known late ACKs."""
         with self.lock:
+            if self._pc_flight is not None:
+                self._pc_flight.reset(self._video_bytes)
             self._slow_png = False
             self._small_receipts.clear()
             self._interactive_flight = 0
@@ -424,6 +479,8 @@ class AdaptivePolicy:
                 self.history.popitem(last=False)
             if video and not self._consecutive_video:
                 self._warm_samples = 0
+            if self._pc_flight is not None and not video and self._consecutive_video:
+                self._pc_flight.reset(self._video_bytes)
             self._consecutive_video = min(4,self._consecutive_video+1) if video else 0
             if video:
                 self._video_bytes += size
@@ -554,14 +611,20 @@ class AdaptivePolicy:
             self.queue_ewma = .5 * self.queue_ewma + .5 * excess
             # TLS and UI delivery are ordered. A later applied frame also confirms
             # earlier frames; uint32 wrap is handled by insertion order.
+            confirmed_video = 0
             for key, record in self.history.items():
                 if not record[2]:
+                    if (self._pc_flight is not None and record[4] is not None
+                            and record[4] > self._pc_flight.start_bytes):
+                        confirmed_video += 1
                     self.outstanding_bytes -= record[1]
                     record[2] = True
                     if self._preview_sequence == key:
                         self._preview_sequence = None
                 if key == sequence:
                     break
+            if self._pc_flight is not None and entry[4] is not None and self._consecutive_video:
+                self._pc_flight.observe(now, rtt, confirmed_video)
             saturated = self.outstanding_bytes >= MAX_OUTSTANDING_BYTES
             if adaptive and self.queue_ewma > .15 and not saturated:
                 # A batch of delayed ACKs reflects one earlier queue. Allow
@@ -647,6 +710,8 @@ class AdaptivePolicy:
                         and self.outstanding_bytes >= MAX_OUTSTANDING_BYTES * .75):
                     self._video_delivery.bound_flight(baseline)
                 window = min(64, max(3, 2 + round((baseline or 0) * self.fps)))
+                if self._pc_flight is not None and route_ms is None:
+                    window = min(window, self._pc_flight.limit(self.fps))
                 if route_ms is not None:
                     # A decoder running behind presents late even over loopback.
                     # Do not turn that delay into more queued frames. Leave
@@ -706,6 +771,7 @@ class AdaptiveEncoder:
         self.mobile_tiles = False  # v4 accepts exact progressive repairs over a JPEG base.
         self.regions = False
         self.mobile_60 = False
+        self.pc_cadence = False  # PC H1 pacing only. Does not enable any mobile header.
         self._window = None
         self.dict_tiles = False  # optional, explicitly negotiated by v4 viewers
         self._video_region = False
@@ -724,7 +790,8 @@ class AdaptiveEncoder:
             raise ValueError('Unsupported media rate')
         changed = strategy != self.strategy
         leaving_low_rate = self.limit_kbps <= 1024 < limit_kbps
-        if self.mobile_60 and (changed or self.limit_kbps != limit_kbps or self.compact_video != compact_video):
+        if ((self.mobile_60 or self.pc_cadence)
+                and (changed or self.limit_kbps != limit_kbps or self.compact_video != compact_video)):
             self._picture_times.clear()
             self._fast_picture_at = self._lower_cadence_at = None
         self.strategy, self.limit_kbps = strategy, limit_kbps
@@ -898,7 +965,7 @@ class AdaptiveEncoder:
         duration = now - times[0] if times else 0
         return (len(times) - 1) / duration if duration >= .85 else 0
 
-    def _mobile_video_fps(self, now, changed, sampling, full_rate):
+    def _feedback_video_fps(self, now, changed, sampling, full_rate):
         rate = self._picture_rate(now, changed)
         # A movie may speed up in an already warm 30 Hz stream. Five actual
         # changes in 77 ms establish demand before the larger 30 Hz pictures
@@ -959,13 +1026,13 @@ class AdaptiveEncoder:
         # bucket, lossless repair and actual desktop dimensions do not change.
         fps = 30
         eligible = (self.strategy in ('auto', 'video') and size[0] * size[1] <= 1920 * 1080)
-        if eligible and self.mobile_tiles and self.mobile_60 and self.limit_kbps == 4096:
+        if eligible and ((self.mobile_tiles and self.mobile_60) or self.pc_cadence) and self.limit_kbps == 4096:
             full_rate = 2000000 if scaled else 4000000
             # Leave room for the first motion observations on a warm desktop.
             # 30 Hz at the full bitrate could otherwise exhaust all the tokens.
             if self.video_encoder is None and self.policy.max_fps >= 60 and self.policy.high_refresh_ready(video=True):
                 bitrate = min(bitrate, full_rate // 2)
-            fps = self._mobile_video_fps(now, changed, sampling, bitrate == full_rate)
+            fps = self._feedback_video_fps(now, changed, sampling, bitrate == full_rate)
             if (self.video_fps == 30 and fps < 60 and bitrate == full_rate
                     and self.video_parameters[2] < bitrate and self.policy.max_fps >= 60
                     and sampling >= 39 and now - self.video_parameter_time < 2.75):
@@ -1420,11 +1487,13 @@ class AdaptiveEncoder:
                                             window=self._motion_window(image, change, preview=True))
                     if preview:
                         return preview
-        if (not self.mobile_tiles and self._failure_reason == 'video_decode_failed' and self.strategy in ('auto', 'video')
+        failed = (self._failure_reason == 'video_decode_failed' or
+                  (self.pc_cadence and self._failure_reason == 'video_encode_failed'))
+        if (not self.mobile_tiles and failed and self.strategy in ('auto', 'video')
                 and changed and not resized and not self._force_png and self.policy.slow_png()):
             cost = self._large_png_cost(image, change)
             if cost >= max(131072, self.limit_kbps * 125 * .75):
-                preview = self._preview(image, cursor, 'video_decode_failed', min(MAX_FRAME, cost / 2))
+                preview = self._preview(image, cursor, self._failure_reason, min(MAX_FRAME, cost / 2))
                 if preview:
                     return preview
 

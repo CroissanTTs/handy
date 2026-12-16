@@ -407,8 +407,11 @@ class _EncoderWorker:
         self.dict_tiles = dict_tiles
         self.regions = mobile_tiles and regions
         self.mobile_60 = mobile_tiles and mobile_60
-        self._precise_wait = self.mobile_60 and os.name == 'nt'
-        self.policy = AdaptivePolicy(max_fps) if adaptive else None
+        # pc_tiles alone also covers old v3. dict_tiles here requires a
+        # verified v4 split display with negotiated dict-v1 on the PC route.
+        self.pc_cadence = adaptive and pc_tiles and dict_tiles and not mobile_tiles
+        self._precise_wait = (self.mobile_60 or self.pc_cadence) and os.name == 'nt'
+        self.policy = AdaptivePolicy(max_fps, pc_cadence=self.pc_cadence) if adaptive else None
         self.queue = queue.Queue(maxsize=1)
         self._serial = asyncio.Lock()
         self.closed = threading.Event()
@@ -432,6 +435,7 @@ class _EncoderWorker:
             encoder.dict_tiles = self.dict_tiles
             encoder.regions = self.regions
             encoder.mobile_60 = self.mobile_60
+            encoder.pc_cadence = self.pc_cadence
         timer = None
         try:
             while not self.closed.is_set():
@@ -513,7 +517,7 @@ class _EncoderWorker:
             pass
 
 
-class _MobileCadence:
+class _FrameCadence:
     """Track the next sample, never a queue of missed desktop pictures."""
     def __init__(self):
         self.last_active = self.due = None
@@ -1836,7 +1840,7 @@ class OfficeReceiver:
     async def _frames_v2(self, writer, lock, encoder, closing, ready, view):
         announced = False
         applied_stream = None
-        cadence = _MobileCadence() if view.mobile_60 else None
+        cadence = _FrameCadence() if view.mobile_60 or encoder.pc_cadence else None
         view.feedback = encoder.policy
         last_sent = time.monotonic()
         while not closing.is_set():
@@ -2031,7 +2035,12 @@ class OfficeReceiver:
                 spacing = encoder.policy.startup_spacing(total, video=kind == b'H')
                 if spacing:
                     fps = min(fps, 1 / spacing)
-            precise = cadence is not None and config['rate_kbps'] == 4096
+            # The PC only borrows the sampling clock during full-rate H1.
+            # Keep its existing interaction pacing for tiles and idle work.
+            precise = (cadence is not None and config['rate_kbps'] == 4096 and
+                       (view.mobile_60 or (view.codec == 'h264' and config['video'] and
+                                           config['strategy'] in ('auto', 'video') and
+                                           image.width * image.height <= 1920 * 1080)))
             if precise:
                 view.sampling_fps = fps = cadence.sample(started, fps, bool(frames))
             if view.version3:

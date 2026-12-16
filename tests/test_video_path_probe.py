@@ -63,3 +63,25 @@ def test_only_temporary_synthetic_loopback_and_anonymous_measurements(route):
     assert result['stable']['tls_down_B_s'] > 0
     assert not set(('cert', 'key', 'peer', 'nonce', 'device_kind')) & result.keys()
     assert '127.0.0.1' not in json.dumps(result)
+
+
+@pytest.mark.parametrize('legacy', [True, False])
+def test_pc_view_only_with_and_without_tiles_stays_on_h1(legacy):
+    result = run('pc-auto', start=.2, end=1.6, view_only=True, legacy_pc=legacy)
+    assert result['alpn'] == ('handy-pc-v4' if legacy else 'handy-pc-tiles-v1')
+    assert not result['config']['input'] and not result['side']
+    assert ('tile_codec' in result['config']) != legacy
+    assert result['pc_cadence'] != legacy
+    assert result['warmup_and_run']['H1']['pictures'] > 0
+    assert not any(tag in result['warmup_and_run'] for tag in ('H2', 'H3', 'H4', 'V2'))
+
+
+def test_synthetic_tablet_appearance_does_not_change_the_pc_contract():
+    result = run('pc-auto', start=.2, end=1.6, pc_hints=True)
+    assert result['alpn'] == 'handy-pc-tiles-hints-v1'
+    assert result['config']['device_kind'] == 'ipad'
+    assert 'timing' not in result['config'] and 'video_scale' not in result['config']
+    assert result['pc_cadence'] and result['side']
+    assert result['warmup_and_run']['avc_nominal']
+    assert result['stable']['drain_per_picture_ms'][0] is not None
+    assert result['stable']['budget_per_picture_ms'][0] is not None

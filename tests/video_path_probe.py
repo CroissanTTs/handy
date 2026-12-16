@@ -56,10 +56,12 @@ class Trace:
     def __init__(self):
         self.packets, self.acks, self.flights, self.spans = [], [], [], []
         self.captures, self.encodes, self.sent_times = [], [], []
+        self.timings, self.clocks = [], []
         self.pending, self.delivered = {}, []
         self.started, self.blocked = None, None
         self.partial_pixels = False
         self.alpn, self.screen, self.config = None, None, None
+        self.pc_cadence = False
 
     def written(self, when, kind, body):
         if self.started is None:
@@ -124,6 +126,8 @@ class Trace:
         caps = [ms for t, ms in self.captures if lo <= t < hi]
         enc = [(ms, count, reason) for t, ms, count, reason in self.encodes if lo <= t < hi]
         waits = [ms for t, ms in self.sent_times if lo <= t < hi]
+        timings = [(budget, drain) for t, budget, drain in self.timings if lo <= t < hi]
+        avc = Counter(f'{fps}Hz/{rate//1000}kbps' for t, fps, rate in self.clocks if lo <= t < hi)
         return dict(seconds=[start, end], captures_s=round(len(caps)/duration, 2),
                     encoded_s=round(sum(count > 0 for _, count, _ in enc)/duration, 2),
                     pictures_s=round(len(photos)/duration, 2), acks_s=round(len(acks)/duration, 2),
@@ -135,7 +139,9 @@ class Trace:
                     media_B_s=round(sum(p[2] for p in packets)/duration),
                     capture_ms=percentiles(caps), encode_ms=percentiles(ms for ms, _, _ in enc),
                     send_ms=percentiles(waits), ack_ms=percentiles(acks),
-                    reasons=dict(Counter(reason for _, _, reason in enc)), **details)
+                    budget_per_picture_ms=percentiles(b for b, _ in timings),
+                    drain_per_picture_ms=percentiles(d for _, d in timings),
+                    avc_nominal=dict(avc), reasons=dict(Counter(reason for _, _, reason in enc)), **details)
 
 
 class _Timing(dict):
@@ -161,6 +167,8 @@ class MeasuredHost(Loopback):
         if req['type'] == 'config' and self.trace.config is None:
             self.trace.config = {k: req[k] for k in ('width', 'height', 'display', 'role', 'adapt',
                                  'video', 'strategy', 'rate_kbps', 'input', 'timing', 'tile_codec') if k in req}
+            if req.get('device_kind') == 'ipad':
+                self.trace.config['device_kind'] = 'ipad'
         if req['type'] == 'ack':
             self.trace.ack(clock(), req['sequence'])
         return req
@@ -193,6 +201,7 @@ class MeasuredHost(Loopback):
         trace.written(done, typ, value)
         if previous is not None:
             trace.sent_times.append((done, (done - self.batch_start) * 1000))
+            trace.timings.append((done, timing['budget_wait']*1000, timing['drain']*1000))
             self.batch = 0
 
 
@@ -202,6 +211,13 @@ def observe(trace):
     # or data is shipped with the production receiver.
     read, encode = Capture.read, server._EncoderWorker.encode
     gate = server.AdaptivePolicy.can_capture
+    h264 = server.AdaptiveEncoder._h264
+
+    def record_clock(encoder, *args, **kwargs):
+        result = h264(encoder, *args, **kwargs)
+        if result:
+            trace.clocks.append((clock(), encoder.video_fps, encoder.video_parameters[2]))
+        return result
 
     async def capture(source):
         started = clock()
@@ -211,6 +227,7 @@ def observe(trace):
         return result
 
     async def compress(worker, image, cursor):
+        trace.pc_cadence = getattr(worker, 'pc_cadence', False)
         started = clock()
         result = await encode(worker, image, cursor)
         finished = clock()
@@ -228,12 +245,13 @@ def observe(trace):
             trace.blocked = None
         return decision
 
-    with patch.object(Capture, 'read', capture), patch.object(server._EncoderWorker, 'encode', compress), \
+    with patch.object(server.AdaptiveEncoder, '_h264', record_clock), \
+            patch.object(Capture, 'read', capture), patch.object(server._EncoderWorker, 'encode', compress), \
             patch.object(server.AdaptivePolicy, 'can_capture', allowed):
         yield
 
 
-def credentials(root, host, mobile):
+def credentials(root, host, mobile, view_only):
     key, cert = identity()
     folder = root/'credentials'
     folder.mkdir()
@@ -251,7 +269,8 @@ def credentials(root, host, mobile):
         (root/'paired-state.json').write_text(json.dumps({'root': {'named_devices': [device]}}), 'utf8')
     else:
         key = pc_pairing.identity(root/'client', create=True)
-        host.pc_pairs._store({}, pc_pairing.public_id(key), 'Synthetic display', pc_pairing.Access(control=True))
+        host.pc_pairs._store({}, pc_pairing.public_id(key), 'Synthetic display',
+                             pc_pairing.Access(control=not view_only))
     return pin
 
 
@@ -275,19 +294,22 @@ def channels(root, host, mobile, pin, config, stack):
         screen, nonce = connect()
         send(screen, config)
         reply = until(screen, 'ready')
-        side, _ = connect(nonce)
-        until(side, 'input_ready')
+        if config['input']:
+            side, _ = connect(nonce)
+            until(side, 'input_ready')
     else:
         peer = Peer(root/'client', host.host, host.port)
         pc_pairing.write_map(peer.book, {peer.address: pin})
-        channel = peer.connect('adaptive-v3', split=True, dict_tiles=True)
+        channel = peer.connect('adaptive-v3', split=True, dict_tiles='tile_codec' in config,
+                               device_hints='device_kind' in config)
         screen = stack.enter_context(channel.sock)
         channel.send(config)
         reply = channel.receive('ready')
-        side = stack.enter_context(peer.connect_input(channel.nonce).sock)
+        if config['input']:
+            side = stack.enter_context(peer.connect_input(channel.nonce).sock)
     if reply.get('codec') != 'adaptive-v4':
         raise RuntimeError('Split display negotiation failed')
-    return screen, side
+    return (screen, side) if config['input'] else (screen,)
 
 
 def collect(sockets, trace, end, ack_delay_ms):
@@ -334,23 +356,32 @@ def collect(sockets, trace, end, ack_delay_ms):
             worker.join(2)
 
 
-def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0):
+def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0,
+        view_only=False, legacy_pc=False, pc_hints=False):
     if route not in ROUTES or not 0 <= start < end <= 120 or not 0 <= ack_delay_ms <= 1000:
         raise ValueError('Invalid synthetic test')
     protocol, strategy = route.split('-')
     mobile = protocol == 'mobile'
+    if pc_hints and (mobile or legacy_pc):
+        raise ValueError('Device hints here require a synthetic PC route with dict-v1')
     config = dict(type='config', role='display', strategy=strategy, video=strategy != 'office',
-                  width=1920, height=1080, adapt=False, rate_kbps=4096, display=True, input=True,
+                  width=1920, height=1080, adapt=False, rate_kbps=4096, display=True, input=not view_only,
                   tile_codec='dict-v1')
     if mobile:
         config.update(timing='ping-v1')
+    elif legacy_pc:
+        del config['tile_codec']
+    elif pc_hints:
+        config['device_kind'] = 'ipad'
     with TemporaryDirectory() as folder:
         root = Path(folder)
         link = SyntheticLink(rtt_ms, down_kbps)
         host = MeasuredHost(root, 'video-full', link, source_fps=60, fixed_pointer=True, prepared_motion=True)
-        pin = credentials(root, host, mobile)
+        pin = credentials(root, host, mobile, view_only)
         trace = host.trace
-        with observe(trace):
+        with observe(trace), patch.object(server.device_profiles, 'warm_up'), \
+                patch.object(server.device_profiles, 'local_kind', return_value='tower'), \
+                patch.object(server.device_profiles, 'remember'):
             try:
                 host.start()
                 with ExitStack() as stack:
@@ -362,6 +393,7 @@ def run(route, *, start=2, end=18, rtt_ms=4, down_kbps=10000, ack_delay_ms=0):
         return dict(route=route, scene='video-full-16', source_hz=60, screen=trace.screen,
                     extra_rtt_ms=rtt_ms, down_kbps=down_kbps, sink_ack_delay_ms=ack_delay_ms,
                     alpn=trace.alpn, config=trace.config, configs=host.commands['config'],
+                    side=len(sockets) == 2, pc_cadence=trace.pc_cadence,
                     video_errors=host.commands['video_error'], stable=trace.window(start, end),
                     warmup_and_run=trace.window(0, end))
 
@@ -372,10 +404,17 @@ def main():
     parser.add_argument('--rtt-ms', type=int, default=4)
     parser.add_argument('--down-kbps', type=int, default=10000)
     parser.add_argument('--ack-delay-ms', type=int, default=0)
+    parser.add_argument('--view-only', action='store_true')
+    parser.add_argument('--legacy-pc', action='store_true', help='PC v4 without dictionary support')
+    parser.add_argument('--pc-hints', action='store_true', help='Use a synthetic tablet on the PC tile path')
     args = parser.parse_args()
-    for route in args.route or ROUTES:
+    routes = args.route or (ROUTES[:3] if args.pc_hints or args.legacy_pc else ROUTES)
+    if args.pc_hints and (args.legacy_pc or 'mobile-auto' in routes):
+        parser.error('Use PC tile routes for --pc-hints')
+    for route in routes:
         print(json.dumps(run(route, rtt_ms=args.rtt_ms, down_kbps=args.down_kbps,
-                             ack_delay_ms=args.ack_delay_ms), separators=(',', ':')), flush=True)
+                             ack_delay_ms=args.ack_delay_ms, view_only=args.view_only,
+                             legacy_pc=args.legacy_pc, pc_hints=args.pc_hints), separators=(',', ':')), flush=True)
 
 
 if __name__ == '__main__':

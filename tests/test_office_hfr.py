@@ -254,7 +254,7 @@ def test_30_to_60_source_change_escapes_the_old_per_picture_budget():
 
 
 def test_pacer_absorbs_small_oversleeps_without_replaying_a_stall_or_polling_idle_at_60():
-    cadence = server._MobileCadence()
+    cadence = server._FrameCadence()
     started = 1.
     for _ in range(60):
         assert cadence.sample(started, 60, True) == 60
