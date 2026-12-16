@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.os.Bundle;
@@ -49,7 +50,7 @@ public final class HandyAppProbe extends Instrumentation {
                     !options.getString("testPcPublic").equals(get(saved.get(0),"client")))
                 throw new IllegalStateException("Wrong fixture identity");
             call(type,"forget",new Class<?>[]{Context.class,saved.get(0).getClass()},ctx,saved.get(0));
-            output.putBoolean("removed",true);
+            output.putBoolean("removed",((java.util.List<?>)call(type,"saved",new Class<?>[]{Context.class},ctx)).isEmpty());
         }
     }
 
@@ -176,6 +177,8 @@ public final class HandyAppProbe extends Instrumentation {
                 }
                 call(pack,"remove",new Class<?>[]{java.io.File.class},base);
                 output.putBoolean("removed",!(boolean)call(pack,"present",new Class<?>[]{java.io.File.class},base));
+            } else if(options.containsKey("testPcPublic")) {
+                exercisePc(ctx);
             } else {
                 exerciseView(ctx);
             }
@@ -405,11 +408,38 @@ public final class HandyAppProbe extends Instrumentation {
 
     /** Final check only: compare a synthetic reference without exporting any pixels.
      * Ignore the animated top bar and the live text insertion line. */
+    private void exercisePc(Context ctx) throws Exception {
+        boolean video="true".equals(options.getString("pcVideo"));
+        if(!"media".equals(options.getString("fixture")) || (video && Build.VERSION.SDK_INT<29))
+            throw new IllegalArgumentException("Wrong PC fixture or API");
+        Class<?> type=Class.forName("com.limelight.control.PcIdentity");
+        java.util.List<?> saved=(java.util.List<?>)call(type,"saved",new Class<?>[]{Context.class},ctx);
+        if(saved.size()!=1 || !LOOPBACK.equals(get(saved.get(0),"host")) ||
+                !options.getString("testPcPublic").equals(get(saved.get(0),"client")))
+            throw new IllegalStateException("Expected exactly the temporary PC peer");
+        SharedPreferences prefs=ctx.getSharedPreferences("pc_media",Context.MODE_PRIVATE);
+        String strategy=prefs.getString("strategy",null);
+        boolean hadRate=prefs.contains("rate_kbps");
+        int previousRate=prefs.getInt("rate_kbps",1024);
+        try {
+            if(!prefs.edit().putString("strategy",video?"auto":"office")
+                    .putInt("rate_kbps",Integer.parseInt(options.getString("rate","4096"))).commit())
+                throw new IllegalStateException("Could not prepare PC policy");
+            exerciseView(ctx);
+        } finally {
+            SharedPreferences.Editor edit=prefs.edit().putString("strategy",strategy);
+            if(hadRate)edit.putInt("rate_kbps",previousRate);else edit.remove("rate_kbps");
+            if(!edit.commit())throw new IllegalStateException("Could not restore PC policy");
+        }
+    }
+
     private void verifyEditor(String reference,boolean sawVideo,boolean inWindow) throws Exception {
         Object session=get(view,"session");
         boolean fallback=options.containsKey("fallbackSha");
+        boolean pc="true".equals(options.getString("pcVideo"))&&options.containsKey("testPcPublic");
+        boolean full=pc&&"true".equals(options.getString("fullEditor"));
         boolean localizedJpeg=fallback && inWindow;
-        if((!fallback && !sawVideo)||!reference.matches("[0-9a-f]{64}")||
+        if((!fallback && !full && !sawVideo)||!reference.matches("[0-9a-f]{64}")||
                 (boolean)get(session,"videoShowing")!=(inWindow && !fallback))
             throw new IllegalStateException("Missing video or fallback transition");
         if(inWindow && !((String)get(session,"lastSummary")).contains(localizedJpeg?"局部补清":"局部视频"))
@@ -437,15 +467,15 @@ public final class HandyAppProbe extends Instrumentation {
                 if((mask.getPixel(x,y)>>>24)!=0 || (mask.getPixel(left,y)>>>24)!=255)
                     throw new IllegalStateException("Missing movie opening or still text");
             } finally {mask.recycle();}
-        } else if(options.containsKey("windowSha") && (get(desktop,"videoCutout")!=null || (boolean)get(desktop,"desktopJpeg")))
+        } else if((pc||options.containsKey("windowSha")) && (get(desktop,"videoCutout")!=null || (boolean)get(desktop,"desktopJpeg")))
             throw new IllegalStateException("Movie did not return to lossless pixels");
         java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
         int checkedWidth=localizedJpeg?832:1920;
         int[] colors=new int[checkedWidth];
         byte[] row=new byte[checkedWidth*3];
         int rows=0;
-        for(int y=68;y<1080;y++) {
-            if(y>=544&&y<608)continue;
+        for(int y=full?0:68;y<1080;y++) {
+            if(!full&&y>=544&&y<608)continue;
             image.getPixels(colors,0,checkedWidth,0,y,checkedWidth,1);
             int offset=0;
             for(int color:colors) {
@@ -464,6 +494,96 @@ public final class HandyAppProbe extends Instrumentation {
         else output.putInt("matchedPixels",1920*rows);
     }
 
+    private static void checkSample(android.graphics.Bitmap bitmap,int x,int y,int r,int g,int b,int tolerance) {
+        int c=bitmap.getPixel(x,y);
+        if(Math.abs(((c>>16)&255)-r)>tolerance || Math.abs(((c>>8)&255)-g)>tolerance ||
+                Math.abs((c&255)-b)>tolerance)
+            throw new IllegalStateException("Unexpected synthetic Mac patch or AVC base");
+    }
+
+    private void checkMacPatch() throws Exception {
+        Object session=get(view,"session");
+        View desktop=(View)get(view,"desktop");
+        android.graphics.Bitmap bitmap=(android.graphics.Bitmap)get(desktop,"desktop");
+        if(!desktop.isShown() || bitmap==null || bitmap.isRecycled() ||
+                bitmap.getWidth()!=321 || bitmap.getHeight()!=181 || (boolean)get(session,"videoShowing"))
+            throw new IllegalStateException("Missing odd-sized Mac composition");
+        output.putString("check","png");
+        checkSample(bitmap,17,17,132,29,232,0);
+        if("recovery".equals(options.getString("macPatch"))) {
+            output.putString("check","jpegRecovery");
+            checkSample(bitmap,110,76,40,190,84,5);
+            checkSample(bitmap,206,76,40,190,84,5);
+        } else {
+            // pc-v3-video.json packet 5. AVC may vary slightly across decoders.
+            output.putString("check","predicted");
+            checkSample(bitmap,110,76,241,158,73,14);
+            output.putString("check","copied");
+            checkSample(bitmap,206,76,241,158,73,14);
+            output.putString("check","untouched");
+            checkSample(bitmap,289,30,30,169,139,14);
+            checkSample(bitmap,160,169,190,64,81,14);
+        }
+        output.putBoolean("macPatch",true);
+    }
+
+    /** Device-side samples only. The application writes this ring in the render callback,
+     * before queueing the ACK. Never mix System.nanoTime with the host's wall clock. */
+    private static final class PresentationSamples {
+        private final ByteBuffer samples;
+        private final long duration;
+        private long[] ring;
+        private long firstNs, tailNs, sampledAt;
+        private int tailSlot=-1, polls;
+
+        PresentationSamples(int windowMs) {
+            duration=windowMs*1_000_000L;
+            samples=ByteBuffer.allocate((windowMs/1000+1)*240*Long.BYTES);
+        }
+
+        void sample(Object connection,boolean force) throws Exception {
+            if(!force && polls>0 && System.nanoTime()-sampledAt<220_000_000L)return;
+            long[] current=(long[])get(connection,"presentedNs");
+            if(ring!=null && current!=ring)throw new IllegalStateException("PC session replaced");
+            ring=current;
+            int count,at;
+            long[] copy;
+            synchronized(current) {
+                count=(int)get(connection,"presentedCount");
+                at=(int)get(connection,"presentedAt");
+                copy=current.clone();
+                sampledAt=System.nanoTime();
+            }
+            if(count<=0 || count>copy.length || at<0 || at>=copy.length ||
+                    (count<copy.length && at!=count))
+                throw new IllegalStateException("Invalid presentation history");
+            // The first snapshot must precede the first wrap. Every later
+            // snapshot must still contain our previous tail in the same slot.
+            if(tailSlot<0 ? count==copy.length : copy[tailSlot]!=tailNs)
+                throw new IllegalStateException("Presentation ring overrun");
+            int index=tailSlot<0?0:(tailSlot+1)%copy.length;
+            while(index!=at) {
+                long ns=copy[index];
+                if(tailSlot<0)firstNs=ns;
+                else if(ns<=tailNs)throw new IllegalStateException("Unordered presentation callback");
+                if(ns-firstNs<duration)samples.putLong(ns-firstNs);
+                tailNs=ns;
+                tailSlot=index;
+                index=(index+1)%copy.length;
+            }
+            polls++;
+        }
+
+        void finish(Object connection,Bundle result) throws Exception {
+            sample(connection,true);
+            if(sampledAt-firstNs<duration || samples.position()==0)
+                throw new IllegalStateException("Incomplete device window");
+            result.putInt("devicePolls",polls);
+            result.putInt("deviceCount",samples.position()/Long.BYTES);
+            result.putString("deviceNs", Base64.encodeToString(samples.array(),0,samples.position(),Base64.NO_WRAP));
+        }
+    }
+
     private void exerciseView(Context ctx) throws Exception {
         boolean feedback = "true".equals(options.getString("echo", "false"));
         boolean switching = "true".equals(options.getString("switching", "false"));
@@ -474,7 +594,7 @@ public final class HandyAppProbe extends Instrumentation {
         int rate=Integer.parseInt(options.getString("rate","4096"));
         if(rate!=256 && rate!=512 && rate!=1024 && rate!=2048 && rate!=4096)throw new IllegalArgumentException();
         if(mode<0 || mode>4)throw new IllegalArgumentException();
-        ctx.getSharedPreferences("office_policy",Context.MODE_PRIVATE).edit()
+        if(!options.containsKey("testPcPublic"))ctx.getSharedPreferences("office_policy",Context.MODE_PRIVATE).edit()
                 .putString("strategy", mode==4 ? "office" : "auto")
                 .putInt("rate_kbps",rate).putInt("scale_mode",mode%4).commit();
         Intent i=new Intent();
@@ -494,6 +614,10 @@ public final class HandyAppProbe extends Instrumentation {
             return;
         }
         final boolean[] state={false,false,false};
+        PresentationSamples presentations="true".equals(options.getString("measurePcCallbacks")) &&
+                options.containsKey("testPcPublic") && "true".equals(options.getString("pcVideo"))
+                ?new PresentationSamples(window):null;
+        Object[] observedLink={null};
         long start=-1;
         long[] inputAt={0};
         StringBuilder displays=new StringBuilder();
@@ -563,6 +687,7 @@ public final class HandyAppProbe extends Instrumentation {
                         }
                     }
                     Object link=get(session,"connection");
+                    observedLink[0]=link;
                     boolean input=(boolean)call(link,"isInputChannelReady");
                     output.putBoolean("v4",(boolean)call(link,"isVersion4"));
                     output.putBoolean("side",input);
@@ -612,6 +737,10 @@ public final class HandyAppProbe extends Instrumentation {
                 }
             });
             if(state[2])break;
+            if(presentations!=null && observedLink[0]!=null) {
+                output.putString("stage","samplePresentation");
+                presentations.sample(observedLink[0],false);
+            }
             if(state[0]&&start<0)start=SystemClock.elapsedRealtime();
             if(start>0 && SystemClock.elapsedRealtime()-start>window){
                 if(!feedback)break;
@@ -622,6 +751,10 @@ public final class HandyAppProbe extends Instrumentation {
                 if(!waiting[0]||SystemClock.elapsedRealtime()-start>window+6000)break;
             }
             SystemClock.sleep(feedback?45:130);
+        }
+        if(presentations!=null && observedLink[0]!=null && !state[2]) {
+            output.putString("stage","finishPresentation");
+            presentations.finish(observedLink[0],output);
         }
         runOnMainSync(()->{
             if(observed[0]!=null && draws[0]!=null && observed[0].getViewTreeObserver().isAlive())
@@ -641,12 +774,15 @@ public final class HandyAppProbe extends Instrumentation {
             output.putBoolean("echoFailed",echoFailed);
             output.putLong("echoDrainMs",Math.max(0,SystemClock.elapsedRealtime()-echoStart-window));
         });
-        if(options.containsKey("editorSha")||options.containsKey("windowSha")) {
+        if(options.containsKey("editorSha")||options.containsKey("windowSha")||options.containsKey("macPatch")) {
             if(state[2])throw new IllegalStateException(output.getString("probeError","Interrupted benchmark"));
             output.putString("stage","verifyEditor");
             java.util.concurrent.atomic.AtomicReference<Exception> problem=new java.util.concurrent.atomic.AtomicReference<>();
             runOnMainSync(()->{
-                try {verifyEditor(options.getString("editorSha",options.getString("windowSha")),state[1],false);}
+                try {
+                    if(options.containsKey("macPatch"))checkMacPatch();
+                    else verifyEditor(options.getString("editorSha",options.getString("windowSha")),state[1],false);
+                }
                 catch(Exception failure){problem.set(failure);}
             });
             if(problem.get()!=null)throw problem.get();

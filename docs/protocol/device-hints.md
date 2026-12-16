@@ -33,8 +33,11 @@
 | 移动 v3 桌面 | `handy-mobile-edit-hints-v1`、`handy-mobile-edit-v1`、`handy-spatial-v1` |
 | 移动 v3 仅查看 | `handy-spatial-hints-v1`、`handy-spatial-v1` |
 | 移动 v3 独立控制器 | `handy-mobile-edit-hints-v1`、`handy-mobile-edit-v1` |
-| PC 协议桌面 | `handy-pc-hints-v1`、`handy-pc-v4` |
+| PC 协议桌面，视频可用 | `handy-pc-tiles-hints-v1`、`handy-pc-tiles-v1`、`handy-pc-hints-v1`、`handy-pc-v4` |
+| PC 协议桌面，兼容模式 | `handy-pc-hints-v1`、`handy-pc-v4` |
 | PC 协议 v3 独立控制器 | `handy-hints-v1` |
+
+Android 0.15 RC 3 的 PC 显示连接会在 Android 10 及以上检查 1080p AVC Baseline 解码器。自动均衡或视频优先且上限至少 1024 kbps 才提供视频候选。选中任一 PC 图块协议后，用原 PC 身份签名 `adaptive-v4`，首条 `config` 带 `tile_codec=dict-v1` 和 `input`。只有 `-hints-v1` 变体可携带机型。若只协商到 `handy-pc-hints-v1`，仍可交换机型，视频与字典均关闭。PC 只接受 H1，保留 `adapt=false`，不发送移动端的心跳扩展、缩放或局部视频配置。
 
 先记录本次连接是否选中了扩展，再把选中的名称映射回原协议判断能力。保留 `offerEdit` 和 `offerSpatial` 的限制。独立控制器可使用批量输出，不能启用显示或剪贴板同步。允许紧凑画面的 v3 显示仍按原规则发送 `video_scale=compact`。不要把普通移动 v3 的扩展放入 v4 的列表。PC 独立输入通道仍只提供 `handy-pc-v4`。
 

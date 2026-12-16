@@ -99,12 +99,13 @@ final class HandyWorkspaceProbe {
         measure();
     }
 
-    private void render(String name) throws Exception {
+    private void render(String name) throws Exception { render(name,root); }
+    private void render(String name,View content) throws Exception {
         if(!options.getString("render","false").equals("true"))return;
-        check(!root.isAttachedToWindow()&&root.getParent()==null,"attached");
-        Bitmap bitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+        check(!content.isAttachedToWindow()&&content.getParent()==null,"attached");
+        Bitmap bitmap=Bitmap.createBitmap(content.getWidth(),content.getHeight(),Bitmap.Config.ARGB_8888);
         try (FileOutputStream out=context.openFileOutput("synthetic-workspace-"+name+".png",Context.MODE_PRIVATE)) {
-            root.draw(new Canvas(bitmap));
+            content.draw(new Canvas(bitmap));
             check(bitmap.compress(Bitmap.CompressFormat.PNG,100,out),"render");
         } finally {bitmap.recycle();}
     }
@@ -236,6 +237,7 @@ final class HandyWorkspaceProbe {
 
     private void profiles() throws Exception {
         Context sandbox=new android.content.ContextWrapper(context) {
+            @Override public Context getApplicationContext() {return this;}
             @Override public SharedPreferences getSharedPreferences(String name,int mode) {
                 if (!"office_policy".equals(name)&&!"pc_media".equals(name))
                     throw new IllegalStateException("Unexpected profile store");
@@ -249,16 +251,102 @@ final class HandyWorkspaceProbe {
             Class<?> profiles=Class.forName("com.limelight.control.StreamProfiles");
             Class<?>[] summary={Context.class,boolean.class};
             Class<?>[] rate={Context.class,boolean.class,int.class};
-            check(call(profiles,"desktopSummary",summary,sandbox,false).toString().contains("自动均衡"),"auto-profile");
-            check(call(profiles,"desktopSummary",summary,sandbox,true).toString().contains("1024"),"pc-default");
-            call(profiles,"desktopRate",rate,sandbox,false,4096);
-            call(profiles,"desktopStrategy",new Class<?>[]{Context.class,String.class},sandbox,"video");
-            check(pc.getAll().isEmpty()&&desktop.getInt("rate_kbps",0)==4096,"only-ordinary-store");
-            call(profiles,"desktopRate",rate,sandbox,true,2048);
-            check(pc.getInt("rate_kbps",0)==2048&&!pc.contains("strategy"),"pc-limits");
-            check("video".equals(desktop.getString("strategy",""))&&desktop.getInt("rate_kbps",0)==4096,"desktop-kept");
+            Class<?>[] strategy={Context.class,boolean.class,String.class};
+            Class<?> office=Class.forName("com.limelight.control.OfficeActivity");
+            int[] limits={256,512,1024,2048,4096};
+            for (boolean peer:new boolean[]{true,false}) {
+                String[] choices=(String[])call(office,"rateChoices",new Class<?>[]{boolean.class},peer);
+                check(choices.length==limits.length+(peer?0:1),"rate-list");
+                for(int i=0;i<choices.length;i++) {
+                    int kbps=peer?limits[i]:i==0?0:limits[i-1];
+                    check(choices[i].contains(kbps==0?"自动":kbps+" kbps"),"rate-label");
+                    check((Integer)call(office,"selectedRate",new Class<?>[]{boolean.class,int.class},peer,i)==kbps,
+                            "rate-choice");
+                }
+            }
+            check("自动均衡 · 自动限速".equals(call(profiles,"desktopSummary",summary,sandbox,false)),"auto-profile");
+            check("自动均衡 · 4096 kbps".equals(call(profiles,"desktopSummary",summary,sandbox,true)),"pc-default");
+            check(pc.getAll().isEmpty()&&desktop.getAll().isEmpty(),"read-only-defaults");
+            call(profiles,"desktopRate",rate,sandbox,false,2048);
+            call(profiles,"desktopStrategy",strategy,sandbox,false,"video");
+            check(pc.getAll().isEmpty()&&desktop.getInt("rate_kbps",0)==2048,"only-ordinary-store");
+            // Existing installs have a PC rate but no strategy. Reading or changing
+            // the new strategy must never upgrade their chosen traffic cap.
+            for (int saved:limits) {
+                pc.edit().clear().putInt("rate_kbps",saved).apply();
+                String caption=call(profiles,"desktopSummary",summary,sandbox,true).toString();
+                check(caption.contains("自动均衡")&&caption.contains(saved+" kbps")
+                        &&(caption.contains("兼容画面")==(saved<1024)),"pc-legacy-"+saved);
+                check(!pc.contains("strategy"),"no-implicit-upgrade");
+                for(String mode:new String[]{"office","video","auto"}) {
+                    call(profiles,"desktopStrategy",strategy,sandbox,true,mode);
+                    check(mode.equals(pc.getString("strategy",""))&&pc.getInt("rate_kbps",0)==saved,
+                            "pc-save-"+mode);
+                    check(mode.equals(call(profiles,"desktopStrategy",summary,sandbox,true)),"pc-read-"+mode);
+                }
+            }
+            call(profiles,"desktopStrategy",strategy,sandbox,true,"office");
+            call(profiles,"desktopRate",rate,sandbox,true,1024);
+            check("office".equals(pc.getString("strategy",""))&&pc.getInt("rate_kbps",0)==1024,"pc-limits");
+            check(call(profiles,"desktopSummary",summary,sandbox,true).toString().contains("办公优先"),"pc-summary");
+            check("video".equals(desktop.getString("strategy",""))&&desktop.getInt("rate_kbps",0)==2048,"desktop-kept");
             check(call(profiles,"desktopSummary",summary,sandbox,false).toString().contains("视频优先"),"profile-summary");
+            call(profiles,"desktopRate",rate,sandbox,false,0);
+            call(profiles,"desktopStrategy",strategy,sandbox,false,"auto");
+            check("office".equals(pc.getString("strategy",""))&&pc.getInt("rate_kbps",0)==1024,"pc-kept");
+            try {
+                call(profiles,"desktopRate",rate,sandbox,true,0);
+                check(false,"pc-auto-rate");
+            } catch(java.lang.reflect.InvocationTargetException invalid) {
+                check(invalid.getCause() instanceof IllegalArgumentException,"pc-rate-validation");
+            }
+            check(pc.getInt("rate_kbps",0)==1024,"pc-reject-zero");
+            try {
+                call(profiles,"desktopStrategy",strategy,sandbox,true,"invalid");
+                check(false,"unknown-strategy");
+            } catch(java.lang.reflect.InvocationTargetException invalid) {
+                check(invalid.getCause() instanceof IllegalArgumentException,"pc-mode-validation");
+            }
+            check("office".equals(pc.getString("strategy","")),"pc-reject-mode");
+            pc.edit().putString("strategy","unknown").putInt("rate_kbps",0).apply();
+            check("自动均衡 · 4096 kbps".equals(call(profiles,"desktopSummary",summary,sandbox,true)),"pc-invalid");
+            pc.edit().putInt("strategy",1).putString("rate_kbps","bad").apply();
+            check("自动均衡 · 4096 kbps".equals(call(profiles,"desktopSummary",summary,sandbox,true)),"pc-types");
         } finally {desktop.edit().clear().apply();pc.edit().clear().apply();}
+    }
+
+    private void profileMenu() throws Exception {
+        // Build the real menu off screen with inert actions. No dialog or connection is opened.
+        Class<?> profiles=Class.forName("com.limelight.control.StreamProfiles");
+        Object ui=HandyAppProbe.get(root,"ui");
+        int[] taps=new int[2];
+        android.widget.ScrollView menu=(android.widget.ScrollView)call(profiles,"desktopMenu",
+                new Class<?>[]{ui.getClass(),boolean.class,Runnable.class,Runnable.class},
+                ui,true,(Runnable)()->taps[0]++,(Runnable)()->taps[1]++);
+        int w=Math.min(width,Math.round(300*scale)), h=Math.round(110*scale);
+        menu.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+        menu.layout(0,0,w,h);
+        check(menu.getChildAt(0).getHeight()>h,"short-menu-scroll");
+        String mode=(String)call(profiles,"desktopStrategy",new Class<?>[]{Context.class,boolean.class},context,true);
+        String text=(String)call(Class.forName("com.limelight.control.OfficeActivity"),
+                "strategyText",new Class<?>[]{String.class},mode);
+        int cap=(int)call(profiles,"desktopRate",new Class<?>[]{Context.class,boolean.class},context,true);
+        String[] options={"画面策略 · "+text,"媒体限速 · "+cap+" kbps"};
+        for (int i=0;i<options.length;i++) {
+            View row=find(menu,options[i]);
+            check(row!=null&&row.getHeight()>=Math.round(44*scale)&&row.getWidth()<=w,"profile-target");
+            check(row.performClick()&&taps[i]==1,"profile-action");
+        }
+        check(taps[0]==1&&taps[1]==1,"two-profile-actions");
+        // Render the actual menu content, without capturing a system dialog or a window.
+        int fullWidth=Math.min(width,Math.round(350*scale));
+        menu.setBackgroundColor((int)HandyAppProbe.get(ui,"menu"));
+        menu.measure(View.MeasureSpec.makeMeasureSpec(fullWidth,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+        menu.layout(0,0,fullWidth,menu.getMeasuredHeight());
+        check(menu.getHeight()>h&&menu.getChildAt(0).getHeight()<=menu.getHeight(),"full-profile-menu");
+        render("pc-display",menu);
     }
 
     private void verify() throws Exception {
@@ -275,6 +363,7 @@ final class HandyWorkspaceProbe {
         click("快捷操作");render("shortcuts");
         click("设置");render("settings");
         profiles();
+        profileMenu();
         output.putInt("actions",actions.size());
         output.putBoolean("complete",true);
     }

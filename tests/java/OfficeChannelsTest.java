@@ -122,6 +122,8 @@ public final class OfficeChannelsTest {
         volatile int error;
         volatile String deviceKind;
         volatile int hintCount;
+        boolean decoder;
+        public boolean canDecodePcVideo(){return decoder;}
         boolean failHint;
         Session(X509Certificate pin,Wire... paths) {
             ArrayDeque<Wire> wires=new ArrayDeque<>(Arrays.asList(paths));
@@ -576,6 +578,75 @@ public final class OfficeChannelsTest {
             }
         }
     }
+    private static void pcMedia(X509Certificate pin,String host) throws Exception {
+        final String[] extended={"handy-pc-tiles-hints-v1","handy-pc-tiles-v1","handy-pc-hints-v1","handy-pc-v4"};
+        for(int index=0;index<8;index++) {
+            boolean decoder=index!=4,requested=index!=5;
+            String strategy=index==6?"office":index==1?"video":"auto";
+            int rate=index==7?512:index==1?1024:4096;
+            boolean capable=index<4, tiles=index<2, hints=index==0||index==2;
+            boolean viewer=index!=0;
+            Wire main=new Wire(host,460+index).select(extended[Math.min(3,index)]);
+            Wire side=new Wire(host,480+index).splitCapable();
+            try(Session s=new Session(pin,main,side)) {
+                OfficeConnection c=s.connection;
+                s.decoder=decoder;
+                c.deviceKind("fold");c.setDisplayOnly(viewer);
+                c.setScreenRefreshRate(60f);
+                c.setPcPeer((fp,n,codec,session)->{
+                    check(host.equals(fp),"PC proof used the wrong certificate");
+                    if(session!=null)check(session.equals(main.challenge)&&n.equals(side.challenge),"Missing session binding");
+                    return "{\"type\":\"pc_auth\",\"codec\":\""+codec+"\"}";
+                });
+                c.configureDesktop(1920,1080,true,true,requested);c.configurePolicy(strategy,rate,true);c.start();
+                check("adaptive-v4".equals(main.take("pc_auth").get("codec")),"PC media must retain v4 auth");
+                check(Arrays.equals(main.offered,capable?extended:new String[]{"handy-pc-hints-v1","handy-pc-v4"}),
+                        "Unexpected PC media ALPN "+Arrays.toString(main.offered));
+                Map<String,Object> cfg=main.take("config");
+                check(cfg.size()==10+(tiles?1:0)+(hints?1:0)&&Boolean.valueOf(!viewer).equals(cfg.get("input"))
+                        &&"display".equals(cfg.get("role"))&&Boolean.TRUE.equals(cfg.get("display"))
+                        &&Boolean.FALSE.equals(cfg.get("adapt"))&&Boolean.valueOf(tiles).equals(cfg.get("video"))
+                        &&"dict-v1".equals(cfg.get("tile_codec"))==tiles&&"fold".equals(cfg.get("device_kind"))==hints
+                        &&(tiles?strategy:"office").equals(cfg.get("strategy"))&&Long.valueOf(rate).equals(cfg.get("rate_kbps"))
+                        &&Long.valueOf(1920).equals(cfg.get("width"))&&Long.valueOf(1080).equals(cfg.get("height")),
+                        "PC strategy or role changed "+cfg);
+                main.json(splitReady(index==0?"windows":"macos","[\"input\",\"input-v1\",\"reconfigure\",\"files-v2\"]")
+                        .replace("\"fps_limit\":24","\"fps_limit\":60"));
+                await(s.ready,"PC display did not open");
+                if(!viewer) {
+                    check("input-v1".equals(side.take("pc_auth").get("codec"))&&
+                            Arrays.equals(side.offered,new String[]{"handy-pc-v4"}),"Media ALPN leaked to input");
+                    side.json("{\"type\":\"input_ready\"}");await(s.bound,"PC controls did not bind");
+                }
+                check(c.canUseInput()==!viewer&&c.canUseFiles()==!viewer&&s.opened.get()==(viewer?1:2),"Unexpected grant");
+                check(c.highRefreshEnabled()==tiles&&!c.supportsCompact(),"PC cadence or spatial media mixed");
+                main.state(true);await(s.state,"PC media state");main.frame(1);main.take("ack");
+                if(tiles) {
+                    c.sendUtf8Text("typed");
+                    if(!viewer)side.take("text");
+                    else check(side.sent.isEmpty()&&main.sent.isEmpty(),"Viewer emitted input");
+                    if(c.canReconfigure()) {
+                        c.configurePolicy("video",2048,true);
+                        Map<String,Object> next=main.take("config");
+                        check(next.size()==9&&"video".equals(next.get("strategy"))&&Boolean.TRUE.equals(next.get("video"))&&
+                                !next.containsKey("input")&&!next.containsKey("tile_codec")&&!next.containsKey("device_kind")&&
+                                !next.containsKey("video_scale")&&!next.containsKey("timing"),"Repeat config re-negotiated "+next);
+                    }
+                }
+                byte[] high=java.util.HexFormat.of().parseHex("000000016764001eacb201906742000003000200000300791e2c5c9000000168ebc3cb22c000000165888404bf");
+                main.packet('H',ByteBuffer.allocate(19+high.length).put((byte)1).put((byte)3).putInt(3)
+                        .putShort((short)800).putShort((short)400).putShort((short)0).putShort((short)0)
+                        .put((byte)0).putInt(high.length).put(high).array());
+                if(tiles) {
+                    main.take("video_error");main.frame(4,800,400,true);main.take("ack");
+                    check(s.errors.get()==0&&s.opened.get()==(viewer?1:2),"H1 recovery changed authentication");
+                } else {
+                    await(s.closed,"Unexpected H accepted on plain v4");
+                    check(s.errors.get()==1&&main.sent.isEmpty(),"Unnegotiated media must not be ACKed");
+                }
+            }
+        }
+    }
     private static void pcHints(X509Certificate pin,String host) throws Exception {
         for(String[] row:new String[][]{{"macos","air","air"},{"macos","tower","mac"},{"windows","mini","pc"},
                 {"windows","aio","aio"},{"windows","unknown","pc"},{"macos","","mac"}}) {
@@ -693,7 +764,7 @@ public final class OfficeChannelsTest {
         check(OfficeConnection.supportsHighRefresh(59.94f)&&OfficeConnection.supportsHighRefresh(120f)
                 &&!OfficeConnection.supportsHighRefresh(50f)&&!OfficeConnection.supportsHighRefresh(0f)
                 &&!OfficeConnection.supportsHighRefresh(Float.NaN)&&!OfficeConnection.supportsHighRefresh(Float.POSITIVE_INFINITY),"real screen cadence eligibility");
-        split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
+        split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);pcMedia(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
         mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);
         String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
         Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));

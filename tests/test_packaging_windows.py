@@ -144,7 +144,7 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 def test_names_and_transport_compatibility():
     assert release.BUILD == '0.15.0-rc.3'
-    assert release.ANDROID_BUILD == '0.15.0-rc.2'
+    assert release.ANDROID_BUILD == '0.15.0-rc.3'
     assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.15.0-rc.3'
     assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.15.0-rc.3'
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
@@ -284,7 +284,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.2.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.3.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

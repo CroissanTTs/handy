@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..301379db36c4dbdaba23b9d6d49119c240ac17fa 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..f47b572fd3e4e6ec93aee28ad1aa7942bb68d092 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,9 @@
@@ -20,8 +20,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..301379db36c4dbdaba23b9d6d49119c2
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.2"
-+        versionCode = 41
++        versionName "0.15.0-rc.3"
++        versionCode = 42
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -8162,7 +8162,7 @@ index 0000000000000000000000000000000000000000..946336cfc800b44451becb6f310e16b3
 +}
 diff --git a/app/src/main/java/com/limelight/control/HandyWorkspace.java b/app/src/main/java/com/limelight/control/HandyWorkspace.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b91d338f160521451857c872ad7533df1f5d44e0
+index 0000000000000000000000000000000000000000..dacbf78b239092f62fa2a43688ac466f7fcafb96
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/HandyWorkspace.java
 @@ -0,0 +1,736 @@
@@ -8796,7 +8796,7 @@ index 0000000000000000000000000000000000000000..b91d338f160521451857c872ad7533df
 +            sheet.option("keyboard","加入控制器",()->launch(target,"controller"));
 +        }
 +        if (target.peer==null) sheet.option("settings-2","连接与管理",()->actions.run("more",target.computer,anchor));
-+        sheet.option("sliders-horizontal",target.peer==null?"普通桌面画质":"兼容画面限速",
++        sheet.option("sliders-horizontal",target.peer==null?"普通桌面画质":"Mac / Handy PC 画面",
 +                ()->StreamProfiles.desktop(ui,target.peer!=null,this::profileChanged));
 +        if (target.peer==null) sheet.option("monitor","应用串流画质",()->actions.run("profile",null,null));
 +        sheet.show();
@@ -12334,10 +12334,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf645a0a1fd7
+index 0000000000000000000000000000000000000000..19d0d87944b2671aa630ec8148369180e32b1a4b
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,1490 @@
+@@ -0,0 +1,1549 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -12499,23 +12499,20 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +                sessionOrientation=ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
 +            setRequestedOrientation(sessionOrientation);
 +        }
-+        strategy = getSharedPreferences("office_policy", MODE_PRIVATE).getString("strategy", "auto");
-+        if (!"office".equals(strategy) && !"auto".equals(strategy) && !"video".equals(strategy)) strategy="auto";
-+        rateKbps = getSharedPreferences("office_policy", MODE_PRIVATE).getInt("rate_kbps",0);
++        boolean pcRoute = getIntent().hasExtra(PcIdentity.EXTRA_CLIENT);
++        strategy=StreamProfiles.desktopStrategy(this,pcRoute);
++        rateKbps=StreamProfiles.desktopRate(this,pcRoute);
 +        autoRate=rateIndex(rateKbps)<0;
 +        if(autoRate)rateKbps=suggestedRate();
-+        scaleMode=getSharedPreferences("office_policy",MODE_PRIVATE).getInt("scale_mode",0);
++        scaleMode=pcRoute?0:getSharedPreferences("office_policy",MODE_PRIVATE).getInt("scale_mode",0);
 +        if(scaleMode<0 || scaleMode>=SCALE_NAMES.length) scaleMode=0;
 +        try {
 +            // Only read the already-saved leaf certificate. This never creates or changes identity.
 +            host = getIntent().getStringExtra(EXTRA_HOST);
 +            pcName = getIntent().getStringExtra(EXTRA_PC_NAME);
-+            if(getIntent().hasExtra(PcIdentity.EXTRA_CLIENT)) {
++            if(pcRoute) {
 +                pcClient=getIntent().getStringExtra(PcIdentity.EXTRA_CLIENT);
 +                if(pcClient==null||!pcClient.matches("[0-9a-f]{64}"))throw new IOException("PC identity");
-+                rateKbps=getSharedPreferences("pc_media",MODE_PRIVATE).getInt("rate_kbps",1024);
-+                if(rateIndex(rateKbps)<0)rateKbps=1024;
-+                strategy="office";scaleMode=0;autoRate=false;
 +            }
 +            byte[] der = getIntent().getByteArrayExtra(EXTRA_SERVER_CERT);
 +            if (host == null || host.isEmpty() || host.length() > 253 || der == null || der.length < 1 || der.length > 16384)
@@ -12875,10 +12872,10 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +    private void showDisplaySettings() {
 +        cancelInput();
 +        if(pcClient!=null) {
-+            boolean live=session!=null&&session.connection.canReconfigure();
-+            showActions("兼容画面 · 原尺寸 JPEG / PNG",new String[]{
-+                    "媒体限速 · "+rateKbps+" kbps"+(live?"":"（下次连接生效）"),"重置手机画面缩放"},
-+                    new Runnable[]{this::showRate,()->desktop.fitToScreen()});
++            String apply=livePcPolicy()?"画面设置 · 立即生效":"画面设置 · 策略和限速重连生效";
++            showActions(apply,new String[]{"画面策略 · "+strategyText(strategy),
++                    "媒体限速 · "+rateKbps+" kbps"+(rateKbps<1024?"（兼容画面）":""),"重置手机画面缩放"},
++                    new Runnable[]{this::showStrategy,this::showRate,()->desktop.fitToScreen()});
 +            return;
 +        }
 +        String[] labels={"电脑分辨率 · "+(switchTo1080p?"1920 × 1080":"保持电脑当前分辨率"),
@@ -12892,7 +12889,7 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +        showActions("画面设置",labels,actions);
 +    }
 +    private boolean canChangeResolution() {
-+        return !displayOnly && !controllerOnly && purpose==Purpose.DISPLAY && session!=null &&
++        return pcClient==null && !displayOnly && !controllerOnly && purpose==Purpose.DISPLAY && session!=null &&
 +                !session.closed && !session.awaitingState && session.connection.isVersion2();
 +    }
 +    private void showResolution() {
@@ -12952,7 +12949,11 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +        String detail=!current.display?"已停止传输画面":!current.videoAllowed?"视频解码不可用 · 兼容画面":
 +                current.videoShowing?videoLayer.detail():"";
 +        if(pcClient!=null&&current.display) {
-+            summary="画面 JPEG / PNG    键鼠 "+input+"\n兼容 · 原尺寸";
++            String mode=current.videoShowing?"H.264":current.previewShowing?"预览 / 补清":"PNG";
++            String path=current.videoFailureReported.get()?"解码回退":
++                    !current.connection.pcVideoNegotiated()?"兼容画面":
++                    current.softwareVideo&&current.videoShowing?"软件解码":"原尺寸";
++            summary="画面 "+mode+"    键鼠 "+input+"\n"+path;
 +            detail=(current.connection.isMacPeer()?"Mac":"Handy PC")+(current.connection.isVersion4()?" v4 · ":" v3 · ")+
 +                    (!current.connection.canUseInput()?"只接收画面":!current.connection.isVersion4()?"画面与键鼠共用连接":
 +                    current.connection.isInputChannelReady()?"画面与键鼠独立连接":"正在验证操作通道");
@@ -13010,9 +13011,13 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +                    if (session==current && current!=null && !current.closed) actions[index].run();
 +                }).setNegativeButton("取消",null).show();
 +    }
++    private boolean livePcPolicy() {
++        return session!=null&&session.connection.canReconfigure()&&session.connection.pcVideoNegotiated()
++                &&session.videoAllowed;
++    }
 +    private void showStrategy() {
 +        cancelInput();
-+        new AlertDialog.Builder(this).setTitle("画面策略 · 立即生效")
++        new AlertDialog.Builder(this).setTitle(pcClient!=null&&!livePcPolicy()?"画面策略 · 下次连接生效":"画面策略 · 立即生效")
 +                .setSingleChoiceItems(new String[]{"办公优先 · 文字无损，适合读写", "自动均衡 · 文字补清，视频流畅", "视频优先 · 持续运动时优先视频"},
 +                        "office".equals(strategy)?0:"auto".equals(strategy)?1:2,
 +                        (dialog,index) -> { dialog.dismiss();strategy=new String[]{"office","auto","video"}[index];savePolicy(); })
@@ -13065,10 +13070,14 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +    }
 +    private void savePolicy() {
 +        if(pcClient!=null) {
-+            getSharedPreferences("pc_media",MODE_PRIVATE).edit().putInt("rate_kbps",rateKbps).apply();
++            getSharedPreferences("pc_media",MODE_PRIVATE).edit().putString("strategy",strategy).putInt("rate_kbps",rateKbps).apply();
 +            if(session!=null&&!session.closed) {
-+                session.connection.configurePolicy("office",rateKbps,false);
-+                if(!session.connection.canReconfigure())overlay.setInfo("限速已保存，下次连接生效");
++                // Windows can still change its existing compatible rate. Enabling
++                // negotiated H1 from a legacy or office session requires a new TLS offer.
++                session.connection.configurePolicy(strategy,rateKbps,false);
++                if(!session.connection.canReconfigure())overlay.setInfo("已保存画面设置，下次连接生效");
++                else if(!livePcPolicy()&&!"office".equals(strategy)&&rateKbps>=1024)
++                    overlay.setInfo("限速已更新，重连后将重新检测视频能力");
 +            }
 +            return;
 +        }
@@ -13140,7 +13149,7 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +    private void controlsReady(Session current, boolean ready) {
 +        if (displayOnly || session != current || current.closed) return;
 +        current.controlsRequested=ready;
-+        ready=ready&&!current.awaitingState&&!openingFiles&&!visitingFiles&&!permissionPause&&current.connection.isInputChannelReady();
++        ready=ready&&!current.pcRecovering&&!current.awaitingState&&!openingFiles&&!visitingFiles&&!permissionPause&&current.connection.isInputChannelReady();
 +        if (current.controlsEnabled==ready) return;
 +        current.controlsEnabled=ready;
 +        if(modeButton!=null)modeButton.setEnabled(canChangePurpose(current));
@@ -13201,7 +13210,7 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +                "文字看不清时，在「画面 → 画面策略」选「办公优先」。「更多 → 显示＋控制」可临时停传画面。「更多 → 文件」会暂停桌面和键鼠，返回后自动恢复。";
 +        if(pcClient!=null) {
 +            if(!session.connection.canUseInput())help=displayOnly?"此设备仅显示。":"电脑未授权键鼠，本次只接收画面。";
-+            else if(!controllerOnly)help=session.connection.canReconfigure()?"点「画面」调整限速。「更多 → 显示＋控制」可暂时停传画面。":
++            else if(!controllerOnly)help=session.connection.canReconfigure()?"点「画面」调整策略和限速。「更多 → 显示＋控制」可暂时停传画面。":
 +                    "当前电脑不支持暂停画面。想把手机当纯鼠标，请从已配对电脑列表选择「控制器」。";
 +        }
 +        if(!controllerOnly)help+="\n\n双指捏合或张开只缩放手机画面，按「画面」可重置。横屏点「全屏」隐藏面板，点右边的「工具」恢复。";
@@ -13376,7 +13385,7 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +        int renderWidth, renderHeight;
 +        volatile OfficeVideoSurface video;
 +        volatile boolean videoAllowed = true, awaitingState, display = true;
-+        volatile boolean softwareVideo;
++        volatile boolean softwareVideo, needsIndependentImage, pcRecovering;
 +        boolean videoShowing, previewShowing, regionalShowing, pixelReset, controlsEnabled, controlsRequested;
 +        String lastStreamInfo,lastSummary;
 +        int configWidth,configHeight;
@@ -13423,11 +13432,12 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +            connection.deviceKind(HandyDevices.automatic(context));
 +            pcClient=activity.pcClient;
 +            if(pcClient!=null) {
-+                videoAllowed=false;
-+                decoder.enablePcVisuals();
 +                connection.setPcPeer((fingerprint,nonce,codec,session)->
 +                        PcIdentity.open(context,host,pin,pcClient).auth(fingerprint,nonce,codec,session));
 +            }
++        }
++        @Override public boolean canDecodePcVideo() {
++            return pcClient!=null && video!=null && !closed && OfficePcVideo.available();
 +        }
 +        @Override public void onDeviceKind(String kind) {
 +            HandyDevices.remember(context, pin, kind);
@@ -13440,6 +13450,13 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +            },this,SystemClock.uptimeMillis());
 +        }
 +        @Override public void onReady(int width, int height) {
++            if(pcClient!=null) {
++                // Mac keeps one mixed canvas. Windows tiles instead repair the
++                // full preview and only then allow scroll copies or trimmed patches.
++                boolean mac=connection.isMacPeer();
++                if(mac||!connection.pcVideoNegotiated())decoder.enablePcVisuals();
++                if(connection.pcVideoNegotiated())decoder.enablePcVideoPatches(mac);
++            }
 +            if(readyMs<0) readyMs=elapsedMs();
 +            this.width = width; this.height = height;
 +            main.postAtTime(() -> {
@@ -13707,11 +13724,23 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +        private void videoFailure() { videoFailure("准备视频画面"); }
 +        private void videoFailure(String phase) {
 +            if (closed || failed.get() || !videoFailureReported.compareAndSet(false,true)) return;
-+            videoAllowed=false;connection.reportVideoError();
++            videoAllowed=false;
++            if(pcClient!=null) {
++                // A PC can send its recovery JPEG without another state message.
++                // Release held inputs before signalling the peer and keep both
++                // channels gated until an independent picture is actually drawn.
++                pcRecovering=needsIndependentImage=true;
++                connection.suspendInput(true);
++            }
++            connection.reportVideoError();
 +            OfficeVideoSurface target=video;if(target!=null) target.pause();
 +            main.postAtTime(() -> {
 +                OfficeActivity activity=owner.get();
 +                if(activity==null || activity.session!=this || closed || failed.get()) return;
++                if(pcRecovering) {
++                    activity.cancelInput();
++                    activity.controlsReady(this,false);
++                }
 +                activity.saveClientDiagnostics(host,pin,id,"video_decoder",-1,
 +                        (softwareVideo?"软件解码":"视频解码")+"在“"+phase+"”阶段失败，已切换兼容画面。",statusProfile);
 +                activity.overlay.setInfo(width+" × "+height+" 像素 · "+phase+"失败，正在恢复清晰画面");
@@ -13726,8 +13755,33 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +            try {
 +                slots.acquire(weight); acquired = true;
 +                if (closed || failed.get()) return;
-+                batch = decoder.decode(frame,pcClient==null&&connection.isVersion4());
-+                previousVideoSequence=-1;
++                // Even while waiting for a reset, consume valid in-flight deltas
++                // through the same ordering, continuation and dictionary checks.
++                // They have no usable base and must never draw or receive an ACK.
++                batch = decoder.decode(frame,connection.usesDictionary());
++                if(needsIndependentImage) {
++                    if(!frame.reset||frame.regional)return;
++                    if(frame.patches.isEmpty()||!frame.copies.isEmpty())
++                        throw new IOException("PC recovery requires an independent picture");
++                    needsIndependentImage=false;
++                }
++                if(batch.needsVideoBase) {
++                    try { batch.videoBase=OfficePcVideo.copy(video,frame.width,frame.height); }
++                    catch(IOException | RuntimeException | LinkageError error) {
++                        videoFailure("恢复桌面底图");
++                        return;
++                    }
++                }
++                if(previousVideoSequence>=0 && pcClient!=null && videoAllowed && !connection.isMacPeer() &&
++                        batch.first && frame.last && !frame.reset && frame.copies.isEmpty() && frame.patches.isEmpty()) {
++                    // Only a complete Windows cursor F preserves prediction. The
++                    // reader has both permits, so the preceding H is already latched.
++                    OfficeVideoSurface target=video;
++                    if(target==null) {videoFailure("视频光标顺序");return;}
++                    try {target.acceptCursor(frame.sequence,frame.width,frame.height);}
++                    catch(IOException error) {videoFailure("视频光标顺序");return;}
++                    previousVideoSequence=frame.sequence;
++                } else previousVideoSequence=-1;
 +                synchronized (this) {
 +                    if (closed || failed.get()) return;
 +                    final OfficeDesktopView.Batch posted = batch;
@@ -13763,6 +13817,10 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +                activity.desktop.apply(batch);
 +                width = batch.frame.width; height = batch.frame.height;
 +                if (batch.first) pixelReset=batch.frame.reset&&!batch.frame.patches.isEmpty();
++                if(batch.needsVideoBase) {
++                    pixelReset=true;
++                    previewShowing=true;
++                }
 +                if (activity.purpose==Purpose.DISPLAY)
 +                    activity.pointerDesktop(this,width,height,batch.frame.cursorX,batch.frame.cursorY,true,batch.frame.cursorVisible);
 +                if (batch.frame.last) {
@@ -13790,6 +13848,7 @@ index 0000000000000000000000000000000000000000..cd1c63ba9f91433664cf26cb412ecf64
 +                                    live.updateStreamInfo(Session.this);
 +                                }
 +                                connection.acknowledgeFrame(batch.frame.sequence,latestBitmapSequence==batch.frame.sequence);
++                                if(resetBitmap&&!needsIndependentImage)pcRecovering=false;
 +                                live.frameReady(Session.this);
 +                            } finally { ticket.release(); }
 +                        });
@@ -14079,10 +14138,10 @@ index 0000000000000000000000000000000000000000..2132452e41eab5e07c9dfbbb0a9de2dd
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeChannel.java b/app/src/main/java/com/limelight/control/OfficeChannel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..33b934d3b1a5dcdc9970d33204ed96609beab572
+index 0000000000000000000000000000000000000000..d134adfb5d57c70f5d0378dde7e2054d29e6938f
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeChannel.java
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,159 @@
 +package com.limelight.control;
 +
 +import java.io.Closeable;
@@ -14109,16 +14168,23 @@ index 0000000000000000000000000000000000000000..33b934d3b1a5dcdc9970d33204ed9660
 +    private static final String EDIT_ALPN="handy-mobile-edit-v1";
 +    private static final String SPATIAL_ALPN="handy-spatial-v1";
 +    private static final String PC_SPLIT_ALPN="handy-pc-v4";
++    private static final String PC_TILES="handy-pc-tiles-v1";
++    private static final String PC_TILES_HINTS="handy-pc-tiles-hints-v1";
++    private static final String PC_HINTS="handy-pc-hints-v1";
 +    static final int TIMEOUT_MS=5000;
 +    volatile String stage="connect";
 +    volatile long writeDeadline;
 +    volatile Thread writer;
 +    boolean offerSpatial,spatial,offerPcSplit,pcSplit,offerEdit,edit,offerRegions,regions;
 +    boolean offerHighRefresh,highRefresh;
-+    boolean offerHints,deviceHints;
++    boolean offerHints,deviceHints,offerPcTiles,pcTiles;
 +
 +    String[] protocols() {
-+        if(offerPcSplit)return offerHints?new String[]{"handy-pc-hints-v1",PC_SPLIT_ALPN}:new String[]{PC_SPLIT_ALPN};
++        if(offerPcSplit) {
++            if(offerPcTiles)return offerHints?new String[]{PC_TILES_HINTS,PC_TILES,PC_HINTS,PC_SPLIT_ALPN}:
++                    new String[]{PC_TILES,PC_SPLIT_ALPN};
++            return offerHints?new String[]{PC_HINTS,PC_SPLIT_ALPN}:new String[]{PC_SPLIT_ALPN};
++        }
 +        java.util.ArrayList<String> list=new java.util.ArrayList<>(5);
 +        // Only the preferred protocol for this attempt has an extended variant.
 +        // In particular, a v4 proof must never follow a v3 hint negotiation.
@@ -14138,11 +14204,20 @@ index 0000000000000000000000000000000000000000..33b934d3b1a5dcdc9970d33204ed9660
 +        String[] offered=protocols();
 +        if(selected!=null&&!selected.isEmpty()&&!java.util.Arrays.asList(offered).contains(selected))
 +            throw new GeneralSecurityException("Unexpected office protocol");
++        if(offerPcSplit) {
++            // Tiles, optional artwork and the signed v4 transport are separate capabilities.
++            // An absent ALPN still means the original PC v3 session.
++            deviceHints=PC_TILES_HINTS.equals(selected)||PC_HINTS.equals(selected);
++            pcTiles=PC_TILES_HINTS.equals(selected)||PC_TILES.equals(selected);
++            pcSplit=pcTiles||PC_HINTS.equals(selected)||PC_SPLIT_ALPN.equals(selected);
++            selectMobile(null);
++            return;
++        }
 +        deviceHints=offerHints&&offered[0].equals(selected);
 +        // The name following the extension is its original capability set.
 +        // PC controllers use plain v3, which has no original ALPN name.
 +        if(deviceHints)selected=offered.length>1?offered[1]:null;
-+        pcSplit=offerPcSplit&&PC_SPLIT_ALPN.equals(selected);
++        pcSplit=pcTiles=false;
 +        selectMobile(selected);
 +    }
 +    void selectMobile(String selected) {
@@ -14228,10 +14303,10 @@ index 0000000000000000000000000000000000000000..33b934d3b1a5dcdc9970d33204ed9660
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be4753c690b9
+index 0000000000000000000000000000000000000000..c1448a75b433ca89641139699f142c813de7e165
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,918 @@
+@@ -0,0 +1,934 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -14259,11 +14334,15 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +        String auth(String fingerprint,String nonce,String codec,String session) throws IOException,GeneralSecurityException;
 +    }
 +    private PcProof pcPeer;
-+    private volatile boolean pcInput,pcFiles,pcReconfigure,macPeer;
++    private volatile boolean pcInput,pcFiles,pcReconfigure,macPeer,pcTiles;
++    boolean usesDictionary() {return version4&&(pcPeer==null||pcTiles);}
++    boolean pcVideoNegotiated() {return version4&&pcTiles;}
 +    boolean isMacPeer() {return macPeer;}
 +    private int pcWidth,pcHeight;
 +    public interface Listener {
 +        default void onSecuring() { }
++        /** Runs on the reader before opening a PC display. A parser alone is not a decoder. */
++        default boolean canDecodePcVideo() {return false;}
 +        default void onDeviceKind(String kind) { }
 +        void onReady(int width,int height);
 +        /** May block: the renderer applies bounded backpressure without losing intermediate batches. */
@@ -14446,6 +14525,11 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +    }
 +    private Map<String,Object> hello(OfficeChannel channel,boolean side) throws GeneralSecurityException,IOException {
 +        channel.offerPcSplit=pcPeer!=null&&!controllerOnly;
++        if(channel.offerPcSplit&&!side&&android.os.Build.VERSION.SDK_INT>=29) {
++            boolean wanted;
++            synchronized(lifecycle) {wanted=wantPcVideo();}
++            channel.offerPcTiles=wanted&&listener.canDecodePcVideo();
++        }
 +        connector.connect(channel,host,pin,side?() -> {}:listener::onSecuring);
 +        if(side&&pcPeer!=null&&!channel.pcSplit)throw new GeneralSecurityException("Unnegotiated PC input channel");
 +        channel.stage="auth";
@@ -14493,6 +14577,7 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +            if(pcPeer!=null) {
 +                // ALPN chooses the signed protocol before either proof is sent. PC never redials a legacy version.
 +                requestedVersion=channel.pcSplit?4:3;
++                pcTiles=channel.pcTiles;
 +                auth=pcProof(fingerprint,session,"adaptive-v"+requestedVersion,null);
 +            } else {
 +                auth=OfficeAuth.authJson(pin,fingerprint,session,crypto.getClientCertificate(),crypto.getClientPrivateKey());
@@ -14506,10 +14591,11 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +                String initial;
 +                synchronized(lifecycle) { initial=configForVersion(requestedVersion); }
 +                // PC authorization may be narrower than the request. Omit the input grant on later configs.
-+                // Only the mobile protocol negotiates dictionary tiles and measured heartbeats here.
++                // Only the first display config can negotiate tiles. Measured pings are mobile-only.
 +                String offer=initial;
 +                if(requestedVersion==4)offer=initial.substring(0,initial.length()-1)+(pcPeer!=null?
-+                        ",\"input\":"+!displayOnly+"}":",\"tile_codec\":\"dict-v1\",\"timing\":\"ping-v1\"}");
++                        ",\"input\":"+!displayOnly+(pcTiles?",\"tile_codec\":\"dict-v1\"":"")+"}":
++                        ",\"tile_codec\":\"dict-v1\",\"timing\":\"ping-v1\"}");
 +                String kind=localKind;
 +                if(channel.deviceHints&&kind!=null)
 +                    offer=offer.substring(0,offer.length()-1)+",\"device_kind\":"+OfficeAuth.quote(kind)+"}";
@@ -14525,7 +14611,8 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +            String codec=string(ready,"codec");
 +            version4=requestedVersion==4;
 +            regions=version4&&pcPeer==null&&!controllerOnly&&channel.regions;
-+            highRefresh=regions&&channel.highRefresh;
++            highRefresh=regions&&channel.highRefresh||
++                    (pcTiles&&highRefreshScreen&&integer(ready,"fps_limit")>=59);
 +            version3=version4||requestedVersion==3;
 +            pasteSession=version3&&!displayOnly&&pcPeer==null?session:null;
 +            mobileEdit=pasteSession!=null&&channel.edit;
@@ -14607,13 +14694,13 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +        while(!closed.get()) {
 +            byte[] packet=controllerOnly?channel.packets.readControlPacket(MEDIA_TIMEOUT_MS):channel.packets.readPacket(MEDIA_TIMEOUT_MS);
 +            if(packet[0]=='H') {
-+                if(pcPeer!=null)throw new OfficePacketReader.ProtocolException("video_not_negotiated");
++                if(pcPeer!=null&&!pcVideoNegotiated())throw new OfficePacketReader.ProtocolException("video_not_negotiated");
 +                channel.stage="render";acceptVideo(Arrays.copyOfRange(packet,1,packet.length));channel.stage="frame";
 +            } else if(packet[0]=='F'||packet[0]=='V') {
 +                if(packet[0]=='V'&&!adaptive)throw new OfficePacketReader.ProtocolException("visual_not_negotiated");
 +                byte[] payload=Arrays.copyOfRange(packet,1,packet.length);
 +                OfficeFrame frame;
-+                try {frame=packet[0]=='V'?OfficeFrame.parseVisual(payload,regions):OfficeFrame.parse(payload,version4&&pcPeer==null);}
++                try {frame=packet[0]=='V'?OfficeFrame.parseVisual(payload,regions):OfficeFrame.parse(payload,usesDictionary());}
 +                catch(IOException e) {throw new OfficePacketReader.ProtocolException(packet[0]=='V'?"visual_payload":"frame_payload");}
 +                if(frame.last&&!closed.get()) {setPcSize(frame.width,frame.height);inputReady=true;}
 +                channel.stage="render";listener.onFrame(frame);channel.stage="frame";
@@ -14801,7 +14888,7 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +            return;
 +        }
 +        catch(IOException e) {throw new OfficePacketReader.ProtocolException("video_payload");}
-+        if(!closed.get())inputReady=true;
++        if(!closed.get()) {setPcSize(frame.width,frame.height);inputReady=true;}
 +        listener.onVideo(frame);
 +    }
 +    private void remoteError(Map<String,Object> message) throws IOException {
@@ -14905,12 +14992,16 @@ index 0000000000000000000000000000000000000000..83a348b929a423303887746f7407be47
 +            strategy=value;rateKbps=rate;compact=compactVideo;enqueueDesiredConfig();
 +        }
 +    }
++    private boolean wantPcVideo() {
++        return !controllerOnly&&desiredVideo&&rateKbps>=1024&&!"office".equals(strategy);
++    }
 +    // Caller owns lifecycle; wire shape of old configs remains exactly unchanged.
 +    private String configForVersion(int version) {
 +        if(pcPeer!=null) {
-+            String initial=desktopConfig(desiredWidth,desiredHeight,
-+                    !controllerOnly&&(displayOnly||!pcReconfigure||desiredDisplay),false,false);
-+            return initial.substring(0,initial.length()-1)+",\"strategy\":\"office\",\"rate_kbps\":"+rateKbps+
++            boolean display=!controllerOnly&&(displayOnly||!pcReconfigure||desiredDisplay);
++            boolean video=version==4&&pcTiles&&display&&wantPcVideo();
++            String initial=desktopConfig(desiredWidth,desiredHeight,display,false,video);
++            return initial.substring(0,initial.length()-1)+",\"strategy\":\""+(video?strategy:"office")+"\",\"rate_kbps\":"+rateKbps+
 +                    ",\"role\":\""+(controllerOnly?"controller":"display")+"\"}";
 +        }
 +        String base=desktopConfig(desiredWidth,desiredHeight,displayOnly||(desiredDisplay&&!controllerOnly),
@@ -15281,10 +15372,10 @@ index 0000000000000000000000000000000000000000..3c1b457e5028dde8fc28081edb791181
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeDesktopView.java b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f0c92f4e414fb36414dbfdd2f288c5757e994bd1
+index 0000000000000000000000000000000000000000..2c76e5875584f316b042bfbf516d6b0567a9e564
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeDesktopView.java
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,580 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -15500,6 +15591,18 @@ index 0000000000000000000000000000000000000000..f0c92f4e414fb36414dbfdd2f288c575
 +    /** Main thread only. The reader decoded and validated every tile before posting this batch. */
 +    void apply(Batch batch) throws IOException {
 +        OfficeFrame frame = batch.frame;
++        if (batch.needsVideoBase) {
++            // The PC patch is relative to the last displayed H, not a JPEG from before the video.
++            // Take ownership before the first copy snapshots any pixels. Keep viewport and zoom.
++            Bitmap base=batch.videoBase;
++            if(base==null||base.getWidth()!=frame.width||base.getHeight()!=frame.height)
++                throw new IOException("Missing PC video canvas");
++            Canvas nextCanvas=new Canvas(base);
++            releaseComposite(desktop);
++            desktop=base;desktopCanvas=nextCanvas;batch.videoBase=null;
++            desktopJpeg=true;regionalJpeg=false;grid=null;
++            setDesktopSize(frame.width,frame.height);
++        }
 +        if (batch.first) {
 +            recycle(beforeCopies); beforeCopies = null;
 +            recycle(stagingDesktop); stagingDesktop = null; stagingCanvas = null;
@@ -15726,6 +15829,7 @@ index 0000000000000000000000000000000000000000..f0c92f4e414fb36414dbfdd2f288c575
 +        private boolean closed;
 +
 +        synchronized void enablePcVisuals() { order.enablePcVisuals(); }
++        synchronized void enablePcVideoPatches(boolean mac) { order.enablePcVideoPatches(mac); }
 +        Batch decode(OfficeFrame frame) throws IOException { return decode(frame,false); }
 +        synchronized Batch decode(OfficeFrame frame,boolean progressive) throws IOException {
 +            if (closed) throw new IOException("Office renderer closed");
@@ -15737,9 +15841,10 @@ index 0000000000000000000000000000000000000000..f0c92f4e414fb36414dbfdd2f288c575
 +                throw new IOException("Office canvas exceeds device memory budget");
 +            if (frame.jpeg && (!frame.reset || !frame.last || !frame.copies.isEmpty() || frame.patches.size() != 1))
 +                throw new IOException("Invalid visual frame shape");
++            boolean transfer=order.needsVideoBase(frame);
 +            boolean first = order.accept(frame,progressive);
 +            if (frame.reset || frame.jpeg) clearCache();
-+            Batch result = new Batch(frame, first, order.exact());
++            Batch result = new Batch(frame, first, order.exact(), transfer);
 +            try {
 +                for (OfficeFrame.Patch patch : frame.patches) {
 +                    if (patch.width < 1 || patch.height < 1 ||
@@ -15837,13 +15942,17 @@ index 0000000000000000000000000000000000000000..f0c92f4e414fb36414dbfdd2f288c575
 +    }
 +    static final class Batch implements Closeable {
 +        final OfficeFrame frame;
-+        final boolean first, exact;
++        final boolean first, exact, needsVideoBase;
++        Bitmap videoBase;
 +        final List<Tile> tiles = new ArrayList<>();
 +        private boolean closed;
-+        Batch(OfficeFrame frame, boolean first, boolean exact) { this.frame = frame; this.first = first; this.exact = exact; }
++        Batch(OfficeFrame frame, boolean first, boolean exact,boolean transfer) {
++            this.frame=frame;this.first=first;this.exact=exact;needsVideoBase=transfer;
++        }
 +        @Override public synchronized void close() {
 +            if (closed) return;
 +            closed = true; for (Tile tile : tiles) tile.release(); tiles.clear();
++            recycle(videoBase);videoBase=null;
 +        }
 +    }
 +}
@@ -16125,10 +16234,10 @@ index 0000000000000000000000000000000000000000..d96241db0aa2c6e83511aeb8715ce64c
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeFrameOrder.java b/app/src/main/java/com/limelight/control/OfficeFrameOrder.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..98283098fa7e2278fbb8880aae2c0e670c19f0ea
+index 0000000000000000000000000000000000000000..438f8175a89bdc82b479e04ed5b9dca67092b47d
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeFrameOrder.java
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,125 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -16137,6 +16246,18 @@ index 0000000000000000000000000000000000000000..98283098fa7e2278fbb8880aae2c0e67
 +/** Sequence state shared by the decoder and its synthetic JVM tests. */
 +final class OfficeFrameOrder {
 +    private boolean seen, complete, lossy, video, regionalVideo, pcVisuals;
++    private boolean pcPatches, macPatches, predictionEnded;
++    void enablePcVideoPatches(boolean mac) {
++        if(seen||pcPatches||pcVisuals!=mac)throw new IllegalStateException("PC canvas already selected");
++        pcPatches=true;
++        macPatches=mac;
++    }
++    // Mac and low-rate Windows PC sessions can patch the last displayed full H.
++    // Import it exactly once. Mobile still needs an independent bitmap reset.
++    boolean needsVideoBase(OfficeFrame frame) {
++        return pcPatches && video && !frame.reset && !frame.jpeg &&
++                (!frame.patches.isEmpty() || !frame.copies.isEmpty());
++    }
 +    void enablePcVisuals() {
 +        if(seen)throw new IllegalStateException("Office source already selected");
 +        pcVisuals=true;
@@ -16187,12 +16308,12 @@ index 0000000000000000000000000000000000000000..98283098fa7e2278fbb8880aae2c0e67
 +            throw new IOException("Visual region requires a complete matching desktop");
 +        // The Mac sender maintains a single JPEG canvas with arbitrary PNG and scroll
 +        // patches. It never claims these mixed pixels are a lossless Windows baseline.
-+        if (lossy && !frame.jpeg && (!pcVisuals || video || frame.reset || repaired!=null)) {
++        if (lossy && !frame.jpeg && (!pcVisuals || (video&&!macPatches) || frame.reset || repaired!=null)) {
 +            if (!frame.copies.isEmpty()) throw new IOException("Office copy needs an exact base");
 +            if (!frame.reset && !frame.patches.isEmpty()) {
-+                // Only v4 can repair a complete JPEG in place. H lives on a
-+                // different surface. The cache was cleared by that JPEG.
-+                if (!progressive || video || !frame.last || !first)
++                // Only v4 can repair a complete preview in place. A Windows
++                // H needs a transferred base, then the same aligned tile coverage.
++                if (!progressive || (video&&!pcPatches) || !frame.last || !first)
 +                    throw new IOException("Lossless office frame must repaint after visual frame");
 +                for (OfficeFrame.Patch patch : frame.patches) {
 +                    if (patch.x%64!=0 || patch.y%64!=0 || patch.width!=Math.min(64,width-patch.x)
@@ -16221,7 +16342,8 @@ index 0000000000000000000000000000000000000000..98283098fa7e2278fbb8880aae2c0e67
 +                repaired=outside(p);
 +            }
 +        }
-+        if (frame.reset || !frame.patches.isEmpty()) video = regionalVideo = false;
++        if (macPatches) predictionEnded=true; // Includes cursor-only frames, which preserve visible pixels.
++        if (frame.reset || !frame.patches.isEmpty() || !frame.copies.isEmpty()) video = regionalVideo = false;
 +        return first;
 +    }
 +
@@ -16232,8 +16354,9 @@ index 0000000000000000000000000000000000000000..98283098fa7e2278fbb8880aae2c0e67
 +        if (next<0 || next>0xffffffffL || w<1 || h<1 || w>4096 || h>4096 || (long)w*h>8847360L ||
 +                (seen && (!complete || next!=((sequence+1)&0xffffffffL))) ||
 +                (regional && !hasBase(w,h)) ||
-+                (!reset && (!seen || !video || w!=width || h!=height)))
++                (!reset && (!seen || !video || predictionEnded || w!=width || h!=height)))
 +            throw new IOException("Video sequence or reset invalid");
++        predictionEnded=false;
 +        seen=complete=lossy=video=true;
 +        regionalVideo=regional;
 +        repaired=null;previewBounds=null;
@@ -16383,6 +16506,69 @@ index 0000000000000000000000000000000000000000..4113325bda079fa54f5ed873f770e2e2
 +            progressEnd=now+TimeUnit.MILLISECONDS.toNanos(idleMillis);
 +        }
 +        long end() {return Math.min(totalEnd,progressEnd);}
++    }
++}
+diff --git a/app/src/main/java/com/limelight/control/OfficePcVideo.java b/app/src/main/java/com/limelight/control/OfficePcVideo.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..053b2268b0c09371bc2ad25b2c78a2039128b0e4
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/OfficePcVideo.java
+@@ -0,0 +1,57 @@
++package com.limelight.control;
++
++import android.graphics.Bitmap;
++import android.graphics.Rect;
++import android.media.MediaCodecInfo;
++import android.media.MediaCodecList;
++import android.media.MediaFormat;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
++import android.view.PixelCopy;
++import android.view.Surface;
++
++import java.io.IOException;
++import java.util.concurrent.CountDownLatch;
++import java.util.concurrent.TimeUnit;
++
++/** PC H1 admission and a single native-size readback when a PC sender resumes incremental painting. */
++final class OfficePcVideo {
++    private OfficePcVideo() { }
++
++    // Invoked by the connection reader. API 29 is also the minimum for the PC tiles ALPN.
++    static boolean available() {
++        if(Build.VERSION.SDK_INT<29)return false;
++        try {
++            MediaFormat format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,1920,1080);
++            format.setInteger(MediaFormat.KEY_PROFILE,MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
++            return new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)!=null;
++        } catch(RuntimeException | LinkageError unsupported) {
++            return false;
++        }
++    }
++
++    // Called only on the reader while both presentation permits are held. The Surface
++    // belongs to the decoder. No window, zoom transform, pointer or controls are copied.
++    static Bitmap copy(OfficeVideoSurface video,int width,int height) throws IOException,InterruptedException {
++        if(Build.VERSION.SDK_INT<29||video==null||Looper.myLooper()==Looper.getMainLooper())
++            throw new IOException("PC display surface unavailable");
++        Surface source=video.displayedSurface(width,height);
++        if(source==null||!source.isValid())throw new IOException("Missing displayed PC frame");
++        Bitmap pixels=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
++        CountDownLatch done=new CountDownLatch(1);
++        int[] result={PixelCopy.ERROR_UNKNOWN};
++        // Baseline H1 pads the right and bottom edge to even dimensions. Preserve logical pixels.
++        PixelCopy.request(source,new Rect(0,0,width,height),pixels,status->{
++            result[0]=status;
++            done.countDown();
++        },new Handler(Looper.getMainLooper()));
++        // A late callback may still own the bitmap. Never recycle it while the copy is pending.
++        if(!done.await(1500,TimeUnit.MILLISECONDS))throw new IOException("PC surface readback timed out");
++        if(result[0]!=PixelCopy.SUCCESS||video.displayedSurface(width,height)!=source) {
++            pixels.recycle();
++            throw new IOException("PC surface readback failed");
++        }
++        return pixels;
 +    }
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeStatus.java b/app/src/main/java/com/limelight/control/OfficeStatus.java
@@ -17088,10 +17274,10 @@ index 0000000000000000000000000000000000000000..e2c129ae9163c8ac9722c950bba7bdf0
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeVideoLifecycle.java b/app/src/main/java/com/limelight/control/OfficeVideoLifecycle.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..845d73b342dff4e9dbd8569604309c064df87a0f
+index 0000000000000000000000000000000000000000..a7a1ac6c090ad9b4feeccd888255e0f3bc2d07ee
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeVideoLifecycle.java
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,29 @@
 +package com.limelight.control;
 +
 +import java.io.IOException;
@@ -17109,6 +17295,13 @@ index 0000000000000000000000000000000000000000..845d73b342dff4e9dbd8569604309c06
 +        streamWidth=frame.streamWidth;streamHeight=frame.streamHeight;
 +        return epoch;
 +    }
++    // A validated Windows cursor-only F consumes one wire sequence, but
++    // does not replace the picture or change the H.264 reference chain.
++    synchronized void acceptCursor(long next,int w,int h) throws IOException {
++        if(closed || !started || next!=((sequence+1)&0xffffffffL) || w!=width || h!=height)
++            throw new IOException("Video cursor order mismatch");
++        sequence=next;
++    }
 +    synchronized boolean current(long value) { return !closed && epoch==value; }
 +    synchronized long generation() { return epoch; }
 +    synchronized void pause() { epoch++;started=false; }
@@ -17116,10 +17309,10 @@ index 0000000000000000000000000000000000000000..845d73b342dff4e9dbd8569604309c06
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeVideoSurface.java b/app/src/main/java/com/limelight/control/OfficeVideoSurface.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb44d1df37
+index 0000000000000000000000000000000000000000..9bbe7fe4abfc5979c8bb4d63bee45c5d34f1d185
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeVideoSurface.java
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,500 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -17187,9 +17380,19 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +    private boolean lowLatencyRejected;
 +    private byte[] configuredSps,configuredPps;
 +    private int configuredWidth,configuredHeight;
-+    private boolean adaptivePlayback;
++    private boolean adaptivePlayback,clockChangeRejected;
 +    private String softwareDecoder;
 +    private Surface outputSurface;
++    private Surface latchedSurface;
++    private int latchedWidth,latchedHeight;
++    // The reader holds both presentation permits when taking this reference. It never
++    // reaches into the codec, and a replacement texture cannot reuse an old receipt.
++    Surface displayedSurface(int width,int height) {
++        synchronized(monitor) {
++            return !closed&&texture!=null&&pending.isEmpty()&&latchedWidth==width&&latchedHeight==height
++                    ?latchedSurface:null;
++        }
++    }
 +
 +    private static final class Request {
 +        final OfficeVideoFrame frame;
@@ -17200,7 +17403,7 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +        ScheduledFuture<?> timeout;
 +        long releasedAt;
 +        long preparedPts; // Decoder thread only. No output released until the previous latch.
-+        boolean checking;
++        boolean checking,changingClock;
 +        int checks;
 +        Request(OfficeVideoFrame frame,Callback callback,long epoch) { this.frame=frame;this.callback=callback;this.epoch=epoch; }
 +    }
@@ -17237,6 +17440,12 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +    }
 +    @Override protected void onSizeChanged(int w,int h,int oldw,int oldh) { super.onSizeChanged(w,h,oldw,oldh);updateTransform(); }
 +
++    void acceptCursor(long sequence,int width,int height) throws IOException {
++        synchronized(monitor) {
++            if(!pending.isEmpty())throw new IOException("Video cursor before presentation");
++            lifecycle.acceptCursor(sequence,width,height);
++        }
++    }
 +    public void submit(OfficeVideoFrame frame,Callback callback) {
 +        if(frame==null || callback==null) throw new IllegalArgumentException("Missing video frame/callback");
 +        boolean ui=android.os.Looper.myLooper()==android.os.Looper.getMainLooper();
@@ -17309,6 +17518,7 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +        synchronized(monitor) {
 +            if(failed!=null && failed.completed) return;
 +            if(closing) {closed=true;lifecycle.close();} else lifecycle.pause();
++            latchedSurface=null;
 +            if(surfaceLost) texture=null;
 +            cancelled=new ArrayList<>(pending);
 +            // Also cover rejected submissions if cancellation won admission.
@@ -17349,6 +17559,8 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +            // Only the exact rendered PTS or the exact decoder PTS is a valid
 +            // receipt. A listener invocation by itself may still see the last frame.
 +            if(latched>0 && (latched==renderingPts || latched==renderingInputPts)) {
++                latchedSurface=outputSurface;
++                latchedWidth=rendering.frame.width;latchedHeight=rendering.frame.height;
 +                delivered=true;rendered=rendering;monitor.notifyAll();
 +            } else if(!rendering.checking && rendering.checks<80) {
 +                // On some Android builds the UI callback runs before RenderThread
@@ -17403,12 +17615,26 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +        }
 +        return null;
 +    }
-+    private void decodeWithRecovery(Request request) throws Exception {
++    private void decodeWithClockFallback(Request request) throws Exception {
 +        try { decode(request); }
++        catch(Exception error) {
++            if(!request.changingClock||request.releasedAt!=0||!current(request)||
++                    error instanceof InterruptedException)throw error;
++            // A driver can advertise adaptive playback and still reject in-band
++            // parameter changes. Reopen the normal decoder on this same complete
++            // IDR once. Never replay an output that may already have reached the UI.
++            clockChangeRejected=true;
++            request.changingClock=false;
++            releaseCodec();
++            if(current(request))decode(request);
++        }
++    }
++    private void decodeWithRecovery(Request request) throws Exception {
++        try { decodeWithClockFallback(request); }
 +        catch(Exception error) {
 +            // A reset AU carries SPS, PPS and IDR. Replaying a delta on a fresh
 +            // decoder would invent a reference chain and give a false ACK.
-+            if(!current(request) || !request.frame.reset || softwareDecoder!=null ||
++            if(!current(request) || request.releasedAt!=0 || !request.frame.reset || softwareDecoder!=null ||
 +                    "等待显示窗口".equals(request.phase) || error instanceof InterruptedException) throw error;
 +            synchronized(monitor) {
 +                if(rendering==request) rendering=null;
@@ -17492,14 +17718,17 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +        }
 +        OfficeVideoFrame frame=request.frame;
 +        OfficeVideoFrame.DecoderInput data=frame.decoderInput();
-+        // A rate-only encoder restart is an independent IDR. With adaptive
-+        // playback on this same Surface and identical parameter sets it can
-+        // be queued normally. Leave the cold path intact for every format
-+        // change, pause, lost surface, unsupported device and software retry.
-+        boolean sameConfig=frame.reset && adaptivePlayback && data.sps!=null && data.pps!=null &&
++        // Windows changes the SPS level and timing on the 30 -> 60 Hz ramp.
++        // MediaCodec adaptive playback accepts a complete new configuration
++        // together with its IDR in ONE regular input. Keep the cold path for
++        // a new raster, PPS, surface, non-adaptive decoder or software retry.
++        boolean compatible=codec!=null && codecEpoch==request.epoch && adaptivePlayback &&
++                frame.reset && data.sps!=null && data.pps!=null &&
 +                configuredWidth==((frame.streamWidth+1)&~1) && configuredHeight==((frame.streamHeight+1)&~1) &&
-+                Arrays.equals(configuredSps,data.sps) && Arrays.equals(configuredPps,data.pps);
-+        if(codec==null || codecEpoch!=request.epoch || (frame.reset && !sameConfig)) {
++                Arrays.equals(configuredPps,data.pps);
++        boolean identical=compatible&&Arrays.equals(configuredSps,data.sps);
++        request.changingClock=compatible&&!identical&&!clockChangeRejected&&softwareDecoder==null;
++        if(codec==null || codecEpoch!=request.epoch || (frame.reset && !identical && !request.changingClock)) {
 +            request.phase="启动解码器";
 +            startCodec(request,target,data);
 +            if(!current(request)) return;
@@ -17511,7 +17740,8 @@ index 0000000000000000000000000000000000000000..c3b439694a0ed4d824546aec0b85fdbb
 +            while(current(request) && android.os.SystemClock.elapsedRealtime()<deadline && input<0) input=codec.dequeueInputBuffer(10000);
 +            if(!current(request)) return;
 +            if(input<0) throw new IOException("Video input timeout");
-+            pts=queueSample(input,data.sample);
++            pts=queueSample(input,request.changingClock?frame.data:data.sample);
++            if(request.changingClock)configuredSps=data.sps;
 +        }
 +        request.phase="等待解码输出";
 +        // Some hardware decoders hold a single input indefinitely. Leave time
@@ -22321,10 +22551,10 @@ index 0000000000000000000000000000000000000000..ae8efe2e2997a5f7f70c56ad0e988b2c
 +}
 diff --git a/app/src/main/java/com/limelight/control/StreamProfiles.java b/app/src/main/java/com/limelight/control/StreamProfiles.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..80bde5dd79036d8bc5134b53cd7bc516b8e98fef
+index 0000000000000000000000000000000000000000..a857db893dd1c078a65a31b43591d0111f95c322
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/StreamProfiles.java
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,192 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -22332,6 +22562,7 @@ index 0000000000000000000000000000000000000000..80bde5dd79036d8bc5134b53cd7bc516
 +import android.content.Context;
 +import android.preference.PreferenceManager;
 +import android.widget.LinearLayout;
++import android.widget.ScrollView;
 +import android.widget.TextView;
 +import android.widget.Toast;
 +
@@ -22344,38 +22575,43 @@ index 0000000000000000000000000000000000000000..80bde5dd79036d8bc5134b53cd7bc516
 +public final class StreamProfiles {
 +    private StreamProfiles() { }
 +
-+    // The controller desktop, PC compatibility session and GameStream use independent stores.
++    // The regular desktop, Mac / Handy PC and GameStream use independent stores.
 +    private static final String[] STRATEGIES={"auto","office","video"};
 +
 +    private static android.content.SharedPreferences desktopPrefs(Context context,boolean pc) {
 +        return context.getSharedPreferences(pc?"pc_media":"office_policy",Context.MODE_PRIVATE);
 +    }
 +
-+    private static int strategyIndex(Context context) {
-+        String value=desktopPrefs(context,false).getString("strategy","auto");
++    private static int strategyIndex(Context context,boolean pc) {
++        Object value=desktopPrefs(context,pc).getAll().get("strategy");
 +        for(int i=0;i<STRATEGIES.length;i++) if(STRATEGIES[i].equals(value)) return i;
-+        return 0;
++        return 0; // Missing or unknown strategy, including older PC preferences with only a rate.
 +    }
 +
-+    private static int desktopRate(Context context,boolean pc) {
-+        int saved=desktopPrefs(context,pc).getInt("rate_kbps",pc?1024:0);
-+        return OfficeActivity.rateIndex(saved)>=0?saved:(pc?1024:0);
++    static String desktopStrategy(Context context,boolean pc) {
++        return STRATEGIES[strategyIndex(context,pc)];
 +    }
 +
-+    private static void desktopRate(Context context,boolean pc,int kbps) {
++    static int desktopRate(Context context,boolean pc) {
++        Object saved=desktopPrefs(context,pc).getAll().get("rate_kbps");
++        if (saved instanceof Integer && OfficeActivity.rateIndex((Integer)saved)>=0) return (Integer)saved;
++        return pc?4096:0;
++    }
++
++    static void desktopRate(Context context,boolean pc,int kbps) {
 +        if ((pc||kbps!=0) && OfficeActivity.rateIndex(kbps)<0) throw new IllegalArgumentException("rate");
 +        desktopPrefs(context,pc).edit().putInt("rate_kbps",kbps).apply();
 +    }
 +
-+    private static void desktopStrategy(Context context,String strategy) {
++    static void desktopStrategy(Context context,boolean pc,String strategy) {
 +        if (!java.util.Arrays.asList(STRATEGIES).contains(strategy)) throw new IllegalArgumentException("strategy");
-+        desktopPrefs(context,false).edit().putString("strategy",strategy).apply();
++        desktopPrefs(context,pc).edit().putString("strategy",strategy).apply();
 +    }
 +
 +    static String desktopSummary(Context context,boolean pc) {
 +        int kbps=desktopRate(context,pc);
-+        String mode=pc?"兼容画面":OfficeActivity.strategyText(STRATEGIES[strategyIndex(context)]);
-+        return mode+" · "+(kbps==0?"自动限速":kbps+" kbps");
++        String mode=OfficeActivity.strategyText(desktopStrategy(context,pc));
++        return mode+" · "+(kbps==0?"自动限速":kbps+" kbps")+(pc&&kbps<1024?" · 兼容画面":"");
 +    }
 +
 +    static void desktop(HandyUi ui,boolean pc,Runnable changed) {
@@ -22384,30 +22620,62 @@ index 0000000000000000000000000000000000000000..80bde5dd79036d8bc5134b53cd7bc516
 +            changed.run();
 +            Toast.makeText(context,"画面设置已保存，下次连接生效",Toast.LENGTH_SHORT).show();
 +        };
-+        if(pc) {
-+            rateDialog(ui,true,saved);
-+            return;
-+        }
-+        String[] choices={"画面策略 · "+OfficeActivity.strategyText(STRATEGIES[strategyIndex(context)]),
-+                "媒体限速 · "+(desktopRate(context,false)==0?"自动":desktopRate(context,false)+" kbps")};
-+        AlertDialog menu=ui.dialog().setTitle("普通桌面 · 下次连接生效")
-+                .setItems(choices,(dialog,index)->{
-+                    if(index==1) {rateDialog(ui,false,saved);return;}
-+                    String[] labels={"自动均衡 · 静止补清，运动时切换视频","办公优先 · 无损文字，播放视频会变慢","视频优先 · 持续运动时优先视频"};
-+                    AlertDialog strategy=ui.dialog().setTitle("画面策略")
-+                            .setSingleChoiceItems(labels,strategyIndex(context),(d,choice)->{
-+                                desktopStrategy(context,STRATEGIES[choice]);
-+                                d.dismiss();
-+                                saved.run();
-+                            }).setNegativeButton("取消",null).show();
-+                    ui.styleDialog(strategy);
-+                }).setNegativeButton("取消",null).show();
++        AlertDialog menu=ui.dialog().setNegativeButton("取消",null).create();
++        menu.setView(desktopMenu(ui,pc,()->{
++            menu.dismiss();
++            strategyDialog(ui,pc,saved);
++        },()->{
++            menu.dismiss();
++            rateDialog(ui,pc,saved);
++        }));
++        menu.show();
 +        ui.styleDialog(menu);
++    }
++
++    // Keep both choices and the fallback note scrollable together in a short landscape window.
++    private static ScrollView desktopMenu(HandyUi ui,boolean pc,Runnable strategy,Runnable rate) {
++        int kbps=desktopRate(ui.context,pc);
++        LinearLayout body=ui.column();
++        ui.pad(body,18,14);
++        body.addView(ui.label(pc?"Mac / Handy PC 画面":"普通桌面画质",18,ui.ink,true));
++        ui.gap(body,8);
++        option(ui,body,"画面策略 · "+OfficeActivity.strategyText(desktopStrategy(ui.context,pc)),strategy);
++        option(ui,body,"媒体限速 · "+(kbps==0?"自动":kbps+" kbps"),rate);
++        if (pc) {
++            ui.gap(body,6);
++            body.addView(ui.label("旧主机、不支持视频解码或限速低于 1024 kbps 时使用兼容画面。",13,ui.muted,false));
++        }
++        ui.gap(body,6);
++        body.addView(ui.label("下次连接生效",13,ui.muted,false));
++        return ui.scroll(body);
++    }
++
++    private static void option(HandyUi ui,LinearLayout body,String label,Runnable action) {
++        LinearLayout row=ui.row();
++        ui.pad(row,4,8);
++        row.setMinimumHeight(ui.dp(48));
++        row.setBackground(ui.touch(0,9,0));
++        row.addView(ui.label(label,15,ui.ink,false),ui.weight(1,HandyUi.WRAP));
++        row.addView(ui.icon("chevron-right",16,ui.muted));
++        ui.click(row,label,action);
++        body.addView(row);
++    }
++
++    private static void strategyDialog(HandyUi ui,boolean pc,Runnable saved) {
++        String[] labels={pc?"自动均衡 · 静止补清，运动时可切换 H.264":"自动均衡 · 静止补清，运动时切换视频",
++                "办公优先 · 适合静态文字，播放视频较慢","视频优先 · 适合持续运动的画面"};
++        AlertDialog dialog=ui.dialog().setTitle("画面策略")
++                .setSingleChoiceItems(labels,strategyIndex(ui.context,pc),(d,index)->{
++                    desktopStrategy(ui.context,pc,STRATEGIES[index]);
++                    d.dismiss();
++                    saved.run();
++                }).setNegativeButton("取消",null).show();
++        ui.styleDialog(dialog);
 +    }
 +
 +    private static void rateDialog(HandyUi ui,boolean pc,Runnable saved) {
 +        int selected=OfficeActivity.rateIndex(desktopRate(ui.context,pc))+(pc?0:1);
-+        AlertDialog dialog=ui.dialog().setTitle(pc?"Mac / Handy PC · 兼容画面限速":"普通桌面 · 媒体限速")
++        AlertDialog dialog=ui.dialog().setTitle(pc?"Mac / Handy PC · 媒体限速":"普通桌面 · 媒体限速")
 +                .setSingleChoiceItems(OfficeActivity.rateChoices(pc),selected,(d,index)->{
 +                    desktopRate(ui.context,pc,OfficeActivity.selectedRate(pc,index));
 +                    d.dismiss();

@@ -81,7 +81,9 @@ public final class OfficeVideoSurfaceTest {
                 public static volatile boolean stallHardware;
                 public static volatile boolean requireCsd,rejectLow,blockStart,insideStart;
                 public static volatile long inputPts;
-                public static volatile int hardwareStarted,softwareStarted;
+                public static volatile int hardwareStarted,softwareStarted,inline;
+                public static volatile byte[] expectedInline;
+                public static volatile boolean rejectInline;
                 private ByteBuffer buffer;
                 private boolean low;
                 private boolean software;
@@ -109,8 +111,12 @@ public final class OfficeVideoSurfaceTest {
                 public int dequeueInputBuffer(long timeout) {return noImmediateInput && timeout==0 ? -1 : 0;}
                 public ByteBuffer getInputBuffer(int index) {return buffer=ByteBuffer.allocate(1048576);}
                 public void queueInputBuffer(int index,int offset,int size,long time,int flags) {
-                    if(requireCsd && ((buffer.get(3)&31)==7 || (buffer.get(4)&31)==7))
-                        throw new IllegalStateException("must not resubmit SPS with IDR after csd-0");
+                    if(requireCsd && ((buffer.get(3)&31)==7 || (buffer.get(4)&31)==7)) {
+                        if(!java.util.Arrays.equals(expectedInline,java.util.Arrays.copyOfRange(buffer.array(),offset,offset+size)))
+                            throw new AssertionError("resubmit only the complete changed SPS, PPS and key frame");
+                        inline++;
+                        if(rejectInline)throw new IllegalStateException("unsupported adaptive playback change");
+                    }
                     if(ready) throw new IllegalStateException("the pending sample must not be queued twice");
                     inputPts=pts=time;ready=true;queued++;
                 }
@@ -119,7 +125,11 @@ public final class OfficeVideoSurfaceTest {
                     if(!ready) return -1;ready=false;info.presentationTimeUs=pts;info.flags=0;return 0;
                 }
                 public void releaseOutputBuffer(int index,boolean render) {if(render) {lastPts=pts;renders++;}}
-                public void releaseOutputBuffer(int index,long timestampNs) {lastPts=timestampNs/1000;renders++;}
+                public static volatile boolean failAfterRelease;
+                public void releaseOutputBuffer(int index,long timestampNs) {
+                    lastPts=timestampNs/1000;renders++;
+                    if(failAfterRelease)throw new IllegalStateException("late driver failure");
+                }
                 public void stop() {}public void release() {live--;}
             }
             """);
@@ -175,9 +185,12 @@ public final class OfficeVideoSurfaceTest {
                     // TextureView may call once with zero, then latch on RenderThread
                     // without a second listener invocation. This must not deadlock.
                     view.onSurfaceTextureUpdated(texture);view.tick();
+                    check(view.displayedSurface(321,181)==null,"no H pixels before the first latch");
                     check(cb.rendered==0,"a zero timestamp cannot ACK a pending frame");
                     texture.timestamp=MediaCodec.lastPts*1000+500;
                     view.tick();
+                    check(view.displayedSurface(321,181)!=null && view.displayedSurface(322,182)==null,
+                            "only the exact logical raster may seed a Mac patch");
                     check(cb.rendered==1 && cb.sequence==1,"late RenderThread latch without a second callback");
                     view.tick();latch(view,texture);
                     check(cb.rendered==1,"a real callback racing a deferred timestamp check ACKs once");
@@ -189,6 +202,7 @@ public final class OfficeVideoSurfaceTest {
                     check(MediaCodec.created==2 && MediaCodec.live==1 && Surface.live==1,"new segment recreates and frees codec/surface");
                     latch(view,texture);waitFor(()->cb.rendered==3);
                     view.pause();waitFor(()->MediaCodec.live==0);check(Surface.live==0,"pause releases worker-owned surface");
+                    check(view.displayedSurface(321,181)==null,"a cancelled H no longer owns a readable surface");
                     view.submit(frame(4,false),cb);waitFor(()->cb.failed==1);
                     view.submit(frame(4,true),cb);waitFor(()->MediaCodec.renders==4);
                     view.onSurfaceTextureUpdated(texture);
@@ -297,14 +311,61 @@ public final class OfficeVideoSurfaceTest {
                     compatible.submit(frame(3,true),good);waitFor(()->MediaCodec.inputPts==99999);
                     check(MediaCodec.hardwareStarted==hw+1,"compatible IDR on adaptive hardware should not recreate the decoder");
                     latch(compatible,codecTime);waitFor(()->good.rendered==3);
-                    OfficeVideoFrame changed=frame(4,true);
-                    changed.data[changed.data.length-6]^=4;
-                    compatible.submit(changed,good);waitFor(()->MediaCodec.inputPts==133332);
-                    check(MediaCodec.hardwareStarted==hw+2,"a changed PPS must be configured afresh");
+                    // A frame-rate change on the same AVC raster changes the SPS but not the PPS.
+                    OfficeVideoFrame faster=frame(4,true);
+                    faster.data[7]=42;MediaCodec.expectedInline=faster.data;
+                    compatible.submit(faster,good);waitFor(()->MediaCodec.inputPts==133332);
+                    check(MediaCodec.hardwareStarted==hw+1&&MediaCodec.inline==1,"adaptive clock must not restart decoder");
                     latch(compatible,codecTime);waitFor(()->good.rendered==4);
+                    MediaCodec.expectedInline=null;
+                    OfficeVideoFrame again=frame(5,true);again.data[7]=42;
+                    compatible.submit(again,good);waitFor(()->MediaCodec.inputPts==166665);
+                    check(MediaCodec.inline==1&&MediaCodec.hardwareStarted==hw+1,"new parameter sets retained");
+                    latch(compatible,codecTime);waitFor(()->good.rendered==5);
+                    OfficeVideoFrame changed=frame(6,true);
+                    changed.data[changed.data.length-6]^=4;
+                    compatible.submit(changed,good);waitFor(()->MediaCodec.inputPts==199998);
+                    check(MediaCodec.hardwareStarted==hw+2,"a changed PPS must be configured afresh");
+                    latch(compatible,codecTime);waitFor(()->good.rendered==6);
+                    OfficeVideoFrame denied=frame(7,true);denied.data[7]=42;denied.data[denied.data.length-6]^=4;
+                    MediaCodec.rejectInline=true;MediaCodec.expectedInline=denied.data;
+                    int rendered=MediaCodec.renders;
+                    compatible.submit(denied,good);waitFor(()->MediaCodec.renders==rendered+1||good.failed>0);
+                    check(MediaCodec.inline==2&&MediaCodec.hardwareStarted==hw+3&&good.failed==0&&good.retries==0&&good.rendered==6,
+                            "driver rejection must retry this exact IDR via cold hardware startup before any ACK");
+                    latch(compatible,codecTime);waitFor(()->good.rendered==7);
+                    MediaCodec.expectedInline=null;MediaCodec.rejectInline=false;
+                    OfficeVideoFrame regular=frame(8,true);regular.data[regular.data.length-6]^=4;
+                    compatible.submit(regular,good);waitFor(()->MediaCodec.renders==rendered+2);
+                    check(MediaCodec.inline==2&&MediaCodec.hardwareStarted==hw+4,"one failed adaptive switch disables further probes");
+                    latch(compatible,codecTime);waitFor(()->good.rendered==8);
+                    for(int[] bad:new int[][]{{8,321,181},{9,322,181},{9,321,182},{10,321,181}}) {
+                        try { compatible.acceptCursor(bad[0],bad[1],bad[2]);throw new AssertionError("invalid F cursor accepted"); }
+                        catch(java.io.IOException expected) {}
+                    }
+                    compatible.acceptCursor(9,321,181);
+                    compatible.acceptCursor(10,321,181);
+                    compatible.submit(frame(11,false),good);waitFor(()->MediaCodec.renders==rendered+3||good.failed>0);
+                    check(good.failed==0&&good.rendered==8&&MediaCodec.hardwareStarted==hw+4,
+                            "interleaved cursor F advances only wire order");
+                    latch(compatible,codecTime);waitFor(()->good.rendered==9);
+                    check(good.sequence==11,"delta after two cursor updates");
+                    compatible.pause();
+                    try { compatible.acceptCursor(12,321,181);throw new AssertionError("cursor resurrected paused decoder"); }
+                    catch(java.io.IOException expected) {}
                     compatible.close();waitFor(()->MediaCodec.live==0 && Surface.live==0);
                     MediaCodec.adaptive=false;
                     MediaCodec.requireCsd=false;MediaCodec.rejectLow=false;
+                    OfficeVideoSurface late=new OfficeVideoSurface(new Context());Callback outputError=new Callback();
+                    late.onSurfaceTextureAvailable(new SurfaceTexture(),640,480);
+                    int countBefore=MediaCodec.renders;
+                    MediaCodec.failAfterRelease=true;
+                    try {
+                        late.submit(frame(1,true),outputError);waitFor(()->outputError.failed==1);
+                        check(outputError.retries==0&&outputError.rendered==0&&MediaCodec.renders==countBefore+1,
+                                "An output already offered to the surface must never be replayed by software");
+                    } finally { MediaCodec.failAfterRelease=false;late.close(); }
+                    waitFor(()->MediaCodec.live==0 && Surface.live==0);
                     OfficeVideoSurface stuck=new OfficeVideoSurface(new Context());
                     Callback stuckCallback=new Callback();MediaCodec.blockStart=true;
                     stuck.onSurfaceTextureAvailable(new SurfaceTexture(),640,480);

@@ -193,6 +193,39 @@ public final class OfficeFrameOrderTest {
         reject(order,patchFrame(5,2)); // The H surface still cannot be used as a JPEG canvas.
         check(order.accept(visual(5)));
         check(order.accept(patchFrame(6, 2)));
+        // Windows sends exact, aligned repair tiles even when leaving low-rate H1.
+        OfficeFrameOrder pcTiles=new OfficeFrameOrder();
+        pcTiles.enablePcVideoPatches(false);
+        pcTiles.acceptVideo(1,257,129,true);
+        check(pcTiles.accept(frame(2,2,257,129,false),true));
+        pcTiles.acceptVideo(3,257,129,false); // Windows pointer-only F preserves video prediction.
+        reject(pcTiles,frame(4,2,257,129,true));
+        reject(pcTiles,tile(4,0,0)); // Non-negotiated repair is still an error.
+        for(int k=0;k<15;k++) {
+            OfficeFrame repair=tile(4+k,64*(k%5),64*(k/5));
+            check(pcTiles.needsVideoBase(repair)==(k==0));
+            check(pcTiles.accept(repair,true)&&pcTiles.exact()==(k==14));
+        }
+        check(pcTiles.accept(frame(19,2,257,129,true),true)&&pcTiles.exact());
+        OfficeFrameOrder mac = new OfficeFrameOrder();
+        mac.enablePcVisuals();mac.enablePcVideoPatches(true);
+        mac.acceptVideo(1,64,64,true);
+        check(mac.accept(frame(2,2,64,64,false),true)); // The pointer doesn't replace the visible H.
+        try { mac.acceptVideo(3,64,64,false); throw new AssertionError("Mac F must break H prediction"); }
+        catch(IOException expected) { }
+        reject(mac,frame(3,2,64,65,true));
+        check(mac.needsVideoBase(frame(3,2,64,64,true)));
+        check(mac.accept(frame(3,2,64,64,true),true)&&!mac.exact());
+        check(!mac.needsVideoBase(patchFrame(4,2)));
+        check(mac.accept(patchFrame(4,2),true)&&!mac.exact());
+        mac.acceptVideo(5,64,64,true);
+        check(!mac.needsVideoBase(visual(6))&&!mac.needsVideoBase(frame(6,3,64,64,false)));
+        check(mac.needsVideoBase(patchFrame(6,2)));
+        check(mac.accept(patchFrame(6,2),true)&&!mac.exact());
+        mac.acceptVideo(7,64,64,true);
+        check(mac.accept(frame(8,3,64,64,false),true)&&mac.exact());
+        try { mac.enablePcVideoPatches(true); throw new AssertionError("Cannot change a live canvas"); }
+        catch(IllegalStateException expected) { }
         System.out.println("OfficeFrameOrderTest passed: mixed F/V resets, regional H/V baselines and tile recovery, PC JPEG patches, cursor-only batches, sequence boundaries and uint32 wrap");
     }
 }

@@ -87,6 +87,42 @@ python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --scene codi
 - 验证可选 Whisper 时，制作测试副本的步骤需另加 `--samples <英语.wav> <中文.wav> --whisper-pack dist\Handy-Whisper-base-int8.zip`。两段素材均为 16 kHz、单声道、16 位 PCM，每段不超过 25 秒。测试副本中运行 `& $adb @guest shell am instrument -w -e fixture speech org.handy.fixture/.HandyAppProbe`。会导入、识别和移除测试模型，输出包含转写文字。仅使用可公开的测试语句。
 - 一次性签名不能跨批覆盖安装。再次从头生成测试包时使用新的空白模拟器。测试产物、签名、转写和原始记录留在本地。
 
+## 安卓通过 PC 协议看视频
+
+`pc_delivery.stable.h1_reset_ack_gaps_ms` 记录相邻两张视频中后一张标为重置图时，主机收到这两张图显示确认的间隔。两次确认都要落在稳定窗口中。启动、图块切回视频和缺少确认的那一对不计入。结合 `avc_nominal` 判断是否发生编码帧率切换。客户端的实际绘制间隔见 `pc_delivery.client`。
+
+沿用上文的空白模拟器、测试包和 `@lab`。旧 `--pc` 仍请求办公模式。新 `--pc-video` 仅用于 Android 10（API 29）及以上，使用独立的临时 Ed25519 身份。脚本拒绝覆盖已有配对和端口映射，结束时移除本轮身份并恢复 PC 画质设置。下列命令仅授予显示权限，既不创建键鼠副连接，也不发送输入。需要对照显示与控制时，从第一条视频命令的参数中移除 `--view-only`，仅向模拟输入接收器发送固定测试文本。
+
+```powershell
+$pc = @('--pc-video','--view-only','--source-fps','60','--fixed-pointer','--rate','4096','--rtt-ms','4','--down-kbps','10000','--ms','18000')
+python -m tests.office_emulator_benchmark @lab @pc --scene video-full --prepared-motion --output .cache/pc-h1.json
+python -m tests.office_emulator_benchmark @lab @pc --scene static --verify-editor --output .cache/pc-static.json
+python -m tests.office_emulator_benchmark @lab @pc --scene scroll-to-static --verify-editor --output .cache/pc-scroll.json
+python -m tests.office_emulator_benchmark @lab @pc --scene video-to-static --verify-editor --output .cache/pc-repair.json
+python -m tests.office_emulator_benchmark @lab @pc --scene video-to-static --reject-first-h1 --verify-editor --output .cache/pc-reject.json
+python -m tests.office_emulator_benchmark @lab @pc --scene static --pc-legacy --verify-editor --output .cache/pc-old.json
+```
+
+- 工具检查主连接的第一份配置。选中 `handy-pc-tiles-v1` 或带设备外观的版本时，须为 `adaptive-v4`、1920 × 1080、`auto`、`video=true`、`tile_codec=dict-v1`。显示权限按 `input` 独立核对。带外观时仅允许安卓设备类别。不得夹带移动端的计时或缩放扩展。`--pc-legacy` 让合成对端只提供 `handy-pc-v4`，检查同一版客户端回到 `office`、`video=false`，且保留码率。
+- `pc_delivery.stable` 按主机首个媒体包写完开始计时，取第 2 秒至第 18 秒，含开始、不含结束。`h1_acks`、`h1_acks_s` 和 `h1_ack_gap_ms` 分别统计经过序列号核对的 H1 确认总数、每秒数量和最长间隔。`inflight_peak` 依次给出最多在途画面数和字节数。`tls_down_B_s`、`tls_up_B_s` 来自合成链路上实际经过的 TLS 字节。完整窗口另见 `warmup_and_run`。`packed_tiles` 统计传输的压缩图块数。
+- `video-full` 同时报告 `pc_delivery.client`，以安卓第一张呈现回调的 `System.nanoTime()` 为零点，按设备时间取相同的半开区间。每约 260 毫秒在应用持有的同一个锁下复制 120 项历史，去除重叠，覆盖上次末项、会话替换或采集不满全程均判失败。`callbacks_s` 是每秒呈现回调均值，`per_second` 按秒分桶，末桶可不足一秒。`longest_gap_ms` 计入窗口边界的空档，`interval_p95_ms` 仅计算相邻回调。回调包含画布与视频呈现。固定指针并检查稳定期是否全是 H1 后，才适合与 H1 确认率对照。两端各自计时，不能据此计算单向时延或物理屏幕刷新率。
+- 静止终点校验实际无损画布的全部 2,073,600 个 RGB 像素。滚动 10 秒、正常视频 6 秒后切到静止页。滚动校验还要求至少一组包含压缩图块的更新已获确认，见 `acknowledged_packed_tiles`。另测 1024 kbps 时，主机可能全程用 H1 传滚动，再分批用完整 PNG 图块更新。此时须有 H1 上屏、后续非重置 F1 确认和全图匹配。
+- `--reject-first-h1` 只在测试发送端将首个 H1 的 Baseline SPS 标记为不兼容的 Main profile，同时立即停止动画，走安卓原有格式拒绝流程。要求只报告一次 `video_error`、失败视频未被确认、后续独立的 V1 或重置 F1 得到确认且文字全部还原。这组只测恢复。
+
+### Mac 局部更新回放
+
+直接使用仓库中的合成多切片 AVC 样本 `docs/protocol/pc-v3-video.json`，通过回环模拟 `platform=macos`。无需连接 Mac。
+
+```powershell
+$mac = @('--pc-video','--view-only','--scene','mac-patch','--ms','6000')
+python -m tests.office_emulator_benchmark @lab @mac --output .cache/mac-patch.json
+python -m tests.office_emulator_benchmark @lab @mac --mac-cursor --output .cache/mac-cursor.json
+python -m tests.office_emulator_benchmark @lab @mac --reject-first-h1 --output .cache/mac-recover.json
+python -m tests.office_emulator_benchmark @lab @mac --reject-first-h1 --mac-cursor --output .cache/mac-inflight.json
+```
+
+初始 V1 后发送 321 × 181 的独立 H1 和预测 H1，再发送非重置 F1，含一处复制和一块 PNG。`--mac-cursor` 在局部图块前插入一次仅更新光标的 F1。工具检查更新区 PNG 精确颜色、复制源与目标、移动色块和未动区域，AVC 各通道容差为 14。拒绝首 H1 时等待错误后改发一次独立 V1，再验证局部更新。两个开关同时使用时，模拟主机紧跟在被拒绝的 H1 后发送一张在途光标 F1。客户端必须校验这两张图的序号，均不回送显示确认。主机收到视频错误才发送恢复图。其余画面逐张等待确认，脚本结束后保留静止画面。
+
 ## 高刷新、缩放与快捷键
 
 同样的命令可在单独创建的空白 `HandyPerf014` 中运行，先核对 AVD 名称、串号及独立 ADB 端口。下面的例子沿用上文 `$adb`、`@guest` 和 `@lab`，以 1920 × 1080、360 dpi 为例。仅使用本项目的测试签名和回环数据，不要指向日常使用的设备。每次为 `--output` 选择新文件名。

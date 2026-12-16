@@ -855,7 +855,7 @@ public final class OfficeDesktopLifecycleTest {
                     regionalRecovery();
                     videoOverlay();
                     OfficeDesktopView pc=new OfficeDesktopView(new Context());
-                    OfficeDesktopView.Decoder mac=new OfficeDesktopView.Decoder();mac.enablePcVisuals();
+                    OfficeDesktopView.Decoder mac=new OfficeDesktopView.Decoder();mac.enablePcVisuals();mac.enablePcVideoPatches(true);
                     apply(pc,mac,visual(1));
                     Bitmap base=(Bitmap)field(pc,"desktop");
                     apply(pc,mac,scrollAndPatch(2));
@@ -864,6 +864,27 @@ public final class OfficeDesktopLifecycleTest {
                     check(base.pixels[7]==0xffaabbcc&&base.pixels[6]==0xffaabbcc&&field(pc,"desktop")==base,
                             "Mac copy uses the previous JPEG/PNG composite before drawing the next dot");
                     check((Boolean)field(pc,"desktopJpeg"),"mixed Mac canvas is not a Windows lossless baseline");
+                    mac.acceptVideo(4,4,2,true);
+                    try (OfficeDesktopView.Batch handoff=mac.decode(scrollAndPatch(5),true)) {
+                        check(handoff.needsVideoBase,"First non-reset Mac F needs the final H pixel canvas");
+                        try {pc.apply(handoff);throw new AssertionError("Using the stale pre-H JPEG");}
+                        catch(java.io.IOException expected) { }
+                        Bitmap finalVideo=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
+                        for(int i=0;i<8;i++)finalVideo.pixels[i]=0xff440000+i;
+                        handoff.videoBase=finalVideo;
+                        pc.apply(handoff);
+                        check(handoff.videoBase==null&&field(pc,"desktop")==finalVideo&&base.isRecycled(),
+                                "One owner for the transferred H pixels");
+                        check(finalVideo.pixels[0]==0xff440000&&finalVideo.pixels[1]==0xff440000&&
+                                finalVideo.pixels[6]==0xffaabbcc&&finalVideo.pixels[7]==0xff440006,
+                                "Apply copy and patch against H pixels only");
+                    }
+                    apply(pc,mac,scrollAndPatch(6));
+                    check(((Bitmap)field(pc,"desktop")).pixels[7]==0xffaabbcc,"Next copy uses the new composite");
+                    mac.acceptVideo(7,4,2,true);
+                    try (OfficeDesktopView.Batch cancelled=mac.decode(scrollAndPatch(8),true)) {
+                        cancelled.videoBase=Bitmap.createBitmap(4,2,Bitmap.Config.ARGB_8888);
+                    }
                     pc.close();mac.close();check(Bitmap.live==0,"PC must release its JPEG, copy snapshot and tile cache");
                     OfficeDesktopView view=new OfficeDesktopView(new Context());
                     OfficeDesktopView.Decoder decoder=new OfficeDesktopView.Decoder();

@@ -133,6 +133,24 @@ public final class OfficeActivityLifecycleTest {
                 public static void remember(android.content.Context c,java.security.cert.X509Certificate p,String type){remembered=type;}
             }
             """);
+        sources.put("com/limelight/control/StreamProfiles.java","""
+            package com.limelight.control;
+            final class StreamProfiles {
+                static String desktopStrategy(android.content.Context c,boolean pc){return "auto";}
+                static int desktopRate(android.content.Context c,boolean pc){return pc?4096:0;}
+            }
+            """);
+        sources.put("com/limelight/control/OfficePcVideo.java","""
+            package com.limelight.control;
+            final class OfficePcVideo {
+                static boolean available(){return true;}
+                static boolean reject;
+                static Object copy(OfficeVideoSurface surface,int w,int h)throws java.io.IOException{
+                    if(reject)throw new java.io.IOException("synthetic surface lost");
+                    return new Object();
+                }
+            }
+            """);
         sources.put("com/limelight/control/OfficeConnection.java","""
             package com.limelight.control;
             public class OfficeConnection implements RemoteInput {
@@ -140,6 +158,7 @@ public final class OfficeActivityLifecycleTest {
                 public void deviceKind(String kind){deviceType=kind;}
                 public interface Listener {
                     default void onDeviceKind(String kind){}
+                    default boolean canDecodePcVideo(){return false;}
                     void onReady(int w,int h);void onFrame(OfficeFrame f);void onVideo(OfficeVideoFrame f);
                     default void onUnsupportedVideo(long seq,int width,int height,boolean reset){}
                     default void onUnsupportedVideo(long seq,int width,int height,boolean reset,boolean regional){onUnsupportedVideo(seq,width,height,reset);}
@@ -156,12 +175,15 @@ public final class OfficeActivityLifecycleTest {
                 boolean pc,pcInput=true,pcFiles=true;
                 public void setPcPeer(PcProof proof){pc=true;split=false;}
                 public boolean canReconfigure(){return !pc&&version2;}
-                public boolean isMacPeer(){return pc;}
+                boolean pcWindows;
+                public boolean isMacPeer(){return pc&&!pcWindows;}
+                boolean pcVideoNegotiated(){return pc&&split;}
+                boolean usesDictionary(){return split;}
                 public boolean canUseInput(){return pcInput&&!displayOnly;}
                 public boolean canUseFiles(){return pcFiles&&!displayOnly&&!controllerOnly;}
                 String deliverySummary(){return "更新 30 次/秒 · 操作往返 4 ms";}
                 public boolean isInputChannelReady(){return canUseInput()&&(!isVersion4()||inputBound);}
-                public void suspendInput(boolean value){}
+                boolean suspended; public void suspendInput(boolean value){suspended=value;}
                 public final java.util.List<Long> acks=new java.util.ArrayList<>();
                 public final java.util.List<String> configs=new java.util.ArrayList<>(),inputs=new java.util.ArrayList<>();
                 public OfficeConnection(android.content.Context c,String h,java.security.cert.X509Certificate p,Listener l){}
@@ -185,7 +207,7 @@ public final class OfficeActivityLifecycleTest {
             package com.limelight.control;
             public class OfficeFrame {
                 public long sequence;public int width=800,height=400,cursorX=10,cursorY=20;public boolean cursorVisible=true,reset,last=true,jpeg,regional,first=true;
-                public final java.util.List<Object> patches=new java.util.ArrayList<>();
+                public final java.util.List<Object> patches=new java.util.ArrayList<>(),copies=new java.util.ArrayList<>();boolean fromVideo;
                 public OfficeFrame(long s,boolean reset,boolean pixels){sequence=s;this.reset=reset;if(pixels)patches.add(new Object());}
             }
             """);
@@ -223,15 +245,23 @@ public final class OfficeActivityLifecycleTest {
                 void apply(Batch b)throws java.io.IOException{if(!b.frame.patches.isEmpty())bitmap=true;}
                 void afterDraw(Runnable r){completions.add(r);}void cancelDraw(){completions.clear();}public void paint(){if(content&&visibility==VISIBLE){var ready=new java.util.ArrayList<>(completions);completions.clear();for(Runnable r:ready)r.run();}}
                 public void close(){cancelDraw();}
-                static class Decoder {void enablePcVisuals(){}Batch decode(OfficeFrame f,boolean progressive)throws java.io.IOException{return new Batch(f);}boolean region;void acceptVideo(long s,int w,int h,boolean r)throws java.io.IOException{}void acceptVideo(long s,int w,int h,boolean r,boolean v)throws java.io.IOException{region=v;}void close(){}}
-                static class Batch {final OfficeFrame frame;final boolean first,exact;Batch(OfficeFrame f){frame=f;first=f.first;exact=!f.jpeg;}void close(){}}
+                static class Decoder {
+                    boolean mixed,macVideo,pcPatches;
+                    void enablePcVisuals(){mixed=true;}
+                    void enablePcVideoPatches(boolean mac){pcPatches=true;macVideo=mac;}
+                    Batch decode(OfficeFrame f,boolean progressive)throws java.io.IOException{return new Batch(f);}boolean region;void acceptVideo(long s,int w,int h,boolean r)throws java.io.IOException{}void acceptVideo(long s,int w,int h,boolean r,boolean v)throws java.io.IOException{region=v;}void close(){}}
+                static class Batch {boolean needsVideoBase;Object videoBase;final OfficeFrame frame;final boolean first,exact;Batch(OfficeFrame f){frame=f;first=f.first;exact=!f.jpeg;needsVideoBase=f.fromVideo;}void close(){}}
             }
             """);
         sources.put("com/limelight/control/OfficeVideoSurface.java","""
             package com.limelight.control;
             public class OfficeVideoSurface extends android.view.View {
                 public interface Callback{void onRendered(long s);void onFailure();default void onFailure(String phase){onFailure();}default void onSoftwareRetry(String phase){}default void onCancelled(){}default void onPresentationTime(long ms){}default void onPresentationDelayed(){}default void onSurfaceLost(){onCancelled();}}
-                public Callback callback,queued;public long sequence,next;public boolean closed;
+                public Callback callback,queued;public long sequence,next,cursorSeq=-1;public boolean closed;
+                void acceptCursor(long s,int w,int h)throws java.io.IOException{
+                    if(callback!=null||queued!=null||closed)throw new java.io.IOException("cursor out of order");
+                    cursorSeq=s;
+                }
                 public OfficeVideoSurface(android.content.Context c){super(c);}public void fit(int w,int h,int sw,int sh){}
                 public synchronized void submit(OfficeVideoFrame f,Callback c){
                     if(callback==null){callback=c;sequence=f.sequence;}
@@ -473,7 +503,7 @@ public final class OfficeActivityLifecycleTest {
                 }
             }
             """);
-        sources.put("com/limelight/control/ActivityAssertions.java","""
+        sources.put("com/limelight/control/ActivityAssertions.java",String.join("", """
             package com.limelight.control;
             import java.lang.reflect.*;
             import android.os.Handler;
@@ -952,15 +982,59 @@ public final class OfficeActivityLifecycleTest {
                     check(delayed.closed,"leaving the app during a permission prompt must close the desktop");
                     delayedEvents.onInputReady();Handler.drain();
                     check(!delayedPanel.ready,"late side-channel events after pause cannot re-enable controls");
+            """, """
+                    for(boolean videoPolicy:new boolean[]{true,false}) {
+                        OfficeActivity win=new OfficeActivity();set(win,"root",new android.widget.FrameLayout(win));set(win,"resumed",true);
+                        set(win,"pcClient","d".repeat(64));
+                        Object connected=ctor.newInstance(win,"pc.invalid",pin);set(win,"session",connected);build.invoke(win,connected);
+                        OfficeConnection pcDisplay=(OfficeConnection)get(connected,"connection");pcDisplay.pcWindows=true;pcDisplay.split=videoPolicy;
+                        ((OfficeConnection.Listener)connected).onReady(1920,1080);Handler.drain();
+                        OfficeDesktopView.Decoder decoder=(OfficeDesktopView.Decoder)get(connected,"decoder");
+                        check(decoder.mixed!=videoPolicy&&!decoder.macVideo&&decoder.pcPatches==videoPolicy,
+                                "Windows v4 tiles must track exact repair coverage instead of staying in JPEG");
+                        if(videoPolicy) {
+                            OfficeConnection.Listener eventsPc=(OfficeConnection.Listener)connected;
+                            OfficeVideoSurface videoPc=(OfficeVideoSurface)get(win,"video");
+                            OfficeDesktopView desktopPc=(OfficeDesktopView)get(win,"desktop");
+                            reader(()->eventsPc.onVideo(new OfficeVideoFrame(1)));Handler.drain();videoPc.render();
+                            reader(()->eventsPc.onFrame(new OfficeFrame(2,false,false)));Handler.drain();
+                            reader(()->eventsPc.onFrame(new OfficeFrame(3,false,false)));Handler.drain();
+                            check(videoPc.cursorSeq==3,"Windows cursor-only F must advance the surface lifecycle");
+                            OfficeVideoFrame pcDelta=new OfficeVideoFrame(4);pcDelta.reset=false;
+                            reader(()->eventsPc.onVideo(pcDelta));Handler.drain();videoPc.render();
+                            check(pcDisplay.acks.equals(java.util.List.of(1L,2L,3L,4L))&&pcDisplay.videoErrors==0,
+                                    "Windows cursor-only frame must preserve AVC prediction");
+                            OfficeFrame lostSource=new OfficeFrame(5,false,true);lostSource.fromVideo=true;OfficePcVideo.reject=true;
+                            try { reader(()->eventsPc.onFrame(lostSource));Handler.drain(); }
+                            finally { OfficePcVideo.reject=false; }
+                            check(pcDisplay.videoErrors==1&&!pcDisplay.closed&&pcDisplay.suspended&&pcDisplay.acks.size()==4,
+                                    "A missing surface must recover without displaying an obsolete base");
+                            reader(()->eventsPc.onFrame(new OfficeFrame(6,false,true)));Handler.drain();
+                            OfficeFrame firstPart=new OfficeFrame(7,true,true);firstPart.last=false;
+                            reader(()->eventsPc.onFrame(firstPart));Handler.drain();desktopPc.paint();
+                            check(pcDisplay.acks.size()==4&&pcDisplay.suspended,"partial F reset cannot clear recovery");
+                            OfficeFrame finalPart=new OfficeFrame(7,false,true);finalPart.first=false;
+                            reader(()->eventsPc.onFrame(finalPart));Handler.drain();
+                            check(pcDisplay.suspended&&pcDisplay.acks.size()==4,"drawing, not arrival, releases controls");
+                            desktopPc.paint();
+                            check(pcDisplay.acks.equals(java.util.List.of(1L,2L,3L,4L,7L))&&!pcDisplay.closed,
+                                    "F reset restores the desktop after an unavailable surface");
+                        }
+                        win.onPause();
+                    }
                     for(boolean inputAllowed:new boolean[]{true,false}) {
                         OfficeActivity mac=new OfficeActivity();set(mac,"root",new android.widget.FrameLayout(mac));set(mac,"resumed",true);
                         String client="b".repeat(64);set(mac,"pcClient",client);
                         Object attached=ctor.newInstance(mac,"mac.invalid",pin);set(mac,"session",attached);build.invoke(mac,attached);
                         OfficeConnection peer=(OfficeConnection)get(attached,"connection");OfficeConnection.Listener macEvents=(OfficeConnection.Listener)attached;
+                        check(macEvents.canDecodePcVideo()&&peer.configs.get(0).endsWith(",false,true"),
+                                "Capable PC display must start at original size with video available");
                         peer.pcInput=inputAllowed;peer.split=inputAllowed;peer.inputBound=false;
                         ControlPanel controls=(ControlPanel)get(mac,"panel");OfficeDesktopView screen=(OfficeDesktopView)get(mac,"desktop");
                         int records=ClientDiagnostics.records.size();
                         macEvents.onCapabilities(true);macEvents.onReady(800,400);macEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                        OfficeDesktopView.Decoder macDecoder=(OfficeDesktopView.Decoder)get(attached,"decoder");
+                        check(macDecoder.mixed&&macDecoder.macVideo==peer.pcVideoNegotiated(),"Mac canvas selected after ready");
                         reader(()->macEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();screen.paint();
                         SessionOverlay card=(SessionOverlay)get(mac,"overlay");
                         card.pinch.zoom(100,100,120,120,2);
@@ -973,9 +1047,35 @@ public final class OfficeActivityLifecycleTest {
                             check(card.summary.contains("键鼠 独立")&&card.info.contains("独立连接"),"PC v4 must show the actual channel");
                         } else check(card.summary.contains("未授权")&&card.info.contains("Mac v3"),"Legacy Mac viewer must report missing input permission");
                         check(peer.pc&&controls.mac&&controls.ready==inputAllowed&&controls.hidden!=inputAllowed,"PC capabilities must drive visible and usable inputs");
+                        if(inputAllowed) {
+                            OfficeVideoSurface macSurface=(OfficeVideoSurface)get(mac,"video");
+                            reader(()->macEvents.onVideo(new OfficeVideoFrame(2)));Handler.drain();
+                            check(peer.acks.equals(java.util.List.of(1L)),"PC H must wait for actual rendering");
+                            macSurface.render();
+                            check(card.summary.contains("H.264")&&peer.acks.equals(java.util.List.of(1L,2L)),
+                                    "PC video and status update together");
+                            reader(()->macEvents.onUnsupportedVideo(3,800,400,true));Handler.drain();
+                            check(!controls.ready&&peer.suspended,"Lost PC image must stop input without waiting for state");
+                            reader(()->macEvents.onVideo(new OfficeVideoFrame(4)));Handler.drain();
+                            reader(()->macEvents.onFrame(new OfficeFrame(5,false,false)));Handler.drain();
+                            OfficeFrame stale=new OfficeFrame(6,false,true);stale.last=false;stale.fromVideo=true;
+                            reader(()->macEvents.onFrame(stale));Handler.drain();
+                            OfficeFrame staleEnd=new OfficeFrame(6,false,true);staleEnd.first=false;
+                            reader(()->macEvents.onFrame(staleEnd));Handler.drain();screen.paint();
+                            macEvents.onInputReady();Handler.drain();
+                            check(!controls.ready&&peer.suspended&&!peer.closed&&peer.videoErrors==1&&peer.acks.size()==2,
+                                    "One fallback, no ACK or input while draining already-sent H, F and continuation");
+                            OfficeFrame jpeg=new OfficeFrame(7,true,true);jpeg.jpeg=true;
+                            reader(()->macEvents.onFrame(jpeg));Handler.drain();
+                            check(peer.suspended&&!controls.ready&&peer.acks.size()==2,"wait for real PC recovery draw");
+                            screen.paint();
+                            check(peer.acks.equals(java.util.List.of(1L,2L,7L))&&controls.ready&&!peer.suspended&&!peer.closed&&!card.summary.contains("H.264"),
+                                    "Resume only at the independent painted image");
+                        }
                         check(records==ClientDiagnostics.records.size(),"must not send Windows client diagnostics to a PC-protocol peer");
+                        int beforeOpen=peer.configs.size();
                         call(mac,"openFiles");
-                        check(mac.launched==null&&!peer.closed&&peer.configs.size()==1,"Mac desktop cannot pause display, require explicit confirmation");
+                        check(mac.launched==null&&!peer.closed&&peer.configs.size()==beforeOpen,"Mac desktop cannot pause display, require explicit confirmation");
                         android.app.AlertDialog.positive.onClick(new android.app.AlertDialog(),1);
                         check(mac.launched!=null&&client.equals(mac.launched.getStringExtra(PcIdentity.EXTRA_CLIENT))&&
                                 "mac.invalid".equals(mac.launched.getStringExtra("Host")),"Mac file launch lost pinned identity");
@@ -1115,7 +1215,7 @@ public final class OfficeActivityLifecycleTest {
                     check(((java.util.concurrent.Semaphore)get(s,"slots")).availablePermits()==2,"every media permit must be released exactly once");
                 }
             }
-            """);
+            """));
         ArrayList<String> arguments=new ArrayList<>();
         arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
         Path source=Path.of("android/app/src/main/java/com/limelight/control");
