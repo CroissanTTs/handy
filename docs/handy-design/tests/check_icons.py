@@ -1,7 +1,7 @@
 """Validate transparent marks, PNG icon resources, Android XML and icon containers."""
 from pathlib import Path
 from xml.etree import ElementTree as ET
-import struct,json,zlib
+import struct,json,zlib,re
 directory=Path(__file__).resolve().parents[1]/'assets'
 brand=directory/'brand'
 def png(data,w,alpha=True):
@@ -49,7 +49,9 @@ for row in manifest:
 for bucket,n in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:
     png((brand/f'android/res/mipmap-{bucket}/ic_handy.png').read_bytes(),n)
 for f in (brand/'android/res').rglob('*.xml'):ET.parse(f)
-assert len(ET.parse(brand/'android/res/drawable/handy_foreground.xml').findall('.//path'))==2
+foreground=brand/'android/res/drawable/handy_foreground.xml'
+assert len(ET.parse(foreground).findall('.//path'))==2
+assert not re.search(r'(?<![0-9])\.[0-9]',foreground.read_text('utf-8'))
 for platform in ('android','harmony'):png((brand/platform/'Handy.png').read_bytes(),1024,False)
 for f in brand.glob('*.png'):png(f.read_bytes(),1024)
 print('SVG, Android XML, ICNS, ICO, all platform icons and CRCs passed.')
