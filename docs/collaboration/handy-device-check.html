@@ -59,15 +59,42 @@ footer{padding:20px 2px}
 @media(max-width:950px){main{grid-template-columns:minmax(0,1fr) 268px;gap:12px}[data-id]{grid-template-columns:1fr;gap:9px}.options button{flex:1}}
 @media(max-width:710px){main{display:flex;flex-direction:column}main>*{width:100%}aside{display:contents}.results{order:-1}aside section,aside details{margin-top:0}.title select{width:100%}section{padding:13px}.options button{padding:5px 7px}}
 @media print{body{background:white;color:black}a,#storage,aside details,button[aria-pressed=false]{display:none}main{display:block}[data-id]{break-inside:avoid}section,.results{break-inside:auto}button[aria-pressed=true]{color:black;background:white}}
+.selectors{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%}
+#build{min-width:0}
+@media(min-width:711px){.title .selectors{width:max-content;flex-wrap:nowrap}.title select{min-width:235px;flex-shrink:0}}
+#compare{margin-top:13px}
+#compare .selectors{margin:4px 0 9px}
+#pairs{width:100%;table-layout:fixed;border-collapse:collapse;text-align:left;margin:12px 0;font-size:.88rem}
+#pairs th,#pairs td{border-top:1px solid var(--line);vertical-align:top;padding:8px 4px;overflow-wrap:anywhere}
+#pairs th{font-weight:600}
+#pairs th:first-child{width:52%}
+#pairs [data-value=pass]{color:var(--active)}
+#pairs [data-value=issue]{color:var(--warn);background:var(--pale);font-weight:600}
+#pairs [data-value=pending]{color:var(--muted)}
+@media(max-width:710px){.title .selectors{width:100%}.selectors #build{width:auto}.selectors #route{flex:1;min-width:min(200px,100%)}}
 </style>
 </head>
 <body>
 <header>
-<div><b>Handy</b><span>Apple 42</span></div>
+<div><b>Handy</b><span>跨端走查</span></div>
 <a href="handy-ui-preview.html">对照交互稿 ↗</a>
 </header>
-<div class="title"><h1>真机功能验收</h1><select id="route" aria-label="连接方向"></select></div>
+<div class="title"><h1>真机功能验收</h1>
+<div class="selectors">
+ <select id="build" aria-label="Apple 构建"><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="route" aria-label="连接方向"></select>
+</div></div>
 <p id="guide"></p>
+<details id="compare">
+<summary>对照另一端的操作结果</summary>
+<div class="selectors"><label for="peer">对照方向</label><select id="peer"></select></div>
+<p id="pair-hint"></p>
+<table id="pairs">
+ <thead><tr><th scope="col">相同操作</th><th scope="col">本组</th><th scope="col">对照组</th></tr></thead>
+ <tbody></tbody>
+</table>
+<p>此处只读取本页记录。两边都通过，仍要另查延迟、流量与画面质量。要补录对照组，请在页首先切换连接方向。</p>
+</details>
 <p class="tip">一次只测一台。先收起私密窗口，打开空白测试文档。只有机主可以批准新设备。首次授权、控制和撤权都要在现场核对。</p>
 <div id="stop" role="alert" hidden>关键步骤出现问题。先由机主停止共享，确认按键已经释放，再核对设备和授权。请保留对应项目的问题标记。</div>
 <main>
@@ -104,62 +131,116 @@ footer{padding:20px 2px}
 <script>
 'use strict'
 const $=id=>document.getElementById(id)
-const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows',phonepc:'iPhone → Windows',macpc:'Mac → Windows',pcmac:'Windows → Mac'}
+const routes={phone:'iPhone → Mac',pad:'iPad → Mac',padpc:'iPad → Windows',phonepc:'iPhone → Windows',macpc:'Mac → Windows',pcmac:'Windows → Mac',androidpc:'Android → Windows'}
 const statuses={pending:'未测',pass:'通过',issue:'有问题'}
 const metrics={first:'首帧（ms）',recover:'恢复（ms）',width:'发送宽（px）',height:'发送高（px）'}
 const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
 // A result is valid only for the build and connection direction tested.
-const key='handy-check-42'
+function storeKey(id){
+ return id==='androidpc'?'handy-check-android-014rc2':'handy-check-'+$('build').value
+}
+function version(id){
+ if(id==='androidpc')return 'Android 0.14 RC 2 · Windows 0.14 RC 1'
+ return 'Apple '+$('build').value+(id.includes('pc')?' · Windows 0.14 RC 1':'')
+}
+const mobileRoute=id=>!['macpc','pcmac'].includes(id)
 for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
 function steps(id) {
- const mobile=['phone','pad','padpc','phonepc'].includes(id)
+ const mobile=mobileRoute(id),android=id==='androidpc'
  const macHost=['phone','pad','pcmac'].includes(id)
  const required=[
   ['approve','确认两端身份','核对目标电脑与安全码后，双方再批准。确认前不能读到桌面、操作键鼠或传文件。',true],
-  ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
-  ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(mobile?'试直接触摸、浮动触控板和全屏触控板。':'进入和退出全屏后，检查指针位置与按键释放。')],
+  ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':android?'长按「桌面」选择「仅显示」，返回后再进入「桌面」。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
+  ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(android?'开启鼠标后单击、双指右击、双指滚动。关闭鼠标后平移画面。':mobile?'试直接触摸、浮动触控板和全屏触控板。':'进入和退出全屏后，检查指针位置与按键释放。')],
   ['text','中文与按键','在空白文档里选词、回车、退格。确认中文只出现一次，候选词不提前发出。切换窗口后不再向原目标发送按键。',true],
-  mobile?['orientation','横屏、竖屏与草稿','分别展开和收起工具栏，点右下键盘图标。短窗口可在文字框旁打开。依次检查虚拟键盘、批量输出和语音输入。写草稿后旋转两次。未点发送时远端文档不变。',true]:
+  mobile?['orientation','横屏、竖屏与草稿',android?'点右下键盘图标，依次检查虚拟键盘、批量输出和语音输入。写草稿后切换横竖屏。未点发送时远端文档不变。':'分别展开和收起工具栏，点右下键盘图标。短窗口可在文字框旁打开。依次检查虚拟键盘、批量输出和语音输入。写草稿后旋转两次。未点发送时远端文档不变。',true]:
    ['resize','缩放窗口与操作入口','宽窗找「组合与语音」，窄窗找「操作」。查看统计不移动画面。全屏与断开互相独立，切换电脑不带走草稿。'],
   ...(mobile?[
-   ['cursor','光标三档与落点','在「更多」打开「光标大小」。逐一选精细、标准、醒目，点击同一文字边缘。换档后尖端不能偏移。缩放桌面不改变光标大小，重新打开仍是上次选择。'],
-   ['hold','长按与松键','进入全屏触控板。在桌面按稳约 180 毫秒，在仅控制按稳约 500 毫秒。双圈只出现一次，支持触感时核对一次提示。持续按住不移动应无拖拽。移动后拖拽，松开立即结束。双指缩放动作不应误点。',true],
-   ['shortcuts','快捷键与旧操作','打开「快捷键」，右下输入入口应隐藏。'+(macHost?'核对 ⌘C 复制、⌘Z 撤销、⌘Tab 切换和 ⌘Space 搜索。':'核对 Ctrl+C 复制、Ctrl+Z 撤销、Alt+Tab 切换和 Win+E 打开文件资源管理器。')+'选 Shift 再切到常用，返回按键页点 Tab，不能带上 Shift。掉线再恢复，旧按钮不能发到新会话。',true]
+   ['cursor','光标三档与落点',(android?'在「更多 → 光标与体感」找「光标大小」。':'在「更多」打开「光标大小」。')+'逐一选精细、标准、醒目，点击同一文字边缘。换档后尖端不能偏移。缩放桌面不改变光标大小，重新打开仍是上次选择。'],
+   ['hold','长按与松键',android?'在桌面开启鼠标，按稳约 180 毫秒，见双圈后移动才开始拖拽，松开结束。独立「鼠标」约 500 毫秒后可直接按下。分别核对一次反馈及松键，捏放不误点。':'进入全屏触控板。在桌面按稳约 180 毫秒，在仅控制按稳约 500 毫秒。双圈只出现一次，支持触感时核对一次提示。持续按住不移动应无拖拽。移动后拖拽，松开立即结束。双指缩放动作不应误点。',true],
+   ['shortcuts','快捷键与旧操作','打开「快捷键」，右下输入入口应隐藏。'+(macHost?'核对 ⌘C 复制、⌘V 粘贴、⌘Z 撤销、⌘S 保存、⌘Tab 切换和 ⌘Space 搜索。':'核对 Ctrl+C 复制、Ctrl+V 粘贴、Ctrl+Z 撤销、Ctrl+S 保存、Alt+Tab 切换和 Win+D 显示桌面。'+(android?'':'宽窗另查 Win+E 打开文件资源管理器。'))+'选 Shift 再切到常用，返回按键页点 Tab，不能带上 Shift。掉线再恢复，旧按钮不能发到新会话。',true]
   ]:[]),
   ...(id.startsWith('pad')?[['split','iPad 分屏与键盘','从全屏缩到窄窗再恢复，软键盘不能挡住发送和退出。触控板与输入入口不能重叠。']]:[]),
   ['rejoin','同次共享重连','仅断开控制端，保持接收。重选刚才的设备，不用重填地址。在原授权有效时可重连。'],
-  ['restore','短时掉线与恢复','短时断网后恢复，按键和拖动已释放。暂停期间不发送文字或指令。确认目标后再继续控制。',true],
+  ['restore','短时掉线与恢复',android?'短时断网，确认没有卡键。重新连接后核对目标和当前权限，旧输入不应补发。':'短时断网后恢复，按键和拖动已释放。暂停期间不发送文字或指令。确认目标后再继续控制。',true],
   ['view','仅显示','只查看时不能转发键鼠、执行组合或发送草稿。切换回控制前重新核对权限。',true],
   ['revoke','停止与撤权',macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
+  ...(mobile?[
+   ['landscape','短横屏的按钮位置',android?'桌面默认横屏。展开「快捷键」查看常用、按键和组合。收起后点「全屏」，从右侧「工具」恢复。点右下键盘，横向滑动功能键。':'缩短窗口高度，检查横屏工具栏。点「快捷键」检查常用、按键、组合。收起后打开右下键盘，在输入法升起时找到功能键、发送、收起和退出。'],
+   ['portrait','竖屏的按钮位置',(android?'从「更多」选择旋转，切到竖屏。':'在允许旋转的情况下切到竖屏。')+'展开输入菜单，检查三项都在可点区域。工具栏折叠后仍能恢复。打开统计后再收起，画面上的点击点保持一致。'],
+   ['menu','掉线时的旧菜单','打开输入菜单再中断会话。恢复后，旧菜单不能发送内容。重新选择输入方式，确认目标后再操作。',true]
+  ]:[
+   ['narrow','窄窗与宽窗的按钮位置','从宽窗缩窄到「操作」出现，记录键盘、剪贴板与组合的顺序。退出全屏和断开必须能单独操作。放宽窗口后，检查入口是否恢复。']
+  ]),
   ['video','播放与恢复','依次试静止文字、代码动效、小窗视频和全屏。核对小窗外文字、停播后的清晰度、卡顿、流量与温升。'],
   ['files','双向文件','仅开放测试目录。试下载、取消与重名上传。核实最终文件内容，撤权后不能再访问。'],
-  ['clipboard','手动剪贴板','使用测试内容，分别验证发送、取回和拒绝后的提示。仅在授权后主动操作。'],
-  ['voice','语音与组合','语音版必须点开始才录音，确认草稿后才发送。试一个无副作用的组合，再切换窗口确认中止。'],
-  ...(mobile?[['keyboard','外接键盘与后台切换','点「实体键」，显示「直通中」后试组合键。按 ⌘. 或再点一次退出。右下键盘图标只打开输入菜单。拖动时切到后台，检查远端没有卡住的鼠标键。']]:[])
+  ['clipboard','剪贴板',android?'用测试内容验证「剪贴板」开关。检查手机剪贴板授权被拒绝后不会继续同步。结束时关闭。':'使用测试内容，分别验证发送、取回和拒绝后的提示。仅在授权后主动操作。'],
+  ['voice','语音与组合',android?'打开语音输入时不应自行录音。主动开始、预览再发送。在「快捷键 → 组合」试一个无副作用的组合。':'语音版必须点开始才录音，确认草稿后才发送。试一个无副作用的组合，再切换窗口确认中止。'],
+  ...(mobile?[['keyboard','外接键盘与后台切换',android?'接入外接键盘尝试中文和组合键。拖动时切到后台，检查远端按键已释放，返回后先核对控制状态。':'点「实体键」，显示「直通中」后试组合键。按 ⌘. 或再点一次退出。右下键盘图标只打开输入菜单。拖动时切到后台，检查远端没有卡住的鼠标键。']]:[])
  ]
  return {required,extra}
 }
 let local=true
-let raw
-try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
-const rows={}
-for (const id of Object.keys(routes)){
- const {required,extra}=steps(id)
- rows[id]={}
- for(const [step] of [...required,...extra]){
-  const val=raw?.[id]?.[step]
-  rows[id][step]=typeof val==='string'&&Object.prototype.hasOwnProperty.call(statuses,val)?val:'pending'
+const cache=new Map()
+function saved(key) {
+ if(cache.has(key))return cache.get(key)
+ let raw
+ try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
+ const clean={}
+ for(const id of Object.keys(routes)){
+  if((id==='androidpc')!==(key==='handy-check-android-014rc2'))continue
+  const {required,extra}=steps(id)
+  const row={}
+  for(const [step] of [...required,...extra]){
+   const val=raw?.[id]?.[step]
+   row[step]=typeof val==='string'&&Object.prototype.hasOwnProperty.call(statuses,val)?val:'pending'
+  }
+  for(const m of Object.keys(metrics)){
+   const value=raw?.[id]?.[m]
+   const input=$(m).cloneNode()
+   input.value=Number.isFinite(value)?String(value):''
+   row[m]=input.checkValidity()&&input.value!==''?input.valueAsNumber:null
+  }
+  clean[id]=row
  }
- for(const m of Object.keys(metrics)){
-  const value=raw?.[id]?.[m]
-  $(m).value=typeof value==='number'?String(value):''
-  rows[id][m]=$(m).checkValidity()&&$(m).value!==''?$(m).valueAsNumber:null
+ cache.set(key,clean)
+ return clean
+}
+function current(id){return saved(storeKey(id))[id]}
+function refreshPeers(id,previous){
+ const partner=mobileRoute(id)?(id==='androidpc'?'phonepc':'androidpc'):(id==='macpc'?'pcmac':'macpc')
+ $('peer').replaceChildren()
+ for(const [route,title] of Object.entries(routes)){
+  if(route!==id&&mobileRoute(id)===mobileRoute(route))$('peer').add(new Option(title,route))
+ }
+ $('peer').value=previous||partner
+}
+function compare(){
+ const id=$('route').value,peer=$('peer').value
+ const data=current(id),other=current(peer)
+ $('pair-hint').textContent='本组 '+routes[id]+'（'+version(id)+'），对照组 '+routes[peer]+'（'+version(peer)+'）。'
+ const body=$('pairs').tBodies[0]
+ body.replaceChildren()
+ const {required,extra}=steps(id)
+ for(const [code,title] of [...required,...extra]){
+  if(!Object.prototype.hasOwnProperty.call(other,code))continue
+  const tr=body.insertRow()
+  tr.dataset.step=code
+  const head=document.createElement('th')
+  head.scope='row'
+  head.textContent=title
+  tr.append(head)
+  for(const value of [data[code],other[code]]){
+   const cell=tr.insertCell()
+   cell.textContent=statuses[value]
+   cell.dataset.value=value
+  }
  }
 }
-function report(){
- const id=$('route').value,data=rows[id],{required,extra}=steps(id)
+function report(changed=false){
+ const id=$('route').value,data=current(id),{required,extra}=steps(id)
  const all=[...required,...extra]
  const done=required.filter(([k])=>data[k]==='pass').length
  const issues=required.filter(([k])=>data[k]==='issue').length
@@ -170,16 +251,22 @@ function report(){
  $('bar').style.width=100*done/required.length+'%'
  $('result').textContent=(pending||issues?'待测 '+pending+' 项，有问题 '+issues+' 项。':'核心操作已逐项确认。')+
   '扩展通过 '+optional+' / '+extra.length+'，有问题 '+more+' 项。'
- $('stop').hidden=!required.some(([k,,,critical])=>critical&&data[k]==='issue')
- const note=['Handy 真机手动记录 · '+routes[id],'参考构建 Apple 42'+(['phone','pad'].includes(id)?'':' · Windows 0.14 RC 1'),
+ $('stop').hidden=!all.some(([k,,,critical])=>critical&&data[k]==='issue')
+ const note=['Handy 真机手动记录 · '+routes[id],'参考版本 '+version(id),
   $('count').textContent,$('result').textContent,...all.map(([k,title])=>title+'　'+statuses[data[k]]),
   ...Object.entries(metrics).map(([k,label])=>label+'　'+(data[k]??'未测')),'性能另行验收']
  $('note').value=note.join('\n')
- try{localStorage.setItem(key,JSON.stringify(rows))}catch{local=false}
- $('storage').textContent=local?'已在当前浏览器按连接方向分别保存。可点「未测」撤回单项结果。':'浏览器未允许本地保存。记录只在本页有效，关闭前请手动保留需要的结果。'
+ compare()
+ if(changed){
+  const key=storeKey(id)
+  try{localStorage.setItem(key,JSON.stringify(saved(key)))}catch{local=false}
+ }
+ $('storage').textContent=local?'选择结果后在当前浏览器按版本和连接方向分别保存。可点「未测」撤回单项结果。':'浏览器未允许本地保存。记录只在本页有效，关闭前请手动保留需要的结果。'
 }
-function render(){
- const id=$('route').value,data=rows[id]
+function render(keepPeer=false){
+ const id=$('route').value,data=current(id),android=id==='androidpc'
+ for(const option of $('build').options)option.textContent=(android?'对照 ':'')+'Apple '+option.value
+ refreshPeers(id,keepPeer?$('peer').value:null)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
  $('reference').hidden=!trial&&!mobilePC
  $('reference-detail').textContent=trial?
@@ -188,7 +275,8 @@ function render(){
  $('conditions').textContent=trial?
   'iOS 26.5 模拟器连接 Mac 合成桌面。附加往返 4 ms，下行 10 Mbps。单次配对，两次会话。':
   mobilePC?'Windows 0.14 RC 1 接收代码运行在 Mac。含握手、仅显示、显示与控制、画面或输入分别掉线和文件收发。未测真机耗时。':''
- $('guide').textContent=id.endsWith('pc')?
+ $('guide').textContent=android?
+ '在 Windows 0.14 RC 1 完整版点「开始接收」。在 Android 0.14 RC 2 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。':id.endsWith('pc')?
  '在 Windows 0.14 RC 1 完整版点「开始接收」。'+(id==='macpc'?'在 Mac 使用已保存的地址或手动输入。':'在移动端使用已保存的地址或扫码。')+'选择「自动」，先保留主机分辨率。':
  '在 Mac 的「共享此 Mac」中按需开启主屏幕与键鼠，点「开始接收」。'+(id==='pcmac'?'使用 Windows 0.14 RC 1 正式查看端。':'在移动端选中 Mac，使用「显示与控制」和「自动」。')
  for(const m of Object.keys(metrics))$(m).value=data[m]??''
@@ -222,7 +310,7 @@ function render(){
     b.onclick=()=>{
      data[k]=status
      for(const sibling of buttons.children)sibling.setAttribute('aria-pressed',b===sibling)
-     report()
+     report(true)
      if(!$('stop').hidden)$('stop').scrollIntoView({block:'nearest'})
     }
     buttons.append(b)
@@ -236,10 +324,13 @@ function render(){
 }
 for(const name of Object.keys(metrics))$(name).oninput=()=>{
  const el=$(name)
- rows[$('route').value][name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
- report()
+ current($('route').value)[name]=el.value!==''&&el.checkValidity()?el.valueAsNumber:null
+ report(true)
 }
-$('route').onchange=render
+if(location.hash==='#apple42')$('build').value='42'
+$('build').onchange=()=>render(true)
+$('peer').onchange=compare
+$('route').onchange=()=>render()
 render()
 </script>
 </body>
