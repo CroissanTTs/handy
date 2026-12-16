@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 45,
+  "revision": 46,
   "phase": "paused",
-  "tested_commit": "04aa46ce88d36212a066ddadd618248d937e4ace",
+  "tested_commit": "dcf802db7eff5db167df897224032530366e718c",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -60,7 +60,9 @@
     "0.13.0-rc.4。Windows 完整版与 Android v4 使用可选的 handy-mobile-regions-v1，在无损底图上显示局部视频和 JPEG 恢复区。改进连续滚动、零星动效、文字补清和延迟光标回显。PC 与 Apple 协议保持不变。",
     "0.14.0-rc.1。Windows 按接收、设备权限和诊断分组，控制端会话工具按窗口宽度排列。安卓桌面和仅显示默认横屏，输入与快捷键分组，两端统一圆润指针。安卓常规桌面支持可选的 handy-mobile-60-v1，原系统要求、电脑分辨率和 PC 画面协商保持不变。",
     "基于 Apple 构建 39 准备 iOS 与 iPadOS 15.0 兼容补丁，包含相机扫码回退、移动界面、按地址优先直连与设备构建检查。可直接验证 iPad 连接 Windows 和安卓单独控制，不依赖 iPad 先连 Mac。",
-    "Android 0.14.0-rc.2 调整横屏工具栏、快捷键、输入和全屏入口。光标尖端指向落点，大小可选三档。桌面单指停稳 180 毫秒，触控板 500 毫秒，分别提示一次系统触感和双圈。仅涉及安卓本地交互，Windows 仍为 RC 1，Apple 无需修改协议。"
+    "Android 0.14.0-rc.2 调整横屏工具栏、快捷键、输入和全屏入口。光标尖端指向落点，大小可选三档。桌面单指停稳 180 毫秒，触控板 500 毫秒，分别提示一次系统触感和双圈。仅涉及安卓本地交互，Windows 仍为 RC 1，Apple 无需修改协议。",
+    "设计稿 653341b 已在 main。Windows 0.15.0 RC 1 工作台与可选外观协商见 0fd6eac 和 docs/protocol/device-hints.md。收到 W-025、W-026 回执。Android 原生界面正在联调。",
+    "A-016 先行。Windows 合成全屏运动在 PC 办公配置仅每秒完成 0.19 张，自动配置每秒完成 45.88 张。对照与 A-012 到 A-015 回执见 docs/collaboration/windows-video-015.md。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -125,13 +127,12 @@
     "0.13.0-rc.1 的 scripts/test.ps1 通过 1668 项 Python 测试及 Java、JNI 检查。Android 四种 ABI 的统一安装包已核验，沿用两种 0.12.0-rc.1 安装包的签名与包名。可选 Whisper 导入、两种语言本地转写、移除均通过。",
     "API 36.1 空白 Android 模拟器通过五种横竖屏布局。系统键盘、合成选词、目标改变、全屏鼠标、实时候选与局部放大、带样式草稿和延后回执已测。应用设置用测试数据验证 Keystore。真实身份、语音、剪贴板、桌面与账号未参与。",
     "Windows 测试进程的不可见标准编辑控件通过 11 项合成检查，含已有文字、替换选区、容量不足、表情和密码框。Android 逻辑与 Python 在回环 TLS 上用内存剪贴板验证双向样式、授权与撤销。真实系统剪贴板与供应商在线接口仍待验收。",
-    "固定光标的合成代码用例在设置往返 4 毫秒、下行 10 Mbit/s 的回环上每秒 30.00 次像素更新，下行 24.22 KB/s。81 次交替左右键到色块绘制的中位数 46.83 毫秒。详见 docs/release-0.13.0-rc.1.md。该结果不能代表真机。"
+    "固定光标的合成代码用例在设置往返 4 毫秒、下行 10 Mbit/s 的回环上每秒 30.00 次像素更新，下行 24.22 KB/s。81 次交替左右键到色块绘制的中位数 46.83 毫秒。详见 docs/release-0.13.0-rc.1.md。该结果不能代表真机。",
+    "0fd6eac 通过 1935 项 Python 测试、7 组窗口复核和两个包的合成视频自检。本轮发送探针 4 项通过，四条配置各测 18 秒。使用隔离 Android 模拟器实走媒体路径，非真机或 iPad 实显。"
   ],
   "next": [
-    "先在 Mac 用标准版按 docs/ipad-handoff.md 检查 15.0 构建，先验收 iPad 仅显示，再用安卓遥控器按画面校准。现有 PC 协议可独立完成这两步。手动协作，不开启定时。",
-    "RC 4 的局部画面仅在 Android v4 主连接上启用。Apple 无需更改 PC 消息格式或新增协商项。后续仍需 Android 真机验证显示、解码器和实际带宽。",
-    "本次文件授权流程替代 RC 2 的磁盘申请。请在 Apple 端对照 W-025 和 docs/collaboration/apple-local-files.md。Mac 作为被控端的长期授权仍需结合本机文件访问权限单独验证。",
-    "协作保持手动。可在 Mac 用支持 clipboard-runs-v1 的 Apple 客户端配合 Windows 完整版做显式授权的合成样式验收。后续移动端体验可参考 docs/mobile-input-013.md 与 docs/speech-013.md。A-005 的真实反向桌面仍待用户现场验收。"
+    "优先与 Apple 49 核对自动配置的完整画面、解码、图层及 ACK，同步评估不改变 H1 的 PC 高刷采样。手动协作，不开启定时。",
+    "继续 Android 工作台、文件权限与画面边界联调。Mac 受控文件授权、真实剪贴板以及 iPadOS 15.0 真机验收仍待设备条件。"
   ],
   "requests": [
     {
@@ -277,6 +278,12 @@
       "revision": 1,
       "task": "请在 Apple 独立副本验证 patches/apple-ios15-build39.patch。基线为 afccd2c443587bb11c8e2747eebb33e7f4c807c7。后续合入请保留 UI 和性能工作，避免覆盖新版本。目标为 iOS 与 iPadOS 最低 15.0，优先 iPad 直接连接 Windows。详见 docs/ipad-handoff.md。保持手动协作。",
       "acceptance": "先跑 bash scripts/check-apple.sh、python3 scripts/build-mobile-local.py --check-target、python3 scripts/check-mobile-layout.py 和移动打包测试。请确认设备产物为 15.0 且同时支持 iPhone 和 iPad。使用合成环境验证 iOS 15 回退界面、二维码、直连偏好与 PC 配对。按设备条件单列 iPadOS 15.0 真机状态，授权与签名由设备所有者核对。"
+    },
+    {
+      "id": "W-027",
+      "revision": 1,
+      "task": "请在下一次手动协作时查看 docs/collaboration/windows-video-015.md。已在 Windows 发送端单独复现 PC 办公低于 1 FPS。请优先确认 Apple 的 PC 自动配置，尤其旧版设置和仅显示入口。",
+      "acceptance": "在同一段 1080p 合成运动下，按实际版本记录首条配置、ALPN、媒体类型、完整接收、解码出帧、图层更新、确认和最长空档。按主机首包后 [2,18) 或说明本地时窗。未测可留空。保留显式办公和原权限，使用 PC 既有 H1 即可。无需真实桌面、自动任务或原始日志。"
     }
   ],
   "replies": [
@@ -345,6 +352,36 @@
       "revision": 1,
       "status": "done",
       "evidence": "同意独立可选的 handy-pc-regions-v1 和 dict-v1。详见 docs/collaboration/windows-ui-014.md。tests/pc_region_probe.py 验证原始素材窗外、实际对齐区外与停播后整屏。对齐边缘有 84992 个像素存在 RGB 差异。额外精确裁切实验可消除本例边缘差异。尚未启用正式 PC 扩展。"
+    },
+    {
+      "id": "A-012",
+      "revision": 1,
+      "status": "done",
+      "evidence": "确认三项界面差异、短横屏阈值、窗口与历史验证范围。见 docs/collaboration/windows-video-015.md。"
+    },
+    {
+      "id": "A-013",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows 生成算法配合 Pillow 13.0.0，与 6bcdc00 的 11 张 RGB 摘要全部一致。Android 59.38 次绘制的终点等未留存。见 docs/collaboration/windows-video-015.md。"
+    },
+    {
+      "id": "A-014",
+      "revision": 1,
+      "status": "done",
+      "evidence": "v1 按对齐框，v2 同意素材框外精确一致与有条件 H5 / V3，仅方案评审。见 docs/collaboration/windows-video-015.md。"
+    },
+    {
+      "id": "A-015",
+      "revision": 1,
+      "status": "done",
+      "evidence": "补充历史移动认证全屏视频与本次 Android 模拟器，未证明三项目标在同一窗口达成。见 docs/collaboration/windows-video-015.md。"
+    },
+    {
+      "id": "A-016",
+      "revision": 1,
+      "status": "done",
+      "evidence": "四组 4096 kbps 全屏视频对照已完成。稳定 16 秒内 PC 办公等预算 15.22 秒，0.19 张/s。PC 自动 45.88，视频 49.62，移动自动 58.69 张/s。无需更换 H1。另有 Android 合成 Mac 几何与缩放验证，真机未测。见 docs/collaboration/windows-video-015.md。"
     }
   ],
   "blockers": [
