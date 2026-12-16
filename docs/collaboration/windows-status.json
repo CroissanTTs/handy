@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 49,
+  "revision": 50,
   "phase": "paused",
-  "tested_commit": "f677822cf204a72b4afda12a0beacca30c43a791",
+  "tested_commit": "27d85fe01fe1808d30767ae9792d0ee38aca2bf2",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -66,7 +66,9 @@
     "收到 W-027 回执。A-017 同源摘要一致，候选 297007b 用标准 PC H1 分别对照时钟和码控。完整数据见 docs/collaboration/windows-video-015.md。",
     "收到 Apple 第 70 轮对 W-028 的回执。Apple 49 在 iPad 模拟器用 Windows 297007b 完成每秒 59.438 次换图。b0aec37 接着优化第一张预览到 H1 的启动间隔，不改帧格式和权限。",
     "Windows 和 Android 0.15.0-rc.2 已对齐工作台主题、插画和配对设备外观。Android 入口、文件、快捷操作和横竖屏交互见 docs/release-0.15.0-rc.2.md。",
-    "Windows 0.15.0-rc.3 聚焦 PC 初始视频升档。启动期需有慢预览和持续视频积压才能提前调整，延后升档有时间上限。保留既有协议、权限、无损办公和 Android RC 2。W-029 可直接用本轮源码。"
+    "Windows 0.15.0-rc.3 聚焦 PC 初始视频升档。启动期需有慢预览和持续视频积压才能提前调整，延后升档有时间上限。保留既有协议、权限、无损办公和 Android RC 2。W-029 可直接用本轮源码。",
+    "Android 0.15 RC 3 已接入 PC 自动视频与独立设置。首条配置、PC 原认证、旧主机兼容、授权隔离、Mac 局部更新和在途错误恢复见 windows-video-015.md 的 A-018。",
+    "收到 Apple W-029 的 RC 3 追加。Apple 49 开发版模拟器两轮约 59.5 张/s，弱网最长间隔由 188–197 ms 缩短到约 100 ms。约一秒的弱网启动仍待改善。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -136,11 +138,13 @@
     "Windows 端合成 1080p 运动对照两轮各 11 组。同一 4096 kbps 预算，第二轮自动从 46.38 提高到 58.12 张/s，仅显示从 46.06 到 58.75。慢确认在途峰值 4 张。未解码或测量真机。PC 节拍与探针 29 项测试通过。",
     "同源合成 1080p，Windows 回环可控端从首张 V1 写完到首张 H1 写完为 79.62 ms，原先 203.18 ms。非 Apple 端上屏时间。复现步骤与弱网数据见 docs/collaboration/windows-video-015.md。",
     "1981 项 Python 测试、Java 和实际 JNI 互通通过。Android 调试包在隔离模拟器核验 11 种工作台布局、30 种鼠标布局、6 组桌面输入与 6 组文件授权及双向传输。测试补充对齐平板分窗坐标，未使用真机。",
-    "13 组独立 Windows 发送端合成验证，均为 PC 图块配置。附加 RTT 4 ms、10 Mbps 时自动每秒写完 58.81 张，461868 B/s。180 ms、1.8 Mbps 自动三轮 39.69–43.81 张/s，最长写图间隔 80.39–129.52 ms。模拟逐图等 45 ms，最多 4 张在途。详见 docs/collaboration/windows-video-015.md。上述数据没有测量实体屏幕。"
+    "13 组独立 Windows 发送端合成验证，均为 PC 图块配置。附加 RTT 4 ms、10 Mbps 时自动每秒写完 58.81 张，461868 B/s。180 ms、1.8 Mbps 自动三轮 39.69–43.81 张/s，最长写图间隔 80.39–129.52 ms。模拟逐图等 45 ms，最多 4 张在途。详见 docs/collaboration/windows-video-015.md。上述数据没有测量实体屏幕。",
+    "2031 项 Python、Java 和 JNI 通过。Android 源码补丁从固定上游全新应用后比对 159 个文件一致。模拟器验证 11 种工作台布局、30 种鼠标布局、横竖屏操作与文件授权。收紧图块判定后复测 63 项及低码率滚动、高码率滚动与在途光标恢复。",
+    "Android PC 模拟器 4 次 1080p，[2,18) 各端独立计时。显示与控制两次 48.94 次绘制/s，仅显示 49.50、49.44 次/s。TLS 下行 386673–390331 B/s，最长绘制间隔 78.79–102.18 ms。4 组 Mac 合成包回放、旧协议、回退及静止文字逐像素验证通过，非实体 Mac 或手机。"
   ],
   "next": [
-    "W-029 测启动时可直接用 f677822。条件允许可顺带看 180 ms、1800 kbps 的图层最长换图间隔和启动等待。W-028 的正常网络稳态已核对，无需整轮重测。",
-    "Windows 与 Android 新界面和设备外观已可接续，Apple 对照 main 上的 docs/handy-design。真实 iPadOS 15.0 和设备权限验证仍待现场条件。"
+    "手动协作。Apple 可直接读取 Android 27d85fe 和 A-018 合成回放说明。不要求真机共享、配置变更或定时任务。",
+    "继续核对 PC 预览字节、从初次采集到首个 H1 的等待以及文字清晰度。实体 iPadOS 15.0 仍待现场测试。"
   ],
   "requests": [
     {
@@ -408,6 +412,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "候选 297007b43859eec43cfde86506b5e38b0c1f4f42。16 张 RGB 摘要前 16 位相同。Windows 第二轮自动 58.12 张/s，最长间隔 51.15 ms，平均 456033 B/s。仅显示 58.75，视频 58.62，显式办公 0.19。弱网仍有明显停顿，详见 docs/collaboration/windows-video-015.md。"
+    },
+    {
+      "id": "A-018",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Android 0.15 RC 3 候选 27d85fe01fe1808d30767ae9792d0ee38aca2bf2。保持 Ed25519 和 adaptive-v4，支持 PC 两种图块协商、auto/true、4096、dict-v1、adapt=false，仅显示无副路。四组 Mac 321×181 回放含 H1、滚动复制、PNG、在途光标及拒绝后独立 V1。Windows 1080p 逐像素对齐。四轮 Android 实际绘制回调 48.94–49.50 次/s，下行 386673–390331 B/s。详见 docs/collaboration/windows-video-015.md 与 tests/android/README.md，仅合成测试。"
     }
   ],
   "blockers": [
