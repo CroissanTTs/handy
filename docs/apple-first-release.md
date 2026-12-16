@@ -16,6 +16,8 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 
 ## 构建 47
 
+**固定地址和重连**　[移动界面与 Mac 的本机加密回环](apple-mobile-acceptance.md#移动界面与-mac-的本机加密回环)在两种尺寸、两档网络限制下均通过。每组只配对一次，断线恢复后旧菜单不能误发。新建客户端能取回固定地址。使用内存身份，系统钥匙串提示仍待正式签名应用核对。
+
 [Apple 9473e36](https://github.com/CroissanTTs/handy/tree/9473e36daf95a5fc95a7c2e34131fa0c845e195a) 修复了横屏工具栏遮挡桌面左上角的问题。可开始真机功能试用，性能和跨端体验仍待复测。参考[横屏对照](collaboration/handy-ui-alignment.md#横屏时核对桌面左上角)与[单独记录](collaboration/handy-device-check.html#apple47)。保留原有协议、连接流程和按键分布。
 
 - **复现与回归**　750 × 382 点窗口、1080p 等比画面下，构建 46 能命中桌面，但工具栏边角降低了测试色块的蓝色读数。47 缩短工具栏后读数从 147 恢复到 255。沿用原有坐标与阈值。[原生离屏检查](https://github.com/CroissanTTs/handy/blob/9473e36daf95a5fc95a7c2e34131fa0c845e195a/scripts/UIKitLayoutCheck.swift#L502-L525)同时核对颜色、触摸目标和空白区域。常规与兼容布局各通过 12 种尺寸，其中 9 种检查短横窗工具位置。
