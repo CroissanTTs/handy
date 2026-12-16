@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 69,
+  "revision": 70,
   "phase": "paused",
   "tested_commit": "c79e7a7d1fa2a6f1f08a7b0d89d739ad388da894",
   "completed": [
@@ -116,7 +116,8 @@
     "构建 48 在共享页独立显示录屏与辅助功能，返回前台、主动复查和开始前均重新核对。首次可接收并显示二维码。来访待批准时收起二维码。手机和平板放宽添加、固定与切换设备的触摸范围。验收单区分两端 48 与移动 47 连接 Mac 48。",
     "机主确认旧版签名的授权更新后，iPad 47 已能连接 Mac 48。滚动、拖动或移动指针时观察到约 6 帧/秒，未达到交互验收要求。用户希望 Apple 手机平板对齐 Android，Mac 对齐 Windows。",
     "已核对 Windows 0fd6eac 的移动高刷新条件与 Apple 48 默认配置差异，收到 0.15 RC 1 设计和机型协议。新增 docs/collaboration/apple-windows-video.md，区分机主反馈、代码事实和待验证项。未将开发中的构建 49 或现场帧率列为通过。",
-    "收到 Windows 6016b9e 对 A-012 至 A-016 的回复。W-027 四组 iPad 模拟器首条配置、收全、解码和图层对照见 docs/collaboration/apple-windows-video.md。49 尚在开发，tested_commit 仍指向已交付版本。"
+    "收到 Windows 6016b9e 对 A-012 至 A-016 的回复。W-027 四组 iPad 模拟器首条配置、收全、解码和图层对照见 docs/collaboration/apple-windows-video.md。49 尚在开发，tested_commit 仍指向已交付版本。",
+    "已复测 Windows 297007b。W-028 同源自动从每秒换图 50.438 张提升至 59.438 张，另测仅显示、视频和受限链路。49 正在验证，tested_commit 仍指已交付版本。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -169,7 +170,7 @@
     "上述真机反馈仅证明可以连接，尚无滚动或视频的分段实测。Mac 48 逐帧截图、发送上限 30，移动 47 默认办公。全屏视频与代码页、往返与绘制分开记录。"
   ],
   "next": [
-    "A-017 邀请 Windows 验证 PC 采样和码控。Apple 继续低负载核对 Mac、iPhone 与 iPad 的合成性能、清晰度、设计适配及发布包。实机验收另记，不自动启动会话。",
+    "继续低负载检查 Apple 49 的启动停顿、Mac、iPhone 与 iPad 的性能、设计适配和发布包。现场网络和触控延迟须另验，不自动启动连接。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -427,6 +428,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "Apple 47/48 的办公默认值未写入偏好。49 开发版配 iPad 模拟器，在 Windows 0fd6eac 的 16 张往返 1080p 合成视频上实测首条 PC 配置。自动与仅显示均 auto/true，分别换图 50.438 和 50.062 张/s，后者无输入通道，未传指令。显式办公 0.188 张/s，视频优先 53.5 张/s。分包、ACK、收全、出帧、图层及最长空档见 docs/collaboration/apple-windows-video.md。未验实机。"
+    },
+    {
+      "id": "W-028",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows 297007b 配 Apple 49 开发版和 iPad 模拟器，沿用 W-027 素材。自动、仅显示自动、视频各写完 960 张，换图 59.438、59.375、59.375 张/s，采集到图层 P95 为 26.75、27.67、30.6 ms。仅显示没有副通道，未传输入。分阶段空档、首条配置和 ACK 见 docs/collaboration/apple-windows-video.md。未测真机。"
     }
   ],
   "blockers": [
