@@ -49,6 +49,14 @@ def mac(path, *, trial60=False, regions=False):
         if text.count(needle) != 1:
             raise ValueError('MacReceiver instrumentation point changed')
         text = text.replace(needle, measurement+'\n                '+needle)
+    if trial60:
+        # Replace only the initial connection's factory in the lab copy.
+        # A resize or video_error must follow the ordinary recovery path.
+        factory = ('encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy, '
+                   'dictionary: dictionary, regions: regions, cadence: cadence)')
+        if text.count(factory) != 2:
+            raise ValueError('MacReceiver video connection setup changed')
+        text = text.replace(factory, factory[:-1] + ', submitVideo: LabVideo.submit)', 1)
     # Wake delay includes the handoff back to the receiver's main actor.
     sleep = 'try await self.pace(current, nanoseconds: nanos)'
     if text.count(sleep) != 1:

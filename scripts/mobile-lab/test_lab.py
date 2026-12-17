@@ -65,6 +65,21 @@ class Measurements(unittest.TestCase):
         self.assertEqual(result['peak_down_kB_s'], 724)
         self.assertEqual(result['first_capture_decode_ms'], 20)
         self.assertEqual(result['startup_max_decode_gap_ms'], 250)
+
+        def verify_drop(h, scene='full60'):
+            return motion_window(scene, h, client, down, up, begin=2, end=4, drop_one=True)
+        one = dict(host, video_skips=1, first_skip_after=1, keyframes=[1], copies=[])
+        self.assertEqual(verify_drop(one)['forced_video_skip'], 1)
+        self.assertNotIn('forced_video_skip', check(one))
+        with self.assertRaises(ValueError):
+            verify_drop(one, 'drag60')
+        for invalid in [dict(video_skips=0), dict(video_skips=2), dict(first_skip_after=2),
+                        dict(fallback=True), dict(keyframes=[1, 2]), dict(keyframes=[]),
+                        dict(receipts=host['receipts'][2:]),
+                        dict(packets=[host['packets'][0], (times[1], 500, 'V')] + host['packets'][2:])]:
+            with self.assertRaises(ValueError):
+                verify_drop(dict(one, **invalid))
+
         self.assertEqual(result['session_peak_down_kB_s'], 724)
         leading = check(d=[(9.97, 850000)] + down)
         self.assertEqual(leading['session_peak_down_kB_s'], 854)
@@ -222,6 +237,12 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 acknowledge(pending, stale, 13.6)
         self.assertEqual(pending, {11: 13.4})
+
+    def test_single_drop_disallows_unrelated_scenes_and_prepared_sources_before_boot(self):
+        from run import run
+        for action, prepared in [('new', False), ('link', False), ('drag60', False), ('full60', True)]:
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, 'single encoder skip'):
+                run(None, 'pad', action, prepared=prepared, drop_one=True)
 
     def test_smaller_rasters_require_the_prepared_apple_video_and_matching_receipt(self):
         from run import run, prepared_raster

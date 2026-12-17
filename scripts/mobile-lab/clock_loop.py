@@ -23,7 +23,9 @@ async def finish(process):
         raise
 
 
-async def measure(root, work, scene, regions='off', view=False):
+async def measure(root, work, scene, regions='off', view=False, drop_one=False):
+    if drop_one and scene != 'full60':
+        raise ValueError('A single encoder skip requires full60')
     nonce = str(uuid4())
     window = scene in ('window', 'weak')
     if not window and (regions != 'off' or view):
@@ -33,7 +35,8 @@ async def measure(root, work, scene, regions='off', view=False):
     if regions in ('host', 'both'):
         binary = 'host-regions'
     sink = 'clock-sink-regions' if regions in ('sink', 'both') else 'clock-sink'
-    host = await asyncio.create_subprocess_exec(root/binary, work, scene, nonce)
+    flags = ['--drop-one'] if drop_one else []
+    host = await asyncio.create_subprocess_exec(root/binary, work, scene, nonce, *flags)
     client = None
     try:
         info = await rendezvous(host, work)
@@ -62,7 +65,8 @@ async def measure(root, work, scene, regions='off', view=False):
     elif pointer:
         row = pointer_window(host_data, client_data, link.down.delivered, link.up.delivered)
     elif scene in MOTION:
-        row = motion_window(scene, host_data, client_data, link.down.delivered, link.up.delivered)
+        row = motion_window(scene, host_data, client_data, link.down.delivered, link.up.delivered,
+                            drop_one=drop_one)
     else:
         row = headless_window(scene, host_data, client_data)
     row.update(measurement='mac-headless', ms_rtt=link.rtt, kbps_down=link.kbps,
@@ -76,6 +80,7 @@ if __name__ == '__main__':
     parser.add_argument('scene', choices=('coding', 'source60', 'trial60', 'window', 'weak', 'pointer60', *MOTION))
     parser.add_argument('--regions', choices=('off', 'host', 'sink', 'both'), default='off')
     parser.add_argument('--view', action='store_true')
+    parser.add_argument('--drop-one', action='store_true', help='skip the second full60 encoder tick once')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -83,7 +88,7 @@ if __name__ == '__main__':
         if (folder/'device').exists():
             raise ValueError('Finish the simulator run first')
         with tempfile.TemporaryDirectory(dir=folder, prefix='clock-') as directory:
-            result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view))
+            result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view, args.drop_one))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

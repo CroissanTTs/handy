@@ -21,7 +21,7 @@ public struct MacHostMetrics {
     public private(set) var lastJPEGCharge: TimeInterval?
     public private(set) var lastJPEGBytes = 0, softenedPreviews = 0
     /// Video is included in fullFrames. Report the last encoder's actual acceleration, if available.
-    public private(set) var videoFrames = 0, videoBytes = 0
+    public private(set) var videoFrames = 0, videoBytes = 0, skippedVideoFrames = 0
     public private(set) var hardwareVideo: Bool?
     public private(set) var videoFallback = false
     public private(set) var patches = 0, references = 0
@@ -44,7 +44,7 @@ public struct MacHostMetrics {
     }
 
     mutating func record(_ packet: MacFrameEncoder.Encoded?, began: TimeInterval,
-                         captured: TimeInterval, now: TimeInterval) -> Bool {
+                         captured: TimeInterval, now: TimeInterval, videoDropped: Bool = false) -> Bool {
         if packet?.earlyCursor == true {
             earlyCursorFrames += 1
         } else {
@@ -84,6 +84,8 @@ public struct MacHostMetrics {
             if packet.cursorOnly { cursorFrames += 1 }
             else if packet.isScroll || packet.patches > 0 { tileFrames += 1 }
             else { fullFrames += 1 }
+        } else if videoDropped {
+            skippedVideoFrames += 1
         } else {
             skipped += 1
         }

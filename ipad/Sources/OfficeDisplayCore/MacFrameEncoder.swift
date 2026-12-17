@@ -600,6 +600,7 @@ actor MacFrameEncoder {
     private var tileRunBegan: TimeInterval?
     private var videoScrollCheck: (at: TimeInterval, hold: TimeInterval?)?
     private var videoEncoder: MacVideoEncoder?
+    private let submitVideo: MacVideoEncoder.Submit
     private let cadence: MacStreamCadence
 
     static func strategy(_ requested: PCStrategy, rateKbps: Int) -> PCStrategy {
@@ -607,7 +608,9 @@ actor MacFrameEncoder {
     }
 
     init(rateKbps: Int = 4096, strategy: PCStrategy = .office, dictionary: Bool = false,
-         regions: Bool = false, cadence: MacStreamCadence = .standard) {
+         regions: Bool = false, cadence: MacStreamCadence = .standard,
+         submitVideo: @escaping MacVideoEncoder.Submit = MacVideoEncoder.submit) {
+        self.submitVideo = submitVideo
         self.cadence = cadence
         self.dictionary = dictionary
         if regions && dictionary { regionBasis = PCRegionBasis() }
@@ -1005,6 +1008,9 @@ actor MacFrameEncoder {
                 let picture = try encoder.encode(bitmap.context, area: area)
                 guard picture.body.count + (area == nil ? 24 : 32) <= videoLimit else { throw NeedsDrain() }
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
+            } catch let drop as MacVideoEncoder.Dropped {
+                if !reused { scratch = bitmap }
+                throw drop
             } catch {
                 // VideoToolbox may have advanced even if the outgoing picture did not fit.
                 // Recreate it for a fresh IDR. Never queue or retry the oversized bytes.
@@ -1112,7 +1118,8 @@ actor MacFrameEncoder {
         if startAVC || (previous != nil && min(w, h) >= 64 && (strategy == .video || (strategy == .auto && repeated))) {
             do {
                 let encoder = try videoEncoder ?? MacVideoEncoder(width: w, height: h, rateKbps: rateKbps,
-                                                                  extendedGroup: dictionary, cadence: cadence)
+                                                                  extendedGroup: dictionary, cadence: cadence,
+                                                                  submitFrame: submitVideo)
                 let area = localArea()
                 let picture = try encoder.encode(bitmap.context, area: area)
                 videoEncoder = encoder
@@ -1121,6 +1128,9 @@ actor MacFrameEncoder {
                     patchBudget = min(128 * 1024, max(16 * 1024, picture.body.count))
                 }
                 return packet(.h264, body: picture.body, idr: picture.idr, area: area)
+            } catch let drop as MacVideoEncoder.Dropped {
+                if !reused { scratch = bitmap }
+                throw drop
             } catch {
                 // Never send a later P-picture after dropping a reference, even for an oversized IDR.
                 videoEncoder = nil

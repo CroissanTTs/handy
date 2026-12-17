@@ -1079,6 +1079,13 @@ private final class MacPeer {
             encoded = try await owner.encode(picture, sequence: number, at: captured,
                                              lastInput: lastRepairInterruption, deltaLimit: editLimit ?? frames.deltaLimit,
                                              videoLimit: frames.videoLimit, earlyEdit: editLimit != nil)
+        } catch is MacVideoEncoder.Dropped {
+            guard owner === encoder, !Task.isCancelled, active === current, stage == .stream else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            _ = try frames.skipped(start: started, now: now, videoDropped: true)
+            let report = metrics.record(nil, began: started, captured: captured, now: now, videoDropped: true)
+            if report || metrics.skippedVideoFrames == 1 { event(.metrics(metrics)) }
+            return
         } catch is MacFrameEncoder.NeedsDrain {
             guard owner === encoder, !Task.isCancelled, active === current, stage == .stream else { return }
             if editLimit != nil {

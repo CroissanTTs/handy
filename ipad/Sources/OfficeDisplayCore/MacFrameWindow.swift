@@ -364,7 +364,7 @@ struct MacFrameWindow {
         draining = !pending.isEmpty
     }
 
-    mutating func skipped(start: TimeInterval, now: TimeInterval) throws -> Bool {
+    mutating func skipped(start: TimeInterval, now: TimeInterval, videoDropped: Bool = false) throws -> Bool {
         guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
         nextCursor = nil
         retryAnchor = nil
@@ -374,7 +374,10 @@ struct MacFrameWindow {
         // up to three more ticks. A duplicate never extends this deadline.
         let turning = pipelineVideo && cadence == .smooth && lastPayload == .video &&
             start >= lastStart && start - lastStart < 4 / Double(cadence.rawValue)
-        if moving || turning || (lastChange.map { $0 >= start } ?? false) {
+        // A skipped encode was a changed image. The IDR before it may have
+        // cost more than four ticks. Do not mistake that delay for idle time,
+        // spend credit early or retry at the duplicate-surface deadline.
+        if videoDropped || moving || turning || (lastChange.map { $0 >= start } ?? false) {
             idleStart = nil
             lastChange = nil
             let period = 1 / Double(cadence.rawValue)
@@ -382,12 +385,12 @@ struct MacFrameWindow {
             // earlier read still got the previous surface, sample once at
             // its actual refresh deadline instead of losing a whole tick.
             // Only an already paid, healthy H group can use this retry.
-            let retry = turning && moving && start >= earliest && start - lastStart >= period * 2 / 3
+            let retry = !videoDropped && turning && moving && start >= earliest && start - lastStart >= period * 2 / 3
                 && start < lastStart + period && (videoPaidThrough ?? .infinity) <= start
                 && pending.count <= 2 && pendingBytes <= byteLimit / 2 && lastPresentationDelay < period * 2
             moving = false
             if retry { retryAnchor = earliest }
-            earliest = retry ? lastStart + period : start + period
+            earliest = retry ? lastStart + period : max(earliest, start + period)
             return false
         }
         // A speculative duplicate is not a drain barrier. A fresh surface can

@@ -535,6 +535,52 @@ final class MacFrameWindowTests: XCTestCase {
         XCTAssertFalse(try prepared(video: false, lag: 0.15, bytes: 24).needsPreciseTimer)
     }
 
+    func testEncoderSkipAfterLargeIDRRetainsPacingAndDoesNotEnterIdleWait() throws {
+        for hz in [MacStreamCadence.smooth, .standard] {
+            let tick = 1.0 / Double(hz.rawValue)
+            var w = MacFrameWindow(rateKbps: 4096, pipelineVideo: hz == .smooth, pcTiles: true, cadence: hz)
+            try w.sent(start: 1, now: 1.01, bytes: 51200, delta: false, video: true)
+            _ = w.written(1)
+            _ = try w.acknowledge(1, at: 1.07)
+            XCTAssertGreaterThan(w.remaining(at: 1.07), 0)
+            let start = 1.12
+            XCTAssertEqual(w.remaining(at: start), 0)
+            var duplicate = w
+            XCTAssertFalse(try duplicate.skipped(start: start, now: start + 0.001))
+            XCTAssertTrue(duplicate.idleWait)
+            XCTAssertEqual(duplicate.remaining(at: start), 0.125, accuracy: 0.000001)
+            XCTAssertFalse(try w.skipped(start: start, now: start + 0.001, videoDropped: true))
+            XCTAssertFalse(w.idleWait)
+            XCTAssertEqual(w.sequence, 1)
+            XCTAssertEqual(w.pendingBytes, 0)
+            XCTAssertEqual(w.remaining(at: start), tick, accuracy: 0.000001)
+            try w.sent(start: start + tick, now: start + tick + 0.003, bytes: 4096, delta: false, video: true)
+            XCTAssertEqual(w.sequence, 2)
+            XCTAssertEqual(w.pendingBytes, 4096)
+            _ = w.written(2)
+            if hz == .smooth {
+                let third = start + tick * 2.1
+                XCTAssertFalse(try w.skipped(start: third, now: third + 0.001, videoDropped: true))
+                XCTAssertEqual(w.count, 1)
+                XCTAssertEqual(w.pendingBytes, 4096)
+                XCTAssertEqual(w.sequence, 2)
+                XCTAssertTrue(w.rejectVideo(at: third + 0.002))
+            }
+        }
+    }
+
+    func testEncoderSkipIsNeitherAStillImageNorASentOrRejectedPicture() {
+        var stats = MacHostMetrics(start: 0)
+        _ = stats.record(nil, began: 0.2, captured: 0.21, now: 0.22)
+        XCTAssertTrue(stats.record(nil, began: 1, captured: 1.01, now: 1.02, videoDropped: true))
+        XCTAssertEqual(stats.skipped, 1)
+        XCTAssertEqual(stats.skippedVideoFrames, 1)
+        XCTAssertFalse(stats.videoFallback)
+        XCTAssertEqual(stats.videoFrames, 0)
+        XCTAssertEqual(stats.mediaBytes, 0)
+        XCTAssertEqual(stats.pictureUpdatesPerSecond, 0)
+    }
+
     func testEarlyDuplicateGetsOneRetryAtTheLastVideoPicturesRealDeadline() throws {
         let tick = 1.0 / 60
         func feed(_ video: Bool) throws -> MacFrameWindow {

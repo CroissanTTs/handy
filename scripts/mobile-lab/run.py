@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from bridge import Bridge
 from build import APP, BUNDLE, ROOT, check_output_dir
-from measures import MOTION, SMOOTH, click_delivery, full_video_window, layer_window, live_background, peak_rate, percentile, prepared_source, report, startup_pair, startup_transition, startup_window, validate
+from measures import MOTION, SMOOTH, click_delivery, full_video_window, layer_window, live_background, peak_rate, percentile, prepared_source, report, startup_pair, startup_transition, startup_window, validate, verified_video_skip
 
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
 DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
@@ -243,7 +243,7 @@ def prepared_raster(height, app):
 
 
 async def measure(path, directory, kind, scene, device, *, binary, layers=False, prepared=False,
-                  prepared_height=1080):
+                  prepared_height=1080, drop_one=False):
     nonce = str(uuid4())
     container = Path(sim('get_app_container', device, BUNDLE, 'data'))
     if not container.is_absolute() or device not in container.parts or not container.is_dir():
@@ -251,6 +251,8 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
     tmp = container/'tmp'/nonce
     seconds = CASES[scene][0]
     options = ['--prepared-motion'] if prepared else []
+    if drop_one:
+        options.append('--drop-one')
     if prepared and prepared_height != 1080:
         options.append(str(prepared_height))
     host = await asyncio.create_subprocess_exec(binary, directory, scene, nonce, *options)
@@ -286,10 +288,15 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
     source = prepared_source(scene, prepared, report.get('source_rgb_sha256'))
     if prepared:
         source['raster'] = prepared_raster(prepared_height, app)
+    if drop_one:
+        source.update(verified_video_skip(scene, report, app))
     return {**summary(kind, scene, report, app, link, load(path/'scene.json')), **source}
 
 
-def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, prepared_height=1080):
+def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, prepared_height=1080,
+        drop_one=False):
+    if drop_one and (action != 'full60' or prepared):
+        raise ValueError('A single encoder skip requires the regular full60 source')
     if prepared_height not in (1080, 900, 720) or (prepared_height != 1080 and not prepared):
         raise ValueError('smaller rasters require --prepared-motion with a supported output size')
     if prepared and action != 'full60':
@@ -319,7 +326,8 @@ def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, p
     with tempfile.TemporaryDirectory(dir=path, prefix='run-') as tmp:
         directory = Path(tmp)
         result = asyncio.run(measure(path, directory, kind, action, device, binary=binary,
-                                     layers=layers, prepared=prepared, prepared_height=prepared_height))
+                                     layers=layers, prepared=prepared, prepared_height=prepared_height,
+                                     drop_one=drop_one))
     if host_folder is not None:
         result['alternate_host'] = True
     line = json.dumps(result, ensure_ascii=False)
@@ -335,6 +343,7 @@ if __name__ == '__main__':
     parser.add_argument('kind', choices=DEVICES)
     parser.add_argument('action', choices=['new', 'boot', 'install', *CASES, 'dispose'])
     parser.add_argument('--layers', action='store_true', help='sample layer image identity on a 60 Hz source')
+    parser.add_argument('--drop-one', action='store_true', help='skip the second full60 encoder tick once')
     parser.add_argument('--prepared-height', type=int, choices=(1080, 900, 720), default=1080,
                         help='pre-scale the prepared Apple video before opening the connection')
     parser.add_argument('--prepared-motion', action='store_true', help='use the Windows 16-frame source for full60')
@@ -343,4 +352,5 @@ if __name__ == '__main__':
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         run(check_output_dir(args.path), args.kind, args.action, layers=args.layers,
-            host_folder=args.host_folder, prepared=args.prepared_motion, prepared_height=args.prepared_height)
+            host_folder=args.host_folder, prepared=args.prepared_motion, prepared_height=args.prepared_height,
+            drop_one=args.drop_one)

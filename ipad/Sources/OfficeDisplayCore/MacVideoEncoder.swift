@@ -5,6 +5,10 @@ import VideoToolbox
 
 /// Owned by one MacFrameEncoder. No frame queue or predictor is shared across viewers.
 final class MacVideoEncoder {
+    typealias Submit = (VTCompressionSession, CVImageBuffer, CMTime, CMTime, CFDictionary?,
+                        UnsafeMutablePointer<VTEncodeInfoFlags>?, @escaping VTCompressionOutputHandler) -> OSStatus
+    static let submit: Submit = VTCompressionSessionEncodeFrame
+
     struct Picture {
         let body: Data
         let idr: Bool
@@ -14,20 +18,38 @@ final class MacVideoEncoder {
     // callback before the owning encoder reads the result or submits another image.
     private final class Output: @unchecked Sendable {
         private let lock = NSLock()
-        private var sample: CMSampleBuffer?
-        func store(_ value: CMSampleBuffer) { lock.withLock { sample = value } }
-        func read() -> CMSampleBuffer? { lock.withLock { sample } }
+        private var result: Result<CMSampleBuffer?, PCDecoder.Failure>?
+
+        func store(_ status: OSStatus, _ flags: VTEncodeInfoFlags, _ sample: CMSampleBuffer?) {
+            lock.withLock {
+                // Only a single, successful drop with no output can leave the
+                // predictor intact. A missing or contradictory result is unsafe.
+                guard result == nil, status == noErr else { result = .failure(.video); return }
+                switch (flags.contains(.frameDropped), sample) {
+                case (true, nil): result = .success(nil)
+                case (false, let sample?): result = .success(sample)
+                default: result = .failure(.video)
+                }
+            }
+        }
+
+        func read() throws -> CMSampleBuffer? {
+            try lock.withLock { try (result ?? .failure(.video)).get() }
+        }
     }
 
     private let session: VTCompressionSession
+    private let submitFrame: Submit
     private let width, height, limit: Int
     private var index: Int64 = 0
+    private var canSkip = false
     private let fps: Int
     private static let invalid = PCDecoder.Failure.video
     let hardware: Bool?
 
     init(width: Int, height: Int, rateKbps: Int, extendedGroup: Bool = false,
-         cadence: MacStreamCadence = .standard) throws {
+         cadence: MacStreamCadence = .standard, submitFrame: @escaping Submit = MacVideoEncoder.submit) throws {
+        self.submitFrame = submitFrame
         fps = cadence.rawValue
         self.width = width
         self.height = height
@@ -132,6 +154,9 @@ final class MacVideoEncoder {
         return value
     }
 
+    /// Skip one encoder tick without advancing the wire sequence.
+    struct Dropped: Error {}
+
     func encode(_ bitmap: CGContext, area: PCRegion? = nil) throws -> Picture {
         // The region header needs eight additional bytes. A padded picture
         // that cannot fit must be discarded, never relabelled as full H1.
@@ -139,13 +164,21 @@ final class MacVideoEncoder {
         let output = Output()
         let time = CMTime(value: index, timescale: Int32(fps))
         let force = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
-        let status = VTCompressionSessionEncodeFrame(session, imageBuffer: try buffer(bitmap, area: area),
-            presentationTimeStamp: time, duration: CMTime(value: 1, timescale: time.timescale),
-            frameProperties: index == 0 ? force : nil, infoFlagsOut: nil) { status, flags, sample in
-                if status == noErr, !flags.contains(.frameDropped), let sample { output.store(sample) }
+        let status = submitFrame(session, try buffer(bitmap, area: area), time,
+            CMTime(value: 1, timescale: time.timescale), index == 0 ? force : nil, nil) { status, flags, sample in
+                output.store(status, flags, sample)
             }
-        guard status == noErr, VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) == noErr,
-              let sample = output.read(), CMSampleBufferGetNumSamples(sample) == 1,
+        guard status == noErr,
+              VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) == noErr
+        else { throw Self.invalid }
+        guard let sample = try output.read() else {
+            // Never wait indefinitely for a first picture or a stalled encoder.
+            guard canSkip else { throw Self.invalid }
+            canSkip = false
+            index += 1
+            throw Dropped()
+        }
+        guard CMSampleBufferGetNumSamples(sample) == 1,
               let format = CMSampleBufferGetFormatDescription(sample),
               let block = CMSampleBufferGetDataBuffer(sample) else { throw Self.invalid }
         let size = CMBlockBufferGetDataLength(block)
@@ -167,6 +200,7 @@ final class MacVideoEncoder {
         let sps = try parameter(0), pps = try parameter(1)
         let picture = try Self.annexB(data, length: Int(length), sps: sps, pps: pps, limit: limit)
         guard index > 0 || picture.idr else { throw Self.invalid }
+        canSkip = true
         index += 1
         return picture
     }

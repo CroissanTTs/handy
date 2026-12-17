@@ -1,5 +1,26 @@
 #if os(macOS)
 import Foundation
+import VideoToolbox
+
+#if HANDY_SMOOTH_LAB
+enum LabVideo {
+    // Submit all real pictures to the usual encoder except for the second
+    // tick of the first full-screen video. The normal receiver handles its
+    // completion, presentation ACKs, retries and bandwidth unchanged.
+    static let submit: MacVideoEncoder.Submit = {
+        guard CommandLine.arguments.last == "--drop-one" else { return MacVideoEncoder.submit }
+        var injected = false // One synthetic connection, one encoder owner at a time.
+        return { session, buffer, time, duration, props, info, done in
+            if !injected && time.value == 1 {
+                injected = true
+                done(noErr, .frameDropped, nil)
+                return noErr
+            }
+            return MacVideoEncoder.submit(session, buffer, time, duration, props, info, done)
+        }
+    }()
+}
+#endif
 
 // Linked only into the lab's copy of the Swift receiver. Capture sizes and
 // timestamps on successful Network.framework write completion, never payloads.
@@ -54,6 +75,7 @@ private final class HostProbe {
     var pressed: Int?
     var reviews = 0, pairs = 0, streams = 0, texts = 0, clicks = 0, incorrect = 0
     var peak = 0, repairs = 0, skipped = 0
+    var videoSkips = 0, firstSkipAfter = 0
     var fallback = false
     var hardware: Bool?
     var applied: [[Double]] = []
@@ -131,6 +153,8 @@ private final class HostProbe {
         case .metrics(let m):
             peak = max(peak, m.peakPendingFrames)
             skipped = max(skipped, m.skipped)
+            if videoSkips == 0 && m.skippedVideoFrames > 0 { firstSkipAfter = m.videoFrames }
+            videoSkips = max(videoSkips, m.skippedVideoFrames)
             repairs = max(repairs, m.repairFrames)
             if let h = m.hardwareVideo { hardware = h }
             fallback = fallback || m.videoFallback
@@ -148,6 +172,7 @@ private final class HostProbe {
             "source_hz": pictures.sourceHz, "fps_limit": cadence.rawValue,
             "times": PacketProbe.times, "sleeps": PacketProbe.sleeps, "refresh": PacketProbe.refresh,
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,
+            "video_skips": videoSkips, "first_skip_after": firstSkipAfter,
             "incorrect": incorrect, "peak": peak, "skipped": skipped, "repairs": repairs, "fallback": fallback]
         if let digest = pictures.preparedDigest { data["source_rgb_sha256"] = digest }
         if let hardware { data["hardware"] = hardware }
@@ -160,11 +185,12 @@ private final class HostProbe {
 enum MobileLabHost {
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
-        guard args.count == 4 || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
+        let dropOne = args.count == 5 && args[2] == "full60" && args[4] == "--drop-one"
+        guard args.count == 4 || dropOne || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
               UUID(uuidString: args[3]) != nil else { throw LabError.invalid }
         let dir = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try HostProbe(dir, args[2], args[3])
-        if args.count >= 5 {
+        if args.count >= 5 && !dropOne {
             try host.pictures.prepareMotion(height: args.count == 6 ? Int(args[5]) ?? 0 : 1080)
         }
         try host.start()

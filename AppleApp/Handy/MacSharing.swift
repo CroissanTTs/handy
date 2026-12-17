@@ -1077,6 +1077,9 @@ private struct SenderMetrics: View {
                 let encoder = value.hardwareVideo.map { $0 ? "硬件" : "软件" } ?? "未识别"
                 LabeledContent("其中 H.264", value: "\(value.videoFrames) 帧 · \(number(Double(value.videoBytes) / 1024)) KiB · \(encoder)编码")
             }
+            if value.skippedVideoFrames > 0 {
+                LabeledContent("编码器单次跳帧", value: "\(value.skippedVideoFrames) 次")
+            }
             if value.videoFallback {
                 Text("本次连接已停用视频编码，继续发送 JPEG 和无损图块。").font(.caption)
             }

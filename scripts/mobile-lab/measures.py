@@ -436,7 +436,18 @@ def pointer_window(host, client, down, up, begin=2, end=18):
     return row
 
 
-def motion_window(scene, host, client, down, up, begin=2, end=18):
+def verified_video_skip(scene, host, client):
+    """Require the receiver and the sender to agree on both sides of the skipped tick."""
+    if (scene != 'full60' or host.get('video_skips') != 1 or host.get('first_skip_after') != 1
+            or host['fallback'] or client.get('fallback')
+            or [packet[2] for packet in host['packets'][:2]] != ['H', 'H']
+            or 1 not in host.get('keyframes', ()) or 2 in host['keyframes']
+            or client['sequences'][:2] != [1, 2] or [n for n, _ in host['receipts'][:2]] != [1, 2]):
+        raise ValueError('expected one encoder skip between the first IDR and a decoded P-picture')
+    return {'forced_video_skip': 1}
+
+
+def motion_window(scene, host, client, down, up, begin=2, end=18, *, drop_one=False):
     """Same 1080p window for encrypted traffic and frame timing, without a UI."""
     if (scene not in MOTION or host['fps_limit'] != 60
             or host['source_hz'] != 60 or end - begin < 1 or client['split'] is not True
@@ -448,6 +459,8 @@ def motion_window(scene, host, client, down, up, begin=2, end=18):
     lo, hi = packets[0][0] + begin, packets[0][0] + end
     if not row['accepted_s'] or not row['pixels_s'] or row['cursor'] or (scene == 'full60' and not row['video']):
         raise ValueError('no motion in the selected interval')
+    if drop_one:
+        row.update(verified_video_skip(scene, host, client))
 
     def ordered(ids):
         return all(isinstance(n, (int, float)) and n == i for i, n in enumerate(ids, 1))

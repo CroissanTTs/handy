@@ -1,8 +1,128 @@
 #if os(macOS)
+import VideoToolbox
 import XCTest
 @testable import OfficeDisplayCore
 
 final class MacVideoEncoderTests: XCTestCase {
+    // Exercise the real session and codec while controlling one completion.
+    private func skipping(_ times: Set<Int64>) -> MacVideoEncoder.Submit {
+        { session, buffer, time, duration, properties, info, callback in
+            guard times.contains(time.value) else {
+                return MacVideoEncoder.submit(session, buffer, time, duration, properties, info, callback)
+            }
+            callback(noErr, [.frameDropped], nil)
+            return noErr
+        }
+    }
+
+    private func expectDrop(_ encoder: MacFrameEncoder, _ picture: HostPicture, sequence: UInt32,
+                            at time: TimeInterval, pending: Bool = false) async throws {
+        do {
+            _ = try await encoder.encode(picture, sequence: sequence, at: time, deltaLimit: pending ? 24_576 : nil,
+                                         videoLimit: pending ? 60_000 : nil)
+            XCTFail("An isolated non-error drop must preserve motion without sending a frame")
+        } catch is MacVideoEncoder.Dropped {}
+    }
+
+    func testIsolatedVideoDropKeepsLastSentPixelsSequenceAndPredictor() async throws {
+        for pending in [false, true] {
+            let encoder = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth,
+                                          submitVideo: skipping([1]))
+            let decoder = PCDecoder(dictionary: true)
+            for step in 0...2 {
+                let packet = try await encoder.encode(MacTestPicture.motion(step), sequence: UInt32(step + 1),
+                                                      at: Double(step) / 60)
+                let frame = try XCTUnwrap(packet)
+                let expected: OfficeWire.Kind = step == 2 ? .h264 : .visual
+                XCTAssertEqual(frame.wire[4], expected.rawValue)
+                _ = try XCTUnwrap(decoder.decode(expected, frame.wire.dropFirst(5)))
+            }
+            let update = try MacTestPicture.motion(3)
+            try await expectDrop(encoder, update, sequence: 4, at: 3.0 / 60, pending: pending)
+            // The capture can be identical to the skipped one on the next tick.
+            let retried = try await encoder.encode(update, sequence: 4, at: 4.0 / 60,
+                                                    deltaLimit: pending ? 24_576 : nil,
+                                                    videoLimit: pending ? 60_000 : nil)
+            let frame = try XCTUnwrap(retried)
+            XCTAssertTrue(frame.isVideo)
+            XCTAssertFalse(frame.videoFailed)
+            XCTAssertEqual(frame.wire[6], 2, "Keep the last transmitted IDR")
+            XCTAssertEqual(try decoder.decode(.h264, frame.wire.dropFirst(5))?.sequence, 4)
+        }
+    }
+
+    func testInitialAndConsecutiveVideoDropsStillFallBack() async throws {
+        for times: Set<Int64> in [[0], [1, 2]] {
+            let encoder = MacFrameEncoder(strategy: .video, submitVideo: skipping(times))
+            _ = try await encoder.encode(MacTestPicture.motion(0), sequence: 1, at: 0)
+            let first = try await encoder.encode(MacTestPicture.motion(1), sequence: 2, at: 0.05)
+            var fallback = first
+            if !times.contains(0) {
+                XCTAssertTrue(first?.isVideo == true)
+                try await expectDrop(encoder, MacTestPicture.motion(2), sequence: 3, at: 0.1)
+                fallback = try await encoder.encode(MacTestPicture.motion(3), sequence: 3, at: 0.15)
+            }
+            let frame = try XCTUnwrap(fallback)
+            XCTAssertTrue(frame.videoFailed)
+            XCTAssertNotNil(frame.jpegCharge)
+            let next = try await encoder.encode(MacTestPicture.motion(4), sequence: times.contains(0) ? 3 : 4, at: 0.2)
+            XCTAssertNotNil(next?.jpegCharge)
+        }
+    }
+
+    func testAmbiguousOrFailedVideoCompletionStillDisablesVideo() async throws {
+        enum Fault: CaseIterable { case missing, noSample, duplicate, error, submitError, sampleAndDrop }
+        for fault in Fault.allCases {
+            let encoder = MacFrameEncoder(strategy: .video) { session, buffer, time, duration, props, info, done in
+                guard time.value == 1 else {
+                    return MacVideoEncoder.submit(session, buffer, time, duration, props, info, done)
+                }
+                switch fault {
+                case .missing: break
+                case .noSample: done(noErr, [], nil)
+                case .duplicate:
+                    done(noErr, .frameDropped, nil)
+                    done(noErr, .frameDropped, nil)
+                case .error: done(kVTVideoEncoderMalfunctionErr, .frameDropped, nil)
+                case .submitError:
+                    done(noErr, .frameDropped, nil)
+                    return kVTVideoEncoderMalfunctionErr
+                case .sampleAndDrop:
+                    return MacVideoEncoder.submit(session, buffer, time, duration, props, info) { status, flags, sample in
+                        done(status, flags.union(.frameDropped), sample)
+                    }
+                }
+                return noErr
+            }
+            _ = try await encoder.encode(MacTestPicture.motion(0), sequence: 1, at: 0)
+            let first = try await encoder.encode(MacTestPicture.motion(1), sequence: 2, at: 0.05)
+            XCTAssertTrue(first?.isVideo == true)
+            let failed = try await encoder.encode(MacTestPicture.motion(2), sequence: 3, at: 0.1)
+            XCTAssertTrue(failed?.videoFailed == true, "\(fault)")
+            XCTAssertNotNil(failed?.jpegCharge, "\(fault)")
+            let next = try await encoder.encode(MacTestPicture.motion(3), sequence: 4, at: 0.15)
+            XCTAssertNotNil(next?.jpegCharge, "\(fault)")
+        }
+    }
+
+    func testRepeatedDropWhileVideoPendingDrainsAndRestartsWithIDR() async throws {
+        let encoder = MacFrameEncoder(strategy: .video, submitVideo: skipping([1, 2]))
+        _ = try await encoder.encode(MacTestPicture.motion(0), sequence: 1, at: 0)
+        let first = try await encoder.encode(MacTestPicture.motion(1), sequence: 2, at: 0.05)
+        XCTAssertTrue(first?.isVideo == true)
+        try await expectDrop(encoder, MacTestPicture.motion(2), sequence: 3, at: 0.1, pending: true)
+        do {
+            _ = try await encoder.encode(MacTestPicture.motion(3), sequence: 3, at: 0.15,
+                                         deltaLimit: 24_576, videoLimit: 60_000)
+            XCTFail("Repeated drops must wait for the pending ACK")
+        } catch is MacFrameEncoder.NeedsDrain {}
+        let retry = try await encoder.encode(MacTestPicture.motion(3), sequence: 3, at: 0.20)
+        let fresh = try XCTUnwrap(retry)
+        XCTAssertTrue(fresh.isVideo)
+        XCTAssertEqual(fresh.wire[6], 3)
+        XCTAssertEqual(try PCDecoder().decode(.h264, fresh.wire.dropFirst(5))?.sequence, 3)
+    }
+
     private func pixels(_ image: CGImage) throws -> Data {
         let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         let canvas = try XCTUnwrap(CGContext(data: nil, width: image.width, height: image.height,
