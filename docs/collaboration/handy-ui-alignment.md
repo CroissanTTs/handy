@@ -15,6 +15,37 @@ iPad 默认采用右侧竖条，点「更多 → 使用顶部工具栏」可以�
 
 设计参考来自 [ToDesk 悬浮菜单](https://www.todesk.com/faq/22.html)、[按目标系统区分快捷键](https://www.todesk.com/helpcenter/solo-427.html)和 [UU 远程的移动输入说明](https://apps.apple.com/cn/app/id1642306791)。Handy 使用自己的图标、布局和授权流程。对照入口见[验收页](handy-device-check.html#apple55-pad)。
 
+### 在 Windows 或 Mac 试用 iPad 控件
+
+[原型源码](../../scripts/ipad-preview/)沿用共用设计的图标、色彩与示例素材。三种方案都能切换横竖屏和 Mac、Windows 键位。A 与构建 55 的操作入口最接近。B、C 及布局调节供评审，尚未定稿。
+
+| 方案 | 收起状态 | 重点对照 |
+| --- | --- | --- |
+| A 贴边条 | 右侧一个把手 | 竖排工具是否易于触达，收起后是否遮挡远程桌面 |
+| B 拇指菜单 | 右侧一个把手 | 大按钮能否减少误触，展开后占用多少画面 |
+| C 双键 | 输入与鼠标常驻 | 频繁切换键盘时能少点几次，横竖屏展开位置是否顺手 |
+
+取 Apple 分支中的源码，并确保本机 Git 对象中有 [Windows RC 8 设计素材](https://github.com/CroissanTTs/handy/tree/50259b0c21196b5fe7254b344d74e54652e29d0b/docs/handy-design)。在仓库根目录执行以下任一命令。生成过程读取固定 Git 版本，使用 Python 标准库，在本地打包。已有同名文件内容不一致时可用 `--name Handy-iPad-Review.html` 单独输出。
+
+```powershell
+py -3 scripts/ipad-preview/build.py
+```
+
+```sh
+nice -n 19 python3 -I -B scripts/ipad-preview/build.py
+```
+
+在浏览器打开 `build/Handy-iPad-Prototype.html`。信号、流量与桌面内容都是样例。原型不会连接设备、读取剪贴板、请求麦克风或读取传感器。选择「保存布局」后，浏览器只保留一套布局参数。浏览器存储不可用时仅在本页暂存。点「写意见」填写说明，点「复制方案和意见」取得当前布局、快捷键顺序与意见。标注和意见在关闭或刷新后清除。不要填写真实地址、口令、设备身份和私人内容。
+
+Mac 可选用以下两条命令依次生成带「对照 55」的本机版。第一条用 Catalyst 渲染合成桌面，需要本机 Xcode，无需连接 iPad。仅使用新的本地测试输出目录。第二条只读取其中三种状态各两种方向的图。点图写意见，返回后复制可带上状态、方向及图内相对位置。请勿上传生成的页面或对照图。
+
+```sh
+nice -n 19 python3 -B scripts/check-mobile-layout.py --tablet-only --home-samples .tmp/ipad-preview-samples
+nice -n 19 python3 -I -B scripts/ipad-preview/build.py --samples .tmp/ipad-preview-samples --name Handy-iPad-Native.html
+```
+
+可单独运行 `python3 -I -B scripts/ipad-preview/test_build.py` 核对打包。已有 Playwright Core 和本机 Chromium 时，可对普通版运行 `node scripts/ipad-preview/check.cjs`。本机对照版用 `node scripts/ipad-preview/check.cjs build/Handy-iPad-Native.html --native`。Mac 上命令前加 `nice -n 19`，每次只执行一项。
+
 ## Mac 54 与原生 iPad 53
 
 Mac 54 将共享设计中的 Handy 图标写入应用包声明。程序坞和访达使用彩色图标，系统菜单栏使用同一标记的单色版本。点主窗口右上角「收起到菜单栏」保持接收，再从菜单栏选择「显示 Handy」。待核对的连接请求回到主窗口，菜单栏只显示状态并提供停止与退出。窗口缩放、会话全屏和收起主窗口分开操作。用[移动 53 与 Mac 54](handy-device-check.html#apple53mac54-pad)分别记录图标、恢复窗口和真实接收的结果。
