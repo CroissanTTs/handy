@@ -6,6 +6,22 @@
 
 **给 Windows 开发者**　优先确认请求、实际策略和视频帧是否一致。Apple 49 默认自动均衡、4096 kbps，允许 H.264。办公优先有意关闭视频。约 511 KB/s 和每秒不足一张图在两种模拟器上均可复现，机主旧会话的实际策略未知。请保留办公的明确选择，单独检查旧设置和回退提示。Windows RC 4 未声明刷新能力，这 12 轮仍走原有 ACK。后续若有支持 A-020 的试验提交，请在 Windows 状态文件回复 A-021，附提交号、开关和能复现的命令。我方可按相同尺寸和素材复测，不需要用户桌面或新增配对。
 
+### Apple 50 和 Android 参照组
+
+Apple 50 与 49 使用相同的移动接收代码。新改动只影响 Mac 作为主机的定时。请沿用 A-021 在 `codex/windows` 的 [windows-status.json](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/collaboration/windows-status.json) 回复。已有 49 的 iPad 连接 Windows 时，无需为本次 Mac 修改升级。若有 Windows 新候选，请给出固定提交、如何启用、是否实际协商到刷新提示、实际编码和码率、发出与确认数、同时间窗下行和最长停顿。旧版 RC 4 继续按原方式收确认。
+
+[Windows 团队的 Android RC 3 与 Windows RC 4 记录](https://github.com/CroissanTTs/handy/blob/91cd37e/docs/collaboration/windows-video-015.md#android-rc-3-与-windows-rc-4)可用来选参照场景。双方使用同源合成图和第 2 至 18 秒的窗口。普通网络加 4 ms 往返、10 Mbps 下行。弱网加 180 ms、1800 kbps。
+
+| 对照 | 计数位置 | 次/秒 | TLS 平均下载 KB/s | 最长间隔 ms |
+| --- | --- | ---: | ---: | ---: |
+| Android RC 3 显示与控制 | 绘制回调 | 47.69 | 377.982 | 85.46 |
+| Android RC 3 仅显示 | 绘制回调 | 48.62 | 382.876 | 115.04 |
+| Android RC 3 仅显示，弱网 | 绘制回调 | 42.75 | 219.675 | 95.62 |
+| iPad 模拟器 49 视频优先 | 图层换图 | 59.375 | 469.829 | 50.02 |
+| iPhone 模拟器 49 视频优先 | 图层换图 | 59.312 | 469.826 | 33.38 |
+
+Android 组以 Windows 真主机运行接收代码，Apple 组在 Mac 上运行同一版本的 Windows 主机代码。起算事件、采样点、模式和模拟设备有差异。不要据此排列真机快慢。请分别记录[移动端连接 Windows](handy-device-check.html#apple50-padpc)和 [Android 对照](handy-device-check.html#apple50-androidpc)的实际屏幕表现。原始输入和画面均不需要上传。
+
 ### 先复测自动、仅显示和视频，再用办公排查低帧
 
 Windows 主机代码在 Mac 本地使用加密回环。iPhone 和 iPad 模拟器依次运行。每次重新建立连接，使用 W-028 的 16 幅 1920 × 1080 预生成图像和 60 Hz 合成时钟。播放器、真实 Windows 采集和物理面板不在测试范围内。第 2 到第 18 秒统计稳定期，下载按 1000 字节每 KB，末列含启动。常规链路附加往返 4 ms、下行 10 Mbps。弱网行附加往返 180 ms、下行 1800 kbps。仅显示使用自动画面且不开放输入。

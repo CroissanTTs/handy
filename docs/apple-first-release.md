@@ -14,6 +14,16 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
 
+## 构建 50
+
+先更新 Mac。保留原客户端可以单独比较发送端。移动 47 需手选「自动」和 4096 kbps，移动 49 和 50 默认用「自动均衡」。Mac 选「最高 1080p」和 60 帧上限。核对实际发出的宽高，系统显示比例无需调整。Mac 标准版最低 13.0，离线语音版最低 13.4。两种移动包均支持 iOS 和 iPadOS 15.0 起的设备。
+
+构建 50 沿用 49 的界面、移动接收代码与协议。Mac 对连续指针和小范围滚动收紧了下一次发送的等候时间。只在协商分路、60 帧、至少 4096 kbps、上一次确认延迟短且队列轻时生效。首次整图、静止桌面、积压和慢连接仍按原策略等待。
+
+- [移动 47 与 Mac 50](collaboration/handy-device-check.html#apple47mac50-pad)和[移动 49 与 Mac 50](collaboration/handy-device-check.html#apple49mac50-pad)分开存。升级两端后用 [iPad](collaboration/handy-device-check.html#apple50-pad)、[iPhone](collaboration/handy-device-check.html#apple50-phone)和 [Android](collaboration/handy-device-check.html#apple50-androidmac)核对四角、清晰度、连续滚动、拖动和全屏视频。
+- [iPad 连接 Windows](collaboration/handy-device-check.html#apple50-padpc)时无需经由 Mac。按 [A-021](collaboration/apple-windows-video.md)先核对画面策略及主机实际回报，再比自动、视频与办公。
+- [构建 50 对照结果](apple-mobile-acceptance.md#构建-50-的发送与换图)和[逐轮数据](benchmarks/apple-mac-clock-50.json)仅覆盖合成回环。实机 60 Hz、每秒总下载低于 700 KB、操作回显低于 30 ms 仍需在同一时段测量。
+
 ## 构建 49
 
 **本轮范围。** Mac 按 Windows 端的功能与协议适配。Windows 团队主导桌面界面设计。Mac 主屏共享默认最高 1080p、60 帧/秒，连续采集只保留最新待处理画面。用户可以改回 30 帧/秒或原始像素。控制端默认使用自动档与 4096 kbps。Mac 上叫「自动平衡」，iPhone 和 iPad 上叫「自动均衡」，已经协商视频和在线调整时可切换画面策略。

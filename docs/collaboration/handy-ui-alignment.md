@@ -1,4 +1,10 @@
-# Handy 跨端界面联合评审 · 第 8 稿
+# Handy 跨端界面联合评审 · 第 9 稿
+
+## 构建 50 的复测入口
+
+Apple 50 只改动 Mac 发送小幅更新时的定时。以下界面、手势和画面策略继续适用。模拟器回环和实机记录分开。验收单保留 49 的模拟器数值并标注版本。Windows 和 Android 版本均未变化时，两者之间的同一组对照记录继续共用。
+
+[Mac 到 iPad](handy-device-check.html#apple50-pad) · [Mac 到 iPhone](handy-device-check.html#apple50-phone) · [Mac 到 Android](handy-device-check.html#apple50-androidmac) · [Windows 到 iPad](handy-device-check.html#apple50-padpc) · [Windows 到 iPhone](handy-device-check.html#apple50-phonepc) · [双向 PC](handy-device-check.html#apple50-macpc)
 
 ## 构建 49 的功能对照
 
