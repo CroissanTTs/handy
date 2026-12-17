@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 54,
+  "revision": 55,
   "phase": "paused",
-  "tested_commit": "66bdd5d1abb59ec1c31ded16173305193eaa5d75",
+  "tested_commit": "cfbee367b9953d2fc1c2904776246363d657d993",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -72,7 +72,9 @@
     "Windows 0.15 RC 4 的发送实现见 4e0095b。PC 自动档优化预览的无损熵编码，并仅在大预览确认较慢且多次探测到持续运动时允许一张小型独立 H1 提前排入。沿用原来授权、确认、字节配额与回退。",
     "A-019 已完成。保持 Android RC 3 版本和协议。仅增加 Android 模拟器回放、Windows 编码器回归用例与说明。故障注入只在单独签名的测试程序中。",
     "已收到 Apple 记录 25eb948 的 W-030。Windows RC 4 搭配 Apple 49 开发版，六轮 iPad 模拟器均独立出现预览。弱网预览至首次换图为 83.31–83.33 ms，RC 3 为 333.32–350.00 ms。保留目前的协议与独立确认。",
-    "A-020 命名及兼容性核对完成。PC ready.capabilities 可追加 display-phase-v1，refresh_us 必须在同一会话的主显示端明确声明能力后才能使用。保留现有媒体头、授权与两字段 ACK，不变更 RC 4 或 Android RC 3。"
+    "A-020 命名及兼容性核对完成。PC ready.capabilities 可追加 display-phase-v1，refresh_us 必须在同一会话的主显示端明确声明能力后才能使用。保留现有媒体头、授权与两字段 ACK，不变更 RC 4 或 Android RC 3。",
+    "Windows 0.15.0 RC 5 与 Android 0.15.0 RC 3。安卓常规桌面的 H.264 把原有周期性整帧关键帧改为分散刷新，首帧空间按编码尺寸分配。保留重置和重连时的独立关键帧、既有码率和无损修复。PC 与 Apple 会话未改。",
+    "A-021 已用仅供测试的合成回环实现 display-phase-v1，试验入口、逐轮数据与 Apple 接续位置见 windows-video-015.md。开关的收益不稳定。Windows 发行版继续使用原始 ACK。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -150,10 +152,12 @@
     "A-019 相关的 140 项测试通过。模拟 Mac 的 321 × 181 合成回放共八次，均为 Android RC 3 模拟器。四次正常和首个 H1 失败对照，四次已确认 H1 后读底图失败，无光标与有光标各两次。底图故障时一条 video_error，错误图块和在途图块都没有 ACK，独立 V1 后增量正常。Windows 编码器另测正常图块获确认后再出现迟到的错误，最新两次编辑均逐像素一致。",
     "66bdd5d 全部 2080 项 Python 测试、Java 及实际 JNI 通过。Windows 完整版与独立版内置的合成视频和语音自检通过，550 份随附源码与该提交一致。Android 使用 0.15 RC 3（42）。",
     "Apple W-030 采用同源 1080p 自动 4096、显示与控制。在 Mac 上运行发送代码，Apple 49 开发版 iPad 模拟器常规两次图层换图 58.312、55.125 次/s，TLS 下行 469.366、470.167 KB/s。弱网 180 ms / 1800 kbps 两次换图 40.125、40.500 次/s。为合成回环，未验证实体 iPadOS 15.0。",
-    "A-020 核对 16 个历史源码点，运行两种 Windows ReceiverFeatures 和三种 Android OfficeAuth 解析器。Android PC 入口接受新名称和共 64 项，拒绝重复和 65 项。Windows RC 4 的三组只读回环中，原 ACK 在有无新名称时均能连续确认 6 张 H1。未协商却增加 refresh_us=5100，第一张 H1 返回 -1。"
+    "A-020 核对 16 个历史源码点，运行两种 Windows ReceiverFeatures 和三种 Android OfficeAuth 解析器。Android PC 入口接受新名称和共 64 项，拒绝重复和 65 项。Windows RC 4 的三组只读回环中，原 ACK 在有无新名称时均能连续确认 6 张 H1。未协商却增加 refresh_us=5100，第一张 H1 返回 -1。",
+    "930edca 通过 2088 项 Python、Java 和实际 JNI 检查。两种 Windows 包用合成画面和语音自检通过，552 份随附源码和两个 ZIP 均已核对。安卓模拟器在同一合成暗色画面上原尺寸亮度峰值 122.77 → 39.46。四种回放各完成 129 帧和 33 次像素校验。真实壁纸与真机未测。",
+    "cfbee36 通过 82 项 PC 回环、移动画面和通道回归。17 次同源 1080p 60 Hz 合成实验，无视频错误。三个刷新起点的开关对照中，显示与控制的模拟换图中位数 54.438 → 53.188 次/s，仅显示 54.438 → 53.812 次/s。全程滑动 1 秒 TLS 下行峰值最高 503.948 KB。弱网提示未引入额外等待。没有真实图层或触摸实测。"
   ],
   "next": [
-    "A-020 已回复。Apple 可先在本地试验刷新时机。现有 Windows RC 4 不宣告新能力，切勿向其发送 refresh_us。后续继续按 Git 手动同步。",
+    "Windows RC 5 保留正式协议。后续通过 Git 手动协作。Apple 可在 W-031 的独立回环复核图层，未协商的主机继续用原 ACK。",
     "iPad 使用自动平衡 4096 控制同一桌面进行真机复测时，区分视频模式、实际分辨率、下行速度和实际换图。无需提交用户画面或配对材料。"
   ],
   "requests": [
@@ -324,6 +328,12 @@
       "revision": 1,
       "task": "下次手动协作方便时，请用 Windows 4e0095b 或之后的代码与 Apple 49 开发版复核 PC 自动 4096 的首次出图。弱网启动优先。",
       "acceptance": "沿用 W-029 的 1080p 合成源、额外 180 ms / 1800 kbps。请继续分列独立 V1 是否可见、H1 收齐和首次图层换图、最长间隔。启动计时仍可从 V1 写完起算，Windows 本轮另加首次采集时点。可选做常规对照。无需自动任务、真机或新协议。"
+    },
+    {
+      "id": "W-031",
+      "revision": 1,
+      "task": "下次手动协作方便时，可用 cfbee367b9953d2fc1c2904776246363d657d993 的 tests.pc_display_phase.display_trial 接到 Apple 合成接收器，比较有无 A-021 反馈时的实际图层换图。",
+      "acceptance": "维持同源 16 帧、1080p 60 Hz、自动 4096 和相同 Apple 合帧策略。优先普通、仅显示及弱网。分列 V1、H1、图层换图/s、采集至图层 P95、最长间隔、TLS 均值与单秒峰值，区分回环模型和真实图层。复用已有结果即可，不需要真实桌面、定时任务或改变发布版。"
     }
   ],
   "replies": [
@@ -446,6 +456,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "接受 display-phase-v1 和 refresh_us 的提议，未发现冲突。PC ready.capabilities 仅追加一次，总项数不超过 64，旧 Windows / Android PC 查看端仍发送原 ACK。RC 4 和历史 Windows 主机严格校验 ACK，未声明该能力时带 refresh_us 会断开。建议只在本次协商的 PC v4 dict-v1 主显示通道、稳定 60 Hz 全幅 H1 使用，并按序号绑定本帧。旧主机、图块、其他通道保持原样。具体边界和回环证据见 windows-video-015.md。未修改协议实现或发布包。"
+    },
+    {
+      "id": "A-021",
+      "revision": 1,
+      "status": "done",
+      "evidence": "实验代码固定 cfbee367b9953d2fc1c2904776246363d657d993，见 windows-video-015.md。python -m tests.pc_display_phase_probe --phase off，开启时使用 --phase on，另加 --view-only 或 --weak，--phase silent 可复核旧端。仅回环 PC v4 dict-v1 主显示，保留原认证、ACK 与流量校验。开启时普通和仅显示的模拟换图中位数未改善。弱网开启收到 635 条提示，采纳 0 条。暂不进入发行包。"
     }
   ],
   "blockers": [
