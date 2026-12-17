@@ -438,6 +438,128 @@ class Measurements(unittest.TestCase):
         self.assertEqual([Film.prepared_index(t) for t in range(32)],
                          list(range(16)) + list(range(14, 0, -1)) + [0, 1])
 
+    def test_presentation_gaps_match_the_same_pair_on_every_clock(self):
+        from measures import presentation_gaps
+        # Six synthetic video units. Their IDs need not be consecutive.
+        ids = [1, 10, 20, 25, 40, 57, 88]
+        stamps = [1.960, 2.010, 2.025, 2.040, 2.055, 2.070, 2.085]
+        def stage(delay, omit=()):
+            return [(n, t + delay) for n, t in zip(ids, stamps) if n not in omit]
+        path = dict(capture=stage(0), sent=stage(.001), received=stage(.002),
+                    decoded=stage(.003), accepted=stage(.004, [20]))
+        # Accepted 40 is never seen on the sampled model. The copy holds
+        # 25 across an extra tick while the model already shows 57.
+        model = [(1.99, 1), (2.018, 10), (2.033, 10), (2.048, 25),
+                 (2.063, 25), (2.078, 57), (2.093, 88), (2.11, 88)]
+        copy = [(t, n if n != 57 else 25) for t, n in model]
+        result = presentation_gaps(path, model, copy, 2, 2.1)
+        # Exact 30 ms is not a long interval. Only 25 -> 88 is over.
+        self.assertEqual(result['over_30ms'], 1)
+        self.assertEqual(result['edges'], 0)
+        self.assertEqual(result['pairs'], 1)
+        self.assertEqual(result['with_intermediate']['accepted'], 1)
+        self.assertEqual(result['with_intermediate']['model'], 1)
+        self.assertEqual(result['worst']['pair'], [25, 88])
+        self.assertEqual(result['worst']['intermediate']['sent'], 2)
+        self.assertEqual(result['worst']['intermediate']['model'], 1)
+        self.assertEqual(result['worst']['interval_ms']['presentation'], 45)
+        self.assertEqual(result['worst']['interval_ms']['received'], 45)
+        self.assertEqual(result['worst']['longest_tick_ms'], 15)
+        self.assertEqual(result['max_tick_over_30ms'], 0)
+        self.assertEqual(result['first_missing']['model'], 1)
+        self.assertEqual(result['first_long_adjacent']['presentation'], 1)
+
+    def test_presentation_gaps_separate_clock_delays_and_partial_samples(self):
+        from measures import presentation_gaps
+        signal = [(7, 1.98), (8, 2.001), (12, 2.017), (15, 2.034)]
+        path = dict(capture=signal, sent=signal, received=signal,
+                    decoded=signal, accepted=signal)
+        model = [(1.99, 7), (2.001, 8), (2.017, 12), (2.051, 15), (2.10, 15)]
+        # The observation before begin and the unclosed tail must not
+        # masquerade as complete pairs. The copy can show an image missing
+        # on the model timeline when the sample happens between commits.
+        copy = [(t, n) for t, n in model]
+        model[2] = (2.017, 15)
+        # A later model can legitimately precede an older presentation copy.
+        signal[-1] = (15, 2.017)
+        result = presentation_gaps(path, model, copy, 2, 2.09)
+        self.assertEqual((result['over_30ms'], result['edges'], result['pairs']), (2, 1, 1))
+        self.assertEqual(result['max_tick_over_30ms'], 1)
+        self.assertEqual(result['missing_model_pairs'], 1)
+        self.assertIsNone(result['worst']['interval_ms']['model'])
+        self.assertEqual(result['worst']['interval_ms']['sent'], 0)
+        self.assertEqual(result['worst']['longest_tick_ms'], 34)
+        self.assertEqual(result['worst']['pair'], [12, 15])
+        for index in (0, 1, 3):
+            partial = copy[:]
+            partial[index] = (partial[index][0], -1)
+            self.assertIsNone(presentation_gaps(path, model, partial, 2, 2.09))
+        with self.assertRaises(ValueError):
+            presentation_gaps(dict(path, sent=signal[:-1]), model, copy, 2, 2.09)
+        with self.assertRaises(ValueError):
+            presentation_gaps(dict(path, received=[*signal, signal[-1]]), model, copy, 2, 2.09)
+
+    def test_presentation_gaps_do_not_turn_coalescing_into_sender_stalls(self):
+        from measures import presentation_gaps
+        ids = [1, 3, 7, 12]
+        times = [1.97, 2.001, 2.017, 2.033]
+        sent = list(zip(ids, times))
+        accepted = [sent[0], sent[1], sent[-1]]
+        path = dict(capture=sent, sent=sent, received=sent, decoded=sent, accepted=accepted)
+        sampled = [(1.998, 1), (2.006, 3), (2.022, 3), (2.038, 12), (2.054, 12)]
+        result = presentation_gaps(path, sampled, sampled, 2, 2.05)
+        self.assertEqual(result['first_long_adjacent']['accepted'], 1)
+        self.assertEqual(result['first_missing']['accepted'], 1)
+        self.assertEqual(result['first_long_adjacent']['capture'], 0)
+        self.assertEqual(result['first_long_adjacent']['sent'], 0)
+        self.assertEqual(result['with_intermediate']['decoded'], 1)
+        self.assertEqual(result['with_intermediate']['accepted'], 0)
+        stalled = [(1.99, 1), (2.02, 1), (2.05, 1)]
+        static = presentation_gaps(path, stalled, stalled, 2, 2.05)
+        self.assertEqual((static['pairs'], static['edges'], static['over_30ms']), (0, 1, 1))
+        self.assertIsNone(static['worst'])
+        with self.assertRaises(ValueError):
+            presentation_gaps(path, sampled, [*sampled[:2], (2.022, 12), *sampled[3:]], 2, 2.05)
+        with self.assertRaises(ValueError):
+            presentation_gaps(path, sampled, [*sampled[:1], (2.007, 3), *sampled[2:]], 2, 2.05)
+
+    def test_presentation_gaps_identify_late_arrival_independently_of_key_order(self):
+        from measures import presentation_gaps
+        # The network gap opens only after the send. Display callbacks
+        # are still regular, and there is no missing intermediate picture.
+        sent = [(1, 1.97), (3, 2.001), (12, 2.017)]
+        received = [(1, 1.98), (3, 2.002), (12, 2.034)]
+        path = dict(accepted=received, decoded=received, received=received,
+                    sent=sent, capture=sent)
+        shown = [(1.99, 1), (2.004, 3), (2.020, 3), (2.036, 12), (2.052, 12)]
+        result = presentation_gaps(path, shown, shown, 2, 2.05)
+        self.assertEqual((result['pairs'], result['edges'], result['over_30ms']), (1, 0, 1))
+        self.assertEqual(result['first_long_adjacent']['received'], 1)
+        self.assertEqual(result['first_missing']['none'], 1)
+        self.assertEqual(result['max_tick_over_30ms'], 0)
+        self.assertEqual(result['worst']['interval_ms']['sent'], 16)
+        self.assertEqual(result['worst']['interval_ms']['received'], 32)
+        regular = dict.fromkeys(path, sent)
+        shown[2] = (2.020, 12)
+        perfect = presentation_gaps(regular, shown, shown, 2, 2.05)
+        self.assertEqual(perfect['over_30ms'], 0)
+        self.assertIsNone(perfect['worst'])
+
+    def test_presentation_gaps_reject_invalid_picture_clocks_and_foreign_ids(self):
+        from measures import presentation_gaps
+        events = [(1, 1.97), (3, 2.001), (12, 2.017)]
+        path = dict.fromkeys(('capture', 'sent', 'received', 'decoded', 'accepted'), events)
+        shown = [(1.99, 1), (2.004, 3), (2.020, 12), (2.052, 12)]
+        for pair in ((float('nan'), 2.01), (3.5, 2.01), (4, float('inf')),
+                     (4, 2.01), (4, 1.95), (4, -1)):
+            with self.subTest(pair=pair), self.assertRaises(ValueError):
+                extra = [*events[:2], pair, events[-1]]
+                presentation_gaps(dict(path, received=extra), shown, shown, 2, 2.05)
+        with self.assertRaises(ValueError):
+            presentation_gaps(path, shown[:-1], shown, 2, 2.05)
+        with self.assertRaises(ValueError):
+            presentation_gaps(path, shown, shown, 2, 2.07)
+
     def test_pc_video_counts_simulator_layer_images_separately_from_ui_callbacks(self):
         from measures import pc_video_window
         ts = [50+i/10 for i in range(200)]
@@ -473,11 +595,17 @@ class Measurements(unittest.TestCase):
         self.assertEqual(separate['presentation_layer']['distinct_s'], 2.5)
         self.assertEqual(separate['presentation_layer']['matched_percent'], 100)
         self.assertEqual(separate['presentation_layer']['capture_layer_ms'], [19, 19])
+        gaps = separate['presentation_gaps']
+        self.assertEqual(gaps['over_30ms'], separate['presentation_layer']['layer_stalls_30ms'])
+        self.assertEqual(gaps['pairs'] + gaps['edges'], gaps['over_30ms'])
+        self.assertEqual(gaps['first_missing']['model'], gaps['pairs'])
+        self.assertEqual(gaps['with_intermediate']['accepted'], gaps['pairs'])
         # Never infer presentation from the model tree or from a display-link count.
         partial = [row[:] for row in observed]
         partial[80][1] = -1
         unknown = measure(dict(app, presentation_layers=partial))
         self.assertIsNone(unknown['presentation_layer']['distinct_s'])
+        self.assertIsNone(unknown['presentation_gaps'])
         self.assertIsNone(unknown['presentation_layer']['capture_layer_ms'])
         self.assertLess(unknown['presentation_layer']['matched_percent'], 100)
         self.assertEqual(unknown['layer']['distinct_s'], 5)

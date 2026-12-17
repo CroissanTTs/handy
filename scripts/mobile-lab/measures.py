@@ -284,6 +284,21 @@ def pc_video_window(strategy, units, captures, client, down, up, feedback, peak,
                    viewport_pt=client.get('viewport_pt'))
         if 'presentation_layers' in client:
             row['presentation_layer'] = presentation_window(client, lo, hi, starts=starts)
+            if row['presentation_layer']['distinct_s'] is not None:
+                # Use picture ranks instead of subtracting sequence numbers.
+                # Cursor-only packets contribute bytes, never a new bitmap.
+                pictures = [u for u in units if u['kind'] != 'F' or u['size'] > 24]
+                path = dict(capture=[(u['sequence'], u['capture']) for u in pictures],
+                            sent=[(u['sequence'], u['sent']) for u in pictures],
+                            received=[(n, t) for t, n in rx if by_id[n]['kind'] != 'F' or by_id[n]['size'] > 24],
+                            decoded=[(n, t) for n, t, _ in decoded],
+                            accepted=list(zip(ids, times, strict=True)))
+                gaps = presentation_gaps(path, client['layers'], client['presentation_layers'], lo, hi)
+                if gaps and gaps['over_30ms'] != row['presentation_layer']['layer_stalls_30ms']:
+                    raise ValueError('inconsistent presentation gap count')
+                row['presentation_gaps'] = gaps
+            else:
+                row['presentation_gaps'] = None
         row['transition'] = startup_transition(client, picture_packets, base, lo)
     else:
         row.pop('accepted_s')
@@ -586,6 +601,125 @@ def headless_window(scene, host, client, begin=2, end=18):
                waits=len(waits), late_over_sixth=sum(b > period / 6 for _, b in waits),
                work_over_period=sum(a + b > period for a, b in work))
     return row
+
+
+def presentation_gaps(path, model, copy, begin, end):
+    """Measure the same two picture IDs at each stage. No interpolation across a missing tick."""
+    # The first and last clipped intervals have no second endpoint in the
+    # window. Count them, but never assign them to a processing stage.
+    def ms(a, b):
+        return round((b-a)*1000, 6)
+
+    def picture(n):
+        # The Swift probe serializes its timestamp and sequence in one [Double].
+        return (type(n) is int or type(n) is float and n.is_integer()) and 0 <= n <= 0xffff_ffff
+
+    if not 0 <= begin < end or not copy or copy[0][0] >= begin or copy[-1][0] < end:
+        raise ValueError('incomplete presentation interval')
+    ordered = ('capture', 'sent', 'received', 'decoded', 'accepted')
+    if set(path) != set(ordered):
+        raise ValueError('unexpected processing stages')
+    ranks = {}
+    for name in ordered:
+        events = path[name]
+        index = {}
+        last_id = last_time = -1
+        for n, t in events:
+            if not picture(n) or n <= last_id or not math.isfinite(t) or t < max(last_time, 0):
+                raise ValueError('inconsistent frame order')
+            index[n] = (len(index), t)
+            last_id, last_time = n, t
+        ranks[name] = index
+    if any(not ranks[b].keys() <= ranks[a].keys() for a, b in zip(ordered, ordered[1:])):
+        raise ValueError('unmatched picture in presentation trace')
+
+    # A model can change between two observations and never appear in the
+    # sampled model itself. A matching presentation copy is still valid.
+    stages = (*ordered, 'model')
+    ranks['model'] = {}
+    changes = []
+    previous = [-1, -1]
+    baseline = False
+    previous_time = -1
+    missing = False
+    for i, ((t, current), (when, shown)) in enumerate(zip(model, copy, strict=True)):
+        if t != when or t <= previous_time or not math.isfinite(t):
+            raise ValueError('unpaired display clock')
+        previous_time = t
+        if t < begin:
+            baseline = current != -1 and shown != -1
+        elif t < end and (current == -1 or shown == -1):
+            missing = True
+        if any(n != -1 and not picture(n) for n in (current, shown)):
+            raise ValueError('invalid layer picture')
+        if current != -1 and shown > current:
+            raise ValueError('presentation ahead of model')
+        for k, n in enumerate((current, shown)):
+            if n == -1:
+                continue
+            if n not in ranks['accepted'] or n < previous[k] or ranks['accepted'][n][1] > t:
+                raise ValueError('unmatched layer contents')
+            if n != previous[k]:
+                if k == 0:
+                    ranks['model'][n] = (len(ranks['model']), t)
+                elif begin <= t < end:
+                    changes.append((i, n, t))
+            previous[k] = n
+    if not baseline or missing or not any(begin <= t < end for t, _ in copy):
+        return None
+    stamps = [begin, *(t for _, _, t in changes), end]
+    lengths = [ms(a, b) for a, b in zip(stamps, stamps[1:])]
+    edges = int(lengths[0] > 30) + int(len(lengths) > 1 and lengths[-1] > 30)
+    result = dict(over_30ms=sum(x > 30 for x in lengths), edges=edges, pairs=0,
+                  max_tick_over_30ms=0, missing_model_pairs=0, worst=None,
+                  with_intermediate=dict.fromkeys(stages, 0),
+                  first_missing=dict.fromkeys((*stages[1:], 'presentation', 'none', 'unknown'), 0),
+                  first_long_adjacent=dict.fromkeys((*stages, 'presentation', 'unknown'), 0))
+    worst = 0
+    for (i, a, ta), (j, b, tb) in zip(changes, changes[1:]):
+        duration = ms(ta, tb)
+        if duration <= 30:
+            continue
+        result['pairs'] += 1
+        intervals, between = {}, {}
+        for name, index in ranks.items():
+            if a not in index or b not in index:
+                result['missing_model_pairs'] += 1
+                intervals[name] = between[name] = None
+                continue
+            ra, t0 = index[a]
+            rb, t1 = index[b]
+            intervals[name] = ms(t0, t1)
+            between[name] = rb - ra - 1
+            result['with_intermediate'][name] += int(rb - ra > 1)
+        intervals['presentation'] = duration
+        between['presentation'] = 0
+        longest_tick = max(ms(copy[k-1][0], copy[k][0]) for k in range(i+1, j+1))
+        result['max_tick_over_30ms'] += int(longest_tick > 30)
+        # Multiple short upstream frames can span one long display interval.
+        # Don't call the distance between non-adjacent IDs a host stall.
+        first_loss, first_delay = 'none', None
+        prior = between['capture']
+        for name, extra in between.items():
+            if extra is None:
+                if first_loss == 'none':
+                    first_loss = 'unknown'
+                if first_delay is None:
+                    first_delay = 'unknown'
+                break
+            if first_loss == 'none' and extra < prior:
+                first_loss = name
+            if first_delay is None and not extra and intervals[name] > 30:
+                first_delay = name
+            prior = extra
+        result['first_missing'][first_loss] += 1
+        result['first_long_adjacent'][first_delay] += 1
+        if duration > worst:
+            worst = duration
+            result['worst'] = dict(pair=[int(a), int(b)], longest_tick_ms=round(longest_tick, 3),
+                                   interval_ms={k: round(v, 3) if v is not None else None
+                                                for k, v in intervals.items()}, intermediate=between)
+    return result
 
 
 def presentation_window(app, begin, end, *, starts=None):
