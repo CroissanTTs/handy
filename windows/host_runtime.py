@@ -34,6 +34,7 @@ class HostRuntime:
         self.diagnostics = None
         self.diagnostics_error = ''
         self.office = None
+        self.temporary = None
         self.office_error = ''
         # Keep revocation and its retry state available even while stopped.
         self.clipboard_grants = ClipboardGrants(self.data)
@@ -78,6 +79,8 @@ class HostRuntime:
     def _start_owned(self, token):
         if not self._is_current(token):
             raise RuntimeError('启动已取消')
+        if getattr(self, 'temporary', None) is not None:
+            raise RuntimeError('请先结束临时共享')
         if self.process is not None and self.process.poll() is None:
             return
         if not self.executable.is_file():
@@ -146,10 +149,61 @@ class HostRuntime:
             self._stop_owned()
             raise
 
+    @staticmethod
+    def probe_local_address(bind):
+        # Catch a typo or disconnected adapter before touching a live receiver.
+        # Use a different local port, never listen or send a connection request.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind((bind, 0))
+
+    def prepare_temporary(self, token, config, *, pause=None):
+        """Switch our receiver only after local confirmation. Never run both listeners."""
+        from windows.pc_share import OneSessionReceiver, Plan, endpoints
+        with self._lifecycle_lock:
+            if not self._is_current(token):
+                raise RuntimeError('临时共享已取消')
+            if self.temporary is not None:
+                raise RuntimeError('请先结束当前临时共享')
+            if not isinstance(config, Plan):
+                raise ValueError('临时共享设置无效')
+            endpoints(config.bind, config.peer)
+            credentials = self.data / 'credentials'
+            if not all((credentials / name).is_file() for name in ('cert.pem', 'key.pem')):
+                raise RuntimeError('首次使用请先启动一次常规共享，生成本机证书')
+            # Resolve the selected key while the original service is still alive.
+            server = OneSessionReceiver(self.data, config.bind, config.peer, selected=config.selected,
+                                        scope=config.scope, file_scope=config.file_scope, seconds=config.seconds)
+            server.file_grants.reviewing = self.file_grants.reviewing
+            if self.office is not None or self.client is not None:
+                self.probe_local_address(config.bind)
+            if not self._is_current(token):
+                raise RuntimeError('临时共享已取消')
+            if pause is not None:
+                pause()
+            self._stop_owned()
+            self.office = self.temporary = server
+            self.office_error = ''
+            try:
+                if not self._is_current(token):
+                    raise RuntimeError('临时共享已取消')
+                server.reserve_endpoint()
+                if config.firewall:
+                    server.request_rule(config)
+                if not self._is_current(token):
+                    raise RuntimeError('临时共享已取消')
+                server.start()
+                return server
+            except Exception:
+                self._stop_owned()
+                raise
+
     def request_stop(self):
         with self._generation_lock:
             self._generation += 1
             self._cancel.set()
+        temporary = getattr(self, 'temporary', None)
+        if temporary is not None:
+            temporary.finish()
 
     @property
     def clipboard_receiver(self):
@@ -217,6 +271,7 @@ class HostRuntime:
                 office.stop()
             except Exception as error:
                 self.office_error = str(error)[:500]
+        self.temporary = None
         receiver, self.diagnostics = self.diagnostics, None
         if receiver is not None:
             try:

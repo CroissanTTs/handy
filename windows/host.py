@@ -50,6 +50,8 @@ def local_addresses():
 
 
 class Companion:
+    temporary = None
+    auto_timer = request_timer = file_timer = None
     READY_HINT = '接收已就绪。关闭主窗口后，Handy 会在系统托盘继续运行。'
 
     def __init__(self, root, runtime):
@@ -83,13 +85,14 @@ class Companion:
         self.desktop_mode = tk.BooleanVar(root, runtime.stream_mode == 'desktop')
         self.saved_stream_mode = runtime.stream_mode
         self.home = Home(self, addresses)
-        root.after(1000, self.update_files)
+        self.temporary = self.home.temporary
+        self.file_timer = root.after(1000, self.update_files)
         self.update_qr()
         self.tray = TrayIcon(self.tray_actions.put)
         self.tray.start()
         root.after(100, self.pump)
-        root.after(120, self.auto_start)
-        root.after(1500, self.poll_requests)
+        self.auto_timer = root.after(120, self.auto_start)
+        self.request_timer = root.after(1500, self.poll_requests)
 
     def background(self, work, complete, force=False):
         if self.closed or (self.closing and not force):
@@ -212,12 +215,18 @@ class Companion:
     def auto_start(self):
         if self.working or self.closing or self.closed or self.operation_id:
             return
+        if self.temporary and self.home.temporary_selected:
+            self.status.set('请设置本次共享的时长和权限。')
+            return
         if self.network and self.network.paused():
             self.status.set('接收已暂停。点「开始接收」重新授权，或前往「设置与诊断」检查网络授权。')
             return
         self.start()
 
     def network_options(self):
+        if self.temporary and self.temporary.active:
+            self.status.set('请先结束临时共享，再调整常规网络授权。')
+            return
         if self.working or self.closing:
             self.status.set('请先完成或取消正在进行的操作')
             return
@@ -261,6 +270,9 @@ class Companion:
         cancel.focus_set()
 
     def withdraw_network(self):
+        if self.temporary and self.temporary.active:
+            self.status.set('请先结束临时共享，再撤销常规网络授权。')
+            return
         if self.working or self.closing:
             return
         if self.runtime.process is not None and self.runtime.process.poll() is None:
@@ -272,6 +284,9 @@ class Companion:
         self.background(self.network.withdraw, complete)
 
     def start(self, *, existing=False):
+        if self.temporary and (self.temporary.active or self.temporary.diagnostic is not None):
+            self.status.set('请先结束临时共享或本机鼠标自检。')
+            return
         if self.working or self.closing:
             self.status.set('正在处理，请稍候…')
             return
@@ -351,7 +366,7 @@ class Companion:
         self.grant_button.config(text=text, style='Accent.TButton' if file_status else 'TButton')
         if hasattr(self, 'home'):
             self.home.notice(caption if active else None, file_status)
-        self.root.after(1000, self.update_files)
+        self.file_timer = self.root.after(1000, self.update_files)
 
     def open_transfers(self):
         try:
@@ -377,6 +392,9 @@ class Companion:
             self.logs_window = show_logs(self.root, self.runtime)
 
     def stop(self):
+        if self.temporary and self.temporary.active:
+            self.temporary.stop()
+            return
         self.runtime.request_stop()
         self.status.set('正在停止接收与控制…')
         self.transition = 'stopping'
@@ -399,9 +417,10 @@ class Companion:
         viewer = getattr(self.runtime.office, 'pc_viewer', None)
         self.home.sync()
         self.home.show_viewer(viewer if not self.transition else None)
-        if not self.working and not self.approval_prompt and self.runtime.client is not None:
+        if (not self.working and not self.approval_prompt and self.runtime.client is not None
+                and not self.runtime.file_grants.reviewing.is_set()):
             self.background(self.runtime.approval_requests, self.update_requests)
-        self.root.after(1500, self.poll_requests)
+        self.request_timer = self.root.after(1500, self.poll_requests)
 
     def update_requests(self, items):
         previous = self.requests.current()
@@ -547,6 +566,8 @@ class Companion:
         if self.closing:
             return
         self.closing = True
+        if self.temporary is not None:
+            self.temporary.close_check()
         if getattr(self, 'pc_hub', None) is not None:
             self.pc_hub.close()
         self.dismiss_approval_prompt()
@@ -554,6 +575,13 @@ class Companion:
         self.status.set('正在关闭并停止本机接收端…')
         def complete(_):
             self.closed = True
+            # A pending Tcl timer can run later in the same event dispatch,
+            # even after destroy() removes the Python callback.
+            artwork = getattr(getattr(self, 'home', None), 'art_timers', ())
+            for timer in (self.auto_timer, self.request_timer, self.file_timer,
+                          getattr(self.temporary, 'timer', None), *artwork):
+                if timer:
+                    self.root.after_cancel(timer)
             self.tray.stop()
             self.root.destroy()
         self.background(self.runtime.stop, complete, force=True)

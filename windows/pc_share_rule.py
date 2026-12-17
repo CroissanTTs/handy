@@ -9,7 +9,7 @@ import uuid
 
 
 SCRIPT = 'handy-share-temporary.ps1'
-SCRIPT_SHA = '43f7198ad30dcbb44052270159418e8bfb2dddba326c4fe659d8d205b4bb89b3'
+SCRIPT_SHA = '6018d9b4f993fbc5cdd6a0da6da12fb3a9c4d213cc73d2f485b0ca93507df7ea'
 
 
 def verified(data):
@@ -52,14 +52,16 @@ class TemporaryRule:
     Only the short-lived helper requests elevation. Never terminate the helper:
     it owns cleanup, even if the window closes or its listener process dies.
     """
-    def __init__(self, bind, peer):
+    def __init__(self, bind, peer, seconds):
+        if type(seconds) is not int or not 60 <= seconds <= 86400:
+            raise ValueError('临时共享时长无效')
         if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
             raise ValueError('Use the packaged tool')
         path = Path(sys._MEIPASS)/SCRIPT
         self.token = uuid.uuid4().hex
         self.command = [str(powershell()), '-NoProfile', '-NonInteractive', '-File', str(path),
                         '-TestProcessId', str(os.getpid()), '-Token', self.token, '-LocalIP', bind,
-                        '-PeerIP', peer, '-Mode']
+                        '-PeerIP', peer, '-DurationSeconds', str(seconds), '-Mode']
         self.lock = locked_script(path)
         self.probe = None
         self.next_probe = time.monotonic() + 1.0
@@ -97,7 +99,7 @@ class TemporaryRule:
             except OSError:
                 self.enforced = False
                 self.next_probe = now + 10
-                return False, '暂时无法核实规则状态，可随时停止测试。'
+                return False, '暂时无法核实规则状态，可随时结束共享。'
         if self.enforced:
             return False, '已确认临时放行，仅限指定设备。'
         return False, '等待管理员确认或核实临时规则…'

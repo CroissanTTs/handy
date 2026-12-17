@@ -21,7 +21,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.6'
+BUILD = '0.15.0-rc.7'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -541,8 +541,7 @@ class Home(ReceiverWindow):
         self.select(3)
         self.sync()
         self.refresh_art()
-        self.root.after(350, self.refresh_art)
-        self.root.after(3000, self.refresh_art)
+        self.art_timers = (self.root.after(350, self.refresh_art), self.root.after(3000, self.refresh_art))
 
     def _density(self, compact):
         self.compact = compact
@@ -787,6 +786,18 @@ class Home(ReceiverWindow):
         self.toggle.pack(side='right')
         self.attention = t.button(heading, '', self._manage_notice, 'Selected.TButton')
         self._notice = (None, None)
+        from windows.temporary_ui import TemporaryShare
+
+        self.temporary_selected = False
+        tabs = tk.Frame(page, bg=INK)
+        tabs.pack(fill='x', pady=(0, u(12)))
+        self.regular_tab = t.button(tabs, '常规共享', lambda: self.switch_sharing(False), 'Selected.TButton')
+        self.regular_tab.pack(side='left')
+        self.temporary_tab = t.button(tabs, '临时共享', lambda: self.switch_sharing(True), 'Ghost.TButton')
+        self.temporary_tab.pack(side='left', padx=u(8))
+        self.temporary = TemporaryShare(self, page, addresses)
+        page = self.regular_body = tk.Frame(page, bg=INK)
+        page.pack(fill='both', expand=True)
         panel = self.address_panel = ttk.Frame(page, style='Panel.TFrame', padding=(u(26), u(18)))
         panel.pack(fill='both', expand=True)
         self.case = tk.Frame(panel, bg=PANEL)
@@ -979,8 +990,27 @@ class Home(ReceiverWindow):
         self.folder = t.button(slot, '打开日志目录', app.open_logs_folder)
         self.folder.pack()
 
+    def switch_sharing(self, temporary):
+        if (temporary == self.temporary_selected or self.temporary.active
+                or self.temporary.diagnostic is not None or self.app.closing):
+            return
+        if self.qr_open:
+            self.toggle_qr()
+        self.temporary_selected = temporary
+        if temporary:
+            self.regular_body.pack_forget()
+            self.temporary.show()
+        else:
+            self.temporary.hide()
+            self.regular_body.pack(fill='both', expand=True)
+        self.canvas.yview_moveto(0)
+        self.sync()
+        self.canvas.after_idle(self._resize)
+
     def _toggle(self):
-        if self.can_stop:
+        if self.temporary_selected:
+            self.temporary.toggle()
+        elif self.can_stop:
             self.app.stop()
         else:
             self.app.start()
@@ -1002,27 +1032,46 @@ class Home(ReceiverWindow):
         live = process is not None and process.poll() is None
         ready = live and runtime.client is not None and not app.transition
         stop = self.can_stop = live or app.transition == 'starting'
-        state = live, ready, app.transition, app.closing
+        temporary = self.temporary
+        temp_tab = self.temporary_selected
+        active = temporary.active
+        state = (live, ready, app.transition, app.closing, temp_tab, active, temporary.diagnostic is not None)
         if getattr(self, '_last_state', None) == state:
             return
         self._last_state = state
-        self.can_share = bool(ready)
+        self.regular_tab.configure(style='Ghost.TButton' if temp_tab else 'Selected.TButton')
+        self.regular_tab.state(['disabled' if active or temporary.diagnostic is not None else '!disabled'])
+        self.temporary_tab.configure(style='Selected.TButton' if temp_tab else 'Ghost.TButton')
+        self.can_share = bool(ready and not temp_tab)
         self.local_status.config(text='●  正在接收' if ready else '接收已暂停', fg=v.GREEN if ready else MUTED)
-        self.qr_toggle.state(['!disabled' if ready else 'disabled'])
-        if not ready and self.qr_open:
+        self.qr_toggle.state(['!disabled' if self.can_share else 'disabled'])
+        if not self.can_share and self.qr_open:
             self.toggle_qr()
         label = {'starting': '正在启动', 'stopping': '正在停止'}.get(
             app.transition, '已就绪' if ready else '未就绪' if live else '已停止'
         )
+        action = '取消启动' if app.transition == 'starting' else '停止接收' if stop else '开始接收'
+        disabled = bool(app.transition == 'stopping' or app.closing)
+        if temp_tab:
+            stop = active
+            ready = bool(active and not app.transition) or ready
+            if not app.transition:
+                label = '限时共享中' if active else '常规共享中' if live else '未开始'
+            action = ('取消启动' if app.transition == 'temporary' else '结束共享') if active else '开始临时共享'
+            disabled |= bool(temporary.diagnostic is not None or (app.transition and not active))
+            if active:
+                label = {'temporary': '准备中', 'stopping': '正在结束'}.get(app.transition, label)
+                temporary.show_clock()
         self.badge.configure(style='Ready.TFrame' if ready else 'Idle.TFrame')
         self.state.configure(text='●  ' + label, fg=v.GREEN if ready else SOFT, bg=TINT if ready else v.SOFT)
         self.toggle.configure(
-            text='  ' + ('取消启动' if app.transition == 'starting' else '停止接收' if stop else '开始接收'),
+            text='  ' + action,
             style='Outline.TButton' if stop else 'Primary.TButton',
             image=t.icon('stop' if stop else 'play', SOFT if stop else INK, 16),
             compound='left',
         )
-        self.toggle.state(['disabled' if app.transition == 'stopping' or app.closing else '!disabled'])
+        self.toggle.state(['disabled' if disabled else '!disabled'])
+        ready = self.can_share
         self.refresh.configure(
             image=t.icon('refresh', SOFT, 17) if ready else '', text='  刷新' if ready else '刷新'
         )
@@ -1037,7 +1086,8 @@ class Home(ReceiverWindow):
         banner = self.app.pc_banner
         if viewer:
             banner.configure(
-                text=f'远程桌面连接中    {address}    ·    可在「设备与权限」中撤销', anchor='center'
+                text=(f'临时共享中    {address}    ·    可在「共享本机」中结束' if self.temporary.active else
+                      f'远程桌面连接中    {address}    ·    可在「设备与权限」中撤销'), anchor='center'
             )
             banner.pack(before=self.canvas, fill='x', ipady=self.theme.u(7))
         else:

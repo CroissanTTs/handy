@@ -2,13 +2,15 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上并排打开不同主机。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.6 · Android 0.15.0-rc.4**　现在可以给本机和已配对的设备改名。离线修改保存在当前设备，双方成功连接后再交换名称。要发现对方认识的设备，请在两端为这对设备开启「共享发现」。只从列表发现的设备可以设置本机代号，首次连接仍须单独授权。[改名与共享步骤](docs/release-0.15.0-rc.6.md) · [同步规则](docs/protocol/device-name-v1.md)
+**Windows 0.15.0-rc.7 · Android 0.15.0-rc.4**　Windows 只需一个客户端。日常使用「共享本机 → 常规共享」，临时协助用「临时共享」，指定一台设备、时长和权限。默认 7 分钟、仅显示。[临时共享指南](docs/release-0.15.0-rc.7.md)
+
+**设备名称**　可以给本机和已配对的设备改名。离线修改保存在当前设备，双方成功连接后再交换名称。要发现对方认识的设备，请在两端为这对设备开启「共享发现」。只从列表发现的设备可以设置本机代号，首次连接仍须单独授权。[改名与共享步骤](docs/release-0.15.0-rc.6.md) · [同步规则](docs/protocol/device-name-v1.md)
 
 **Windows**　再次打开当前版本可唤回窗口。启动新版时会请求可识别的旧版正常退出，切换会断开现有会话。标题栏跟随石墨和暖白主题。[设计稿](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/handy-design/README.md) · [设备外观](docs/protocol/device-hints.md) · [动态画面刷新](docs/release-0.15.0-rc.5.md) · [视频对照](docs/collaboration/windows-video-015.md)
 
 **手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0，Apple 端尚需接入新名称协议。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[本版说明](docs/release-0.15.0-rc.6.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.15.0-rc.7.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -23,7 +25,7 @@
 | 连接 Mac 或按设备核对安全码 | Android 选「添加 Mac / Handy PC」，电脑或 Apple 移动端使用电脑连接入口 | Ed25519 配对，安卓按协商使用 H.264 和压缩图块，旧连接保留 JPEG/PNG |
 | 只上传或下载 | 直接打开「文件传输」 | 每次传输独立建立加密连接，接收端决定可见范围和能否上传 |
 
-完整 Windows 包与独立的 [Handy PC](docs/handy-pc.md) 共用接收端口。同机只启动一个接收端。Handy PC 适合限时、指定对端的电脑联调。日常使用安卓扫码、自动画质、超分或多设备协同，请选完整版。
+**临时共享**　选择「共享本机 → 临时共享」，填写本机和对方地址，核对已配对身份或选择本次安全码。时长可输入 1 到 1440 分钟。可只看画面、允许键鼠，或仅开放文件。点击开始并确认后，原有常规接收会断开。到期、结束或断开桌面后停止接收。关闭窗口仍在托盘计时。恢复常规使用时，请手动点「常规共享 → 开始接收」。[电脑互联和诊断](docs/handy-pc.md)
 
 ## 快速连接
 
@@ -98,7 +100,7 @@ Android 状态卡显示最近一秒的画面更新、操作或画面心跳往返
 
 - **在被控电脑设置一次**　打开 Windows 完整版的「设备与权限」，选中已配对的设备，核对名称和身份摘要。在「文件访问」一行选择「全部文件 · 只读」或「全部文件 · 读写」并确认。需要 15、30 或 60 分钟的限时授权时用页面底部的「文件访问」。若该电脑的文件传输已关闭，可先在同一页点「开启文件传输」。
 - **在控制端直接打开**　Android 或 Windows 打开「文件传输」，从已开放的磁盘选择目录和多个文件下载。上传时先选本机文件，进入被控电脑的目标目录，再点「上传到这里」。已打开的页面在权限变化后点「刷新」或「刷新位置」。
-- **收回磁盘权限**　回到「文件访问」，选择设备并点「收回所选」。仍有文件传输权限的设备可继续收发传输目录中的文件。Windows 默认位置为 `%LOCALAPPDATA%\LANRemote\Transfers`。独立 Handy PC 在「本次权限」中设置范围，Mac 在「共享此 Mac」中设置。
+- **收回磁盘权限**　回到「文件访问」，选择设备并点「收回所选」。仍有文件传输权限的设备可继续收发传输目录中的文件。Windows 默认位置为 `%LOCALAPPDATA%\LANRemote\Transfers`。Windows 临时共享在「本次权限」中单独设置范围，Mac 在「共享此 Mac」中设置。
 - 目录、上传和下载分别使用独立的 TLS 连接，数据与画面、操作分开。使用 Handy 的 files-v2 协议，无需架设 FTP 或 SFTP 服务。上传同名文件自动编号，完成后核对 SHA-256。详见[路径限制和旧版回退](docs/files-v2.md)。
 - 双向剪贴板默认关闭。Android 10 及以上与 Windows 完整版双方允许后，同步前台控制期间新复制的文字和部分格式。跨应用复制还可单独开启「返回时同步」。口令等内容也可能被复制，使用共享电脑前请关闭并收回授权。电脑之间的剪贴板选项独立。Mac 本地输入支持手动发送纯文本。与支持样式的 Apple 客户端配合时，Windows 完整版可[接收手动富文本](docs/handy-pc.md#电脑之间的手动富文本)。文件走文件入口。
 - 扫码和发现仅添加设备。只批准由自己发起、地址与设备均已核对的请求。两端提供安全码时应逐组比对，证书变化时先停止并核实原因。避免把授权码、屏幕、私钥或配对记录发到公开仓库。
@@ -110,7 +112,7 @@ Android 状态卡显示最近一秒的画面更新、操作或画面心跳往返
 
 校园网、访客 Wi-Fi 和虚拟局域网可能不转发广播。先手动输入被控电脑的 IP，再检查接收端是否就绪、两端是否可互通。网络发现使用 UDP 47994，Handy 桌面和文件传输使用 TCP 47993。Android 使用 Windows 扫码与搜索配对时还依赖 Sunshine 的连接端口。
 
-新版 Windows 完整包会在接收之前检查本目录两项程序的规则。需要新增规则时，请核对一次 `HandyNetwork.exe` 的管理员提示。取消后接收会暂停，主程序仍按原有权限运行。用「网络授权」可以重试、仅本次沿用已有规则或撤销本目录的自动规则。范围限于专用网络的本地子网及检测到的 Tailscale 网卡地址和对端网段。移动安装位置、拦截规则或组织策略可能影响结果。单独的 Handy PC 只在勾选时为指定设备创建临时规则。
+新版 Windows 完整包会在接收之前检查本目录两项程序的规则。需要新增规则时，请核对一次 `HandyNetwork.exe` 的管理员提示。取消后接收会暂停，主程序仍按原有权限运行。用「网络授权」可以重试、仅本次沿用已有规则或撤销本目录的自动规则。范围限于专用网络的本地子网及检测到的 Tailscale 网卡地址和对端网段。移动安装位置、拦截规则或组织策略可能影响结果。「临时共享」只在勾选并获准后为指定 Tailscale 设备创建有时限的规则。
 
 </details>
 
@@ -155,10 +157,9 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install -r requirements-build.txt
 & $python .\scripts\prepare.py
 .\scripts\package.ps1 -Python $python -WindowsOnly
-& $python .\scripts\package-handy-pc.py
 ```
 
-完整版输出到 `dist\Handy-Windows-0.15.0-rc.6.zip`，独立版输出到 `dist\HandyPC-0.15.0-rc.6.zip`。如需 Windows 离线语音，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再分别为 PowerShell 和 Python 打包命令增加 `-Voice` 与 `--voice`。请按需选择一种构建，避免覆盖已有同版本产物。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.7.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

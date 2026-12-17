@@ -264,73 +264,9 @@ def check(scale, width, height, name):
         root.destroy()
 
 
-def pc_check(scale, width, height, name):
-    from collections import Counter
-    from windows import pc_share
-    with patch.object(tk.Tk, 'readprofile', lambda *_: None):
-        root = tk.Tk()
-    invisible(root)
-    errors = []
-    root.report_callback_exception = lambda _t, error, _tb: errors.append(error)
-    root.tk.call('tk', 'scaling', scale * 4 / 3)
-    try:
-        with tempfile.TemporaryDirectory(dir=OUT) as directory, \
-                patch.object(pc_share, 'TemporaryRule', side_effect=AssertionError('unexpected network change')), \
-                patch.object(pc_share, 'ViewReceiver') as receiver, \
-                patch.object(pc_share.OneSessionReceiver, '__init__', side_effect=AssertionError('unexpected receiver')), \
-                patch.object(root, 'after', return_value='suppressed'), \
-                patch.object(root, 'winfo_screenwidth', return_value=1920), \
-                patch.object(root, 'winfo_screenheight', return_value=1080):
-            app = pc_share.Share(root, Path(directory), Path(directory))
-            assert root.handy_theme is app.home.theme
-            for var, address in zip(app.addresses, ('100.64.0.12', '100.64.0.25')):
-                var.set(address)
-            root.geometry(f'{width}x{height}+30000+30000')
-            root.deiconify()
-            root.update()
-            assert not app.opt.get() and app.server is None and app.rule is None
-            assert app.yes.instate(['disabled']) and app.stop_btn.instate(['disabled'])
-            assert app.start_btn.winfo_ismapped() and app.scope_btn.winfo_ismapped()
-            assert app.home.canvas.winfo_height() >= app.home.content.winfo_reqheight()
-            render(root, name)
-            # Exercise the UI's pending-approval state without creating a receiver.
-            receiver.return_value = SimpleNamespace(pc_pairs=Mock(), counts=Counter(), done=False,
-                                                    pc_input_totals=None, start=Mock(), stop=Mock())
-            with patch.object(pc_share.time, 'monotonic', return_value=10.0):
-                app.start_btn.invoke()
-                receiver.return_value.start.assert_called_once_with()
-                assert app.deadline == 430.0
-                app.server.pc_pairs.reviews.return_value = [dict(id='pc-test', check='AE02 164C 85CA')]
-                app.tick()
-                assert app.yes.instate(['disabled'])
-                app.delay = 8.0
-                app.tick()
-            root.update()
-            assert app.start_btn.instate(['disabled']) and app.stop_btn.winfo_ismapped()
-            assert app.yes.winfo_ismapped() and not app.yes.instate(['disabled'])
-            assert app.no.winfo_ismapped() and app.code['text'] == 'AE02 164C 85CA'
-            app.server.pc_pairs.decide.assert_not_called()
-            render(root, name+'-request')
-            for widget in (app.yes, app.no, app.code):
-                assert widget.winfo_rooty() + widget.winfo_height() <= (
-                    app.home.canvas.winfo_rooty() + app.home.canvas.winfo_height())
-            app.stop_btn.invoke()
-            root.update()
-            receiver.return_value.stop.assert_called_once_with()
-            assert app.server is None and app.check.winfo_ismapped() and not app.opt.get()
-            assert app.start_btn.winfo_ismapped() and not app.yes.winfo_ismapped()
-            with patch.object(tk, 'Toplevel', PrivateDialog), patch.object(pc_share, 'PcPairs') as pairs:
-                pairs.return_value.devices.return_value = {'b'*64: dict(name='示例 Mac', view=True)}
-                app.scope_btn.invoke()
-                dialog, = [child for child in root.winfo_children() if isinstance(child, PrivateDialog)]
-                dialog.deiconify()
-                root.update()
-                render(dialog, name+'-permissions')
-                assert dialog.winfo_width() <= 760 and dialog.winfo_height() <= 590, dialog.winfo_geometry()
-                dialog.destroy()
-            assert not errors, errors
-    finally:
-        root.destroy()
+def pc_check(*args):
+    from tests.pc_share_window_smoke import check
+    check(*args)
 
 
 if __name__ == '__main__':

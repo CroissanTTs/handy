@@ -221,6 +221,21 @@ def _hints(db, peers, now):
     return found
 
 
+def last_controller_address(data, public):
+    """Offer only a recent, directly authenticated incoming address. Never use discovery cards."""
+    try:
+        with pc_pairing.LOCK, names._LOCK, names._store(data) as db:
+            if db is None or public not in pc_pairing.PcPairs(data).devices():
+                return ''
+            now = now_ms()
+            row = db.execute(
+                'SELECT ip FROM links WHERE identity=? AND node IS NOT NULL AND seen>? AND seen<=?',
+                ('pc:' + public, now - wire.LIFETIME * 1000, now)).fetchone()
+            return row[0] if row and shareable_ip(row[0]) else ''
+    except (OSError, ValueError):
+        return ''
+
+
 def discovered(data):
     """No TCP probes, pin lookups on the network or automatic pairing here."""
     with pc_pairing.LOCK, names._LOCK, names._store(data) as db:

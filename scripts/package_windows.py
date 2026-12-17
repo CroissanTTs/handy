@@ -1,4 +1,4 @@
-"""Shared Windows packaging. Only the two explicit synthetic probes may run here."""
+"""Build the unified Windows client. Run only the two explicit synthetic probes."""
 import argparse
 from hashlib import sha256
 from importlib import metadata
@@ -20,7 +20,7 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.6'
+BUILD = '0.15.0-rc.7'
 ANDROID_BUILD = '0.15.0-rc.4'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
@@ -41,10 +41,10 @@ OMIT = ('.pyc', '.pyo', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',
         '.log', '.jsonl', '.wav', '.pcm', '.onnx', '.sqlite', '.sqlite3')
 
 
-def product_name(version, pc, windows_only):
+def product_name(version, windows_only):
     if not re.fullmatch(r'\d+\.\d+(\.\d+)?(-rc\.\d+)?', version):
         raise ValueError('Invalid release version')
-    prefix = 'HandyPC-' if pc else ('Handy-Windows-' if windows_only else 'Handy-Windows-Android-')
+    prefix = 'Handy-Windows-' if windows_only else 'Handy-Windows-Android-'
     return prefix + version
 
 
@@ -159,41 +159,35 @@ def copy_readme(note, stage):
     (stage/'README.md').write_text(re.sub(r'\]\(([^()\s]+)\)', link, text), encoding='utf8', newline='\n')
 
 
-def copy_sources(root, stage, version, pc, windows_only):
+def copy_sources(root, stage, version, windows_only):
     source = stage/'source'
     for name in source_paths(root, version):
         copy(root/name, source/name)
-        if name.startswith('third_party/') or (not pc and name.startswith('docs/') and
-                                              not name.startswith('docs/handy-design/')):
+        if name.startswith('third_party/') or (name.startswith('docs/') and not name.startswith('docs/handy-design/')):
             copy(source/name, stage/name)
     copy(source/'LICENSE', stage/'LICENSE')
-    if pc:
-        copy_readme(source/'docs/handy-pc.md', stage)
-        copy(source/'docs/pc-mouse-check.md', stage/'pc-mouse-check.md')
-        copy(source/'docs/desktop-input-check.html', stage/'Handy-桌面交互验收.html')
-    else:
-        readme = source/'README.md'
-        if windows_only:
-            for label in ('rtsp-timeout-comparison', 'release'):
-                note = source/f'docs/{label}-{version}.md'
-                if note.is_file():
-                    readme = note
-            for filename in ('rtsp-60s-test.cmd', 'rtsp-10s-baseline.cmd'):
-                copy(source/'windows'/filename, stage/filename)
-        copy_readme(readme, stage)
-        copy(source/'dependencies.lock.json', stage/'dependencies.lock.json')
-        for filename in ('start.cmd', 'firewall.ps1'):
+    copy(source/'docs/desktop-input-check.html', stage/'Handy-桌面交互验收.html')
+    readme = source/'README.md'
+    if windows_only:
+        for label in ('rtsp-timeout-comparison', 'release'):
+            note = source/f'docs/{label}-{version}.md'
+            if note.is_file():
+                readme = note
+        for filename in ('rtsp-60s-test.cmd', 'rtsp-10s-baseline.cmd'):
             copy(source/'windows'/filename, stage/filename)
-    (stage/'VERSION.txt').write_text(f'{"HandyPC" if pc else "Handy Windows"} v{version}\n',
+    copy_readme(readme, stage)
+    copy(source/'dependencies.lock.json', stage/'dependencies.lock.json')
+    for filename in ('start.cmd', 'firewall.ps1'):
+        copy(source/'windows'/filename, stage/filename)
+    (stage/'VERSION.txt').write_text(f'Handy Windows v{version}\n',
                                      encoding='utf8', newline='\r\n')
 
 
-def copy_licenses(stage, pc):
+def copy_licenses(stage):
     packages = ['pillow', 'PyInstaller', 'cryptography', 'cffi', 'pycparser',
                 'typing-extensions', 'av', 'packaging', 'setuptools',
                 'pyinstaller-hooks-contrib', 'altgraph', 'pywin32-ctypes', 'pefile']
-    if not pc:
-        packages += ['qrcode', 'colorama', 'pystray', 'six']
+    packages += ['qrcode', 'colorama', 'pystray', 'six']
     for package in packages:
         dist = metadata.distribution(package)
         for file in dist.files or ():
@@ -245,7 +239,8 @@ def self_checks(executable, scratch, voice):
     subprocess.run([executable, '--synthetic-codec-check', report], **opts)
     receipt = json.loads(regular(report).read_text('utf8'))
     if (receipt.get('synthetic_frames') != 8 or receipt.get('size') != [1920, 1080]
-            or receipt.get('encoded_bytes', 0) <= 0 or receipt.get('mobile_refresh_frames') != 49):
+            or receipt.get('encoded_bytes', 0) <= 0 or receipt.get('mobile_refresh_frames') != 49
+            or receipt.get('temporary_share') != BUILD):
         raise RuntimeError('Invalid synthetic codec receipt')
     if voice:
         subprocess.run([executable, '--synthetic-voice-check'], **opts)
@@ -278,14 +273,12 @@ def network_helper(root, scratch):
             '--add-data', str(output) + ';HandyNetwork']
 
 
-def freeze(root, scratch, destination, program, pc):
+def freeze(root, scratch, destination, program):
     if (destination/program).exists():
         raise FileExistsError('Use an empty Windows build path or explicitly reuse it with -SkipBuildWindows.')
     exclude = [arg for name in EXCLUDE for arg in ('--exclude-module', name)]
-    if pc:
-        extra = ['--add-data', str(root/'scripts/handy-share-temporary.ps1') + ';.', 'windows/pc_share.py']
-    else:
-        extra = [*network_helper(root, scratch), '--hidden-import', 'pystray._win32', 'windows/host.py']
+    extra = [*network_helper(root, scratch), '--hidden-import', 'pystray._win32',
+             '--add-data', str(root/'scripts/handy-share-temporary.ps1') + ';.']
     interface = scratch/'interface'
     interface.mkdir(parents=True)
     for name in source_paths(root, BUILD):
@@ -297,7 +290,7 @@ def freeze(root, scratch, destination, program, pc):
                     '--paths', str(root), '--log-level', 'WARN', '--distpath', str(destination),
                     '--specpath', str(scratch), '--workpath', str(scratch/'work'), *exclude,
                     '--collect-all', 'av', '--icon', str(icon),
-                    *extra[:-1], '--add-data', str(interface)+';.', extra[-1]],
+                    *extra, '--add-data', str(interface)+';.', 'windows/host.py'],
                    cwd=root, check=True, creationflags=NO_WINDOW)
 
 
@@ -351,12 +344,12 @@ def copy_apk(root, stage, version, voice):
     return standalone
 
 
-def package(*, pc=False, version=BUILD, windows_only=True, voice=False,
+def package(*, version=BUILD, windows_only=True, voice=False,
             windows_build_path=None, skip_build_windows=False):
     if sys.platform != 'win32' or sys.maxsize <= 2**32:
         raise RuntimeError('Requires 64-bit Windows Python')
-    name = product_name(version, pc, windows_only)
-    program = 'HandyPC' if pc else 'LANRemote'
+    name = product_name(version, windows_only)
+    program = 'LANRemote'
     dist = ROOT/'dist'
     names = [name, name + '.zip']
     if not windows_only:
@@ -373,10 +366,9 @@ def package(*, pc=False, version=BUILD, windows_only=True, voice=False,
         stage.mkdir()
         if voice:
             copy_voice(ROOT, stage)
-        copy_sources(ROOT, stage, version, pc, windows_only)
-        copy_licenses(stage, pc)
-        if not pc:
-            copy_sunshine(ROOT, stage, scratch/'extract')
+        copy_sources(ROOT, stage, version, windows_only)
+        copy_licenses(stage)
+        copy_sunshine(ROOT, stage, scratch/'extract')
         if not windows_only:
             copy_apk(ROOT, stage, version, voice)
 
@@ -385,7 +377,7 @@ def package(*, pc=False, version=BUILD, windows_only=True, voice=False,
         else:
             build = cache/'packaged' if skip_build_windows else scratch/'bin'
         if not skip_build_windows:
-            freeze(ROOT, scratch, build, program, pc)
+            freeze(ROOT, scratch, build, program)
         copy_runtime(build/program, stage, program)
         self_checks(stage/(program + '.exe'), scratch, voice)
         write_archive(stage, voice)

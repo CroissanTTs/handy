@@ -764,6 +764,8 @@ class _InputWorker:
 class OfficeReceiver:
     pc_split = True
 
+    remember_device_hints = True
+
     def __init__(self, data, host=None, port=47993, capture_factory=None, input_factory=None, fps=60, display_factory=None,
                  readonly_display_factory=None):
         self.data = Path(data)
@@ -1596,7 +1598,7 @@ class OfficeReceiver:
                     view.pc_ready = dict(platform='windows', capabilities=features)
                 if hints:
                     view.pc_ready['device_kind'] = device_profiles.local_kind()
-                    if isinstance(client_kind, str):
+                    if self.remember_device_hints and isinstance(client_kind, str):
                         identity = 'pc:' + cert.hex() if pc else 'mobile:' + cert.fingerprint(hashes.SHA256()).hex()
                         device_profiles.remember(self.data, identity, client_kind, background=True)
                 view.spatial = spatial

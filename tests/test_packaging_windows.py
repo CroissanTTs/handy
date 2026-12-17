@@ -66,10 +66,9 @@ def test_disagreeing_model_hashes_block_delivery(tmp_path, voice):
         release.copy_voice(tmp_path, tmp_path/'stage')
 
 
-@pytest.mark.parametrize('pc', [True, False])
 @pytest.mark.parametrize('with_voice', [True, False])
-def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, pc, with_voice):
-    name = 'HandyPC.exe' if pc else 'LANRemote.exe'
+def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, with_voice):
+    name = 'LANRemote.exe'
     stage = tmp_path/'stage'
     exe = put(stage/name, b'fake')
     calls = []
@@ -82,10 +81,33 @@ def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, pc, with_voice):
             report = Path(args[2])
             assert not report.is_relative_to(stage)
             report.write_text(json.dumps({'synthetic_frames': 8, 'encoded_bytes': 128, 'size': [1920, 1080],
-                                          'mobile_refresh_frames': 49}))
+                                          'mobile_refresh_frames': 49, 'temporary_share': release.BUILD}))
     monkeypatch.setattr(subprocess, 'run', invoke)
     release.self_checks(exe, tmp_path, with_voice)
     assert calls == ['--synthetic-codec-check'] + (['--synthetic-voice-check'] if with_voice else [])
+
+
+def test_legacy_command_produces_only_full_windows(monkeypatch):
+    import runpy
+    import sys
+    calls = []
+    monkeypatch.setattr(release, 'package', lambda **kw: calls.append(kw))
+    monkeypatch.setattr(sys, 'argv', ['package-handy-pc.py','--voice'])
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    runpy.run_path(str(release.ROOT/'scripts/package-handy-pc.py'), run_name='__main__')
+    assert calls == [dict(version=release.BUILD, windows_only=True, voice=True)]
+
+
+def test_old_runtime_without_unified_sharing_is_rejected(tmp_path, monkeypatch):
+    exe = put(tmp_path/'old'/'LANRemote.exe', b'old')
+
+    def old_probe(args, **options):
+        Path(args[2]).write_text(json.dumps({'synthetic_frames': 8, 'encoded_bytes': 128,
+                                              'size': [1920, 1080], 'mobile_refresh_frames': 49}))
+
+    monkeypatch.setattr(subprocess, 'run', old_probe)
+    with pytest.raises(RuntimeError, match='Invalid synthetic codec receipt'):
+        release.self_checks(exe, tmp_path, False)
 
 
 def test_old_runtime_without_mobile_refresh_check_is_rejected(tmp_path, monkeypatch):
@@ -138,6 +160,10 @@ def test_reviewed_source_list_matches_product_inputs():
             'windows/name_ui.py', 'tests/name_ui_smoke.py', 'tests/android/DeviceNameProbe.java',
             'tests/test_name_channel.py', 'tests/test_device_name_vectors.py',
             'docs/protocol/device-name-v1.md', 'docs/protocol/device-name-v1.json'} <= wanted
+    assert {'windows/temporary_ui.py', 'windows/pc_share.py', 'windows/pc_share_rule.py',
+            'docs/release-0.15.0-rc.6.md', 'docs/release-0.15.0-rc.7.md',
+            'tests/test_temporary_share.py', 'tests/pc_share_window_smoke.py','tests/temporary_roundtrip.py'} <= wanted
+    assert 'windows/pc_picker.py' not in wanted
     assert 'windows/file_permissions.py' in wanted and 'windows/file_requests.py' not in wanted
     for name in wanted:
         assert (release.ROOT/name).is_file()
@@ -162,27 +188,27 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.15.0-rc.6'
+    assert release.BUILD == '0.15.0-rc.7'
     assert release.ANDROID_BUILD == '0.15.0-rc.4'
-    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.15.0-rc.6'
-    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.15.0-rc.6'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.7'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.7'
+    with pytest.raises(TypeError):
+        release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
         assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
 
 
-@pytest.mark.parametrize('pc', [True, False])
-def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, pc, monkeypatch):
-    program = 'HandyPC' if pc else 'LANRemote'
+def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, monkeypatch):
+    program = 'LANRemote'
     commands = []
     def invoke(args, **kwargs):
         assert kwargs['check'] and kwargs['creationflags'] & 0x08000000
         commands.append(args)
     monkeypatch.setattr(subprocess, 'run', invoke)
     def helper(root, scratch):
-        assert not pc
         return ['--add-data', str(scratch/'HandyNetwork.exe')+';HandyNetwork']
     monkeypatch.setattr(release, 'network_helper', helper)
-    release.freeze(release.ROOT, tmp_path/'scratch', tmp_path/'bin', program, pc)
+    release.freeze(release.ROOT, tmp_path/'scratch', tmp_path/'bin', program)
     command, = commands
     assert '--windowed' in command and '--onedir' in command and 'av' in command
     assert command[command.index('--name') + 1] == program
@@ -193,16 +219,14 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, pc, monkeypat
     assert len(list(root.glob('docs/handy-design/assets/devices/*/*.png'))) == 116
     assert not (root/'docs/handy-design/index.html').exists()
     assert not list(root.rglob('*.py'))
-    if pc:
-        assert command[-1] == 'windows/pc_share.py'
-        assert 'handy-share-temporary.ps1' in command[command.index('--add-data') + 1]
-    else:
-        assert command[-1] == 'windows/host.py' and 'pystray._win32' in command
-        assert command[command.index('--add-data')+1].endswith('HandyNetwork.exe;HandyNetwork')
+    assert command[-1] == 'windows/host.py' and 'pystray._win32' in command
+    assert 'windows/pc_share.py' not in command
+    assert any(part.endswith('handy-share-temporary.ps1;.') for part in command)
+    assert command[command.index('--add-data')+1].endswith('HandyNetwork.exe;HandyNetwork')
 
 
-@pytest.mark.parametrize('pc,with_voice', [(True, True), (True, False), (False, True), (False, False)])
-def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
+@pytest.mark.parametrize('windows_only,with_voice', [(True, True), (True, False), (False, True), (False, False)])
+def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_voice):
     files = ['LICENSE', 'README.md', 'dependencies.lock.json', 'docs/handy-pc.md',
              'docs/pc-mouse-check.md', 'docs/desktop-input-check.html', 'scripts/voice.lock.json',
              'scripts/package-sources.txt', 'windows/firewall.ps1', 'windows/start.cmd',
@@ -211,12 +235,12 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.15.0-rc.6.md', b'new release')
+    put(tmp_path/'docs/release-0.15.0-rc.7.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
-    stage = tmp_path/release.product_name(release.BUILD, pc, True)
-    release.copy_sources(tmp_path, stage, release.BUILD, pc, True)
+    stage = tmp_path/release.product_name(release.BUILD, windows_only)
+    release.copy_sources(tmp_path, stage, release.BUILD, windows_only)
     if with_voice:
         release.copy_voice(tmp_path, stage)
     archive = release.write_archive(stage, with_voice)
@@ -227,9 +251,10 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.15.0-rc.6.md']}
-        if not pc:
-            assert {'start.cmd', 'firewall.ps1'} <= entries
+            'source/' + name for name in files + ['docs/release-0.15.0-rc.7.md']}
+        assert {x for x in entries if x.endswith('.exe')} == set()
+        assert {'start.cmd', 'firewall.ps1', 'Handy-桌面交互验收.html'} <= entries
+        if windows_only:
             assert z.read(prefix + 'README.md') == b'new release'
         manifest = z.read(prefix + 'SHA256SUMS.txt').decode('utf8').splitlines()
         assert len(manifest) == len(entries) - 1
@@ -238,9 +263,9 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
             assert sha256(z.read(prefix + relative)).hexdigest() == digest
 
 
-@pytest.mark.parametrize('pc', [False, True])
-def test_packaged_readme_links_reach_bundled_files_without_editing_source(tmp_path, pc):
-    note = 'docs/handy-pc.md' if pc else f'docs/release-{release.BUILD}.md'
+@pytest.mark.parametrize('windows_only', [False, True])
+def test_packaged_readme_links_reach_bundled_files_without_editing_source(tmp_path, windows_only):
+    note = f'docs/release-{release.BUILD}.md' if windows_only else 'README.md'
     text = ('[文件访问](files-v2.md#roots) [帮助](../tests/android/README.md) '
             '[Apple](collaboration/apple-local-files.md) [当前](#help) '
             '[外部](https://example.org/docs) [未打包](not-in-package.md)\n').encode()
@@ -251,10 +276,13 @@ def test_packaged_readme_links_reach_bundled_files_without_editing_source(tmp_pa
              'windows/rtsp-60s-test.cmd', 'windows/rtsp-10s-baseline.cmd']
     for name in files:
         put(tmp_path/name, b'fixture')
+    if not windows_only:
+        text = (text.replace(b'](files-v2', b'](docs/files-v2').replace(b'](../tests/', b'](tests/')
+                .replace(b'](collaboration/', b'](docs/collaboration/'))
     put(tmp_path/note, text)
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
     stage = tmp_path/'stage'
-    release.copy_sources(tmp_path, stage, release.BUILD, pc, True)
+    release.copy_sources(tmp_path, stage, release.BUILD, windows_only)
     assert (stage/'source'/note).read_bytes() == text
     current = (stage/'README.md').read_text('utf8')
     for target in ('source/docs/files-v2.md#roots', 'source/tests/android/README.md',

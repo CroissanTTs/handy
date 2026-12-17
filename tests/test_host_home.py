@@ -90,13 +90,13 @@ def test_stopping_removes_pending_approvals_before_shutdown_finishes():
     assert app.background.call_args.kwargs['force'] is True
 
 
-def test_standalone_pc_displays_the_same_build_and_keeps_seven_minute_limit():
-    from windows import host_ui, pc_share
-    assert pc_share.BUILD == host_ui.VERSION
-    assert pc_share.DURATION == 420
+def test_temporary_default_and_no_separate_executable_entry():
+    from windows import pc_share
+    assert not hasattr(pc_share, 'main')
+    assert pc_share.DURATION == 420 and pc_share.MAX_MINUTES == 1440
 
 
-def test_standalone_pc_rejects_mistaken_endpoints():
+def test_temporary_rejects_mistaken_endpoints():
     from windows.pc_share import endpoints
     addresses = '100.64.0.1', '100.64.0.2'
     assert endpoints(*addresses) == addresses
@@ -105,17 +105,17 @@ def test_standalone_pc_rejects_mistaken_endpoints():
             endpoints(addresses[0], target)
 
 
-def test_standalone_pc_review_still_requires_a_live_request_and_reading_time(monkeypatch):
-    from windows import pc_share
-    app = pc_share.Share.__new__(pc_share.Share)
-    app.server, app.review = Mock(), 'pc-example'
-    app.deadline, app.delay = 420.0, 1.8
-    app.controls, app.code = Mock(), Mock()
+def test_temporary_review_still_requires_a_live_request_and_reading_time(monkeypatch):
+    from windows import temporary_ui
+    app = temporary_ui.TemporaryShare.__new__(temporary_ui.TemporaryShare)
+    app.server, app.review = Mock(done=False, deadline=420.0), 'pc-example'
+    app.delay = 1.8
+    app.approval, app.code, app.yes = Mock(), Mock(), Mock()
     for now in (1.7, 420.0):
-        monkeypatch.setattr(pc_share.time, 'monotonic', lambda: now)
+        monkeypatch.setattr(temporary_ui.time, 'monotonic', lambda: now)
         app.decide(True)
     app.server.pc_pairs.decide.assert_not_called()
-    monkeypatch.setattr(pc_share.time, 'monotonic', lambda: 1.8)
+    monkeypatch.setattr(temporary_ui.time, 'monotonic', lambda: 1.8)
     app.decide(True)
     app.server.pc_pairs.decide.assert_called_once_with('pc-example', True)
     assert app.review is None
@@ -140,3 +140,21 @@ def test_rendered_code_uses_only_the_selected_address_and_pinned_certificate(tmp
     query = parse_qs(urlsplit(make.call_args.args[0]).query)
     assert query == dict(host=['192.0.2.53'], port=['47989'], fp=[hashlib.sha256(certificate).hexdigest()])
     app.home.paint_qr.assert_called_once_with()
+
+
+def test_tray_exit_retires_pending_panel_refreshes_only_after_the_receiver_stops():
+    app = Companion.__new__(Companion)
+    app.closed = app.closing = False
+    app.root, app.runtime, app.tray, app.status = Mock(), Mock(), Mock(), Mock()
+    app.temporary = SimpleNamespace(timer='countdown', close_check=Mock())
+    app.home = SimpleNamespace(art_timers=('art1', 'art2'))
+    app.file_timer, app.auto_timer, app.request_timer = 'files', 'auto', 'requests'
+    app.background = Mock()
+    app.close()
+    app.root.after_cancel.assert_not_called()
+    stopped = app.background.call_args.args[1]
+    stopped(None)
+    assert app.closed
+    assert [call.args[0] for call in app.root.after_cancel.call_args_list] == [
+        'auto', 'requests', 'files', 'countdown', 'art1', 'art2']
+    app.root.destroy.assert_called_once_with()

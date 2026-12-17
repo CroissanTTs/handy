@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][ValidateRange(1,2147483647)][int]$TestProcessId,
     [Parameter(Mandatory)][ValidatePattern('^[a-f0-9]{32}$')][string]$Token,
     [Parameter(Mandatory)][ipaddress]$LocalIP,
-    [Parameter(Mandatory)][ipaddress]$PeerIP
+    [Parameter(Mandatory)][ipaddress]$PeerIP,
+    [Parameter(Mandatory)][ValidateRange(60,86400)][int]$DurationSeconds
 )
 $ErrorActionPreference = 'Stop'
 $ruleName = "Handy-Share-$Token"
@@ -23,15 +24,16 @@ if ($Mode -eq 'Query') {
     exit 9
 }
 $proc = Get-Process -Id $TestProcessId
-$expected = [IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '..\HandyPC.exe'))
-if ($proc.ProcessName -ne 'HandyPC' -or $proc.Path -ne $expected) {
+$expected = [IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '..\LANRemote.exe'))
+if ($proc.ProcessName -ne 'LANRemote' -or $proc.Path -ne $expected) {
     throw 'Unexpected receiver. No firewall change.'
 }
 if ($Mode -eq 'Request') {
     $exe = (Get-Process -Id $PID).Path
     $arguments = @('-NoProfile','-NonInteractive','-File', ('"' + $PSCommandPath + '"'),
         '-Mode','Grant','-TestProcessId',$TestProcessId,'-Token',$Token,
-        '-LocalIP',$LocalIP.IPAddressToString,'-PeerIP',$PeerIP.IPAddressToString)
+        '-LocalIP',$LocalIP.IPAddressToString,'-PeerIP',$PeerIP.IPAddressToString,
+        '-DurationSeconds',$DurationSeconds)
     $child = Start-Process -FilePath $exe -ArgumentList $arguments -Verb RunAs -WindowStyle Hidden -PassThru -Wait
     exit $child.ExitCode
 }
@@ -54,9 +56,15 @@ try {
         -Profile Private -InterfaceAlias Tailscale -Protocol TCP -LocalPort 47993 -LocalAddress $LocalIP.IPAddressToString `
         -RemoteAddress $PeerIP.IPAddressToString -Program $proc.Path -EdgeTraversalPolicy Block | Out-Null
     $created = $true
-    while ($deadline.Elapsed.TotalSeconds -lt 420 -and -not $proc.WaitForExit(1200)) {
+    # The receiver's monotonic timer is authoritative. A UAC wait is never
+    # part of the user's session. Bound without activation is limited too.
+    $listening = $false
+    while (($deadline.Elapsed.TotalSeconds -lt $DurationSeconds -or -not $listening) -and -not $proc.WaitForExit(800)) {
         $listener = Get-NetTCPConnection -LocalAddress $LocalIP.IPAddressToString -LocalPort 47993 -State Bound,Listen -OwningProcess $TestProcessId -ErrorAction SilentlyContinue
         if (-not $listener -or $listener.OwningProcess -ne $TestProcessId) { break }
+        if (@($listener.State) -contains 'Listen') {
+            if (-not $listening) { $deadline.Restart(); $listening = $true }
+        } elseif ($listening -or $deadline.Elapsed.TotalSeconds -ge 90) { break }
     }
 } finally {
     if ($created) {

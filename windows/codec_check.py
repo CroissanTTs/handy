@@ -9,7 +9,16 @@ def synthetic_check(result):
     from PIL import Image
     import av
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from windows import pc_pairing
+    from pathlib import Path
+    import sys
+    from windows import pc_pairing, pc_share, pc_share_rule, temporary_ui
+    from windows.host_ui import BUILD
+    directory = (Path(sys._MEIPASS) if getattr(sys, 'frozen', False)
+                 else Path(__file__).resolve().parents[1]/'scripts')
+    plan = pc_share.plan('10.0.0.1', '10.0.0.2', '11', mode='files', files='read')
+    if (plan.seconds != 660 or plan.scope.view or '只读' not in temporary_ui.description(plan)
+            or not pc_share_rule.verified((directory/pc_share_rule.SCRIPT).read_bytes())):
+        raise RuntimeError('Invalid temporary sharing components')
     from windows import visuals
     from windows.pc_desktop import Decoder
     from windows.office_delta import TileEncoder
@@ -70,4 +79,5 @@ def synthetic_check(result):
             cases += 1
     result.write_text(json.dumps({'synthetic_frames':count,'encoded_bytes':total,
         'size':size,'chunked_rgb':encoder._pack,'device_art':cases,'mobile_refresh_frames':decoded,
+        'temporary_share':BUILD,
         'av':av.__version__, 'windows_peer':'signature, h264, tiles'}),encoding='utf-8')

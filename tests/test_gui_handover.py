@@ -1,11 +1,11 @@
-"""Exercise both production startup paths without touching a desktop or real tray."""
+"""Exercise full receiver startup without touching a desktop or real tray."""
 from contextlib import contextmanager
 import sys
 from unittest.mock import Mock
 
 import pytest
 
-from windows import host, instance, pc_share
+from windows import host, instance
 
 
 @pytest.fixture
@@ -14,22 +14,20 @@ def launches(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
     monkeypatch.setattr(host, 'HostRuntime', Mock())
     monkeypatch.setattr(host, 'Companion', Mock())
-    monkeypatch.setattr(pc_share, 'Share', Mock())
     monkeypatch.setattr(host.tk, 'Tk', Mock())
     monkeypatch.setattr(host.messagebox, 'showerror', Mock())
     return []
 
 
-@pytest.mark.parametrize('module,edition,exe', [
-    (host, 'full', 'LANRemote.exe'), (pc_share, 'pc', 'HandyPC.exe')])
 @pytest.mark.parametrize('acquired', [False, True, 'timeout'])
-def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, module, edition, exe, acquired):
+def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, acquired):
+    exe = 'LANRemote.exe'
     monkeypatch.setattr(sys, 'argv', [exe])
     monkeypatch.setattr(sys, 'executable', str(tmp_path/exe))
     owner = Mock()
     @contextmanager
     def handover(product, data, version, *, legacy):
-        assert product == edition and data == tmp_path/'LANRemote' and version == host.VERSION and legacy
+        assert product == 'full' and data == tmp_path/'LANRemote' and version == host.VERSION and legacy
         host.HostRuntime.assert_not_called()
         host.tk.Tk.assert_not_called()
         launches.append('enter')
@@ -42,10 +40,10 @@ def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, module, ed
     monkeypatch.setattr(instance, 'handover', handover)
     root = host.tk.Tk.return_value
     root.mainloop.side_effect = lambda: launches.append('loop')
-    module.main()
+    host.main()
     if acquired is True:
         assert launches == ['enter', 'loop', 'exit']
-        app = (host.Companion if module is host else pc_share.Share).return_value
+        app = host.Companion.return_value
         assert owner.watch.call_args.args[:2] == (root, app.close)
         app.closing = False
         owner.watch.call_args.args[2]()
