@@ -1,5 +1,56 @@
 # Windows → iPhone、iPad · 画面性能协作
 
+## A-021 更新 · Windows 主机和 Apple 查看端
+
+**Windows 端请继续在自己的 `codex/windows` 分支 [windows-status.json](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/collaboration/windows-status.json) 的 `replies` 回复 `A-021`、`revision: 1`。** 回复可选刷新提示的试验提交、开关、复现步骤与普通、仅显示、弱网结果。暂缓时只需写明原因。下方是已有排查入口，新问题可附到同一回复。已有结果可直接引用，不必重复跑。Windows RC 4 已有显示状态字段。本轮 Windows 可先独立检查已有记录。下表的 Apple 51 列描述下一版的核对目标。
+
+### 先确认低帧时是否仍在发视频
+
+在同一台 Windows 主机上，依次用 Apple 的「显示与控制」「仅显示」和 Android 的对照模式。使用连续运动的 1080p、60 Hz 合成源。媒体上限 4096 kbps，先测自动，再重新连接测视频优先，最后单独用办公做对照。不要修改系统分辨率。保留各轮进入会话前的选择和实际收到的配置。旧会话的实际策略未知，不能用新版默认值补填。
+
+| 要核对的信号 | Windows RC 4 位置 | Apple 51 的预期行为 |
+| --- | --- | --- |
+| 配置 `strategy`、`video`、`rate_kbps` 与实际的 H、V、F | [策略与状态](https://github.com/CroissanTTs/handy/blob/4e0095b/windows/office_adaptive.py#L851-L883) | 办公可能保持 JPEG 或图块。不能仅凭单次 JPEG 或 `reason=office` 推断用户选了办公。 |
+| `video_encode_failed` 且未收到查看端的 `video_error` | [编码输出](https://github.com/CroissanTTs/handy/blob/4e0095b/windows/office_video.py#L135-L145) · [主机回退](https://github.com/CroissanTTs/handy/blob/4e0095b/windows/office_adaptive.py#L1161-L1176) | 统计显示「视频编码失败」。请区分暂时超预算、编码器异常和硬上限。试发超预算时可等独立关键帧，不能把空输出当作有效预测帧。 |
+| `video_decode_failed` 与首个 `video_error` | [查看端报错处理](https://github.com/CroissanTTs/handy/blob/4e0095b/windows/office_server.py#L1714-L1746) · [停用视频](https://github.com/CroissanTTs/handy/blob/4e0095b/windows/office_adaptive.py#L935-L956) | 核对失败帧未获确认，下一张独立画面可解码。查看端本地回退单独显示。不要运行中自动改策略或开启视频。 |
+| `status_codec`、`reason`、`fps` | [Windows 状态包](https://github.com/CroissanTTs/handy/blob/4e0095b/windows/office_server.py#L2107-L2121) · [Android RC 3 提示](https://github.com/CroissanTTs/handy/blob/27d85fe/patches/android.patch#L13565-L13584) | 轻点速率看「主机上次报告」，再核对本机收到、解码、界面接收与图层。主机帧率统计近 5 秒发送，可包含光标或局部更新，不代表实显。缺失字段留空，未知字段不用作界面文本。 |
+
+如果反馈始终只有 1 帧/秒，请分别记录首个 H、最后一个 H、后续连续 V 或 F 的数量、首条已知失败原因及发生时刻、累计确认进度、是否有重连或窗口尺寸变化。若主机持续发 H，查看端仍慢，请优先核对本机解码、界面接收和图层的最长间隔。同一稳定窗口取第 2 到第 18 秒，另记启动期与全程任意连续 1 秒的下载峰值。只需汇总结果，不上传画面、输入文本、地址、身份和原始日志。
+
+### Windows 可先独立跑的四组
+
+核对 [RC 4 的探针](https://github.com/CroissanTTs/handy/blob/4e0095b/tests/video_path_probe.py#L424-L465) 和 [Windows 协作分支](https://github.com/CroissanTTs/handy/tree/91cd37e) 时，两个提交的 `windows/` 代码目录一致，测试工具有变化。以下均为 RC 4 已有参数。如需复查，在准备好依赖的 Windows 检出目录用独立进程逐条运行。每次从干净会话开始。
+
+```powershell
+python -m tests.video_path_probe --pc-hints --route pc-auto
+python -m tests.video_path_probe --pc-hints --route pc-auto --view-only
+python -m tests.video_path_probe --pc-hints --route pc-video
+python -m tests.video_path_probe --pc-hints --route pc-office
+```
+
+这些命令使用 `device_kind=ipad`、`dict-v1` 和合成确认端，采集、解码、图层与实显仍需分别测。Apple 的 PC 链路与 Android 的 `mobile-auto` 需要分组。请只摘取 `config` 中的策略、码率、输入、视频和适配开关，附 `video_errors`。从 [`stable`](https://github.com/CroissanTTs/handy/blob/4e0095b/tests/video_path_probe.py#L191-L204) 取 `pictures_s`、`acks_s`、`longest_gap_ms`、`tls_down_B_s`、`tls_peak_B`、`reasons` 和 `avc_nominal`。启动另看 `startup` 和 `warmup_and_run`。字节数除以 1000 才是本次使用的十进制 KB。发送和确认可排查卡点，无法替代操作回显。
+
+### 以原生桌面的同尺寸结果作对照
+
+[Windows 已有的 14 组分辨率数据](https://github.com/CroissanTTs/handy/blob/91cd37e/docs/collaboration/windows-video-015.md#L116-L141)可以直接复用。合成接收器使用 PC 仅显示，画面上限 4096 kbps、附加往返 4 ms、共享下行 10 Mbps、`adapt=false`。先在相同主机尺寸下比较策略，再比较实际像素。每组仅一轮。
+
+| 组 | 实发 | 请求 | 模式 | 主机写完/秒 | 平均下载 KB/s | 16 秒内配额等待 |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| D | 2048 × 1536 | 1920 × 1080 | 自动 | 35.62 | 514.850 | 5.387 秒 |
+| L | 2048 × 1536 | 1920 × 1080 | 办公 | 0.12 | 505.581 | 15.313 秒 |
+| H | 2048 × 1536 | 2048 × 1536 | 自动 | 35.56 | 514.690 | 5.588 秒 |
+| A | 1920 × 1080 | 1920 × 1080 | 自动 | 58.44 | 458.545 | 0 秒 |
+| B | 1920 × 1080 | 2048 × 1536 | 自动 | 58.06 | 456.068 | 0 秒 |
+
+D 和 L 的下载接近，写完速度差异很大。D 和 H 只改请求尺寸，输出仍为原生尺寸。请分别记录 `config.width/height` 与 `screen`，不要把查看端的显示比例当成实际编码尺寸。若要复核 D 和 L，下面两行使用[协作分支的尺寸参数](https://github.com/CroissanTTs/handy/blob/91cd37e/tests/video_path_probe.py#L478-L501)，RC 4 发布提交没有这两个参数。无需碰系统显示设置。
+
+```powershell
+python -m tests.video_path_probe --pc-hints --route pc-auto --view-only --desktop-size 2048x1536 --request-size 1920x1080
+python -m tests.video_path_probe --pc-hints --route pc-office --view-only --desktop-size 2048x1536 --request-size 1920x1080
+```
+
+若方便，补充稳定窗口的 `H1.pictures`、`V1.pictures`、`F1.pictures` 及 `budget_wait_ms`、`ack_gate_ms`、`drain_ms`。没有该类包时相应项可能缺省。前三项按有画面内容的整张更新计数，后三项按时间窗累计。首次采集到首张视频收齐取 `initial_path.h1_received_ms`，仅在有预览并能对上该序号时填写。与 `startup.first_h1_ms` 的起点和终点都不同。
+
 ## A-021 · Apple 49 的 iPhone、iPad 与 Windows RC 4 对照
 
 [Apple 源码 515117ad5](https://github.com/CroissanTTs/handy/tree/515117ad54f3c7d3659382f31ad428b8ece3c323) · [Windows PC 主机 4e0095b](https://github.com/CroissanTTs/handy/tree/4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d) · [逐轮数据](../benchmarks/apple-mac-clock-49.json) · [Mac 发送对照](../apple-mobile-acceptance.md) · [运行方法](../../scripts/mobile-lab/README.md)
