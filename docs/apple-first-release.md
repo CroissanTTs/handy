@@ -14,6 +14,14 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
 
+## 构建 53
+
+**先比较传输，再核对布局。** iOS 和 iPadOS 仍从 15.0 起支持。升级前核对已安装的版本、保留观察记录，分开测发送端和查看端。
+
+1. 保持 [iPad 47](collaboration/handy-device-check.html#apple47mac53-pad) 或[移动 52](collaboration/handy-device-check.html#apple52mac53-pad)不变，先只更换 Mac。最高 1080p、60 帧，自动 4096 kbps。依次移动鼠标、滚动、拖窗、停留在小字上、播放全屏视频。复用相同的测试内容检测 [iPad 53](collaboration/handy-device-check.html#apple53-pad) 和 [iPhone 53](collaboration/handy-device-check.html#apple53-phone)。
+2. 同一网络下先测 [Android 看 Windows](collaboration/handy-device-check.html#apple53-androidpc)，再测 [Android 看 Mac](collaboration/handy-device-check.html#apple53-androidmac)、[iPad 看 Windows](collaboration/handy-device-check.html#apple53-padpc) 和 [iPhone 看 Windows](collaboration/handy-device-check.html#apple53-phonepc)。确认同一段视频的任意连续一秒总下载低于 700 KB/s、物理输入回显低于 30 ms、屏幕持续实显 60 Hz。缺任何一项都保留为待测。[构建 52 的分段数据](collaboration/apple-windows-video.md)仅用于定位瓶颈。
+3. 核对 [iPad 界面](collaboration/handy-ui-alignment.md)的首页筛选、底部输入、全屏把手和分屏恢复。分别检查 [Mac 看 Windows](collaboration/handy-device-check.html#apple53-macpc)、[Windows 看 Mac](collaboration/handy-device-check.html#apple53-pcmac) 的批准、撤权、首帧、落点、中文输入和重连。
+
 ## 构建 52
 
 **安装包核验后按下列顺序复测。真实全屏视频的三项指标仍待同轮验证。** Apple 移动端最低系统为 iOS 15.0 或 iPadOS 15.0。请保留旧端的实测记录，并在更新前确认当前安装版本。

@@ -7,9 +7,9 @@
 从构建 41 起，iPhone 和 iPad 的最低部署目标为 15.0。构建 39 安装包和构建 40 测量源码仍要求 16.0。首次验证请在 Mac 用新目录检出源码，选用标准版运行以下检查，已有的签名包保持原样。
 
 ```bash
-bash scripts/check-apple.sh
-python3 scripts/build-mobile-local.py --check-target
-python3 scripts/check-mobile-layout.py
+nice -n 19 bash scripts/check-apple.sh
+nice -n 19 python3 scripts/build-mobile-local.py --check-target
+nice -n 19 python3 scripts/check-mobile-layout.py
 ```
 
 - 第一条包含完整移动 App 的模拟器 SDK 类型检查。第二条直接构建未签名的 arm64 设备目标，核对应用清单和 Mach-O 记录，再清理临时产物。它无需配对、开发证书或 HandyMac 应用。若本地准备了离线语音库，还会检查 iOS 真机库的最低系统要求。
@@ -454,7 +454,9 @@ Mac 构建 12 默认沿用系统路径。填入局域网或虚拟局域网的内
 
 ## 验证和限制
 
-在 Mac 的开发目录运行 `python3 scripts/check-mobile-layout.py`。脚本用 Mac Catalyst 和隐藏窗口检查文件页的 6 种尺寸、10 种桌面布局以及 4 种模式下的输入区域，含失焦、等待新画面和撤销控制权。只使用合成图片，不启动模拟器。真机上的系统软键盘、鼠标事件和手势仍需分别验证。
+在 Mac 的开发目录运行 `nice -n 19 python3 scripts/check-mobile-layout.py`。脚本使用 Mac Catalyst 隐藏窗口，分别执行常规布局和 iOS 15 回退路径，覆盖首页 18 种尺寸、文件和组合面板、桌面画面与输入区域。检查授权撤回、失焦和无画面时的输入阻断。只使用合成数据，不启动模拟器。
+
+构建 53 可用 `--home-only` 或 `--tablet-only` 定向核对首页或平板会话。需要图像时用 `--home-samples .tmp/tablet-samples`，目标必须是仓库 `.tmp` 下的新目录。另用 `--link` 独立验证批准、点击与文本传递。软键盘和旋转另在模拟器逐台测试。真机的触感、系统授权、分屏、物理回显和实显仍需现场验证。
 
 已获取 Windows 提交 `7005afe` 后，在 Mac 上的 Python 3.12 测试环境运行 `python scripts/check-apple-windows.py`。脚本从本地 Git 对象提取该版本的 Python 代码，串行验证地址恢复、一次正式配对后两次登录、指纹不匹配、临时身份隔离和 HandyCheck 对照。使用临时身份、模拟钥匙串和本机回环。更新对端版本前需审阅差异。Git 仅交换代码、任务和脱敏结果。真实路由、系统钥匙串提示和实际桌面仍需独立验收。
 
@@ -508,24 +510,35 @@ swift test -j 1 --package-path ipad --filter 'TransferPermissionTests.testResize
 python -m pytest -q scripts/test_apple_loopback.py::test_swift_file_recovery
 swift test -j 1 --package-path ipad --filter TransferPermissionTests.testInterruptedUpload
 python -m pytest -q scripts/test_apple_diagnostics.py
-# 使用本机安装的 XcodeGen 和模拟器复测触控、桌面统计、仅控制和纯文字输入
-xcodegen generate --spec scripts/touch-ui/project.yml
-# 如只改了文件页，在空闲时单独运行此项。使用内存数据，不会打开系统文件选择器。
-nice -n 15 xcodebuild test -jobs 1 -parallel-testing-enabled NO -project scripts/touch-ui/TouchChecks.xcodeproj \
-  -scheme TouchChecks -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+# 模拟器空闲时只运行一台。每项结束后再选下一项。
+nice -n 19 xcodegen generate --spec scripts/touch-ui/project.yml
+# iPhone 定向回归。文件页用内存数据，另测旧菜单、旋转和触点。
+nice -n 19 xcodebuild test -jobs 1 -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+  OTHER_SWIFT_FLAGS='$(inherited) -j1 -num-threads 1' COMPILER_INDEX_STORE_ENABLE=NO \
+  -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -derivedDataPath .tmp/AppleTouchShared -collect-test-diagnostics never \
-  -only-testing:TouchUITests/TouchUITests/testFileLocationsRefreshWithoutRequestsOrStaleUploads
-# 仅在需要完整触控回归时逐台运行以下命令
-xcodebuild test -jobs 1 -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -parallel-testing-enabled NO
-# iPad 窗口内验证横竖布局、触点和拖拽中切换远端画布
-xcodebuild test -jobs 1 -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
-  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' -parallel-testing-enabled NO
-# 单独运行 iPad 全屏测试程序。以下选项只应用于测试工程
-TEST_RUNNER_HANDY_TEST_FULLSCREEN=1 xcodebuild test -jobs 1 -project scripts/touch-ui/TouchChecks.xcodeproj \
-  -scheme TouchChecks -only-testing:TouchUITests/TouchUITests/testRotatedViewportAndRemoteResizeDuringDrag \
-  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' -parallel-testing-enabled NO \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -only-testing:TouchUITests/TouchUITests/testFileLocationsRefreshWithoutRequestsOrStaleUploads \
+  -only-testing:TouchUITests/TouchUITests/testIOS15MenuKeepsOrderAndDraftDuringRotation \
+  -only-testing:TouchUITests/TouchUITests/testPortraitKeysMapThePeerAndStayOutOfMouseInput
+# iPad 窗口模式，检查触点和拖拽中切换远端画布
+nice -n 19 xcodebuild test -jobs 1 -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+  OTHER_SWIFT_FLAGS='$(inherited) -j1 -num-threads 1' COMPILER_INDEX_STORE_ENABLE=NO \
+  -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
+  -derivedDataPath .tmp/AppleTouchShared -collect-test-diagnostics never \
+  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' \
+  -only-testing:TouchUITests/TouchUITests/testRotatedViewportAndRemoteResizeDuringDrag
+# 仅测试工程强制全屏，才能验证物理旋转。正式版保留多窗口。
+TEST_RUNNER_HANDY_TEST_FULLSCREEN=1 nice -n 19 xcodebuild test -jobs 1 -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+  OTHER_SWIFT_FLAGS='$(inherited) -j1 -num-threads 1' COMPILER_INDEX_STORE_ENABLE=NO \
+  -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
+  -derivedDataPath .tmp/AppleTouchShared -collect-test-diagnostics never \
+  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' \
+  -only-testing:TouchUITests/TouchUITests/testTabletFilterAndSelectionSurviveRotation \
+  -only-testing:TouchUITests/TouchUITests/testTabletDesktopDockAndFullScreenStayLocal \
+  -only-testing:TouchUITests/TouchUITests/testTabletVoiceAndBatchOnlySendConfirmedText \
   INFOPLIST_KEY_UIRequiresFullScreen=YES
+# 在相应设备下移除 -only-testing 选项可做完整回归。仅全屏 iPad 执行上述三个平板专用用例。
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_desktop
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_hello_only
 # 在已安装的模拟器上运行 Swift 包测试，按本机设备名选择目的地
