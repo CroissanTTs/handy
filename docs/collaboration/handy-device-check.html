@@ -103,7 +103,7 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
  <select id="suite" aria-label="Windows 和 Android 对照版本">
   <option value="rc8">Windows 0.15 RC 8 · Android 0.15 RC 4</option>
@@ -171,7 +171,7 @@ footer{padding:20px 2px}
 <label>屏幕实显（帧/秒）<input type="number" min="0" max="1000" step="0.01" id="videoPaint"></label>
 <label>操作回显 P95（ms）<input type="number" min="0" max="600000" step="0.01" id="videoResponse"></label>
 </div>
-<p>Apple 49 至 53 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
+<p>Apple 49 至 54 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
 <p id="motionHint" aria-live="polite"></p>
 </details>
 <details id="reference" hidden>
@@ -218,7 +218,7 @@ function buildKey(id,selection=$('build').value){
  return mobileRoute(id)?selection.slice(0,2):selection.slice(-2)
 }
 const release51=()=>$('build').value.endsWith('51')
-const supportsRC8=()=>/5[23]$/.test($('build').value)
+const supportsRC8=()=>/5[2-4]$/.test($('build').value)
 const currentBuilds=()=>release51()||supportsRC8()
 const suite8=()=>supportsRC8()&&$('suite').value==='rc8'
 const suite7=()=>supportsRC8()&&['rc7','rc8'].includes($('suite').value)
@@ -262,6 +262,12 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const required=[
   ...(macHost&&hostBuild>=48?[
    ['macPermissions','共享权限与接收',(hostBuild>=49?'在「共享本机」':'在「共享此 Mac」')+'勾选主屏幕和键鼠。返回后点「重新检查权限」。若有权限未生效，点击接收应说明原因、保留选择并保持关闭。已生效时应进入等待连接，确认前不发送桌面。',true]
+  ]:[]),
+  ...((macHost&&hostBuild>=54)||(id==='macpc'&&build>=54)?[
+   ['tray54','Mac 图标与菜单栏','核对应用使用黑底金色 Handy 图标。点主窗口右上角「收起到菜单栏」，从屏幕右上角 Handy 图标点「显示 Handy」。核对窗口内容与接收状态保持不变。'+(macHost?'在等待设备时再次收起。新请求应回到主窗口，未经核对不能开始共享。':''),true]
+  ]:[]),
+  ...(macHost&&hostBuild>=54?[
+   ['hostKey54','再次接收与钥匙串','请在没有连接时单独测试。首次「开始接收」若有系统授权，由本人确认。在同一次运行中保持解锁和亮屏，停止接收后再次开始，核对是否重复弹出钥匙串提示。只记次数。退出、锁屏或睡眠后分开记录。不要填写密码或安全码。',true]
   ]:[]),
   ...(tablet?[
    ['tabletHome53','iPad 首页与固定地址','用侧栏切换页面，点标题选择电脑。添加固定地址后分别筛选「已固定」「已配对」，输入搜索词并横放，结果需在软键盘上方。切换目标不能自动连接。仅核对过身份并成功连接的已保存设备可更新「上次连接」。',true]
@@ -362,7 +368,7 @@ function saved(key) {
  try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
  const clean={}
  for(const id of Object.keys(routes)){
-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4)-(?:(47|5[0-3])-)?([a-z]+)$/)
+  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4)-(?:(47|5[0-4])-)?([a-z]+)$/)
   if(current){
    if(current[2]!==id)continue
   }else{
@@ -512,7 +518,7 @@ function render(previousPeer=null){
  }
  refreshPeers(id,previousPeer)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
- const reference49=(currentSuite(id)||/^(?:49mac5[01]|50mac51|47mac52|51mac52|47mac53|52mac53)$/.test(buildKey(id)))&&(trial||mobilePC)
+ const reference49=(currentSuite(id)||/^(?:49mac5[01]|50mac51|47mac52|51mac52|47mac53|52mac53|47mac54|52mac54|53mac54)$/.test(buildKey(id)))&&(trial||mobilePC)
  $('reference-version').textContent='模拟器参考 · 构建 '+(reference49?'49':'41')
  $('reference').hidden=!trial&&!mobilePC
  $('reference-detail').textContent=trial?

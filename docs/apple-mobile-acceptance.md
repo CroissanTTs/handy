@@ -1,6 +1,8 @@
 # iPhone、iPad 连接 Mac 的验收对照
 
-**构建 53 的真机复测按下面的顺序进行。三项性能目标仍待同轮验证。** Mac 和 Windows 分别作为发送端。表中的发送、回执、解码与图层换图取自不同环节。没有测到的值留空，不按刷新率推算。下文保留旧版结果。
+**构建 54 先只更换 Mac，移动端可保留 53。三项性能目标仍待同轮验证。** 选择 [iPad 53 连接 Mac 54](collaboration/handy-device-check.html#apple53mac54-pad) 或 [iPhone 53 连接 Mac 54](collaboration/handy-device-check.html#apple53mac54-phone)，先检查菜单栏和再次启动接收，再按构建 53 的顺序测性能与布局。移动端 54 沿用 53 的布局，两端都更新后使用[单独记录](collaboration/handy-device-check.html#apple54-pad)。
+
+Mac 和 Windows 分别作为发送端。表中的发送、回执、解码与图层换图取自不同环节。没有测到的值留空，不按刷新率推算。下文保留旧版结果。
 
 ## 真机进度
 

@@ -14,6 +14,14 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
 
+## 构建 54
+
+Mac 标准版和离线语音版使用同一款黑底金色 Handy 图标。菜单栏使用单色标记。标准版最低 macOS 13.0，语音版最低 13.4。移动包仍支持 iOS 和 iPadOS 15.0，沿用 53 的平板布局。
+
+1. 在 [iPad 53 连 Mac 54](collaboration/handy-device-check.html#apple53mac54-pad) 或 [iPhone 53 连 Mac 54](collaboration/handy-device-check.html#apple53mac54-phone) 下先只更换 Mac。核对应用图标和菜单栏图标。等待连接时收起主窗口，检查新请求是否回到主窗口供机主核对。
+2. 没有活动会话时，按[接收端钥匙串复测](apple-prototype.md#mac-菜单栏与接收端钥匙串)单独记录首次和再次启动接收的弹框次数。同次授权复用仅适用于 Mac 接收身份，停止接收仍撤销本次共享。
+3. 继续按 53 的顺序检查连接、性能及布局。支持 [47 与 Mac 54](collaboration/handy-device-check.html#apple47mac54-pad)、[52 与 Mac 54](collaboration/handy-device-check.html#apple52mac54-pad) 和[两端 54](collaboration/handy-device-check.html#apple54-pad)。系统授权提示、收起后真实会话连续性和实显指标均待现场确认。
+
 ## 构建 53
 
 **先比较传输，再核对布局。** iOS 和 iPadOS 仍从 15.0 起支持。升级前核对已安装的版本、保留观察记录，分开测发送端和查看端。

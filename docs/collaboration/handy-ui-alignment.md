@@ -1,4 +1,6 @@
-# Handy 跨端界面联合评审 · 原生 iPad 53
+# Handy 跨端界面联合评审 · Mac 54 与原生 iPad 53
+
+Mac 54 将共享设计中的 Handy 图标写入应用包声明。程序坞和访达使用彩色图标，系统菜单栏使用同一标记的单色版本。点主窗口右上角「收起到菜单栏」保持接收，再从菜单栏选择「显示 Handy」。待核对的连接请求回到主窗口，菜单栏只显示状态并提供停止与退出。窗口缩放、会话全屏和收起主窗口分开操作。用[移动 53 与 Mac 54](handy-device-check.html#apple53mac54-pad)分别记录图标、恢复窗口和真实接收的结果。
 
 [共享设计稿](https://github.com/CroissanTTs/handy/tree/9c0c41b5f74f4478dc4db8e180f7707fc5b4583e/docs/handy-design)是平板布局和操作顺序的依据。下方第 11 稿保留 Apple 52 的交互示例。核对 53 使用原生界面和[现场清单](handy-device-check.html#apple53-pad)。
 
