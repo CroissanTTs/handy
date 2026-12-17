@@ -260,6 +260,22 @@ final class MacReceiverTests: XCTestCase {
         let loaded = try JSONDecoder().decode(MacHostIdentity.self, from: stored)
         XCTAssertEqual(loaded.fingerprint, identity.fingerprint)
         _ = try loaded.identity()
+        let old = try JSONDecoder().decode([String: Data].self, from: stored)
+        XCTAssertEqual(Set(old.keys), ["key", "certificate"])
+        let rewritten = try JSONEncoder().encode(loaded)
+        let roundTrip = try JSONDecoder().decode([String: Data].self, from: rewritten)
+        XCTAssertTrue(roundTrip == old, "The stored host identity must not rotate during migration")
+        var damaged = old
+        for key in ["key", "certificate"] {
+            damaged[key] = Data([0, 1, 2])
+            let blob = try JSONEncoder().encode(damaged)
+            XCTAssertThrowsError(try JSONDecoder().decode(MacHostIdentity.self, from: blob))
+            damaged = old
+        }
+        let otherData = try JSONEncoder().encode(MacHostIdentity())
+        damaged["key"] = try JSONDecoder().decode([String: Data].self, from: otherData)["key"]
+        let mismatched = try JSONEncoder().encode(damaged)
+        XCTAssertThrowsError(try JSONDecoder().decode(MacHostIdentity.self, from: mismatched))
     }
 
     @MainActor

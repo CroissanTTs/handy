@@ -39,6 +39,11 @@ nice -n 15 xcodebuild -project AppleApp/Handy.xcodeproj -scheme HandyMac \
 app="$derived/Build/Products/Release/HandyMac.app"
 [[ "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" == org.lanremote.handy.mac ]]
+if [[ "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" != Handy.icns ]] ||
+   ! cmp -s AppleApp/Handy.icns "$app/Contents/Resources/Handy.icns"; then
+    echo "Handy 图标未正确写入应用，已中止导出。" >&2
+    exit 1
+fi
 codesign --force --options runtime --entitlements AppleApp/HandyMac.entitlements --timestamp=none --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
 requirement="$(codesign -d -r- "$app" 2>&1)"

@@ -9,11 +9,21 @@ import AppKit
 @main
 #endif
 struct HandyApp: App {
+    #if os(macOS)
+    @StateObject private var menuBar = MacMenuBar()
+    #endif
+
     var body: some Scene {
         #if os(macOS)
         Window("Handy · Mac", id: "desktop") {
-            Home().frame(minWidth: 600, minHeight: 490)
+            MacMainWindow(menu: menuBar)
         }.defaultSize(width: 960, height: 640)
+        MenuBarExtra {
+            MacMenuCommands(menu: menuBar)
+        } label: {
+            Image(nsImage: MacMenuBar.icon).accessibilityLabel("Handy，" + menuBar.state.rawValue)
+        }
+        .menuBarExtraStyle(.menu)
         // Each window gets a fresh Home and Remote. Only the primary window
         // creates MacHome, so another controller cannot start a second listener.
         WindowGroup("连接电脑", id: "controller", for: UUID.self) { _ in
@@ -408,7 +418,8 @@ struct Home: View {
 #if os(macOS)
 private struct RemoteWindowBinding: NSViewRepresentable {
     let remote: Remote
-    func makeNSView(context: Context) -> RemoteWindowLink { RemoteWindowLink(remote: remote) }
+    @Environment(\.handyMenuBar) private var menuBar
+    func makeNSView(context: Context) -> RemoteWindowLink { RemoteWindowLink(remote: remote, menuBar: menuBar) }
     func updateNSView(_ view: RemoteWindowLink, context: Context) {}
 }
 
@@ -418,8 +429,11 @@ final class RemoteWindowLink: NSView {
     private static let links = NSHashTable<RemoteWindowLink>.weakObjects()
     private weak var remote: Remote?
 
-    init(remote: Remote) {
+    private weak var menuBar: MacMenuBar?
+
+    init(remote: Remote, menuBar: MacMenuBar? = nil) {
         self.remote = remote
+        self.menuBar = menuBar
         super.init(frame: .zero)
     }
 
@@ -436,9 +450,11 @@ final class RemoteWindowLink: NSView {
                 for name in names {
                     NotificationCenter.default.removeObserver(self, name: name, object: previous)
                 }
+                menuBar?.detach(previous)
                 if remote?.controllerWindow === previous { remote?.controllerWindow = nil }
             }
             if let window = next {
+                menuBar?.attach(window)
                 remote?.controllerWindow = window
                 Self.links.add(self)
                 for name in names {
@@ -454,11 +470,14 @@ final class RemoteWindowLink: NSView {
         guard let remote, let owner = note.object as? NSWindow,
               owner === window, remote.controllerWindow === owner else { return }
         switch note.name {
-        case NSWindow.didBecomeKeyNotification: remote.refreshSavedHosts()
+        case NSWindow.didBecomeKeyNotification:
+            menuBar?.becameKey(owner)
+            remote.refreshSavedHosts()
         case NSWindow.didResignKeyNotification, NSWindow.willEnterFullScreenNotification,
              NSWindow.willExitFullScreenNotification:
             remote.releaseInputs()
         case NSWindow.willCloseNotification:
+            menuBar?.detach(owner)
             remote.controllerWindow = nil
             Self.links.remove(self)
             remote.clearComparisonSummary()

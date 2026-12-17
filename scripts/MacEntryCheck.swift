@@ -67,6 +67,7 @@ struct MacEntryCheck {
         try checkComputerList()
         try checkArtworkOwnership()
         try checkCaptureFilters()
+        try checkTrayAndHostIdentity()
         for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 490)] {
             try check(size)
         }
@@ -972,6 +973,90 @@ struct MacEntryCheck {
         print("Local summary passed private cross-process read, collision, expiry and cleanup")
     }
 
+    @available(macOS 14, *)
+    private static func checkTrayAndHostIdentity() throws {
+        let workspace = NotificationCenter(), locks = NotificationCenter(), app = NotificationCenter()
+        var reads = 0, writes = 0, deny = true
+        var item: Data?
+        let identities = MacHostAccess(read: {
+            reads += 1
+            if deny { throw Devices.Failure.keychain }
+            return item
+        }, save: { writes += 1; item = $0 }, workspace: workspace, locks: locks, application: app)
+        guard reads == 0 else { throw Failure("Menu launch must not touch the keychain") }
+        do {
+            _ = try identities.identity()
+            throw Failure("A denied read must stop the listener")
+        } catch Devices.Failure.keychain {}
+        guard writes == 0 else { throw Failure("Access denial changed the host identity") }
+        deny = false
+        let original = try identities.identity()
+        let same = try identities.identity()
+        guard reads == 2, writes == 1,
+              try same.identity() === original.identity() else { throw Failure("Repeated keychain access on restart") }
+        for (center, event) in [(workspace, NSWorkspace.willSleepNotification),
+                                (workspace, NSWorkspace.screensDidSleepNotification),
+                                (workspace, NSWorkspace.sessionDidResignActiveNotification),
+                                (locks, MacHostAccess.screenLocked),
+                                (app, NSApplication.willTerminateNotification)] {
+            let previous = reads
+            center.post(name: event, object: nil)
+            let fresh = try identities.identity()
+            guard reads == previous + 1, writes == 1, fresh.fingerprint == original.fingerprint,
+                  try fresh.identity() !== original.identity() else { throw Failure("Unlock boundary retained or rotated host key") }
+        }
+        identities.clear()
+        item = Data([0])
+        do {
+            _ = try identities.identity()
+            throw Failure("Bad saved identity reused")
+        } catch is DecodingError {}
+        guard writes == 1 else { throw Failure("Bad identity was silently replaced") }
+
+        let tray = MacMenuBar(), listener = TestListener()
+        let session = MacSharingSession(checkPermissions: { MacSharingPermissions(screen: true, input: true) }) {
+            setup in listener.setup = setup; return listener
+        }
+        session.menuBar = tray
+        guard tray.state == .off, tray.stop == nil else { throw Failure("Unexpected listener on launch") }
+        let window = TrayWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        tray.attach(window)
+        session.start(synthetic: false)
+        guard let first = listener.setup, let stop = tray.stop, tray.state == .waiting else {
+            throw Failure("Active receiver missing from the status menu")
+        }
+        tray.tuck()
+        guard window.hides == 1, tray.tucked, listener.stops == 0 else { throw Failure("Hiding stopped the listener") }
+        first.event(.review(UUID(), "Fixture", "123456"))
+        tray.tuck()
+        guard tray.state == .review, window.shows == 1, window.hides == 1, !tray.tucked,
+              listener.decisions == 0 else { throw Failure("Review was hidden or approved from the menu") }
+        first.event(.authorized)
+        first.event(.sharing)
+        guard tray.state == .sharing else { throw Failure("Status did not reflect active sharing") }
+        first.event(.disconnected)
+        guard tray.state == .waiting else { throw Failure("Menu did not return to waiting") }
+        stop()
+        guard tray.stop == nil, tray.state == .off, listener.stops == 1 else { throw Failure("Stop from menu") }
+        session.start(synthetic: true)
+        stop()
+        first.event(.failed)
+        guard tray.state == .synthetic, listener.stops == 1 else { throw Failure("Stale menu stopped the next listener") }
+        tray.stop?()
+        guard tray.state == .off, listener.stops == 2 else { throw Failure("Synthetic stop") }
+        tray.detach(window)
+        guard tray.window == nil, !window.isVisible else { throw Failure("Menu retained a closed window") }
+        print("Local status menu, approval guard, stale stop, host identity reuse and lock boundaries passed")
+    }
+
+    private final class TrayWindow: NSWindow {
+        var hides = 0, shows = 0
+        override func orderOut(_ sender: Any?) { hides += 1 }
+        override func makeKeyAndOrderFront(_ sender: Any?) { shows += 1 }
+    }
+
     private final class Document: NSView {
         override var isFlipped: Bool { true }
     }
@@ -1713,6 +1798,7 @@ struct MacEntryCheck {
         // of a network service. Only this instance ever receives a Start click.
         let fake = TestListener()
         fake.reportListeningImmediately = false
+        let status = MacMenuBar()
         let sample = show(MacHome(connected: false, open: { setup in
             guard setup.sharedFolder == nil, !setup.deviceFiles, !setup.fileWrite, setup.clipboard == nil,
                   setup.allowDisplay, setup.allowInput, fake.setup == nil else {
@@ -1720,7 +1806,7 @@ struct MacEntryCheck {
             }
             fake.setup = setup
             return fake
-        }) { Color.clear })
+        }) { Color.clear }.environment(\.handyMenuBar, status))
         settle(sample)
         try visible(sample, "home.synthetic", "合成联调").performClick(nil)
         settle(sample)
@@ -1730,7 +1816,8 @@ struct MacEntryCheck {
         }
         start.performClick(nil)
         settle(sample)
-        guard fake.starts == 1, find(sample, "synthetic.start") == nil, find(sample, "share.qrcode") == nil else {
+        guard fake.starts == 1, status.state == .starting, status.stop != nil,
+              find(sample, "synthetic.start") == nil, find(sample, "share.qrcode") == nil else {
             throw Failure("Manual action repeated or offered a code before the listener was ready")
         }
         fake.setup?.event(.listening(OfficeWire.port))
@@ -1745,7 +1832,8 @@ struct MacEntryCheck {
         _ = try visible(sample, "home.stop", "停止接收")
         fake.setup?.event(.review(UUID(), "Synthetic", "TEST CODE"))
         settle(sample)
-        guard fake.decisions == 0, fake.starts == 1, fake.stops == 0, find(sample, "share.qrcode") == nil,
+        guard status.state == .review, fake.decisions == 0,
+              fake.starts == 1, fake.stops == 0, find(sample, "share.qrcode") == nil,
               fake.setup?.controllerSize() == nil, fake.setup?.readCursor() == nil else {
             throw Failure("A request must wait for the user")
         }
@@ -1826,7 +1914,8 @@ struct MacEntryCheck {
         settle(sample)
         try visible(sample, "home.stop", "停止接收").performClick(nil)
         settle(sample)
-        guard fake.starts == 2, fake.stops == 2, fake.decisions == 0, find(sample, "home.stop") == nil else {
+        guard status.state == .off, status.stop == nil, fake.starts == 2, fake.stops == 2,
+              fake.decisions == 0, find(sample, "home.stop") == nil else {
             throw Failure("Failed to stop just the current listener from navigation")
         }
     }

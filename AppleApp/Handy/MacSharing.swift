@@ -129,13 +129,7 @@ struct MacHostSetup {
 
     @MainActor
     func open() throws -> any MacListener {
-        let identity: MacHostIdentity
-        if let saved = try Devices.read("host-tls") {
-            identity = try JSONDecoder().decode(MacHostIdentity.self, from: saved)
-        } else {
-            identity = try MacHostIdentity()
-            try Devices.add("host-tls", JSONEncoder().encode(identity))
-        }
+        let identity = try MacHostAccess.shared.identity()
         return try MacReceiver(identity: identity, sharedFolder: sharedFolder,
                                deviceFiles: deviceFiles, fileWrite: fileWrite, allowDisplay: allowDisplay,
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
@@ -159,6 +153,16 @@ final class MacSharingSession: ObservableObject {
     @Published private(set) var secondDevice: SessionDevice?
     private let preferences: UserDefaults
     private var listenerID: UUID?
+    weak var menuBar: MacMenuBar?
+    private var streaming = false
+
+    private var menuStatus: MacMenuBar.State {
+        if review != nil { return .review }
+        if case .review = companion { return .review }
+        if synthetic { return .synthetic }
+        if streaming || transfers > 0 { return .sharing }
+        return listening ? .waiting : .starting
+    }
     @Published private(set) var resizing = false
     @Published var control = false
     @Published var clipboard = false
@@ -305,6 +309,7 @@ final class MacSharingSession: ObservableObject {
                 else { self.apply(value) }
             }, event: { [weak self] event in
                 guard let self, self.listenerID == generation else { return }
+                defer { self.menuBar?.update(self.menuStatus, for: generation) }
                 switch event {
                 case .listening:
                     guard !self.listening, self.receiver != nil else { return }
@@ -328,12 +333,14 @@ final class MacSharingSession: ObservableObject {
                     if pending { self.showInvitation = false }
                 case .authorized: self.approved = true; self.review = nil
                 case .sharing:
+                    self.streaming = true
                     if !synthetic {
                         self.captureSession = UUID()
                         self.displayID = CGMainDisplayID()
                     }
                     self.note = synthetic ? "正在发送测试图" : (self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
                 case .controlling(let width, let height):
+                    self.streaming = true
                     if !synthetic {
                         self.captureSession = nil
                         self.captured = nil
@@ -345,6 +352,7 @@ final class MacSharingSession: ObservableObject {
                 case .metrics(let metrics): self.metrics = metrics
                 case .fileSessions(let active): self.transfers = active
                 case .disconnected:
+                    self.streaming = false
                     self.captureSession = nil
                     self.captured = nil
                     self.companion = .closed
@@ -362,13 +370,25 @@ final class MacSharingSession: ObservableObject {
             let server = try open(setup)
             receiver = server
             listenerID = generation
+            menuBar?.start(generation) { [weak self] in
+                guard self?.listenerID == generation else { return }
+                self?.stop()
+            }
             note = "正在启动接收…"
             server.start()
         } catch is TransferError { note = "无法打开传输文件夹，请重新选择" }
-        catch { note = "无法创建接收服务，请检查钥匙串和端口" }
+        catch Devices.Failure.keychain {
+            note = "未能使用这台 Mac 的接收身份。请解锁登录钥匙串后重试。若系统询问，请核对是 Handy 发起的请求。"
+        } catch is DecodingError {
+            note = "无法读取已保存的接收身份。原记录已保留，未开启接收。"
+        } catch is MacHostIdentity.Failure {
+            note = "无法验证这台 Mac 的接收证书。未更改已有身份，也未开启接收。"
+        } catch { note = "无法创建接收服务，请检查钥匙串和端口" }
     }
 
     func stop() {
+        if let listenerID { menuBar?.finish(listenerID) }
+        streaming = false
         captureSession = nil
         captured = nil
         showInvitation = false
@@ -621,6 +641,7 @@ extension EnvironmentValues {
 @available(macOS 14, *)
 @MainActor
 struct MacHome<Client: View>: View {
+    @Environment(\.handyMenuBar) private var menuBar
     @Environment(\.colorScheme) private var scheme
     let connected: Bool
     private let tools: ComputerTools?
@@ -751,6 +772,7 @@ struct MacHome<Client: View>: View {
                     if wide { sidebar } else if visible { header }
                 }
         }
+        .onAppear { sharing.menuBar = menuBar }
         .onChange(of: page) { _ in sharing.showInvitation = false }
         .onChange(of: connected) { active in if active { page = .client } }
         .onChange(of: sharing.review?.0) { id in

@@ -45,6 +45,7 @@ def test_mac_build_uses_a_private_product_and_never_relinks_a_running_bundle(tmp
     script = root / "scripts/build-mac-local.sh"
     shutil.copy2(Path(__file__).with_name(script.name), script)
     (root / "AppleApp/project.yml").write_text("CURRENT_PROJECT_VERSION: 49\n")
+    (root / "AppleApp/Handy.icns").write_bytes(b"icns-test")
     active = root / ".tmp/HandyMacLocal/Build/Products/Release"
     bundle(active, 48)
     current = active / "HandyMac.app/Contents/MacOS/HandyMac"
@@ -59,12 +60,18 @@ def test_mac_build_uses_a_private_product_and_never_relinks_a_running_bundle(tmp
 
     stub("security", """echo '1) 0000000000000000000000000000000000000000 "Apple Development: Fixture"'""")
     stub("codesign", "echo 'designated => anchor apple generic'")
-    stub("plutil", """if [[ "$2" == CFBundleVersion ]]; then echo 49; else echo org.lanremote.handy.mac; fi""")
+    stub("plutil", """case "$2" in
+    CFBundleVersion) echo 49 ;;
+    CFBundleIdentifier) echo org.lanremote.handy.mac ;;
+    CFBundleIconFile) if [[ ! -f missing-key ]]; then echo Handy.icns; fi ;;
+esac""")
     stub("xcodebuild", """
 while [[ $# -gt 0 && "$1" != -derivedDataPath ]]; do shift; done
 echo "$2" >> locations
 path="$2/Build/Products/Release/HandyMac.app/Contents/MacOS"
-mkdir -p "$path"
+mkdir -p "$path" "$path/../Resources"
+cp AppleApp/Handy.icns "$path/../Resources/Handy.icns"
+if [[ -f wrong-art ]]; then echo stale > "$path/../Resources/Handy.icns"; fi
 echo candidate > "$path/HandyMac"
 """)
     stub("ditto", 'cp -R "$1" "$2"')
@@ -74,6 +81,12 @@ echo candidate > "$path/HandyMac"
         return subprocess.run(["/bin/bash", str(script)], env=env, cwd=root, capture_output=True)
 
     out = root / "build/Apple-049"
+    for marker in ("missing-key", "wrong-art"):
+        (root / marker).touch()
+        assert build().returncode != 0 and not out.exists()
+        (root / marker).unlink()
+    assert len(set((root / "locations").read_text().splitlines())) == 2
+    (root / "locations").rename(root / "failed-locations")
     assert build().returncode == 0
     assert (current.stat().st_ino, current.read_bytes()) == before
     assert (out / "HandyMac.app/Contents/MacOS/HandyMac").read_text().strip() == "candidate"
