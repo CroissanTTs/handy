@@ -2,6 +2,8 @@
 
 import threading
 
+from windows import PRODUCT_NAME
+
 
 def tray_image():
     from PIL import Image
@@ -27,13 +29,13 @@ class TrayIcon:
         self._thread = None
 
     def start(self):
-        self._thread = threading.Thread(target=self._run, name='LANRemote-Tray', daemon=True)
+        self._thread = threading.Thread(target=self._run, name='Handy-Tray', daemon=True)
         self._thread.start()
 
     def _run(self):
         try:
             import pystray
-            self._icon = pystray.Icon('LANRemote', tray_image(), 'Handy · 右键打开或退出', pystray.Menu(
+            self._icon = pystray.Icon(PRODUCT_NAME, tray_image(), 'Handy · 右键打开或退出', pystray.Menu(
                 pystray.MenuItem('打开主窗口', lambda: self.on_action('open'), default=True),
                 pystray.Menu.SEPARATOR,
                 pystray.MenuItem('退出 Handy', lambda: self.on_action('exit'))))

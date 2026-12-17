@@ -62,7 +62,7 @@ def test_fixed_rule_script():
     assert data.index(b"if ($Mode -eq 'Request')") < data.index(b'Get-NetTCPConnection')
     assert data.index(b'-State Bound -OwningProcess $TestProcessId') < data.index(b'New-NetFirewallRule')
     assert b'-State Bound,Listen -OwningProcess $TestProcessId' in data
-    for word in [b'LANRemote.exe', b'-InterfaceAlias Tailscale', b'-Profile Private',
+    for word in [b'Handy.exe', b"$proc.ProcessName -ne 'Handy'", b'-InterfaceAlias Tailscale', b'-Profile Private',
                  b'-Program $proc.Path', b'-RemoteAddress $PeerIP', b'-LocalPort 47993',
                  b'Remove-NetFirewallRule', b'$deadline.Elapsed.TotalSeconds -lt $DurationSeconds',
                  b'[ValidateRange(60,86400)]', b"'-DurationSeconds',$DurationSeconds", b'$deadline.Restart()']:

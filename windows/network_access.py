@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 
+from windows import EXECUTABLE
 from windows.file_access import guarded_folder, guarded_open
 
 NEEDED = 10
@@ -38,7 +39,7 @@ class NetworkError(RuntimeError):
 
 def packaged():
     return (sys.platform == 'win32' and getattr(sys, 'frozen', False)
-            and Path(sys.executable).name.casefold() == 'lanremote.exe')
+            and Path(sys.executable).name.casefold() == EXECUTABLE.casefold())
 
 
 def _regular(path):
@@ -64,7 +65,7 @@ def verified_helper(folder, expected):
             child = folder/'_internal'/'HandyNetwork'
             exe = child/'HandyNetwork.exe'
             if (list(child.iterdir()) != [exe] or not _regular(exe)
-                    or not _regular(folder/'LANRemote.exe') or not _regular(folder/'Sunshine/sunshine.exe')):
+                    or not _regular(folder/EXECUTABLE) or not _regular(folder/'Sunshine/sunshine.exe')):
                 raise NetworkError(17)
             stream = stack.enter_context(open(exe, 'rb', opener=guarded_open))
             digest = hashlib.sha256(stream.read(2**20)).hexdigest()

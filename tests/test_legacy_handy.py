@@ -101,7 +101,7 @@ def test_a_title_or_process_name_alone_is_never_enough(tmp_path):
 def test_exact_sha256_and_filename_for_edition(tmp_path, monkeypatch):
     payload = b'local synthetic application'
     monkeypatch.setitem(old._RELEASES, 'full', {hashlib.sha256(payload).hexdigest(): 1})
-    for name in ('LANRemote.exe', 'Other.exe'):
+    for name in ('LANRemote.exe', 'Handy.exe', 'Other.exe'):
         app = tmp_path / name
         app.write_bytes(payload)
         assert old._release(app, 'full') == (1 if name == 'LANRemote.exe' else None)

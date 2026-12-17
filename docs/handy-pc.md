@@ -1,6 +1,6 @@
-# Handy Windows 0.15.0 RC 7 的电脑连接
+# Handy Windows 0.15.0 RC 8 的电脑连接
 
-运行 `LANRemote.exe`。在「我的电脑」里选择要连接的设备，或输入地址添加电脑。允许其他设备使用这台 Windows 时，切换到「共享本机」。界面语言、设备外观、已配对身份和常规权限沿用原有设置。
+运行 `Handy.exe`。在「我的电脑」里选择要连接的设备，或输入地址添加电脑。允许其他设备使用这台 Windows 时，切换到「共享本机」。界面语言、设备外观、已配对身份和常规权限沿用原有设置。
 
 - **日常使用**　选「常规共享」。设备名称和双方都开启的发现列表只在直接授权连接后交换。新发现的设备仍需分别配对。参见[名称同步规则](protocol/device-name-v1.md)和[安卓输入](mobile-input-013.md)。
 - **临时协助**　选「临时共享」。每轮只允许指定地址上的一台设备。可用安全码邀请访客，也可直接选择已配对公钥。配对列表中有近期直接连接地址时会预填，请核对。访客授权不写入长期记录，不参与设备名称和发现列表同步。
@@ -17,7 +17,7 @@
 
 ## 本次允许键鼠或文件
 
-临时共享从开始监听时计时，等待对方也会计入时长。结束后清空本次权限选择，已有的常规授权保持不变。[全部选项与步骤](release-0.15.0-rc.7.md)
+临时共享从开始监听时计时，等待对方也会计入时长。结束后清空本次权限选择，已有的常规授权保持不变。[全部选项与步骤](release-0.15.0-rc.8.md)
 
 - 键鼠可以操作真实系统和应用。请只向可信设备开放。两端都选「显示与控制」，用空白文档先试一次。切走窗口或断开后检查按键已释放。临时共享不切换 Windows 分辨率。
 - 文件默认关闭。选择「仅文件」时默认仅开放传输目录的只读访问。可将传输目录或本机磁盘设为只读或读写。传输目录为 `%LOCALAPPDATA%\LANRemote\Transfers`。文件浏览使用短连接，可在剩余时长内重复传输。结束前请等当前文件完成。
@@ -109,6 +109,6 @@ Mac 停止并重新开启共享后可能需要重新批准。如果证书一致�
 
 ## 构建和验证
 
-使用仓库锁定依赖，在 Windows 执行 `python scripts/package_windows.py --windows-only`。准备好本地语音资源后可加 `--voice`。程序入口统一为 `LANRemote.exe`。旧脚本 `scripts/package-handy-pc.py` 仍可调用，将生成相同的 Windows 包。
+使用仓库锁定依赖，在 Windows 执行 `python scripts/package_windows.py --windows-only`。准备好本地语音资源后可加 `--voice`。程序入口统一为 `Handy.exe`。旧脚本 `scripts/package-handy-pc.py` 仍可调用，将生成相同的 Windows 包。
 
 运行 `python -m pytest tests/test_temporary_share.py tests/test_pc_share.py tests/test_pc_permissions.py tests/test_pc_identity_continuity.py tests/test_pc_renewal.py` 验证签名、时长、权限和连接回收。`python -m tests.pc_share_window_smoke` 用模拟状态验证界面。`python -m tests.temporary_roundtrip` 在 Windows 上用临时身份、合成桌面和仅回环 TLS 连接验证界面操作、传输、停止和托盘退出。

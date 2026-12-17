@@ -1,7 +1,7 @@
 ﻿# Run explicitly from an elevated PowerShell. Never changes global firewall policy.
 param(
     [string]$Program = (Join-Path $PSScriptRoot 'Sunshine\sunshine.exe'),
-    [string]$CompanionProgram = (Join-Path $PSScriptRoot 'LANRemote.exe'),
+    [string]$CompanionProgram = (Join-Path $PSScriptRoot 'Handy.exe'),
     [string]$RemoteSubnet = 'LocalSubnet',
     [switch]$Remove
 )
@@ -10,10 +10,11 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw '请在“以管理员身份运行”的 PowerShell 中显式执行此脚本。'
 }
+# Keep the original group ID for explicit removal of this script's existing rules.
 $group = 'LAN Remote POC v0.1'
 if ($Remove) {
     Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    Write-Output '已移除 LAN Remote POC v0.1 创建的规则。'
+    Write-Output '已移除 Handy 手动授权脚本创建的规则。'
     return
 }
 if ($RemoteSubnet -ne 'LocalSubnet') {
@@ -38,7 +39,7 @@ if ([System.IO.Path]::GetFileName($resolvedProgram) -ne 'sunshine.exe') { throw 
 $resolvedCompanion = $null
 if (Test-Path -LiteralPath $CompanionProgram) {
     $resolvedCompanion = (Resolve-Path -LiteralPath $CompanionProgram).Path
-    if ([System.IO.Path]::GetFileName($resolvedCompanion) -ne 'LANRemote.exe') { throw 'CompanionProgram 必须指向 LANRemote.exe。' }
+    if ([System.IO.Path]::GetFileName($resolvedCompanion) -ne 'Handy.exe') { throw 'CompanionProgram 必须指向 Handy.exe。' }
 }
 # Names are tied to the exact executable location so multiple extracted copies are explicit.
 $hasher = [System.Security.Cryptography.SHA256]::Create()
@@ -49,10 +50,10 @@ foreach ($protocol in @('TCP', 'UDP')) {
     $name = "LANRemote-v01-$id-$protocol"
     $existing = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
     if ($existing) {
-        if ($existing.Group -ne $group) { throw '同名规则不属于 LAN Remote，未更改。' }
+        if ($existing.Group -ne $group) { throw '同名规则不属于 Handy，未更改。' }
         $existing | Remove-NetFirewallRule
     }
-    New-NetFirewallRule -Name $name -DisplayName "LAN Remote POC $protocol ($id)" -Group $group `
+    New-NetFirewallRule -Name $name -DisplayName "Handy $protocol ($id)" -Group $group `
         -Direction Inbound -Action Allow -Program $resolvedProgram -Protocol $protocol -LocalPort $ports `
         -Profile Private -RemoteAddress $RemoteSubnet -EdgeTraversalPolicy Block | Out-Null
 }
@@ -63,24 +64,24 @@ if ($resolvedCompanion) {
     $diagnosticName = "LANRemote-v031-$diagnosticId-Diagnostics"
     $existing = Get-NetFirewallRule -Name $diagnosticName -ErrorAction SilentlyContinue
     if ($existing) {
-        if ($existing.Group -ne $group) { throw '同名日志规则不属于 LAN Remote，未更改。' }
+        if ($existing.Group -ne $group) { throw '同名日志规则不属于 Handy，未更改。' }
         $existing | Remove-NetFirewallRule
     }
-    New-NetFirewallRule -Name $diagnosticName -DisplayName "LAN Remote 办公与手机日志 ($diagnosticId)" -Group $group `
+    New-NetFirewallRule -Name $diagnosticName -DisplayName "Handy 办公与手机日志 ($diagnosticId)" -Group $group `
         -Direction Inbound -Action Allow -Program $resolvedCompanion -Protocol TCP -LocalPort 47992,47993 `
         -Profile Private -RemoteAddress $RemoteSubnet -EdgeTraversalPolicy Block | Out-Null
     Write-Output "已对同一专用网络范围允许 $resolvedCompanion 接收 TLS 手机错误报告及办公连接（TCP 47992、47993）。"
     $discoveryName = "LANRemote-v086-$diagnosticId-Discovery"
     $discoveryRule = Get-NetFirewallRule -Name $discoveryName -ErrorAction SilentlyContinue
     if ($discoveryRule) {
-        if ($discoveryRule.Group -ne $group) { throw '同名发现规则不属于 LAN Remote，未更改。' }
+        if ($discoveryRule.Group -ne $group) { throw '同名发现规则不属于 Handy，未更改。' }
         $discoveryRule | Remove-NetFirewallRule
     }
-    New-NetFirewallRule -Name $discoveryName -DisplayName "LAN Remote 局域网发现 ($diagnosticId)" -Group $group `
+    New-NetFirewallRule -Name $discoveryName -DisplayName "Handy 局域网发现 ($diagnosticId)" -Group $group `
         -Direction Inbound -Action Allow -Program $resolvedCompanion -Protocol UDP -LocalPort 47994 `
         -Profile Private -RemoteAddress LocalSubnet -EdgeTraversalPolicy Block | Out-Null
     Write-Output '已在专用网络的本地子网启用局域网发现（UDP 47994）。'
 } else {
-    Write-Output '未找到 LANRemote.exe，未创建手机错误回传规则；串流规则不受影响。'
+    Write-Output '未找到 Handy.exe，未创建手机错误回传规则；串流规则不受影响。'
 }
 Write-Output "已仅对专用网络、$RemoteSubnet、$resolvedProgram 放行串流端口。管理端口 47990 未放行。"

@@ -148,6 +148,16 @@ def test_not_used_in_source_builds_or_controller(monkeypatch):
         net.invoke('--remove')
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows packaged client')
+@pytest.mark.parametrize('name, expected', [('Handy.exe', True), ('HANDY.EXE', True),
+                                            ('LANRemote.exe', False), ('HandyPC.exe', False),
+                                            ('NewHandy.exe', False)])
+def test_network_setup_requires_the_full_client_name(monkeypatch, name, expected):
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, 'executable', name)
+    assert net.packaged() is expected
+
+
 def test_upload_never_supplies_our_network_or_runtime_dependencies(tmp_path, monkeypatch):
     from windows.file_transfer import TransferError, _check_runtime_destination
     folder = tmp_path/'Portable'
@@ -157,7 +167,7 @@ def test_upload_never_supplies_our_network_or_runtime_dependencies(tmp_path, mon
     (folder/'voice').mkdir()
     (folder/'ordinary').mkdir()
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
-    monkeypatch.setattr(sys, 'executable', str(folder/'LANRemote.exe'))
+    monkeypatch.setattr(sys, 'executable', str(folder/'Handy.exe'))
     for path in (helpers, helpers.parent, folder, folder/'Sunshine', folder/'voice'):
         with pytest.raises(TransferError, match='read_only'):
             _check_runtime_destination(path)
@@ -170,7 +180,7 @@ def test_helper_hash_private_location_and_lock(tmp_path):
     (root/'Sunshine').mkdir(parents=True)
     helper = root/'_internal/HandyNetwork/HandyNetwork.exe'
     helper.parent.mkdir(parents=True)
-    (root/'LANRemote.exe').write_bytes(b'main')
+    (root/'Handy.exe').write_bytes(b'main')
     (root/'Sunshine/sunshine.exe').write_bytes(b'stream')
     helper.write_bytes(b'fixture')
     expect = sha256(b'fixture').hexdigest()

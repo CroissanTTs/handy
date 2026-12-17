@@ -36,6 +36,10 @@ internal sealed class PlanTest : Policy.Store {
             Check(Policy.Execute(db, "--check", local)==0 && Policy.Execute(db, "--apply",local)==0 && db.edited==4,
                   "reuse");
             foreach(var spec in plan) {
+                bool client=spec.Ports=="47992,47993" || spec.Ports=="47994";
+                Check(spec.App==Path.Combine(folder,client ? "Handy.exe" : @"Sunshine\sunshine.exe"),
+                      "receiver filename");
+                if(client) Check(spec.Name.Contains("-Handy-"),"avoid collisions with in-place legacy rules");
                 Check(!spec.Ports.Contains("47990") && (spec.Protocol==6 || spec.Protocol==17), "ports");
                 Check(spec.Local=="*" ? spec.Remote=="LocalSubnet" :
                    spec.Local=="100.64.0.1" && spec.Remote=="100.64.0.0/255.192.0.0", "peer scope");
@@ -48,6 +52,16 @@ internal sealed class PlanTest : Policy.Store {
                 value.LocalPorts="47990";
                 Check(!Policy.Matches(value,spec), "foreign port");
             }
+            // An upgrade in the same folder must not modify the old receiver's rules.
+            var upgrade=new PlanTest();
+            foreach(var spec in local) {
+                upgrade.Add(spec.App.EndsWith("Handy.exe") ?
+                    new Policy.Spec(spec.Name.Replace("-Handy-","-"),Path.Combine(folder,"LANRemote.exe"),
+                                    spec.Protocol,spec.Ports,null) : spec);
+            }
+            Check(Policy.Execute(upgrade,"--check",local)==10 && Policy.Execute(upgrade,"--apply",local)==0 &&
+                  upgrade.db.Count==6 && Policy.Execute(upgrade,"--remove",local)==0 &&
+                  upgrade.db.Count==2,"retain previous executable rules");
             db.stopAt=6;
             Check(Policy.Execute(db,"--apply",plan)==12 && db.db.Count==4 && Policy.Execute(db,"--check",local)==0,
                   "rollback preserves previous rules");

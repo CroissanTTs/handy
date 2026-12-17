@@ -80,6 +80,7 @@ docs/release-0.15.0-rc.3.md
 docs/release-0.15.0-rc.4.md
 docs/release-0.15.0-rc.5.md
 docs/release-0.15.0-rc.6.md
+docs/release-0.15.0-rc.7.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md

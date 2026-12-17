@@ -68,7 +68,7 @@ def test_disagreeing_model_hashes_block_delivery(tmp_path, voice):
 
 @pytest.mark.parametrize('with_voice', [True, False])
 def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, with_voice):
-    name = 'LANRemote.exe'
+    name = 'Handy.exe'
     stage = tmp_path/'stage'
     exe = put(stage/name, b'fake')
     calls = []
@@ -122,7 +122,7 @@ def test_old_runtime_without_mobile_refresh_check_is_rejected(tmp_path, monkeypa
 
 
 def test_zero_exit_without_codec_receipt_is_rejected(tmp_path, monkeypatch):
-    exe = put(tmp_path/'stage/LANRemote.exe', b'fake')
+    exe = put(tmp_path/'stage/Handy.exe', b'fake')
     monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: None)
     with pytest.raises((RuntimeError, OSError)):
         release.self_checks(exe, tmp_path, False)
@@ -131,7 +131,7 @@ def test_zero_exit_without_codec_receipt_is_rejected(tmp_path, monkeypatch):
 def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
     src = tmp_path/'old'
     stage = tmp_path/'new'
-    for name in ('LANRemote.exe', '_internal/base_library.zip', 'voice/onnxruntime.dll',
+    for name in ('Handy.exe', 'LANRemote.exe', 'HandyPC.exe', '_internal/base_library.zip', 'voice/onnxruntime.dll',
                  'connection.json', 'old.log', 'pc-authorized.json', '_internal/file-access.json', '_internal/.cache/notes.txt',
                  '_internal/voice/unknown.txt', '_internal/some.onnx', '_internal/__pycache__/x.pyc',
                  '_internal/secret.key', '_internal/recording.wav', '_internal/paired-state.json',
@@ -142,9 +142,9 @@ def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
                  '_internal/display-leases/display-abc.json', '_internal/client-diagnostics.jsonl.1',
                  '_internal/apps.json', '_internal/sunshine.conf'):
         put(src/name, b'fixture')
-    release.copy_runtime(src, stage, 'LANRemote')
+    release.copy_runtime(src, stage)
     assert {f.relative_to(stage).as_posix() for f in stage.rglob('*') if f.is_file()} == {
-        'LANRemote.exe', '_internal/base_library.zip'}
+        'Handy.exe', '_internal/base_library.zip'}
 
 
 def test_reviewed_source_list_matches_product_inputs():
@@ -161,7 +161,7 @@ def test_reviewed_source_list_matches_product_inputs():
             'tests/test_name_channel.py', 'tests/test_device_name_vectors.py',
             'docs/protocol/device-name-v1.md', 'docs/protocol/device-name-v1.json'} <= wanted
     assert {'windows/temporary_ui.py', 'windows/pc_share.py', 'windows/pc_share_rule.py',
-            'docs/release-0.15.0-rc.6.md', 'docs/release-0.15.0-rc.7.md',
+            'docs/release-0.15.0-rc.6.md', 'docs/release-0.15.0-rc.7.md', 'docs/release-0.15.0-rc.8.md',
             'tests/test_temporary_share.py', 'tests/pc_share_window_smoke.py','tests/temporary_roundtrip.py'} <= wanted
     assert 'windows/pc_picker.py' not in wanted
     assert 'windows/file_permissions.py' in wanted and 'windows/file_requests.py' not in wanted
@@ -188,18 +188,29 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.15.0-rc.7'
+    assert release.BUILD == '0.15.0-rc.8'
     assert release.ANDROID_BUILD == '0.15.0-rc.4'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.7'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.7'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.8'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.8'
     with pytest.raises(TypeError):
         release.package(pc=True)
-    for path in ('windows/start.cmd', 'windows/firewall.ps1'):
-        assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
+    for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',
+                 'windows/firewall.ps1', 'scripts/handy-share-temporary.ps1', 'windows/HandyNetwork.cs'):
+        text = (release.ROOT/path).read_text('utf8')
+        assert 'Handy.exe' in text and 'LANRemote.exe' not in text, path
+    assert release.BUILD in (release.ROOT/'scripts/package.ps1').read_text('utf8')
+
+
+def test_reuse_never_relabels_an_old_binary(tmp_path):
+    old = tmp_path/'old'
+    put(old/'LANRemote.exe', b'previous version')
+    put(old/'_internal/base_library.zip', b'fixture')
+    with pytest.raises((OSError, ValueError)):
+        release.copy_runtime(old, tmp_path/'stage')
+    assert not (tmp_path/'stage/Handy.exe').exists()
 
 
 def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, monkeypatch):
-    program = 'LANRemote'
     commands = []
     def invoke(args, **kwargs):
         assert kwargs['check'] and kwargs['creationflags'] & 0x08000000
@@ -208,10 +219,16 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, monkeypatch):
     def helper(root, scratch):
         return ['--add-data', str(scratch/'HandyNetwork.exe')+';HandyNetwork']
     monkeypatch.setattr(release, 'network_helper', helper)
-    release.freeze(release.ROOT, tmp_path/'scratch', tmp_path/'bin', program)
+    release.freeze(release.ROOT, tmp_path/'scratch', tmp_path/'bin')
     command, = commands
     assert '--windowed' in command and '--onedir' in command and 'av' in command
-    assert command[command.index('--name') + 1] == program
+    assert command[command.index('--name') + 1] == 'Handy'
+    resource = Path(command[command.index('--version-file') + 1]).read_text('utf8')
+    for field, value in {'ProductName': 'Handy', 'FileDescription': 'Handy',
+                         'InternalName': 'Handy', 'OriginalFilename': 'Handy.exe',
+                         'ProductVersion': release.BUILD, 'FileVersion': release.BUILD}.items():
+        assert f"StringStruct('{field}', '{value}')" in resource
+    assert 'filevers=(0, 15, 0, 8)' in resource and 'prodvers=(0, 15, 0, 8)' in resource
     assert Path(command[command.index('--icon') + 1]).name == 'Handy.ico'
     root=tmp_path/'scratch'/'interface'
     assert (root/'windows/art/icons.png').is_file()
@@ -235,7 +252,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.15.0-rc.7.md', b'new release')
+    put(tmp_path/'docs/release-0.15.0-rc.8.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -251,7 +268,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.15.0-rc.7.md']}
+            'source/' + name for name in files + ['docs/release-0.15.0-rc.8.md']}
         assert {x for x in entries if x.endswith('.exe')} == set()
         assert {'start.cmd', 'firewall.ps1', 'Handy-桌面交互验收.html'} <= entries
         if windows_only:

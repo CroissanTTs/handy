@@ -17,10 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == '__main__':
     sys.path.insert(0, str(ROOT))
 
-from windows import voice_engine
+from windows import EXECUTABLE, PRODUCT_NAME, voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.7'
+BUILD = '0.15.0-rc.8'
 ANDROID_BUILD = '0.15.0-rc.4'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
@@ -214,12 +214,11 @@ def copy_tree(source, destination, *, sunshine=False):
             copy(regular(path), target)
 
 
-def copy_runtime(source, stage, program):
+def copy_runtime(source, stage):
     # A reused PyInstaller output may be a previous installation. Take only
     # the executable and its PyInstaller 6 runtime, never adjacent user state.
     regular(source, directory=True)
-    executable = program + '.exe'
-    copy(regular(source/executable), stage/executable)
+    copy(regular(source/EXECUTABLE), stage/EXECUTABLE)
     copy_tree(source/'_internal', stage/'_internal')
 
 
@@ -273,8 +272,36 @@ def network_helper(root, scratch):
             '--add-data', str(output) + ';HandyNetwork']
 
 
-def freeze(root, scratch, destination, program):
-    if (destination/program).exists():
+def version_resource(scratch):
+    """Explorer and Task Manager read the executable's own VERSIONINFO."""
+    base, _, rc = BUILD.partition('-rc.')
+    numbers = tuple(map(int, base.split('.'))) + (int(rc or '0'),)
+    fields = {
+        'FileDescription': PRODUCT_NAME,
+        'ProductName': PRODUCT_NAME,
+        'OriginalFilename': EXECUTABLE,
+        'InternalName': PRODUCT_NAME,
+        'FileVersion': BUILD,
+        'ProductVersion': BUILD,
+    }
+    strings = ',\n'.join(f'            StringStruct({key!r}, {value!r})' for key, value in fields.items())
+    path = scratch/'handy-version.txt'
+    path.write_text(f"""VSVersionInfo(
+    ffi=FixedFileInfo(filevers={numbers}, prodvers={numbers},
+                      mask=0x3f, flags={2 if rc else 0}, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
+    kids=[
+        StringFileInfo([StringTable('040904B0', [
+{strings}
+        ])]),
+        VarFileInfo([VarStruct('Translation', [0x0409, 1200])])
+    ]
+)
+""", encoding='utf8')
+    return path
+
+
+def freeze(root, scratch, destination):
+    if (destination/PRODUCT_NAME).exists():
         raise FileExistsError('Use an empty Windows build path or explicitly reuse it with -SkipBuildWindows.')
     exclude = [arg for name in EXCLUDE for arg in ('--exclude-module', name)]
     extra = [*network_helper(root, scratch), '--hidden-import', 'pystray._win32',
@@ -286,10 +313,10 @@ def freeze(root, scratch, destination, program):
                 name.endswith(('.png','.ico','.json')) or name.endswith('/NOTICE.txt')):
             copy(root/name, interface/name)
     icon = checked_file(interface, 'docs/handy-design/assets/brand/windows/Handy.ico')
-    subprocess.run([sys.executable, '-m', 'PyInstaller', '--onedir', '--windowed', '--name', program,
+    subprocess.run([sys.executable, '-m', 'PyInstaller', '--onedir', '--windowed', '--name', PRODUCT_NAME,
                     '--paths', str(root), '--log-level', 'WARN', '--distpath', str(destination),
                     '--specpath', str(scratch), '--workpath', str(scratch/'work'), *exclude,
-                    '--collect-all', 'av', '--icon', str(icon),
+                    '--collect-all', 'av', '--icon', str(icon), '--version-file', str(version_resource(scratch)),
                     *extra, '--add-data', str(interface)+';.', 'windows/host.py'],
                    cwd=root, check=True, creationflags=NO_WINDOW)
 
@@ -349,7 +376,6 @@ def package(*, version=BUILD, windows_only=True, voice=False,
     if sys.platform != 'win32' or sys.maxsize <= 2**32:
         raise RuntimeError('Requires 64-bit Windows Python')
     name = product_name(version, windows_only)
-    program = 'LANRemote'
     dist = ROOT/'dist'
     names = [name, name + '.zip']
     if not windows_only:
@@ -377,9 +403,9 @@ def package(*, version=BUILD, windows_only=True, voice=False,
         else:
             build = cache/'packaged' if skip_build_windows else scratch/'bin'
         if not skip_build_windows:
-            freeze(ROOT, scratch, build, program)
-        copy_runtime(build/program, stage, program)
-        self_checks(stage/(program + '.exe'), scratch, voice)
+            freeze(ROOT, scratch, build)
+        copy_runtime(build/PRODUCT_NAME, stage)
+        self_checks(stage/EXECUTABLE, scratch, voice)
         write_archive(stage, voice)
         dist.mkdir(exist_ok=True)
         for filename in names:

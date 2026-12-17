@@ -7,7 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 
-from windows import legacy_handy
+from windows import EXECUTABLE, legacy_handy
 from windows.office_display import _user_identity
 
 
@@ -201,7 +201,7 @@ def launch(edition, data, version, start, *, legacy=True):
 
     if not getattr(sys, 'frozen', False):
         return start(None)
-    expected = 'LANRemote.exe' if edition == 'full' else 'HandyPC.exe'
+    expected = EXECUTABLE if edition == 'full' else 'HandyPC.exe'
     legacy = legacy and Path(sys.executable).name.casefold() == expected.casefold()
     with ExitStack() as running:
         try:

@@ -9,7 +9,7 @@ import uuid
 
 
 SCRIPT = 'handy-share-temporary.ps1'
-SCRIPT_SHA = '6018d9b4f993fbc5cdd6a0da6da12fb3a9c4d213cc73d2f485b0ca93507df7ea'
+SCRIPT_SHA = '9e9fc4dbbfbec910b4c7ed97937302b70236fa8e7498a13314bb14f621d198c4'
 
 
 def verified(data):

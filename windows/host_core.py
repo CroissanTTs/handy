@@ -18,6 +18,7 @@ import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlencode
+from windows import PRODUCT_NAME
 from windows.stream_policy import validate_stream_mode
 
 
@@ -69,7 +70,7 @@ def config_text(directory, connection_timeout_ms=10000, stream_mode='desktop'):
     if any(c in str(directory) for c in '\r\n'):
         raise ValueError('Invalid configuration directory')
     settings = {
-        'sunshine_name': 'LAN Remote PC',
+        'sunshine_name': PRODUCT_NAME,
         'lan_encryption_mode': '2',
         'wan_encryption_mode': '2',
         'origin_web_ui_allowed': 'pc',

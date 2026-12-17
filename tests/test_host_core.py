@@ -15,6 +15,7 @@ from windows.host_core import (
 
 def test_config_requires_encryption_and_local_management(tmp_path):
     result = config_text(tmp_path)
+    assert 'sunshine_name = Handy\n' in result
     assert 'lan_encryption_mode = 2\n' in result
     assert 'wan_encryption_mode = 2\n' in result
     assert 'origin_web_ui_allowed = pc\n' in result

@@ -21,7 +21,7 @@ def launches(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('acquired', [False, True, 'timeout'])
 def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, acquired):
-    exe = 'LANRemote.exe'
+    exe = 'Handy.exe'
     monkeypatch.setattr(sys, 'argv', [exe])
     monkeypatch.setattr(sys, 'executable', str(tmp_path/exe))
     owner = Mock()
@@ -58,7 +58,7 @@ def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, acquired):
 
 
 def test_private_data_dir_disables_legacy_and_smoke_never_retires(launches, monkeypatch, tmp_path):
-    monkeypatch.setattr(sys, 'argv', ['LANRemote.exe', '--data-dir', str(tmp_path/'isolated')])
+    monkeypatch.setattr(sys, 'argv', ['Handy.exe', '--data-dir', str(tmp_path/'isolated')])
     @contextmanager
     def custom(edition, data, version, *, legacy):
         launches.append(data)
@@ -67,7 +67,7 @@ def test_private_data_dir_disables_legacy_and_smoke_never_retires(launches, monk
     monkeypatch.setattr(instance, 'handover', custom)
     host.main()
     assert launches == [tmp_path/'isolated']
-    monkeypatch.setattr(sys, 'argv', ['LANRemote.exe', '--headless-smoke'])
+    monkeypatch.setattr(sys, 'argv', ['Handy.exe', '--headless-smoke'])
     host.HostRuntime.return_value.pending.return_value = []
     host.main()
     host.HostRuntime.return_value.stop.assert_called_once()

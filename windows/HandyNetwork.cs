@@ -19,6 +19,7 @@ using System.Text;
 internal static class HandyNetwork {
     internal const int Ok=0, Needed=10, Conflict=11, Failed=12, Layout=13, Denied=14, Incomplete=15;
     internal const string Group="Handy Receiver (Private)";
+    const string Client="Handy.exe";
     const string TailRange="100.64.0.0/255.192.0.0";
     internal sealed class Spec {
         public readonly string Name, App, Ports, Local, Remote;
@@ -55,15 +56,17 @@ internal static class HandyNetwork {
         using(var hash=SHA256.Create())
             id=BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(folder.ToUpperInvariant())))
                            .Replace("-","").Substring(0,24);
-        string app=Path.Combine(folder,"LANRemote.exe");
+        string app=Path.Combine(folder,Client);
         string video=Path.Combine(folder,@"Sunshine\sunshine.exe");
         var specs=new List<Spec>();
         foreach(string local in tail==null ? new string[]{null} : new string[]{null,tail}) {
             string prefix="Handy-"+id+(local==null ? "-LAN-" : "-Tail-");
-            specs.Add(new Spec(prefix+"Desktop", app, 6, "47992,47993", local));
+            // The previous executable may still have path-bound rules in this folder.
+            // Leave those alone and reuse the unchanged Sunshine rules.
+            specs.Add(new Spec(prefix+"Handy-Desktop", app, 6, "47992,47993", local));
             specs.Add(new Spec(prefix+"Stream", video, 6, "47984,47989,48010", local));
             specs.Add(new Spec(prefix+"Media", video, 17, "47998,47999,48000,48002,48010", local));
-            if(local==null) specs.Add(new Spec(prefix+"Discovery", app, 17, "47994", null));
+            if(local==null) specs.Add(new Spec(prefix+"Handy-Discovery", app, 17, "47994", null));
         }
         return specs;
     }
@@ -217,7 +220,7 @@ internal static class HandyNetwork {
         for(var d=dir;d!=null;d=d.Parent)
             if((d.Attributes & FileAttributes.ReparsePoint)!=0) return null;
         string folder=dir.Parent.Parent.FullName;
-        if(!LocalFile(Path.Combine(folder,"LANRemote.exe")) ||
+        if(!LocalFile(Path.Combine(folder,Client)) ||
            !LocalFile(Path.Combine(folder,@"Sunshine\sunshine.exe")) ||
            (File.GetAttributes(Path.Combine(folder,"Sunshine")) & FileAttributes.ReparsePoint)!=0) return null;
         return folder;

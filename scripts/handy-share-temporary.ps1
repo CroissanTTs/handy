@@ -24,8 +24,8 @@ if ($Mode -eq 'Query') {
     exit 9
 }
 $proc = Get-Process -Id $TestProcessId
-$expected = [IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '..\LANRemote.exe'))
-if ($proc.ProcessName -ne 'LANRemote' -or $proc.Path -ne $expected) {
+$expected = [IO.Path]::GetFullPath((Join-Path -Path $PSScriptRoot -ChildPath '..\Handy.exe'))
+if ($proc.ProcessName -ne 'Handy' -or $proc.Path -ne $expected) {
     throw 'Unexpected receiver. No firewall change.'
 }
 if ($Mode -eq 'Request') {
