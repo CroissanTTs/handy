@@ -206,6 +206,8 @@ public final class PCSession {
     private enum Stage { case opening, hello, approval, ready, binding, state, streaming, closing, ended }
     private enum Lane { case desktop, input }
     private let queue = DispatchQueue(label: "handy.pc.session", qos: .userInitiated)
+    var names: DeviceNameClient?
+    private var firstAckSent = false
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
@@ -444,7 +446,9 @@ public final class PCSession {
             guard self.presentation.accept(sequence, at: accepted) else { return }
             let publish = self.metrics.feedback.acknowledge(sequence, at: accepted)
             do {
-                self.write(try OfficeWire.displayAck(sequence, refreshUS: self.reportsDisplayPhase ? refreshUS : nil))
+                self.write(try OfficeWire.displayAck(sequence, refreshUS: self.reportsDisplayPhase ? refreshUS : nil),
+                           firstAck: !self.firstAckSent && self.names != nil)
+                self.firstAckSent = true
                 self.interactive = true
                 if publish { self.report() }
             } catch { self.finish("无法确认画面") }
@@ -512,6 +516,7 @@ public final class PCSession {
     }
 
     public func stop() {
+        names?.close()
         queue.async {
             guard self.stage != .closing && self.stage != .ended else { return }
             guard self.stage == .streaming, let link = self.connection,
@@ -540,6 +545,7 @@ public final class PCSession {
     }
 
     deinit {
+        names?.close()
         connection?.cancel()
         inputConnection?.cancel()
         deadline?.cancel()
@@ -549,6 +555,7 @@ public final class PCSession {
     private func finish(_ reason: String, _ cause: PCEndCause = .terminal) {
         guard stage != .ended else { return }
         let stopping = stage == .closing
+        names?.close()
         stage = .ended
         deadline?.cancel()
         inputDeadline?.cancel()
@@ -565,7 +572,7 @@ public final class PCSession {
         lane == .desktop ? connection : inputConnection
     }
 
-    private func write(_ data: Data, lane: Lane = .desktop) {
+    private func write(_ data: Data, lane: Lane = .desktop, firstAck: Bool = false) {
         guard stage != .ended, stage != .closing else { return }
         guard let link = channel(lane) else { return finish("连接未就绪，已停止发送") }
         guard metrics.pendingWrites < 128 else { return finish("发送积压，已断开以释放按键") }
@@ -580,6 +587,7 @@ public final class PCSession {
             else {
                 self.startSampling()
                 self.metrics.sent += data.count
+                if firstAck, self.stage == .streaming { self.names?.ready() }
             }
         })
     }
@@ -821,6 +829,7 @@ public final class PCSession {
                 firstFrameDeadline = nil
                 reached(.ready)
                 event(.controlsReady)
+                names?.ready()
                 report()
             }
         case (.streaming, "ping"): write(try OfficeWire.pong())

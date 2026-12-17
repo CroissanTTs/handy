@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
-<title>Handy · Apple 51 跨端界面评审</title>
+<title>Handy · Apple 52 跨端界面评审</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--base:#1B1C1E;--face:#222326;--lift:#2B2C2F;--line:#414245;--ink:#F1F0ED;--sub:#C2C1BE;--accent:#FFB45F;--on:#2B1907;--warn:#FF9287;--tint:#362C22}
@@ -129,6 +129,13 @@ code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 .home nav button{justify-content:flex-start}
 .home article{flex:1;min-width:0;overflow:auto;padding:28px clamp(16px,5%,48px)}
 .home article>div{max-width:640px;margin:0 auto}
+.name-input,.name-group{display:grid;gap:8px;min-width:0;flex-shrink:0}
+.name-input input{display:block;min-height:44px;width:100%;min-width:0;font:inherit;line-height:1.3;color:var(--ink);background:var(--face);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.name-group{padding-top:12px;border-top:1px solid var(--line)}
+.name-group .row{flex-wrap:wrap}
+.name-group button{flex:1 0 auto}
+#name-result,.card .title h3{overflow-wrap:anywhere}
+#name-result{min-height:2.9em;flex-shrink:0}
 .home article h2{font-size:1.55em;font-weight:650;letter-spacing:-.025em;line-height:1.35}
 .home article h3{font-size:1.05em}
 .home .caps{font-size:.85em;color:var(--sub);margin:23px 0 10px}
@@ -178,7 +185,7 @@ footer span:last-child{color:#8ba7c2}
 #portrait-pad .dock{border-top:1px solid var(--line);padding-top:8px}
 </style>
 <header><div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18.4 10.1V9.2Q18.4 6.35 21.47 5.63L40.3 1.33C43.86 .51 46.94 2.92 46.94 6.47V22.9C46.94 26.18 44.7 28.46 41.48 28.46H40.05V22.95Q40.05 17.32 34.83 15.56Z"/><path d="M1.06 15.25C1.06 11.42 4.38 8.64 8.13 9.89L33.92 18.47Q37 19.5 37 23.09V40.32Q37 41.67 36.4 42.65L30.6 35.68L33.63 34.42Q34.98 33.84 33.67 33.12L18.45 25.61Q17.04 24.93 17.36 26.53L20.94 42.46Q21.22 43.86 22.28 42.8L25.07 39.65L30.4 46.8L5.78 42.78C2.84 42.3 1.06 40.17 1.06 37.16Z"/></svg> Handy</div>
-<h1>跨端界面评审</h1><small>第 10 稿</small></header>
+<h1>跨端界面评审</h1><small>第 11 稿</small></header>
 <main>
 <aside>
  <section><label for="platform">设备与窗口</label><select id="platform">
@@ -248,6 +255,8 @@ const cases={
  H1:['我的电脑','固定设备在前，明确当前目标和用途。保留最近选择，点设备只切换目标。连接桌面、鼠标与文件各自打开。'],
  H2:['添加与固定','没有发现设备也可以手动添加。固定地址省掉重复输入，配对和授权仍单独核对。'],
  H3:['共享本机','只在电脑端展示。画面、键鼠、文件、剪贴板分别授权。独立核对接收状态与设备权限。'],
+ H5:['临时邀请','先核对电脑，再选本次用途。仅在 Windows 演示限时接收。手机与平板只发起连接。'],
+ H4:['名称与发现','试试离线改名、私人代号和双方同意。已配对设备可以同步名称。共享线索需另行配对。'],
  S1:['画面','本地缩放不移动远端指针。手机点全屏隐藏顶栏，右上工具恢复。安卓桌面默认横屏，Apple 跟随可用窗口。'],
  S2:['鼠标与键盘','手机和平板默认鼠标模式。关闭鼠标后滑动仅平移本地画面。桌面触控板按住 180 ms 后移动开始拖拽。独立触控板为 500 ms，Apple 仍要移动，安卓到时可按下。此处只演示入口。'],
  S3:['输入','手机和窄分屏从右下展开。桌面实时输入从键盘进入，草稿和语音放在操作菜单。'],
@@ -265,7 +274,7 @@ const qualities=()=>desktop()?[['auto','自动平衡'],['office','办公清晰']
   [['office','办公优先'],['auto','自动均衡'],['video','视频优先']]
 const defaultState=()=>({kind:'phone',wide:false,large:false,light:false,page:'home',state:'ready',
   id:'H1',panel:'',mode:modes[0],quality:'auto',draft:'',voice:'idle',sample:'active',fixed:true,host:'书房电脑',
-  sharing:false,selected:'显示与控制',zoom:false,full:false,pointer:1,grants:new Set(['画面'])})
+  contacts:{},sharing:false,guestStep:'choose',guestRole:'view',guestProof:'code',guestMinutes:'7',selected:'显示与控制',zoom:false,full:false,pointer:1,grants:new Set(['画面'])})
 let s=defaultState()
 const desktop=()=>s.kind==='desktop'
 const controlled=()=>s.state==='ready'
@@ -292,6 +301,8 @@ function paths(){
     s.kind==='phone'&&landscape?'横屏核对桌面左上角。空间足够时直接显示界面接收，窄一些时点两行网速查看。':
     '点上下行和界面接收。连续视频另看图层与最长间隔，实显需单测。'
   const desktopPaths={
+    H5:['我的电脑 → 临时邀请 → 选择本次用途及身份。Mac 发起本次连接。','Handy.exe → 共享本机 → 临时共享，指定一台设备。默认 7 分钟，仅显示。结束后手动恢复常规接收。'],
+    H4:['共享此 Mac → 本机名称。我的电脑 → 更多 → 修改设备名称或共享发现。来访设备限本轮授权。','共享本机或设置 → 本机名称。我的电脑 → 修改设备名称。设备与权限 → 编辑来访设备。'],
     H1:['我的电脑 → 固定或最近目标 → 连接桌面。只选电脑不会发起会话。','我的电脑 → 选择电脑 → 连接桌面。单独核对文件和鼠标入口。'],
     H2:['我的电脑 → 添加电脑。可固定常用地址，首次连接仍需核对安全码。','我的电脑 → 添加电脑。按需查找附近电脑或输入地址。'],
     H3:['共享本机 → 选择权限 → 开始接收。接收开启后可点「扫码配对」。授权更新后点「重新检查权限」。','完整版 → 共享本机 → 扫码配对。核对接收地址、请求和设备的访问范围。'],
@@ -308,6 +319,8 @@ function paths(){
     I3:[operations+' → 语音输入。语音版需点开始，先核对转写。',operations+' → 批量输出与语音。没有语音组件仍可打字。']
   }
   const mobilePaths={
+    H5:['我的电脑 → 临时邀请。默认仅显示，按机主授权选择用途。','机主打开临时共享。选择添加 Mac / Handy PC 或重新授权，核对机主允许的用途。'],
+    H4:['设置 → 设备与连接 → 本机名称。电脑卡片 → 更多 → 修改设备名称、本机代号或共享发现。','设置 → 设备与连接 → 本机名称。点电脑名称或在更多中修改设备名称，按设备开启共享发现。'],
     H1:['我的电脑 → 连接桌面、鼠标或文件。核对目标和用途，独立鼠标不接收桌面。','我的电脑 → 选目标 → 桌面、鼠标或文件。'],
     H2:['添加电脑 → 查找附近设备、扫码或手动添加。常用地址可以固定，配对仍单独核对。','添加电脑 → 添加主机。首页也能搜索附近电脑。'],
     S1:['画面 → 自动均衡、办公优先、视频优先。'+(s.kind==='split'?'拖动分屏边缘复查工具和输入。':'iOS 15 跟随设备方向。全屏和缩放只改变本机显示。'),'设置 → Mac / Handy PC 画面。连 Mac 前先设策略与限速。桌面和仅显示默认横屏，更多 → 旋转。'],
@@ -344,8 +357,8 @@ function paths(){
     pair=['更多 → 光标与体感。可选直接触摸、浮动触控板或光标大小，核对指针尖端。','更多 → 光标与体感。逐档核对小按钮落点。']
   }
   $('path-action').textContent=title
-  $('apple-name').textContent=apple+' · Apple 51'
-  $('peer-name').textContent=desk?'Windows · 0.15 RC 5':'Android · 0.15 RC 3'
+  $('apple-name').textContent=apple+' · Apple 52'
+  $('peer-name').textContent=desk?'Windows · 0.15 RC 8':'Android · 0.15 RC 4'
   $('apple-path').textContent=pair[0]
   $('peer-path').textContent=pair[1]
 }
@@ -403,7 +416,7 @@ function home(){
     '<div class="fill"></div><div class="muted">角色可独立使用</div></nav>':''
   let body=''
   if(share){
-    body='<h2>共享本机</h2><p class="sub">仅在本机明确开启并核对后允许访问。</p><p class="caps">本次共享范围</p>'+
+    body='<h2>共享本机</h2><div class="row">'+btn('temporary-host','Windows 临时共享','share')+'</div><p class="sub">仅在本机明确开启并核对后允许访问。</p><p class="caps">本次共享范围</p>'+
       '<div class="card"><div class="row">'+['画面','键鼠','文件','剪贴板'].map(name=>
       btn('permit-'+name,name,s.grants.has(name)?'check':'plus','','aria-pressed="'+s.grants.has(name)+'" '+(s.sharing?'disabled':''))).join('')+
       '</div><div class="note">'+ico('lock')+(s.sharing?'示例手机 · 本轮有效，停止时撤销本轮授权。':'逐项选择。文件仅限已选文件夹，默认为只读。')+
@@ -412,12 +425,12 @@ function home(){
     body='<h2>我的电脑</h2><p class="sub">选择要使用的设备</p>'+
       '<p class="caps">'+(s.fixed?'已固定':'最近使用')+'</p><div class="card"><div class="row">'+deviceIcon()+
       '<div class="title"><h3>'+s.host+'</h3><span>已配对 · 示例设备</span></div>'+
-      iconBtn('pin',s.fixed?'取消固定':'固定',s.fixed?'pin':'plus')+'</div>'+
+      iconBtn('names','修改设备名称与共享发现','more')+iconBtn('pin',s.fixed?'取消固定':'固定',s.fixed?'pin':'plus')+'</div>'+
       '<div class="choice">用途<select aria-label="选择用途" id="use"><option>显示与控制</option><option>仅显示</option><option>仅控制</option><option>纯文字输入</option></select></div>'+
       '<div class="actions">'+btn('connect',s.selected==='显示与控制'?'连接桌面':s.selected,'pc','main')+
       (s.selected==='仅控制'?'':btn('mouse','鼠标','pointer'))+btn('files',desktop()?'文件传输':'文件','folder')+'</div></div>'+
       '<p class="caps">其他电脑</p><div class="card row">'+deviceIcon()+'<div class="title"><h3>'+otherHost()+'</h3><span>可核对 · 未连接</span></div>'+
-      iconBtn('choose','切换电脑','swap')+'</div><div class="note">'+ico('lock')+'连接时校验设备身份。不会自动登录。</div>'
+      iconBtn('choose','切换电脑','swap')+'</div><div class="note">'+ico('lock')+'连接时校验设备身份。不会自动登录。</div>'+btn('guest','临时邀请','lock','plain')
   }
   return bar+'<div class="home">'+nav+'<article><div>'+body+'</div></article>'+overlay()+'</div>'
 }
@@ -495,7 +508,83 @@ function sampleDetails(){
     '<p id="sample-data" aria-live="polite">'+sampleValues()+'</p>'+
     '<p class="sub">'+(displays()?'屏幕实显未测。':'此用途不接收桌面画面。')+'数值只用于演示，不计入验收。</p>'
 }
+// Local-only walkthrough. Values stay in memory and never become HTML, URLs,
+// credentials, saved preferences or real addresses.
+const record=()=>s.contacts[s.host]??(s.contacts[s.host]={name:s.host,alias:'',peer:s.host,shared:false,accepted:false,
+  offer:false,visible:false,draft:s.host,local:'',result:'等待连接。修改设备名称会先保存在本机。'})
+function namePanel(){
+  const r=record()
+  return sheet('设备名称与发现',
+    '<label class="name-input">修改设备名称<input id="official" maxlength="128" autocomplete="off" spellcheck="false"></label>'+
+    '<label class="name-input">本机代号<input id="nickname" maxlength="128" placeholder="仅本机显示，可清空" autocomplete="off" spellcheck="false"></label>'+
+    btn('name-save','离线保存','check')+
+    '<div class="name-group"><h3>共享发现</h3><p class="muted">双方开启并连接后更新。这里用两个开关模拟两台设备。</p>'+
+    '<div class="row">'+toggle('name-mine','本机 · '+(r.offer?'开':'关'),r.offer)+
+    toggle('name-peer','对方 · '+(r.accepted?'开':'关'),r.accepted)+'</div></div>'+
+    btn('name-sync','模拟已授权连接','pc','main')+
+    '<p id="name-result" class="muted" role="status"></p>'+
+    (r.visible?'<div class="name-group"><h3>共享发现 · 未配对</h3><div class="row">'+deviceIcon()+
+      '<span class="fill">客厅电脑</span>'+btn('hint-use','核对地址')+'</div>'+
+      '<div class="row">'+ico('pointer')+'示例手机 · 仅控制端</div></div>':''))
+}
+function nameAction(id){
+  const r=record()
+  if(id==='name-save'){
+    const valid=(v)=>[...v].length<=32&&/[\p{L}\p{N}\p{S}\p{P}]/u.test(v)
+    const strip=v=>v.trim().normalize('NFC')
+    const official=strip(r.draft),alias=strip(r.local)
+    if(!valid(official)||(r.local&&!valid(alias))||/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(r.draft+r.local)){
+      r.result='请填写 1 至 32 个字符，去掉控制符和隐藏字符。'
+      return
+    }
+    r.name=r.draft=official
+    r.alias=r.local=alias
+    r.result='已保存在本机。等待下次成功连接。'
+  }
+  if(id==='name-mine'||id==='name-peer'){
+    if(id==='name-mine')r.offer=!r.offer
+    else r.accepted=!r.accepted
+    if(!r.offer||!r.accepted)r.visible=false
+    r.result=r.offer&&r.accepted?'双方已开启，等待成功连接。':'尚未双方同意，不显示共享发现条目。'
+  }
+  if(id==='name-sync'){
+    r.peer=r.name
+    r.visible=r.offer&&r.accepted
+    r.result='对方确认的名称为「'+r.peer+'」。本机代号留在当前设备。'+(r.visible?'已更新发现列表。':'未交换发现列表。')
+  }
+  if(id==='hint-use'&&r.visible)r.result='示例地址已核对。首次连接仍需单独配对，未发起连接。'
+}
+const guestRoles={view:'仅显示',control:'显示与控制',files:'仅文件'}
+const guestNames={code:'本次核对安全码',known:'使用已保存身份'}
+function guestPanel(){
+  const host=s.panel==='temporary-host'
+  const title=host?'临时共享 · Windows':'临时邀请'
+  const purpose=guestRoles[s.guestRole]
+  const status=value=>'<div id="guest-state" role="status">'+value+'</div>'
+  const help=host?'此处演示 Windows 的接收设置。示例地址已选定，一次只允许一台设备。':'请先让机主在 Windows 打开临时共享。这次连接不交换设备列表。'
+  if(s.guestStep==='end')return sheet(title,status('本次已结束，不会自动重连。'+(host?'常规共享保持停止。':'没有添加新的长期配对。'))+
+    btn('guest-reset','重新选择','swap','main'))
+  if(s.guestStep==='ready')return sheet(title,status((host?s.guestMinutes+' 分钟 · ':'')+purpose+' · '+guestNames[s.guestProof]+(s.guestRole==='files'?' · 只读':''))+
+    '<div class="note">'+ico('lock')+(s.guestRole==='files'?'传输目录只读。打开和关闭文件夹不会提前结束邀请。':
+    s.guestRole==='control'?'可用键鼠与文字。文件和剪贴板关闭。':'只能看画面，不能输入或读写文件。')+'</div>'+
+    btn('guest-finish',host?'结束共享':'结束本次连接','close','warn'))
+  const picker=(id,label,items)=>'<label for="'+id+'">'+label+'</label><select id="'+id+'">'+
+    Object.entries(items).map(([v,n])=>'<option value="'+v+'">'+n+'</option>').join('')+'</select>'
+  const timing=host?'<label for="guest-minutes">共享时长 · 1 至 1440 分钟</label><input type="number" id="guest-minutes" inputmode="numeric" step="1" min="1" max="1440" required>':''
+  return sheet(title,task(s.host,help)+timing+picker('guest-role','本次用途',guestRoles)+
+    picker('guest-proof','设备身份',guestNames)+
+    status('请与对方核对安全码或确认机主已指定这台设备。')+
+    '<p class="muted">离线示例，不连接设备或启动计时。</p>'+
+    (host?btn('guest-start',s.sharing?'模拟结束常规并开始临时共享':'模拟开始临时共享','share','main'):
+    btn('guest-next','模拟核对并连接','pc','main')))
+}
+function guestDefaults(){
+  Object.assign(s,{guestRole:'view',guestProof:'code',guestMinutes:'7',guestStep:'choose'})
+}
+function minutesOK(v){return /^[0-9]{1,4}$/.test(v)&&Number(v)>0&&Number(v)<=1440}
 function overlay(){
+  if(s.panel==='guest'||s.panel==='temporary-host')return guestPanel()
+  if(s.panel==='names')return namePanel()
   const both=btn('close','取消')+btn('home','断开','close','warn')
   const back=btn('home','返回设备','back')
   const host='<p class="muted">目标 · '+s.host+'</p>'
@@ -636,7 +725,7 @@ function draw(){
   c.lineTo(-.8,2.9);c.quadraticCurveTo(-1,.8,0,0)
   c.closePath();c.stroke();c.fill()
 }
-const ids={home:'H1',add:'H2',share:'H3',view:'S1',pointer:'S2',input:'S3',clip:'S4',files:'S5',
+const ids={home:'H1',add:'H2',share:'H3',names:'H4',guest:'H5',view:'S1',pointer:'S2',input:'S3',clip:'S4',files:'S5',
  stats:'S6',combo:'S7',disconnect:'S8',key:'I1',draft:'I2',voice:'I3'}
 function render(){
   const screen=$('screen')
@@ -647,7 +736,25 @@ function render(){
   screen.dataset.stack=h>w&&w<560
   screen.innerHTML=statusBar()+(s.page==='session'?session():home())+(desktop()?'':'<div class="handle"></div>')+
     '<div role="status" id="toast"></div>'
+  if($('guest-role')){
+    $('guest-role').value=s.guestRole
+    $('guest-proof').value=s.guestProof
+  }
+  if($('guest-minutes')){
+    $('guest-minutes').value=s.guestMinutes
+    document.querySelector('[data-action=guest-start]').disabled=!minutesOK(s.guestMinutes)
+  }
   if($('draft'))$('draft').value=s.draft
+  if($('official')){
+    const r=record()
+    $('official').value=r.draft
+    $('nickname').value=r.local
+    $('name-result').textContent=r.result
+  }
+  if(s.page==='home'&&s.contacts[s.host]){
+    const title=screen.querySelector('article .card .title h3')
+    if(title)title.textContent=record().name
+  }
   if($('use'))$('use').value=s.selected
   guide();draw();scale()
 }
@@ -659,6 +766,7 @@ function notice(str){
 }
 function openCase(id){
   s.full=false
+  if(id==='H5')guestDefaults()
   if(id==='H3'&&!desktop()){s.kind='desktop';s.wide=true}
   s.page=id==='H3'?'share':id[0]==='H'?'home':'session'
   s.state='ready';s.selected='显示与控制';s.id=id
@@ -677,6 +785,18 @@ function act(id){
   const keyboardFocus=origin?.matches(':focus-visible')
   let msg=''
   if(cases[id])openCase(id)
+  else if(id==='guest'||id==='temporary-host'){
+    guestDefaults()
+    s.panel=id
+    s.id='H5'
+  }
+  else if(id==='guest-start'&&s.panel==='temporary-host'&&minutesOK(s.guestMinutes)){
+    s.sharing=false;s.guestStep='ready'
+  }
+  else if(id==='guest-next'&&s.panel==='guest')s.guestStep='ready'
+  else if(id==='guest-finish')s.guestStep='end'
+  else if(id==='guest-reset')guestDefaults()
+  else if(s.panel==='names'&&(id.startsWith('name-')||id==='hint-use'))nameAction(id)
   else if(id==='large')s.large=!s.large
   else if(id==='theme')s.light=!s.light
   else if(id==='reset')s=defaultState()
@@ -738,7 +858,9 @@ function act(id){
     else{s.panel=id;s.id=ids[id]||(['machine','actions'].includes(id)?'S7':s.id)}
   }
   if(!previous&&s.panel)restoreAction=id
+  const scroll=s.panel==='names'&&previous==='names'?$('screen').querySelector('.sheet')?.scrollTop:0
   render()
+  if(scroll)$('screen').querySelector('.sheet').scrollTop=scroll
   if(keyboardFocus){
     const scope=fromScreen?$('screen'):document.querySelector('aside')
     const close=previous&&!s.panel
@@ -758,7 +880,7 @@ document.addEventListener('click',event=>{
 document.addEventListener('keydown',event=>{
   const panel=$('screen').querySelector('.sheet,.kbd')
   if(event.key==='Tab'&&panel&&panel.contains(event.target)){
-    const items=panel.querySelectorAll('button:enabled,textarea,select')
+    const items=panel.querySelectorAll('button:enabled,textarea,select,input')
     if(items.length&&event.shiftKey&&event.target===items[0]){event.preventDefault();items[items.length-1].focus()}
     else if(items.length&&!event.shiftKey&&event.target===items[items.length-1]){event.preventDefault();items[0].focus()}
   }
@@ -769,6 +891,12 @@ document.addEventListener('keydown',event=>{
   }
 })
 document.addEventListener('input',event=>{
+  if(event.target.id==='guest-minutes'){
+    s.guestMinutes=event.target.value
+    document.querySelector('[data-action=guest-start]').disabled=!minutesOK(s.guestMinutes)
+  }
+  if(event.target.id==='official')record().draft=event.target.value
+  if(event.target.id==='nickname')record().local=event.target.value
   if(event.target.id==='draft'){
     s.draft=event.target.value
     document.querySelector('[data-action=send]').disabled=!s.draft.trim()
@@ -776,6 +904,8 @@ document.addEventListener('input',event=>{
 })
 document.addEventListener('change',event=>{
   const {id,value}=event.target
+  if(id==='guest-role'&&Object.prototype.hasOwnProperty.call(guestRoles,value))s.guestRole=value
+  if(id==='guest-proof'&&Object.prototype.hasOwnProperty.call(guestNames,value))s.guestProof=value
   if(id==='platform'){
     s.kind=value;s.wide=desktop()||s.kind==='tablet';resetPanel();s.full=false
     if(!desktop()&&s.page==='share'){s.page='home';s.id='H1'}

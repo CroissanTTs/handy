@@ -140,6 +140,7 @@ struct MacHostSetup {
                                deviceFiles: deviceFiles, fileWrite: fileWrite, allowDisplay: allowDisplay,
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
                                readCursor: readCursor, cadence: cadence, deviceKind: deviceKind, recognized: recognized,
+                               deviceNames: deviceKind == nil ? nil : Devices.directory,
                                capture: capture, input: input, event: event)
     }
 }
@@ -906,6 +907,10 @@ private struct ActiveSharing: View {
                         .foregroundStyle(.orange)
                 }
                 Text(sharing.permissions).font(.headline)
+                if !sharing.synthetic {
+                    DeviceNameButton(target: .local, title: "本机名称")
+                    VisitorNameRows()
+                }
                 if let device = sharing.primaryDevice {
                     LabeledContent("已连接设备") { DeviceAppearanceMenu(device: device) }
                 }
@@ -1158,6 +1163,7 @@ struct HostPermissions: View {
     private var options: some View {
         Form {
             Section("共享此 Mac") {
+                DeviceNameButton(target: .local, title: "本机名称")
                 HStack {
                     Label(screen ? "已允许录屏" : "录屏未生效", systemImage: screen ? "checkmark.circle" : "circle")
                     Label(input ? "已允许辅助功能" : "辅助功能未生效", systemImage: input ? "checkmark.circle" : "circle")

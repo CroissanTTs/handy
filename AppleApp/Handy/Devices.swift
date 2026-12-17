@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 import Security
+import LocalAuthentication
+import OfficeDisplayCore
 
 enum Devices {
     private static func query(_ account: String) -> [String: Any] {
@@ -10,7 +12,23 @@ enum Devices {
     }
 
     static func read(_ account: String) throws -> Data? {
+        try read(account, quiet: false)
+    }
+
+    // Optional background name exchange must not prompt the person watching a desktop.
+    // A locked or unauthorized item makes the exchange fail closed, without changing trust.
+    private static func access(_ account: String, quiet: Bool) -> [String: Any] {
         var attributes = query(account)
+        if quiet {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            attributes[kSecUseAuthenticationContext as String] = context
+        }
+        return attributes
+    }
+
+    private static func read(_ account: String, quiet: Bool) throws -> Data? {
+        var attributes = access(account, quiet: quiet)
         attributes[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(attributes as CFDictionary, &result)
@@ -19,8 +37,8 @@ enum Devices {
         return bytes
     }
 
-    static func add(_ account: String, _ data: Data) throws {
-        var attributes = query(account)
+    static func add(_ account: String, _ data: Data, quiet: Bool = false) throws {
+        var attributes = access(account, quiet: quiet)
         attributes[kSecValueData as String] = data
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { throw Failure.keychain }
@@ -36,6 +54,25 @@ enum Devices {
         try add("ed25519", key.rawRepresentation)
         return key
     }
+
+    /// Separate key, same device-only Keychain policy. Consult it only for a
+    /// deliberate edit or after successful TLS negotiation with an approved peer.
+    private static func nameKey() throws -> Curve25519.Signing.PrivateKey {
+        let account = "device-name-ed25519-v1"
+        if let data = try read(account, quiet: true) { return try Curve25519.Signing.PrivateKey(rawRepresentation: data) }
+        let fresh = Curve25519.Signing.PrivateKey()
+        try add(account, fresh.rawRepresentation, quiet: true)
+        return fresh
+    }
+
+    @MainActor static let directory = PCDeviceNames(
+        kind: LocalArtwork.kind ?? .iphone,
+        load: { UserDefaults.standard.data(forKey: "Handy.device-names.v1") },
+        save: { UserDefaults.standard.set($0, forKey: "Handy.device-names.v1") },
+        signingKey: { try nameKey() },
+        pin: { try read("peer-" + $0, quiet: true).map { String(decoding: $0, as: UTF8.self) } },
+        identity: { try read("ed25519", quiet: true) }
+    )
 
     static func pin(_ address: String) throws -> String? {
         try read("peer-" + address).map { String(decoding: $0, as: UTF8.self) }

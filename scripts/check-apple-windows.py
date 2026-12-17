@@ -25,6 +25,9 @@ REVIEWED_015_RC2 = "699c496c70fe7bf568b8c77f15298934ca8d4b06"
 REVIEWED_015_RC3 = "f677822cf204a72b4afda12a0beacca30c43a791"
 REVIEWED_015_RC4 = "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d"
 REVIEWED_015_RC5 = "930edca844124415537abf4ea7c44dca7caeb7fb"
+REVIEWED_015_RC6 = "da777256bdc79a9bf2535700a2558bd46a419f7a"
+REVIEWED_015_RC7 = "d01f4686e27de24b47fb1c300b55b0fae9367794"
+REVIEWED_015_RC8 = "50259b0c21196b5fe7254b344d74e54652e29d0b"
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
@@ -111,8 +114,16 @@ def main():
                            help="use the reviewed Windows 0.15 RC 4 sender with bounded video priming")
     candidate.add_argument("--rc15-5", action="store_true",
                            help="check the reviewed Windows 0.15 RC 5 PC path independently of Android refresh")
+    candidate.add_argument("--rc15-6", action="store_true",
+                           help="check the reviewed Windows 0.15 RC 6, including the optional device name channel")
+    candidate.add_argument("--rc15-7", action="store_true",
+                           help="check Windows 0.15 RC 7 regular sessions and time-limited guest scopes")
+    candidate.add_argument("--rc15-8", action="store_true",
+                           help="check Windows 0.15 RC 8 regular sessions and guest scopes with the Handy PC protocol")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
+    parser.add_argument("--pc-names", action="store_true",
+                        help="verify one post-ACK name exchange with an approved mobile PC video session")
     parser.add_argument("--weak-link", action="store_true",
                         help="use the Windows PC video comparison with 180 ms RTT and 1800 kbps downstream")
     parser.add_argument("--prepared-motion", action="store_true",
@@ -133,7 +144,13 @@ def main():
     mobile = args.rc15_mobile or args.rc14_mobile
     link = args.rc14_link or args.rc15_link
     rc15 = args.rc15 or args.rc15_mobile is not None or args.rc15_link or bool(film)
-    if (args.pc_cadence or args.pc_preview or args.rc15_2 or args.rc15_3 or args.rc15_4 or args.rc15_5) and not rc15:
+    guests = args.rc15_7 or args.rc15_8
+    names = args.rc15_6 or guests
+    if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
+                          or film[1] not in ("auto", "view")):
+        parser.error("--pc-names requires a reviewed RC 6–8 and --rc15-video-mobile LAB auto|view --prepared-motion")
+    telemetry = args.rc15_5 or names
+    if (args.pc_cadence or args.pc_preview or args.rc15_2 or args.rc15_3 or args.rc15_4 or telemetry) and not rc15:
         parser.error("PC candidates require a 0.15 check")
     current = rc15 or args.rc14 or mobile is not None or bool(args.rc14_clock) or link
     pc_media = args.rc4 or current
@@ -141,7 +158,9 @@ def main():
     styled = args.rc13 or args.rc2 or local_files
     reviewed = REVIEWED_RC if args.rc or args.rc_media or args.rc_rate else REVIEWED
     for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_LOCAL_FILES_FIXTURE",
-                 "HANDY_PC_REGIONS_FIXTURE", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND"):
+                 "HANDY_PC_REGIONS_FIXTURE", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND",
+                 "HANDY_NAMES_ROLE", "HANDY_NAMES_HOST_DIR", "HANDY_DEVICE_NAMES_FIXTURE",
+                 "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE"):
         os.environ.pop(flag, None)
     if styled:
         reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
@@ -164,6 +183,12 @@ def main():
             reviewed = REVIEWED_015_RC4
         elif args.rc15_5:
             reviewed = REVIEWED_015_RC5
+        elif args.rc15_6:
+            reviewed = REVIEWED_015_RC6
+        elif args.rc15_7:
+            reviewed = REVIEWED_015_RC7
+        elif args.rc15_8:
+            reviewed = REVIEWED_015_RC8
         elif args.pc_phase is not None:
             reviewed = REVIEWED_015_DISPLAY_PHASE
         os.environ["HANDY_PC_HINTS_FIXTURE"] = "1"
@@ -212,6 +237,14 @@ def main():
         if rc15:
             from windows import device_profiles, file_access, pc_client, pc_desktop
             modules.extend([device_profiles, file_access, pc_client, pc_desktop])
+        if names:
+            from windows import device_names, device_directory, device_name_wire
+            modules.extend([device_names, device_directory, device_name_wire])
+            os.environ["HANDY_DEVICE_NAMES_FIXTURE"] = "1"
+        if guests:
+            from windows import pc_share
+            modules.append(pc_share)
+            os.environ["HANDY_GUEST_FIXTURE"] = "1"
         if args.pc_phase is not None:
             from tests import pc_display_phase
             modules.append(pc_display_phase)
@@ -231,8 +264,8 @@ def main():
                     from windows_clock import measure_video
                     measure_video(Path(film[0]), film[1], reviewed, test_office_server.service,
                                   mobile=bool(args.rc15_video_mobile), prepared=args.prepared_motion,
-                                  weak=args.weak_link, require_status=args.rc15_5 or args.pc_phase is not None,
-                                  phase=args.pc_phase)
+                                  weak=args.weak_link, require_status=telemetry or args.pc_phase is not None,
+                                  phase=args.pc_phase, names=args.pc_names)
                     return 0
                 from windows_clock import measure
                 folder, scene = args.rc14_clock
@@ -283,6 +316,17 @@ def main():
             )]
         if rc15:
             cases.append("scripts/test_apple_loopback.py::test_swift_reconnect[controller]")
+        if names:
+            cases.extend("scripts/test_apple_loopback.py::test_apple_name_client[" + role + "]"
+                         for role in ("desktop", "controller", "files"))
+            if mobile is None:
+                cases.append("scripts/test_apple_loopback.py::test_windows_name_client")
+        if guests:
+            if mobile is None:
+                cases.extend("scripts/test_apple_diagnostics.py::test_guest_entry[" + role + "]"
+                             for role in ("view", "control", "files"))
+            cases.extend("scripts/test_apple_loopback.py::test_apple_guest[" + role + "]"
+                         for role in ("view", "control", "files"))
         # Keep the probe binary, synthetic credentials, receipts and media
         # under the same disposable parent as the reviewed sources. Pytest
         # normally retains the last three sessions in the shared temp root.

@@ -255,6 +255,35 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 phase_counts(trial, "on", 17)
 
+    def test_mobile_names_need_an_explicit_compatible_loopback(self):
+        from pathlib import Path
+        import subprocess
+        import sys
+        checker = Path(__file__).resolve().parents[1] / 'check-apple-windows.py'
+        base = [sys.executable, '-I', '-B', str(checker), '--pc-names']
+        for flags in (['--rc15', '--rc15-8'],
+                      ['--rc15-video-mobile', 'unused', 'auto', '--prepared-motion', '--rc15-5'],
+                      ['--rc15-video-mobile', 'unused', 'office', '--prepared-motion', '--rc15-8'],
+                      ['--rc15-video', 'unused', 'auto', '--prepared-motion', '--rc15-6']):
+            with self.subTest(flags=flags):
+                result = subprocess.run(base + flags, text=True, capture_output=True, timeout=4)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('--pc-names requires', result.stderr)
+
+    def test_mobile_directory_evidence_is_bound_to_one_live_desktop(self):
+        from windows_clock import confirmed_directory
+        events = ['ack', 'device-name-v1', 'name_hello', 'name_sync', 'name_confirm', 'name_done']
+        client = dict(directory_verified=True)
+        valid = (events, client, "苹果样例", "ipad", "ipad")
+        self.assertEqual(confirmed_directory(*valid), dict(exchanges=1, after_ack=True, mutual=True))
+        for bad in (events[1:], events[:-1], events + events, events[1:2] + ['ack'] + events[2:]):
+            with self.assertRaises(ValueError):
+                confirmed_directory(bad, *valid[1:])
+        for args in ((events, {}, *valid[2:]), (events, dict(directory_verified=1), *valid[2:]),
+                     (events, client, "旧名称", "ipad", "ipad"), (*valid[:4], "iphone")):
+            with self.assertRaises(ValueError):
+                confirmed_directory(*args)
+
     def test_pc_status_comes_from_the_same_host_report(self):
         from windows_clock import confirmed_status
         reports = [("jpeg", "first_frame", 0), ("h264", "motion_cost", 58)]
@@ -365,6 +394,29 @@ class Measurements(unittest.TestCase):
         self.assertEqual(result['layer']['distinct_s'], 5)
         self.assertEqual(result['capture_decode_ms'], [12, 12])
         self.assertEqual(result['layer']['capture_layer_ms'], [19, 19])
+        self.assertNotIn('presentation_layer', result)
+        observed = [[t, max(1, (i-1)//4*4+1)] for (t, _), i in zip(app['layers'], ids)]
+        separate = measure(dict(app, presentation_layers=observed))
+        self.assertEqual(separate['layer'], result['layer'])
+        self.assertEqual(separate['presentation_layer']['distinct_s'], 2.5)
+        self.assertEqual(separate['presentation_layer']['matched_percent'], 100)
+        self.assertEqual(separate['presentation_layer']['capture_layer_ms'], [19, 19])
+        # Never infer presentation from the model tree or from a display-link count.
+        partial = [row[:] for row in observed]
+        partial[80][1] = -1
+        unknown = measure(dict(app, presentation_layers=partial))
+        self.assertIsNone(unknown['presentation_layer']['distinct_s'])
+        self.assertIsNone(unknown['presentation_layer']['capture_layer_ms'])
+        self.assertLess(unknown['presentation_layer']['matched_percent'], 100)
+        self.assertEqual(unknown['layer']['distinct_s'], 5)
+        missing = measure(dict(app, presentation_layers=[[t, -1] for t, _ in observed]))
+        self.assertIsNone(missing['presentation_layer']['distinct_s'])
+        self.assertEqual(missing['presentation_layer']['matched_percent'], 0)
+        # Both series must use exactly the same callbacks.
+        for other in [observed[:-1], [[t+.001, seq] for t, seq in observed],
+                      [[t, i] for (t, _), i in zip(app['layers'], ids)]]:
+            with self.assertRaises(ValueError):
+                measure(dict(app, presentation_layers=other))
         self.assertEqual(result['startup_pair']['gaps_ms'], [100, 100, 100, 100, 100])
         self.assertEqual(result['startup_pair']['codec'], ['H', 'H'])
         self.assertIsNone(result['transition']['preview_ms'])

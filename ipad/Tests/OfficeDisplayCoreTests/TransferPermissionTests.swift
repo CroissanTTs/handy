@@ -2094,11 +2094,95 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.message(["type": "stop"])
     }
 
+    private func isolatedNames(pin: String? = nil, identity: Curve25519.Signing.PrivateKey? = nil,
+                               expectSigner: Bool = true) -> PCDeviceNames {
+        let signer = Curve25519.Signing.PrivateKey()
+        return PCDeviceNames(kind: .mac, load: { nil }, save: { _ in }, signingKey: {
+            XCTAssertTrue(expectSigner, "An unsupported or untrusted channel touched the signing key")
+            return signer
+        }, pin: { $0 == "127.0.0.1" ? pin : nil }, identity: { identity?.rawRepresentation })
+    }
+
+    func testDeviceNameFileGrantIsSingleUseAndCannotRenameTheHost() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let host = isolatedNames()
+        try await host.update(.local, name: "只读设备")
+        let (server, plain, key, port, pin) = try await fixture(folder: folder, display: false,
+                                                              fileWrite: false, names: host)
+        defer { server.stop() }
+        let address = "127.0.0.1", visitor = key.publicKey.rawRepresentation.hex
+        let client = isolatedNames(pin: pin, identity: key)
+        try await client.update(.local, name: "文件访问者")
+        try await client.update(.host(address), name: "无权修改", alias: "本机测试", share: true)
+        try await host.update(.visitor(visitor), share: true)
+
+        func probe() async {
+            let candidate = DeviceNameClient(book: client, host: address, port: port, pin: pin,
+                                             identity: key, preference: .system, fileOnly: true)
+            await client.activate(candidate)
+        }
+
+        // Pair approval by itself cannot reveal names.
+        await probe()
+        var incoming = try await host.snapshot()
+        XCTAssertNil(incoming.visitors[visitor]?.name)
+        let listing = try await plain.browse(nil)
+        XCTAssertFalse(listing.writable)
+        await probe()
+        incoming = try await host.snapshot()
+        let outgoing = try await client.snapshot()
+        XCTAssertEqual(incoming.local.name, "只读设备")
+        XCTAssertEqual(incoming.visitors[visitor]?.name, "文件访问者")
+        XCTAssertNil(incoming.visitors[visitor]?.alias)
+        XCTAssertEqual(outgoing.hosts[address]?.name, "只读设备")
+        XCTAssertEqual(outgoing.hosts[address]?.alias, "本机测试")
+        XCTAssertEqual(outgoing.hosts[address]?.denied, true)
+        XCTAssertEqual(outgoing.hosts[address]?.mutual, true)
+
+        try await client.update(.local, name: "下次访问")
+        await probe()
+        incoming = try await host.snapshot()
+        XCTAssertEqual(incoming.visitors[visitor]?.name, "文件访问者")
+        let files = PCFiles(host: address, pin: pin, identity: key, port: port, deviceNames: client)
+        _ = try await files.browse(nil)
+        for _ in 0..<200 {
+            incoming = try await host.snapshot()
+            if incoming.visitors[visitor]?.name == "下次访问", await client.exchanging.isEmpty { break }
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(incoming.visitors[visitor]?.name, "下次访问")
+        server.stop()
+        incoming = try await host.snapshot()
+        XCTAssertTrue(incoming.visitors.isEmpty)
+    }
+
+    func testDeviceNameOldListenerOrChangedKeyDoesNotSignAndFileAccessSurvives() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (server, files, key, port, pin) = try await fixture(folder: folder, display: false)
+        defer { server.stop() }
+        for current in [key, Curve25519.Signing.PrivateKey()] {
+            let client = isolatedNames(pin: pin, identity: current, expectSigner: false)
+            let probe = DeviceNameClient(book: client, host: "127.0.0.1", port: port, pin: pin,
+                                         identity: key, preference: .system, fileOnly: true)
+            _ = try await files.list()
+            await client.activate(probe)
+            let snapshot = try await client.snapshot()
+            XCTAssertTrue(snapshot.hosts.isEmpty)
+            let page = try await files.list()
+            XCTAssertTrue(page.entries.isEmpty)
+        }
+    }
+
     private func fixture(folder: URL?, display: Bool, fileWrite: Bool = true,
                          clipboard: MacClipboardAccess? = nil,
                          readCursor: MacReceiver.ReadCursor? = nil,
                          cadence: MacStreamCadence = .standard,
                          deviceKind: PCDeviceKind? = nil, recognized: MacReceiver.Recognition? = nil,
+                         names: PCDeviceNames? = nil,
                          capture: MacReceiver.Capture? = nil,
                          input: MacReceiver.Input? = nil,
                          controllerSize: MacReceiver.ControllerSize? = { (128, 64) },
@@ -2119,7 +2203,7 @@ final class TransferPermissionTests: XCTestCase {
                                      fileWrite: fileWrite, allowDisplay: display,
                                      allowInput: input != nil, clipboard: clipboard, controllerSize: controllerSize,
                                      readCursor: readCursor, cadence: cadence,
-                                     deviceKind: deviceKind, recognized: recognized,
+                                     deviceKind: deviceKind, recognized: recognized, deviceNames: names,
                                      capture: capture ?? { XCTFail("Unexpected capture"); throw CancellationError() },
                                      input: input ?? { if $0 != nil { XCTFail("Unexpected input") } }) { event in
             observe(event)

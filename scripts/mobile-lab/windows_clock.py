@@ -178,8 +178,52 @@ def confirmed_status(client, reports):
     return status
 
 
+def confirmed_directory(events, client, label, kind, expected_kind):
+    """Keep only aggregate evidence from the synthetic, already-approved desktop."""
+    if (events != ['ack', 'device-name-v1', 'name_hello', 'name_sync', 'name_confirm', 'name_done']
+            or client.get('directory_verified') is not True or label != '苹果样例'
+            or expected_kind not in ('ipad', 'iphone') or kind != expected_kind):
+        raise ValueError('unexpected name exchange or incomplete confirmation')
+    return dict(exchanges=1, after_ack=True, mutual=True)
+
+
+class DirectoryTrial:
+    def __init__(self, root):
+        from windows import device_names
+        self.root = root
+        self.events = []
+        self.actor = self.kind = None
+        device_names.rename_local(root, '接收端样例', 0)
+
+    def read(self, request):
+        tag = request['type']
+        if tag == 'ack' and not self.events:
+            self.events.append(tag)
+        if tag == 'pc_auth' and request.get('codec') == 'device-name-v1':
+            if self.events != ['ack']:
+                raise ValueError('expected one directory connection after the first frame acknowledgement')
+            from windows import device_directory
+            self.actor = 'pc:' + request['key']
+            device_directory.set_sharing(self.root, self.actor, True)
+            self.events.append('device-name-v1')
+        if tag in ('name_hello', 'name_sync', 'name_confirm'):
+            if '不应向外发出' in json.dumps(request, ensure_ascii=False):
+                raise ValueError('the local alias was transmitted')
+            if tag == 'name_hello':
+                self.kind = request.get('kind')
+            self.events.append(tag)
+
+    def result(self, client):
+        from windows import device_names
+        if not self.actor or device_names.local(self.root).name != '接收端样例':
+            raise ValueError('missing peer or unexpected change to the receiver name')
+        expected = {'pad': 'ipad', 'phone': 'iphone'}.get(client['device'])
+        return confirmed_directory(self.events, client, device_names.label(self.root, self.actor),
+                                   self.kind, expected)
+
+
 class Trace:
-    def __init__(self, receiver, film=None):
+    def __init__(self, receiver, film=None, directory=None):
         self.protocol = None
         self.units, self.video_flags = [], []
         self.display_statuses = []
@@ -194,6 +238,8 @@ class Trace:
 
         async def read(reader):
             request = await original_read(reader)
+            if directory is not None:
+                directory.read(request)
             if request['type'] == 'pc_auth' and request.get('codec') != 'pair':
                 self.auth.append(request.get('codec'))
             if request['type'] == 'video_error':
@@ -234,6 +280,9 @@ class Trace:
 
                     kwargs['queued'] = mark
             await original_write(writer, lock, kind, value, *args, **kwargs)
+            if (directory is not None and kind == b'J' and isinstance(value, dict)
+                    and value.get('type') == 'name_done'):
+                directory.events.append('name_done')
             if (kind == b'J' and isinstance(value, dict) and value.get('type') == 'status'
                     and value.get('role') == 'display' and film is not None):
                 self.display_statuses.append(tuple(value.get(k) for k in ('status_codec', 'reason', 'fps')))
@@ -287,15 +336,19 @@ async def match_pair(endpoint, client, nonce, proof):
 
 
 async def synthetic_trial(root, service, source, *, strategy=None, device=None, view=False, weak=False,
-                          phase=None):
+                          phase=None, names=False):
     receiver, _, _, captures, _, _, work = service
+    if names and (not device or phase is not None or strategy != 'auto' or receiver.host != '127.0.0.1'
+                  or os.environ.get('HANDY_DEVICE_NAMES_FIXTURE') != '1'):
+        raise ValueError('directory needs a reviewed loopback mobile peer')
+    directory = DirectoryTrial(work) if names else None
 
     def capture():
         captures.append(source)
         return source
 
     receiver.capture_factory = capture
-    trace = Trace(receiver, source if strategy else None)
+    trace = Trace(receiver, source if strategy else None, directory)
     nonce = str(uuid4())
     leaf = hashlib.sha256((work/'host.der').read_bytes()).hexdigest()
     rtt, down = (180, 1800) if weak else (4, 10000)
@@ -313,8 +366,11 @@ async def synthetic_trial(root, service, source, *, strategy=None, device=None, 
             env['LAB_STRATEGY'] = strategy
         if device:
             env['LAB_VIEW'] = '1' if view else '0'
+            env['LAB_PC_NAMES'] = '1' if directory is not None else '0'
             data = await trial_with_screen(service, link, device, env, strategy)
-            if link.failed or link.count != (2 if view else 3):
+            if directory is not None:
+                trace.directory = directory.result(data)
+            if link.failed or link.count != (2 if view else 3) + int(names):
                 raise ValueError('unexpected simulator connection count')
             if phase is not None:
                 trace.phase_result = phase_counts(trial, phase, trace.refresh_hints)
@@ -366,7 +422,7 @@ async def trial_with_screen(service, link, device, env, strategy):
 
 
 def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False,
-                  require_status=False, phase=None):
+                  require_status=False, phase=None, names=False):
     """One requested strategy per invocation. Never start or share another simulator."""
     from run import active_peer
     root = check_output_dir(folder)
@@ -392,14 +448,17 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
             with temporary_peer(Path(tmp), service) as endpoint:
                 trace, data, link = asyncio.run(synthetic_trial(root, endpoint, source,
                                                                 strategy=strategy, device=device, view=view,
-                                                                weak=weak, phase=phase))
+                                                                weak=weak, phase=phase, names=names))
             _, _, _, captures, inputs, _, _ = endpoint
             events = [v for target in inputs for v in target.events]
             hint = {'pad': 'ipad', 'phone': 'iphone', 'mac-decoder': 'pro'}[kind]
             if captures != [source] or not source.closed or data.get('device', 'mac-decoder') != kind:
                 raise ValueError('invalid synthetic PC device or source')
+            expected_auth = ['adaptive-v4'] if view else ['adaptive-v4', 'input-v1']
+            if names:
+                expected_auth.append('device-name-v1')
             if (events != ([] if view else [dict(type='text', text='Handy 端侧合成校验')])
-                    or trace.auth != (['adaptive-v4'] if view else ['adaptive-v4', 'input-v1'])):
+                    or trace.auth != expected_auth):
                 raise ValueError('unexpected PC input or authentication channels')
             if (trace.config != [['display', strategy, 4096, 'dict-v1']]
                     or trace.video_flags != [(strategy != 'office', False)]
@@ -408,6 +467,8 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
                 raise ValueError('unexpected first PC configuration or ALPN')
             row = pc_video_window(strategy, trace.units, source.captures, data, link.down.delivered,
                                   link.up.delivered, trace.feedback, trace.peak, fragments=trace.packets)
+            if names:
+                row['directory'] = trace.directory
             if phase is not None:
                 row['phase'] = trace.phase_result
             if require_status or 'host_status' in data:

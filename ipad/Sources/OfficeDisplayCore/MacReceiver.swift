@@ -30,6 +30,9 @@ public final class MacReceiver {
     public typealias Recognition = (_ key: String, _ kind: PCDeviceKind, _ companion: Bool) -> Void
     private let deviceKind: PCDeviceKind?
     private let recognized: Recognition?
+    private let names: PCDeviceNames?
+    private var primaryGrant, secondGrant: VisitorAdmissions.Grant?
+    private var fileNames = MacNameWindow()
     private let listener: NWListener
     private let host: String
     public var certificateFingerprint: String { host }
@@ -66,6 +69,7 @@ public final class MacReceiver {
                 controllerSize: ControllerSize? = nil, readCursor: ReadCursor? = nil,
                 cadence: MacStreamCadence = .standard,
                 deviceKind: PCDeviceKind? = nil, recognized: Recognition? = nil,
+                deviceNames: PCDeviceNames? = nil,
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
         guard allowDisplay || (allowInput && controllerSize != nil) || sharedFolder != nil || deviceFiles else {
@@ -82,6 +86,7 @@ public final class MacReceiver {
         let localKind = deviceKind?.platform == "macos" ? deviceKind : nil
         self.deviceKind = localKind
         self.recognized = recognized
+        names = deviceNames
         self.readCursor = allowDisplay ? readCursor : nil
         self.capture = capture
         self.cadence = cadence
@@ -93,6 +98,9 @@ public final class MacReceiver {
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
         if loopback, let name = PCTransport.regionsALPN {
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, name)
+        }
+        if deviceNames != nil {
+            sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, DeviceNameV1.alpn)
         }
         for name in PCTransport.protocols(split: true, dictionary: true, hints: localKind != nil) {
             sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, name)
@@ -146,6 +154,10 @@ public final class MacReceiver {
         // Bind the challenge itself to this display. A stale channel cannot
         // regain clipboard permission after a new session with the same key.
         let display = primary.clipboardDisplay
+        let address = MacNameWindow.source(link)
+        let primaryNames = primary.nameSession
+        let secondNames = companion?.nameSession
+        let fileOffer = fileNames.candidate(allowed, address)
         link.stateUpdateHandler = { [weak self, weak link] state in
             MainActor.assumeIsolated {
                 guard let self, let link else { return }
@@ -166,6 +178,23 @@ public final class MacReceiver {
                 .replacingOccurrences(of: "=", with: "")
             try await channel.send(OfficeWire.message(["type": "hello", "host": host, "nonce": nonce]), timeout: 10)
             let data = try await channel.json(timeout: 10)
+            if PCTransport.selected(link) == DeviceNameV1.alpn {
+                guard !stopped, !Task.isCancelled, let address, let names else { throw TransferError.permission }
+                let proof = try DeviceNameWire.proof(data, pin: host, nonce: nonce)
+                let secondary = proof.key == controllerKey
+                guard let grant = secondary ? secondGrant : primaryGrant,
+                      grant.key == "pc:" + proof.key, grant.lease.valid else { throw TransferError.permission }
+                let peer = secondary ? companion : primary
+                let live = peer?.nameSession
+                let challenge = secondary ? secondNames : primaryNames
+                let matching = MacNameWindow.matches(address, source: MacNameWindow.source(peer?.active),
+                                                     live: live, challenge: challenge)
+                let files = fileNames.take(proof.key, address, nonceLease: fileOffer)
+                guard let session = matching ? live : files else { throw TransferError.permission }
+                try await names.respond(channel, pin: host, nonce: nonce, ip: MacNameWindow.ipv4(address),
+                                        grant: grant, session: session)
+                return
+            }
             let fields = try JSONDecoder().decode([String: String].self, from: data)
             var required: Set<String> = ["type", "key", "signature", "codec", "name"]
             if fields["codec"] == PCChannel.splitInput.rawValue { required.insert("session") }
@@ -225,7 +254,14 @@ public final class MacReceiver {
                         fileSessions -= 1
                         if !stopped { event(.fileSessions(fileSessions)) }
                     }
-                    do { try await channel.serveFiles(shared, tree: proof.codec == .fileBrowser) }
+                    do {
+                        let owner = proof.key
+                        try await channel.serveFiles(shared, tree: proof.codec == .fileBrowser) { [weak self] in
+                            guard let self, !self.stopped, let address, self.allowed == owner,
+                                  self.primaryGrant?.lease.valid == true else { return }
+                            self.fileNames.allow(owner, address)
+                        }
+                    }
                     catch is CancellationError { return }
                     catch TransferError.permission {
                         try? await channel.message(["type": "error", "code": -2, "message": "permission"])
@@ -264,13 +300,17 @@ public final class MacReceiver {
 
     public func decide(_ id: UUID, allow: Bool) {
         if let pending = primary.review, pending.0 == id {
-            if allow { allowed = pending.1 }
+            if allow {
+                allowed = pending.1
+                if primaryGrant == nil { primaryGrant = try? names?.admit(pending.1, control: allowInput) }
+            }
             primary.answer(allow)
             if allow { event(.authorized) }
         } else if let companion, let pending = companion.review, pending.0 == id {
             let permit = allow && pending.1 != allowed && companionSize() != nil
             if permit {
                 controllerKey = pending.1
+                secondGrant = try? names?.admit(pending.1, control: allowInput, secondary: true)
                 cancelInvitation()
             }
             companion.answer(permit)
@@ -317,6 +357,7 @@ public final class MacReceiver {
         guard let peer = companion else { return }
         companion = nil
         controllerKey = nil
+        if let secondGrant { names?.revoke(secondGrant); self.secondGrant = nil }
         cancelInvitation()
         peer.close()
         event(.companion(.closed))
@@ -372,6 +413,8 @@ public final class MacReceiver {
         stopped = true
         revokeClipboard()
         allowed = nil
+        fileNames.clear()
+        if let primaryGrant { names?.revoke(primaryGrant); self.primaryGrant = nil }
         listener.cancel()
         for value in incoming.values {
             value.operation.cancel()
@@ -458,6 +501,13 @@ private final class MacPeer {
         self.capture = capture
         self.input = input
         self.event = event
+    }
+
+    private(set) var nameSession: DeviceNameLease?
+
+    private func endNameSession() {
+        nameSession?.close()
+        nameSession = nil
     }
 
     var clipboardDisplay: NWConnection? {
@@ -560,6 +610,7 @@ private final class MacPeer {
     func close() {
         guard let link = active else { return }
         active = nil
+        endNameSession()
         exchange = nil
         remoteKind = nil
         stage = .closing
@@ -606,11 +657,15 @@ private final class MacPeer {
 
     private func send(_ fields: [String: Any], final: Bool = false) {
         guard let data = try? OfficeWire.message(fields) else { return close() }
-        if final { stage = .closing }
+        if final { stage = .closing; endNameSession() }
+        let controllerReady = stage == .controller && fields["type"] as? String == "state"
         active?.send(content: data, completion: .contentProcessed { [weak self, weak link = active] error in
             MainActor.assumeIsolated {
                 guard let self, let link, self.active === link else { return }
                 if final || error != nil { self.close() }
+                else if controllerReady, self.stage == .controller, self.nameSession == nil {
+                    self.nameSession = DeviceNameLease()
+                }
             }
         })
     }
@@ -776,6 +831,7 @@ private final class MacPeer {
                 guard stage == .stream else { throw invalid }
                 let hint = offersDisplayPhase ? r.refresh_us?.value : nil
                 guard let sent = try frames.acknowledge(r.sequence, at: now, refreshUS: hint) else { return }
+                if nameSession == nil { nameSession = DeviceNameLease() }
                 if case .awaiting(let sequence) = resize, r.sequence == sequence {
                     if let inputLink {
                         // A display ACK cannot order commands on the other TCP stream. Queue a

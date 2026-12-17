@@ -118,6 +118,8 @@ struct Home: View {
     private let controllerOnly: Bool
     @State private var forget = false
     @State private var adding = false
+    @State private var guestScope = Remote.GuestScope.view
+    @State private var selectedGuest = false
     @State private var trial: Remote.Trial?
     @State private var panel: ComputerPanel?
 
@@ -231,7 +233,41 @@ struct Home: View {
         remote.connect()
     }
 
+    @ViewBuilder private var guestControls: some View {
+        DisclosureGroup("临时邀请") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("请机主先打开「临时共享」，核对电脑地址和本次权限。若对方提示长期授权，请取消。本机不新增配对、不同步设备、不自动重连。")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Picker("本次用途", selection: $guestScope) {
+                    ForEach(Remote.GuestScope.allCases, id: \.self) { scope in
+                        Text(scope.rawValue).tag(scope)
+                    }
+                }.pickerStyle(.menu)
+                if remote.isListed {
+                    Toggle("机主已指定这台设备，使用已保存身份", isOn: $selectedGuest)
+                }
+                Button(selectedGuest && remote.isListed ? "使用已保存身份连接" : "本次核对安全码") {
+                    let role = guestScope
+                    let saved = remote.isListed && selectedGuest
+                    guestScope = .view
+                    selectedGuest = false
+                    remote.connectGuest(role, savedIdentity: saved)
+                }
+                .disabled(remote.selectedHost == nil)
+                .accessibilityIdentifier("connection.guest")
+            }
+            .padding(.vertical, 6)
+        }
+        .onChange(of: remote.selectedHost) { _ in
+            selectedGuest = false
+            guestScope = .view
+        }
+    }
+
     @ViewBuilder private var connectionStatus: some View {
+        if remote.isGuest {
+            Label("临时邀请 · 不新增配对，不自动重连", systemImage: "hourglass").font(.callout)
+        }
         if remote.isTemporary {
             Label("临时联调 · 不保存配对，不自动重连", systemImage: "hourglass")
                 .font(.callout)
@@ -248,7 +284,7 @@ struct Home: View {
         }
         if remote.busy {
             if remote.pending != nil {
-                Button(remote.isTemporary ? "安全码一致，仅连接本次" : "安全码一致，保存并连接") { remote.confirm() }
+                Button(remote.savesBinding ? "安全码一致，保存并连接" : "安全码一致，仅连接本次") { remote.confirm() }
                     .buttonStyle(.borderedProminent)
             }
             Button("取消", role: .cancel) { remote.disconnect() }
@@ -274,6 +310,7 @@ struct Home: View {
         }
         #endif
         if !remote.busy {
+            guestControls
             DisclosureGroup("联调与诊断") {
                 #if os(macOS)
                 HStack { trialButtons }.buttonStyle(.bordered)
@@ -1289,6 +1326,9 @@ struct Desktop: View {
                 .buttonStyle(.borderless)
                 .measuredForLayoutCheck("macSessionHeader")
                 HStack(spacing: 5) {
+                    if remote.isGuest {
+                        Text("临时邀请").font(.caption.bold()).foregroundStyle(.secondary)
+                    }
                     if remote.isTemporary {
                         Text("临时联调").font(.caption.bold()).foregroundStyle(.secondary)
                     }
@@ -1587,6 +1627,10 @@ struct Desktop: View {
 
     private var statistics: some View {
         VStack(alignment: .trailing, spacing: 5) {
+            if remote.ready, remote.savesBinding, let host = remote.selectedHost, remote.isListed {
+                DeviceNameButton(target: .host(host), title: "修改设备名称")
+                DeviceNameButton(target: .local, title: "本机名称")
+            }
             if let device = remote.sessionDevice {
                 DeviceAppearanceMenu(device: device)
             }

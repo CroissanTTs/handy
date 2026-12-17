@@ -7,6 +7,7 @@ extension Sequence where Element == UInt8 {
 
 public enum PCChannel: String, Codable {
     case pair, desktop = "adaptive-v3", files = "files-v1", fileBrowser = "files-v2", clipboard = "clipboard-v1"
+    case deviceName = "device-name-v1"
     case splitDesktop = "adaptive-v4", splitInput = "input-v1"
 }
 

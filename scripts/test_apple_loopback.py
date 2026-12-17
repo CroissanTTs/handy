@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 @cache
 def mac_test_bundle():
     """Build once per run. Native Apple peers share a test process, never a TLS identity."""
-    build = ["swift", "build", "-j", "1", "--package-path", "ipad"]
+    build = ["swift", "build", "-j", "1", "-Xswiftc", "-j1", "--package-path", "ipad"]
     subprocess.run(build + ["--build-tests"], cwd=ROOT, check=True, timeout=180)
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
     bundle = products / "OfficeDisplayCorePackageTests.xctest"
@@ -39,7 +39,8 @@ def mac_test_command(case):
 
 def swift_client_command(case, env):
     simulator = env.get("HANDY_TEST_SIMULATOR")
-    if simulator and case in ("PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
+    if simulator and case in ("DeviceNameNetworkTests.testPythonNameExchange", "DeviceNameNetworkTests.testPythonGuest",
+                              "PCSessionTests.testPythonReconnect", "PCSessionTests.testPythonLoopback",
                               "PCSessionTests.testPythonHelloCheck", "PCSessionTests.testPythonBusyDisplay",
                               "PCSessionTests.testPythonLiveRates", "PCSessionTests.testAppleControllerClient",
                               "PCSessionTests.testAppleCompanionDisplay", "PCSessionTests.testAppleVideoDisplay",
@@ -48,6 +49,7 @@ def swift_client_command(case, env):
         assert "," not in simulator
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
                     "HANDY_TEST_VIEW_ONLY", "HANDY_TEST_BUSY_DISPLAY", "HANDY_FILE_PORT", "HANDY_TEST_EARLY_STATUS",
+                    "HANDY_DEVICE_NAMES_FIXTURE", "HANDY_NAMES_ROLE", "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE",
                     "HANDY_FILE_PIN", "HANDY_FILE_TEST_DIR", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
@@ -86,6 +88,178 @@ def run_swift_client(service, case, env):
                             break
                 time.sleep(.02)
             assert child.wait(timeout=2) == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+
+
+@pytest.mark.parametrize("role", ["view", "control", "files"])
+def test_apple_guest(service, monkeypatch, role):
+    def run(active):
+        receiver, *_, folder = active
+        env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder), HANDY_GUEST_ROLE=role)
+        run_swift_client(active, "DeviceNameNetworkTests.testPythonGuest", env)
+
+    exercise_guest(service, monkeypatch, role, run)
+
+
+def exercise_guest(service, monkeypatch, role, run):
+    """Exercise the guest listener without the Windows UI, firewall or a real desktop."""
+    if os.environ.get("HANDY_GUEST_FIXTURE") != "1":
+        pytest.skip("Requires a reviewed Windows temporary sharing fixture")
+    from windows import pc_share
+    from windows.pc_pairing import Access
+
+    previous, _, _, captures, inputs, _, folder = service
+    assert previous.host == "127.0.0.1"
+    assert not previous.pc_pairs.devices()
+    hint_fixture(monkeypatch)
+    previous.stop()
+    access = Access(view=role != "files", control=role == "control", files=role == "files")
+    receiver = pc_share.OneSessionReceiver(
+        folder, previous.host, previous.host, selected=None, scope=access, seconds=420,
+        file_scope="folder-read" if access.files else "off", port=0,
+        capture_factory=previous.capture_factory, input_factory=previous.input_factory)
+    if access.view:
+        setup(receiver)
+    seen, reads = [], []
+    original = receiver._read
+
+    async def read(reader):
+        value = await original(reader)
+        reads.append(value.get("type"))
+        if value.get("type") == "pc_auth":
+            seen.append(value["codec"])
+        return value
+
+    monkeypatch.setattr(receiver, "_read", read)
+    receiver.start()
+    try:
+        run((receiver, *service[1:]))
+        if access.view:
+            assert receiver.ended.wait(5)
+            assert receiver.reason == "disconnected"
+            assert "ack" in reads and captures
+            assert seen == ["pair", "adaptive-v4"] + (["input-v1"] if access.control else [])
+        else:
+            assert not receiver.ended.is_set() and not receiver.done
+            assert seen == ["pair", "files-v2", "files-v2"]
+            assert not captures and not inputs
+        assert receiver.counts["tcp"] == len(seen)
+        assert not any(item.events for item in inputs)
+        assert receiver.rule is None
+        assert not (folder / "device-hints.json").exists()
+        assert not previous.pc_pairs.devices()
+    finally:
+        receiver.stop()
+    assert receiver.pc_pairs.closed and receiver.ended.is_set()
+    assert not previous.pc_pairs.devices()
+
+
+@pytest.mark.parametrize("role", ["desktop", "controller", "files"])
+def test_apple_name_client(service, monkeypatch, role):
+    """Only a completed session may open the pinned device name channel."""
+    if os.environ.get("HANDY_DEVICE_NAMES_FIXTURE") != "1":
+        pytest.skip("Requires a reviewed Windows name channel")
+    from windows import device_names as names, device_directory as directory
+
+    receiver, _, _, captures, inputs, _, folder = service
+    assert receiver.host == "127.0.0.1"
+    hint_fixture(monkeypatch)
+    if role != "files":
+        setup(receiver)
+    names.rename_local(folder, "接收端样例", 0)
+    original_read, original_write = receiver._read, receiver._write
+    phases, owners = [], set()
+
+    async def read(reader):
+        value = await original_read(reader)
+        tag = value.get("type")
+        if tag == "pc_auth" and value.get("codec") == names.CODEC:
+            assert "ready" in phases
+            actor = "pc:" + value["key"]
+            owners.add(actor)
+            directory.set_sharing(folder, actor, True)
+            phases.append("auth")
+        elif tag == "ack" and role == "desktop":
+            phases.append("ready")
+        elif tag in ("name_hello", "name_sync", "name_confirm"):
+            assert "不应向外发出" not in json.dumps(value, ensure_ascii=False)
+            phases.append(tag)
+        return value
+
+    async def write(writer, lock, kind, value, *args, **kwargs):
+        if kind == b"J":
+            if ((role == "files" and value["type"] == "files")
+                    or (role == "controller" and value["type"] == "state")):
+                phases.append("ready")
+            if value["type"] == "name_done":
+                phases.append("done")
+        return await original_write(writer, lock, kind, value, *args, **kwargs)
+
+    monkeypatch.setattr(receiver, "_read", read)
+    monkeypatch.setattr(receiver, "_write", write)
+    env = dict(os.environ, HANDY_TEST_PORT=str(receiver.port), HANDY_TEST_DIR=str(folder), HANDY_NAMES_ROLE=role)
+    run_swift_client(service, "DeviceNameNetworkTests.testPythonNameExchange", env)
+    assert len(owners) == 1
+    assert names.label(folder, next(iter(owners))) == "苹果样例"
+    assert names.local(folder).name == ("接收端样例" if role == "files" else "已核对的名称")
+    expected = ["auth", "name_hello", "name_sync", "name_confirm", "done"]
+    assert [v for v in phases if v != "ready"] == expected * (1 if role == "files" else 2)
+    assert not receiver.pc_pairs.reviews()
+    assert not any(target.events for target in inputs)
+    if role != "desktop":
+        assert not captures
+
+
+def test_windows_name_client(tmp_path, monkeypatch):
+    if os.environ.get("HANDY_DEVICE_NAMES_FIXTURE") != "1":
+        pytest.skip("Requires a reviewed Windows name channel")
+    from windows import pc_pairing, device_names as names
+    from windows.pc_client import Peer, PeerError
+    from windows.pc_desktop import configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    hint_fixture(monkeypatch)
+    env = dict(os.environ, HANDY_NAMES_HOST_DIR=str(tmp_path))
+    command = mac_test_command("DeviceNameNetworkTests.testPythonToMacNames")
+    with subprocess.Popen(command, env=env, cwd=ROOT) as child:
+        try:
+            def wait(name):
+                deadline = time.monotonic() + 8
+                while not (tmp_path / name).exists():
+                    assert child.poll() is None and time.monotonic() < deadline
+                    time.sleep(.02)
+
+            wait("port")
+            peer = Peer(tmp_path / "synthetic", "127.0.0.1", int((tmp_path / "port").read_text()))
+
+            def check(note):
+                if note.startswith("请在对方电脑核对 "):
+                    (tmp_path / "synthetic-check").write_text(note.split("核对 ")[1][:14])
+
+            def sync():
+                contact = Peer(peer.data, peer.address, peer.port)
+                contact.expected_public_id = peer.public_id
+                return contact.device_name(peer.fingerprint)
+
+            peer.prepare(check)
+            names.rename_local(peer.data, "控制端样例", 0)
+            with pytest.raises(PeerError):
+                sync()
+            with peer.connect("adaptive-v3") as channel:
+                channel.send(dict(configuration("office"), role="controller", display=False))
+                assert channel.receive("ready")["platform"] == "macos"
+                assert not channel.receive("state")["display"]
+                assert sync().name == "合成接收器"
+                names.rename_peer(peer.data, "host:" + peer.fingerprint, "接收器新名称")
+                assert sync().name == "接收器新名称"
+                channel.send(dict(type="stop"))
+            wait("released")
+            with pytest.raises(PeerError):
+                sync()
+            (tmp_path / "done").touch()
+            assert child.wait(timeout=8) == 0
         finally:
             if child.poll() is None:
                 child.terminate()

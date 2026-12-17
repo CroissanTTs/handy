@@ -50,6 +50,9 @@ struct ComputerPanelContent: View {
             }
             .padding(.horizontal, 20).padding(.top, 10)
             Form {
+                Section("设备与连接") {
+                    DeviceNameButton(target: .local, title: "本机名称")
+                }
                 Picker("工作模式", selection: $remote.mode) {
                     ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
                 }
@@ -111,6 +114,8 @@ struct ComputerHome<Status: View>: View {
     var open: () -> Void
     @ViewBuilder var status: () -> Status
     @StateObject private var search = NearbyComputerList()
+    @ObservedObject private var book = DeviceNameBook.shared
+    @State private var nameEditor: DeviceNameSelection?
     @State private var query = ""
     @State private var filtering = false
     @Environment(\.colorScheme) private var scheme
@@ -170,6 +175,8 @@ struct ComputerHome<Status: View>: View {
         .background(palette.canvas).tint(palette.accent)
         .foregroundStyle(palette.ink)
         .onDisappear { search.stop() }
+        .task { await book.refresh() }
+        .sheet(item: $nameEditor) { DeviceNameEditor(selection: $0, service: book.service) }
         #if os(macOS)
         .alert("暂时无法并排显示", isPresented: $tileHelp) {
             Button("知道了", role: .cancel) {}
@@ -494,9 +501,13 @@ struct ComputerHome<Status: View>: View {
     private func directory(wide: Bool, top: @escaping () -> Void) -> some View {
         let all = rows
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let discovered = book.list?.discovered ?? []
+        let shared = filtering ? discovered.filter { $0.matches(value) } : discovered
         let visible = all.filter {
             !filtering || value.isEmpty || $0.host.localizedCaseInsensitiveContains(value)
                 || remote.lastIllustration($0.host)?.kind.title.localizedCaseInsensitiveContains(value) == true
+                || book.list?.hosts[$0.host]?.title?.localizedCaseInsensitiveContains(value) == true
+                || book.list?.hosts[$0.host]?.alias?.localizedCaseInsensitiveContains(value) == true
         }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -529,14 +540,14 @@ struct ComputerHome<Status: View>: View {
                 .buttonStyle(.borderless).accessibilityLabel(filtering ? "关闭筛选" : "筛选设备")
             }
             if filtering {
-                TextField("搜索地址或上次连接的机型", text: $query)
+                TextField("搜索名称、代号、地址或机型", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("connection.filter")
             }
             if !search.message.isEmpty {
                 Text(search.message).foregroundStyle(palette.muted).font(.callout)
-            } else if visible.isEmpty {
-                Text(!all.isEmpty ? "没有匹配的设备" : search.searching ? "正在查找附近的电脑…" : "还没有设备，可搜索局域网或直接输入地址。")
+            } else if visible.isEmpty && shared.isEmpty {
+                Text(!all.isEmpty || !discovered.isEmpty ? "没有匹配的设备" : search.searching ? "正在查找附近的电脑…" : "还没有设备，可搜索局域网或直接输入地址。")
                     .foregroundStyle(palette.muted).font(.callout)
             }
             ForEach(visible) { row in
@@ -545,6 +556,7 @@ struct ComputerHome<Status: View>: View {
                     top()
                 }
             }
+            sharedDevices(shared, top: top)
             #if os(macOS)
             if remote.isListed {
                 HStack {
@@ -558,6 +570,35 @@ struct ComputerHome<Status: View>: View {
         }
     }
 
+    @ViewBuilder
+    private func sharedDevices(_ items: [PCSharedDevice], top: @escaping () -> Void) -> some View {
+        if !items.isEmpty {
+            Divider().padding(.vertical, 6)
+            Label("共享发现 · 未配对", systemImage: "person.2").font(.headline)
+            Text("仅供核对设备。新设备需单独配对。").font(.callout).foregroundStyle(palette.muted)
+            ForEach(items) { row in
+                Button {
+                    nameEditor = DeviceNameSelection(row) { address in
+                        remote.useSharedAddress(address)
+                        top()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        DeviceIllustration(look: row.kind.map { PCDeviceLook($0) }, width: 48)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: row.title).font(.body.weight(.medium)).lineLimit(1)
+                            Text(verbatim: row.ip).font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
+                            Text(row.host ? "可接收连接" : "仅控制端").font(.caption).foregroundStyle(palette.muted)
+                        }.privacySensitive()
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.right").foregroundStyle(palette.muted)
+                    }.padding(10).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("names.discovered")
+            }
+        }
+    }
+
     private func toggleSearch() {
         if search.searching { search.stop() } else { search.start() }
     }
@@ -565,6 +606,7 @@ struct ComputerHome<Status: View>: View {
     private func computer(_ row: ComputerRow, wide: Bool, select: @escaping () -> Void) -> some View {
         let selected = row.host == self.selected
         let look = remote.lastIllustration(row.host)
+        let profile = row.saved ? book.profile(.host(row.host)) : .empty
         let state = row.saved ? "有配对记录" : "待核对"
         return HStack(spacing: 8) {
             Button(action: select) {
@@ -573,8 +615,17 @@ struct ComputerHome<Status: View>: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
                             if row.preferred { Image(systemName: "pin.fill").font(.caption) }
-                            Text(row.host).font(.body.weight(.medium)).lineLimit(1)
+                            Text(verbatim: profile.title ?? row.host).font(.body.weight(.medium)).lineLimit(1)
                                 .truncationMode(.middle).privacySensitive()
+                        }
+                        if profile.title != nil {
+                            Text(verbatim: row.host).font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
+                                .lineLimit(1).truncationMode(.middle).privacySensitive()
+                        }
+                        if profile.denied {
+                            Text("对方未接受改名").font(.caption).foregroundStyle(palette.warning)
+                        } else if profile.pending {
+                            Text("改名待确认").font(.caption).foregroundStyle(palette.muted)
                         }
                         HStack(spacing: 6) {
                             if let look { Text("上次 · " + look.kind.title) }
@@ -590,6 +641,19 @@ struct ComputerHome<Status: View>: View {
                 .frame(minHeight: 48).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            if row.saved {
+                Menu {
+                    Button("修改设备名称") { nameEditor = .init(.host(row.host), profile, look: look) }
+                    Button("修改本机代号") { nameEditor = .init(.host(row.host), profile, look: look, alias: true) }
+                    Button("共享发现") { nameEditor = .init(.host(row.host), profile, look: look, sharing: true) }
+                } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+                }
+                #if os(macOS)
+                .menuStyle(.borderlessButton).fixedSize()
+                #endif
+                .accessibilityLabel("更多设备设置").accessibilityIdentifier("names.more")
+            }
             #if os(macOS)
             if row.saved {
                 Button(primaryTitle) {

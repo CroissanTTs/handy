@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from bridge import Bridge
 from build import APP, BUNDLE, ROOT, check_output_dir
-from measures import MOTION, SMOOTH, click_delivery, full_video_window, layer_window, live_background, peak_rate, percentile, prepared_source, report, startup_pair, startup_transition, startup_window, validate, verified_video_skip
+from measures import MOTION, SMOOTH, click_delivery, full_video_window, layer_window, live_background, peak_rate, percentile, prepared_source, presentation_window, report, startup_pair, startup_transition, startup_window, validate, verified_video_skip
 
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
 DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
@@ -190,6 +190,8 @@ def summary(kind, scene, host, app, link, art):
         if 'layers' in app:
             info['layers'] = layer_window(frames, app['sequences'], app['layers'], first+begin, first+end,
                                           starts=starts)
+            if 'presentation_layers' in app:
+                info['presentation_layer'] = presentation_window(app, first+begin, first+end, starts=starts)
             if scene in MOTION:
                 info['transition'] = startup_transition(app, sent, first, first+begin)
         acks = [v for t, v in host['ack'] if first+begin <= t < first+end]

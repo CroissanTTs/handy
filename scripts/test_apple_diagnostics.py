@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def app_probe(tmp_path_factory, request):
     program = tmp_path_factory.mktemp("app-model") / "connection-check"
     request.addfinalizer(lambda: program.unlink(missing_ok=True))
-    build = ["swift", "build", "-j", "1", "--package-path", "ipad"]
+    build = ["swift", "build", "-j", "1", "-Xswiftc", "-j1", "--package-path", "ipad"]
     subprocess.run(build + ["--target", "OfficeDisplayCore"], cwd=ROOT, check=True)
     products = Path(subprocess.check_output(build + ["--show-bin-path"], cwd=ROOT, text=True).strip())
     runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework/macos-arm64_x86_64"
@@ -37,7 +37,7 @@ def app_probe(tmp_path_factory, request):
                      "-framework", "Accelerate", "-framework", "CoreML",
                      "-framework", "AudioToolbox", "-framework", "CoreAudio"]
     target = platform.machine() + ("-apple-macosx13.4" if libraries else "-apple-macosx13.0")
-    subprocess.run(["xcrun", "swiftc", "-j", "1", "-target", target,
+    subprocess.run(["xcrun", "swiftc", "-j", "1", "-num-threads", "1", "-target", target,
                     "-parse-as-library", "-whole-module-optimization", "-D", "HANDY_ENTRY_CHECK",
                     "-I", products / "Modules", *core_objects(products),
                     *libraries, *sorted((ROOT / "AppleApp" / "Handy").glob("*.swift")),
@@ -75,6 +75,19 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None, cl
         finally:
             if child.poll() is None:
                 child.terminate()
+
+
+@pytest.mark.parametrize("role", ["view", "control", "files"])
+def test_guest_entry(app_probe, service, monkeypatch, role):
+    if os.environ.get("HANDY_GUEST_FIXTURE") != "1":
+        pytest.skip("Requires a reviewed Windows temporary sharing fixture")
+    from scripts.test_apple_loopback import exercise_guest
+
+    def run(active):
+        receiver, *_, folder = active
+        drive(app_probe, "guest_" + role, folder, receiver.port, receiver)
+
+    exercise_guest(service, monkeypatch, role, run)
 
 
 @pytest.mark.parametrize("case", ["shortcuts", "address", "invalid_mode", "wrong_port", "refused", "silent",

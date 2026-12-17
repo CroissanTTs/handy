@@ -282,6 +282,8 @@ def pc_video_window(strategy, units, captures, client, down, up, feedback, peak,
                    layer=layer_window(times, ids, client['layers'], lo, hi, starts=starts),
                    coalesced=client.get('coalesced'), fallback=client.get('fallback'),
                    viewport_pt=client.get('viewport_pt'))
+        if 'presentation_layers' in client:
+            row['presentation_layer'] = presentation_window(client, lo, hi, starts=starts)
         row['transition'] = startup_transition(client, picture_packets, base, lo)
     else:
         row.pop('accepted_s')
@@ -584,6 +586,18 @@ def headless_window(scene, host, client, begin=2, end=18):
                waits=len(waits), late_over_sixth=sum(b > period / 6 for _, b in waits),
                work_over_period=sum(a + b > period for a, b in work))
     return row
+
+
+def presentation_window(app, begin, end, *, starts=None):
+    """Sample the presentation copy independently. This is not a physical display measurement."""
+    samples = app['presentation_layers']
+    sequences = app['sequences']
+    order = {n: rank for rank, n in enumerate(sequences)}
+    for (time, model), (when, shown) in zip(app['layers'], samples, strict=True):
+        if time != when or (shown != -1 and
+                            (shown not in order or model not in order or order[shown] > order[model])):
+            raise ValueError('presentation sample not paired with the model layer')
+    return layer_window(app['accepted'], sequences, samples, begin, end, starts=starts)
 
 
 def layer_window(accepted, sequences, samples, begin, end, *, starts=None):

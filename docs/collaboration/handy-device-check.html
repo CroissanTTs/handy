@@ -103,9 +103,12 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
  <select id="suite" aria-label="Windows 和 Android 对照版本">
+  <option value="rc8">Windows 0.15 RC 8 · Android 0.15 RC 4</option>
+  <option value="rc7">Windows 0.15 RC 7 · Android 0.15 RC 4</option>
+  <option value="rc6">Windows 0.15 RC 6 · Android 0.15 RC 4</option>
   <option value="rc5">Windows 0.15 RC 5 · Android 0.15 RC 3</option>
   <option value="current">Windows 0.15 RC 4 · Android 0.15 RC 3</option>
   <option value="previous">Windows 0.15 RC 1 · Android 0.14 RC 2</option>
@@ -168,7 +171,7 @@ footer{padding:20px 2px}
 <label>屏幕实显（帧/秒）<input type="number" min="0" max="1000" step="0.01" id="videoPaint"></label>
 <label>操作回显 P95（ms）<input type="number" min="0" max="600000" step="0.01" id="videoResponse"></label>
 </div>
-<p>Apple 49 至 51 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
+<p>Apple 49 至 52 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
 <p id="motionHint" aria-live="polite"></p>
 </details>
 <details id="reference" hidden>
@@ -207,24 +210,29 @@ function motionHint(data){
 }
 const macTrials={phone:[189.31,1145],pad:[179.45,1153]}
 // A result is valid only for the build and connection direction tested.
-const mixedBuild=build=>/^(?:47mac4[89]|4[79]mac5[01]|50mac51)$/.test(build)
+const mixedBuild=build=>/^(?:47mac4[89]|4[79]mac5[01]|50mac51|47mac52|51mac52)$/.test(build)
 function buildKey(id,selection=$('build').value){
  if(id.startsWith('android'))return selection.slice(-2)
  if(!mixedBuild(selection)||id==='phone'||id==='pad')return selection
  return mobileRoute(id)?selection.slice(0,2):selection.slice(-2)
 }
 const release51=()=>$('build').value.endsWith('51')
-const windows5=id=>release51()&&$('suite').value==='rc5'&&id.includes('pc')
+const release52=()=>$('build').value.endsWith('52')
+const currentBuilds=()=>release51()||release52()
+const suite8=()=>release52()&&$('suite').value==='rc8'
+const suite7=()=>release52()&&['rc7','rc8'].includes($('suite').value)
+const suite6=()=>release52()&&['rc6','rc7','rc8'].includes($('suite').value)
+const windows5=id=>currentBuilds()&&$('suite').value==='rc5'&&id.includes('pc')
 function currentSuite(id){
  const build=buildKey(id)
- return release51()||build==='50'||(build==='49'&&$('suite').value==='current')
+ return currentBuilds()||build==='50'||(build==='49'&&$('suite').value==='current')
 }
 function storeKey(id){
  const build=buildKey(id)
  if(currentSuite(id)&&!['phone','pad'].includes(id)){
   // Share measurements only where the actual endpoints stay the same.
   // Android to Mac has no Windows peer. Android to Windows has no Apple peer.
-  const suite=windows5(id)?'w5a3':'w4a3'
+  const suite=suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
   return 'handy-check-'+suite+'-'+(build!=='49'&&id!=='androidpc'?build+'-':'')+id
  }
  if(id==='androidmac')return 'handy-check-android-mac-'+build
@@ -233,8 +241,8 @@ function storeKey(id){
 }
 function version(id){
  const build=buildKey(id)
- const windows=windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
- const android=currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
+ const windows=suite8()?'Windows 0.15 RC 8':suite7()?'Windows 0.15 RC 7':suite6()?'Windows 0.15 RC 6':windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
+ const android=suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
  if(id==='androidpc')return android+' · '+windows
  if(id==='androidmac')return android+' · Mac '+build
  if(mixedBuild(build))return (id==='pad'?'iPad':'iPhone')+' '+build.slice(0,2)+' · Mac '+build.slice(-2)
@@ -242,7 +250,7 @@ function version(id){
 }
 const mobileRoute=id=>!['macpc','pcmac'].includes(id)
 for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
-function steps(id,selection=$('build').value,rc5=windows5(id)) {
+function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7()) {
  const mobile=mobileRoute(id),android=id.startsWith('android')
  const macHost=['phone','pad','pcmac','androidmac'].includes(id)
  const pair=buildKey(id,selection)
@@ -271,7 +279,16 @@ function steps(id,selection=$('build').value,rc5=windows5(id)) {
   ['revoke','停止与撤权',macHost?'机主点「停止接收并撤销授权」。重新共享后，旧目标仍能选，未批准前不能继续控制。':'在 Windows 接收端撤销这台设备的授权。旧会话应停止，未经重新确认不能再控制。',true]
  ]
  const extra=[
-  ...(id==='androidpc'&&rc5?[
+  ...((['phone','pad'].includes(id)?build>=52&&hostBuild>=52:rc6&&(id==='androidpc'||build>=52))?[
+   ['name52','离线改名与本机代号','双方先在 Handy 设置过测试名。断开后只修改已配对设备的名称和本机代号。打开列表或扫描时，对方名称不变。成功连接后，确认新版两端接受有效的较新名称。本机代号只在编辑的设备可见。撤销原编辑者的控制权限后，转交旧提议不能再次改名。',true],
+   ['discover52','共享发现与独立授权','使用测试设备。先单边开启共享发现，确认没有新条目。双方都开启且成功连接后，第三台参与设备应列为未配对。核对地址后仍需单独配对。仅控制端没有连接入口。关闭共享后来自该来源的线索应消失。',true]
+  ]:[]),
+  ...(rc7&&['macpc','padpc','phonepc','androidpc'].includes(id)?[
+   ['guest52','Windows 限时邀请','在 Windows 的「共享本机 → 临时共享」指定这台设备地址，按默认 7 分钟、仅显示开始。'+(build>=52&&!android?'在 Apple 端使用「临时邀请」，按机主选择核对安全码或使用已保存身份。':'连接指定的临时共享地址，使用仅显示。')+'双方核对后确认。检查无法输入、不交换设备名称和共享列表。断开桌面后应结束接收，常规共享需手动重新开启。',true],
+   ['guestFiles52','仅文件与过期','另开一轮「仅文件」，选择传输目录只读。连续查看两次，不应要求重新开始邀请，不可上传或进入桌面。时间到后尝试再次访问，应被拒绝。确认未增加 Windows 长期授权。',true],
+   ['guestControl52','临时显示与控制','单独允许显示与控制，保持文件和剪贴板关闭。在测试文档中验证文字和鼠标输入。机主结束共享后，确认停止接收、没有残留按键，不会自动恢复控制。',true]
+  ]:[]),
+  ...(id==='androidpc'&&(rc5||rc6)?[
    ['refreshRC5','动态桌面的明暗与清晰度','保持原生桌面尺寸。播放动态壁纸约 20 秒，观察是否周期性发灰，记录实际视频尺寸和缩放方式。换亮色文档滚动后停下，核对文字能否补清。']
   ]:[]),
   ...(hostBuild>=49?[
@@ -336,7 +353,7 @@ function saved(key) {
  try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
  const clean={}
  for(const id of Object.keys(routes)){
-  const current=key.match(/^handy-check-w[45]a3-(?:(47|5[01])-)?([a-z]+)$/)
+  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4)-(?:(47|5[012])-)?([a-z]+)$/)
   if(current){
    if(current[2]!==id)continue
   }else{
@@ -346,7 +363,7 @@ function saved(key) {
   // The selected build may differ when a cross-version comparison opens a
   // cached Windows direction. Decode every row using its own saved schema.
   const schema=current?.[1]??(current||key.endsWith('windows015')?'49':key.replace(/^handy-check-(windows015-|android-mac-)?/,''))
-  const {required,extra}=steps(id,schema,key.startsWith('handy-check-w5a3-'))
+  const {required,extra}=steps(id,schema,key.startsWith('handy-check-w5a3-'),/^handy-check-w[678]a4-/.test(key),/^handy-check-w[78]a4-/.test(key))
   const row={}
   for(const [step] of [...required,...extra]){
    const val=raw?.[id]?.[step]
@@ -480,13 +497,13 @@ function render(previousPeer=null){
  for(const option of $('build').options)option.textContent=(id==='androidpc'?'对照 ':'')+
   (mixedBuild(option.value)?'移动 '+option.value.slice(0,2)+' · Mac '+option.value.slice(-2):'Apple '+option.value)
  const legacyChoice=['49','47mac49'].includes($('build').value)
- $('suite').hidden=!legacyChoice&&!release51()
+ $('suite').hidden=!legacyChoice&&!currentBuilds()
  for(const choice of $('suite').options){
-  choice.disabled=choice.hidden=choice.value==='rc5'?!release51():choice.value==='previous'&&!legacyChoice
+  choice.disabled=choice.hidden=['rc6','rc7','rc8'].includes(choice.value)?!release52():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
  }
  refreshPeers(id,previousPeer)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
- const reference49=(currentSuite(id)||/^(?:49mac5[01]|50mac51)$/.test(buildKey(id)))&&(trial||mobilePC)
+ const reference49=(currentSuite(id)||/^(?:49mac5[01]|50mac51|47mac52|51mac52)$/.test(buildKey(id)))&&(trial||mobilePC)
  $('reference-version').textContent='模拟器参考 · 构建 '+(reference49?'49':'41')
  $('reference').hidden=!trial&&!mobilePC
  $('reference-detail').textContent=trial?
@@ -509,11 +526,11 @@ function render(previousPeer=null){
  const currentBuild=buildKey(id)
  const latest=Number(currentBuild.slice(0,2))>=49
  const newMac=Number(currentBuild.slice(-2))>=49
- const rc=windows5(id)?'0.15 RC 5':currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
+ const rc=suite8()?'0.15 RC 8':suite7()?'0.15 RC 7':suite6()?'0.15 RC 6':windows5(id)?'0.15 RC 5':currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
  const windows=latest||currentSuite(id)?'在 Windows '+rc+' 完整版的「共享本机」核对接收地址，按需点「扫码配对」。':
   '在 Windows 0.14 RC 1 完整版点「开始接收」。'
  const mac='在 Mac 的「'+(newMac?'共享本机':'共享此 Mac')+'」中按需开启主屏幕与键鼠。'
- const androidSteps='在 Android '+(currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。'
+ const androidSteps='在 Android '+(suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。'
  if(android){
   $('guide').textContent=(id==='androidpc'?windows:mac+'点「开始接收」。')+androidSteps
  }else if(id.endsWith('pc')){
@@ -583,10 +600,13 @@ $('videoMode').onchange=()=>{
  report()
 }
 function openBuild(){
- const requested=location.hash.match(/^#apple(42|43|44|45|46|47|48|49|50|51|47mac48|47mac49|47mac50|49mac50|47mac51|49mac51|50mac51)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4)?$/)
+ const requested=location.hash.match(/^#apple(42|43|44|45|46|47|48|49|50|51|47mac48|47mac49|47mac50|49mac50|47mac51|49mac51|50mac51|52|47mac52|51mac52)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8)?$/)
  if(requested)$('build').value=requested[1]
  else if(!location.hash)$('build').selectedIndex=0
- $('suite').value=release51()&&requested?.[3]!=='-rc4'?'rc5':
+ $('suite').value=release52()&&requested?.[3]==='-rc6'?'rc6':
+  release52()&&requested?.[3]==='-rc7'?'rc7':
+  release52()&&!['-rc4','-rc5'].includes(requested?.[3])?'rc8':
+  currentBuilds()&&requested?.[3]!=='-rc4'?'rc5':
   requested?.[3]==='-previous'&&['49','47mac49'].includes(requested[1])?'previous':'current'
  if(requested&&requested[2])$('route').value=requested[2]
  render($('peer').value)
@@ -595,15 +615,16 @@ window.addEventListener('hashchange',openBuild)
 function selectGroup(previous=null){
  // Keep the tested pair in the local link. Measurements never go in the URL.
  const prior=['49','47mac49'].includes($('build').value)&&$('suite').value==='previous'
- const suffix=prior?'-previous':release51()&&$('suite').value==='current'?'-rc4':''
+ const suffix=prior?'-previous':release52()&&$('suite').value==='rc7'?'-rc7':release52()&&$('suite').value==='rc6'?'-rc6':release52()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
  const link='#apple'+$('build').value+'-'+$('route').value+suffix
  try{history.replaceState(null,'',link)}catch{}
  render(previous)
 }
 $('suite').onchange=()=>selectGroup($('peer').value)
 $('build').onchange=()=>{
- if(release51())$('suite').value='rc5'
- else if($('suite').value==='rc5'||!['49','47mac49'].includes($('build').value))$('suite').value='current'
+ if(release52())$('suite').value='rc8'
+ else if(release51())$('suite').value='rc5'
+ else if(['rc5','rc6','rc7','rc8'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
  selectGroup($('peer').value)
 }
 $('swap').onclick=()=>{

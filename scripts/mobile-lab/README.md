@@ -125,6 +125,8 @@ nice -n 15 "$py" -B "$lab/run.py" "$folder" phone trial60
 
 给上面的 `source60` 或 `trial60` 命令追加 `--layers`，可额外观察本次模拟器应用的图层内容。默认关闭，单独记录此类样本。只在本应用的主要窗口内比较合成图像对象，不取屏幕像素，不强制重绘。窗口树遍历本身会产生开销。
 
+从构建 52 的实验工具开始，每个回调都按同一时间戳独立记录两种内容。Mac 发送实验保留 `layers`，Windows 发送实验保留 `layer`。两者都来自应用提交的模型图层 `contents`。新增的 `presentation_layer` 读取同一个图层的 `presentation()` 副本。副本缺失、图片对象无法识别或覆盖不完整时不填换图率和时延。不能用前者补后者。若两组的回调不一一对应，或副本序号领先模型，则拒绝该轮。两者均未测量面板的物理输出。旧报告不补算新字段。
+
 - `ticks_s` 为每秒实际收到的显示时钟回调次数，`matched_percent` 为窗口内成功匹配已接收图像的回调比例。
 - `baseline_known` 要求取样区间之前紧邻的回调也有可识别的图像。只有基线已知且区间内每次回调都匹配时，才给出 `distinct_s` 和 `to_layer_ms`。前者统计首次观察到的不同画面序号，后者为主线程收到到首次观察到的毫秒数中位和 P95。缺少证据写 `null`。
 - SwiftUI 可以合成、缓存或转换图像。即使界面正常，图层也可能无法按对象身份识别。该检查不统计应用绘图调用，不能当作 Android 位图绘制、屏幕刷新或肉眼看到的帧率。显示时钟请求为每秒 60 次，不能假定每个时钟周期都有回调。
@@ -250,6 +252,20 @@ nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video "$folder" aut
 在无模拟器的回环中，可单独把 `auto` 换成 `office` 或 `video`。移动模拟器请沿用上一节的准备与清理步骤，使用 `--rc15-video-mobile` 和 `--rc15-5`，可追加仅显示的 `view` 对照。比对 RC 4 时只把最后一个参数改为 `--rc15-4`。原有版本和测量窗口保留独立记录。
 
 使用 RC 5 时，`windows-video.jsonl` 的 `host_status` 必须是 Apple 客户端实际收到的某一条完整显示状态。检查编码、原因、整数帧率三项能同时对应到同一会话的主机状态。缺字段或拼接自多条消息时，本轮不记为有效。采样结束时主机还可能有状态正在路上。该值是最后一次读到的主机统计，不能代替稳定窗口内的发送、解码、图层或实显结果。
+
+### Windows 0.15 RC 8 的图层对照
+
+先按上文完成移动查看端的编译、创建和安装。选择一台模拟器，逐行执行，完成后按原步骤清理。以下命令只运行 [RC 8 固定提交](https://github.com/CroissanTTs/handy/tree/50259b0c21196b5fe7254b344d74e54652e29d0b)的回环测试端。文件里只有合成素材和临时身份。旧版移动探针没有 `presentation_layer`，需要重新编译移动端。
+
+```sh
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --prepared-motion --rc15-8
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" view --prepared-motion --rc15-8
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --prepared-motion --weak-link --rc15-8
+```
+
+校对输出里的 `revision`、`source_rgb_sha256`、`device_kind`、`host_status` 和 `input`。将首屏时间与第 2 至 18 秒的稳态性能分开报告。实际设备网络接口总下载、屏幕实显和物理输入到反馈仍需单独测量。
+
+给上述 RC 8 的 `auto` 或 `view` 命令追加 `--pc-names`，可将 W-032 的一轮真实协议交换计入同一次合成连接。仅允许经审阅的 RC 6 至 RC 8 移动回环。控制端只用进程内身份，接收端只用临时文件夹。先核对首帧确认，再核对独立名称通道、双方正式名称、共享开关和本机代号隔离。额外 TLS 连接的下行计入同一条模拟链路。失败时整轮报错，旧客户端或缺少对端证据时不能写成通过。
 
 ### W-031 的开关对照
 

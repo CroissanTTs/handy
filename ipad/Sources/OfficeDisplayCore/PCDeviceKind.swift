@@ -107,7 +107,7 @@ public struct PCDeviceArtwork {
     public enum Identity: Equatable {
         case host(String), controller(String)
 
-        fileprivate var key: String? {
+        var key: String? {
             let prefix, raw: String
             switch self {
             case .host(let pin): (prefix, raw) = ("host:", pin)

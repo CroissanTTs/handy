@@ -207,9 +207,72 @@ struct MacConnectionCheck {
         try require(remaining.address == "fd00:1234::a" && !remaining.busy && launch().address.isEmpty &&
                     MemoryStore.reads == reads + 2, "Selecting discovery result read identity or started a connection")
         remaining.useInvitation(invite)
+        remaining.connectGuest(.view, savedIdentity: false)
+        try require(!remaining.busy && !remaining.isGuest && remaining.status.contains("二维码") &&
+                    remaining.invitation?.host == invite.host && MemoryStore.writes == writes,
+                    "A temporary invitation bypassed a QR binding")
+        remaining.disconnect()
+        remaining.connectGuest(.files, savedIdentity: true)
+        try require(!remaining.busy && !remaining.isGuest && remaining.fileTarget == nil && MemoryStore.writes == writes,
+                    "Missing selected identity silently created a new guest")
+        MemoryStore.saved = nil
+        MemoryStore.hasKey = true
+        remaining.connectGuest(.control, savedIdentity: true)
+        try require(!remaining.busy && !remaining.isGuest && remaining.mode == .desktop && MemoryStore.writes == writes,
+                    "Unknown guest host started an automatic pairing")
         remaining.disconnect()
         try require(remaining.invitation == nil, "Cancelled invite stayed active")
         print("Verified shortcuts, invitations, migration, removal and missing credentials")
+    }
+
+    private static func checkGuest(_ test: String, remote: Remote, preferences: UserDefaults,
+                                   prior: [String]) async throws {
+        let role: Remote.GuestScope
+        switch test {
+        case "guest_view": role = .view
+        case "guest_control": role = .control
+        case "guest_files": role = .files
+        default: throw Failure(reason: "Unknown guest case")
+        }
+        let before = remote.mode
+        MemoryStore.saved = nil
+        remote.address = "127.0.0.1"
+        remote.autoReconnect = true
+        remote.connectGuest(role, savedIdentity: false)
+        try await waitFor { !remote.busy || remote.code != nil }
+        guard let code = remote.code, remote.isGuest, !remote.isTemporary,
+              !remote.ready, remote.fileTarget == nil, !remote.canInput else {
+            throw Failure(reason: "Missing one-time guest review")
+        }
+        try code.write(to: URL(fileURLWithPath: "synthetic-check"), atomically: true, encoding: .utf8)
+        try await waitFor { !remote.busy || remote.pending != nil }
+        try require(remote.pending != nil && !remote.ready && !remote.canInput, "Guest opened before confirmation")
+        remote.confirm()
+        try await waitFor { !remote.busy || remote.ready }
+        if role == .files {
+            guard let model = remote.fileTarget?.model else { throw Failure(reason: "Missing guest files") }
+            try require(!remote.busy && !remote.ready && remote.frame == nil, "Files opened the desktop")
+            for _ in 0..<2 {
+                model.load(0)
+                try await waitFor { !model.busy }
+                try require(!model.hasError && !model.canUpload && !model.writable, "Read-only guest scope changed")
+            }
+            remote.fileTarget = nil
+        } else {
+            try require(remote.ready && remote.isGuest && remote.frame != nil && remote.features?.splitDesktop == true,
+                        "Guest desktop failed to start")
+            try require(remote.canInput == (role == .control) && !remote.canOpenFiles &&
+                        !remote.canExchangeClipboard && remote.sessionDevice == nil,
+                        "Guest inherited a different grant")
+            try await Task.sleep(nanoseconds: 120_000_000)
+        }
+        remote.disconnect()
+        try require(remote.mode == before && !remote.busy && !remote.isGuest && !remote.isTemporary &&
+                    remote.fileTarget == nil && !remote.ready && !remote.canInput && remote.frame == nil,
+                    "Guest leaked into the next connection")
+        try require(MemoryStore.writes == 0 && MemoryStore.saved == nil &&
+                    preferences.stringArray(forKey: "devices") == prior && remote.devices == prior,
+                    "Guest modified saved trust or recents")
     }
 
     private static func check() async throws {
@@ -228,7 +291,7 @@ struct MacConnectionCheck {
         defer { preferences.removePersistentDomain(forName: suite) }
         if test == "shortcuts" { try checkShortcuts(preferences); return }
         let filesOnly = ["file_pair", "file_identity_changed", "file_batch", "file_withdrawn"].contains(test)
-        let prior = test == "permanent" || filesOnly ? ["example.invalid"] : ["example.invalid", "127.0.0.1"]
+        let prior = test == "permanent" || filesOnly || test.hasPrefix("guest_") ? ["example.invalid"] : ["example.invalid", "127.0.0.1"]
         preferences.register(defaults: ["devices": prior])
         let remote = Remote(store: MemoryStore.self, preferences: preferences, port: port,
                             limits: .init(approvalSeconds: test == "approval" ? 1 : 10,
@@ -240,6 +303,10 @@ struct MacConnectionCheck {
                                  styleMask: [.titled], backing: .buffered, defer: false)
         remote.controllerWindow = window
         defer { remote.disconnect(); withExtendedLifetime(window) {} }
+        if test.hasPrefix("guest_") {
+            try await checkGuest(test, remote: remote, preferences: preferences, prior: prior)
+            return
+        }
         let temporary = !filesOnly && !["pin", "pin_port", "pin_preferred", "permanent", "wrong_port"].contains(test)
         if test == "permanent" || filesOnly { MemoryStore.saved = nil }
         let oldBinding = MemoryStore.saved

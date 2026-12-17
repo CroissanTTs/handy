@@ -149,10 +149,11 @@ public struct PCFiles {
     private let preference: PCPathPreference
     public let browser: Bool
     private let reportCertificateChanges: Bool
+    private let names: DeviceNameClient?
 
     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
                 preference: PCPathPreference = .system, browser: Bool = true,
-                reportCertificateChanges: Bool = false) {
+                reportCertificateChanges: Bool = false, deviceNames: PCDeviceNames? = nil) {
         self.host = host
         self.pin = pin
         self.identity = identity
@@ -160,6 +161,10 @@ public struct PCFiles {
         self.preference = preference
         self.browser = browser
         self.reportCertificateChanges = reportCertificateChanges
+        names = deviceNames.map {
+            DeviceNameClient(book: $0, host: host, port: port, pin: pin,
+                             identity: identity, preference: preference, fileOnly: true)
+        }
     }
 
     private func withChannel<T>(_ codec: PCChannel = .files,
@@ -184,6 +189,7 @@ public struct PCFiles {
                 let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: codec, name: "Handy Apple")
                 try await channel.send(OfficeWire.jsonPacket(proof))
                 let grant = try await channel.receive("files", tree: codec == .fileBrowser)
+                names?.ready()
                 return try await operation(channel, grant)
             } onCancel: { link.cancel() }
         } catch TransferError.uploadUnconfirmed {
@@ -321,7 +327,8 @@ public struct PCFiles {
 #if os(macOS)
 extension PCStream {
     /// Called only after the listener verifies the primary key and its signed codec.
-    func serveFiles(_ share: MacFileShare, tree: Bool) async throws {
+    func serveFiles(_ share: MacFileShare, tree: Bool,
+                    granted: (@MainActor @Sendable () -> Void)? = nil) async throws {
         if tree {
             try await message(["type": "files", "scope": share.device ? "device" : "transfer",
                                "writable": share.writable])
@@ -329,6 +336,7 @@ extension PCStream {
             guard share.legacy else { throw TransferError.permission }
             try await message(["type": "files"])
         }
+        await granted?()
         let request = try await receive("roots", "list", "upload", "download", "request_access", tree: tree)
         if request.type == "request_access" {
             // Mac permissions remain local-only for the lifetime of this share.

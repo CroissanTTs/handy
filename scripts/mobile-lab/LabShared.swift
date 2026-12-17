@@ -16,15 +16,21 @@ extension PCHostVideoStatus {
 // One process, one temporary identity. Never consult or mutate Keychain.
 enum MemoryStore: ClientDeviceStore {
     static let key = Curve25519.Signing.PrivateKey()
-    static var saved: String?
+    // The simulator control path and optional name actor share the same
+    // temporary binding. No system keychain queries or account writes.
+    private static let lock = NSLock()
+    private static var binding: String?
+    static var saved: String? { lock.withLock { binding } }
     static func read(_ account: String) -> Data? { account == "ed25519" ? key.rawRepresentation : nil }
     static func identity() -> Curve25519.Signing.PrivateKey { key }
     static func pin(_ address: String) -> String? { saved }
     static func remember(_ address: String, fingerprint: String) throws {
-        guard address == "127.0.0.1", saved == nil else { throw LabError.invalid }
-        saved = fingerprint
+        try lock.withLock {
+            guard address == "127.0.0.1", binding == nil else { throw LabError.invalid }
+            binding = fingerprint
+        }
     }
-    static func forget(_ address: String) { saved = nil }
+    static func forget(_ address: String) { lock.withLock { binding = nil } }
 }
 #endif
 

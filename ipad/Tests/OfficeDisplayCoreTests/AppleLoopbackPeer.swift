@@ -48,7 +48,7 @@ struct AppleLoopbackPeer {
         return try pairing.result()
     }
 
-    private func pair() async throws -> Pair {
+    func pair() async throws -> Pair {
         let pairing = beginPairing()
         await test.fulfillment(of: [pairing.done], timeout: 12)
         return try pairing.result()

@@ -65,6 +65,7 @@ private final class LayerSamples: NSObject {
     private var frames: [Frame] = []
     private var link: CADisplayLink?
     private(set) var samples: [[Double]] = []
+    private(set) var presentation: [[Double]] = []
 
     func start(_ view: UIView?) {
         anchor = view
@@ -91,9 +92,9 @@ private final class LayerSamples: NSObject {
         return frames.last(where: { $0.image === content })?.sequence
     }
 
-    private func find(_ layer: CALayer) -> UInt32? {
+    private func find(_ layer: CALayer) -> (CALayer, UInt32)? {
         guard !layer.isHidden, layer.opacity > 0 else { return nil }
-        if let result = match(layer) { return result }
+        if let result = match(layer) { return (layer, result) }
         for child in layer.sublayers ?? [] {
             if let result = find(child) { return result }
         }
@@ -102,11 +103,19 @@ private final class LayerSamples: NSObject {
 
     @objc private func tick() {
         let now = labClock()
-        var observed: Double = -1
-        if let window = anchor?.window, window.isKeyWindow, !frames.isEmpty {
-            if let seq = find(window.layer) { observed = Double(seq) }
+        var observed: Double = -1, presented: Double = -1
+        if let window = anchor?.window, window.isKeyWindow, !frames.isEmpty,
+           let (model, seq) = find(window.layer) {
+            observed = Double(seq)
+            // Observe the same layer on the same callback. A missing copy or
+            // an unrecognized image cannot be replaced with model contents.
+            // Neither tree is a sensor on the physical panel.
+            if let copy = model.presentation(), copy !== model, let id = match(copy) {
+                presented = Double(id)
+            }
         }
         samples.append([now, observed])
+        presentation.append([now, presented])
     }
 }
 
@@ -122,6 +131,7 @@ private final class Probe: ObservableObject {
     let device: String
     weak var anchor: UIView?
     private let layerSamples: LayerSamples?
+    private let nameBook: PCDeviceNames?
     var started = false
     var errorStep = "setup"
     var delivered: [Double] = []
@@ -159,7 +169,20 @@ private final class Probe: ObservableObject {
         self.device = UIDevice.current.userInterfaceIdiom == .pad ? "pad" : "phone"
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(nonce)
         remote = Remote(store: MemoryStore.self, preferences: prefs, port: port)
+        if env["LAB_PC_NAMES"] == "1" {
+            guard name == "windows-full60", env["LAB_WINDOWS"] == "1" else {
+                fatalError("Only use the reviewed Windows loopback for directory checks.")
+            }
+            let signing = Curve25519.Signing.PrivateKey()
+            nameBook = PCDeviceNames(kind: UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone,
+                                     load: { nil }, save: { _ in }, signingKey: { signing },
+                                     pin: { $0 == "127.0.0.1" ? MemoryStore.saved : nil },
+                                     identity: { MemoryStore.key.rawRepresentation })
+        } else {
+            nameBook = nil
+        }
         remote.address = "127.0.0.1"
+        remote.testNameBook = nameBook
         // Exercise the application's real startup defaults, including view only.
         if name == "windows-full60" {
             if env["LAB_VIEW"] == "1" { remote.mode = .view }
@@ -273,6 +296,13 @@ private final class Probe: ObservableObject {
             try await orientation(name == "link" ? .portrait : .landscapeRight)
             layerSamples?.start(anchor)
             watch = remote.displayFrames.updates.compactMap { $0 }.sink { [weak self] in self?.receive($0) }
+            if let nameBook {
+                try await nameBook.update(.local, name: "苹果样例")
+                let before = try await nameBook.snapshot()
+                guard before.hosts.isEmpty, before.discovered.isEmpty, MemoryStore.saved == nil else {
+                    throw LabError.invalid
+                }
+            }
             let began = labClock()
             remote.connect()
             try await wait("pairing", limit: 12) { remote.code != nil }
@@ -281,6 +311,11 @@ private final class Probe: ObservableObject {
             guard remote.pending == expected else { throw LabError.invalid }
             let confirmed = labClock()
             remote.confirm()
+            if let nameBook {
+                errorStep = "offline alias"
+                guard MemoryStore.saved == expected else { throw LabError.invalid }
+                try await nameBook.update(.host("127.0.0.1"), alias: "不应向外发出", share: true)
+            }
             try await wait("desktop", limit: 25) { remote.ready && remote.frame != nil }
             guard let first = delivered.first else { throw LabError.invalid }
             // Wait for presentation ACK and first paint before enabling probe input.
@@ -334,12 +369,24 @@ private final class Probe: ObservableObject {
             }
             payload["finished"] = labClock()
             if name == "full60" { payload["raster"] = [image.width, image.height] }
+            if let nameBook {
+                errorStep = "approved names"
+                let after = try await nameBook.snapshot()
+                guard let profile = after.hosts["127.0.0.1"], profile.name == "接收端样例",
+                      profile.alias == "不应向外发出", profile.share, profile.mutual,
+                      after.hosts.count == 1, after.discovered.isEmpty,
+                      after.local.name == "苹果样例", MemoryStore.saved == expected else { throw LabError.invalid }
+                payload["directory_verified"] = true
+            }
             payload["resumed"] = remote.recovery != nil
             payload["split"] = split
             payload["dictionary"] = remote.features?.dictionaryTiles == true
             payload["accepted"] = delivered
             payload["sequences"] = sequences
-            if let layerSamples { payload["layers"] = layerSamples.samples }
+            if let layerSamples {
+                payload["layers"] = layerSamples.samples
+                payload["presentation_layers"] = layerSamples.presentation
+            }
             let trace = DecodeProbe.shared.snapshot()
             payload["decode"] = trace.decoded
             if ["windows-full60", "full60", "scroll60", "drag60"].contains(name) {

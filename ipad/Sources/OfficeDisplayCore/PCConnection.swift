@@ -20,6 +20,7 @@ public final class PCConnection {
     private let preference: PCPathPreference
     private let split: Bool
     private let deviceKind: PCDeviceKind?
+    private let deviceNames: PCDeviceNames?
     private let limits: PCStartLimits
     private let progress: (PCStep) -> Void
     private let certificateChanged: (PCFingerprintChange) -> Void
@@ -43,7 +44,7 @@ public final class PCConnection {
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
                 strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
                 preference: PCPathPreference = .system, split: Bool = true,
-                deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false,
+                deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false, deviceNames: PCDeviceNames? = nil,
                 validateBinding: (() -> Bool)? = nil,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
                 certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
@@ -64,6 +65,7 @@ public final class PCConnection {
         // A failed handshake must never cause a second, downgraded attempt.
         let compatible = mode.offersSplit(enabled: split, pair: pair) || knownV3Hints
         self.deviceKind = !pair && pin != nil && compatible ? deviceKind : nil
+        self.deviceNames = pair || pin == nil ? nil : deviceNames
         self.limits = limits
         self.progress = progress
         self.certificateChanged = certificateChanged
@@ -174,6 +176,10 @@ public final class PCConnection {
                 DispatchQueue.main.async { [weak self] in self?.accept(value, token: token) }
             }
         })
+        if let deviceNames, let pin {
+            link.names = DeviceNameClient(book: deviceNames, host: host, port: port, pin: pin,
+                                          identity: identity, preference: preference)
+        }
         session = link
         link.start(host: host, pin: pin, port: port, preference: preference)
     }

@@ -116,6 +116,9 @@ enum PCTransport {
     }
 
     static func validHintChannel(_ channel: PCChannel, selected: String?) -> Bool {
+        if selected == DeviceNameV1.alpn || channel == .deviceName {
+            return channel == .deviceName && selected == DeviceNameV1.alpn
+        }
         switch selected {
         case hintedTiles, hintedSplit: return channel == .splitDesktop
         case hintedV3: return channel == .desktop
@@ -167,13 +170,15 @@ enum PCTransport {
     }
 
     static func client(host: String, port: NWEndpoint.Port, pin: String?, pair: Bool = false, split: Bool = false,
-                       offerDictionary: Bool = false, offerHints: Bool = false,
+                       offerDictionary: Bool = false, offerHints: Bool = false, namesOnly: Bool = false,
                        preference: PCPathPreference = .system, queue: DispatchQueue, connected: (() -> Void)? = nil,
                        verified: @escaping (Verification) -> Void) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
-        if !pair && pin != nil {
+        if namesOnly {
+            sec_protocol_options_add_tls_application_protocol(options, DeviceNameV1.alpn)
+        } else if !pair && pin != nil {
             if split, offerDictionary, let regionsALPN, host == "127.0.0.1" {
                 sec_protocol_options_add_tls_application_protocol(options, regionsALPN)
             }
@@ -188,7 +193,7 @@ enum PCTransport {
             guard let chain = SecTrustCopyCertificateChain(reference) as? [SecCertificate],
                   let leaf = chain.first else { verified(.unavailable); return done(false) }
             let actual = SHA256.hash(data: SecCertificateCopyData(leaf) as Data).hex
-            if actual == pin || (pair && pin == nil) {
+            if actual == pin || (pair && pin == nil && !namesOnly) {
                 verified(.accepted(actual))
                 done(true)
             } else {
