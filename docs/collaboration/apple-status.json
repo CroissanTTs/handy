@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 81,
+  "revision": 82,
   "phase": "paused",
-  "tested_commit": "5163f22839d3d31fdb9ee9a9718d1fa7c80d5483",
+  "tested_commit": "04d2491ff55a0c0e80b3bb1d5a97259e95e0c7b9",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -131,7 +131,9 @@
     "构建 50 只改 Mac 发送小幅更新时的调度。60 帧且队列轻时，单个在途、至多 2048 字节的增量与普通视频可使用精确定时。重复图像的提前重试仍只用于视频。移动接收、协议和界面沿用 49。",
     "docs/collaboration/apple-windows-video.md 补充 RC 4 与 Android RC 3 的参照值。Apple 对 Windows 的请求仍为 A-021。真机记录表默认 Apple 50，支持移动 47 或 49 连接 Mac 50 的独立记录。",
     "第 9 稿离线交互对照在 docs/collaboration/handy-ui-preview.html。按 Apple 50、Windows 0.15 RC 4、Android 0.15 RC 3 修正首页、默认鼠标、竖屏操作、扫码配对和视频策略。沿用 A-021。旧版对照在 657af80，不改变客户端版本。",
-    "A-021 的独立复查步骤已放在 docs/collaboration/apple-windows-video.md 开头。Windows 可复用 D、L、H 和 A、B 原生尺寸对照，核对配置、实际编码尺寸、状态原因和配额等待。保留原任务及 revision 1。"
+    "A-021 的独立复查步骤已放在 docs/collaboration/apple-windows-video.md 开头。Windows 可复用 D、L、H 和 A、B 原生尺寸对照，核对配置、实际编码尺寸、状态原因和配额等待。保留原任务及 revision 1。",
+    "构建 51 的 Mac 发送端遇到 VideoToolbox 单次明确跳帧后继续按帧时钟发送。保持预测帧、序列、流量和确认约束。Apple 查看端区分 Windows 上报编码、原因、帧率与本地接收、解码、界面和图层记录。见第 10 稿跨端 UI 和验收表。",
+    "已收到 A-021 回复，W-031 的 iPadOS 图层结果与复现步骤放在 docs/collaboration/apple-windows-video.md。试验开关仅存在于合成回环，用于区分主机调度和查看端换图。发布版保持原状。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -189,10 +191,12 @@
     "docs/benchmarks/apple-mac-clock-50.json 保存 12 轮无界面与 16 轮模拟器数据。滚动换图间隔超过 30 ms 的次数从 204 降到 16，iPad 首轮从 0 增至 13。Mac 50 同源全屏图层每秒换图 iPhone 59.125、iPad 59.375，采集至层 P95 各为 31.28、32.14 ms。图层和回包均不能代替实机反馈。",
     "构建 50 标准与离线语音 Mac、移动包均验签。移动端最低系统 15.0，语音测试 4 项通过。未替换正在运行的应用，未安装到实机。自动任务保持暂停。",
     "离线 Chromium 核对 344 个布局、800 个首页和会话组合、48 组验收表方向和窗口尺寸。旧稿默认触摸、6 处窄屏按钮溢出和横屏办公提示被挤到屏外的问题已修复。此轮只核对交互稿。",
-    "仅更新联调说明。已核对 4e0095b 与 91cd37e 的 Windows 代码目录、探针参数和已发布的合成回环结果。Apple 51 的查看端提示列为下一版核对目标，未标记实机通过。"
+    "仅更新联调说明。已核对 4e0095b 与 91cd37e 的 Windows 代码目录、探针参数和已发布的合成回环结果。Apple 51 的查看端提示列为下一版核对目标，未标记实机通过。",
+    "构建 51 的四份本地 Apple 包已核验签名。iOS 与 iPadOS 最低 15.0。核心 349 通过、19 跳过，本地回环 50 通过、4 跳过，Windows RC 4 与 RC 5 各 23 通过。Mac 入口、移动布局、语音、诊断与离线 UI 已检查。无真实桌面、签名信息或设备数据进入 Git。",
+    "Mac 编码回归和模拟器统计见 docs/benchmarks/apple-mac-clock-51.json。W-031 逐轮结果见 docs/benchmarks/apple-windows-phase-51.json。Windows 实验代码在 Mac 运行，iPadOS 26.5 模拟器试验 18 轮，另测未调整的 RC 5 一轮。采集到图层无法替代实际操作回显，TLS 统计也不覆盖 IP 头和无线重传。未通过真机性能验收。"
   ],
   "next": [
-    "等待 Windows 在状态文件回复 A-021 的可选试验提交。真机先保留旧移动端连接 Mac 50，再换移动 50。按相同场景核对 Android 显示边缘与补清、iPad 连接 Windows 的实际策略、总下载、实显及操作回显。",
+    "按 W-032 核对命名样例和授权边界。Windows RC 7 临时共享与常规发现分开检查。补测 iPhone W-031。真机优先保留旧移动端对比 Mac 51，再核对 iPad 看 Windows 与 Android 看 Mac 的实际编码、清晰度、下载、实显和操作回显。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -492,6 +496,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "Windows 4e0095b 和 f677822，Apple 49 开发版，iPad 模拟器自动 4096。六次都看见独立 V1。180 ms / 1800 kbps 从首次采集到首 H1 收齐，RC 4 为 938.55、824.24 ms，RC 3 为 1107.07、1111.24 ms。首次换图分别为 996.91、854.60 和 1173.85、1170.38 ms。两种计时基准、首 H1 单独可见性、最长空档和常规对照见 docs/collaboration/apple-windows-video.md。"
+    },
+    {
+      "id": "W-031",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Apple 51，Windows cfbee36，PC v4 dict-v1，同源 1080p 60 Hz，自动 4096。原生 iPadOS 模拟器图层普通连接关/开换图中位数 58.062/57.312 次每秒，采集到层 P95 31.88/33.96 ms。仅显示 58.875/57.125，29.57/34.55 ms。弱网收到 2269 次提示，实际调节 0 次。最高 TLS 单秒 512.892 KB/s。建议继续关闭。V1、H1、间隔、均值与峰值见 docs/collaboration/apple-windows-video.md 和 docs/benchmarks/apple-windows-phase-51.json。未验证实机。"
     }
   ],
   "blockers": [

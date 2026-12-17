@@ -1,6 +1,6 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主对照版本为 0.15 RC 4，Android 为 0.15 RC 3。Android 需单独安装版本号 42 的 APK。保留 Android 0.15 RC 2 和 Windows 0.15 RC 1 至 RC 3、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主对照版本为 0.15 RC 5，Android 为 0.15 RC 3。Android 需单独安装版本号 42 的 APK。保留 Android 0.15 RC 2 和 Windows 0.15 RC 1 至 RC 4、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
 ## 双向连接
 
@@ -13,6 +13,14 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 文件与第二台控制设备 | 只读、禁止越权、目录浏览、下载、重名上传和撤销通过本机合成检查 | 正式桌面下的独立传输、取消及主设备断开 |
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
+
+## 构建 51
+
+**可以开始复测，暂未通过性能验收。** Windows 0.15 RC 5 与 RC 4 共用 PC 连接方式。RC 5 的移动视频刷新变动用于 Android 常规桌面。 先保留 [iPad 47](collaboration/handy-device-check.html#apple47mac51-pad)对比 Mac 51。使用同一显示比例和 4096 kbps 自动模式，无需修改系统分辨率。若已是 [49](collaboration/handy-device-check.html#apple49mac51-pad) 或 [50](collaboration/handy-device-check.html#apple50mac51-pad)，可留在现有移动版。安卓看 Mac 请记录[四角与停止后清晰度](collaboration/handy-device-check.html#apple51-androidmac)。
+
+- Mac 共享端遇到一次明确的无错误跳帧，保留已建立的视频链，下一帧继续，不对缺帧发送或确认。首帧失败、连续跳帧和错误仍走保护流程。合成对照已排除该路径造成的长期 JPEG 停留。真实旧会话原因待查。
+- [iPad](collaboration/handy-device-check.html#apple51-padpc)、[iPhone](collaboration/handy-device-check.html#apple51-phonepc)和 [Mac](collaboration/handy-device-check.html#apple51-macpc)连接 Windows 时可查看主机上报的编码、帧率和回退原因。仍须与本机接收及实显分别核对。Windows 对接和回报方式见 [A-021](collaboration/apple-windows-video.md)。
+- 使用[第 10 稿交互预览](collaboration/handy-ui-preview.html#tablet-small-S6)对齐横竖屏与模式切换。全部[测量与限制](apple-mobile-acceptance.md#构建-51-的单次跳帧对照)单列。验收要求是在同一轮全屏视频中持续实显 60 Hz、输入到回显低于 30 ms、总下载低于 700 KB/s。
 
 ## 构建 50
 

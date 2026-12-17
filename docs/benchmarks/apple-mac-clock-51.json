@@ -1,0 +1,529 @@
+{
+  "build": 51,
+  "apple_commit": "ac6472ad3791cca77de04818791e7084a4f59520",
+  "viewer_status_commit": "04d2491ff55a0c0e80b3bb1d5a97259e95e0c7b9",
+  "baseline_commit": "fcdbc55e6b9f5b72cb6e8d4ffc5d6c4362490b82",
+  "scene": "full60",
+  "method": "Local encrypted loopback, continuously synthesized 1920 x 1080 motion, auto, display and control. One run at a time. Not the Windows prepared 16-frame source.",
+  "source_hz": 60,
+  "ms_rtt": 4,
+  "kbps_down": 10000,
+  "kbps_media": 4096,
+  "window_s": [
+    2,
+    18
+  ],
+  "down_unit": "TLS KB/s, 1000 bytes per KB. session_peak uses sliding 1-second windows including startup.",
+  "timing_ms": "Pairs are median and p95 in ms. Gap values are maxima. Missing values were not measured.",
+  "notes": [
+    "Headless is the Mac decoder without a UI. Mobile rows use iOS and iPadOS 26.5 simulators with the sender commit. The later viewer-only change displays existing status fields. No real display, physical input, user content or permissions were sampled.",
+    "The normal and skip groups are separate sessions. In skip mode the test host simulates exactly one successful frameDropped callback without a sample on the second encoder tick. Build 51 requires both first ACKs and a P-picture after the IDR. The receiver does not ACK the skipped tick. No frame is copied or counted twice.",
+    "Build 50 and intermediate rows are private instrumentation of the same source before the final lab flag. Build 50 sent JPEG for the rest of the injected session. Intermediate kept the predictor but incorrectly treated an encoder skip as a still screen; both observed runs, including the slow one, are included. None are natural-drop frequency estimates.",
+    "Mobile rows use the application layer swap count. Timings to the layer are not physical input-to-photon measurements. Do not use nominal cadence, sender FPS, ACKs, or these tests as real device acceptance."
+  ],
+  "headless": [
+    {
+      "stage": "50",
+      "mode": "normal",
+      "order": 1,
+      "disabled": false,
+      "h": 960,
+      "v": 0,
+      "decoded_s": 60,
+      "startup_decode_gap_ms": 77.76,
+      "decode_gap_ms": 26.8,
+      "encode_ms": [
+        12.51,
+        14.09
+      ],
+      "capture_decode_ms": [
+        23.39,
+        26.83
+      ],
+      "tls_down": 437.652,
+      "session_peak": 459.974
+    },
+    {
+      "stage": "50",
+      "mode": "skip",
+      "order": 1,
+      "disabled": true,
+      "h": 0,
+      "v": 17,
+      "decoded_s": 1,
+      "startup_decode_gap_ms": null,
+      "decode_gap_ms": 987.15,
+      "encode_ms": null,
+      "capture_decode_ms": null,
+      "tls_down": 506.256,
+      "session_peak": 572.92
+    },
+    {
+      "stage": "intermediate",
+      "mode": "skip",
+      "order": 1,
+      "disabled": false,
+      "h": 593,
+      "v": 0,
+      "decoded_s": 37.062,
+      "startup_decode_gap_ms": 209.25,
+      "decode_gap_ms": 42.81,
+      "encode_ms": [
+        29.51,
+        31.56
+      ],
+      "capture_decode_ms": [
+        42.81,
+        45.08
+      ],
+      "tls_down": 269.191,
+      "session_peak": 441.153
+    },
+    {
+      "stage": "intermediate",
+      "mode": "skip",
+      "order": 2,
+      "disabled": false,
+      "h": 960,
+      "v": 0,
+      "decoded_s": 59.938,
+      "startup_decode_gap_ms": 216.06,
+      "decode_gap_ms": 26.62,
+      "encode_ms": [
+        11.45,
+        13.16
+      ],
+      "capture_decode_ms": [
+        21.98,
+        25.88
+      ],
+      "tls_down": 437.071,
+      "session_peak": 459.3
+    },
+    {
+      "stage": "intermediate",
+      "mode": "normal",
+      "order": 1,
+      "disabled": false,
+      "h": 959,
+      "v": 0,
+      "decoded_s": 60,
+      "startup_decode_gap_ms": 72.39,
+      "decode_gap_ms": 24.89,
+      "encode_ms": [
+        12.75,
+        13.51
+      ],
+      "capture_decode_ms": [
+        23.37,
+        26.28
+      ],
+      "tls_down": 437.908,
+      "session_peak": 459.431
+    },
+    {
+      "stage": "51",
+      "mode": "normal",
+      "order": 1,
+      "disabled": false,
+      "h": 960,
+      "v": 0,
+      "decoded_s": 59.938,
+      "startup_decode_gap_ms": 75.53,
+      "decode_gap_ms": 25.23,
+      "encode_ms": [
+        12.51,
+        13.24
+      ],
+      "capture_decode_ms": [
+        23.63,
+        26.35
+      ],
+      "tls_down": 437.82,
+      "session_peak": 460.01
+    },
+    {
+      "stage": "51",
+      "mode": "skip",
+      "order": 1,
+      "disabled": false,
+      "h": 960,
+      "v": 0,
+      "decoded_s": 60,
+      "startup_decode_gap_ms": 98.19,
+      "decode_gap_ms": 25.47,
+      "encode_ms": [
+        12.92,
+        13.62
+      ],
+      "capture_decode_ms": [
+        24.13,
+        26.88
+      ],
+      "tls_down": 437.522,
+      "session_peak": 459.271
+    },
+    {
+      "stage": "51",
+      "mode": "skip",
+      "order": 2,
+      "disabled": false,
+      "h": 959,
+      "v": 0,
+      "decoded_s": 60,
+      "startup_decode_gap_ms": 102.42,
+      "decode_gap_ms": 28.61,
+      "encode_ms": [
+        10.34,
+        13.36
+      ],
+      "capture_decode_ms": [
+        22.15,
+        26.09
+      ],
+      "tls_down": 437.561,
+      "session_peak": 462.218
+    },
+    {
+      "stage": "51",
+      "mode": "skip",
+      "order": 3,
+      "disabled": false,
+      "h": 960,
+      "v": 0,
+      "decoded_s": 60,
+      "startup_decode_gap_ms": 110.95,
+      "decode_gap_ms": 28.94,
+      "encode_ms": [
+        13.12,
+        14.48
+      ],
+      "capture_decode_ms": [
+        25.51,
+        28.73
+      ],
+      "tls_down": 437.792,
+      "session_peak": 459.847
+    }
+  ],
+  "runs": [
+    {
+      "device": "pad",
+      "mode": "normal",
+      "order": 1,
+      "host": "mac",
+      "scenario": "full60",
+      "mac_build": 51,
+      "input": true,
+      "strategy": "auto",
+      "video": 953,
+      "fallback": false,
+      "coalesced": 0,
+      "sent_s": 59.562,
+      "ack_s": 59.562,
+      "accepted_s": 59.562,
+      "layer": 58.812,
+      "display_ticks": 60,
+      "layer_gap": 50.2,
+      "stalls_over_30ms": 17,
+      "stalls_over_40ms": 2,
+      "encode_ms": [
+        8.33,
+        11.7
+      ],
+      "decode_ms": [
+        3.43,
+        3.86
+      ],
+      "layer_ms": [
+        27.69,
+        30.39
+      ],
+      "capture_ui_ms": [
+        22.27,
+        26.49
+      ],
+      "ui_layer_ms": [
+        4.77,
+        9.64
+      ],
+      "send_ack_ms": [
+        15.56,
+        17.99
+      ],
+      "tls_down": 434.304,
+      "window_peak": 462.923,
+      "session_peak": 462.923,
+      "startup": {
+        "first_video_layer_ms": 189.51,
+        "max_ui_gap_ms": 87.52,
+        "max_layer_gap_ms": 50
+      }
+    },
+    {
+      "device": "pad",
+      "mode": "skip",
+      "order": 1,
+      "host": "mac",
+      "scenario": "full60",
+      "mac_build": 51,
+      "input": true,
+      "strategy": "auto",
+      "video": 956,
+      "fallback": false,
+      "coalesced": 0,
+      "sent_s": 59.75,
+      "ack_s": 59.75,
+      "accepted_s": 59.812,
+      "layer": 58.375,
+      "display_ticks": 60,
+      "layer_gap": 33.36,
+      "stalls_over_30ms": 26,
+      "stalls_over_40ms": 0,
+      "encode_ms": [
+        8.84,
+        11.31
+      ],
+      "decode_ms": [
+        3.35,
+        3.84
+      ],
+      "layer_ms": [
+        27.51,
+        39.1
+      ],
+      "capture_ui_ms": [
+        23.86,
+        27.38
+      ],
+      "ui_layer_ms": [
+        3.85,
+        15.06
+      ],
+      "send_ack_ms": [
+        15.45,
+        17.9
+      ],
+      "tls_down": 436.355,
+      "window_peak": 456.205,
+      "session_peak": 456.205,
+      "startup": {
+        "first_video_layer_ms": 132.87,
+        "max_ui_gap_ms": 135.37,
+        "max_layer_gap_ms": 116.66
+      }
+    },
+    {
+      "device": "pad",
+      "mode": "skip",
+      "order": 2,
+      "host": "mac",
+      "scenario": "full60",
+      "mac_build": 51,
+      "input": true,
+      "strategy": "auto",
+      "video": 957,
+      "fallback": false,
+      "coalesced": 0,
+      "sent_s": 59.812,
+      "ack_s": 59.812,
+      "accepted_s": 59.812,
+      "layer": 59.25,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 12,
+      "stalls_over_40ms": 0,
+      "encode_ms": [
+        8.7,
+        12.16
+      ],
+      "decode_ms": [
+        3.4,
+        3.82
+      ],
+      "layer_ms": [
+        27.36,
+        31.44
+      ],
+      "capture_ui_ms": [
+        22.79,
+        26.92
+      ],
+      "ui_layer_ms": [
+        4.66,
+        10.01
+      ],
+      "send_ack_ms": [
+        15.52,
+        17.73
+      ],
+      "tls_down": 436.397,
+      "window_peak": 452.45,
+      "session_peak": 452.45,
+      "startup": {
+        "first_video_layer_ms": 145.6,
+        "max_ui_gap_ms": 114.07,
+        "max_layer_gap_ms": 99.97
+      }
+    },
+    {
+      "device": "phone",
+      "mode": "normal",
+      "order": 1,
+      "host": "mac",
+      "scenario": "full60",
+      "mac_build": 51,
+      "input": true,
+      "strategy": "auto",
+      "video": 958,
+      "fallback": false,
+      "coalesced": 2,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 58.812,
+      "display_ticks": 60,
+      "layer_gap": 33.35,
+      "stalls_over_30ms": 19,
+      "stalls_over_40ms": 0,
+      "encode_ms": [
+        8.36,
+        11.6
+      ],
+      "decode_ms": [
+        3.52,
+        4.16
+      ],
+      "layer_ms": [
+        28.21,
+        31.17
+      ],
+      "capture_ui_ms": [
+        23.51,
+        27.88
+      ],
+      "ui_layer_ms": [
+        4.31,
+        10.17
+      ],
+      "send_ack_ms": [
+        15.61,
+        18
+      ],
+      "tls_down": 436.556,
+      "window_peak": 455.096,
+      "session_peak": 455.096,
+      "startup": {
+        "first_video_layer_ms": 164.58,
+        "max_ui_gap_ms": 151.34,
+        "max_layer_gap_ms": 133.29
+      }
+    },
+    {
+      "device": "phone",
+      "mode": "skip",
+      "order": 1,
+      "host": "mac",
+      "scenario": "full60",
+      "mac_build": 51,
+      "input": true,
+      "strategy": "auto",
+      "video": 955,
+      "fallback": false,
+      "coalesced": 0,
+      "sent_s": 59.688,
+      "ack_s": 59.75,
+      "accepted_s": 59.75,
+      "layer": 58.562,
+      "display_ticks": 60,
+      "layer_gap": 33.91,
+      "stalls_over_30ms": 23,
+      "stalls_over_40ms": 0,
+      "encode_ms": [
+        8.79,
+        12.86
+      ],
+      "decode_ms": [
+        3.44,
+        4.12
+      ],
+      "layer_ms": [
+        27.42,
+        32.09
+      ],
+      "capture_ui_ms": [
+        23.95,
+        29.04
+      ],
+      "ui_layer_ms": [
+        4.3,
+        10.65
+      ],
+      "send_ack_ms": [
+        15.52,
+        18.26
+      ],
+      "tls_down": 435.255,
+      "window_peak": 455.547,
+      "session_peak": 455.547,
+      "startup": {
+        "first_video_layer_ms": 183.15,
+        "max_ui_gap_ms": 109.44,
+        "max_layer_gap_ms": 57.63
+      }
+    },
+    {
+      "device": "phone",
+      "mode": "skip",
+      "order": 2,
+      "host": "mac",
+      "scenario": "full60",
+      "mac_build": 51,
+      "input": true,
+      "strategy": "auto",
+      "video": 958,
+      "fallback": false,
+      "coalesced": 0,
+      "sent_s": 59.875,
+      "ack_s": 59.875,
+      "accepted_s": 59.875,
+      "layer": 58.562,
+      "display_ticks": 60,
+      "layer_gap": 33.39,
+      "stalls_over_30ms": 23,
+      "stalls_over_40ms": 0,
+      "encode_ms": [
+        8.74,
+        12.7
+      ],
+      "decode_ms": [
+        3.55,
+        4.26
+      ],
+      "layer_ms": [
+        27.9,
+        39.86
+      ],
+      "capture_ui_ms": [
+        23.88,
+        28.9
+      ],
+      "ui_layer_ms": [
+        4.04,
+        13.2
+      ],
+      "send_ack_ms": [
+        15.66,
+        18.38
+      ],
+      "tls_down": 436.609,
+      "window_peak": 458.708,
+      "session_peak": 458.708,
+      "startup": {
+        "first_video_layer_ms": 144.44,
+        "max_ui_gap_ms": 108.4,
+        "max_layer_gap_ms": 100
+      }
+    }
+  ]
+}

@@ -1,4 +1,23 @@
-# Handy 跨端界面联合评审 · 第 9 稿
+# Handy 跨端界面联合评审 · 第 10 稿
+
+## 第 10 稿 · 先看主机和查看端各自的状态
+
+[离线交互稿](handy-ui-preview.html)按 Handy 2.0、Windows 0.15 RC 5、Android 0.15 RC 3 和 Apple 51 对照。下载后本地打开或在检出目录打开文件。以下演示数据均为示例。真实验证请进[验收记录](handy-device-check.html#apple51-padpc)。
+
+| 在哪里看 | 用户看到什么 | 要核对的行为 |
+| --- | --- | --- |
+| [iPad 竖屏状态](handy-ui-preview.html#tablet-small-S6)与 [iPhone 横屏状态](handy-ui-preview.html#phone-wide-S6) | 点网速或统计按钮。先看主机上次报告，再核对本机收到、解码、界面接收和视频图层。 | 在「采样中」「静止」间切换。无采样和收到明确的 0 可以分清。仅控制不应显示视频或帧率。 |
+| [Mac 控制 Windows](handy-ui-preview.html#desktop-wide-S6) | 桌面版看连接统计。Windows 在底部右侧打开传输详情，Mac 沿用窗口内的统计入口。 | 分别点「编码失败」「解码失败」「限速」。不能把主机编码失败写成查看端解码失败，也不能把限速当成错误。 |
+| [画面策略](handy-ui-preview.html#phone-wide-S1) | 手机、平板使用「办公优先」「自动均衡」「视频优先」。Mac 使用「自动平衡」「办公清晰」「视频优先」。 | 打开画面菜单后先看视频失败提示。主机报告不改变本机选择，调速不等于已经恢复视频。Android 连接 Mac 的画面设置下次连接生效。 |
+| [Mac 共享给旧版 iPad](handy-device-check.html#apple47mac51-pad) | macOS 的「共享本机 → 本次画面发送统计」在出现单次跳帧后显示次数，静止跳过另计。 | 保留 iPad 47，只替换 Mac 做对照。若出现跳帧，继续看 H.264 帧数、画面变化、是否长期停留在 JPEG。未观察到事件则留未测。 |
+
+**版本分开记录。** [Windows 0.15 RC 5](https://github.com/CroissanTTs/handy/blob/930edca/docs/release-0.15.0-rc.5.md) 的新刷新方式用于 Android 普通桌面。Windows 首页仍采用同一套 Handy 2.0 设计。Apple 51 的记录页默认 RC 5，也可切回 [RC 4](handy-device-check.html#apple51-padpc-rc4)。旧版模拟器参照仍保留原始版本。选择 [Android 看 Windows](handy-device-check.html#apple51-androidpc) 复查暗色动态壁纸、亮色窗口和停止后补清，Android 看 Mac 的数据不受 Windows 版本切换影响。
+
+**发送与显示分开。** [Windows 发送状态字段](https://github.com/CroissanTTs/handy/blob/4e0095b/windows/office_server.py#L2107-L2121)中的 `fps` 覆盖近期发送，不能当作屏幕刷新。移动端的图层更新也不能当作屏幕实显。状态文案参照 [Android](https://github.com/CroissanTTs/handy/blob/27d85fe/patches/android.patch#L13565-L13584)，Apple 仅显示已知字段，旧主机没有提供时不补猜。详见 [A-021](apple-windows-video.md)。
+
+[Mac → iPad](handy-device-check.html#apple51-pad) · [Mac → iPhone](handy-device-check.html#apple51-phone) · [Mac → Android](handy-device-check.html#apple51-androidmac) · [Windows → iPad](handy-device-check.html#apple51-padpc) · [Windows → iPhone](handy-device-check.html#apple51-phonepc) · [Windows → Mac](handy-device-check.html#apple51-macpc) · [Mac → Windows](handy-device-check.html#apple51-pcmac)
+
+第 9 稿的[交互文件](https://github.com/CroissanTTs/handy/blob/fcdbc55/docs/collaboration/handy-ui-preview.html)和[旧表格](https://github.com/CroissanTTs/handy/blob/fcdbc55/docs/collaboration/handy-device-check.html)保留在原提交。
 
 ## 构建 50 的复测入口
 

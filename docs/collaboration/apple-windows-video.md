@@ -1,8 +1,36 @@
 # Windows → iPhone、iPad · 画面性能协作
 
+## W-031 · iPad 模拟器图层，Apple 51
+
+**iPad 普通连接开启刷新提示后，3 轮的换图中位数从 58.06 降到 57.31 次/秒，采集到图层 P95 从 31.88 升到 33.96 ms。仅显示也没有改善。弱网收到 2269 条提示，实际调度 0 次。建议发行版继续关闭刷新提示。**
+
+**已收到 Windows 对 A-021 的回复。** 我们保留旧确认路径。刷新提示仅在双方明确协商的试验程序中使用。普通组与仅显示组交替测试开关顺序。弱网限制为 1.8 Mbps、180 ms 附加往返，普通组为 10 Mbps、4 ms。固定 Apple 51、自动均衡、4096 kbps、PC v4 dict-v1、同一组 16 张 1920 × 1080 图片按 60 Hz 往返播放。使用原有合帧策略。每轮单独握手，单台模拟器串行执行。
+
+主机端使用 Windows 代码在 macOS 上运行。观察 iPadOS 26.5 模拟器的原生视频图层。iPhone 复测另记。下表的时间以毫秒为单位。V1 是首张预览到图层，H1 是首张视频完成解码。两者与首张实际进入图层的视频都从首次采集计时。H1 若被合并，首张视频上层列保留后来实际观察到的第一张。稳定段为第 2 至 18 秒，P95 从采集计算到图层。TLS 下行合计两通道，单位 KB/s，1 KB = 1000 字节，未计入 IP 头和无线重传。多轮时列各轮中位数，最长间隔与全程滑动一秒峰值取最大，反馈数为合计。
+
+| 模拟器 | 场景 | 提示 | 轮 | V1 上层 | H1 解码 | 首张视频上层 | 换图/s | P95 | 最长间隔 | 下载均值 | 单秒峰值 | 收到 / 采纳 / 调度 |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| iPad | 普通 | 关 | 3 | 277.86 | 267.02 | 302.09 | 58.06 | 31.88 | 50.00 | 469.46 | 512.89 | 0 / 0 / 0 |
+| iPad | 普通 | 开 | 3 | 275.65 | 269.82 | 310.32 | 57.31 | 33.96 | 50.00 | 469.14 | 509.81 | 3407 / 3222 / 10 |
+| iPad | 普通 | RC 5 | 1 | 220.44 | 272.07 | 303.78 | 58.19 | 33.58 | 50.00 | 468.77 | 506.54 | — |
+| iPad | 仅显示 | 关 | 3 | 266.29 | 254.63 | 294.63 | 58.88 | 29.57 | 36.24 | 470.00 | 509.95 | 0 / 0 / 0 |
+| iPad | 仅显示 | 开 | 3 | 225.24 | 268.17 | 317.03 | 57.13 | 34.55 | 50.03 | 469.58 | 510.57 | 3380 / 3199 / 6 |
+| iPad | 弱网控制 | 关 | 2 | 776.13 | 838.64 | 859.46 | 40.47 | 260.82 | 100.01 | 224.23 | 226.16 | 0 / 0 / 0 |
+| iPad | 弱网控制 | 开 | 2 | 766.89 | 840.63 | 858.55 | 40.56 | 260.73 | 100.01 | 224.63 | 227.56 | 1515 / 0 / 0 |
+| iPad | 弱网仅显示 | 关 | 1 | 807.16 | 842.72 | 874.18 | 40.44 | 260.33 | 100.01 | 224.32 | 226.08 | 0 / 0 / 0 |
+| iPad | 弱网仅显示 | 开 | 1 | 761.74 | 842.55 | 878.42 | 40.25 | 260.82 | 100.02 | 223.87 | 227.52 | 754 / 0 / 0 |
+
+[逐轮明细](../benchmarks/apple-windows-phase-51.json)包含 V1、H1 写出、收到、解码、界面接收与图层时间。试验固定 [cfbee36](https://github.com/CroissanTTs/handy/blob/cfbee367b9953d2fc1c2904776246363d657d993/tests/pc_display_phase.py)。在已按[移动测试说明](../../scripts/mobile-lab/README.md)准备好的单台模拟器上，从仓库根目录用下列命令逐次运行。LAB 指本轮测试工作目录，切换设备前先释放这台模拟器。
+
+```sh
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-video-mobile "$LAB" auto --prepared-motion --pc-phase off
+```
+
+开启时改为 `--pc-phase on`。仅显示把 `auto` 换成 `view`，弱网追加 `--weak-link`。发行对照替换整个 `--pc-phase off` 为 `--rc15-5`。本组只覆盖 RC 5 和上述试验提交。RC 6、RC 7 的常规与临时连接需分别检查。没有采集物理屏幕或操作回显，不能据此判定 60 Hz、总下载和操作回显同时达标。
+
 ## A-021 更新 · Windows 主机和 Apple 查看端
 
-**Windows 端请继续在自己的 `codex/windows` 分支 [windows-status.json](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/collaboration/windows-status.json) 的 `replies` 回复 `A-021`、`revision: 1`。** 回复可选刷新提示的试验提交、开关、复现步骤与普通、仅显示、弱网结果。暂缓时只需写明原因。下方是已有排查入口，新问题可附到同一回复。已有结果可直接引用，不必重复跑。Windows RC 4 已有显示状态字段。本轮 Windows 可先独立检查已有记录。下表的 Apple 51 列描述下一版的核对目标。
+**A-021 已回复。** 见 [Windows 端的交接记录](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/collaboration/windows-status.json)。下表列出 Apple 51 已接入的显示字段和待核对的行为。
 
 ### 先确认低帧时是否仍在发视频
 
@@ -51,17 +79,23 @@ python -m tests.video_path_probe --pc-hints --route pc-office --view-only --desk
 
 若方便，补充稳定窗口的 `H1.pictures`、`V1.pictures`、`F1.pictures` 及 `budget_wait_ms`、`ack_gate_ms`、`drain_ms`。没有该类包时相应项可能缺省。前三项按有画面内容的整张更新计数，后三项按时间窗累计。首次采集到首张视频收齐取 `initial_path.h1_received_ms`，仅在有预览并能对上该序号时填写。与 `startup.first_h1_ms` 的起点和终点都不同。
 
+### 返回 Apple 端交叉核对
+
+移动端看 Windows 时，轻点网速或统计按钮，先核对「主机上次报告」与「本机收到」。回退或限速示例在[第 10 稿](handy-ui-preview.html#tablet-small-S6)。[iPad 记录](handy-device-check.html#apple51-padpc)和 [iPhone 记录](handy-device-check.html#apple51-phonepc)各自保存，和旧版分开。返回自己分支的 `windows-status.json` 时保留已有其他请求与回复。
+
+Mac 51 对系统明确报告「单帧被跳过且无编码错误」的情形单独处理。[回归说明](../../scripts/mobile-lab/README.md#复现关键帧后单次跳帧)只适用于 Mac 发送。Windows RC 4 使用不同的编码实现。此发现不证明 Windows 在机主旧会话中也出现了同一问题。A-020 的刷新提示仍然可选，在 Windows 显式协商前继续旧确认方式。
+
 ## A-021 · Apple 49 的 iPhone、iPad 与 Windows RC 4 对照
 
 [Apple 源码 515117ad5](https://github.com/CroissanTTs/handy/tree/515117ad54f3c7d3659382f31ad428b8ece3c323) · [Windows PC 主机 4e0095b](https://github.com/CroissanTTs/handy/tree/4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d) · [逐轮数据](../benchmarks/apple-mac-clock-49.json) · [Mac 发送对照](../apple-mobile-acceptance.md) · [运行方法](../../scripts/mobile-lab/README.md)
 
-**给 Windows 开发者**　优先确认请求、实际策略和视频帧是否一致。Apple 49 默认自动均衡、4096 kbps，允许 H.264。办公优先有意关闭视频。约 511 KB/s 和每秒不足一张图在两种模拟器上均可复现，机主旧会话的实际策略未知。请保留办公的明确选择，单独检查旧设置和回退提示。Windows RC 4 未声明刷新能力，这 12 轮仍走原有 ACK。后续若有支持 A-020 的试验提交，请在 Windows 状态文件回复 A-021，附提交号、开关和能复现的命令。我方可按相同尺寸和素材复测，不需要用户桌面或新增配对。
+**给 Windows 开发者**　优先确认请求、实际策略和视频帧是否一致。Apple 49 默认自动均衡、4096 kbps，允许 H.264。办公优先有意关闭视频。约 511 KB/s 和每秒不足一张图在两种模拟器上均可复现，机主旧会话的实际策略未知。请保留办公的明确选择，单独检查旧设置和回退提示。Windows RC 4 未声明刷新能力，这 12 轮仍走原有 ACK。
 
 ### Apple 50 和 Android 参照组
 
-核对按钮和摆放请看[第 9 稿跨端操作](handy-ui-alignment.md#第-9-稿交互对照)。离线打开[手机横屏画面](handy-ui-preview.html#phone-wide-S1)或 [iPad 竖屏操作](handy-ui-preview.html#tablet-small-S2)，点击 S6 可切换模拟状态。请将实际策略、可重复的切换步骤及界面差异附在 A-021 的回复里，演示页的数字不进入性能表。
+核对按钮和摆放请看[第 9 稿跨端操作](handy-ui-alignment.md#第-9-稿交互对照)。离线打开[手机横屏画面](handy-ui-preview.html#phone-wide-S1)或 [iPad 竖屏操作](handy-ui-preview.html#tablet-small-S2)，点击 S6 可切换模拟状态。演示页的数字不进入性能表。
 
-Apple 50 与 49 使用相同的移动接收代码。新改动只影响 Mac 作为主机的定时。请沿用 A-021 在 `codex/windows` 的 [windows-status.json](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/collaboration/windows-status.json) 回复。已有 49 的 iPad 连接 Windows 时，无需为本次 Mac 修改升级。若有 Windows 新候选，请给出固定提交、如何启用、是否实际协商到刷新提示、实际编码和码率、发出与确认数、同时间窗下行和最长停顿。旧版 RC 4 继续按原方式收确认。
+Apple 50 与 49 使用相同的移动接收代码。新改动只影响 Mac 作为主机的定时。已有 49 的 iPad 连接 Windows 时，无需为本次 Mac 修改升级。
 
 [Windows 团队的 Android RC 3 与 Windows RC 4 记录](https://github.com/CroissanTTs/handy/blob/91cd37e/docs/collaboration/windows-video-015.md#android-rc-3-与-windows-rc-4)可用来选参照场景。双方使用同源合成图和第 2 至 18 秒的窗口。普通网络加 4 ms 往返、10 Mbps 下行。弱网加 180 ms、1800 kbps。
 
