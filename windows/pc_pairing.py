@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 LOCK = threading.RLock()
-CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1')
+CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1', 'device-name-v1')
 PC_SPLIT_ALPN = 'handy-pc-v4'
 PC_TILES_ALPN = 'handy-pc-tiles-v1'
 _SCOPED = 'restricted-v1:'
@@ -256,6 +256,8 @@ class PcPairs:
             write_map(self.path, {})
             self._invalidate()
             forget_pc(self.path.parent, revoked=True)
+            from windows.device_directory import forget_group
+            forget_group(self.path.parent, 'pc')
 
     def devices(self):
         with LOCK:
@@ -275,3 +277,5 @@ class PcPairs:
             write_map(self.path, records)
             self._invalidate(public)
             forget_pc(self.path.parent, public, revoked=True)
+            from windows.device_directory import forget
+            forget(self.path.parent, 'pc:' + public)

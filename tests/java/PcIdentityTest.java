@@ -93,6 +93,9 @@ public final class PcIdentityTest {
         String nonce=args[3];
         check("demo.local".equals(PcIdentity.addressOf(" DEMO.local:47993 ")));
         check("demo.local".equals(PcIdentity.addressOf("demo.local.")));
+        check("100.88.1.2".equals(PcIdentity.addressOf("１００。８８．１。２：４７９９３")));
+        reject(()->PcIdentity.addressOf("127。。0。01"));
+        reject(()->PcIdentity.addressOf("100。88。1"));
         for(String unsafe:new String[]{"", "a:123", "1.2.3.555", "a.b\nx", "https://demo.local", "a:::", "a..b"})
             reject(()->PcIdentity.addressOf(unsafe));
         reject(()->PcIdentity.open(context,address,cert,"0".repeat(64)));

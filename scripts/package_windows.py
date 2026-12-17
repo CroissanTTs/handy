@@ -20,8 +20,8 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.5'
-ANDROID_BUILD = '0.15.0-rc.3'
+BUILD = '0.15.0-rc.6'
+ANDROID_BUILD = '0.15.0-rc.4'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -34,7 +34,8 @@ PRIVATE = {
     'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'connection.json',
     'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json', 'file-access.json',
     'network-manual', 'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
-    'handy-ui.json', 'device-hints.json',
+    'handy-ui.json', 'device-hints.json', 'device-names.sqlite3',
+    'device-names.sqlite3-journal', 'device-names.sqlite3-wal', 'device-names.sqlite3-shm',
 }
 OMIT = ('.pyc', '.pyo', '.pem', '.key', '.pfx', '.p12', '.jks', '.keystore',
         '.log', '.jsonl', '.wav', '.pcm', '.onnx', '.sqlite', '.sqlite3')

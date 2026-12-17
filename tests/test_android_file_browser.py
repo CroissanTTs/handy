@@ -44,6 +44,11 @@ def test_android_file_activity_sdk(tmp_path):
         'com.limelight.control.MouseActivity': '''class MouseActivity {
             static final String EXTRA_HOST="h", EXTRA_PC_NAME="n", EXTRA_SERVER_CERT="c";
         }''',
+        'com.limelight.control.DeviceNames': '''class DeviceNames {
+            static final class Session { void close() {} }
+            static Session connected(android.content.Context c,String host,
+                    java.security.cert.X509Certificate pin,String client){throw new AssertionError();}
+        }''',
         'com.limelight.control.OfficeActivity': '''class OfficeActivity {
             static void onFilesResumed(android.app.Activity a){}
             static void onFilesStopped(android.app.Activity a, boolean b){}
@@ -217,7 +222,7 @@ def test_android_file_activity_sdk(tmp_path):
     })
     compile_java(tmp_path, [*CORE, *stubs, CONTROL / 'FileTransferActivity.java',
                             CONTROL.parent / 'ui/HandyUi.java',
-                            CONTROL / 'FileDocuments.java', CONTROL / 'PcIdentity.java',
+                            CONTROL / 'FileDocuments.java', CONTROL / 'HostAddress.java', CONTROL / 'PcIdentity.java',
                             CONTROL.parent / 'nvstream/http/LimelightCryptoProvider.java'],
                  ['-cp', os.pathsep.join(map(str, (sdk, bc)))])
     for name in ('FileLayoutTest', 'FileGrantTest'):

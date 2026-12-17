@@ -116,6 +116,20 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.put("com/limelight/control/ClientDiagnostics.java","package com.limelight.control;public class ClientDiagnostics {public static final java.util.List<Object[]> records=new java.util.ArrayList<>();public static ClientDiagnostics get(android.content.Context c){return new ClientDiagnostics();}public void record(Object...a){records.add(a);}public void flush(Object...a){}}");
         sources.put("com/limelight/utils/UiHelper.java","package com.limelight.utils;public class UiHelper {public static void applyControlInsets(android.view.View v){}}");
+        sources.put("com/limelight/control/DeviceNames.java","""
+            package com.limelight.control;
+            final class DeviceNames {
+                static int started, ended;
+                static final class Session {
+                    boolean closed;
+                    void close(){ if(!closed){closed=true;ended++;} }
+                }
+                static Session connected(Object app,String host,Object certificate,String client) {
+                    started++;
+                    return new Session();
+                }
+            }
+            """);
         sources.put("com/limelight/control/PcIdentity.java","""
             package com.limelight.control;
             class PcIdentity {
@@ -755,6 +769,7 @@ public final class OfficeActivityLifecycleTest {
                     network.metered=true;
                     check(a.suggestedRate()==1024,"metered networks protect the mobile allowance");
                     android.net.ConnectivityManager.instance=null;
+                    int beforeNames=DeviceNames.started;
                     events.onCapabilities(true);android.os.SystemClock.now=1010;events.onReady(800,400);Handler.drain();
                     check(overlay.info.contains("准备")&&!overlay.info.contains("接收"),"ready must say the host is preparing display mode before state");
                     android.os.SystemClock.now=1030;events.onState(800,400,true,false,"disabled");Handler.drain();
@@ -763,10 +778,12 @@ public final class OfficeActivityLifecycleTest {
                     check(!panel.ready,"state display=true must still wait for painted pixels");
                     android.os.SystemClock.now=1060;reader(()->events.onFrame(new OfficeFrame(1,true,true)));Handler.drain();
                     check(c.acks.isEmpty()&&!panel.ready,"PNG ACK and inputs must wait for onDraw");
+                    check(DeviceNames.started==beforeNames,"names must wait for the displayed frame");
                     check(chrome.getVisibility()!=View.VISIBLE,"decoding the first frame must not show the control screen yet");
                     android.os.SystemClock.now=1120;png.paint();check(c.acks.equals(java.util.List.of(1L))&&panel.ready,"painted PNG must ACK and enable controls");
                     check(overlay.summary.contains("画面 PNG")&&overlay.summary.contains("键鼠 独立")&&overlay.summary.contains("原生"),
                             "compact card must identify the actual picture, input path and native output");
+                    check(DeviceNames.started==beforeNames+1,"first paint starts a single name exchange");
                     check(loading.getVisibility()==View.GONE&&chrome.getVisibility()==View.VISIBLE,"painted first frame opens the desktop controls");
                     Object[] started=ClientDiagnostics.records.stream().filter(r->"started".equals(r[3])).findFirst().orElseThrow();
                     check(started[6].toString().contains("ready_ms=10; state_ms=30; first_packet_ms=60; first_draw_ms=120"),"started message must retain deterministic monotonic startup timings outside truncated profile");

@@ -62,7 +62,7 @@ def java(tmp_path_factory):
     production = ['OfficeChannel', 'OfficeConnection', 'OfficeInputQueue', 'OfficeFrame', 'OfficeFrameOrder',
                   'OfficeVideoFrame', 'OfficeStatus', 'RemoteInput', 'FileTransfer', 'MobileSyncLink']
     subprocess.run([JDK/'javac.exe', '-encoding', 'UTF-8', '-cp', BC, '-d', classes,
-                    source/'OfficeAuth.java', source/'OfficePacketReader.java', source/'PcIdentity.java',
+                    source/'OfficeAuth.java', source/'OfficePacketReader.java', source/'HostAddress.java', source/'PcIdentity.java',
                     *(source/(name+'.java') for name in production), system, platform,
                     source.parent/'nvstream/input/KeyboardPacket.java', source.parent/'nvstream/http/LimelightCryptoProvider.java',
                     source/'PcPairing.java', context, atomic, 'tests/java/PcIdentityTest.java',

@@ -1,12 +1,12 @@
 """Handy device workspace backed by the same asynchronous PC connection owner."""
 
 from datetime import datetime
-import re
 import tkinter as tk
 from tkinter import ttk
 
-from windows import device_profiles, look_editor, pc_pairing, visuals as v
+from windows import device_names, device_profiles, look_editor, name_ui, pc_pairing, visuals as v
 from windows.look_editor import artwork, tool
+from windows.name_ui import verified_key
 from windows.pc_ui import Hub, ALLOWED_RATES, message
 
 
@@ -53,10 +53,6 @@ def menu_at(widget, actions):
         menu.destroy()
 
 
-def verified_key(pin):
-    return 'host:' + pin if isinstance(pin, str) and re.fullmatch('[0-9a-f]{64}', pin) else ''
-
-
 class Devices(Hub):
     """The root owns this hub. Closing a viewer never destroys or reopens the root."""
 
@@ -73,6 +69,8 @@ class Devices(Hub):
         self.adapt = tk.BooleanVar(self.window, False)
         self.rate = tk.IntVar(self.window, 4096)
         self.known, self.rows = {}, {}
+        self.labels = {}
+        self.names = name_ui.NameSync(self)
         self.ip_filter = '全部'
         self.compact = None
         self.look_dialog = None
@@ -98,6 +96,8 @@ class Devices(Hub):
         t.label(row, '我的电脑', 22, v.INK, v.BASE, True).pack(side='left')
         self.add = t.button(row, '添加电脑', self.add_address, 'Outline.TButton', 'plus')
         self.add.pack(side='right')
+        self.discovered = t.button(row, '共享发现', self.discovery, 'Ghost.TButton', 'network')
+        self.discovered.pack(side='right', padx=u(6))
         self.tile_button = t.button(row, '并排显示', self.tile, 'Ghost.TButton', 'columns-2')
         self.options = tk.Frame(page, bg=v.BASE)
         self.location = tk.Frame(self.options, bg=v.BASE)
@@ -164,8 +164,11 @@ class Devices(Hub):
         self.hero_text.pack(side='left', fill='x', expand=True)
         self.state = t.label(self.hero_text, '', 13, v.MUTED, v.SOFT, True)
         self.state.pack(fill='x')
-        self.title = t.label(self.hero_text, '', 30, v.INK, v.SOFT, True, width=1)
-        self.title.pack(fill='x', pady=(u(11), u(7)))
+        line = tk.Frame(self.hero_text, bg=v.SOFT)
+        line.pack(fill='x', pady=(u(11), u(7)))
+        self.rename_button = t.button(line, '改名', self.rename, 'Quiet.TButton', 'pencil-line', v.TEXT)
+        self.title = t.label(line, '', 30, v.INK, v.SOFT, True, width=1)
+        self.title.pack(side='left', fill='x', expand=True)
         self.subtitle = t.label(self.hero_text, '', 14, v.TEXT, v.SOFT, width=1)
         self.subtitle.pack(fill='x')
         bar = self.actions = tk.Frame(self.hero_text, bg=v.SOFT)
@@ -271,8 +274,70 @@ class Devices(Hub):
             state = '已发现'
         detected = device_profiles.kind_for(self.data, pin, fallback)
         look = self.prefs.look(pin, detected)
-        caption = self.prefs.label(pin) or (v.model_name(look[0]) if look[0] != 'unknown' else ip)
+        fallback = v.model_name(look[0]) if look[0] != 'unknown' else ip
+        caption = name_ui.caption(self.prefs, pin, fallback, labels=self.labels)
         return pin, detected, look, caption, state
+
+    def _same_host(self, ip, key):
+        if self.closed or not key or verified_key(self.known.get(ip)) != key:
+            return False
+        try:
+            return verified_key(pc_pairing.read_map(self.book).get(ip)) == key
+        except (ValueError, OSError):
+            return False
+
+    def rename(self):
+        ip = self.selected()
+        key = verified_key(self.known.get(ip))
+        if not key or self.closed or self.job:
+            return
+
+        def valid():
+            return self._same_host(ip, key)
+
+        def finished(saved):
+            if not saved or not valid():
+                return
+            self.refresh()
+            if valid():
+                self.names.edited(key)
+                self.note.set('名称已保存，连接时同步。')
+
+        self.name_editor = name_ui.edit(
+            self.window, self.t, name_ui.Target(self.data, key), finished, identity=ip, valid=valid
+        )
+
+    def discovery(self):
+        if self.closed:
+            return
+        if hasattr(self.home.app, '_local_dialog'):
+            self.home.app._local_dialog('shared_directory', lambda: name_ui.directory(self))
+        else:
+            name_ui.directory(self)
+
+    def share_settings(self):
+        ip = self.selected()
+        key, _, _, name, _ = self.details(ip)
+        if not key or self.closed or self.job:
+            return
+
+        def finished():
+            if not self.closed:
+                self.names.edited(key)
+                self.note.set('共享发现设置已保存，双方开启后连接时更新。')
+
+        identity = name + '   ·   ' + ip if name != ip else ip
+
+        def build():
+            self.name_editor = name_ui.share(
+                self.window, self.t, self.data, key, identity, finished, valid=lambda: self._same_host(ip, key)
+            )
+            return self.name_editor
+
+        if hasattr(self.home.app, '_local_dialog'):
+            self.home.app._local_dialog('sharing_settings', build)
+        else:
+            build()
 
     def edit_look(self, ip=None):
         ip = ip or self.selected()
@@ -307,7 +372,10 @@ class Devices(Hub):
             ('切换到现有桌面' if active else '显示与控制', lambda: self.start('desktop')),
             ('仅显示', None if active else lambda: self.start('desktop', control=False)),
             ('连接选项', self.add_address),
-            ('设备外观与备注', self.edit_look if ip in self.known else None),
+            ('修改设备名称', self.rename if verified_key(pin) else None),
+            ('本地备注与外观', self.edit_look if verified_key(pin) else None),
+            ('共享发现设置', self.share_settings if verified_key(pin) else None),
+            ('刷新本地列表', self.refresh),
             (None, None),
             ('重新授权', None if active else lambda: self.start('renew')),
             ('移除记录', self.forget if ip in self.known and not active else None),
@@ -343,14 +411,15 @@ class Devices(Hub):
             fg=v.GREEN if found or ip in self.viewers else v.MUTED,
         )
         self.title.config(text=caption if has else '连接另一台电脑')
+        if key:
+            self.rename_button.pack(side='right')
+            self.rename_button.state(['disabled' if self.job else '!disabled'])
+        else:
+            self.rename_button.pack_forget()
         model = v.model_name(self.selected_look[0])
-        self.subtitle.config(
-            text=(
-                (model + ('    ·    ' + ip if ip != caption else ''))
-                if has
-                else '搜索局域网，或输入电脑的 IP 地址。'
-            )
-        )
+        note = self.prefs.label(key)
+        details = dict.fromkeys(s for s in (model, ip, note) if s and s != caption)
+        self.subtitle.config(text='    ·    '.join(details) if has else '搜索局域网，或输入电脑的 IP 地址。')
         self.connect_button.config(
             text='  ' + ('切换到桌面' if ip in self.viewers else '连接桌面' if has else '输入地址'),
             image=self.t.icon('monitor' if has else 'plus', v.ON_ACCENT, 17),
@@ -409,6 +478,7 @@ class Devices(Hub):
     def close(self):
         if self.closed:
             return
+        self.names.close()
         self.address.trace_remove('write', self._address_trace)
         self.query.trace_remove('write', self._query_trace)
         self.note.trace_remove('write', self._note_trace)
@@ -425,6 +495,9 @@ class Devices(Hub):
             except OSError:
                 pass
         super().open_viewer(desktop, job, config)
+        viewer = self.viewers.get(job.peer.address)
+        if viewer and viewer.job is job:
+            self.names.connected(job.peer.address, job.peer.fingerprint, job.peer.public_id, viewer=viewer)
         # Profile persistence runs asynchronously. Pick it up without
         # interrupting either the first frame or an in-progress connection.
         self.window.after(700, self._refresh_profiles)
@@ -439,6 +512,7 @@ class Devices(Hub):
         except (ValueError, OSError) as exc:
             self.known = {}
             self.note.set(message(exc))
+        self.labels = device_names.labels(self.data, {verified_key(pin) for pin in self.known.values()})
         if len(self.viewers) > 1:
             self.tile_button.pack(side='right', padx=self.t.u(10))
         else:
@@ -471,7 +545,8 @@ class Devices(Hub):
                 continue
             pin, _, look, name, state = self.details(address)
             model = v.model_name(look[0])
-            if needle not in ' '.join((address, model, name)).casefold():
+            note = self.prefs.label(pin)
+            if needle not in ' '.join((address, model, name, note)).casefold():
                 continue
             selected = ip == address
             bg = v.SOFT if selected else v.BASE
@@ -501,6 +576,8 @@ class Devices(Hub):
                 row=0, column=1, sticky='ew', pady=(u(9), 0)
             )
             subtitle = address if narrow else model
+            if note and note != name:
+                subtitle += '   ·   ' + note
             t.label(frame, subtitle, 12, v.MUTED, bg, width=1).grid(
                 row=1, column=1, sticky='ew', pady=(u(2), u(10))
             )

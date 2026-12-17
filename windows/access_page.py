@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from windows import device_profiles, file_grants as grants, look_editor, pc_pairing, visuals as v
+from windows import device_names, device_profiles, file_grants as grants, look_editor, name_ui, pc_pairing, visuals as v
 from windows.devices_ui import clickable, menu_at
 from windows.look_editor import artwork, tool
 
@@ -170,15 +170,19 @@ class AccessPage:
         for r in rows:
             detected = device_profiles.kind_for(runtime.data, r.key, 'unknown' if r.access else 'android')
             items[r.key] = (r, detected, self.home.prefs.look(r.key, detected))
+        labels = device_names.labels(runtime.data, items)
+        titles = {key: name_ui.caption(self.home.prefs, key, r.name, labels=labels)
+                  for key, (r, _, _) in items.items()}
         signature = (
             note,
             tuple(
-                (key, r.device.name, r.device.anchor, r.access, id(r.grant), detected, look)
+                (key, r.device.name, r.device.anchor, r.access, id(r.grant), detected, look, titles[key])
                 for key, (r, detected, look) in items.items()
             ),
         )
         if self.signature == signature:
             return
+        self.titles = titles
         self.items, self.signature = items, signature
         self.hint.configure(text=note, fg=v.TEXT)
         self.choose(self.selection if self.selection in items else next(iter(items), ''))
@@ -250,9 +254,26 @@ class AccessPage:
             t.label(tile, bg=bg, image=t.icon('chevron-right', v.MUTED, 15)).pack(side='right')
         text = tk.Frame(tile, bg=bg)
         text.pack(side='left', fill='x', expand=True)
-        t.label(text, r.name, 14, v.INK, bg, True, width=1).pack(fill='x')
-        t.label(text, v.model_name(look[0]), 12, v.MUTED, bg, width=1).pack(fill='x', pady=(u(4), 0))
+        t.label(text, self.titles[key], 14, v.INK, bg, True, width=1).pack(fill='x')
+        note = self.home.prefs.label(key)
+        second = note if note and note != self.titles[key] else v.model_name(look[0])
+        t.label(text, second, 12, v.MUTED, bg, width=1).pack(fill='x', pady=(u(4), 0))
         clickable(tile, lambda: self.choose(key))
+
+    def _name(self, r, *, sharing=False):
+        # A controller is known by its authenticated credential. Never use an incoming
+        # address to create a new outgoing connection or reuse an unrelated host key.
+        root, data = self.home.root, self.runtime.data
+        identity = r.name + '   ·   ' + r.key.split(':')[1][:12].upper()
+        if sharing:
+            self.home.app._local_dialog(
+                'sharing_settings', lambda: name_ui.share(root, self.t, data, r.key, identity, self.reload)
+            )
+        else:
+            self.editor = name_ui.edit(
+                root, self.t, name_ui.Target(data, r.key), lambda _: self.reload(), identity=identity,
+                valid=lambda: r.key in self.items and self.items[r.key][0].device.anchor == r.device.anchor,
+            )
 
     def _details(self, r, detected, look):
         t, u = self.t, self.t.u
@@ -268,15 +289,25 @@ class AccessPage:
             )
 
         clickable(art, edit)
-        tool(head, t, 'pencil-line', '修改机型与颜色', edit).pack(side='right')
+        if self.narrow:
+            def more():
+                menu_at(settings, [('本地备注与外观', edit), ('共享发现设置', lambda: self._name(r, sharing=True))])
+
+            settings = tool(head, t, 'ellipsis', '更多设备设置', more)
+            settings.pack(side='right')
+        else:
+            tool(head, t, 'network', '共享发现设置', lambda: self._name(r, sharing=True)).pack(side='right')
+            tool(head, t, 'monitor-smartphone', '本地备注与外观', edit).pack(side='right')
+        tool(head, t, 'pencil-line', '修改设备名称', lambda: self._name(r)).pack(side='right')
         info = tk.Frame(head, bg=v.BASE)
         info.pack(side='left', fill='x', expand=True)
-        t.label(info, r.name, 19, v.INK, v.BASE, True, width=1).pack(fill='x')
+        t.label(info, self.titles[r.key], 17 if self.narrow else 19, v.INK, v.BASE, True, width=1).pack(fill='x')
         code = r.key.split(':')[1][:12].upper()
         t.label(
             info,
-            (v.model_name(look[0]) + '   ·   ' if not self.narrow else '') + code,
-            13,
+            code + ('   ·   ' + (r.name if r.name != self.titles[r.key] else v.model_name(look[0]))
+                    if not self.narrow else ''),
+            12 if self.narrow else 13,
             v.MUTED,
             v.BASE,
             width=1,

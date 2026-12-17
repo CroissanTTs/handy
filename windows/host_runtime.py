@@ -338,6 +338,12 @@ class HostRuntime:
             except OSError as failure:
                 error = error or failure
         phones = self.client.request('POST', '/api/clients/unpair-all', {}).get('status') is True
+        if phones:
+            from windows.device_directory import forget_group
+            try:
+                forget_group(self.data, 'mobile')
+            except OSError as failure:
+                error = error or failure
         if error is not None:
             raise OSError('部分授权记录无法清除，请检查目录写入权限后重试') from error
         return phones

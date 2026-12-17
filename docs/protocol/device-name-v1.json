@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "alpn": "handy-name-v1",
+  "at": 1750000000000,
+  "initialHostName": {
+    "node": "95372f5f371610af34175ef9f8088dd3726c2fd44b986765555312e47cd5bb99",
+    "name": "工作室",
+    "at": 1749999990000,
+    "by": "95372f5f371610af34175ef9f8088dd3726c2fd44b986765555312e47cd5bb99",
+    "sig": "2fdd2f4d27d91becf321b6bc1013a51cd0603565e69ae9a8436d27eff21a803c272fcc80f420db00e0b59d37b05030b3c929245c122270914401ccd3b6a82407"
+  },
+  "authorizedWriter": "b42f1f1aace47d0f6519374364e81cc613e559084530067d24dca17b54b25042",
+  "transportChallenge": "LRPC1\n3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE\ndevice-name-v1\nTest PC",
+  "hello": {
+    "type": "hello",
+    "host": "3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+    "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+  },
+  "auth": {
+    "type": "pc_auth",
+    "key": "f0b7d6ab9aa34ad1864eef8d2f9f789519f7c9dfcce0b559d2e10c09c2bc2200",
+    "name": "Test PC",
+    "codec": "device-name-v1",
+    "signature": "38c1f1cef70823789174aa6369023567441bd8d98343dc858eafacb58d0492e353959c5b800e920089c61466047c758445a3c08bb2cd69a7c6092657d9d1f407"
+  },
+  "clientHello": {
+    "type": "name_hello",
+    "node": "6a37fc4aaadd23605aa5ccd32c59a50b6883c537bc67ad1de94ba39c0e2ce516",
+    "share": true,
+    "host": false,
+    "kind": "ipad",
+    "proof": "ab99e25be953248bbcb16694579ca654f69acc6745581cb167a8956487b75e216453267f331fdb537dc1c43bdc3efc28808b8bebf61cff1643431a09d624cf0f"
+  },
+  "serverHello": {
+    "type": "name_hello",
+    "node": "95372f5f371610af34175ef9f8088dd3726c2fd44b986765555312e47cd5bb99",
+    "share": true,
+    "host": true,
+    "kind": "tower",
+    "proof": "fc7039d6323b0478f9d65d048d09261a5a5de5ab97ccc200523a6f91c6263ccd8028de797ff75a2607c1f2e23399a8b9cb733ebbf44680271c5bbf913ea35f0b"
+  },
+  "clientSync": {
+    "type": "name_sync",
+    "data": "{\"self\":{\"node\":\"6a37fc4aaadd23605aa5ccd32c59a50b6883c537bc67ad1de94ba39c0e2ce516\",\"name\":\"平板 C\",\"at\":1749999997000,\"by\":\"6a37fc4aaadd23605aa5ccd32c59a50b6883c537bc67ad1de94ba39c0e2ce516\",\"sig\":\"e7ea5677f8a675d9a5e5dace594678efe4caab80e68019f5d0d9712bce730e323b2bc031a0ca6f08c4c880db52bfd15208e6ee46a2e538229c01d9e99f8c2505\"},\"peer\":{\"node\":\"95372f5f371610af34175ef9f8088dd3726c2fd44b986765555312e47cd5bb99\",\"name\":\"书房 · Café 🖥\",\"at\":1749999995000,\"by\":\"b42f1f1aace47d0f6519374364e81cc613e559084530067d24dca17b54b25042\",\"sig\":\"f309a727a85b74e186409b31697369c8b400fbb73fb159a9e31dca9dbe0302855b59d0e4b016089d6c3f25252840908a64c50b7918a8672182d6aca5cc328f05\"},\"peers\":[{\"node\":\"1a4bfa2491552749ee38579d3753f72d0c45499f8b3e746a58c40015f2ce6382\",\"ip\":\"10.10.7.4\",\"kind\":\"imac\",\"host\":true,\"age\":45,\"hops\":1,\"edit\":null}]}"
+  },
+  "serverSync": {
+    "type": "name_sync",
+    "data": "{\"self\":{\"node\":\"95372f5f371610af34175ef9f8088dd3726c2fd44b986765555312e47cd5bb99\",\"name\":\"书房 · Café 🖥\",\"at\":1749999995000,\"by\":\"b42f1f1aace47d0f6519374364e81cc613e559084530067d24dca17b54b25042\",\"sig\":\"f309a727a85b74e186409b31697369c8b400fbb73fb159a9e31dca9dbe0302855b59d0e4b016089d6c3f25252840908a64c50b7918a8672182d6aca5cc328f05\"},\"peer\":{\"node\":\"6a37fc4aaadd23605aa5ccd32c59a50b6883c537bc67ad1de94ba39c0e2ce516\",\"name\":\"平板 C\",\"at\":1749999997000,\"by\":\"6a37fc4aaadd23605aa5ccd32c59a50b6883c537bc67ad1de94ba39c0e2ce516\",\"sig\":\"e7ea5677f8a675d9a5e5dace594678efe4caab80e68019f5d0d9712bce730e323b2bc031a0ca6f08c4c880db52bfd15208e6ee46a2e538229c01d9e99f8c2505\"},\"peers\":[]}"
+  },
+  "clientConfirm": {
+    "type": "name_confirm",
+    "data": "{\"node\":\"6a37fc4aaadd23605aa5ccd32c59a50b6883c537bc67ad1de94ba39c0e2ce516\",\"name\":\"平板 C\",\"at\":1749999997000,\"by\":\"6a37fc4aaadd23605aa5ccd32c59a50b6883c537bc67ad1de94ba39c0e2ce516\",\"sig\":\"e7ea5677f8a675d9a5e5dace594678efe4caab80e68019f5d0d9712bce730e323b2bc031a0ca6f08c4c880db52bfd15208e6ee46a2e538229c01d9e99f8c2505\"}"
+  },
+  "serverDone": {
+    "type": "name_done"
+  }
+}

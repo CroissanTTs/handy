@@ -6,6 +6,7 @@ from tkinter import ttk
 from PIL import Image, ImageDraw, ImageTk
 
 from windows import visuals as v
+from windows.window_caption import native_bar, watch_captions
 from windows.visuals import (
     BASE as INK,
     PANEL,
@@ -20,7 +21,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.5'
+BUILD = '0.15.0-rc.6'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -47,6 +48,7 @@ class Theme:
         self.skins = []
         self.style = ttk.Style(root)
         self.style.theme_use('clam')
+        watch_captions(root)
         self.apply()
 
     def apply(self):
@@ -206,6 +208,8 @@ class Theme:
             photo.paste(glyph(name, color, self.u(size)))
 
         def recolor(widget):
+            if isinstance(widget, (tk.Tk, tk.Toplevel)):
+                native_bar(widget)
             if not isinstance(widget, ttk.Widget):
                 options = {}
                 for key in widget.keys():
@@ -399,21 +403,6 @@ class Theme:
         return Button(parent, text=text, command=command, style=style, cursor='hand2', **kw)
 
 
-def native_bar(window):
-    """Match the native caption and retain the Windows resize/snap affordances."""
-    import ctypes
-
-    try:
-        user = ctypes.WinDLL('user32')
-        user.GetParent.restype = ctypes.c_void_p
-        parent = user.GetParent(ctypes.c_void_p(window.winfo_id()))
-        value = ctypes.c_int(v.MODE == 'dark')
-        if parent:
-            ctypes.WinDLL('dwmapi').DwmSetWindowAttribute(ctypes.c_void_p(parent), 20, ctypes.byref(value), 4)
-    except (AttributeError, OSError, tk.TclError):
-        pass
-
-
 class ReceiverWindow:
     """Shared responsive window and keyboard-accessible scrolling content."""
 
@@ -601,10 +590,28 @@ class Home(ReceiverWindow):
         self.local_look = self.prefs.look('local', self.detected)
         u = self.theme.u
         artwork(self.local_image, self.local_look, u(42), u(32), small=True)
-        self.local_name.config(text=v.model_name(self.local_look[0]).replace('Windows ', ''))
-        self.machine_name.config(text=v.model_name(self.local_look[0]))
+        self.refresh_name()
         artwork(self.machine, self.local_look, u(244), u(137))
         self._update_case()
+
+    def refresh_name(self):
+        from windows import device_names
+
+        name = device_names.label(self.prefs.path.parent, 'local')
+        model = v.model_name(self.local_look[0])
+        self.local_name.config(text=name or model.replace('Windows ', ''))
+        self.machine_name.config(text=name or model)
+
+    def rename_local(self):
+        from windows import name_ui
+
+        def finished(saved):
+            if saved:
+                self.refresh_name()
+                self.hub.names.edited()
+                self.app.status.set('本机名称已保存，连接时同步。')
+
+        self.name_editor = name_ui.edit(self.root, self.theme, name_ui.Target(self.prefs.path.parent), finished)
 
     def edit_local(self):
         from windows.look_editor import edit
@@ -626,7 +633,6 @@ class Home(ReceiverWindow):
         self.app.pc_hub.refresh()
         self.access.refresh()
         self.refresh_art()
-        native_bar(self.root)
 
     def update_target(self, ip, caption, model):
         self.files.target(ip, caption, model)
@@ -654,7 +660,6 @@ class Home(ReceiverWindow):
         from windows.devices_ui import clickable
 
         t, root, u = self.theme, self.root, self.theme.u
-        native_bar(root)
         root.iconphoto(True, t.icon('brand', MINT, 48))
         rail = self.rail = tk.Frame(root, bg=DARK, width=u(210))
         rail.pack(side='left', fill='y')
@@ -787,9 +792,10 @@ class Home(ReceiverWindow):
         self.case = tk.Frame(panel, bg=PANEL)
         self.machine = t.label(self.case, bg=PANEL)
         self.machine.pack()
-        self.machine_name = t.label(self.case, '本机外观', 13, SOFT)
+        self.machine_name = t.label(self.case, '本机外观', 13, SOFT, wraplength=u(218))
         self.machine_name.pack(pady=(u(8), 0))
-        clickable(self.case, self.edit_local)
+        clickable(self.machine, self.edit_local)
+        clickable(self.machine_name, self.rename_local)
         qr = self.qr_frame = tk.Frame(panel, bg=PANEL)
         holder = self.holder = ttk.Frame(qr, style='Code.TFrame', width=self.qr_size, height=self.qr_size)
         holder.pack()
@@ -800,9 +806,12 @@ class Home(ReceiverWindow):
         t.label(qr, '用 Handy 扫码添加', 13, SOFT).pack(pady=(u(6), 0))
         address = self.address_area = tk.Frame(panel, bg=PANEL)
         address.pack(side='left', expand=True, fill='x')
+        address_head = tk.Frame(address, bg=PANEL)
+        address_head.pack(fill='x')
         t.label(
-            address, '  电脑地址', 17, WHITE, bold=True, image=t.icon('monitor', MINT, 21), compound='left'
-        ).pack(anchor='w')
+            address_head, '  电脑地址', 17, WHITE, bold=True, image=t.icon('monitor', MINT, 21), compound='left'
+        ).pack(side='left')
+        t.button(address_head, '本机名称', self.rename_local, 'Quiet.TButton', 'pencil-line').pack(side='right')
         self.address = ttk.Combobox(
             address,
             width=5,
@@ -939,8 +948,9 @@ class Home(ReceiverWindow):
         mode.pack()
         mode.bind('<<ComboboxSelected>>', lambda _: self.change_mode(('dark', 'light')[mode.current()]))
         mode.bind('<MouseWheel>', self._wheel)
-        slot = self._row(appearance, 'monitor-smartphone', '本机外观', '自动识别或手选机型和颜色。')
-        t.button(slot, '更改外观', self.edit_local).pack()
+        slot = self._row(appearance, 'monitor-smartphone', '本机名称与外观', '名称在连接时同步，外观仅在本机生效。')
+        t.button(slot, '修改名称', self.rename_local).pack(side='left', padx=(0, t.u(7)))
+        t.button(slot, '更改外观', self.edit_local).pack(side='left')
         group = ttk.Frame(page, style='Panel.TFrame', padding=(t.u(24), t.u(8)))
         group.pack(fill='both', expand=True)
         slot = self._row(group, 'monitor', '视频模式空闲省流', '静止时减少重复帧，重启接收生效。', first=True)
@@ -978,6 +988,16 @@ class Home(ReceiverWindow):
     def sync(self):
         app, t = self.app, self.theme
         runtime = app.runtime
+        if hasattr(self, 'local_look') and not app.closing:
+            from windows import name_ui
+
+            version = name_ui.local_version(self.prefs.path.parent)
+            if getattr(self, '_name_version', None) != version and not self.hub.job:
+                self._name_version = version
+                self.refresh_name()
+                self.hub.refresh()
+                if self.current == 'access':
+                    self.access.refresh()
         process = getattr(runtime, 'process', None)
         live = process is not None and process.poll() is None
         ready = live and runtime.client is not None and not app.transition

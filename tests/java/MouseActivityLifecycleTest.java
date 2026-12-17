@@ -323,13 +323,17 @@ public final class MouseActivityLifecycleTest {
                 c.listener.onDeviceKind("server");
                 check("server".equals(HandyDevices.remembered),"mouse receives authenticated host appearance");
                 t.click(1);sensors.relative.move(10,10);sensors.absolute.absolute(4095,4095);check(c.inputs.isEmpty()&&!sensors.active,"no input or sensors before authenticated state");
-                c.listener.onReady(1440,900);Handler.drain();t.click(1);check(c.inputs.isEmpty()&&!state.ready,"ready alone must not enable input");
+                int beforeNames=DeviceNames.started;
+                c.listener.onReady(1440,900);Handler.drain();t.click(1);
+                check(DeviceNames.started==beforeNames,"mouse waits for the confirmed display state");check(c.inputs.isEmpty()&&!state.ready,"ready alone must not enable input");
                 check(controls.getVisibility()!=android.view.View.VISIBLE,"authenticated alone does not expose mouse controls");
                 c.listener.onState(1440,900,false,false,"disabled");Handler.drain();check(state.ready&&pointer.isHover(),"controller state enables real-time mouse without any media");
                 check(controls.getVisibility()==android.view.View.VISIBLE&&loading.getVisibility()==android.view.View.GONE,"validated controller state opens mouse controls");
+                check(DeviceNames.started==beforeNames+1,"mouse starts a single exchange once ready");
                 touchFeedback(pad,c);
                 sensors.absolute.absolute(3000,1000);t.click(1);check(pointer.getX()==3000&&pointer.getY()==1000,"remote point and common clicks share one position");
                 check(c.inputs.get(c.inputs.size()-4).equals("absolute:1054,220")&&c.inputs.get(c.inputs.size()-2).equals("absolute:1054,220"),"clicks map virtual point to announced 1440x900 physical pixels");
+                check(DeviceNames.started==beforeNames+1,"mouse movement does not trigger another exchange");
                 t.setManualButton(1,true);int resize=c.inputs.size();c.listener.onState(1920,1080,false,false,"disabled");Handler.drain();
                 check(!pointer.isHeld()&&c.inputs.get(resize).equals("absolute:1054,220")&&c.inputs.get(resize+1).equals("up:1"),"bounds change releases at old physical position first");
                 sensors.absolute.absolute(4095,4095);t.click(1);check(c.inputs.get(c.inputs.size()-4).equals("absolute:1919,1079"),"new bounds apply to click atomically");

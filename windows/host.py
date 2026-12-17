@@ -117,6 +117,10 @@ class Companion:
                 continue
             self.working = False
             if error is not None:
+                if self.closing:
+                    # A failed shutdown must remain retryable from the tray.
+                    self.closing = False
+                    self.on_tray_action('open')
                 self.transition = ''
                 self.status.set(error or '操作未完成，请查看连接日志')
             elif complete:
@@ -587,8 +591,11 @@ def main():
     data = args.data_dir or Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'LANRemote'
     if not 1000 <= args.connection_timeout_ms <= 120000:
         parser.error('--connection-timeout-ms 须为 1000–120000 毫秒')
-    runtime = HostRuntime(sunshine_binary(product_root()), data, args.connection_timeout_ms, args.stream_mode)
+    def new_runtime():
+        return HostRuntime(sunshine_binary(product_root()), data, args.connection_timeout_ms, args.stream_mode)
+
     if args.headless_smoke:
+        runtime = new_runtime()
         try:
             runtime.start()
             print(json.dumps({'host_started': True, 'pending': len(runtime.pending()),
@@ -596,9 +603,16 @@ def main():
         finally:
             runtime.stop()
         return
-    root = tk.Tk()
-    Companion(root, runtime)
-    root.mainloop()
+    from windows import instance
+
+    def open_window(owner):
+        runtime = new_runtime()
+        root = tk.Tk()
+        app = Companion(root, runtime)
+        instance.watch(owner, root, app)
+        root.mainloop()
+
+    instance.launch('full', data, VERSION, open_window, legacy=args.data_dir is None)
 
 
 if __name__ == '__main__':

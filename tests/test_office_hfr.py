@@ -44,8 +44,9 @@ def test_new_mobile_alpn_precedes_the_legacy_offers_without_new_config_fields(mo
     host = server.OfficeReceiver(tmp_path)
     with pytest.raises(Offered) as captured:
         host._prepare_endpoint()  # Stop before authentication material or a socket is needed.
-    assert captured.value.args[0][-4:] == ['handy-mobile-60-v1', 'handy-mobile-regions-v1',
-                                          'handy-mobile-edit-v1', 'handy-spatial-v1']
+    assert captured.value.args[0][-5:] == ['handy-mobile-60-v1', 'handy-mobile-regions-v1',
+                                          'handy-mobile-edit-v1', 'handy-spatial-v1',
+                                          'handy-name-v1']
     config = dict(type='config', role='display', display=True, adapt=False, video=True,
                   strategy='auto', width=80, height=80, rate_kbps=4096, video_scale='compact')
     assert server._view_config(config, True, spatial=True) == config

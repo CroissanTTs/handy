@@ -15,6 +15,13 @@ public class ControlCoreTest {
         check(HostAddress.parseManual("100.88.1.3:47989", scan).fingerprint == null, "an edited endpoint cannot inherit another machine's fingerprint");
         reject(() -> HostAddress.parseManual("10.0.0.1:70000", null));
         reject(() -> HostAddress.parseManual("host/path", null));
+        check(HostAddress.parseManual("１００。８８．１。２：４７９８９", scan).fingerprint.equals(scan.fingerprint),
+                "Chinese IME punctuation retains the pin for the same manual address");
+        check(HostAddress.parseManual("１００。８８．１。３", scan).fingerprint == null,
+                "an edited full-width address must not reuse a scanned pin");
+        reject(() -> HostAddress.parseManual("100。。88。1。2", null));
+        reject(() -> HostAddress.parseManual("１００。８８。１", null));
+        reject(() -> HostAddress.parseQr("lanremote://add?host=１００。８８。１。２&port=47989"));
         check(HostAddress.parseQr("lanremote://add?host=100.88.1.2&port=47989&fp=" + "ab".repeat(32)).fingerprint.equals("ab".repeat(32)), "QR fingerprint preserved");
         reject(() -> HostAddress.parseQr("lanremote://add?host=100.88.1.2&port=47989&fp=wrong"));
         check(HostAddress.parseQr("lanremote://add?host=%3A%3A1&port=65535").authority().equals("[::1]:65535"), "IPv6");

@@ -69,11 +69,13 @@ def edit(root, theme, prefs, identity, detected, callback, *, incoming=False):
     page = tk.Frame(w, bg=v.BASE, padx=u(22), pady=u(17))
     page.pack(fill='both', expand=True)
     t.label(page, '本机外观' if identity == 'local' else '设备外观', 20, v.INK, v.BASE, True).pack(anchor='w')
-    t.label(page, '仅更改这里的显示。设备身份与权限保持不变。', 13, v.MUTED, v.BASE).pack(
+    hint = ('仅更改本机上的显示。' if identity == 'local' else
+            '设备名称优先显示。备注和外观只保存在本机。')
+    t.label(page, hint, 13, v.MUTED, v.BASE).pack(
         anchor='w', pady=(4, u(14))
     )
     alias = tk.StringVar(w, prefs.label(identity))
-    if identity.startswith('host:'):
+    if identity.startswith('host:') or incoming:
         top = tk.Frame(page, bg=v.BASE)
         top.pack(fill='x', pady=(0, u(12)))
         t.label(top, '本地备注', 14, v.TEXT, v.BASE).pack(side='left', padx=(0, u(13)))

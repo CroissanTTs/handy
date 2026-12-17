@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from windows import device_profiles, file_transfer as files, lan_discovery, pc_pairing
+from windows import device_names, device_profiles, file_transfer as files, lan_discovery, pc_pairing
 from windows.office_delta import MAX_FRAME
 
 PORT = 47993
@@ -56,6 +56,10 @@ FILE_ERRORS = {
 
 class PeerError(Exception):
     pass
+
+
+class NameUnsupported(PeerError):
+    """Older hosts do not offer the optional name exchange."""
 
 
 class RemoteRejection(PeerError):
@@ -265,7 +269,7 @@ class Channel:
 
     def packet(self):
         length, = LENGTH.unpack(self.exact(4))
-        limit = 32769 if self.codec in ('files-v1', 'files-v2') else MAX_FRAME + 1
+        limit = 32769 if self.codec in ('files-v1', 'files-v2', device_names.CODEC) else MAX_FRAME + 1
         if not 2 <= length <= limit:
             raise PeerError('远端数据长度异常')
         return self.decode(self.exact(length))
@@ -530,7 +534,7 @@ class Peer:
             raise PeerError('本机设备身份已变化，请重新连接')
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
-        offers = []
+        offers = [device_names.ALPN] if codec == device_names.CODEC else []
         if dict_tiles:
             if device_hints:
                 offers.append(device_profiles.PC_TILES)
@@ -564,6 +568,10 @@ class Peer:
             if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
                 raise PeerError('无法连接本机，请选择另一台电脑')
             channel = Channel(sock, traffic=traffic if codec in ('adaptive-v3', 'adaptive-v4', 'input-v1') else None)
+            if codec == device_names.CODEC:
+                channel.codec = codec
+                if not ssl.HAS_ALPN or sock.selected_alpn_protocol() != device_names.ALPN:
+                    raise NameUnsupported('对方版本暂不支持同步设备名称')
             self.stage('hello')
             hello = channel.receive('hello')
             if self.cancelled.is_set() or hello.get('host') != fingerprint:
@@ -586,7 +594,7 @@ class Peer:
             if codec == 'pair':
                 progress('请在对方电脑核对 ' + pc_pairing.check_code(auth) + ' 并点击允许')
             sock.settimeout(100 if codec == 'pair' else 35)
-            if codec == 'input-v1':
+            if codec in ('input-v1', device_names.CODEC):
                 sock.settimeout(8)
             channel.send(auth)
             if codec == 'input-v1':
@@ -618,6 +626,44 @@ class Peer:
         except BaseException:
             sock.close()
             raise
+
+    def device_name(self, pin):
+        """Only called by the successful session. No pairing or legacy fallback."""
+        from windows.device_directory import Session
+        if not pin or not self.expected_public_id or self.expected_pin not in (None, pin):
+            raise IdentityChanged('请先完成设备连接')
+        self.expected_pin = pin
+
+        def verify():
+            if (self.cancelled.is_set() or pc_pairing.read_map(self.book).get(self.address) != pin
+                    or pc_pairing.public_id(pc_pairing.identity(self.data, create=False)) != self.expected_public_id):
+                raise IdentityChanged('设备记录已变化，请重新连接')
+
+        with self.connect(device_names.CODEC) as channel:
+            with pc_pairing.LOCK:
+                verify()
+                link = Session(self.data, 'host:' + pin, self.address, pin, channel.nonce, server=False)
+            channel.send(link.hello())
+            hello = channel.receive('name_hello')
+            with pc_pairing.LOCK:
+                verify()
+                link.accept(hello)
+                outgoing = link.packet()
+            channel.send(outgoing)
+            incoming = channel.receive('name_sync')
+            with pc_pairing.LOCK:
+                verify()
+                link.receive(incoming)
+                confirmation = link.confirmation()
+            channel.send(confirmation)
+            if channel.receive('name_done') != {'type': 'name_done'}:
+                raise PeerError('设备名称同步未完成')
+            with pc_pairing.LOCK, device_names._LOCK, device_names._store(self.data) as db:
+                verify()
+                result = device_names._get(db, link.key)
+                if link.denied:
+                    return device_names.Profile(result.name, result.revision, False, 'denied')
+                return result
 
     def prepare(self, progress, renew=False):
         if renew or self.address not in pc_pairing.read_map(self.book):

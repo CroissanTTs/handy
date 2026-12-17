@@ -1,0 +1,70 @@
+"""Match Tk's native Windows title bars without replacing the system frame."""
+
+import ctypes as c
+from functools import lru_cache
+import tkinter as tk
+
+from windows import visuals
+
+
+_GA_ROOT = 2
+_SPI_GETHIGHCONTRAST = 0x0042
+_HCF_HIGHCONTRASTON = 1
+_DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+_DWMWA_CAPTION_COLOR = 35
+_DWMWA_TEXT_COLOR = 36
+_DWMWA_COLOR_DEFAULT = 0xffffffff
+
+
+class _HighContrast(c.Structure):
+    _fields_ = [('cbSize', c.c_uint32), ('dwFlags', c.c_uint32), ('lpszDefaultScheme', c.c_void_p)]
+
+
+@lru_cache(maxsize=1)
+def _functions():
+    user = c.WinDLL('user32')
+    ancestor = user.GetAncestor
+    ancestor.argtypes, ancestor.restype = [c.c_void_p, c.c_uint], c.c_void_p
+    attribute = c.WinDLL('dwmapi').DwmSetWindowAttribute
+    attribute.argtypes, attribute.restype = [c.c_void_p, c.c_uint32, c.c_void_p, c.c_uint32], c.c_long
+    parameters = user.SystemParametersInfoW
+    parameters.argtypes, parameters.restype = [c.c_uint, c.c_uint, c.c_void_p, c.c_uint], c.c_int
+    return ancestor, attribute, parameters
+
+
+def _colorref(color):
+    # Windows COLORREF packs the red channel in the least significant byte.
+    return int.from_bytes(bytes.fromhex(str(color)[1:]), 'little')
+
+
+def native_bar(window):
+    try:
+        ancestor, attribute, parameters = _functions()
+        client = window.winfo_id()
+        frame = ancestor(client, _GA_ROOT)
+        if not frame or frame == client:
+            return  # Tk can create the native wrapper later, at Map.
+        settings = _HighContrast(c.sizeof(_HighContrast))
+        if not parameters(_SPI_GETHIGHCONTRAST, settings.cbSize, c.byref(settings), 0):
+            return
+        contrast = settings.dwFlags & _HCF_HIGHCONTRASTON
+        # Dark-mode preference alone can leave a white bar on a light system.
+        # Unsupported color attributes on older Windows leave the native bar intact.
+        for key, value in (
+            (_DWMWA_USE_IMMERSIVE_DARK_MODE, int(not contrast and visuals.MODE == 'dark')),
+            (_DWMWA_CAPTION_COLOR, _DWMWA_COLOR_DEFAULT if contrast else _colorref(visuals.BASE)),
+            (_DWMWA_TEXT_COLOR, _DWMWA_COLOR_DEFAULT if contrast else _colorref(visuals.INK)),
+        ):
+            attribute(frame, key, c.byref(c.c_uint32(value)), 4)
+    except (AttributeError, OSError, tk.TclError):
+        pass
+
+
+def watch_captions(root):
+    """Bind once per interpreter. A dialog or restored window can get a new HWND."""
+    if getattr(root, '_handy_caption_bound', False):
+        return
+    root._handy_caption_bound = True
+    for tag in (root.winfo_class(), 'Toplevel'):
+        root.bind_class(tag, '<Map>', lambda event: native_bar(event.widget), add='+')
+    native_bar(root)

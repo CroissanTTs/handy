@@ -20,7 +20,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from windows import (device_profiles, diagnostics, file_grants, file_transfer, mobile_clipboard,
+from windows import (device_names, device_profiles, diagnostics, file_grants, file_transfer, mobile_clipboard,
                      mobile_paste, mobile_sync, pc_pairing)
 from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
@@ -793,6 +793,8 @@ class OfficeReceiver:
         self._viewer = None
         self._collaborators = {}
         self._mobile_sessions = {}
+        self._name_sessions = {}
+        self._name_files = {}
         self._split_sessions = {}
         self._shared_input = None
         self._viewer_mode = None
@@ -829,7 +831,7 @@ class OfficeReceiver:
             context.sni_callback = _note_client_hello
         if ssl.HAS_ALPN:
             protocols = ([*_HINT_PROTOCOLS, pc_pairing.PC_TILES_ALPN, pc_pairing.PC_SPLIT_ALPN,
-                          MOBILE_60_ALPN, MOBILE_REGIONS_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN]
+                          MOBILE_60_ALPN, MOBILE_REGIONS_ALPN, MOBILE_EDIT_ALPN, SPATIAL_ALPN, device_names.ALPN]
                          if self.pc_split else [SPATIAL_ALPN])
             context.set_alpn_protocols(protocols)
         context.load_cert_chain(self.data / 'credentials/cert.pem', self.data / 'credentials/key.pem')
@@ -913,6 +915,8 @@ class OfficeReceiver:
         for task in tasks:
             task.cancel()
         await asyncio.gather(self._accept_task, *tasks, return_exceptions=True)
+        self._name_files.clear()
+        self._name_sessions.clear()
 
     async def _accept_socket(self, loop):
         if os.name == 'nt':
@@ -1106,6 +1110,47 @@ class OfficeReceiver:
         else:
             diagnostics.authorized_client_name(self.data, cert)
 
+    async def _exchange_names(self, reader, writer, lock, cert, lease, address, nonce, allow_rename):
+        """Require the same TLS-authenticated device and address as a real session."""
+        from windows.device_directory import Session
+        key = ('pc:' + cert.hex() if lease is not None else
+               'mobile:' + cert.fingerprint(hashes.SHA256()).hex())
+        source = (cert, address)
+        file_until = self._name_files.pop(source, 0)
+        active = [closing for owner, ready, closing in self._name_sessions.values()
+                  if owner == source and ready.is_set() and not closing.is_set()]
+
+        def check():
+            if not any(not flag.is_set() for flag in active) and time.monotonic() >= file_until:
+                raise PermissionError('当前没有已连接的设备')
+            if lease is not None:
+                lease.check(refresh=True)
+            else:
+                self._authorize(cert)
+
+        def respond(index, request):
+            nonlocal link
+            with pc_pairing.LOCK:
+                check()
+                if index == 0:
+                    link = Session(self.data, key, address, self._host_hash, nonce, server=True,
+                                   allow_rename=allow_rename)
+                    link.accept(request)
+                    return link.hello()
+                if index == 1:
+                    link.receive(request)
+                    return link.packet()
+                return link.confirm(request)
+
+        link = None
+        try:
+            for index in range(3):
+                request = await _timed(self._read(reader), IO_TIMEOUT)
+                reply = await asyncio.to_thread(respond, index, request)
+                await self._write(writer, lock, b'J', reply)
+        except PermissionError as exc:
+            raise _SessionError(-4, 'No active authorized name exchange') from exc
+
     async def _side_input(self, reader, writer, lock, cert, session):
         split = self._split_sessions.get(session)
         if (split is None or split.cert != cert or not split.announced.is_set() or split.bound.is_set()
@@ -1291,6 +1336,9 @@ class OfficeReceiver:
             fields = set(auth)
             pc = auth.get('type') == 'pc_auth'
             alpn = writer.get_extra_info('ssl_object').selected_alpn_protocol() if ssl.HAS_ALPN else None
+            name_channel = alpn == device_names.ALPN
+            if name_channel != (auth.get('codec') == device_names.CODEC):
+                raise _SessionError(-2, 'Invalid device name protocol')
             hints = alpn in _HINT_PROTOCOLS
             if hints:
                 # Only the primary display/controller proof can select an extension.
@@ -1317,6 +1365,8 @@ class OfficeReceiver:
                     await _timed(writer.wait_closed(), 2)
                     return
             has_codec = pc or fields == {'type', 'cert', 'signature', 'codec'}
+            if name_channel and not has_codec:
+                raise ProtocolError('Invalid name authentication')
             files = has_codec and auth['codec'] in ('files-v1', 'files-v2')
             paste = (not pc and fields == {'type','cert','signature','codec','session'}
                      and auth['codec'] == 'paste-v1')
@@ -1336,7 +1386,7 @@ class OfficeReceiver:
                                     auth['codec'] in {'adaptive-v1','adaptive-v2','adaptive-v3'})
             version3 = version4 or (adaptive and auth['codec'] == 'adaptive-v3')
             version2 = version3 or (adaptive and auth['codec'] == 'adaptive-v2')
-            if not pc and ((fields != {'type', 'cert', 'signature'} and not (adaptive or files or paste or side or edit)) or auth['type'] != 'auth'):
+            if not pc and ((fields != {'type', 'cert', 'signature'} and not (adaptive or files or paste or side or edit or name_channel)) or auth['type'] != 'auth'):
                 raise ProtocolError('Invalid authentication')
             try:
                 if not pc:
@@ -1350,6 +1400,8 @@ class OfficeReceiver:
                         challenge += '\ninput-v1\n' + auth['session']
                     elif edit:
                         challenge += '\n' + auth['codec'] + '\n' + auth['session']
+                    elif name_channel:
+                        challenge += '\n' + device_names.CODEC
                     elif files and auth['codec'] == 'files-v2':
                         challenge += '\nfiles-v2'
                     key.verify(signature, challenge.encode('ascii'), padding.PKCS1v15(), hashes.SHA256())
@@ -1362,6 +1414,14 @@ class OfficeReceiver:
                     raise PermissionError()
             except Exception as exc:
                 raise _SessionError(-2, 'Authorization failed') from exc
+            address = writer.get_extra_info('peername')[0].removeprefix('::ffff:')
+            if name_channel:
+                stage = 'device_names'
+                await self._exchange_names(reader, writer, lock, cert, lease, address, nonce,
+                                           not pc or access.control)
+                writer.close()
+                await _timed(writer.wait_closed(), 2)
+                return
             if side:
                 stage = 'split_input'
                 await self._side_input(reader, writer, lock, cert, auth['session'])
@@ -1406,6 +1466,12 @@ class OfficeReceiver:
                     return await _timed(self._read(reader), 30)
                 async def send(message):
                     await self._write(writer, lock, b'J', message)
+                    if files and message.get('type') == 'files':
+                        # A file browser uses short requests. Permit one exchange
+                        # for this successful operation, never a recurring job.
+                        now = time.monotonic()
+                        self._name_files = {k: t for k, t in self._name_files.items() if t > now}
+                        self._name_files[cert, address] = now + 15
                 if clipboard:
                     from windows import pc_clipboard
                     authorize()
@@ -1566,6 +1632,7 @@ class OfficeReceiver:
                                          mobile_tiles=version4 and not pc, dict_tiles=version4 and dict_tiles,
                                          regions=regions, mobile_60=mobile_60)
             stage = 'session'
+            self._name_sessions[claim] = ((cert, address), ready, closing)
             media = (self._controller_frames(writer,lock,closing,ready,view) if controller else
                      self._frames_v2(writer, lock, encoder, closing, ready, view) if view else
                      self._frames(writer, lock, capture, encoder, closing, ready))
@@ -1615,6 +1682,7 @@ class OfficeReceiver:
                     pass
         finally:
             closing.set()
+            self._name_sessions.pop(claim, None)
             if split is not None:
                 self._split_sessions.pop(nonce, None)
                 self._mobile_sessions.pop(nonce, None)

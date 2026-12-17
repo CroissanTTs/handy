@@ -354,21 +354,27 @@ def test_grant_state_is_scoped_and_disk_revoke_error_blocks_reuse(service, monke
     assert not gate.remembered()
 
 
-def test_unpair_attempts_all_revocations_even_if_clipboard_storage_is_readonly():
+def test_unpair_attempts_all_revocations_even_if_clipboard_storage_is_readonly(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from windows.host_runtime import HostRuntime
+    from windows import device_directory
     calls = []
+    def forget(data, group):
+        assert data == tmp_path and group == 'mobile'
+        calls.append('names')
+    monkeypatch.setattr(device_directory, 'forget_group', forget)
     def fail():
         calls.append('clipboard')
         raise OSError('read only')
     runtime = SimpleNamespace(
+        data=tmp_path,
         office=SimpleNamespace(clipboard_grants=SimpleNamespace(revoke=fail),
             file_grants=SimpleNamespace(revoke=lambda: calls.append('files')),
             pc_pairs=SimpleNamespace(revoke=lambda: calls.append('computers'))),
         client=SimpleNamespace(request=lambda *args: calls.append('phones') or {'status':True}))
     with pytest.raises(OSError):
         HostRuntime.revoke_all(runtime)
-    assert calls == ['clipboard','files','computers','phones']
+    assert calls == ['clipboard','files','computers','phones','names']
 
 
 def test_offline_clipboard_revoke_and_retry_survive_receiver_restart(tmp_path, monkeypatch):

@@ -11,7 +11,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from windows import pc_fingerprint, visuals as v
+from windows import device_names, pc_fingerprint, visuals as v
 from windows.host_ui import (INK as BG, LINE, MINT as ACCENT, MUTED, PANEL, SOFT, TINT, VERSION as BUILD,
                              WHITE as TEXT, WARN, ReceiverWindow, native_bar)
 from windows.office_server import OfficeReceiver, ProtocolError
@@ -107,6 +107,18 @@ class ViewReceiver(OfficeReceiver):
 
     async def _read(self, reader):
         value = await super()._read(reader)
+        if (value.get('type') == 'pc_auth' and value.get('codec') == device_names.CODEC
+                and not hasattr(reader, '_handy_channel')):
+            # The base receiver also checks ALPN, proof, selected peer, the
+            # live session and its permission ceiling before reading any names.
+            reader._handy_channel = 'names'
+            return value
+        if not hasattr(reader, '_handy_channel'):
+            reader._handy_channel = 'ordinary'
+        if reader._handy_channel == 'names':
+            if value.get('type') not in ('name_hello', 'name_sync', 'name_confirm'):
+                raise ProtocolError('Outside device name exchange')
+            return value
         if not self.allows(value, reader=reader):
             raise ProtocolError('Outside local sharing scope')
         return value
@@ -226,6 +238,8 @@ class ShareHome(ReceiverWindow):
         app.check_btn.pack(side='right', padx=(0, u(10)))
         self.appearance=t.button(header,'',self.change_theme,'Ghost.TButton',image=t.icon('sun-moon',SOFT))
         self.appearance.pack(side='right',padx=(0,u(8)))
+        self.rename = t.button(header, '本机名称', self.rename_local, 'Ghost.TButton', 'pencil-line')
+        self.rename.pack(side='right', padx=(0, u(5)))
         tk.Frame(root, bg=LINE, height=1).pack(fill='x')
 
         # Keep the time limit and Stop above the scrolling region.
@@ -272,6 +286,29 @@ class ShareHome(ReceiverWindow):
         label.bind('<Configure>', lambda event: label.configure(wraplength=max(1, event.width)))
         return label
 
+    def rename_local(self):
+        from windows import name_ui
+
+        def finished(saved):
+            if saved:
+                self.sync()
+                if self.app.hub and not self.app.hub.closed:
+                    self.app.hub.names.edited()
+
+        self.name_editor = name_ui.edit(self.root, self.theme, name_ui.Target(self.app.data), finished)
+
+    def edit_controllers(self):
+        from windows.pc_ui import trusted_pcs
+
+        if self.app.server or self.app.preparing or self.app.closing:
+            return
+        if not hasattr(self, 'controllers') or not self.controllers.winfo_exists():
+            self.controllers = trusted_pcs(self.root, self.app.data, names_only=True)
+            self.controllers.transient(self.root)
+            self.controllers.grab_set()
+        self.controllers.deiconify()
+        self.controllers.lift()
+
     def _setup(self):
         app, t = self.app, self.theme
         u = t.u
@@ -280,7 +317,7 @@ class ShareHome(ReceiverWindow):
         top = tk.Frame(panel, bg=PANEL)
         top.pack(fill='x', expand=True)
         self.address_title = t.label(top, '  Tailscale IPv4 地址', 17, TEXT, bold=True,
-                                     image=t.icon('network', ACCENT, 21), compound='left')
+                                     image=t.icon('network', ACCENT, 21), compound='left', wraplength=u(536))
         self.address_title.pack(anchor='w')
         fields = self.fields = tk.Frame(top, bg=PANEL)
         fields.pack(fill='x', pady=(u(10), 0))
@@ -306,6 +343,8 @@ class ShareHome(ReceiverWindow):
         permissions = section()
         app.scope_btn = t.button(permissions, '本次权限', app.options)
         app.scope_btn.pack(side='right', padx=(u(12), 0))
+        self.paired = t.button(permissions, '设备名称', self.edit_controllers, 'Quiet.TButton')
+        self.paired.pack(side='right')
         app.scope_info = self._line(permissions, '仅显示    ·    新设备先核对安全码', 15, ACCENT, bold=True)
         app.action_hint = self._line(permissions, '可在「本次权限」里为已配对的设备开放键鼠或文件。', gap=u(4))
         rule = section()
@@ -364,10 +403,20 @@ class ShareHome(ReceiverWindow):
             self.fields.pack_configure(pady=(self.theme.u(10), 0))
 
     def sync(self):
+        from windows import device_names, name_ui
+
         app, t = self.app, self.theme
+        version = name_ui.local_version(app.data)
+        if getattr(self, '_name_version', None) != version:
+            self._name_version = version
+            name = device_names.label(app.data, 'local')
+            self.address_title.config(text='  Tailscale IPv4 地址' + ('   ·   ' + name if name else ''))
+            if app.hub and not app.hub.closed and not app.hub.job:
+                app.hub.refresh()
         active = app.server is not None
         review = bool(active and app.review)
         idle = not app.outbound.instate(['disabled'])
+        self.paired.state(['!disabled' if idle else 'disabled'])
         state = active, review, app.preparing, app.rule is not None, idle
         if self._shown == state:
             return
@@ -549,7 +598,10 @@ class Share:
             self.head.config(text='无法读取配对记录，已保持仅显示')
             self.set_scope()
             return
-        choices = [(key, record['name']) for key, record in devices.items() if record['view']]
+        from windows import device_names, name_ui
+        labels = device_names.labels(self.data, ['pc:' + key for key in devices])
+        choices = [(key, name_ui.caption(self.home.prefs, 'pc:' + key, record['name'], labels=labels))
+                   for key, record in devices.items() if record['view']]
         if not choices:
             self.head.config(text='请先完成一次仅显示配对')
             self.hint.config(text='停止共享后，再打开「本次权限」选择已核对的设备。')
@@ -801,20 +853,30 @@ def main():
         from windows.voice_input import synthetic_check
         synthetic_check()
         return
-    folder = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path.cwd()
-    root = tk.Tk()
-    root.withdraw()
-    app = Share(root, folder, Path(os.environ['LOCALAPPDATA'])/'LANRemote')
-    if sys.argv[1:] == ['--self-test']:
-        root.update_idletasks()
-        if app.server or app.rule or app.opt.get() or str(app.yes['state']) != 'disabled':
-            raise RuntimeError('Unexpected start')
-        root.destroy()
-        return
-    if sys.argv[1:]:
+    from windows import instance
+    check = sys.argv[1:] == ['--self-test']
+    if sys.argv[1:] and not check:
         raise SystemExit(2)
-    root.deiconify()
-    root.mainloop()
+    folder = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path.cwd()
+    data = Path(os.environ['LOCALAPPDATA']) / 'LANRemote'
+
+    def open_window(owner):
+        root = tk.Tk()
+        root.withdraw()
+        app = Share(root, folder, data)
+        if check:
+            root.update_idletasks()
+            if app.server or app.rule or app.opt.get() or str(app.yes['state']) != 'disabled':
+                raise RuntimeError('Unexpected start')
+            root.destroy()
+            return
+        instance.watch(owner, root, app)
+        root.deiconify()
+        root.mainloop()
+
+    if check:
+        return open_window(None)
+    instance.launch('pc', data, BUILD, open_window)
 
 
 if __name__ == '__main__':

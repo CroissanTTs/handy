@@ -258,19 +258,22 @@ def access_from(record):
     return pc_pairing.Access(**{k: record[k] for k in ('view','control','files','clipboard')})
 
 
-def trusted_pcs(root, data):
-    window, body = panel(root, '已授权的电脑', 'trusted')
+def trusted_pcs(root, data, *, names_only=False):
+    from windows import device_names, name_ui
+
+    window, body = panel(root, '已配对设备' if names_only else '已授权的电脑', 'trusted')
     t = _theme(window)
     head = row(body)
     _title(head, '允许访问本机的电脑', 'shield', major=True)
-    t.label(body, '修改权限或撤销授权会断开所选设备的现有连接，其他设备不受影响。',
-            14, MUTED, BG).pack(anchor='w', pady=(t.u(6), t.u(16)))
+    hint = ('名称在连接时同步。共享发现需要双方开启，新设备仍需单独配对。' if names_only else
+            '修改权限或撤销授权会断开所选设备的现有连接，其他设备不受影响。')
+    t.label(body, hint, 14, MUTED, BG).pack(anchor='w', pady=(t.u(6), t.u(16)))
     pairs = pc_pairing.PcPairs(data)
     content = _section(body, expand=True)
     bar = tk.Frame(content, bg=CARD)
     bar.pack(side='bottom', fill='x')
     info = t.label(bar, '', 14, MUTED)
-    listing = table(content, ('name','identity','access'), ('授权时的名称','设备公钥前缀','允许的操作'))
+    listing = table(content, ('name','identity','access'), ('设备名称','设备公钥前缀','允许的操作'))
     listing.column('identity', width=t.u(175))
     listing.column('access', width=t.u(216))
     listing.configure(selectmode='browse')
@@ -278,10 +281,16 @@ def trusted_pcs(root, data):
     def refresh():
         try:
             records = pairs.devices()
+            prefs = v.Preferences(data)
+            labels = device_names.labels(data, ['pc:' + key for key in records])
+            previous = listing.selection()
             listing.delete(*listing.get_children())
             for key, item in records.items():
-                listing.insert('', 'end', iid=key, values=(item['name'], key[:12].upper(),
+                title = name_ui.caption(prefs, 'pc:' + key, item['name'], labels=labels)
+                listing.insert('', 'end', iid=key, values=(title, key[:12].upper(),
                                access_from(item).summary()))
+            if previous and previous[0] in records:
+                listing.selection_set(previous[0])
             info.config(text=f'共 {len(records)} 台电脑')
         except (OSError, ValueError, KeyError) as exc:
             info.config(text=message(exc))
@@ -292,7 +301,8 @@ def trusted_pcs(root, data):
             info.config(text='请先选择一台电脑')
             return
         key = selection[0]
-        if messagebox.askyesno('撤销授权', '断开并撤销 ' + listing.set(key, 'name') + ' 的授权？', parent=window):
+        title = listing.set(key, 'name') + '   ·   ' + key[:12].upper()
+        if messagebox.askyesno('撤销授权', '断开并撤销 ' + title + ' 的授权？', parent=window):
             try:
                 pairs.remove(key)
                 refresh()
@@ -334,11 +344,31 @@ def trusted_pcs(root, data):
         dialog.bind('<Escape>', lambda _event: dialog.destroy())
         dialog.grab_set()
 
-    button(bar, '修改权限', edit, accent=True, side='right')
-    button(bar, '撤销所选电脑', revoke, side='right', style='Warning.TButton')
+    def configure_name(sharing=False):
+        selection = listing.selection()
+        if not selection:
+            info.config(text='请先选择一台电脑')
+            return
+        key = selection[0]
+        try:
+            identity = pairs.devices()[key]['name'] + '   ·   ' + key[:12].upper()
+        except (OSError, ValueError, KeyError):
+            info.config(text='授权记录已变化，请刷新')
+            return
+        if sharing:
+            name_ui.share(window, t, data, 'pc:' + key, identity, refresh)
+        else:
+            name_ui.edit(window, t, name_ui.Target(data, 'pc:' + key), lambda _: refresh(), identity=identity)
+
+    if not names_only:
+        button(bar, '修改权限', edit, accent=True, side='right')
+        button(bar, '撤销所选电脑', revoke, side='right', style='Warning.TButton')
+    button(bar, '修改名称', configure_name, side='right')
+    button(bar, '共享发现', lambda: configure_name(True), side='right')
     info.pack(side='left', fill='x', expand=True)
     button(head, '刷新', refresh, side='right', style='Outline.TButton')
     refresh()
+    name_ui.watch_local(window, data, refresh)
     return window
 
 
@@ -726,6 +756,8 @@ class Hub:
             self.start('desktop', renewal=self.renewal)
 
     def forget(self):
+        from windows import device_directory, name_ui
+
         try:
             ip = address_of(self.address.get())
             if self.job or ip in self.viewers or ip in self.retries:
@@ -733,16 +765,30 @@ class Hub:
             # Duplicate windows have independent registry keys but share the device pin.
             if any(window.address == ip for window in self.transfers.values()):
                 raise PeerError('请先关闭对应的文件窗口')
+            pin = pc_pairing.read_map(self.book).get(ip)
+            if not pin or getattr(self, 'known', {ip: pin}).get(ip) != pin:
+                raise PeerError('设备记录已变化，请刷新后重新选择。')
             if not messagebox.askyesno('移除记录', '移除本机保存的 ' + ip + ' 地址和证书记录？对方的授权仍会保留。', parent=self.window):
                 return
+            result = '已移除本地记录'
             with pc_pairing.LOCK:
                 records = pc_pairing.read_map(self.book)
-                records.pop(ip, None)
+                if records.get(ip) != pin:
+                    raise PeerError('设备记录已变化，请刷新后重新选择。')
+                del records[ip]
                 pc_pairing.write_map(self.book, records)
+                if hasattr(self, 'names'):
+                    self.names.removed(ip, pin)
+                key = name_ui.verified_key(pin)
+                if key and pin not in records.values():
+                    try:
+                        device_directory.forget(self.book.parent, key)
+                    except (ValueError, OSError):
+                        result = '已移除地址，但未能清理设备名称与共享发现设置。'
             self._clear_offer()
             self.picture_settings.pop(ip, None)
             self.refresh()
-            self.note.set('已移除本地记录')
+            self.note.set(result)
         except (PeerError, ValueError, OSError) as exc:
             self.note.set(message(exc))
 
@@ -950,6 +996,8 @@ class Hub:
                 if not job.error and self.mode == 'files':
                     self.files(job.peer.address, job.result, expected_pin=job.peer.fingerprint,
                                expected_public_id=job.peer.public_id)
+                    if job.result is not None and hasattr(self, 'names'):
+                        self.names.connected(job.peer.address, job.peer.fingerprint, job.peer.public_id)
             elif self.desktop and not self.desktop.frames.empty():
                 desktop = self.desktop
                 self.job = self.desktop = None
