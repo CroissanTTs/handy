@@ -6,6 +6,22 @@ Apple 50 只改动 Mac 发送小幅更新时的定时。以下界面、手势和
 
 [Mac 到 iPad](handy-device-check.html#apple50-pad) · [Mac 到 iPhone](handy-device-check.html#apple50-phone) · [Mac 到 Android](handy-device-check.html#apple50-androidmac) · [Windows 到 iPad](handy-device-check.html#apple50-padpc) · [Windows 到 iPhone](handy-device-check.html#apple50-phonepc) · [双向 PC](handy-device-check.html#apple50-macpc)
 
+### 第 9 稿交互对照
+
+[下载交互稿](https://raw.githubusercontent.com/CroissanTTs/handy/codex/apple/docs/collaboration/handy-ui-preview.html) 后在浏览器打开，或直接打开检出的 [handy-ui-preview.html](handy-ui-preview.html)。GitHub 文件页只展示源代码。设计、配色和平台素材按 [Handy 2.0](https://github.com/CroissanTTs/handy/tree/d236da2/docs/handy-design)。交互稿用于核对功能位置、短标签和状态变化，图像、统计、授权、输入均为演示。实际 Apple 客户端和 Windows、Android 的入口分列在画面上方。
+
+| 演示场景 | 双方核对 |
+| --- | --- |
+| [Mac 与 Windows · 我的电脑](handy-ui-preview.html#desktop-wide-H1) | 选择设备后单独点连接桌面、鼠标或文件。切换到窄窗口，再检查设备是否仍可切换。 |
+| [共享本机](handy-ui-preview.html#desktop-wide-H3) | 打开模拟接收，试「扫码配对」，收起后停止。不会生成配对码。 |
+| [iPad 竖屏](handy-ui-preview.html#tablet-small-S2) · [iPhone 竖屏](handy-ui-preview.html#phone-small-S2) | 桌面在上，手势区、快捷键和左右键在下。切到横屏、仅显示、放大字号，确认没有残留控制区。 |
+| [iPhone 横屏画面策略](handy-ui-preview.html#phone-wide-S1) | 办公优先关闭视频。自动均衡和视频优先都需要主机支持。点 S6 区分界面接收、图层更新和屏幕实显。 |
+| [窄分屏](handy-ui-preview.html#split-small-H1) | 主操作与鼠标、文件分行。放大字号后还应能完整读出按钮名。 |
+
+第 9 稿以离线 Chromium 复核 344 组布局与状态、800 组设备首页和会话组合、48 组验收表方向和窗口尺寸。覆盖深浅主题、大小字号、横竖屏和窄分屏。脚本为 [check-handy-ui-preview.cjs](../../scripts/check-handy-ui-preview.cjs)。此处的覆盖范围限于交互稿和记录页。
+
+本地可把上表链接中从 `#` 开始的片段附在文件名后直达场景。片段不包含目标、账号、授权或输入内容。双方复核时只需说明场景、方向、平台版本及差异。旧版 Apple 48 与 0.14 的交互稿保存在[第 6 稿快照](https://github.com/CroissanTTs/handy/blob/657af80/docs/collaboration/handy-ui-preview.html)。
+
 ## 构建 49 的功能对照
 
 本轮按主分支的 [Handy 2.0 界面规范](https://github.com/CroissanTTs/handy/blob/d236da2/docs/handy-design/DESIGN.md)、[机型与素材](https://github.com/CroissanTTs/handy/blob/d236da2/docs/handy-design/VISUALS.md) 对照 [Windows 0.15 RC 4](https://github.com/CroissanTTs/handy/blob/4e0095b/docs/release-0.15.0-rc.4.md) 与 [Android 0.15 RC 3](https://github.com/CroissanTTs/handy/blob/27d85fe/docs/release-0.15.0-rc.3.md) 的实际入口。主分支 `d236da2`、`4e0095b` 与 `27d85fe` 的 `docs/handy-design` 目录内容相同。Windows 先行包所附说明仍对应 Android RC 2。Android RC 3 的独立 APK 增加「设置 → Mac / Handy PC 画面」。Android 连接 Mac 时更改策略或限速，下次连接生效。Apple 端分开显示请求值、主机反馈和当前画面格式，按主机能力决定能否在线调整。视频对照见 [Apple 与 Windows 联调记录](apple-windows-video.md)。
@@ -36,6 +52,8 @@ Apple 50 只改动 Mac 发送小幅更新时的定时。以下界面、手势和
 
 ## 首次连接与再次连接
 
+> 以下按版本保留历史评审记录。复查当前构建请使用[第 9 稿交互对照](#第-9-稿交互对照)。
+
 构建 48 沿用 H1–H3 的分工。请用同一个任务检查四端操作顺序。先添加一台电脑，按需允许控制。断开后从同一地址重连，最后由机主撤销共享。重新打开应用时，已存的地址应便于选取，设备是否有权连接要单独显示。
 
 | 动作 | Apple 48 的入口和预期 | 与 Android、Windows 对照 |
@@ -63,7 +81,7 @@ Apple 47 [按等比、铺满和缩放后的可见画面排版](https://github.co
 
 ## 同一处看状态，点开看详情
 
-打开[交互稿](handy-ui-preview.html)，选 S6，切换「采样中」「活动」「静止」。这三个按钮只出现在评审稿。原生应用随会话自动更新。下表按 [Apple 47](https://github.com/CroissanTTs/handy/blob/9473e36daf95a5fc95a7c2e34131fa0c845e195a/AppleApp/Handy/Remote.swift#L243-L251)、Android 0.14 RC 2、Windows 0.14 RC 1 的实际代码对照。验收时先找入口，再比较同一个计数阶段。
+打开[第 6 稿](https://github.com/CroissanTTs/handy/blob/657af80/docs/collaboration/handy-ui-preview.html)，选 S6，切换「采样中」「活动」「静止」。这三个按钮只出现在评审稿。原生应用随会话自动更新。下表按 [Apple 47](https://github.com/CroissanTTs/handy/blob/9473e36daf95a5fc95a7c2e34131fa0c845e195a/AppleApp/Handy/Remote.swift#L243-L251)、Android 0.14 RC 2、Windows 0.14 RC 1 的实际代码对照。验收时先找入口，再比较同一个计数阶段。
 
 | 操作 | Apple 47 | Android 或 Windows |
 | --- | --- | --- |
@@ -79,7 +97,7 @@ Apple 47 [按等比、铺满和缩放后的可见画面排版](https://github.co
 
 [Apple 47 的本机对照](../apple-mobile-acceptance.md#同一套移动界面连接-windows-主机代码)补测了与 S3 互斥的快捷键面板。手机与平板尺寸分别连接 Mac、Windows 的合成主机，调整成横屏并打开快捷键面板，随后中断显示与输入。在两档网络下，八组都关闭旧面板、等待明确恢复，旧快捷键、旧草稿和旧画布回调没有发送。这里覆盖 Apple 客户端逻辑。Android 端仍请按 A-012 核对横屏输入面板和撤权行为。
 
-打开[离线交互稿](handy-ui-preview.html)，选手机、平板、分屏或电脑，再点左侧操作编号。画面上方的「对照入口」分两栏列出当前版本的实际入口。中间画布用于试排，横屏侧栏表示一种布局选择。切换到掉线、恢复或仅显示时，两栏也会改成对应的核对步骤。**A-012 等待对方复核三项差异，可直接复用现有合成记录。真机试用另计。**
+打开[第 6 稿](https://github.com/CroissanTTs/handy/blob/657af80/docs/collaboration/handy-ui-preview.html)，选手机、平板、分屏或电脑，再点左侧操作编号。画面上方的「对照入口」分两栏列出当前版本的实际入口。中间画布用于试排，横屏侧栏表示一种布局选择。切换到掉线、恢复或仅显示时，两栏也会改成对应的核对步骤。**A-012 等待对方复核三项差异，可直接复用现有合成记录。真机试用另计。**
 
 | 现场动作 | iPhone、iPad 构建 45 和 46 | Android 0.14 RC 2 |
 | --- | --- | --- |
@@ -189,7 +207,7 @@ Apple 47 [按等比、铺满和缩放后的可见画面排版](https://github.co
 
 ## 联合走查
 
-下载 [离线交互稿](handy-ui-preview.html) 后直接打开。代码、设备、剪贴板、按键、语音、文件和连接都只演示界面状态，无外部资源或真实设备操作。浏览器预览按比例适配窗口，尺寸指逻辑布局空间。动作编号可直接跳到该项。
+下载 [第 6 稿](https://github.com/CroissanTTs/handy/blob/657af80/docs/collaboration/handy-ui-preview.html) 后直接打开。代码、设备、剪贴板、按键、语音、文件和连接都只演示界面状态，无外部资源或真实设备操作。浏览器预览按比例适配窗口，尺寸指逻辑布局空间。动作编号可直接跳到该项。
 
 | 走查 | 在原型中操作 | 共同确认 |
 | --- | --- | --- |

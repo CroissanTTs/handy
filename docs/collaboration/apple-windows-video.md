@@ -8,6 +8,8 @@
 
 ### Apple 50 和 Android 参照组
 
+核对按钮和摆放请看[第 9 稿跨端操作](handy-ui-alignment.md#第-9-稿交互对照)。离线打开[手机横屏画面](handy-ui-preview.html#phone-wide-S1)或 [iPad 竖屏操作](handy-ui-preview.html#tablet-small-S2)，点击 S6 可切换模拟状态。请将实际策略、可重复的切换步骤及界面差异附在 A-021 的回复里，演示页的数字不进入性能表。
+
 Apple 50 与 49 使用相同的移动接收代码。新改动只影响 Mac 作为主机的定时。请沿用 A-021 在 `codex/windows` 的 [windows-status.json](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/collaboration/windows-status.json) 回复。已有 49 的 iPad 连接 Windows 时，无需为本次 Mac 修改升级。若有 Windows 新候选，请给出固定提交、如何启用、是否实际协商到刷新提示、实际编码和码率、发出与确认数、同时间窗下行和最长停顿。旧版 RC 4 继续按原方式收确认。
 
 [Windows 团队的 Android RC 3 与 Windows RC 4 记录](https://github.com/CroissanTTs/handy/blob/91cd37e/docs/collaboration/windows-video-015.md#android-rc-3-与-windows-rc-4)可用来选参照场景。双方使用同源合成图和第 2 至 18 秒的窗口。普通网络加 4 ms 往返、10 Mbps 下行。弱网加 180 ms、1800 kbps。

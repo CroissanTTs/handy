@@ -3,30 +3,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
-<title>Handy · 跨端界面评审</title>
+<title>Handy · Apple 50 跨端界面评审</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--base:#101820;--face:#172631;--lift:#223846;--line:#365263;--ink:#edf5ff;--sub:#a9bdd6;--accent:#63dfc1;--on:#0a2d29;--warn:#ffc5a2}
-body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#0a101c;color:var(--ink)}
+:root{color-scheme:dark;--base:#1B1C1E;--face:#222326;--lift:#2B2C2F;--line:#414245;--ink:#F1F0ED;--sub:#C2C1BE;--accent:#FFB45F;--on:#2B1907;--warn:#FF9287;--tint:#362C22}
+body{margin:0;font:15px/1.5 Manrope, 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;background:var(--base);color:var(--ink)}
 h1,h2,h3,p,pre{margin:0}button,input,textarea,select{font:inherit;color:inherit}
 button,select,input,textarea{border:1px solid var(--line);background:var(--face);border-radius:10px;padding:9px 12px}
 button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;line-height:1.3}
 button:not([disabled]):hover,select:hover{background-color:var(--lift);border-color:var(--accent)}
 button:disabled{opacity:.55;cursor:not-allowed}
-button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #55abfa;outline-offset:2px}
-button[aria-pressed=true]{background:var(--lift);color:var(--accent);border-color:var(--accent)}
+button:focus-visible,textarea:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
 button.main,button.main:not([disabled]):hover{background:var(--accent);color:var(--on);font-weight:650;border-color:transparent}
 button.warn{color:var(--warn)}
 svg{width:1.35em;height:1.35em;flex:none;vertical-align:middle;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;fill:none}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.fill{flex:1}.sub{color:var(--sub)}.muted{color:var(--sub);font-size:.88em}
-header{display:flex;align-items:center;gap:16px;border-bottom:1px solid #263348;padding:0 32px;height:66px}
+header{display:flex;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding:0 32px;height:66px}
 .brand{display:flex;align-items:center;gap:8px;font-size:22px;font-weight:700;letter-spacing:-.5px}
-.brand svg{color:var(--accent);stroke-width:2}
+.brand svg{fill:var(--accent);stroke:none}
 header h1{font-size:15px;letter-spacing:.7px;font-weight:500;color:var(--sub);padding-left:16px;border-left:1px solid var(--line)}
 header small{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--sub)}
-header small:before{content:"";width:7px;height:7px;border-radius:100%;background:#ffc5a2}
+header small:before{content:"";width:7px;height:7px;border-radius:100%;background:var(--accent)}
 main{display:grid;grid-template-columns:315px minmax(0,1fr);min-height:calc(100svh - 66px);max-width:2000px;margin:auto}
-aside{padding:26px 24px 32px;background:#0e1829;border-right:1px solid #253348}
+aside{padding:26px 24px 32px;background:#151618;border-right:1px solid var(--line)}
 aside label,.kicker{display:block;font-size:13px;letter-spacing:.5px;color:var(--sub);margin-bottom:9px}
 aside section+section{margin-top:23px}
 aside h2{font-size:21px;margin-bottom:7px}
@@ -42,12 +42,12 @@ aside button{font-size:14px;min-height:42px;border-radius:9px;padding-inline:8px
 code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 #walk{display:flex;flex-wrap:wrap;gap:5px;margin-top:13px}
 #walk button{font:13px ui-monospace,monospace;min-height:34px;min-width:40px}
-.stage{position:relative;min-width:0;display:flex;flex-direction:column;align-items:center;padding:0 24px;background:radial-gradient(ellipse at 50% 48%,#1530449c,transparent 65%),radial-gradient(#25334b 0.65px,transparent 1px) 0 0 / 18px 18px}
+.stage{position:relative;min-width:0;display:flex;flex-direction:column;align-items:center;padding:0 24px;background:radial-gradient(ellipse at 50% 48%,#30313580,transparent 65%),radial-gradient(#363739 0.65px,transparent 1px) 0 0 / 18px 18px}
 .stage-head,footer{display:flex;align-items:center;gap:10px;justify-content:space-between;width:100%;color:var(--sub);font-size:13px;min-height:58px}
 .stage-head b{font-size:14px;color:var(--ink);font-weight:550}
-.stage-head button{background:#101e31;font-size:13px}
+.stage-head button{background:var(--face);font-size:13px}
 .stage-head .row{gap:6px}
-#paths{width:100%;margin:0 0 12px;border:1px solid var(--line);border-radius:14px;background:#101e31;overflow-wrap:anywhere}
+#paths{width:100%;margin:0 0 12px;border:1px solid var(--line);border-radius:14px;background:var(--face);overflow-wrap:anywhere}
 #paths summary{cursor:pointer;padding:11px 16px;min-height:44px;font-size:14px;color:var(--ink)}
 #paths summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px;border-radius:12px}
 #paths summary span{color:var(--sub);font-size:12px;margin-left:8px}
@@ -58,8 +58,8 @@ code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 #paths dd{margin:4px 0 0;font-size:14px;line-height:1.55}
 #work{position:relative;flex:1;min-height:max(540px,calc(100svh - 242px));width:100%}
 #paths[open]+#work{min-height:max(510px,calc(100svh - 340px))}
-#screen{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) scale(var(--scale,1));background:var(--base);color:var(--ink);border-radius:var(--radius,28px);overflow:hidden;box-shadow:0 0 0 5px #202c3c,0 0 0 6px #607288,0 18px 52px 14px #030915c9;isolation:isolate;display:flex;flex-direction:column;font-size:16px}
-#screen[data-light=true]{color-scheme:light;--base:#f4f7fb;--face:#fff;--lift:#e3eef4;--line:#b8c7d6;--ink:#102139;--sub:#415977;--accent:#07685b;--on:#fff;--warn:#a23314}
+#screen{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%) scale(var(--scale,1));background:var(--base);color:var(--ink);border-radius:var(--radius,28px);overflow:hidden;box-shadow:0 0 0 5px #303135,0 0 0 6px #87898F,0 18px 52px 14px #101112cc;isolation:isolate;display:flex;flex-direction:column;font-size:16px}
+#screen[data-light=true]{color-scheme:light;--base:#FCFBF8;--face:#FFFFFF;--lift:#F2F0EC;--line:#D2CFC7;--ink:#222321;--sub:#4F504D;--accent:#A94320;--on:#FFFFFF;--warn:#A12C22;--tint:#F5E5DA}
 #screen[data-large=true]{font-size:20px}
 #screen button{min-height:var(--tap,48px);min-width:var(--tap,48px)}
 #screen .plain{background:transparent;border:1px solid transparent;padding:8px}
@@ -110,6 +110,8 @@ code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 .sheet .row>h3{flex:1;font-size:1.05em}
 .sheet .options{display:grid;gap:6px}.options button{justify-content:flex-start;gap:12px;text-align:left;background:var(--base)}
 .options button svg{color:var(--accent)}
+.options button[aria-pressed=true]{background:var(--tint)}
+#strategy-note{font-size:.92em}
 .sheet .options.wide{grid-template-columns:repeat(3,1fr)}
 .sheet .options.wide button{justify-content:center;gap:7px;padding:9px 5px}
 .sheet textarea,.sheet input{width:100%;flex:none;background:var(--base)}.sheet textarea{resize:vertical;min-height:84px}
@@ -134,7 +136,8 @@ code{font:600 .9em/1.5 ui-monospace,monospace;color:var(--accent)}
 .card+.card{margin-top:10px}.card .preview{width:100%;height:120px;margin:12px 0 16px;border-radius:10px;object-fit:cover;background:linear-gradient(112deg,#193546,#326577 60%,#509d90)}
 .card .preview svg{width:100%;height:100%}
 .card .title{flex:1;min-width:115px}.card .title>span{display:block;color:var(--sub);font-size:.85em;margin-top:3px;overflow-wrap:anywhere}
-.card .actions{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}.card .actions button{flex:1;white-space:nowrap}
+.card .actions{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}.card .actions button{flex:1 0 auto;white-space:nowrap}
+#screen[data-stack=true] .card .actions [data-action=connect]{flex-basis:100%}
 .card .choice{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);flex-wrap:wrap}
 .card .choice select{max-width:100%}
 .ico{display:grid;place-items:center;flex-shrink:0;background:var(--lift);color:var(--accent);border-radius:12px;width:44px;height:44px}
@@ -164,9 +167,18 @@ footer span:last-child{color:#8ba7c2}
  #pages{gap:3px}#pages button{font-size:13px}#case-info p{line-height:1.5}
  .stage-head{font-size:12px}.stage-head .sub{display:none}.brand{font-size:18px}
 }
+.desk.portrait{flex-direction:column;background:var(--base);align-items:stretch}
+.portrait #display{position:static;flex:none;aspect-ratio:16/9;height:auto;background:#101113}
+#portrait-pad{display:flex;flex:1;flex-direction:column;min-height:0;gap:8px;padding:0 12px 6px}
+#portrait-pad .readout{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:36px;font-size:13px;color:var(--sub)}
+#portrait-pad .touch{flex:1;min-height:72px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:7px;color:var(--sub);background:var(--face);border:1px solid var(--line);border-radius:15px}
+#portrait-pad .touch svg{color:var(--accent);font-size:20px}
+#portrait-pad .quick,#portrait-pad .dock{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#portrait-pad button{min-width:0;padding:6px 4px;font-size:14px}
+#portrait-pad .dock{border-top:1px solid var(--line);padding-top:8px}
 </style>
-<header><div class="brand"><svg viewBox="0 0 24 24"><path d="M4 15V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4M7 21h10a3 3 0 0 0 3-3v-5h-8l4 4m-4-4 4-4M9 8H4"/></svg> Handy</div>
-<h1>跨端界面评审</h1><small>第 6 稿</small></header>
+<header><div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18.4 10.1V9.2Q18.4 6.35 21.47 5.63L40.3 1.33C43.86 .51 46.94 2.92 46.94 6.47V22.9C46.94 26.18 44.7 28.46 41.48 28.46H40.05V22.95Q40.05 17.32 34.83 15.56Z"/><path d="M1.06 15.25C1.06 11.42 4.38 8.64 8.13 9.89L33.92 18.47Q37 19.5 37 23.09V40.32Q37 41.67 36.4 42.65L30.6 35.68L33.63 34.42Q34.98 33.84 33.67 33.12L18.45 25.61Q17.04 24.93 17.36 26.53L20.94 42.46Q21.22 43.86 22.28 42.8L25.07 39.65L30.4 46.8L5.78 42.78C2.84 42.3 1.06 40.17 1.06 37.16Z"/></svg> Handy</div>
+<h1>跨端界面评审</h1><small>第 9 稿</small></header>
 <main>
 <aside>
  <section><label for="platform">设备与窗口</label><select id="platform">
@@ -194,14 +206,14 @@ footer span:last-child{color:#8ba7c2}
  <div class="stage-head"><div><b id="dimensions"></b> <span id="meter" class="sub"></span></div><div class="row">
  <button id="large">大字号</button><button id="theme">浅色</button><button id="reset">重置</button></div></div>
  <details id="paths" open>
-  <summary>对照入口 · <b id="path-action"></b><span>依据源码 · 真机待核对</span></summary>
+  <summary>对照入口 · <b id="path-action"></b><span>按源码核对入口 · 真机待测</span></summary>
   <dl aria-live="polite" aria-atomic="true">
    <div><dt id="apple-name"></dt><dd id="apple-path"></dd></div>
    <div><dt id="peer-name"></dt><dd id="peer-path"></dd></div>
   </dl>
  </details>
  <div id="work"><div id="screen" aria-label="本机交互原型"></div></div>
- <footer><span>离线原型 · 全部设备与画面均为模拟</span><span>可点按钮 · Esc 逐层返回</span></footer>
+ <footer><span>功能演示 · 设备、操作和数值均为模拟</span><span>可点按钮 · Esc 逐层返回</span></footer>
 </section>
 </main>
 <script>
@@ -233,11 +245,11 @@ const btn=(id,name,icon='',cls='',attr='')=>'<button data-action="'+id+'" class=
 const iconBtn=(id,label,icon)=>btn(id,'',icon,'plain','title="'+label+'" aria-label="'+label+'"')
 const toggle=(id,title,on,icon='')=>btn(id,title,icon,'','aria-pressed="'+on+'"')
 const cases={
- H1:['连接电脑','固定设备在前，明确当前目标和用途。保留最近选择，只有点「连接」才发起会话。'],
+ H1:['我的电脑','固定设备在前，明确当前目标和用途。保留最近选择，点设备只切换目标。连接桌面、鼠标与文件各自打开。'],
  H2:['添加与固定','没有发现设备也可以手动添加。固定地址省掉重复输入，配对和授权仍单独核对。'],
- H3:['共享此电脑','只在电脑端展示。画面、键鼠、文件、剪贴板分别授权。停止共享需要明确确认。'],
+ H3:['共享本机','只在电脑端展示。画面、键鼠、文件、剪贴板分别授权。独立核对接收状态与设备权限。'],
  S1:['画面','本地缩放不移动远端指针。手机点全屏隐藏顶栏，右上工具恢复。安卓桌面默认横屏，Apple 跟随可用窗口。'],
- S2:['鼠标与键盘','Apple 默认直接触摸，安卓默认相对触控板。桌面触控板按住 180 ms 后移动开始拖拽。独立触控板为 500 ms，Apple 仍要移动，安卓到时可按下。此处只演示入口。'],
+ S2:['鼠标与键盘','手机和平板默认鼠标模式。关闭鼠标后滑动仅平移本地画面。桌面触控板按住 180 ms 后移动开始拖拽。独立触控板为 500 ms，Apple 仍要移动，安卓到时可按下。此处只演示入口。'],
  S3:['输入','手机和窄分屏从右下展开。桌面实时输入从键盘进入，草稿和语音放在操作菜单。'],
  S4:['剪贴板','手动发送、取回和持续同步分开。没有相应授权就说明原因，不读取内容。'],
  S5:['文件传输','设备页与会话均可进入。标明范围和写入权限。刷新失败仍保留保存回执。'],
@@ -248,8 +260,11 @@ const cases={
  I2:['批量输出','编辑后再发。旋转和收起面板都保留草稿，发送前看到目标。'],
  I3:['语音输入','进入页面不录音。开始、结束、核对转写与发送分步进行。缺少组件显示原因。']
 }
-const defaultState=()=>({kind:'phone',wide:false,large:false,light:false,page:'session',state:'ready',
-  id:'S3',panel:'input',mode:'直接触摸',draft:'',voice:'idle',sample:'active',fixed:true,host:'书房电脑',
+const modes=['鼠标 · 开','鼠标 · 关','直接触摸']
+const qualities=()=>desktop()?[['auto','自动平衡'],['office','办公清晰'],['video','视频优先']]:
+  [['office','办公优先'],['auto','自动均衡'],['video','视频优先']]
+const defaultState=()=>({kind:'phone',wide:false,large:false,light:false,page:'home',state:'ready',
+  id:'H1',panel:'',mode:modes[0],quality:'auto',draft:'',voice:'idle',sample:'active',fixed:true,host:'书房电脑',
   sharing:false,selected:'显示与控制',zoom:false,full:false,pointer:1,grants:new Set(['画面'])})
 let s=defaultState()
 const desktop=()=>s.kind==='desktop'
@@ -275,12 +290,12 @@ function paths(){
     s.large||size()[0]<342?'点柱状图图标查看网速和界面接收。':
     size()[0]<476?'工具栏显示两行网速。点开核对界面接收。':
     s.kind==='phone'&&landscape?'横屏核对桌面左上角。空间足够时直接显示界面接收，窄一些时点两行网速查看。':
-    '点上下行和界面接收摘要。对照解码数，检查画面位置。'
+    '点上下行和界面接收。连续视频另看图层与最长间隔，实显需单测。'
   const desktopPaths={
-    H1:['连接电脑 → 固定或最近目标 → 连接。启动时不自动发起。','连接电脑 → 地址、画质、用途。下方列出已连接、已保存和附近的电脑。'],
-    H2:['在地址旁固定常用目标。首次连接仍需核对安全码。','连接电脑 → 输入地址或搜索。保存授权的设备与手动置顶分开。'],
-    H3:['共享此 Mac → 选择权限 → 开始接收。首次添加可选「接收并显示二维码」。权限未生效时可重新检查，停止接收同时撤销授权。','完整版首页 → 开始接收。到「设备与权限」核对授权。'],
-    S1:['画面 → 流量与性能详情。对端允许时可调流量，全屏只改本机窗口。','画面 → 策略与流量。部分主机可临时调整远端分辨率。右侧切换全屏。'],
+    H1:['我的电脑 → 固定或最近目标 → 连接桌面。只选电脑不会发起会话。','我的电脑 → 选择电脑 → 连接桌面。单独核对文件和鼠标入口。'],
+    H2:['我的电脑 → 添加电脑。可固定常用地址，首次连接仍需核对安全码。','我的电脑 → 添加电脑。按需查找附近电脑或输入地址。'],
+    H3:['共享本机 → 选择权限 → 开始接收。接收开启后可点「扫码配对」。授权更新后点「重新检查权限」。','完整版 → 共享本机 → 扫码配对。核对接收地址、请求和设备的访问范围。'],
+    S1:['画面 → 自动平衡、办公清晰、视频优先。在线调整需主机支持，全屏只改本机窗口。','画面 → 策略与流量。主机支持时可临时调整分辨率，右侧切换全屏。'],
     S2:['键盘 → 按键直通、快速右键、⌘ 转 Ctrl。触控板在目标地址旁。','键盘 → 按键发送、左 Ctrl 转 ⌘。鼠标直接跟随画面。'],
     S3:['键盘 → 远端快捷键。文字草稿与语音在「'+operations+'」。','键盘 → Windows 或 Mac 快捷键。组合与文字在「'+operations+'」。'],
     S4:['键盘旁的剪贴板 → 手动写入或取回。写入后选「键盘 → 远端粘贴」。','剪贴板 → 选复制、粘贴、传输方向或取消。'],
@@ -293,11 +308,11 @@ function paths(){
     I3:[operations+' → 语音输入。语音版需点开始，先核对转写。',operations+' → 批量输出与语音。没有语音组件仍可打字。']
   }
   const mobilePaths={
-    H1:['选固定或最近目标，核对用途后点连接。','我的电脑 → 选目标 → 桌面、鼠标或文件。'],
-    H2:['点地址旁「添加电脑」扫码，再核对目标。图钉固定地址。iPad 宽窗显示文字，窄窗保留图标。','添加电脑 → 添加主机。首页也能搜索附近电脑。'],
-    S1:[s.kind==='split'?'拖动分屏边缘调整宽度。画面按可用区域排版，核对输入和工具仍可达。':'遵循系统方向锁。铺满窗口与放大只影响本机显示。','桌面和仅显示默认横屏。更多 → 旋转。点全屏收起工具，点工具恢复。'],
-    S2:['默认直接触摸。全屏触控板按住 180 ms，独立触控板 500 ms，继续移动才开始拖动。','默认相对触控板。桌面按住 180 ms 再移动，独立触控板 500 ms 到时可按下。'],
-    S3:['右下键盘 → 虚拟键盘、批量输出、语音输入。极矮时移到文字框旁。','右下输入 → 同样三项。短横屏和沉浸模式保留键盘图标，打开快捷键时隐藏。'],
+    H1:['我的电脑 → 连接桌面、鼠标或文件。核对目标和用途，独立鼠标不接收桌面。','我的电脑 → 选目标 → 桌面、鼠标或文件。'],
+    H2:['添加电脑 → 查找附近设备、扫码或手动添加。常用地址可以固定，配对仍单独核对。','添加电脑 → 添加主机。首页也能搜索附近电脑。'],
+    S1:['画面 → 自动均衡、办公优先、视频优先。'+(s.kind==='split'?'拖动分屏边缘复查工具和输入。':'iOS 15 跟随设备方向。全屏和缩放只改变本机显示。'),'设置 → Mac / Handy PC 画面。连 Mac 前先设策略与限速。桌面和仅显示默认横屏，更多 → 旋转。'],
+    S2:['默认「鼠标 · 开」。单指移动，按稳 180 ms 再拖。双指轻点右击，同向滑动滚动。鼠标关时平移本地视野。','默认相对触控板。桌面按住 180 ms 再移动，独立触控板 500 ms 到时可按下。'],
+    S3:['右下输入 → 虚拟键盘、批量输出、语音输入。极矮时移到文字框旁。','右下输入 → 同样三项。短横屏和沉浸模式保留键盘图标，打开快捷键时隐藏。'],
     S4:['波形 → 剪贴板。核对内容后主动写入或取回。','桌面剪贴板开关，空间不足进更多。持续同步单独授权。'],
     S5:['更多 → 文件传输。没有画面时点文件夹。','桌面点文件或从更多进入。打开文件时可暂停传输画面。'],
     S6:[mobileMeter,'点流量或从更多打开状态。宽度不够时上下行分两行。'+(landscape&&displays()?'展开和收起后核对左上角落点。':'')],
@@ -326,11 +341,11 @@ function paths(){
     pair=['快捷键面板暂时隐藏输入。按当前目标显示 ⌘ 或 Ctrl。','右上快捷键 → 选择分组。收起后右下输入恢复。']
   }else if(!desk&&panel==='cursor'){
     title='光标大小'
-    pair=['更多 → 光标大小。三档均以尖端为点击位置。','更多 → 光标与体感。逐档核对小按钮落点。']
+    pair=['更多 → 光标与体感。可选直接触摸、浮动触控板或光标大小，核对指针尖端。','更多 → 光标与体感。逐档核对小按钮落点。']
   }
   $('path-action').textContent=title
-  $('apple-name').textContent=apple+' · Apple 48'
-  $('peer-name').textContent=desk?'Windows · 0.14 RC 1':'Android · 0.14 RC 2'
+  $('apple-name').textContent=apple+' · Apple 50'
+  $('peer-name').textContent=desk?'Windows · 0.15 RC 4':'Android · 0.15 RC 3'
   $('apple-path').textContent=pair[0]
   $('peer-path').textContent=pair[1]
 }
@@ -380,26 +395,27 @@ const task=(title,message)=>'<h3>'+title+'</h3><p class="sub">'+message+'</p>'
 const deviceIcon=()=>'<span class="ico">'+ico('pc')+'</span>'
 function home(){
   const share=s.page==='share'
-  const wide=desktop()&&size()[0]>800
+  const wide=desktop()&&size()[0]>=820
   const bar='<div class="bar"><span class="label">Handy</span><span class="fill"></span>'+
-    (desktop()&&!wide?btn(share?'home':'share',share?'连接电脑':'共享此电脑',share?'pc':'share','plain'):'')+
+    (desktop()&&!wide?btn(share?'home':'share',share?'我的电脑':'共享本机',share?'pc':'share','plain'):'')+
     (share?'':iconBtn('add','添加电脑','plus'))+'</div>'
-  const nav=wide?'<nav>'+toggle('home','连接电脑',!share,'pc')+toggle('share','共享此电脑',share,'share')+
+  const nav=wide?'<nav>'+toggle('home','我的电脑',!share,'pc')+toggle('share','共享本机',share,'share')+
     '<div class="fill"></div><div class="muted">角色可独立使用</div></nav>':''
   let body=''
   if(share){
-    body='<h2>共享此电脑</h2><p class="sub">仅在本机明确开启并核对后允许访问。</p><p class="caps">本次共享范围</p>'+
+    body='<h2>共享本机</h2><p class="sub">仅在本机明确开启并核对后允许访问。</p><p class="caps">本次共享范围</p>'+
       '<div class="card"><div class="row">'+['画面','键鼠','文件','剪贴板'].map(name=>
       btn('permit-'+name,name,s.grants.has(name)?'check':'plus','','aria-pressed="'+s.grants.has(name)+'" '+(s.sharing?'disabled':''))).join('')+
       '</div><div class="note">'+ico('lock')+(s.sharing?'示例手机 · 本轮有效，停止时撤销本轮授权。':'逐项选择。文件仅限已选文件夹，默认为只读。')+
-      '</div><div class="actions">'+(s.sharing?btn('stop','停止共享','close','warn'):btn('offer','开始共享','share','main',s.grants.size?'':'disabled'))+'</div></div>'
+      '</div><div class="actions">'+(s.sharing?btn('qr','扫码配对','plus')+btn('stop','停止接收','close','warn'):btn('offer','开始接收','share','main',s.grants.size?'':'disabled'))+'</div></div>'
   }else{
-    body='<h2>连接电脑</h2><p class="sub">选择要使用的设备</p>'+
+    body='<h2>我的电脑</h2><p class="sub">选择要使用的设备</p>'+
       '<p class="caps">'+(s.fixed?'已固定':'最近使用')+'</p><div class="card"><div class="row">'+deviceIcon()+
       '<div class="title"><h3>'+s.host+'</h3><span>已配对 · 示例设备</span></div>'+
       iconBtn('pin',s.fixed?'取消固定':'固定',s.fixed?'pin':'plus')+'</div>'+
       '<div class="choice">用途<select aria-label="选择用途" id="use"><option>显示与控制</option><option>仅显示</option><option>仅控制</option><option>纯文字输入</option></select></div>'+
-      '<div class="actions">'+btn('connect','连接','pc','main')+btn('files','文件传输','folder')+'</div></div>'+
+      '<div class="actions">'+btn('connect',s.selected==='显示与控制'?'连接桌面':s.selected,'pc','main')+
+      (s.selected==='仅控制'?'':btn('mouse','鼠标','pointer'))+btn('files',desktop()?'文件传输':'文件','folder')+'</div></div>'+
       '<p class="caps">其他电脑</p><div class="card row">'+deviceIcon()+'<div class="title"><h3>'+otherHost()+'</h3><span>可核对 · 未连接</span></div>'+
       iconBtn('choose','切换电脑','swap')+'</div><div class="note">'+ico('lock')+'连接时校验设备身份。不会自动登录。</div>'
   }
@@ -431,7 +447,7 @@ function toolbar(){
      ...(go&&displays()?[['clip','剪贴板','clipboard']]:[]),
      ...(go?[['actions',w>=800?'组合与语音':'操作','action']]:[]),
      ['files',w>=800?'文件传输':'文件','folder'],['machine','电脑','pc'],['stats','连接状态','status']]:
-    [...(go&&!textOnly()?[['pointer',s.mode,'pointer'],['shortcuts','快捷键','keyboard']]:[]),
+    [...(go&&!textOnly()?[['pointer',displays()?s.mode:'鼠标','pointer'],['shortcuts','快捷键','keyboard']]:[]),
      ['view','画面','pc'],...(displays()?[['full','全屏','full']]:[]),...(go?[['clip','剪贴板','clipboard']]:[]),['stats','连接状态','status']]
   const tools=pool.filter(([id])=>!(id==='view'&&!displays())&&!(id==='pointer'&&!desk&&textOnly()))
   const end=desk?(displays()?btn('full',s.full?'退出全屏':'全屏','full','plain'):'')+btn('disconnect','断开','close','warn'):''
@@ -459,7 +475,8 @@ function sampleValues(){
   const idle=s.sample==='idle'
   const speed=idle?'↓ 0 B/s　↑ 0 B/s':'↓ 1.2 MB/s　↑ 120 B/s'
   const frames=idle?'解码 0.0 帧/秒<br>界面接收 0.0 帧/秒':'解码 24.0 帧/秒<br>界面接收 20.0 帧/秒'
-  return s.sample==='wait'?'速率采样中…':speed+(displays()?'<br>'+frames:'')
+  const layer=displays()&&!desktop()&&!idle&&s.quality!=='office'?'<br>视频图层 19.0 次/秒 · 最长间隔 66.7 ms':''
+  return s.sample==='wait'?'速率采样中…':speed+(displays()?'<br>'+frames+layer:'')
 }
 function sampleDetails(){
   return '<p>离线示例 · '+s.selected+'</p>'+
@@ -490,11 +507,18 @@ function overlay(){
     case 'input':return sheet('输入',menu(mobInput,!s.large&&size()[0]>=540)+host,true)
     case 'actions':return sheet('操作',menu(actions))
     case 'machine':return sheet('电脑',host+menu([['choose','切换到'+otherHost(),'swap']]))
-    case 'view':return sheet('画面','<div class="row">'+toggle('fit','等比显示',!s.zoom)+toggle('zoom','本机放大',s.zoom)+'</div>'+
-      '<p class="sub">画质 · 自动　流量 · 4096 kbps</p><p class="muted">只改变本机视图，保持远端分辨率。</p>')
+    case 'view':return sheet('画面',
+      '<div class="options'+(s.large||size()[0]<380?'':' wide')+'" id="strategies" role="group" aria-label="画面策略">'+
+        qualities().map(([key,name],i)=>toggle('quality'+i,name,s.quality===key)).join('')+'</div>'+
+      '<p class="sub" id="strategy-note" aria-live="polite">4096 kbps · '+(s.quality==='office'?'办公策略关闭视频，适合文字与静态画面。':
+        s.quality==='video'?'优先使用 H.264，需要对端支持。':'自动选择图块或视频，检查主机实际回报。')+'</p>'+
+      '<div class="row">'+toggle('fit','等比显示',!s.zoom)+toggle('zoom','本机放大',s.zoom)+'</div>'+
+      '<p class="muted">策略切换为演示。缩放仅影响本机视图。Android 连接 Mac 前在设置中选择策略。</p>')
     case 'pointer':return sheet(desktop()?'键盘':'鼠标',desktop()?
       menu([['key','键盘和快捷键','keyboard']])+'<p class="sub">Mac 控制 Windows 可将 ⌘ 映射为 Ctrl。Windows 控制 Mac 可将左 Ctrl 映射为 ⌘。中文先在本机组词。</p>':
-      '<div class="row">'+['直接触摸','触控板','本机查看'].map((v,i)=>toggle('mode'+i,v,s.mode===v)).join('')+'</div><p class="sub">模式切换会释放按住的键。触控板上双指轻点为右键，双指平移为滚动。</p>')
+      !displays()?'<p class="sub">独立鼠标 · 单指移动，双指轻点右击。按稳 500 ms 后移动开始拖动。</p>':
+      '<div class="options">'+modes.map((v,i)=>toggle('mode'+i,v,s.mode===v)).join('')+'</div>'+
+      '<p class="sub">鼠标开启时，单指移动，双指轻点右击、同向滑动滚动。关闭后单指平移视野。直接触摸可从「光标与体感」选择。</p>')
     case 'draft':return sheet('批量输出',host+'<textarea maxlength="300" placeholder="在这里编辑，点发送才提交" aria-label="本机草稿" id="draft"></textarea>'+
       btn('send','发送','send','main',s.draft.trim()?'':'disabled'),true)
     case 'voice':return sheet('语音输入',host+(s.voice==='idle'?'<p class="sub">本机预览，不调用麦克风。</p>'+btn('speak','开始模拟','mic','main'):
@@ -506,6 +530,7 @@ function overlay(){
     case 'files':return sheet('文件传输',host+'<p>共享文件夹 · 只读</p><p class="sub">示例文档.pdf · 340 KB</p>'+
       (s.saved?'<p>已保存 · 列表刷新失败</p>'+btn('refresh','重试刷新','swap'):btn('save','模拟保存','folder')))
     case 'refreshed':return sheet('文件传输',host+'<p>示例文档.pdf · 已保存</p><p class="sub">已刷新列表，无重复下载。</p>')
+    case 'qr':return sheet('扫码配对','<p>接收已开启 · 演示</p><p class="sub">在手机或平板的「添加电脑」中选择扫码，双方核对设备和安全码。这里不显示真实配对码，也不会发起连接。</p>')
     case 'add':return sheet('添加电脑','<p class="sub">附近暂无设备</p><p>手动输入 · 工作电脑.local</p>'+
       btn('choose','选择示例电脑','pc','main')+'<p class="muted">扫码受平台能力限制，仍需核对身份。</p>')
     case 'pair':return mask('lock','请核对设备','仅演示核对步骤，未向电脑发送请求。',btn('close','取消')+btn('confirm','模拟已核对','','main'))
@@ -520,17 +545,33 @@ function keyboard(){
     (textOnly()?'':'<div class="hints" role="group" aria-label="远端功能键，可横向滚动">'+keys.map(k=>btn('simulate',k)).join('')+'</div>')+
     '<div class="keys" aria-label="键盘区域示意">QWERTYUIOP\nASDFGHJKL\nZXCVBNM</div></div>'
 }
+// Mirror the native portrait controls for the 16:9 sample. Leave enough
+// vertical room for the buttons, and keep the input dock below the desktop.
+function portraitControls(){
+  const [w,h]=size()
+  if(desktop()||s.page!=='session'||s.selected!=='显示与控制'||!controlled()||
+     s.mode!==modes[0]||s.full||s.large||s.panel||s.zoom||w>=h-64)return ''
+  const remaining=h-32-14-64-Math.ceil(w*9/16)-44-70
+  if(remaining<142)return ''
+  const modifier=s.host==='工作电脑'?'⌘':'Ctrl+'
+  const keys=[modifier+'C',modifier+'V',modifier+'Z','Esc','Tab','回车'].slice(0,remaining>=248?6:3)
+  return '<section id="portrait-pad" aria-label="竖屏鼠标与快捷键">'+
+    '<div class="readout"><span>'+s.host+'</span><span>1280 × 720 · 模拟画面</span></div>'+
+    '<button class="touch" data-action="simulate">'+ico('pointer')+'单指移动 · 按稳拖拽<small>双指轻点右击 · 双指滑动滚动</small></button>'+
+    '<div class="quick">'+keys.map(k=>btn('simulate',k)).join('')+'</div>'+
+    '<div class="dock">'+btn('simulate','左键')+btn('simulate','右键')+btn('input','输入','keyboard','main')+'</div></section>'
+}
 function session(){
   const side=size()[0]>size()[1]&&size()[1]<500
   const demo=displays()?'<canvas aria-label="合成代码编辑器" id="display" width="1280" height="720" class="'+(s.zoom?'zoom':'')+'"></canvas>':
     '<div class="control-pad">'+ico(textOnly()?'keyboard':'pointer')+'<b>'+s.selected+'</b><span>'+
     (textOnly()?'从输入菜单开始，确认目标后再发送文字。':'单指移动 · 双指滚动 · 双指轻点右键')+'</span></div>'
+  const controls=portraitControls()
   const immersive=!desktop()&&s.full&&viewable()&&displays()
   const restore=immersive&&!s.panel?btn('restore','工具','more','restore'):''
-  return (viewable()&&!immersive?toolbar():'')+'<div class="remote-area'+(side?' side':'')+'"><div class="desk">'+
-    (viewable()?demo+
-      '<span class="pin">'+s.host+(s.state==='view'?' · 仅显示':'')+'</span>':'')+
-    ((!desktop()&&controlled()&&!s.panel)?btn('input','<span>输入</span>','keyboard','fab main','aria-label="输入"'):'')+restore+overlay()+
+  return (viewable()&&!immersive?toolbar():'')+'<div class="remote-area'+(side?' side':'')+'"><div class="desk'+(controls?' portrait':'')+'">'+
+    (viewable()?demo+(controls||'<span class="pin">'+s.host+(s.state==='view'?' · 仅显示':'')+'</span>'):'')+
+    ((!desktop()&&controlled()&&!s.panel&&!controls)?btn('input','<span>输入</span>','keyboard','fab main','aria-label="输入"'):'')+restore+overlay()+
     '</div>'+(!desktop()&&s.panel==='key'&&controlled()?keyboard():'')+'</div>'
 }
 function draw(){
@@ -639,7 +680,8 @@ function act(id){
     if(id==='back'&&!s.panel){s.panel='disconnect';s.id='S8'}
     else resetPanel()
   }
-  else if(id==='connect'){
+  else if(id==='connect'||id==='mouse'){
+    if(id==='mouse')s.selected='仅控制'
     s.full=false;s.page='session';s.state=displays()?'waiting':'ready';s.id='H1';resetPanel()
   }
   else if(id==='ready'||id==='rejoin'){
@@ -654,7 +696,10 @@ function act(id){
   else if(id==='apply'){s.draft+=(s.draft?'\n':'')+'下一步请打开项目文件。';s.panel='draft';s.id='I2';s.voice='idle'}
   else if(/^size[0-2]$/.test(id)){s.pointer=Number(id.slice(4));resetPanel();msg='光标 · '+pointerNames[s.pointer]}
   else if(id==='keys'||id==='shortcuts'){if(!controlled()||textOnly())return;s.panel=id;s.id='S3'}
-  else if(id.startsWith('mode')){s.mode=['直接触摸','触控板','本机查看'][Number(id.slice(4))];resetPanel();msg=s.mode}
+  else if(/^mode[0-2]$/.test(id)&&s.panel==='pointer'&&controlled()){
+    s.mode=modes[Number(id.slice(4))];resetPanel();msg=s.mode
+  }
+  else if(/^quality[0-2]$/.test(id)&&s.panel==='view')s.quality=qualities()[Number(id.slice(7))][0]
   else if(id==='fit'||id==='zoom'){s.zoom=id==='zoom';resetPanel()}
   else if(id==='full'||id==='restore'){
     s.full=id==='full'&&!s.full;resetPanel()
@@ -733,7 +778,20 @@ document.addEventListener('change',event=>{
   }
   if(id==='use'){s.selected=value;resetPanel();render()}
 })
+// A link can open a review case. Never interpret its contents as a button
+// action, device address, permission choice or prefilled text.
+function openReview(){
+  const params=location.hash.match(/^#(phone|tablet|split|desktop)-(small|wide)-([HSI][1-8])$/)
+  if(!params||!Object.prototype.hasOwnProperty.call(cases,params[3])||(params[3]==='H3'&&params[1]!=='desktop'))return false
+  const [,kind,width,id]=params
+  s={...defaultState(),kind,wide:width==='wide'}
+  openCase(id)
+  if(!desktop()&&id==='S2')resetPanel()
+  render()
+  return true
+}
 new ResizeObserver(scale).observe($('work'))
-render()
+window.addEventListener('hashchange',openReview)
+if(!openReview())render()
 </script>
 </html>

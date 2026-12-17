@@ -18,13 +18,101 @@ async function run(){
   check()
   const hit=async id=>page.locator('[data-action="'+id+'"]').first().click()
   assert.equal(await page.locator('#paths').count(),1)
-  assert((await page.innerText('header small')).includes('第 6 稿'))
+  assert((await page.innerText('header small')).includes('第 9 稿'))
   const paths=async(left,right)=>{
     const cols=await page.locator('#paths dd').allTextContents()
     assert.equal(cols.length,2)
     assert(cols[0].includes(left)&&cols[1].includes(right),JSON.stringify(cols))
   }
+  await paths('连接桌面','鼠标')
+  await hit('S3')
   await paths('右下','右下')
+  assert((await page.innerText('#peer-name')).includes('Android · 0.15 RC 3'))
+  const accent=()=>page.locator('#screen').evaluate(el=>getComputedStyle(el).getPropertyValue('--accent').trim().toUpperCase())
+  assert.equal(await accent(),'#FFB45F')
+  await page.click('#theme')
+  assert.equal(await accent(),'#A94320')
+  await page.click('#theme')
+  await hit('H1')
+  await paths('连接桌面','鼠标')
+  await hit('mouse')
+  assert.equal(await page.locator('#display').count(),0)
+  assert((await page.innerText('.control-pad')).includes('仅控制'))
+  await hit('S2')
+  await paths('鼠标 · 开','相对触控板')
+  const pad=page.locator('#portrait-pad')
+  const activeQuality=()=>page.innerText('#strategies [aria-pressed=true]')
+  const pointMode=()=>page.innerText('.sheet [aria-pressed=true]')
+  assert.equal(await pointMode(),'鼠标 · 开')
+  await hit('close')
+  assert.equal(await pad.count(),1)
+  await hit('wide')
+  assert.equal(await pad.count(),0)
+  await hit('small')
+  await page.click('#large')
+  assert.equal(await pad.count(),0)
+  await page.click('#large')
+  await hit('S2')
+  await hit('mode1')
+  assert.equal(await pad.count(),0)
+  await hit('S2')
+  assert.equal(await pointMode(),'鼠标 · 关')
+  await hit('mode2')
+  assert.equal(await pad.count(),0)
+  await hit('S2')
+  await hit('mode0')
+  assert.equal(await pad.count(),1)
+  await page.selectOption('#situation','view')
+  assert.equal(await pad.count(),0)
+  assert.equal(await page.locator('.bar [data-action=pointer]').count(),0)
+  await hit('S1')
+  await paths('自动均衡','画面')
+  assert.equal(await activeQuality(),'自动均衡')
+  await hit('quality0')
+  assert((await page.innerText('#strategy-note')).includes('关闭视频'))
+  await hit('S6')
+  assert(!(await page.innerText('#sample-data')).includes('视频图层'))
+  await hit('S1')
+  await hit('quality2')
+  assert((await page.innerText('#strategy-note')).includes('4096 kbps'))
+  await page.selectOption('#platform','desktop')
+  await hit('H3')
+  await paths('共享本机','扫码配对')
+  assert.equal(await page.locator('[data-action=qr]').count(),0)
+  await hit('offer')
+  await hit('qr')
+  assert((await page.innerText('.sheet')).includes('不显示真实配对码'))
+  await hit('close')
+  await hit('stop')
+  await hit('revoke')
+  assert((await page.innerText('#peer-name')).includes('Windows · 0.15 RC 4'))
+  await hit('S1')
+  assert.equal(await activeQuality(),'视频优先')
+  await hit('quality1')
+  assert.equal(await activeQuality(),'办公清晰')
+  await page.click('#reset')
+  const previewURL=page.url()
+  const openGuide=async(key,kind,wide,id)=>{
+    await page.goto(previewURL+'#'+key)
+    await page.waitForFunction(([kind,wide,id])=>s.kind===kind&&s.wide===wide&&s.id===id,[kind,wide,id],{timeout:1400})
+  }
+  await openGuide('tablet-small-S2','tablet',false,'S2')
+  assert.equal(await pad.count(),1)
+  assert.equal(await page.locator('#portrait-pad [data-action=input]').count(),1)
+  await openGuide('desktop-wide-H3','desktop',true,'H3')
+  assert.equal(await page.locator('[data-action=offer]').count(),1)
+  await openGuide('phone-wide-S1','phone',true,'S1')
+  await hit('quality0')
+  assert(await page.locator('#strategy-note').evaluate(note=>{
+    const sheet=note.closest('.sheet')
+    return note.offsetTop+note.offsetHeight<=sheet.clientHeight+sheet.scrollTop
+  }))
+  await openGuide('split-small-H1','split',false,'H1')
+  assert.equal(await page.innerText('[data-action=connect]'),'连接桌面')
+  await page.goto(previewURL+'#desktop-wide-offer')
+  assert.equal(await page.locator('[data-action=qr]').count(),0)
+  await page.goto(previewURL)
+  await page.click('#reset')
   const meters=await page.evaluate(()=>{
     const saved=s
     try{
@@ -53,10 +141,12 @@ async function run(){
   assert((await page.innerText('#screen')).includes('离线示例'))
   const sample=()=>page.innerText('#sample-data')
   assert((await sample()).includes('界面接收 20.0 帧/秒'))
+  assert((await sample()).includes('视频图层 19.0 次/秒'))
   await hit('meter-wait')
   assert((await sample()).includes('采样中')&&!(await sample()).includes('帧/秒'))
   await hit('meter-idle')
   assert((await sample()).includes('界面接收 0.0 帧/秒'))
+  assert(!(await sample()).includes('视频图层'))
   await hit('meter-active')
   assert((await sample()).includes('解码 24.0 帧/秒'))
   await hit('S3')
@@ -66,7 +156,7 @@ async function run(){
   await page.click('#paths summary')
   await hit('wide')
   await paths('功能键','侧边')
-  assert((await page.innerText('#apple-name')).includes('Apple 48'))
+  assert((await page.innerText('#apple-name')).includes('Apple 50'))
   await hit('small')
   await paths('功能键','收起')
   const hints=page.locator('.hints button')
@@ -122,6 +212,7 @@ async function run(){
   await hit('draft')
   assert.equal(await page.inputValue('#draft'),'保留这份草稿')
   await page.click('#reset')
+  await hit('S3')
   await hit('draft')
   await page.fill('#draft','Handy 本地草稿')
   await hit('wide')
@@ -206,9 +297,7 @@ async function run(){
   assert.equal(await page.getAttribute('#screen','data-light'),'true')
   await hit('home')
   const deskRoutes=await page.evaluate(()=>{
-    s=defaultState()
-    s.kind='desktop'
-    s.panel=''
+    s={...defaultState(),page:'session',kind:'desktop',id:'S2'}
     const routes=[]
     for(const wide of [false,true])for(const large of [false,true])
       for(const selected of ['显示与控制','仅显示','仅控制','纯文字输入']){
@@ -241,6 +330,44 @@ async function run(){
   assert((await page.innerText('#hint')).includes('180 ms'))
   assert((await page.innerText('#hint')).includes('500 ms'))
   assert(!(await page.innerText('#hint')).includes('450 ms'))
+  const variants=await page.evaluate(()=>{
+    const issues=[]
+    let count=0,visible=0
+    function inspect(){
+      count++
+      for(const el of $('screen').querySelectorAll('#portrait-pad,.touch,.dock,.quick,.card,.actions,button,.options,.bar,.readout')){
+        if(el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1)
+          issues.push([s.kind,s.page,s.wide,s.large,s.selected,el.className])
+      }
+    }
+    for(const kind of ['phone','tablet','split','desktop'])for(const wide of [false,true])
+      for(const large of [false,true])for(const light of [false,true]){
+        for(const selected of ['仅显示','显示与控制','仅控制','纯文字输入']){
+          s={...defaultState(),kind,wide,large,light,selected}
+          render()
+          inspect()
+        }
+        const alternatives=[{state:'view',selected:'仅显示'},{selected:'仅控制'},{selected:'纯文字输入'},
+                            {full:true},{zoom:true},{panel:'input'}]
+        for(const mode of ['鼠标 · 开','鼠标 · 关','直接触摸'])for(const patch of [null,...alternatives]){
+          s={...defaultState(),page:'session',id:'S2',kind,wide,large,light,mode,...patch}
+          render()
+          inspect()
+          // Both split sizes are taller than wide, including the larger window.
+          const want=kind!=='desktop'&&(!wide||kind==='split')&&!large&&mode==='鼠标 · 开'&&!patch
+          const pad=$('portrait-pad')
+          if(want!==!!pad)issues.push([kind,wide,large,mode,patch,'gesture area'])
+          if(!pad)continue
+          visible++
+          const area=pad.getBoundingClientRect(),media=$('display').getBoundingClientRect()
+          if(area.top<media.bottom-1||Math.abs(media.width/media.height-16/9)>.01)issues.push([kind,'aspect ratio'])
+          if(pad.querySelectorAll('[data-action=input]').length!==1)issues.push([kind,'input'])
+        }
+      }
+    return {count,visible,issues:issues.slice(0,5)}
+  })
+  assert.deepEqual(variants,{count:800,visible:8,issues:[]})
+  console.log('Home and session variants:',variants.count,'portrait docks:',variants.visible)
   const result=await page.evaluate(()=>{
     let layouts=0
     let issues=[]

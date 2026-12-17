@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 79,
+  "revision": 80,
   "phase": "paused",
   "tested_commit": "5163f22839d3d31fdb9ee9a9718d1fa7c80d5483",
   "completed": [
@@ -129,7 +129,8 @@
     "Mac 真实共享默认最高 1080p、60 帧上限，等比缩小，保留系统分辨率。移动端默认自动均衡和 4096 kbps。对连续视频分别测 UI 收图和图层换图。Windows RC 4 保留原 ACK。可选 display-phase-v1 的 Mac 主机试验已落实。",
     "A-021 补充 iPhone、iPad 对 Windows RC 4 的 12 轮数据，包含首帧、稳定期和弱网。核对 docs/collaboration/apple-windows-video.md 及 docs/benchmarks/apple-mac-clock-49.json。两端均复现约 511 KB/s 办公档每秒只换图 0.188 次，视频优先每秒超过 59 次。旧真机会话策略未知。",
     "构建 50 只改 Mac 发送小幅更新时的调度。60 帧且队列轻时，单个在途、至多 2048 字节的增量与普通视频可使用精确定时。重复图像的提前重试仍只用于视频。移动接收、协议和界面沿用 49。",
-    "docs/collaboration/apple-windows-video.md 补充 RC 4 与 Android RC 3 的参照值。Apple 对 Windows 的请求仍为 A-021。真机记录表默认 Apple 50，支持移动 47 或 49 连接 Mac 50 的独立记录。"
+    "docs/collaboration/apple-windows-video.md 补充 RC 4 与 Android RC 3 的参照值。Apple 对 Windows 的请求仍为 A-021。真机记录表默认 Apple 50，支持移动 47 或 49 连接 Mac 50 的独立记录。",
+    "第 9 稿离线交互对照在 docs/collaboration/handy-ui-preview.html。按 Apple 50、Windows 0.15 RC 4、Android 0.15 RC 3 修正首页、默认鼠标、竖屏操作、扫码配对和视频策略。沿用 A-021。旧版对照在 657af80，不改变客户端版本。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -185,7 +186,8 @@
     "标准版及离线语音版四个应用签名核验通过，语音测试 4 项通过。实机安装和替换另行安排。自动化暂停。全屏视频、拖窗和点击的延迟仍有超出 30 ms 的轮次。图层取样不是物理屏幕实显。",
     "Apple 50 源码 5163f22。Swift 361 项中 342 通过、19 需独立环境。基础加密回环 50 通过、4 项按对端能力跳过。Windows RC 4 固定 4e0095b 的 23 项及旧版媒体 14 项通过。手机与平板两种网络下 4 组隐藏窗口连接通过。Mac 入口、32 项构建检查、344 种布局和 48 组验收表检查通过。",
     "docs/benchmarks/apple-mac-clock-50.json 保存 12 轮无界面与 16 轮模拟器数据。滚动换图间隔超过 30 ms 的次数从 204 降到 16，iPad 首轮从 0 增至 13。Mac 50 同源全屏图层每秒换图 iPhone 59.125、iPad 59.375，采集至层 P95 各为 31.28、32.14 ms。图层和回包均不能代替实机反馈。",
-    "构建 50 标准与离线语音 Mac、移动包均验签。移动端最低系统 15.0，语音测试 4 项通过。未替换正在运行的应用，未安装到实机。自动任务保持暂停。"
+    "构建 50 标准与离线语音 Mac、移动包均验签。移动端最低系统 15.0，语音测试 4 项通过。未替换正在运行的应用，未安装到实机。自动任务保持暂停。",
+    "离线 Chromium 核对 344 个布局、800 个首页和会话组合、48 组验收表方向和窗口尺寸。旧稿默认触摸、6 处窄屏按钮溢出和横屏办公提示被挤到屏外的问题已修复。此轮只核对交互稿。"
   ],
   "next": [
     "等待 Windows 在状态文件回复 A-021 的可选试验提交。真机先保留旧移动端连接 Mac 50，再换移动 50。按相同场景核对 Android 显示边缘与补清、iPad 连接 Windows 的实际策略、总下载、实显及操作回显。",
