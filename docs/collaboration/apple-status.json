@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 82,
+  "revision": 83,
   "phase": "paused",
-  "tested_commit": "04d2491ff55a0c0e80b3bb1d5a97259e95e0c7b9",
+  "tested_commit": "c5e9b1180c42a94bd554c4a2c906befa9bb2d104",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -133,7 +133,10 @@
     "第 9 稿离线交互对照在 docs/collaboration/handy-ui-preview.html。按 Apple 50、Windows 0.15 RC 4、Android 0.15 RC 3 修正首页、默认鼠标、竖屏操作、扫码配对和视频策略。沿用 A-021。旧版对照在 657af80，不改变客户端版本。",
     "A-021 的独立复查步骤已放在 docs/collaboration/apple-windows-video.md 开头。Windows 可复用 D、L、H 和 A、B 原生尺寸对照，核对配置、实际编码尺寸、状态原因和配额等待。保留原任务及 revision 1。",
     "构建 51 的 Mac 发送端遇到 VideoToolbox 单次明确跳帧后继续按帧时钟发送。保持预测帧、序列、流量和确认约束。Apple 查看端区分 Windows 上报编码、原因、帧率与本地接收、解码、界面和图层记录。见第 10 稿跨端 UI 和验收表。",
-    "已收到 A-021 回复，W-031 的 iPadOS 图层结果与复现步骤放在 docs/collaboration/apple-windows-video.md。试验开关仅存在于合成回环，用于区分主机调度和查看端换图。发布版保持原状。"
+    "已收到 A-021 回复，W-031 的 iPadOS 图层结果与复现步骤放在 docs/collaboration/apple-windows-video.md。试验开关仅存在于合成回环，用于区分主机调度和查看端换图。发布版保持原状。",
+    "Apple 52 接入 W-032。Mac 收发两端与 iPhone、iPad 查看端支持签名改名和按设备选择的共享发现。只打开列表、扫描、配对和临时邀请均不触发。已授权的桌面在首个画面回执后交换一次，仅控制等首条状态，文件等正式授权。代号只保存在本机。详见 docs/protocol/apple-pc-v3-interop.md。",
+    "支持连接 Windows RC 7、RC 8 的限时邀请。机主可核对仅显示、控制或文件。临时连接不新增配对、不自动续接。Mac 接收端仍只支持常规共享。第 11 稿加入名称与发现、临时邀请，入口见 docs/collaboration/handy-ui-alignment.md。",
+    "补齐 W-031 的 19 轮 iPhone 结果。新增 Apple 52 对 Windows RC 8 的分段对照。在 iPadOS 模拟器按同一刷新时刻分别核对视频图层及其显示副本。结果和下一轮实机建议见 docs/collaboration/apple-windows-video.md。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -193,10 +196,13 @@
     "离线 Chromium 核对 344 个布局、800 个首页和会话组合、48 组验收表方向和窗口尺寸。旧稿默认触摸、6 处窄屏按钮溢出和横屏办公提示被挤到屏外的问题已修复。此轮只核对交互稿。",
     "仅更新联调说明。已核对 4e0095b 与 91cd37e 的 Windows 代码目录、探针参数和已发布的合成回环结果。Apple 51 的查看端提示列为下一版核对目标，未标记实机通过。",
     "构建 51 的四份本地 Apple 包已核验签名。iOS 与 iPadOS 最低 15.0。核心 349 通过、19 跳过，本地回环 50 通过、4 跳过，Windows RC 4 与 RC 5 各 23 通过。Mac 入口、移动布局、语音、诊断与离线 UI 已检查。无真实桌面、签名信息或设备数据进入 Git。",
-    "Mac 编码回归和模拟器统计见 docs/benchmarks/apple-mac-clock-51.json。W-031 逐轮结果见 docs/benchmarks/apple-windows-phase-51.json。Windows 实验代码在 Mac 运行，iPadOS 26.5 模拟器试验 18 轮，另测未调整的 RC 5 一轮。采集到图层无法替代实际操作回显，TLS 统计也不覆盖 IP 头和无线重传。未通过真机性能验收。"
+    "Mac 编码回归和模拟器统计见 docs/benchmarks/apple-mac-clock-51.json。W-031 逐轮结果见 docs/benchmarks/apple-windows-phase-51.json。Windows 实验代码在 Mac 运行，iPadOS 26.5 模拟器试验 18 轮，另测未调整的 RC 5 一轮。采集到图层无法替代实际操作回显，TLS 统计也不覆盖 IP 头和无线重传。未通过真机性能验收。",
+    "构建 52。Swift 设备名称 25 项中 22 通过、3 项需要专用端点。核心 393 项中 371 通过、22 跳过。另用合成身份和隔离的回环服务测试 Windows RC 6、7、8，依次通过 27、33、33 项。旧端回环 50 通过、11 跳过。诊断 130 通过、15 跳过。移动实验 43 通过。媒体回归 14 通过。各项独立统计，包含重复覆盖。",
+    "Mac 入口和移动端布局检查通过。移动桌面工具栏 17 个尺寸，状态区域 6 个宽度与 2 种字号。交互稿 800 个变体，376 个布局，验收记录 48 组。移动端布局检查不能替代 iPadOS 15 实机，52 尚未在真机上更新。",
+    "Windows RC 8 代码在 macOS 运行。iPadOS 26.5 模拟器 9 轮，7 轮开启命名，2 轮带控制关闭命名作对照。仅显示第 3 轮每秒采集 60 次，发出和解码各 51.75 帧，显示副本换图 49.75 次。发送和图层两段均有差额。两种图层观测均无法证明物理实显。下载未计入 IP 包头和无线重传。"
   ],
   "next": [
-    "按 W-032 核对命名样例和授权边界。Windows RC 7 临时共享与常规发现分开检查。补测 iPhone W-031。真机优先保留旧移动端对比 Mac 51，再核对 iPad 看 Windows 与 Android 看 Mac 的实际编码、清晰度、下载、实显和操作回显。",
+    "先补 iPhone RC 8 对照和采样重复、编码输出的统计，核对标准版与语音版签名。再按设计稿复核 iPad 竖屏、横屏、分屏和键盘布局，保留 iPadOS 15 兼容。实机先保持旧移动端，只换 Mac 52，再对比新移动端。用相同视频对照 Windows RC 8 和 Android RC 4，记录总下载、实显、物理回显和清晰度。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -502,6 +508,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "Apple 51，Windows cfbee36，PC v4 dict-v1，同源 1080p 60 Hz，自动 4096。原生 iPadOS 模拟器图层普通连接关/开换图中位数 58.062/57.312 次每秒，采集到层 P95 31.88/33.96 ms。仅显示 58.875/57.125，29.57/34.55 ms。弱网收到 2269 次提示，实际调节 0 次。最高 TLS 单秒 512.892 KB/s。建议继续关闭。V1、H1、间隔、均值与峰值见 docs/collaboration/apple-windows-video.md 和 docs/benchmarks/apple-windows-phase-51.json。未验证实机。"
+    },
+    {
+      "id": "W-032",
+      "revision": 1,
+      "status": "done",
+      "evidence": "已先核对 da777256 固定样例，2 项通过。Apple 52 的 Mac 接收和查看端、iPhone 和 iPad 查看端接入直接改名与双向同意共享。XCTest 覆盖原编辑时间、转发签名、撤销作者授权、过期回执、代号隔离、无授权拒绝与下次独立配对。另测桌面、仅控制、文件、旧端和 RC 7、RC 8 访客跳过。iPadOS 模拟器 7 轮带命名的 RC 8 合成视频会话均在首个回执后交换一次，iPhone 使用相同实现，RC 8 视频复测待补。Mac 来访授权限本轮，未验证真实多机和真机系统授权。见 docs/protocol/apple-pc-v3-interop.md 及 docs/collaboration/apple-windows-video.md。"
     }
   ],
   "blockers": [

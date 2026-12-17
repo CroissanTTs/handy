@@ -1,6 +1,6 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主对照版本为 0.15 RC 5，Android 为 0.15 RC 3。Android 需单独安装版本号 42 的 APK。保留 Android 0.15 RC 2 和 Windows 0.15 RC 1 至 RC 4、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主对照版本为 0.15 RC 8，Android 为 0.15 RC 4。保留 Android 0.15 RC 2 至 RC 3 和 Windows 0.15 RC 1 至 RC 7、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
 ## 双向连接
 
@@ -13,6 +13,16 @@ Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主�
 | 文件与第二台控制设备 | 只读、禁止越权、目录浏览、下载、重名上传和撤销通过本机合成检查 | 正式桌面下的独立传输、取消及主设备断开 |
 | 组合与语音 | 多窗口归属、组合、可选语音版和中英文合成语音通过本地检查 | 真实麦克风和人工校对 |
 | 手动剪贴板 | Mac 和 Windows 0.13 的内存回环验证纯文字及三种样式。0.12 只发送纯文字 | 双端系统剪贴板和目标编辑器的实际粘贴效果 |
+
+## 构建 52
+
+**安装包核验后按下列顺序复测。真实全屏视频的三项指标仍待同轮验证。** Apple 移动端最低系统为 iOS 15.0 或 iPadOS 15.0。请保留旧端的实测记录，并在更新前确认当前安装版本。
+
+1. 先用 [iPad 47](collaboration/handy-device-check.html#apple47mac52-pad) 或[移动 51](collaboration/handy-device-check.html#apple51mac52-pad)看 Mac 52。固定连续运动素材、自动 4096 kbps 和最高 1080p 60 帧。核对边界、运动与停止后的清晰度，再换[移动 52](collaboration/handy-device-check.html#apple52-pad)对比。
+2. 依次测 [Android 看 Windows](collaboration/handy-device-check.html#apple52-androidpc)、[Android 看 Mac](collaboration/handy-device-check.html#apple52-androidmac)、[iPad 看 Windows](collaboration/handy-device-check.html#apple52-padpc)和 [iPhone 看 Windows](collaboration/handy-device-check.html#apple52-phonepc)。同一视频、同一网络和相同观测时段下比较。见[发送与播放分段](collaboration/apple-windows-video.md)。
+3. [Mac 看 Windows](collaboration/handy-device-check.html#apple52-macpc)先测常规连接下的离线改名、仅自己可见的代号与双向同意。再用 Windows 限时邀请逐项验证不同授权范围。临时访客不自动重连、不新增配对、不参与命名同步。另测 [Windows 看 Mac](collaboration/handy-device-check.html#apple52-pcmac)的常规授权、首帧、点击、文字和同次共享重连。Mac 暂无临时接收入口。
+
+[第 11 稿](collaboration/handy-ui-alignment.md)标出名称、共享发现与临时邀请的入口。下方按构建保留已有证据。
 
 ## 构建 51
 

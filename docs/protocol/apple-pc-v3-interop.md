@@ -2,6 +2,30 @@
 
 W-002 revision 1 的离线入口是 [四段 Mac 合成会话](apple-pc-v3-sessions.json) 和 [Windows 回放测试](../../tests/test_apple_interop_fixture.py)。样例由真实的 Swift MacReceiver 和 Windows Python Peer 在 Mac 回环网络中生成，使用一次性测试身份、合成画面和模拟输入。仅供协议验证。
 
+## 构建 52 · 名称与共享发现
+
+对照 [Windows 固定样例](https://github.com/CroissanTTs/handy/blob/da777256bdc79a9bf2535700a2558bd46a419f7a/docs/protocol/device-name-v1.json) 和[交换顺序](https://github.com/CroissanTTs/handy/blob/da777256bdc79a9bf2535700a2558bd46a419f7a/docs/protocol/device-name-v1.md)。本分支在 [device-name-v1.json](device-name-v1.json) 保留相同的合成向量。凭据与名称使用独立密钥。对端未协商 `handy-name-v1` 时关闭这条可选连接，保留原会话和本机修改。启动应用、打开列表、扫描和离线编辑都不会发起名称交换。
+
+- 桌面首张画面确认写出后、仅控制收到首个可用状态后、文件获得正式授权后可以交换一次。文件授权窗口最长 15 秒，限一个来源和同一身份。仍连接时，修改本机或当前设备的正式名称可以再次交换。
+- 确认证书指纹、PC 身份、独立名称签名和当前授权。转交时保留原作者和原修改时间。撤销原作者的控制权后拒绝其转交提议。Mac 来访者权限仅在本轮接收期间有效，停止共享同时撤权。
+- 本机代号不进报文。每对设备分别同意共享发现后才可交换第三方线索，每次最多 16 条，最多接收 3 跳，7 天失效。地址只供用户核对。线索不会自动连接或覆盖已有证书，也不能代替独立配对、授权或临时接收白名单。
+- Windows RC 7 起的限时邀请使用同一地址和端口。Apple 访客可以在内存里使用本次身份，也可按机主选择使用已保存的配对。独立邀请关闭名称交换和自动重连。选择仅文件时，两次浏览使用独立连接，均由机主检查当前范围。协议没有能证明机主已选择临时共享的协商字段，双方应先核对接收页。若出现长期授权提示，请取消。
+
+### 复核顺序
+
+先核对合成签名，再分别跑 RC 6 的双向改名与 RC 8 的常规连接、临时访客。需要本地测试环境和对应的固定 Git 对象。每次只执行一行，使用仅绑定回环的模拟接收端。无需真实配对、录屏、辅助功能或修改防火墙。
+
+```sh
+nice -n 19 swift test --package-path ipad -j 1 --no-parallel -Xswiftc -j1 --filter DeviceName
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-6
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-8
+```
+
+1. Windows 控制端回连 Mac，核对首帧之前、授权期间和会话结束三个时段。互换控制端和接收端再测。
+2. Apple 离线编辑已配对的电脑，等对端更新后再连接，确认原编辑时间未变。用另一台已授权设备转交原签名，分别检查原作者有控制权和已被撤销的情况。
+3. 双方各自打开「共享发现」，接入第三台同意共享的测试设备。仅控制端不显示连接按钮。可接收连接的设备需核对地址，进入连接页后再单独批准配对。
+4. Windows 开启临时共享，分别试仅显示、显示与控制和仅文件。首次访客不新增配对，若机主已指定设备则只允许对应身份。检查没有设备列表交换。普通接收结束后不能用已失效的名称会话继续改名。
+
 ## 先在 Windows 离线回放
 
 在已安装项目测试依赖的仓库中执行。Apple 分支的文件可以用 `git show` 读取，也可以在临时目录中单独解出。下面的 PowerShell 示例使用临时副本，不切换当前分支，不覆盖 Windows 工作区。

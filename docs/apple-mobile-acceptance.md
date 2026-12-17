@@ -1,12 +1,19 @@
 # iPhone、iPad 连接 Mac 的验收对照
 
-**构建 51 可开始真机复测。三项性能目标仍待同轮验证。** Mac 和 Windows 分别作为发送端。表中的发送、回执、解码与图层换图取自不同环节。没有测到的值留空，不按刷新率推算。下文保留旧版结果。
+**构建 52 的真机复测按下面的顺序进行。三项性能目标仍待同轮验证。** Mac 和 Windows 分别作为发送端。表中的发送、回执、解码与图层换图取自不同环节。没有测到的值留空，不按刷新率推算。下文保留旧版结果。
 
 ## 真机进度
 
-iPad 47 与 Mac 48 已由机主确认可以连接。滚动和拖动时观察到约 6 帧/秒，随后降至约 1 帧/秒或更低。Android 看 Mac 时，滚动尚流畅，停止后文字模糊并且画面可能超出可视边界。请用[Android 看 Mac](collaboration/handy-device-check.html#apple51-androidmac)记录原始比例、旋转、四角与停止后恢复清晰的时间。此反馈只作为定位起点，缺少同一时刻的分段测量。Mac 48 使用逐次截图，发送上限为每秒 30 次。移动 47 默认的「办公」策略关闭 H.264。现场选择的策略未记录。
+iPad 47 与 Mac 48 已由机主确认可以连接。滚动和拖动时观察到约 6 帧/秒，随后降至约 1 帧/秒或更低。Android 看 Mac 时，滚动尚流畅，停止后文字模糊并且画面可能超出可视边界。请用[Android 看 Mac](collaboration/handy-device-check.html#apple52-androidmac)记录原始比例、旋转、四角与停止后恢复清晰的时间。此反馈只作为定位起点，缺少同一时刻的分段测量。Mac 48 使用逐次截图，发送上限为每秒 30 次。移动 47 默认的「办公」策略关闭 H.264。现场选择的策略未记录。
 
 下一轮以全屏连续运动为主。要求同一轮、同一时间窗内下载低于 700,000 字节/秒、时延低于 30 毫秒，并能按 60 Hz 持续更新。分别报告网络往返、采集到帧确认、按键到回显和屏幕实显。编码器目标码率、静态画面的低流量和单独的显示刷新率均不能代替联合验收。另测拖动、滚动、鼠标移动后恢复文字清晰的时间。
+
+### 构建 52 的复测顺序
+
+1. 先在 [iPad 47](collaboration/handy-device-check.html#apple47mac52-pad) 或[移动 51](collaboration/handy-device-check.html#apple51mac52-pad)上只换 Mac 52。共享设置选最高 1080p 和 60 帧，查看端显式选自动 4096 kbps。记下实际尺寸和编码器单次跳帧计数。滚动、拖窗口、移动鼠标各测一轮，确认静止后文字变清楚且四角完整。
+2. 更换移动端后分别测 [iPad](collaboration/handy-device-check.html#apple52-pad)和 [iPhone](collaboration/handy-device-check.html#apple52-phone)。横竖屏及分屏下检查工具栏、触控位置和键盘遮挡。切回全屏播放相同素材，启动耗时单列。保留「自动均衡」「视频优先」和旧版「办公优先」各自的结果。
+3. Windows RC 8 作为主机，先测 [Android RC 4](collaboration/handy-device-check.html#apple52-androidpc)，再测 [iPad](collaboration/handy-device-check.html#apple52-padpc)和 [iPhone](collaboration/handy-device-check.html#apple52-phonepc)。分别记录主机、收到、解码、界面、图层与屏幕变化。主机的发送率取近 5 秒，可能包含局部变化。
+4. 常规连接成功后单独核对改名、私人代号和双方同意的共享发现。Windows 临时共享另做一次到期与断开检查。新设备要单独配对，访客不能自动重连。详见[跨端交接](collaboration/apple-windows-video.md)。
 
 ### 构建 51 的复测顺序
 

@@ -5,7 +5,7 @@
   "apple_commit": "04d2491ff55a0c0e80b3bb1d5a97259e95e0c7b9",
   "windows_experiment_commit": "cfbee367b9953d2fc1c2904776246363d657d993",
   "windows_release_commit": "930edca844124415537abf4ea7c44dca7caeb7fb",
-  "method": "One local TLS session per row. Reviewed Windows PC host code on macOS, no real desktop. Native Swift client and presentation layer observed on a single iPadOS 26.5 simulator. Same 16 prepared RGB frames in ping-pong order, 1920 x 1080, 60 Hz. H.264 automatic, 4096 kbps media budget, PC v4 dict-v1. No change to Apple frame coalescing. The release build does not enable the experiment.",
+  "method": "One local TLS session per row. Reviewed Windows PC host code on macOS, no real desktop. Swift client with CALayer.contents sampled from the model tree at display-link callbacks on a single iPadOS 26.5 simulator. Same 16 prepared RGB frames in ping-pong order, 1920 x 1080, 60 Hz. H.264 automatic, 4096 kbps media budget, PC v4 dict-v1. No change to Apple frame coalescing. The release build does not enable the experiment.",
   "source_rgb_sha256": "3e38d03ed6908c4a97083f53745b9aab7710c8ebb4912d76e7a1e2e74f53a7cc",
   "window_s": [
     2,
@@ -17,7 +17,7 @@
     "mode": "off or on for the Windows test extension, never transmitted as a user preference.",
     "received": "Refresh hints on the primary display ACK lane. Valid counts samples used by the host estimator. Adjustments counts actual capture delays.",
     "startup": "v1_ms and h1_ms give write completion, receive completion, decode, UI acceptance and layer observation relative to first capture. Null when not observed before 2 s. first_video_layer_ms includes later H.264 pictures if the first was coalesced.",
-    "layer": "Distinct video pictures observed per second on the presentation layer. Not physical display rate. Matched every sampled display tick.",
+    "layer": "Distinct video pictures per second in the model layer at sampled display ticks. All sampled ticks matched an image. The probe does not read the presentation tree or measure physical display rate.",
     "layer_ms": "[P50,P95] from capture to first observed layer change, in ms. All paired interval fields use [P50,P95]. Gap fields in milliseconds.",
     "tls_down": "Total visible downstream TLS bytes / 1000 / second, both lanes. window_peak and session_peak use moving one second, the latter includes startup. Excludes TCP/IP headers and radio retransmissions.",
     "limitations": "No physical device, live Windows GPU, real Wi-Fi, or input-to-photon measurement. Synthetic results do not establish acceptance."

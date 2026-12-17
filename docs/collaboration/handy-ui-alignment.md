@@ -1,4 +1,17 @@
-# Handy 跨端界面联合评审 · 第 10 稿
+# Handy 跨端界面联合评审 · 第 11 稿
+
+## 第 11 稿 · 已配对设备和临时访客
+
+对照 Apple 52、Windows 0.15 RC 8 和 Android 0.15 RC 4。打开[交互稿](handy-ui-preview.html)时只使用演示数据。页面切换、触控范围和滚动检查覆盖交互稿。原生 iPad 要另测分屏、键盘弹出和旋转，真机记录见[验收表](handy-device-check.html#apple52-padpc)。
+
+| 在哪里看 | 预期行为 | 需要另测 |
+| --- | --- | --- |
+| [iPad 竖屏](handy-ui-preview.html#tablet-small-H4)、[横屏](handy-ui-preview.html#tablet-wide-H4)与[分屏](handy-ui-preview.html#split-small-H4) | 从电脑卡片的更多操作修改设备名称和本机代号。前者在下一次成功连接时同步，后者仅自己可见。 | 离线修改后仅打开列表、扫描或重试失败时，对端不应看到改名。 |
+| [iPhone 横屏](handy-ui-preview.html#phone-wide-H4)和 [Mac](handy-ui-preview.html#desktop-wide-H4) | 每台设备单独决定是否共享发现。双方同意后，新线索标为未配对。 | 核对地址后仍须独立授权。关闭共享应清除该来源的线索。 |
+| [iPad 临时邀请](handy-ui-preview.html#tablet-wide-H5)、[手机竖屏](handy-ui-preview.html#phone-small-H5)与[电脑](handy-ui-preview.html#desktop-wide-H5) | 在连接方核对 Windows 主机和本次用途。支持仅显示、控制或文件。 | 默认仅显示。断开后不自动续接，不新增配对，不交换名称或列表。 |
+| [电脑共享](handy-ui-preview.html#desktop-wide-H3) | Windows 的 Handy.exe 可限时接收。Mac 可使用 Windows 发来的临时邀请。 | Mac 作为接收端仍只提供常规共享。移动设备只发起连接。 |
+
+第 10 稿的分段统计仍保留。主机报告、接收、解码、图层和屏幕实显各自记录。
 
 ## 第 10 稿 · 先看主机和查看端各自的状态
 
