@@ -228,7 +228,7 @@ private final class Probe: ObservableObject {
     func visible(_ channel: Int) -> Bool {
         guard let anchor, let window = anchor.window, window.isKeyWindow,
               let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080,
-                    in: PCMobilePortrait(size: anchor.bounds.size, width: 1920, height: 1080)?.media ?? anchor.bounds),
+                    in: PCMobileStage(size: anchor.bounds.size, width: 1920, height: 1080).media),
               let spot = viewport.position(x: 32, y: 32) else { return false }
         let point = anchor.convert(spot, to: window)
         let format = UIGraphicsImageRendererFormat()

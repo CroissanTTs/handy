@@ -247,6 +247,21 @@ final class Remote: ObservableObject {
     // A cosmetic snapshot for this window only. Never use a saved address
     // to fetch credentials or to choose the identity of a new connection.
     @Published private var recentIllustrations: [String: SessionDevice] = [:]
+    #if os(iOS)
+    private let historyKey = "Handy.lastSession.v1"
+    @Published private(set) var lastSessions: [String: Date] = [:]
+
+    private func saveHistory(_ history: [String: Date]) {
+        if history.isEmpty { preferences.removeObject(forKey: historyKey) }
+        else { preferences.set(history, forKey: historyKey) }
+    }
+
+    private func updateLastSession(_ date: Date?, for host: String) {
+        guard lastSessions[host] != date else { return }
+        lastSessions[host] = date
+        saveHistory(lastSessions)
+    }
+    #endif
 
     func lastIllustration(_ host: String?) -> PCDeviceLook? {
         guard let host, devices.contains(host), certificateChange == nil else { return nil }
@@ -431,6 +446,13 @@ final class Remote: ObservableObject {
             devices = known
             recentIllustrations = recentIllustrations.filter { seen.contains($0.key) }
         }
+        #if os(iOS)
+        let saved = preferences.dictionary(forKey: historyKey) as? [String: Date] ?? [:]
+        let history = saved.filter { seen.contains($0.key) }
+        // Do not resurrect an earlier pairing's date when an address is reused.
+        if history.count != saved.count { saveHistory(history) }
+        if lastSessions != history { lastSessions = history }
+        #endif
         if preferredHost != preferred { preferredHost = preferred }
     }
 
@@ -455,6 +477,11 @@ final class Remote: ObservableObject {
         ready = true
         if savesBinding, let target {
             rememberPairedHost(target)
+            #if os(iOS)
+            // Record only the first usable desktop or controller state. Never a
+            // selection, discovery, pairing prompt, failed attempt or visitor.
+            updateLastSession(Date(), for: target)
+            #endif
             if let activePin, let features {
                 if features.negotiatedDeviceHints { knownHintHost = activePin }
                 else if mode.displays, knownHintHost == activePin { knownHintHost = nil }
@@ -845,6 +872,10 @@ final class Remote: ObservableObject {
                 recentIllustrations[host] = nil
                 invitation = nil
                 rememberPairedHost(host)
+                #if os(iOS)
+                // rememberPairedHost merged entries saved by other windows.
+                updateLastSession(nil, for: host)
+                #endif
             } catch { return disconnect("未保存配对，请核实设备和钥匙串权限") }
         }
         session?.stop()
@@ -875,6 +906,9 @@ final class Remote: ObservableObject {
             try store.forget(host)
             if let deviceNames { Task { try? await deviceNames.forgot(host) } }
             recentIllustrations[host] = nil
+            #if os(iOS)
+            updateLastSession(nil, for: host)
+            #endif
             knownHintHost = nil
             devices.removeAll { $0 == host }
             preferences.set(devices, forKey: "devices")

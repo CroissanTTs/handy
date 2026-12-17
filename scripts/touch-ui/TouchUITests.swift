@@ -23,7 +23,11 @@ final class TouchUITests: XCTestCase {
         let throughput = app.staticTexts["desktop.throughput"].firstMatch
         XCTAssertTrue(throughput.waitForExistence(timeout: 3))
         XCTAssertEqual(throughput.label, "下行 200.0 KB/s · 上行 120 B/s")
-        XCTAssertTrue(app.buttons["断开"].firstMatch.isHittable)
+        if app.buttons["完成"].firstMatch.exists && !controller {
+            XCTAssertTrue(app.buttons["完成"].firstMatch.isHittable)
+        } else {
+            XCTAssertTrue(app.buttons["断开"].firstMatch.isHittable)
+        }
         return app
     }
 
@@ -147,6 +151,136 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         XCTAssertEqual(field.value as? String, "studio.invalid")
         XCTAssertFalse(app.buttons["取消"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testTabletFilterAndSelectionSurviveRotation() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--directory"]
+        app.launch()
+        let filter = app.textFields["connection.filter"].firstMatch
+        let field = app.textFields["connection.host"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        XCTAssertEqual(field.value as? String, "home.invalid")
+        filter.tap()
+        filter.typeText("stu")
+        let second = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "studio.invalid")).firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 3))
+        device.orientation = .landscapeLeft
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width > app.frame.height && filter.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 7), .completed)
+        XCTAssertEqual(filter.value as? String, "stu")
+        XCTAssertTrue(second.isHittable, "Search result must be accessible above the landscape keyboard")
+        second.tap()
+        XCTAssertEqual(field.value as? String, "studio.invalid")
+        let clear = app.buttons["清除搜索"].firstMatch
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+        XCTAssertFalse(clear.exists)
+        let menu = app.buttons["connection.tablet.scope"].firstMatch
+        menu.tap()
+        app.buttons["已固定"].firstMatch.tap()
+        XCTAssertFalse(second.exists)
+        XCTAssertEqual(field.value as? String, "studio.invalid")
+        menu.tap()
+        app.buttons["全部设备"].firstMatch.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["取消"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testTabletDesktopDockAndFullScreenStayLocal() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--tablet-keys"]
+        app.launch()
+        let copy = app.buttons["desktop.portrait.copy"].firstMatch
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        let batch = app.buttons["desktop.batch"].firstMatch
+        let voice = app.buttons["desktop.voice"].firstMatch
+        let pointer = app.staticTexts["fixture.events"].firstMatch
+        let bar = app.buttons["工具栏"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["desktop.portrait.selectAll"].firstMatch.isHittable)
+        XCTAssertTrue(quick.isHittable && batch.isHittable && voice.isHittable)
+        XCTAssertTrue(quick.frame.maxX <= batch.frame.minX + 1 && batch.frame.maxX <= voice.frame.minX + 1)
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["fixture.copyShortcut"].firstMatch.waitForExistence(timeout: 3))
+        app.buttons["手势"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["完成"].firstMatch.waitForExistence(timeout: 3))
+        app.buttons["完成"].firstMatch.tap()
+        bar.tap()
+        XCTAssertFalse(quick.exists || copy.exists)
+        XCTAssertGreaterThan(bar.frame.midY, app.frame.midY - 80)
+        bar.tap()
+        XCTAssertTrue(batch.waitForExistence(timeout: 3))
+        XCTAssertFalse(pointer.exists)
+        device.orientation = .landscapeLeft
+        let files = app.buttons["desktop.files"].firstMatch
+        let picture = app.buttons["desktop.picture"].firstMatch
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width > app.frame.height && !batch.exists && quick.exists && files.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 7), .completed)
+        XCTAssertTrue(picture.isHittable && quick.isHittable && files.isHittable)
+        XCTAssertLessThan(picture.frame.maxX, quick.frame.minX)
+        XCTAssertLessThanOrEqual(quick.frame.maxX, files.frame.minX + 1)
+        XCTAssertFalse(voice.exists || copy.exists)
+        quick.tap()
+        XCTAssertTrue(app.buttons["批量输出"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(pointer.exists)
+    }
+
+    @MainActor
+    func testTabletVoiceAndBatchOnlySendConfirmedText() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--ios15-layout"]
+        app.launch()
+        let voice = app.buttons["desktop.voice"].firstMatch
+        let batch = app.buttons["desktop.batch"].firstMatch
+        let accepted = app.staticTexts["fixture.textAccepted"].firstMatch
+        XCTAssertTrue(voice.waitForExistence(timeout: 8))
+        voice.tap()
+        let confirm = app.buttons["确认发送"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 4))
+        XCTAssertFalse(confirm.isEnabled || app.alerts.firstMatch.exists)
+        app.buttons["关闭"].firstMatch.tap()
+        XCTAssertTrue(batch.waitForExistence(timeout: 4))
+        batch.tap()
+        let draft = app.textViews["desktop.legacyDraft"].firstMatch
+        let send = app.buttons["发送"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 4))
+        draft.typeText("Handy")
+        device.orientation = .landscapeLeft
+        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width > app.frame.height && draft.isHittable && send.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 7), .completed)
+        XCTAssertEqual(draft.value as? String, "Handy")
+        XCTAssertFalse(accepted.exists || app.staticTexts["fixture.events"].exists)
+        if app.keyboards.firstMatch.exists { XCTAssertFalse(app.keyboards.firstMatch.frame.intersects(send.frame)) }
+        send.tap()
+        XCTAssertTrue(accepted.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
     }
 
     @MainActor
@@ -285,7 +419,7 @@ final class TouchUITests: XCTestCase {
         defer { device.orientation = initial == .unknown ? .portrait : initial }
         device.orientation = .portrait
         let app = XCUIApplication()
-        app.launchArguments = legacy ? ["--rates", "--ios15-layout"] : ["--rates"]
+        app.launchArguments = ["--rates", "--compact"] + (legacy ? ["--ios15-layout"] : [])
         app.launch()
         let toolbar = app.buttons["工具栏"].firstMatch
         XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
@@ -450,9 +584,12 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let more = app.buttons["desktop.more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 8))
+        let files = app.buttons["desktop.files"].firstMatch
+        let inBar = files.exists
         for name in ["精细（小）", "醒目（大）", "标准"] {
+            if inBar { XCTAssertTrue(files.isHittable) }
             more.tap()
-            XCTAssertTrue(app.buttons["文件传输"].firstMatch.waitForExistence(timeout: 3))
+            if !inBar { XCTAssertTrue(app.buttons["文件传输"].firstMatch.waitForExistence(timeout: 3)) }
             app.buttons["光标与体感"].firstMatch.tap()
             let sizes = app.buttons["光标大小"].firstMatch
             XCTAssertTrue(sizes.waitForExistence(timeout: 3))
@@ -470,7 +607,7 @@ final class TouchUITests: XCTestCase {
     func testCompactInputShortcutsPreserveDraftAndDoNotStartRecording() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--rates"]
+        app.launchArguments = ["--rates", "--compact"]
         app.launch()
         let toolbar = app.buttons["工具栏"].firstMatch
         let quick = app.buttons["desktop.quickInput"].firstMatch
@@ -523,17 +660,32 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let quick = app.buttons["desktop.quickInput"].firstMatch
         XCTAssertTrue(quick.waitForExistence(timeout: 8))
+        let hasDock = app.buttons["desktop.batch"].firstMatch.exists
         quick.tap()
-        app.buttons["虚拟键盘"].firstMatch.tap()
+        if !hasDock { app.buttons["虚拟键盘"].firstMatch.tap() }
         let live = app.textFields["desktop.directField"].firstMatch
         let finish = app.buttons["desktop.directFinish"].firstMatch
         XCTAssertTrue(live.waitForExistence(timeout: 4))
-        live.tap()
+        if !app.keyboards.firstMatch.exists { live.tap() }
+        #if targetEnvironment(simulator)
+        // A freshly created simulator can cover the input accessory with
+        // the system's one-time QuickPath tutorial. Match that screen only.
+        let tutorial = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Speed up your typing by sliding your finger"
+        )).firstMatch
+        if tutorial.waitForExistence(timeout: 1) {
+            let next = app.buttons["Continue"].firstMatch
+            XCTAssertTrue(next.isHittable)
+            next.tap()
+        }
+        #endif
         let tab = app.buttons["directKey.tab"].firstMatch
         let events = app.staticTexts["fixture.events"].firstMatch
         if !tab.waitForExistence(timeout: 4) && !app.keyboards.firstMatch.exists {
             throw XCTSkip("Software keyboard unavailable. Check the accessory on a device.")
         }
+        let available = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: tab)
+        XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 4), .completed)
         XCTAssertTrue(tab.isHittable)
         XCTAssertFalse(events.exists)
         XCTAssertFalse(quick.exists)
@@ -658,6 +810,18 @@ final class TouchUITests: XCTestCase {
         let request = app.staticTexts["fixture.rate"].firstMatch
         XCTAssertTrue(request.waitForExistence(timeout: 3))
         XCTAssertEqual(request.label, "512")
+        let done = app.buttons["完成"].firstMatch
+        if done.exists && !phone {
+            XCTAssertTrue(presentation.exists)
+            done.tap()
+            XCTAssertTrue(app.buttons["desktop.files"].firstMatch.waitForExistence(timeout: 3))
+            XCTAssertTrue(app.buttons["desktop.pointingMode"].firstMatch.isHittable)
+            XCTAssertTrue(app.buttons["快捷键"].firstMatch.isHittable)
+            XCTAssertTrue(app.buttons["断开"].firstMatch.isHittable)
+            XCTAssertTrue(app.buttons["统计"].firstMatch.isHittable)
+            XCTAssertFalse(rates.exists || app.staticTexts["fixture.events"].exists)
+            return
+        }
         if phone {
             XCUIDevice.shared.orientation = .landscapeLeft
             let landscape = NSPredicate { _, _ in

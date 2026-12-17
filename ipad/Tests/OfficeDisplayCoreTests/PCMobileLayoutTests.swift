@@ -35,6 +35,53 @@ final class PCMobileLayoutTests: XCTestCase {
         }
     }
 
+    func testTabletStageSeparatesTheBarAndRestoresEveryPixelInFullScreen() throws {
+        for (w, h) in [(810, 1080), (820, 1180), (1180, 820), (1080, 810), (1024, 768),
+                       (744, 1092), (744, 520), (1366, 1024), (1024, 1366)] {
+            let size = CGSize(width: w, height: h)
+            let bounds = CGRect(origin: .zero, size: size)
+            for (columns, rows) in [(1920, 1080), (1728, 1117), (1280, 960), (1080, 1920)] {
+                let p = PCMobileStage(size: size, width: columns, height: rows)
+                XCTAssertTrue(p.tablet)
+                XCTAssertEqual(p.media.minY, 48)
+                XCTAssertTrue(bounds.contains(p.media))
+                if w < h, rows < columns {
+                    let deck = try XCTUnwrap(p.portrait)
+                    XCTAssertEqual(deck.media, p.media)
+                    XCTAssertEqual(deck.rows, 2)
+                    XCTAssertGreaterThanOrEqual(deck.keys.height, 112)
+                    XCTAssertGreaterThanOrEqual(deck.pad.height, 118)
+                    XCTAssertEqual(deck.dock.maxY, size.height)
+                } else {
+                    XCTAssertNil(p.portrait)
+                    XCTAssertEqual(p.media.maxY, size.height)
+                }
+                let expanded = PCMobileStage(size: size, width: columns, height: rows, expanded: false)
+                XCTAssertEqual(expanded.media, bounds)
+                XCTAssertNil(expanded.portrait)
+                let browse = PCMobileStage(size: size, width: columns, height: rows, allowPortrait: false)
+                XCTAssertNil(browse.portrait)
+                XCTAssertEqual(browse.media.maxY, size.height)
+                for region in [p.media, expanded.media, browse.media] {
+                    let view = try XCTUnwrap(DesktopViewport(desktopWidth: columns, desktopHeight: rows, in: region))
+                    for (x, y) in [(0, 0), (columns - 1, 0), (0, rows - 1), (columns - 1, rows - 1)] {
+                        let pos = try XCTUnwrap(view.position(x: x, y: y))
+                        XCTAssertTrue(region.contains(pos))
+                        let hit = try XCTUnwrap(view.pixel(at: pos))
+                        XCTAssertEqual(hit.x, x)
+                        XCTAssertEqual(hit.y, y)
+                    }
+                }
+            }
+        }
+        for (w, h) in [(320, 568), (507, 730), (744, 320), (932, 430), (735, 900)] {
+            let size = CGSize(width: w, height: h)
+            let p = PCMobileStage(size: size, width: 1920, height: 1080)
+            XCTAssertFalse(p.tablet)
+            XCTAssertEqual(p.portrait, PCMobilePortrait(size: size, width: 1920, height: 1080))
+        }
+    }
+
     func testDesktopToolbarFitsPortraitLandscapeAndSmallSplitWindows() throws {
         for (width, height) in [(320, 216), (320, 568), (390, 763), (507, 730), (568, 276),
                                 (750, 382), (744, 320), (844, 188), (810, 1080), (1080, 810)] {

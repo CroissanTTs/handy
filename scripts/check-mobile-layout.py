@@ -12,11 +12,26 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--link", action="store_true", help="run synthetic loopback pairing and recovery instead")
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--home-only", action="store_true", help="run the connection layouts only")
+    suite.add_argument("--tablet-only", action="store_true", help="run the tablet session layouts only")
+    parser.add_argument("--home-samples", type=Path,
+                        help="render synthetic home and tablet session views to a new directory inside .tmp")
     args = parser.parse_args()
+    if args.link and (args.home_only or args.tablet_only or args.home_samples):
+        parser.error("run network and layout fixtures separately")
     if sys.platform != "darwin":
         raise SystemExit("Requires Xcode on a Mac")
     os.chdir(ROOT)
     os.nice(15)
+    command = ["--home-only"] if args.home_only else ["--tablet-only"] if args.tablet_only else []
+    if args.home_samples:
+        folder = args.home_samples.absolute()
+        if (folder.resolve() != folder or ROOT/".tmp" not in folder.parents
+                or not folder.parent.is_dir() or folder.exists()):
+            parser.error("choose an unused sample directory under this project's .tmp")
+        folder.mkdir(mode=0o700)
+        command += ["--home-samples", str(folder)]
     sys.path.insert(0, str(ROOT / "scripts/mobile-lab"))
     from build import catalyst
     with catalyst(link=args.link) as binary:
@@ -24,9 +39,11 @@ def main():
             from hidden import run_suite
             run_suite(binary)
             return
-        subprocess.run([binary], check=True, timeout=30)
+        subprocess.run([binary, *command], check=True, timeout=40)
+        if args.home_only or args.tablet_only:
+            return
         # Also exercise the iOS 15 control and file layouts on a newer Catalyst runtime.
-        subprocess.run([binary, "--ios15-layout"], check=True, timeout=30)
+        subprocess.run([binary, "--ios15-layout"], check=True, timeout=40)
 
 
 if __name__ == "__main__":

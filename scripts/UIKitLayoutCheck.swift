@@ -79,18 +79,41 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard PCStrategy.ordered.map(\.title) == ["办公优先", "自动均衡", "视频优先"] else {
             throw Failure(detail: "Keep the Android PC picture choices and order")
         }
+        if !CommandLine.arguments.contains("--home-only") { try checkTabletSessionModes() }
+        if CommandLine.arguments.contains("--tablet-only") {
+            for (w, h) in [(820, 1180), (1180, 820), (810, 1080), (1080, 810), (736, 922), (1024, 768), (1210, 777)] {
+                try measure(CGSize(width: w, height: h), .desktop, production: true,
+                            expectedToolbar: (164, true, true, false))
+            }
+            try checkWorkspaces()
+            print("UIKit tablet sessions passed")
+            return
+        }
         try checkRefreshTiming()
         try checkInvitationAndRouting()
-        for (width, height) in [(320, 568), (390, 763), (507, 730), (744, 320), (810, 1080), (1080, 810)] {
-            try connectionControls(CGSize(width: width, height: height))
+        try checkPointingAndZoom()
+        try checkTabletRows()
+        let homeSizes = [(320, 568), (390, 763), (507, 730), (744, 320), (694, 770), (735, 858), (736, 980), (810, 620), (944, 740),
+                         (810, 1080), (744, 1092), (768, 1024), (820, 1180), (1024, 1366),
+                         (1024, 768), (1080, 810), (1180, 820), (1366, 1024)]
+        for (width, height) in homeSizes {
+            try connectionControls(CGSize(width: CGFloat(width), height: CGFloat(height)))
         }
         try connectionControls(CGSize(width: 320, height: 568), saved: false)
         try connectionControls(CGSize(width: 320, height: 568), category: .extraSmall)
         try connectionControls(CGSize(width: 320, height: 568), category: .extraLarge)
         try connectionControls(CGSize(width: 390, height: 763), category: .accessibilityLarge)
         try connectionControls(CGSize(width: 810, height: 1080), category: .accessibilityLarge)
-        print("UIKit connection and address controls passed at 6 sizes, including first use and 4 text sizes")
-        try checkPointingAndZoom()
+        try connectionControls(CGSize(width: 810, height: 1080), saved: false)
+        try connectionControls(CGSize(width: 810, height: 1080), category: .extraLarge)
+        try connectionControls(CGSize(width: 744, height: 1092), category: .extraLarge)
+        try connectionControls(CGSize(width: 944, height: 740), category: .extraLarge)
+        for (w, h) in [(820, 1180), (1180, 820)] {
+            try connectionControls(CGSize(width: w, height: h), alternateColor: true)
+        }
+        try connectionControls(CGSize(width: 1180, height: 820), category: .extraExtraExtraLarge)
+        print("UIKit connection and address controls passed at \(homeSizes.count) sizes, including first use and 5 text sizes")
+        if CommandLine.arguments.contains("--home-only") { return }
         try checkInterruptedInputMenu()
         try directKeyboard()
         try directPanel()
@@ -99,6 +122,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try fileControls(CGSize(width: width, height: height))
         }
         print("UIKit transfer, selection, read-only roots, withdrawal and recovery passed at 6 sizes")
+        try checkWorkspaces()
         let cases: [(Int, Int, PCMode)] = [
             (320, 480, .desktop), (390, 763, .control), (390, 763, .desktop), (568, 276, .desktop),
             (744, 320, .control), (744, 320, .desktop), (507, 730, .desktop), (834, 1194, .desktop),
@@ -118,8 +142,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let desktopCases: [(Int, Int, CGFloat, Bool, Bool, Bool)] = [
             (750, 382, 164, true, true, true),
             (402, 778, 76, true, true, false),
-            (834, 1153, 164, true, true, true),
-            (1210, 777, 164, true, true, true),
+            (834, 1153, 164, true, true, false),
+            (1210, 777, 164, true, true, false),
             (568, 276, 76, true, true, true),
             (595, 300, 76, true, true, true),
             (596, 300, 76, true, true, true),
@@ -128,8 +152,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             (744, 320, 164, true, true, true),
             (844, 188, 164, true, true, true),
             (844, 390, 164, true, true, true),
-            (810, 1080, 164, true, true, true),
-            (1080, 810, 164, true, true, true),
+            (810, 1080, 164, true, true, false),
+            (1080, 810, 164, true, true, false),
+            (820, 1180, 164, true, true, false),
+            (1180, 820, 164, true, true, false),
+            (736, 922, 164, true, true, false),
+            (1024, 768, 164, true, true, false),
             (320, 568, 44, true, false, false),
             (320, 216, 44, false, false, false),
             (507, 730, 76, true, true, true)
@@ -254,7 +282,16 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         guard let cg = image.cgImage else { throw Failure(detail: "No test desktop") }
         remote.fixtureEvent(.features(features))
+        let historyKey = "Handy.lastSession.v1"
+        guard defaults.object(forKey: historyKey) == nil else {
+            throw Failure(detail: "History must wait until a session is ready")
+        }
+        let started = Date()
         remote.fixtureEvent(.frame(PCFrame(sequence: 1, image: cg, x: 0, y: 0, visible: false)))
+        guard let history = defaults.dictionary(forKey: historyKey) as? [String: Date],
+              history.count == 1, let time = history["simulator.invalid"], time >= started else {
+            throw Failure(detail: "Missing first usable connection time")
+        }
         guard remote.canInput, remote.mobilePointing == .mouse else { throw Failure(detail: "Mouse default") }
         var layoutChanges = 0
         let observing = remote.displayFrames.objectWillChange.sink { layoutChanges += 1 }
@@ -268,6 +305,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.frame = PCFrame(sequence: 64, image: cg, x: 3, y: 2, visible: true)
         remote.frame = PCFrame(sequence: 65, image: cg, x: 3, y: 2, visible: false)
         guard layoutChanges == 3 else { throw Failure(detail: "Pointer show, motion and hide must update once each") }
+        let reopened = Remote(preferences: defaults)
+        guard reopened.lastSessions == history, !reopened.busy else {
+            throw Failure(detail: "Redraw changed last use or reopening made a connection")
+        }
+        defaults.removeObject(forKey: "devices")
+        reopened.refreshSavedHosts()
+        guard reopened.lastSessions.isEmpty, defaults.object(forKey: historyKey) == nil else {
+            throw Failure(detail: "Last connection outlived its saved device")
+        }
+        defaults.set(["simulator.invalid"], forKey: "devices")
+        reopened.refreshSavedHosts()
+        guard reopened.lastSessions.isEmpty else {
+            throw Failure(detail: "A new pairing inherited an earlier device's timestamp")
+        }
         for choice in [MobilePointing.browse, .direct, .mouse] {
             let key = remote.inputGeneration, releases = sink.releases, old = remote.routedInput
             let zoom = DesktopZoom(scale: 2.5, center: CGPoint(x: 0.4, y: 0.45))
@@ -416,21 +467,66 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         return frames
     }
 
+    // Only the isolated UIKit fixture supplies synthetic device names and artwork.
+    private static func sampleComputers(_ now: Date) -> [TabletComputer] {
+        let names = ["工作室主机", "MacBook Pro", "随身笔记本", "iMac"]
+        let kinds: [PCDeviceKind] = [.tower, .pro, .laptop, .imac]
+        return ["studio.invalid", "pro.invalid", "mobile.invalid", "imac.invalid"].enumerated().map { index, host in
+            let row = ComputerRow(host: host, preferred: false, saved: true, nearby: index < 3)
+            let profile = PCDeviceProfile(name: names[index], alias: index == 2 ? "旅行" : nil,
+                                          pending: false, denied: false, share: false, mutual: false)
+            return TabletComputer(row: row, profile: profile, look: PCDeviceLook(kinds[index]),
+                                  lastSession: now.addingTimeInterval(-[30, 4200, 86400, 432000][index]))
+        }
+    }
+
+    private static func checkTabletRows() throws {
+        // The keyboard takes a large portion of a landscape iPad, but it must
+        // not replace the active field with an entirely different form.
+        for (width, height, keyboard, stacked) in [(1080, 810, 392, false), (1024, 1366, 445, true),
+                                                   (810, 1080, 390, true), (1180, 820, 414, false)] {
+            let visible = CGSize(width: width, height: height - keyboard)
+            guard let layout = TabletHomeLayout(visible, largeType: false, bottomInset: CGFloat(keyboard)),
+                  layout.portrait == stacked else {
+                throw Failure(detail: "Keyboard replaced the tablet connection controls at \(visible)")
+            }
+        }
+        let sample = sampleComputers(Date())
+        let pinned = ComputerRow(host: "first.invalid", preferred: true, saved: false, nearby: false)
+        let rows = sample.map(\.row) + [pinned]
+        guard TabletDeviceFilter.allCases.map({ filter in rows.filter(filter.includes).count }) == [5, 4, 1, 3],
+              sample.filter({ $0.matches("旅行") }).map(\.id) == ["mobile.invalid"],
+              sample.filter({ $0.matches("STUDIO.") }).map(\.id) == ["studio.invalid"],
+              sample.filter({ $0.matches("台式") }).map(\.id) == ["studio.invalid"],
+              sample.filter({ $0.matches("随身") }).map(\.id) == ["mobile.invalid"],
+              sample.filter({ $0.matches("") }).count == 4,
+              !sample.contains(where: { $0.matches("unknown") }) else {
+            throw Failure(detail: "Tablet address, alias, model, name or pairing filters")
+        }
+    }
+
     private static func connectionControls(_ size: CGSize, saved: Bool = true,
-                                           category: ContentSizeCategory = .large) throws {
+                                           category: ContentSizeCategory = .large, alternateColor: Bool = false) throws {
         let suite = "HandyConnectionCheck." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
         defer { defaults.removePersistentDomain(forName: suite) }
-        if saved {
+        let reference = size == CGSize(width: 820, height: 1180) || size == CGSize(width: 1180, height: 820)
+        let devices = reference && saved ? sampleComputers(Date()) : []
+        if !devices.isEmpty {
+            defaults.set(devices.map(\.id), forKey: "devices")
+        } else if saved {
             defaults.set("test-desktop-with-a-long-name.invalid", forKey: "preferredHost")
             defaults.set(["another.invalid"], forKey: "devices")
         }
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
+        let dark = (size.width > size.height) != alternateColor
         let overlay = Home(preferences: defaults)
+            .environment(\.tabletSamples, devices)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
             .environment(\.sizeCategory, category)
+            .environment(\.colorScheme, dark ? .dark : .light)
             .environment(\.locale, Locale(identifier: "zh-Hans"))
             .frame(width: size.width, height: size.height)
             .ignoresSafeArea()
@@ -465,10 +561,134 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 throw Failure(detail: "Expected desktop, mouse, files in one row at \(size)")
             }
         }
-        if size.width >= 810, category == .large {
+        if saved, category == .large, [(810, 1080), (820, 1180), (1180, 820), (1080, 810), (507, 730), (390, 763)]
+            .contains(where: { $0.0 == Int(size.width) && $0.1 == Int(size.height) }) {
+            try saveSample(alternateColor ? "alt" : "home", size: size, root: root, container: container)
+        }
+        let tablet = controlFrames("tablet", in: root)
+        let regular = size.width >= 736 && size.height >= 520 &&
+            [.large, .extraLarge].contains(category)
+        if regular {
+            let portrait = size.width <= size.height || size.width < 944
+            guard let rail = tablet["tabletRail"], let picture = tablet["tabletPicture"],
+                  let title = tablet["tabletTitle"], let hero = tablet["tabletHero"],
+                  let submit = frames["homeConnect"], let files = frames["homeFiles"],
+                  let mouse = frames["homeMouse"], let heading = tablet["tabletHeading"],
+                  let filter = tablet["tabletFilter"], let refresh = tablet["tabletRefresh"],
+                  let search = tablet["tabletSearch"], rail.minX < 1, rail.width >= 160, rail.width <= 200,
+                  rail.height >= size.height - 1, heading.minX >= rail.maxX + 16,
+                  hero.minX > rail.maxX, hero.maxX <= size.width - 15,
+                  hero.contains(picture), hero.contains(submit), hero.contains(files),
+                  hero.contains(title), mouse.width >= 67, files.width >= 67,
+                  search.width >= 108, [search, refresh, filter].allSatisfy({ $0.height >= 43.5 }),
+                  search.maxX <= refresh.minX, refresh.maxX <= filter.minX else {
+                throw Failure(detail: "Missing or clipped tablet controls at \(size): \(tablet)")
+            }
+            if !devices.isEmpty {
+                guard let table = tablet["tabletTable"], table.maxY <= size.height - 10,
+                      table.minY >= hero.maxY, table.height >= 360,
+                      (tablet["tabletAddressHeading"] != nil) == !portrait else {
+                    throw Failure(detail: "Expected all four device rows and adaptive columns at \(size): \(tablet)")
+                }
+            }
+            if let address = tablet["tabletAddressHeading"] {
+                guard (0.31...0.42).contains((address.minX - hero.minX) / hero.width) else {
+                    throw Failure(detail: "Landscape address column should follow the name at \(size): \(tablet)")
+                }
+            }
+            if portrait {
+                guard picture.maxY <= title.minY, picture.width >= hero.width * 0.55,
+                      abs(picture.midX - hero.midX) < 2, abs(title.midX - hero.midX) < 2,
+                      abs((submit.minX + files.maxX) / 2 - hero.midX) < 3 else {
+                    throw Failure(detail: "Portrait should center artwork, target and actions at \(size): \(tablet)")
+                }
+            } else {
+                guard picture.minX >= files.maxX, picture.minX >= title.maxX - 1,
+                      picture.width >= hero.width * 0.30, hero.height < size.height * 0.5,
+                      abs(title.minX - submit.minX) < 3 else {
+                    throw Failure(detail: "Landscape should keep actions to the left of artwork at \(size): \(tablet), \(frames)")
+                }
+            }
+        } else if tablet["tabletRail"] != nil {
+            throw Failure(detail: "Rail squeezed the narrow or large-type navigation at \(size)")
+        }
+        if saved, size.width >= 810, category == .large {
             guard ["homeAdd", "homePin", "homeSwitch"].allSatisfy({ (frames[$0]?.width ?? 0) > 70 }) else {
                 throw Failure(detail: "Wide connection controls should show text with their icons at \(size)")
             }
+        }
+    }
+
+    private static func saveSample(_ name: String, size: CGSize, root: UIView, container: UIWindow) throws {
+        guard let flag = CommandLine.arguments.firstIndex(of: "--home-samples") else { return }
+        guard container.isHidden, !container.isKeyWindow, root.window === container else {
+            throw Failure(detail: "Expected only the hidden layout fixture")
+        }
+        let folder = URL(fileURLWithPath: CommandLine.arguments[flag + 1], isDirectory: true)
+        let file = folder.appendingPathComponent("\(name)-\(Int(size.width))x\(Int(size.height)).png")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let bytes = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            root.layer.render(in: context.cgContext)
+        }
+        try bytes.write(to: file, options: .withoutOverwriting)
+    }
+
+    private static func checkWorkspaces() throws {
+        guard FileReview.sizeLabel(0) == "0 B", FileReview.sizeLabel(7) == "7 B",
+              FileReview.sizeLabel(999) == "999 B" else {
+            throw Failure(detail: "Small files must not be rounded down to zero")
+        }
+        for (width, height) in [(820, 1180), (1180, 820), (507, 730)] {
+            let size = CGSize(width: width, height: height)
+            try recipeControls(size)
+            if width > 700 { try fileControls(size) }
+        }
+        print("Tablet shortcuts and file navigation passed")
+    }
+
+    private static func recipeControls(_ size: CGSize) throws {
+        let suite = "HandyRecipeCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No isolated storage") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: defaults)
+        let bounds = CGRect(origin: .zero, size: size)
+        let container = UIWindow(frame: bounds)
+        let overlay = ComputerPanelContent(page: .shortcuts, remote: remote, close: {})
+            .defaultAppStorage(defaults)
+            .environment(\.sizeCategory, .large)
+            .environment(\.colorScheme, size.width > size.height ? .dark : .light)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .frame(width: size.width, height: size.height)
+            .ignoresSafeArea()
+        let host = UIHostingController(rootView: overlay)
+        guard let root = host.view else { throw Failure(detail: "No shortcut editor") }
+        root.frame = bounds
+        container.rootViewController = host
+        if root.superview == nil { container.addSubview(root) }
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer {
+            host.beginAppearanceTransition(false, animated: false)
+            host.endAppearanceTransition()
+            root.removeFromSuperview()
+            container.rootViewController = nil
+        }
+        let frames = controlFrames("recipe", in: root)
+        guard let name = frames["recipeName"], let macro = frames["recipeEditor"],
+              frames["recipeExecute"] == nil, !remote.busy, !remote.ready, name.maxY <= macro.minY,
+              bounds.contains(name), bounds.contains(macro), macro.height >= 90 else {
+            throw Failure(detail: "Expected an offline editor at \(size): \(frames)")
+        }
+        if size.width >= 736 {
+            guard let rail = frames["recipeRail"], let add = frames["recipeAdd"],
+                  add.height >= 43.5, rail.contains(add), rail.width >= 164,
+                  rail.maxX <= name.minX, rail.maxX <= macro.minX else {
+                throw Failure(detail: "Shortcut sidebar at \(size): \(frames)")
+            }
+            try saveSample("shortcuts", size: size, root: root, container: container)
+        } else if frames["recipeRail"] != nil {
+            throw Failure(detail: "Split view needs the compact editor")
         }
     }
 
@@ -478,6 +698,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let peer = FileFixture()
         let target = FileTarget(address: "测试电脑 · 合成的长设备名称", client: peer)
         let overlay = FileBrowser(target: target)
+            .environment(\.colorScheme, size.width > size.height ? .dark : .light)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
             .environment(\.locale, Locale(identifier: "zh-Hans"))
@@ -515,6 +736,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         try check(["fileSelect", "fileUpload", "fileRefresh", "fileLocations"])
+        let sidebar = controlFrames("tabletFile", in: root)
+        if size.width >= 736 && size.height >= 520 {
+            let items = controlFrames("file", in: root)
+            guard let rail = sidebar["tabletFileRail"], rail.width >= 156,
+                  let location = sidebar["tabletFileRoot"], location.height >= 43.5,
+                  rail.contains(location), items.values.allSatisfy({ $0.minX >= rail.maxX - 1 && $0.height >= 43.5 }) else {
+                throw Failure(detail: "File sidebar clipped controls at \(size): \(sidebar), \(items)")
+            }
+            if size.width == 820 || size.width == 1180 {
+                try saveSample("files", size: size, root: root, container: container)
+            }
+        } else if sidebar["tabletFileRail"] != nil {
+            throw Failure(detail: "File sidebar in compact window")
+        }
         target.model.beginSelection()
         target.model.togglePage()
         guard target.model.selection.items.count == 2 else { throw Failure(detail: "File listing failed") }
@@ -732,9 +967,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit one direct editor survived 7 keyboard inset and rotation layouts")
     }
 
-    static func sampleCorner(in root: UIView) -> (area: CGRect, rgb: [UInt8], x: Int, y: Int)? {
+    static func sampleCorner(in root: UIView, expanded: Bool = true) -> (area: CGRect, rgb: [UInt8], x: Int, y: Int)? {
         let bounds = root.bounds
-        let media = PCMobilePortrait(size: bounds.size, width: 1920, height: 1080)?.media ?? bounds
+        let media = PCMobileStage(size: bounds.size, width: 1920, height: 1080, expanded: expanded).media
         guard root.window?.isHidden == true, root.window?.isKeyWindow == false,
               let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: media),
               let point = viewport.position(x: 32, y: 32),
@@ -761,9 +996,103 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
+    private static func checkTabletSessionModes() throws {
+        for mac in [true, false] {
+            let keys = RemoteShortcut.tablet(mac: mac)
+            let prefix = mac ? 91 : 17
+            guard keys.map(\.id) == ["copy", "paste", "undo", "selectAll", "save", "switch"],
+                  keys.map(\.keys) == [[prefix, 67], [prefix, 86], [prefix, 90], [prefix, 65],
+                                       [prefix, 83], [mac ? 91 : 18, 9]] else {
+                throw Failure(detail: "Wrong tablet shortcuts or modifier")
+            }
+        }
+        for (w, h) in [(820, 1180), (1180, 820), (736, 520)] {
+            try measure(CGSize(width: w, height: h), .desktop, production: true,
+                        expectedToolbar: (164, true, true, false), collapsed: true)
+        }
+    }
+
+    private static func verifyTabletBar(_ size: CGSize, root: UIView, frames: [String: CGRect],
+                                        plan: PCMobilePortrait?) throws {
+        let bounds = CGRect(origin: .zero, size: size)
+        let order = ["disconnect", "statusButton", "picture", "pointingMode", "shortcuts"] +
+            (plan == nil ? ["quickInput"] : []) + ["tabletFiles", "more", "collapse"]
+        guard let pane = frames["panel"], pane.minY == 0, abs(pane.width - size.width) < 1,
+              pane.height == 48, frames["keyboard"] == nil, frames["sender"] == nil,
+              frames["clipboard"] == nil, frames["tabletName"] != nil else {
+            throw Failure(detail: "Expected a full-width tablet session header at \(size): \(frames)")
+        }
+        var end: CGFloat = 0
+        for name in order {
+            guard let item = frames[name], item.minX >= end - 1,
+                  item.width >= 43.5, item.height >= 43.5, pane.insetBy(dx: -1, dy: -1).contains(item),
+                  !(root.hitTest(CGPoint(x: item.midX, y: item.midY), with: nil) is TouchCanvas) else {
+                throw Failure(detail: "Tablet tool \(name) missed in \(size): \(frames)")
+            }
+            end = item.maxX
+        }
+        if let plan {
+            for name in ["tabletGestures", "tabletAll"] {
+                if let item = frames[name] {
+                    guard item.height >= 43.5, item.width >= 43.5,
+                          !(root.hitTest(CGPoint(x: item.midX, y: item.midY), with: nil) is TouchCanvas) else {
+                        throw Failure(detail: "Tablet tool passes through to the desktop: \(name)")
+                    }
+                }
+            }
+            guard frames["portrait.selectAll"] != nil, frames["portrait.switch"] != nil else {
+                throw Failure(detail: "Tablet quick keys must include Select All and Switch Window")
+            }
+            end = 0
+            for name in ["quickInput", "tabletBatch", "tabletVoice"] {
+                guard let item = frames[name], item.minX >= end - 1,
+                      item.width >= 84, item.height >= 43.5, plan.dock.insetBy(dx: -1, dy: -1).contains(item),
+                      !(root.hitTest(CGPoint(x: item.midX, y: item.midY), with: nil) is TouchCanvas) else {
+                    throw Failure(detail: "Tablet dock button \(name) overlaps the gesture area at \(size)")
+                }
+                end = item.maxX
+            }
+        } else if frames["tabletBatch"] != nil || frames["tabletVoice"] != nil {
+            throw Failure(detail: "Portrait dock covered video")
+        }
+        guard bounds.contains(pane) else { throw Failure(detail: "Tablet header outside window") }
+    }
+
+    // A synthetic slate makes overscan and black bars visible. It is only
+    // drawn for the optional local preview, never during a connection.
+    private static func sampleSlate(_ context: UIGraphicsImageRendererContext) {
+        let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        UIColor(red: 0.09, green: 0.14, blue: 0.19, alpha: 1).setFill()
+        context.fill(bounds)
+        let grid = UIBezierPath()
+        for x in stride(from: CGFloat(0), through: 1920, by: 120) {
+            grid.move(to: CGPoint(x: x, y: 0))
+            grid.addLine(to: CGPoint(x: x, y: 1080))
+        }
+        for y in stride(from: CGFloat(0), through: 1080, by: 120) {
+            grid.move(to: CGPoint(x: 0, y: y))
+            grid.addLine(to: CGPoint(x: 1920, y: y))
+        }
+        UIColor.white.withAlphaComponent(0.1).setStroke()
+        grid.lineWidth = 2
+        grid.stroke()
+        UIColor(red: 1, green: 0.7, blue: 0.38, alpha: 1).setStroke()
+        let edge = UIBezierPath(rect: bounds.insetBy(dx: 4, dy: 4))
+        edge.lineWidth = 6
+        edge.stroke()
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        for (title, y, height) in [("合成桌面   1920 × 1080", 466, 58), ("仅检查布局，读数为示例", 558, 36)] {
+            (title as NSString).draw(in: CGRect(x: 80, y: y, width: 1760, height: 90), withAttributes: [
+                .font: UIFont.systemFont(ofSize: CGFloat(height), weight: .medium),
+                .foregroundColor: UIColor.white, .paragraphStyle: style
+            ])
+        }
+    }
+
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
                                 expectedToolbar: (status: CGFloat, keys: Bool, picture: Bool, clipboard: Bool)? = nil,
-                                category: ContentSizeCategory = .large) throws {
+                                category: ContentSizeCategory = .large, collapsed: Bool = false) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let suite = "HandyLayoutCheck." + UUID().uuidString
@@ -784,6 +1113,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 UIColor.darkGray.setFill()
                 context.fill(CGRect(origin: .zero, size: frameSize))
                 if expectedToolbar != nil {
+                    if CommandLine.arguments.contains("--home-samples"), size.width >= 736, size.height >= 520 {
+                        sampleSlate(context)
+                    }
                     UIColor.blue.setFill()
                     context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
                 }
@@ -808,7 +1140,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         remote.metrics = metrics
         remote.ready = true
-        let overlay = Desktop(remote: remote, checkMobileLayout: !production)
+        let overlay = Desktop(remote: remote, expanded: !collapsed, checkMobileLayout: !production)
+            .environment(\.colorScheme, size.width > size.height ? .dark : .light)
             .environment(\.sizeCategory, category)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
@@ -855,9 +1188,31 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             node.subviews.forEach(collect)
         }
         collect(root)
+        if collapsed {
+            guard let handle = frames["collapse"], PCMobileStage.handle(in: size) == handle,
+                  frames["toolbar"] == nil, frames["quickInput"] == nil, frames["portraitPad"] == nil,
+                  let canvas = canvases.first, canvas.convert(canvas.bounds, to: root) == bounds,
+                  !(root.hitTest(CGPoint(x: handle.midX, y: handle.midY), with: nil) is TouchCanvas),
+                  let sample = sampleCorner(in: root, expanded: false), sample.rgb[2] > 155,
+                  sample.rgb[0] < 95, sample.rgb[1] < 95 else {
+                throw Failure(detail: "Full screen must restore video and reserve the handle at \(size): \(frames)")
+            }
+            return
+        }
         if expectedToolbar != nil {
             guard let panel = frames["panel"], canvases.count == 1 else { throw Failure(detail: "No desktop") }
-            if let plan = PCMobilePortrait(size: size, width: 1920, height: 1080) {
+            let stage = PCMobileStage(size: size, width: 1920, height: 1080)
+            if stage.tablet {
+                guard let canvas = canvases.first, canvas.convert(canvas.bounds, to: root).minY == 48,
+                      (canvas.media ?? canvas.bounds).offsetBy(dx: 0, dy: 48) == stage.media else {
+                    throw Failure(detail: "Tablet input and video use different coordinates at \(size)")
+                }
+                if size == CGSize(width: 820, height: 1180) || size == CGSize(width: 1180, height: 820) {
+                    try saveSample("session", size: size, root: root, container: container)
+                }
+                try verifyTabletBar(size, root: root, frames: frames, plan: stage.portrait)
+            }
+            if let plan = stage.portrait {
                 guard let pad = frames["portraitPad"], plan.pad.insetBy(dx: -1, dy: -1).contains(pad),
                       pad.height >= 82, let tile = frames["portrait.copy"],
                       plan.keys.insetBy(dx: -1, dy: -1).contains(tile),
@@ -944,6 +1299,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         if category != .large { return }
         if let expectedToolbar {
+            if size.width >= 736 && size.height >= 520 {
+                guard expectedToolbar.keys, expectedToolbar.picture, !expectedToolbar.clipboard,
+                      canvases.first?.relativeTouches == true else {
+                    throw Failure(detail: "Missing tablet relative input")
+                }
+                return
+            }
             let failure = Failure(detail: "Desktop controls \(size) \(frames)")
             let limit = bounds.insetBy(dx: -1, dy: -1)
             guard let pane = frames["panel"], pane.height <= 48, limit.contains(pane),

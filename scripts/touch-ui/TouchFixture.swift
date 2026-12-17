@@ -114,7 +114,8 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
     @Published private(set) var copied = false
     private var shortcut: [PCInput] = []
     func input(_ value: PCInput) {
-        if CommandLine.arguments.contains("--portrait-keys"), case .key = value {
+        if CommandLine.arguments.contains("--portrait-keys") || CommandLine.arguments.contains("--tablet-keys"),
+           case .key = value {
             let modifier = CommandLine.arguments.contains("--mac-peer") ? 91 : 17
             shortcut.append(value)
             copied = shortcut == [.key(modifier, true), .key(67, true), .key(67, false), .key(modifier, false)]
@@ -151,12 +152,14 @@ private struct RateFixture: View {
     private let resize = CommandLine.arguments.contains("--input-sizes")
     private let shortWindow = CommandLine.arguments.contains("--short-toolbar")
     private let portrait = CommandLine.arguments.contains("--portrait-keys")
+    // Keep a split-view-sized desktop while the enclosing iPad rotates.
+    private let compact = CommandLine.arguments.contains("--compact")
     @State private var narrow = true
 
     private var desktop: some View {
         Desktop(remote: remote)
             .frame(width: portrait ? 320 : nil, height: portrait ? 568 : nil)
-            .frame(maxWidth: shortWindow ? 650 : nil, maxHeight: shortWindow ? 320 : nil)
+            .frame(maxWidth: shortWindow ? 650 : (compact ? 690 : nil), maxHeight: shortWindow ? 320 : nil)
             .frame(width: resize && narrow ? 320 : nil, height: resize && narrow ? 216 : nil)
             .frame(maxWidth: resize ? .infinity : nil, maxHeight: resize ? .infinity : nil)
             .overlay(alignment: .top) {

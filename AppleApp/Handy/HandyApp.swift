@@ -93,6 +93,33 @@ struct HandyNavigation<Content: View>: View {
 extension View {
     func handyPanel(_ radius: CGFloat) -> some View { modifier(HandyPanel(radius: radius)) }
 
+    /// Keep the session mounted and the workspace state intact while resizing
+    /// an iPad window. A standard form sheet is too narrow for both columns.
+    @ViewBuilder func handyWorkspace<Item: Identifiable, Page: View>(
+        item: Binding<Item?>, @ViewBuilder page: @escaping (Item) -> Page
+    ) -> some View {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad || UIDevice.current.userInterfaceIdiom == .mac {
+            self.allowsHitTesting(item.wrappedValue == nil)
+                .accessibilityHidden(item.wrappedValue != nil)
+                .overlay {
+                    if let current = item.wrappedValue {
+                        page(current)
+                            .id(current.id)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+                            .accessibilityAddTraits(.isModal)
+                            .accessibilityAction(.escape) { item.wrappedValue = nil }
+                    }
+                }
+        } else {
+            sheet(item: item, content: page)
+        }
+        #else
+        sheet(item: item, content: page)
+        #endif
+    }
+
     @ViewBuilder func handyHelp(_ hint: String) -> some View {
         if #available(iOS 16, macCatalyst 16, *) {
             help(hint)
@@ -153,13 +180,18 @@ struct Home: View {
             client
             #endif
         }
-        .sheet(item: $panel) { page in
+        .handyWorkspace(item: $panel) { page in
             ComputerPanelContent(page: page, remote: remote, close: { panel = nil })
         }
         .sheet(isPresented: $adding) {
             DeviceSetup(use: remote.useInvitation, select: remote.useNearby)
         }
-        .sheet(item: $remote.fileTarget) { FileBrowser(target: $0) }
+        .handyWorkspace(item: $remote.fileTarget) { target in
+            FileBrowser(target: target) {
+                guard remote.fileTarget?.id == target.id else { return }
+                remote.fileTarget = nil
+            }
+        }
         .sheet(item: $trial) { target in
             TrialConfirmation(target: target, cancel: { trial = nil }) { publishLocally in
                 trial = nil
@@ -1158,7 +1190,7 @@ struct Desktop: View {
     @State private var draftRequest: UUID?
     @FocusState private var draftFocused: Bool
     #endif
-    @State private var expanded = true
+    @State var expanded = true
     @State private var stats = false
     @State private var pad = false
     @State private var stretch = false
@@ -1190,30 +1222,31 @@ struct Desktop: View {
     }
 
     #if os(iOS)
-    private func portraitLayout(_ size: CGSize) -> PCMobilePortrait? {
-        guard expanded, !stats, !pad, !showDraft, !draftFocused, textSize <= .extraLarge,
-              !stretch, !remote.isTemporary, remote.canInput, remote.mode == .desktop,
-              remote.mobilePointing == .mouse, remote.fileTarget == nil, remote.actionToken == nil,
+    private func mobileStage(_ size: CGSize) -> PCMobileStage? {
+        guard !stats, !pad, !showDraft, !draftFocused, textSize <= .extraLarge, !remote.isTemporary,
+              remote.canInput, remote.mode == .desktop, remote.fileTarget == nil, remote.actionToken == nil,
               let image = remote.frame?.image else { return nil }
-        return PCMobilePortrait(size: size, width: image.width, height: image.height)
+        return PCMobileStage(size: size, width: image.width, height: image.height, expanded: expanded,
+                             allowPortrait: !stretch && remote.mobilePointing == .mouse)
     }
     #endif
 
     private var content: some View {
         #if os(iOS)
-        GeometryReader { area in desktop(portrait: portraitLayout(area.size)) }
+        GeometryReader { area in desktop(stage: mobileStage(area.size)) }
         #else
-        desktop(portrait: nil)
+        desktop(stage: nil)
         #endif
     }
 
-    private func desktop(portrait: PCMobilePortrait?) -> some View {
-        ZStack(alignment: .topTrailing) {
+    private func desktop(stage: PCMobileStage?) -> some View {
+        let portrait = stage?.portrait
+        return ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
                 LiveDesktop(frames: remote.displayFrames, stretch: stretch, zoom: remote.desktopZoom,
                             pointerSize: remote.pointerSize)
                 #if os(iOS)
-                .padding(.top, portrait?.media.minY ?? 0)
+                .padding(.top, stage?.media.minY ?? 0)
                 .padding(.bottom, portrait.map { $0.dock.maxY - $0.media.maxY } ?? 0)
                 .background(Color.black)
                 #endif
@@ -1238,17 +1271,21 @@ struct Desktop: View {
                     let generation = remote.inputGeneration
                     if remote.mobilePointing == .browse {
                         LocalZoomSurface(width: frame.image.width, height: frame.image.height,
-                                         stretch: stretch, zoom: remote.desktopZoom) { zoom in
+                                         stretch: stretch, zoom: remote.desktopZoom,
+                                         reservedTouches: stage?.reservedTouches) { zoom in
                             remote.zoomFromTouch(zoom, generation: generation)
                         }
+                        .padding(.top, stage?.media.minY ?? 0)
                         .id(generation)
                         .accessibilityLabel("本机浏览，单指平移，双指缩放")
                     } else {
                         let mouse = remote.mobilePointing == .mouse
                         MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch),
-                                           zoom: remote.desktopZoom, relativeTouches: mouse, media: portrait?.media,
+                                           zoom: remote.desktopZoom, relativeTouches: mouse, media: stage?.touchMedia,
+                                           reservedTouches: stage?.reservedTouches,
                                            zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
                                            send: remote.routedInput)
+                            .padding(.top, stage?.touchTop ?? 0)
                             .padding(.bottom, portrait.map { $0.dock.maxY - $0.keys.minY } ?? 0)
                             .id(generation)
                             .accessibilityLabel(mouse ? "鼠标，单指移动，按稳再拖动，双指轻点右击或滚动，捏合缩放" :
@@ -1278,7 +1315,7 @@ struct Desktop: View {
                 MobileControls(remote: remote, stretch: $stretch, statistics: { statistics }, textSender: { textSender },
                                focusDraft: { draftRequest = $0 }, editingDraft: draftFocused,
                                expanded: $expanded, showStatistics: $stats, showPad: $pad,
-                               showDraft: $showDraft, portrait: portrait)
+                               showDraft: $showDraft, portrait: portrait, tabletBar: stage?.tablet == true)
             } else {
                 Color.clear.allowsHitTesting(false)
                     .task {

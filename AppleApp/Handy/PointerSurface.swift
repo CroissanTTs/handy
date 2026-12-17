@@ -101,6 +101,7 @@ struct LocalZoomSurface: UIViewRepresentable {
     let width, height: Int
     let stretch: Bool
     let zoom: DesktopZoom
+    var reservedTouches: CGRect? = nil
     let change: (DesktopZoom) -> Void
 
     func makeUIView(context: Context) -> LocalZoomCanvas { LocalZoomCanvas(self) }
@@ -127,6 +128,10 @@ final class LocalZoomCanvas: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        model.reservedTouches?.contains(point) != true && super.point(inside: point, with: event)
+    }
 
     func configure(_ next: LocalZoomSurface) {
         if model.width != next.width || model.height != next.height ||
@@ -182,18 +187,21 @@ struct MobileTouchSurface: UIViewRepresentable {
     var zoom = DesktopZoom()
     var relativeTouches = false
     var media: CGRect?
+    var reservedTouches: CGRect? = nil
     var zoomChanged: ((DesktopZoom) -> Void)?
     let send: (PCInput) -> Void
 
     func makeUIView(context: Context) -> TouchCanvas {
         let canvas = TouchCanvas(surface: surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
         canvas.media = media
+        canvas.reservedTouches = reservedTouches
         canvas.zoomChanged = zoomChanged
         return canvas
     }
 
     func updateUIView(_ view: TouchCanvas, context: Context) {
         view.media = media
+        view.reservedTouches = reservedTouches
         view.zoomChanged = zoomChanged
         view.configure(surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
     }
@@ -210,6 +218,12 @@ final class TouchCanvas: UIView {
     // Portrait has a separate gesture area below the image. Hardware mouse
     // coordinates and pinch anchors still use the image's actual rectangle.
     var media: CGRect? { didSet { if media != oldValue { resetMapping() } } }
+    var reservedTouches: CGRect? { didSet { if reservedTouches != oldValue { cancel() } } }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        reservedTouches?.contains(point) != true && super.point(inside: point, with: event)
+    }
+
     var zoomChanged: ((DesktopZoom) -> Void)?
     private var pad: PCFullScreenPad?
     private var holdTimer: Task<Void, Never>?

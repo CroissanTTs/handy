@@ -1,5 +1,39 @@
 import Foundation
 
+/// Video, touch mapping and the synthetic probe share one safe-area rectangle.
+/// On a tablet the expanded header gets its own band. Collapsing it gives
+/// those pixels back to the desktop without changing the host resolution.
+public struct PCMobileStage: Equatable {
+    public static let headerHeight: CGFloat = 48
+    public let tablet: Bool
+    public let media: CGRect
+    public let portrait: PCMobilePortrait?
+
+    /// The UIKit touch surface starts below the tablet header. Other input
+    /// regions use these local coordinates, including hardware pointer events.
+    public var touchTop: CGFloat { tablet ? media.minY : 0 }
+    public var touchMedia: CGRect? { portrait?.media.offsetBy(dx: 0, dy: -touchTop) }
+    public var reservedTouches: CGRect? {
+        guard tablet else { return nil }
+        if touchTop == 0 { return Self.handle(in: media.size) }
+        guard let deck = portrait else { return nil }
+        return CGRect(x: 0, y: deck.details.minY - touchTop, width: media.width,
+                      height: deck.details.height + (deck.pad.height >= 184 ? 54 : 0))
+    }
+
+    public static func handle(in size: CGSize) -> CGRect {
+        CGRect(x: size.width - 44, y: (size.height - 60) / 2, width: 44, height: 60)
+    }
+
+    public init(size: CGSize, width: Int, height: Int, expanded: Bool = true, allowPortrait: Bool = true) {
+        tablet = size.width >= 736 && size.height >= 520
+        let top: CGFloat = expanded && tablet ? Self.headerHeight : 0
+        portrait = expanded && allowPortrait ?
+            PCMobilePortrait(size: size, width: width, height: height, tablet: tablet) : nil
+        media = portrait?.media ?? CGRect(x: 0, y: top, width: size.width, height: size.height - top)
+    }
+}
+
 /// Android RC 2 portrait layout in safe-area points. Only the spare space
 /// below the width-fitted desktop is available for shortcuts and gestures.
 public struct PCMobilePortrait: Equatable {
@@ -7,7 +41,12 @@ public struct PCMobilePortrait: Equatable {
     public let rows: Int
 
     public init?(size: CGSize, width: Int, height: Int) {
-        let top: CGFloat = 64, meter: CGFloat = 44, footer: CGFloat = 70
+        self.init(size: size, width: width, height: height, tablet: false)
+    }
+
+    fileprivate init?(size: CGSize, width: Int, height: Int, tablet: Bool) {
+        let top: CGFloat = tablet ? PCMobileStage.headerHeight : 64
+        let meter: CGFloat = tablet ? 42 : 44, footer: CGFloat = tablet ? 60 : 70
         guard size.width.isFinite, size.height.isFinite, size.width >= 280,
               size.width < size.height - top, (1...4096).contains(width), (1...4096).contains(height)
         else { return nil }
@@ -15,7 +54,7 @@ public struct PCMobilePortrait: Equatable {
         let available = size.height - top - h - meter - footer
         guard available >= 58 + 84 else { return nil }
         rows = available >= 130 + 118 ? 2 : 1
-        let strip: CGFloat = rows == 2 ? 130 : 58
+        let strip: CGFloat = rows == 1 ? 58 : tablet ? min(208, max(130, available - 226)) : 130
         func band(_ y: CGFloat, _ length: CGFloat) -> CGRect {
             CGRect(x: 0, y: y, width: size.width, height: length)
         }

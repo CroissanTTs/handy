@@ -4,6 +4,11 @@ import SwiftUI
 /// A review never starts a transfer. The parent checks its listing token
 /// again after this sheet and the system picker have both been dismissed.
 struct FileReview: Identifiable {
+    static func sizeLabel(_ value: Int64) -> String {
+        if value < 1000 { return "\(value) B" }
+        return ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+    }
+
     enum Kind {
         case upload([URL])
         case download
@@ -51,7 +56,7 @@ struct FileReviewSheet: View {
                         ForEach(selected) { item in
                             HStack {
                                 detail(item.entry.name, sub: item.location.displayPath + " · " +
-                                       ByteCountFormatter.string(fromByteCount: item.entry.size, countStyle: .file))
+                                       FileReview.sizeLabel(item.entry.size))
                                 Spacer(minLength: 4)
                                 Button { model.removeSelected(id: item.id) } label: {
                                     Image(systemName: "minus.circle").frame(minWidth: 44, minHeight: 44)

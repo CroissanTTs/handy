@@ -27,10 +27,7 @@ struct ComputerPanelContent: View {
             if page == .settings {
                 settings
             } else {
-                ScrollView {
-                    RemoteActions(remote: remote, token: editorID, onClose: close, editingOnly: true)
-                        .padding(20)
-                }
+                RemoteActions(remote: remote, token: editorID, onClose: close, editingOnly: true)
             }
         }
         .background(palette.canvas).tint(palette.accent)
@@ -125,6 +122,10 @@ struct ComputerHome<Status: View>: View {
     @State private var tileHelp = false
     private let stacked = false
     #else
+    #if HANDY_ENTRY_CHECK
+    @Environment(\.tabletSamples) private var tabletSamples
+    #endif
+    @State private var tabletFilter = TabletDeviceFilter.all
     @Environment(\.dynamicTypeSize) private var type
     private var stacked: Bool { type > .xLarge }
     #endif
@@ -138,26 +139,31 @@ struct ComputerHome<Status: View>: View {
     var body: some View {
         GeometryReader { geo in
             #if os(iOS)
-            let sidebar = geo.size.width >= 940 && geo.size.height >= 540 && !stacked
-            let tabBar = !sidebar && geo.size.height >= 535 && !stacked
-            let inset: CGFloat = sidebar ? 184 : 0
+            let tablet = TabletHomeLayout(geo.size, largeType: stacked, bottomInset: geo.safeAreaInsets.bottom)
+            let tabBar = tablet == nil && geo.size.height >= 535 && !stacked
+            let inset = tablet?.railWidth ?? 0
+            let margin: CGFloat = tablet?.margin ?? (geo.size.width > 670 ? 28 : 14)
             #else
             let inset: CGFloat = 0
+            let margin: CGFloat = geo.size.width > 670 ? 28 : 14
             #endif
             let width = geo.size.width - inset
             let compact = geo.size.height < 535 || stacked
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment: .leading, spacing: compact ? 10 : 18) {
-                        heading(wide: width >= 650, short: compact).id("top")
-                        if remote.certificateChange != nil { statusBlock }
-                        destination(width: width, short: compact)
-                        directory(wide: width >= 650) {
-                            reader.scrollTo("top", anchor: .top)
+                        #if os(iOS)
+                        if let tablet {
+                            tabletHome(tablet, top: { reader.scrollTo("top", anchor: .top) },
+                                       reveal: { reader.scrollTo("tablet.list", anchor: .top) })
+                        } else {
+                            standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
                         }
-                        if remote.certificateChange == nil { statusBlock }
+                        #else
+                        standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
+                        #endif
                     }
-                    .padding(.horizontal, width > 670 ? 28 : 14).padding(.vertical, compact ? 8 : 14)
+                    .padding(.horizontal, margin).padding(.vertical, compact ? 8 : 14)
                     .frame(maxWidth: 1160, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
@@ -167,7 +173,11 @@ struct ComputerHome<Status: View>: View {
                     if tabBar { navigation(vertical: false) { reader.scrollTo("top", anchor: .top) } }
                 }
                 .overlay(alignment: .leading) {
-                    if sidebar { navigation(vertical: true) { reader.scrollTo("top", anchor: .top) } }
+                    if let tablet {
+                        navigation(vertical: true, railWidth: tablet.railWidth) {
+                            reader.scrollTo("top", anchor: .top)
+                        }
+                    }
                 }
                 #endif
             }
@@ -175,7 +185,9 @@ struct ComputerHome<Status: View>: View {
         .background(palette.canvas).tint(palette.accent)
         .foregroundStyle(palette.ink)
         .onDisappear { search.stop() }
+        #if !(HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst))
         .task { await book.refresh() }
+        #endif
         .sheet(item: $nameEditor) { DeviceNameEditor(selection: $0, service: book.service) }
         #if os(macOS)
         .alert("暂时无法并排显示", isPresented: $tileHelp) {
@@ -184,6 +196,14 @@ struct ComputerHome<Status: View>: View {
             Text("请打开至少两个已连接的窗口，退出全屏并关闭弹窗。")
         }
         #endif
+    }
+
+    @ViewBuilder private func standardHome(width: CGFloat, compact: Bool, top: @escaping () -> Void) -> some View {
+        heading(wide: width >= 650, short: compact).id("top")
+        if remote.certificateChange != nil { statusBlock }
+        destination(width: width, short: compact)
+        directory(wide: width >= 650, top: top)
+        if remote.certificateChange == nil { statusBlock }
     }
 
     private var statusBlock: some View {
@@ -268,14 +288,7 @@ struct ComputerHome<Status: View>: View {
                     }
                     #endif
                     address(wide: wide)
-                    if remote.invitation != nil {
-                        HStack {
-                            Label("将核对二维码证书", systemImage: "qrcode")
-                            Spacer()
-                            Button("取消二维码") { remote.clearInvitation() }.buttonStyle(.borderless)
-                        }
-                        .font(.caption)
-                    }
+                    invitationNotice
                     if let look {
                         Text("上次连接 · " + look.kind.title).font(.caption).foregroundStyle(palette.muted)
                     }
@@ -287,27 +300,42 @@ struct ComputerHome<Status: View>: View {
                 DeviceIllustration(look: look, width: pictureWidth)
                 #endif
             }
-            if remote.supportsDirect {
-                Toggle("为此地址优先直连", isOn: $remote.preferDirect)
-                    .accessibilityIdentifier("connection.preferDirect")
-                    .handyHelp("换地址或退出后清除。直连失败时系统仍可能使用代理。")
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #endif
-            }
-            if remote.preferDirect && remote.supportsDirect {
-                Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
-                    .font(.caption).foregroundStyle(palette.muted)
-            }
-            if !remote.diagnostics.isEmpty && remote.certificateChange == nil {
-                Text(remote.status).font(.callout).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
-            }
+            routeOptions
         }
         .padding(.horizontal, width >= 700 ? 22 : 12)
         .padding(.vertical, short ? 8 : 16)
         .frame(maxWidth: .infinity)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(palette.border))
+    }
+
+    @ViewBuilder private var invitationNotice: some View {
+        if remote.invitation != nil {
+            HStack {
+                Label("将核对二维码证书", systemImage: "qrcode")
+                Spacer()
+                Button("取消二维码") { remote.clearInvitation() }.buttonStyle(.borderless)
+            }
+            .font(.caption)
+        }
+    }
+
+    @ViewBuilder private var routeOptions: some View {
+        if remote.supportsDirect {
+            Toggle("为此地址优先直连", isOn: $remote.preferDirect)
+                .accessibilityIdentifier("connection.preferDirect")
+                .handyHelp("换地址或退出后清除。直连失败时系统仍可能使用代理。")
+                #if os(macOS)
+                .toggleStyle(.checkbox)
+                #endif
+        }
+        if remote.preferDirect && remote.supportsDirect {
+            Text("仅对当前地址生效，换地址或退出后清除。直连失败时系统仍可能使用代理。")
+                .font(.caption).foregroundStyle(palette.muted)
+        }
+        if !remote.diagnostics.isEmpty && remote.certificateChange == nil {
+            Text(remote.status).font(.callout).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func address(wide: Bool) -> some View {
@@ -448,7 +476,36 @@ struct ComputerHome<Status: View>: View {
         .measuredForLayoutCheck("homeFiles")
     }
 
-    private func navigation(vertical: Bool, top: @escaping () -> Void) -> some View {
+    @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout, top: @escaping () -> Void,
+                                         reveal: @escaping () -> Void) -> some View {
+        let computers = rows.map { row in
+            #if HANDY_ENTRY_CHECK
+            if let sample = tabletSamples.first(where: { $0.id == row.host }) { return sample }
+            #endif
+            return TabletComputer(row: row, profile: row.saved ? book.profile(.host(row.host)) : .empty,
+                           look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host])
+        }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter { term.isEmpty || $0.matches(term) } : []
+        TabletHeading(add: add, palette: palette).id("top")
+        if remote.certificateChange != nil { statusBlock }
+        invitationNotice
+        TabletDestination(layout: layout, palette: palette, remote: remote, computers: computers, open: open) {
+            actions(wide: true)
+        }
+        routeOptions
+        TabletDirectory(layout: layout, palette: palette, computers: computers, selected: selected,
+                        search: search, query: $query, filter: $tabletFilter, hasShared: !shared.isEmpty,
+                        toggleSearch: toggleSearch, reveal: reveal, choose: { remote.selectComputer($0); top() }) { row in
+            deviceMenu(row)
+        }
+        .padding(.top, 8).id("tablet.list")
+        .onChange(of: query) { filtering = !$0.isEmpty }
+        sharedDevices(shared, top: top)
+        if remote.certificateChange == nil { statusBlock }
+    }
+
+    private func navigation(vertical: Bool, railWidth: CGFloat = 184, top: @escaping () -> Void) -> some View {
         @ViewBuilder func item(_ title: String, icon: String, active: Bool = false, action: @escaping () -> Void) -> some View {
             Button(action: action) {
                 Group {
@@ -489,7 +546,8 @@ struct ComputerHome<Status: View>: View {
                     buttons
                 }
                 .padding(.horizontal, 12).padding(.vertical, 24)
-                .frame(width: 184).frame(maxHeight: .infinity)
+                .frame(width: railWidth).frame(maxHeight: .infinity)
+                .measuredForLayoutCheck("tabletRail")
             } else {
                 HStack(spacing: 4) { buttons }.padding(4)
             }
@@ -603,6 +661,24 @@ struct ComputerHome<Status: View>: View {
         if search.searching { search.stop() } else { search.start() }
     }
 
+    @ViewBuilder private func deviceMenu(_ row: ComputerRow) -> some View {
+        let look = remote.lastIllustration(row.host)
+        let profile = row.saved ? book.profile(.host(row.host)) : .empty
+        if row.saved {
+            Menu {
+                Button("修改设备名称") { nameEditor = .init(.host(row.host), profile, look: look) }
+                Button("修改本机代号") { nameEditor = .init(.host(row.host), profile, look: look, alias: true) }
+                Button("共享发现") { nameEditor = .init(.host(row.host), profile, look: look, sharing: true) }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton).fixedSize()
+            #endif
+            .accessibilityLabel("更多设备设置").accessibilityIdentifier("names.more")
+        }
+    }
+
     private func computer(_ row: ComputerRow, wide: Bool, select: @escaping () -> Void) -> some View {
         let selected = row.host == self.selected
         let look = remote.lastIllustration(row.host)
@@ -641,19 +717,7 @@ struct ComputerHome<Status: View>: View {
                 .frame(minHeight: 48).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-            if row.saved {
-                Menu {
-                    Button("修改设备名称") { nameEditor = .init(.host(row.host), profile, look: look) }
-                    Button("修改本机代号") { nameEditor = .init(.host(row.host), profile, look: look, alias: true) }
-                    Button("共享发现") { nameEditor = .init(.host(row.host), profile, look: look, sharing: true) }
-                } label: {
-                    Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
-                }
-                #if os(macOS)
-                .menuStyle(.borderlessButton).fixedSize()
-                #endif
-                .accessibilityLabel("更多设备设置").accessibilityIdentifier("names.more")
-            }
+            deviceMenu(row)
             #if os(macOS)
             if row.saved {
                 Button(primaryTitle) {

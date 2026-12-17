@@ -16,7 +16,10 @@ struct FileBrowser: View {
     @State private var appeared = false
     @State private var failedSelection = false
 
-    init(target: FileTarget) {
+    private let close: (() -> Void)?
+
+    init(target: FileTarget, close: (() -> Void)? = nil) {
+        self.close = close
         address = target.address
         model = target.model
     }
@@ -36,29 +39,15 @@ struct FileBrowser: View {
             GeometryReader { viewport in
                 // A fixed header can consume an entire landscape or split-screen window.
                 let scrolling = viewport.size.height < 420 || typeSize.isAccessibilitySize
-                VStack(spacing: 0) {
-                    if !scrolling { controls }
-                    ScrollViewReader { proxy in
-                        // While navigation is sizing the viewport, the first
-                        // listing may still be empty. Never scroll an empty
-                        // collection view or target a disappearing header.
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                Color.clear.frame(height: 1).id("files.top")
-                                if scrolling { controls }
-                                ForEach(model.entries) { entry in
-                                    fileRow(entry)
-                                        .padding(.horizontal, 16).padding(.vertical, 5)
-                                        .background(surface)
-                                        .overlay(alignment: .bottom) { Divider() }
-                                }
-                            }
-                        }
-                        .onChange(of: model.busy) { busy in
-                            if busy && !model.entries.isEmpty { proxy.scrollTo("files.top", anchor: .top) }
-                        }
-                    }
-                    if !model.busy && (model.more || model.offset > 0) { pagination }
+                HStack(spacing: 0) {
+                    #if os(iOS)
+                    let layout = TabletHomeLayout(viewport.size, largeType: typeSize > .xLarge)
+                    if let layout { locationRail(width: layout.railWidth) }
+                    listing(scrolling: scrolling)
+                        .controlSize(layout == nil ? .regular : .large)
+                    #else
+                    listing(scrolling: scrolling)
+                    #endif
                 }
                 .background(canvas)
                 .tint(accent)
@@ -69,7 +58,10 @@ struct FileBrowser: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { model.close(); dismiss() }
+                    Button("关闭") {
+                        model.close()
+                        if let close { close() } else { dismiss() }
+                    }
                 }
             }
         }
@@ -108,6 +100,91 @@ struct FileBrowser: View {
         }
         .alert("无法读取所选文件或文件夹", isPresented: $failedSelection) { Button("好") {} }
     }
+
+    private func listing(scrolling: Bool) -> some View {
+        VStack(spacing: 0) {
+            if !scrolling { controls }
+            ScrollViewReader { proxy in
+                // While navigation is sizing the viewport, the first
+                // listing may still be empty. Never scroll an empty
+                // collection view or target a disappearing header.
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        Color.clear.frame(height: 1).id("files.top")
+                        if scrolling { controls }
+                        ForEach(model.entries) { entry in
+                            fileRow(entry)
+                                .padding(.horizontal, 16).padding(.vertical, 5)
+                                .background(surface)
+                                .overlay(alignment: .bottom) { Divider() }
+                        }
+                    }
+                }
+                .onChange(of: model.busy) { busy in
+                    if busy && !model.entries.isEmpty { proxy.scrollTo("files.top", anchor: .top) }
+                }
+            }
+            if !model.busy && (model.more || model.offset > 0) { pagination }
+        }
+    }
+
+    #if os(iOS)
+    /// Only expose ancestors of the current authorized location. Navigation
+    /// still goes through the same model, receipt checks and server grants.
+    private func locationRail(width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("文件位置", systemImage: "folder").font(.headline)
+                .padding(.horizontal, 10).frame(minHeight: 44)
+            let root = model.device ? "所有位置" : model.trail.first ?? "传输目录"
+            let atRoot = model.device ? model.location == nil : model.location?.path.isEmpty != false
+            locationButton(root, icon: "externaldrive", selected: atRoot) {
+                model.ancestor(model.device ? -1 : 0)
+            }
+            .measuredForLayoutCheck("tabletFileRoot")
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let folder = model.location {
+                        ForEach(model.trail.indices, id: \.self) { index in
+                            if model.device || index > 0 {
+                                let current = index == folder.path.count
+                                locationButton(model.trail[index], icon: current ? "folder.fill" : "folder",
+                                               selected: current) {
+                                    guard model.location == folder else { return }
+                                    model.ancestor(index)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if model.location != nil && !model.writable {
+                Label("只读", systemImage: "lock").font(.callout).foregroundStyle(muted)
+                    .padding(.horizontal, 10)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 14)
+        .frame(width: width).frame(maxHeight: .infinity)
+        .background(palette.rail)
+        .measuredForLayoutCheck("tabletFileRail")
+    }
+
+    private func locationButton(_ name: String, icon: String, selected: Bool,
+                                action: @escaping () -> Void) -> some View {
+        Button { if !selected { action() } } label: {
+            Label(name, systemImage: icon).lineLimit(2).truncationMode(.middle)
+                .foregroundStyle(selected ? accent : palette.ink)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .background(selected ? palette.tint : .clear, in: RoundedRectangle(cornerRadius: 9))
+                .contentShape(Rectangle()).privacySensitive()
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .allowsHitTesting(!selected)
+        .disabled(model.busy || model.unconfirmedName != nil || model.selecting)
+    }
+    #endif
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -368,6 +445,6 @@ struct FileBrowser: View {
     }
 
     private func bytes(_ value: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+        FileReview.sizeLabel(value)
     }
 }

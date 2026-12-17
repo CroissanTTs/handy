@@ -175,6 +175,7 @@ struct RemoteActions: View {
     @StateObject private var voice = ActionVoiceRecorder()
     @State var page = RemoteActionPage.recipes
     var editingOnly = false
+    @Environment(\.dynamicTypeSize) private var type
     @State private var title = "保存"
     @State private var macro = "key CTRL+S"
     @State private var note = ""
@@ -192,10 +193,38 @@ struct RemoteActions: View {
     }
 
     var body: some View {
+        Group {
+            if editingOnly {
+                #if os(iOS)
+                GeometryReader { area in
+                    let plan = TabletHomeLayout(area.size, largeType: type > .xLarge,
+                                                bottomInset: area.safeAreaInsets.bottom)
+                    HStack(spacing: 0) {
+                        if let plan { recipeRail(width: plan.railWidth) }
+                        ScrollView {
+                            editor(wide: plan != nil).padding(plan?.margin ?? 20)
+                                .controlSize(plan == nil ? .regular : .large)
+                        }
+                    }
+                }
+                #else
+                ScrollView { editor(wide: false).padding(20) }
+                #endif
+            } else { editor(wide: false) }
+        }
+        .buttonStyle(.bordered)
+        .onChange(of: remote.canExchangeClipboard) { available in
+            if !available && page == .clipboard { page = .recipes }
+        }
+        .onDisappear { stop(); voice.draft = "" }
+        .onChange(of: valid) { active in if !active { stop(); voice.draft = "" } }
+    }
+
+    private func editor(wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading) {
-                    Text("快捷操作").font(.headline)
+                    Text("快捷操作").font(wide ? .title2.bold() : .headline)
                     if editingOnly {
                         Text("连接后可在桌面执行组合").font(.caption).foregroundStyle(.secondary)
                     } else {
@@ -203,7 +232,7 @@ struct RemoteActions: View {
                     }
                 }
                 Spacer()
-                Button("关闭") { stop(); onClose() }
+                Button("关闭") { stop(); onClose() }.frame(minHeight: wide ? 44 : nil)
             }
             if !editingOnly {
                 Picker("操作类型", selection: $page) {
@@ -217,7 +246,7 @@ struct RemoteActions: View {
                     note = ""
                 }
             }
-            if editingOnly || page == .recipes { recipes }
+            if editingOnly || page == .recipes { recipes(wide: wide) }
             else if page == .voice { dictation }
             else if remote.canExchangeClipboard {
                 ClipboardPanel(remote: remote, token: token)
@@ -226,30 +255,67 @@ struct RemoteActions: View {
                 Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .buttonStyle(.bordered)
-        .onChange(of: remote.canExchangeClipboard) { available in
-            if !available && page == .clipboard { page = .recipes }
-        }
-        .onDisappear { stop(); voice.draft = "" }
-        .onChange(of: valid) { active in if !active { stop(); voice.draft = "" } }
     }
 
-    private var recipes: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: true) {
-                HStack {
+    #if os(iOS)
+    private func recipeRail(width: CGFloat) -> some View {
+        let palette = HandyPalette(scheme: scheme)
+        return VStack(alignment: .leading, spacing: 12) {
+            Label("我的组合", systemImage: "command").font(.headline)
+                .padding(.horizontal, 10).frame(minHeight: 44)
+            Button { title = ""; macro = ""; note = "" } label: {
+                Label("新建组合", systemImage: "plus")
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(palette.accent).measuredForLayoutCheck("recipeAdd")
+            Divider()
+            ScrollView {
+                VStack(spacing: 6) {
                     ForEach(saved) { item in
-                        Button(item.label) { title = item.label; macro = item.macro; note = "" }
-                            .tint(item.label == title ? HandyPalette(scheme: scheme).accent : Color.secondary)
+                        let active = title == item.label
+                        Button { title = item.label; macro = item.macro; note = "" } label: {
+                            Text(verbatim: item.label).lineLimit(2).truncationMode(.middle)
+                                .foregroundStyle(active ? palette.accent : palette.ink)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .background(active ? palette.tint : .clear, in: RoundedRectangle(cornerRadius: 9))
+                                .contentShape(Rectangle()).privacySensitive()
+                        }
+                        .accessibilityAddTraits(active ? .isSelected : [])
                     }
-                    Button("新建") { title = ""; macro = ""; note = "" }
                 }
-                .padding(.vertical, 4)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12).padding(.vertical, 20)
+        .frame(width: width).frame(maxHeight: .infinity)
+        .background(palette.rail)
+        .measuredForLayoutCheck("recipeRail")
+    }
+    #endif
+
+    private func recipes(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !wide {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack {
+                        ForEach(saved) { item in
+                            Button(item.label) { title = item.label; macro = item.macro; note = "" }
+                                .tint(item.label == title ? HandyPalette(scheme: scheme).accent : Color.secondary)
+                        }
+                        Button("新建") { title = ""; macro = ""; note = "" }
+                    }
+                    .padding(.vertical, 4)
+                }
             }
             TextField("名称", text: $title).textFieldStyle(.roundedBorder)
+                .frame(minHeight: wide ? 44 : nil).measuredForLayoutCheck("recipeName")
             TextEditor(text: $macro)
                 .font(.system(.body, design: .monospaced))
-                .frame(minHeight: 94, idealHeight: 110)
+                .frame(minHeight: wide ? 198 : 94, idealHeight: wide ? 280 : 110)
+                .measuredForLayoutCheck("recipeEditor")
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.45)))
                 .autocorrectionDisabled()
             HStack {
@@ -276,6 +342,7 @@ struct RemoteActions: View {
                 EmptyView()
             } else if playback == nil {
                 Button("执行") { execute() }.buttonStyle(.borderedProminent).disabled(!valid)
+                    .measuredForLayoutCheck("recipeExecute")
             } else {
                 Button("停止") { playback?.cancel(); playback = nil; note = "已取消后续步骤" }
             }
