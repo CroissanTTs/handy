@@ -1,0 +1,891 @@
+{
+  "schema": 1,
+  "apple_build": 54,
+  "apple_commit": "6968c8021540f07fa347f86053c5a170b398a0f3",
+  "analysis_commit": "4ac8ce6dced1f45999075da02591f92f5a8744a7",
+  "windows_commit": "50259b0c21196b5fe7254b344d74e54652e29d0b",
+  "source_rgb_sha256": "3e38d03ed6908c4a97083f53745b9aab7710c8ebb4912d76e7a1e2e74f53a7cc",
+  "scope": "iOS / iPadOS 26.5 simulators, serial. Windows RC 8 host code on macOS. Prepared 1920x1080 frames. No physical screen, no device data, no total network metering.",
+  "window": [
+    2,
+    18
+  ],
+  "ms_rtt": 4,
+  "kbps_down": 10000,
+  "kbps_media": 4096,
+  "strategy": "auto",
+  "source_hz": 60,
+  "units": "Window in seconds, half-open from first media fragment sent. FPS counts per second. Times in ms as [p50, p95]. Decimal kB/s across TLS streams including TLS overhead. Peaks use rolling one-second windows. See scripts/mobile-lab/README.md for matched frame pair attribution.",
+  "groups": {
+    "phone": {
+      "runs": 6,
+      "median_accepted_s": 60,
+      "median_model_s": 57.969,
+      "median_presentation_s": 57,
+      "median_capture_to_presentation_p95_ms": 32.84,
+      "max_window_kB_s": 508.654,
+      "max_session_kB_s": 511.95,
+      "pairs": 242,
+      "with_intermediate": {
+        "capture": 78,
+        "sent": 78,
+        "received": 78,
+        "decoded": 78,
+        "accepted": 78,
+        "model": 28
+      },
+      "first_missing": {
+        "sent": 0,
+        "received": 0,
+        "decoded": 0,
+        "accepted": 0,
+        "model": 52,
+        "presentation": 26,
+        "none": 163,
+        "unknown": 1
+      },
+      "first_long_adjacent": {
+        "capture": 0,
+        "sent": 2,
+        "received": 17,
+        "decoded": 0,
+        "accepted": 0,
+        "model": 136,
+        "presentation": 86,
+        "unknown": 1
+      }
+    },
+    "pad": {
+      "runs": 6,
+      "median_accepted_s": 60,
+      "median_model_s": 59.093,
+      "median_presentation_s": 58.25,
+      "median_capture_to_presentation_p95_ms": 31.92,
+      "max_window_kB_s": 509.253,
+      "max_session_kB_s": 511.18,
+      "pairs": 219,
+      "with_intermediate": {
+        "capture": 59,
+        "sent": 59,
+        "received": 59,
+        "decoded": 59,
+        "accepted": 59,
+        "model": 20
+      },
+      "first_missing": {
+        "sent": 0,
+        "received": 0,
+        "decoded": 0,
+        "accepted": 0,
+        "model": 40,
+        "presentation": 19,
+        "none": 160,
+        "unknown": 0
+      },
+      "first_long_adjacent": {
+        "capture": 0,
+        "sent": 2,
+        "received": 15,
+        "decoded": 1,
+        "accepted": 0,
+        "model": 123,
+        "presentation": 78,
+        "unknown": 0
+      }
+    }
+  },
+  "runs": [
+    {
+      "device": "phone",
+      "control": true,
+      "run": 1,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.58,
+        19.09
+      ],
+      "down_kB_s": 469.605,
+      "peak_down_kB_s": 508.58,
+      "session_peak_down_kB_s": 510.849,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 59.188,
+      "presentation": {
+        "distinct_s": 58.188,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          23.67,
+          25.4
+        ],
+        "max_layer_gap_ms": 50.03
+      },
+      "gaps": {
+        "pairs": 27,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 7,
+          "sent": 7,
+          "received": 7,
+          "decoded": 7,
+          "accepted": 7,
+          "model": 2
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 6,
+          "presentation": 1,
+          "none": 20,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 6,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 5,
+          "presentation": 16,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "phone",
+      "control": false,
+      "run": 1,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 59.938,
+      "decoded_s": 59.938,
+      "accepted_s": 59.938,
+      "capture_decode_ms": [
+        15.7,
+        19.28
+      ],
+      "down_kB_s": 469.338,
+      "peak_down_kB_s": 506.807,
+      "session_peak_down_kB_s": 510.424,
+      "captures": 959,
+      "encode_attempts": 959,
+      "encode_failures": 0,
+      "writes": 959,
+      "sent_in_window": 960,
+      "model_s": 57.875,
+      "presentation": {
+        "distinct_s": 56.938,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          18.49,
+          34.3
+        ],
+        "max_layer_gap_ms": 49.99
+      },
+      "gaps": {
+        "pairs": 44,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 14,
+          "sent": 14,
+          "received": 14,
+          "decoded": 14,
+          "accepted": 14,
+          "model": 7
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 8,
+          "presentation": 6,
+          "none": 30,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 1,
+          "received": 1,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 27,
+          "presentation": 15,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "phone",
+      "control": true,
+      "run": 2,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.73,
+        19.04
+      ],
+      "down_kB_s": 469.535,
+      "peak_down_kB_s": 508.654,
+      "session_peak_down_kB_s": 509.121,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 56.438,
+      "presentation": {
+        "distinct_s": 56,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          32.42,
+          33.86
+        ],
+        "max_layer_gap_ms": 50
+      },
+      "gaps": {
+        "pairs": 63,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 13,
+          "sent": 13,
+          "received": 13,
+          "decoded": 13,
+          "accepted": 13,
+          "model": 7
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 6,
+          "presentation": 7,
+          "none": 50,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 49,
+          "presentation": 14,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "phone",
+      "control": false,
+      "run": 2,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.64,
+        19.08
+      ],
+      "down_kB_s": 469.571,
+      "peak_down_kB_s": 508.255,
+      "session_peak_down_kB_s": 509.234,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 58,
+      "presentation": {
+        "distinct_s": 57.062,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          19.31,
+          21.27
+        ],
+        "max_layer_gap_ms": 50
+      },
+      "gaps": {
+        "pairs": 46,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 1,
+        "with_intermediate": {
+          "capture": 16,
+          "sent": 16,
+          "received": 16,
+          "decoded": 16,
+          "accepted": 16,
+          "model": 1
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 15,
+          "presentation": 1,
+          "none": 29,
+          "unknown": 1
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 7,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 23,
+          "presentation": 15,
+          "unknown": 1
+        }
+      }
+    },
+    {
+      "device": "phone",
+      "control": true,
+      "run": 3,
+      "video": 959,
+      "pixels_s": 59.938,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.75,
+        18.62
+      ],
+      "down_kB_s": 469.173,
+      "peak_down_kB_s": 506.838,
+      "session_peak_down_kB_s": 511.95,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 959,
+      "model_s": 57.938,
+      "presentation": {
+        "distinct_s": 56.625,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          18.44,
+          34.35
+        ],
+        "max_layer_gap_ms": 49.99
+      },
+      "gaps": {
+        "pairs": 49,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 17,
+          "sent": 17,
+          "received": 17,
+          "decoded": 17,
+          "accepted": 17,
+          "model": 8
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 9,
+          "presentation": 8,
+          "none": 32,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 1,
+          "received": 3,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 23,
+          "presentation": 22,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "phone",
+      "control": false,
+      "run": 3,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.48,
+        18.83
+      ],
+      "down_kB_s": 469.254,
+      "peak_down_kB_s": 508.232,
+      "session_peak_down_kB_s": 508.232,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 59.375,
+      "presentation": {
+        "distinct_s": 59.188,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          30.72,
+          31.82
+        ],
+        "max_layer_gap_ms": 33.33
+      },
+      "gaps": {
+        "pairs": 13,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 11,
+          "sent": 11,
+          "received": 11,
+          "decoded": 11,
+          "accepted": 11,
+          "model": 3
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 8,
+          "presentation": 3,
+          "none": 2,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 9,
+          "presentation": 4,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "pad",
+      "control": true,
+      "run": 1,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.14,
+        18.69
+      ],
+      "down_kB_s": 469.853,
+      "peak_down_kB_s": 509.253,
+      "session_peak_down_kB_s": 509.253,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 59.375,
+      "presentation": {
+        "distinct_s": 58.438,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          26.27,
+          27.07
+        ],
+        "max_layer_gap_ms": 33.38
+      },
+      "gaps": {
+        "pairs": 25,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 7,
+          "sent": 7,
+          "received": 7,
+          "decoded": 7,
+          "accepted": 7,
+          "model": 0
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 7,
+          "presentation": 0,
+          "none": 18,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 2,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 8,
+          "presentation": 15,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "pad",
+      "control": false,
+      "run": 1,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.6,
+        18.7
+      ],
+      "down_kB_s": 469.423,
+      "peak_down_kB_s": 507.448,
+      "session_peak_down_kB_s": 507.448,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 56.562,
+      "presentation": {
+        "distinct_s": 55.688,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          17.57,
+          33.26
+        ],
+        "max_layer_gap_ms": 49.87
+      },
+      "gaps": {
+        "pairs": 67,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 14,
+          "sent": 14,
+          "received": 14,
+          "decoded": 14,
+          "accepted": 14,
+          "model": 9
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 5,
+          "presentation": 9,
+          "none": 53,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 1,
+          "decoded": 1,
+          "accepted": 0,
+          "model": 45,
+          "presentation": 20,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "pad",
+      "control": true,
+      "run": 2,
+      "video": 958,
+      "pixels_s": 59.875,
+      "received_s": 59.875,
+      "decoded_s": 59.938,
+      "accepted_s": 59.938,
+      "capture_decode_ms": [
+        15.26,
+        19.25
+      ],
+      "down_kB_s": 469.076,
+      "peak_down_kB_s": 505.546,
+      "session_peak_down_kB_s": 511.18,
+      "captures": 959,
+      "encode_attempts": 959,
+      "encode_failures": 0,
+      "writes": 959,
+      "sent_in_window": 958,
+      "model_s": 59.188,
+      "presentation": {
+        "distinct_s": 58.875,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          30.87,
+          31.67
+        ],
+        "max_layer_gap_ms": 33.36
+      },
+      "gaps": {
+        "pairs": 18,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 11,
+          "sent": 11,
+          "received": 11,
+          "decoded": 11,
+          "accepted": 11,
+          "model": 3
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 8,
+          "presentation": 3,
+          "none": 7,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 1,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 12,
+          "presentation": 5,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "pad",
+      "control": false,
+      "run": 2,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.26,
+        18.98
+      ],
+      "down_kB_s": 469.591,
+      "peak_down_kB_s": 507.502,
+      "session_peak_down_kB_s": 507.502,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 59.125,
+      "presentation": {
+        "distinct_s": 58.812,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          31.67,
+          32.17
+        ],
+        "max_layer_gap_ms": 33.34
+      },
+      "gaps": {
+        "pairs": 19,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 12,
+          "sent": 12,
+          "received": 12,
+          "decoded": 12,
+          "accepted": 12,
+          "model": 5
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 7,
+          "presentation": 5,
+          "none": 7,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 14,
+          "presentation": 5,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "pad",
+      "control": true,
+      "run": 3,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.36,
+        19.26
+      ],
+      "down_kB_s": 469.895,
+      "peak_down_kB_s": 506.375,
+      "session_peak_down_kB_s": 509.269,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 59.062,
+      "presentation": {
+        "distinct_s": 58.062,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          23.26,
+          24.11
+        ],
+        "max_layer_gap_ms": 33.41
+      },
+      "gaps": {
+        "pairs": 31,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 7,
+          "sent": 7,
+          "received": 7,
+          "decoded": 7,
+          "accepted": 7,
+          "model": 0
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 7,
+          "presentation": 0,
+          "none": 24,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 1,
+          "received": 6,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 8,
+          "presentation": 16,
+          "unknown": 0
+        }
+      }
+    },
+    {
+      "device": "pad",
+      "control": false,
+      "run": 3,
+      "video": 960,
+      "pixels_s": 60,
+      "received_s": 60,
+      "decoded_s": 60,
+      "accepted_s": 60,
+      "capture_decode_ms": [
+        15.76,
+        19.46
+      ],
+      "down_kB_s": 468.878,
+      "peak_down_kB_s": 508.325,
+      "session_peak_down_kB_s": 508.325,
+      "captures": 960,
+      "encode_attempts": 960,
+      "encode_failures": 0,
+      "writes": 960,
+      "sent_in_window": 960,
+      "model_s": 57,
+      "presentation": {
+        "distinct_s": 56.125,
+        "matched_percent": 100,
+        "capture_layer_ms": [
+          18.06,
+          34.73
+        ],
+        "max_layer_gap_ms": 50
+      },
+      "gaps": {
+        "pairs": 59,
+        "edges": 0,
+        "max_tick_over_30ms": 0,
+        "missing_model_pairs": 0,
+        "with_intermediate": {
+          "capture": 8,
+          "sent": 8,
+          "received": 8,
+          "decoded": 8,
+          "accepted": 8,
+          "model": 3
+        },
+        "first_missing": {
+          "sent": 0,
+          "received": 0,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 6,
+          "presentation": 2,
+          "none": 51,
+          "unknown": 0
+        },
+        "first_long_adjacent": {
+          "capture": 0,
+          "sent": 0,
+          "received": 6,
+          "decoded": 0,
+          "accepted": 0,
+          "model": 36,
+          "presentation": 17,
+          "unknown": 0
+        }
+      }
+    }
+  ]
+}
