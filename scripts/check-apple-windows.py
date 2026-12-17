@@ -122,6 +122,8 @@ def main():
                            help="check Windows 0.15 RC 8 regular sessions and guest scopes with the Handy PC protocol")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
+    parser.add_argument("--source-cadence", action="store_true",
+                        help="count repeated source frames and H.264 submissions in an RC 8 simulator trial")
     parser.add_argument("--pc-names", action="store_true",
                         help="verify one post-ACK name exchange with an approved mobile PC video session")
     parser.add_argument("--weak-link", action="store_true",
@@ -149,6 +151,9 @@ def main():
     if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
                           or film[1] not in ("auto", "view")):
         parser.error("--pc-names requires a reviewed RC 6–8 and --rc15-video-mobile LAB auto|view --prepared-motion")
+    if args.source_cadence and (not args.rc15_8 or not args.rc15_video_mobile or not args.prepared_motion
+                                or film[1] not in ("auto", "view")):
+        parser.error("--source-cadence requires --rc15-8 --rc15-video-mobile LAB auto|view --prepared-motion")
     telemetry = args.rc15_5 or names
     if (args.pc_cadence or args.pc_preview or args.rc15_2 or args.rc15_3 or args.rc15_4 or telemetry) and not rc15:
         parser.error("PC candidates require a 0.15 check")
@@ -248,6 +253,9 @@ def main():
         if args.pc_phase is not None:
             from tests import pc_display_phase
             modules.append(pc_display_phase)
+        if args.source_cadence:
+            from windows import office_video
+            modules.append(office_video)
         for module in modules:
             if not Path(module.__file__).resolve().is_relative_to(peer):
                 raise RuntimeError("Unexpected receiver source")
@@ -265,7 +273,8 @@ def main():
                     measure_video(Path(film[0]), film[1], reviewed, test_office_server.service,
                                   mobile=bool(args.rc15_video_mobile), prepared=args.prepared_motion,
                                   weak=args.weak_link, require_status=telemetry or args.pc_phase is not None,
-                                  phase=args.pc_phase, names=args.pc_names)
+                                  phase=args.pc_phase, names=args.pc_names,
+                                  codec=office_video.H264Encoder if args.source_cadence else None)
                     return 0
                 from windows_clock import measure
                 folder, scene = args.rc14_clock

@@ -267,6 +267,17 @@ nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$fold
 
 给上述 RC 8 的 `auto` 或 `view` 命令追加 `--pc-names`，可将 W-032 的一轮真实协议交换计入同一次合成连接。仅允许经审阅的 RC 6 至 RC 8 移动回环。控制端只用进程内身份，接收端只用临时文件夹。先核对首帧确认，再核对独立名称通道、双方正式名称、共享开关和本机代号隔离。额外 TLS 连接的下行计入同一条模拟链路。失败时整轮报错，旧客户端或缺少对端证据时不能写成通过。
 
+### 区分采样重复、编码输出与写出
+
+在上面的 RC 8 移动模拟器命令追加 `--source-cadence`。仅用于 `--prepared-motion` 加 `auto` 或 `view`，可以同时用 `--pc-names`。此选项只在本次回环内记录 H.264 编码调用并在退出时恢复。没有修改 Windows 的发行代码、采集时机、帧确认或码率。常规测量和附加观测分列。
+
+`cadence` 使用首个媒体分片写出后第 2 到 18 秒的半开区间。先以采集开始时间选样本，再用同一时钟下的写出时间核对窗口两端。数据只含计数。
+
+- `same_tick` 表示读到与上次相同的 60 Hz 时间片。`same_frame_new_tick` 表示时间片已经前进，但往返播放又读到相同的源图。两项都以上一次实际采样为准。`skipped_ticks` 统计相邻采样间越过的时段。
+- `repeat_no_write` 和 `changed_no_write` 区分未写出完整画面的采样。加上 `written_captures` 应等于 `captures`。`changed_no_attempt` 是画面变化后既未提交 H.264 编码也未写出画面的次数。
+- `encode_attempts` 在 H.264 编码器提交处计数。`encode_failures` 是异常或空输出，`encoded_no_write` 是得到视频单元后没有对应完整视频写出。RGB 转换等编码器调用前的步骤不属于这两项。编码失败、主动略过相同画面和跨窗口写出须分开看。
+- `writes` 与 `video_writes` 按采集时间归组，分别统计所有画面和 H.264 画面。跨边界时，`writes + from_before - after_window = sent_in_window`。后者按写出时间统计。一个采样可以对应多条媒体消息。
+
 ### W-031 的开关对照
 
 `--pc-phase` 专供本机模拟器的 16 帧合成桌面。开关两侧使用同一份[隔离主机](https://github.com/CroissanTTs/handy/blob/cfbee367b9953d2fc1c2904776246363d657d993/tests/pc_display_phase.py)，不要再加 `--rc15-5`。省略 `--pc-phase` 走原路径，发布版不带实验模块。无需桌面授权或真实主机地址。

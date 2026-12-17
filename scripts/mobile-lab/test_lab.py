@@ -255,6 +255,78 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 phase_counts(trial, "on", 17)
 
+    def test_source_cadence_separates_repeat_skipped_input_and_encoder_failure(self):
+        from windows_clock import source_cadence
+        # The first and last writes straddle the measurement window. A second
+        # arrival of tick 121 repeats it, and 134 -> 136 visits the same RGB frame.
+        stamps = [10 + n/60 for n in (0, 119.8, 120.1, 121.3, 121.7, 134.1, 136.1, 137.1, 138.1, 139.1, 1079.5, 1081)]
+        def packet(n, ts=None):
+            return dict(capture=stamps[n], kind='H', sent=ts or stamps[n]+.001)
+        packets = [packet(1, 12.001), packet(2), packet(3), packet(5), packet(9), packet(10, 28.02)]
+        calls = [(stamps[n], n != 7) for n in (1, 2, 3, 5, 7, 9, 10)]
+        out = source_cadence(stamps, packets, calls, 10)
+        self.assertEqual((out['captures'], out['same_tick'], out['same_frame_new_tick']), (9, 1, 1))
+        self.assertEqual(out['changed_no_attempt'], 1)
+        self.assertEqual((out['encode_attempts'], out['encode_failures']), (6, 1))
+        self.assertEqual((out['written_captures'], out['writes'], out['sent_in_window']), (5, 5, 5))
+        self.assertEqual((out['from_before'], out['after_window']), (1, 1))
+        self.assertEqual((out['repeat_no_write'], out['changed_no_write']), (2, 2))
+        self.assertEqual(out['encoded_no_write'], 0)
+        for bad in [stamps[:-1], stamps[::-1], stamps+[stamps[-1]], [float('nan')]+stamps[1:]]:
+            with self.subTest(bad=bad[-1]), self.assertRaises(ValueError):
+                source_cadence(bad, packets, calls, 10)
+        for bad in [calls[1:], calls+[(12.5, True)], calls+[(stamps[9], 1)]]:
+            with self.assertRaises(ValueError):
+                source_cadence(stamps, packets, bad, 10)
+        with self.assertRaises(ValueError):
+            source_cadence(stamps, [dict(capture=stamps[3], kind='H', sent=11)], calls, 10)
+
+    def test_source_cadence_does_not_hide_present_work_on_a_repeat(self):
+        from windows_clock import source_cadence
+        times = [10, 11.995, 12.005, 12.01, 12.03, 28.2]
+        frames = [dict(capture=times[3], sent=12.011, kind='H')]
+        calls = [(times[3], True), (times[4], True)]
+        counts = source_cadence(times, frames, calls, 10)
+        self.assertEqual(counts['same_tick'], 1)
+        self.assertEqual(counts['repeat_no_write'], 0)
+        self.assertEqual(counts['encoded_no_write'], 1)
+        self.assertEqual(counts['changed_no_attempt'], 1)
+
+    def test_probe_counts_real_encoder_results_and_restores_original_even_if_aborted(self):
+        from windows_clock import observe_encoder
+        from types import SimpleNamespace
+        class Codec:
+            def _encode(self, frame):
+                if frame is None:
+                    raise LookupError('input')
+                return frame
+
+        film = SimpleNamespace(captures=[1.1])
+        original = Codec._encode
+        codec = Codec()
+        with self.assertRaises(LookupError):
+            with observe_encoder(film, Codec) as calls:
+                self.assertEqual(codec._encode(b'data'), b'data')
+                film.captures.append(1.2)
+                codec._encode(None)
+        self.assertIs(Codec._encode, original)
+        self.assertEqual(calls, [(1.1, True), (1.2, False)])
+
+    def test_source_cadence_only_accepts_the_fixed_prepared_rc8_probe(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        checker = Path(__file__).resolve().parents[1] / 'check-apple-windows.py'
+        base = [sys.executable, '-I', '-B', str(checker), '--source-cadence']
+        for extra in [[], ['--rc15-video-mobile', 'unused', 'view', '--rc15-8'],
+                      ['--rc15-video', 'unused', 'auto', '--prepared-motion', '--rc15-8'],
+                      ['--rc15-video-mobile', 'unused', 'office', '--prepared-motion', '--rc15-8'],
+                      ['--rc15-video-mobile', 'unused', 'auto', '--prepared-motion', '--rc15-7']]:
+            with self.subTest(extra=extra):
+                result = subprocess.run(base+extra, text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('--source-cadence requires', result.stderr)
+
     def test_mobile_names_need_an_explicit_compatible_loopback(self):
         from pathlib import Path
         import subprocess

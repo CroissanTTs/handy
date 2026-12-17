@@ -1,6 +1,6 @@
 """One synthetic PC session on macOS, using only the reviewed Windows sender."""
 import asyncio
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack, contextmanager, nullcontext
 import fcntl
 import hashlib
 import json
@@ -124,6 +124,89 @@ class Film:
     def close(self):
         self.closed = True
         self.prepared = ()
+
+
+@contextmanager
+def observe_encoder(source, cls):
+    """Count encoder submissions only in the explicitly selected, single-client lab."""
+    from unittest.mock import patch
+    original = cls._encode
+    calls = []
+
+    def measured(codec, frame):
+        # This sender awaits each encode before reading the next capture.
+        stamp = source.captures[-1]
+        ok = False
+        try:
+            unit = original(codec, frame)
+            ok = bool(unit)
+            return unit
+        finally:
+            calls.append((stamp, ok))
+
+    with patch.object(cls, '_encode', measured):
+        yield calls
+
+
+def source_cadence(captures, units, calls, origin):
+    """Attribute media by capture, accounting for writes crossing either window edge."""
+    from collections import Counter
+    lo, hi = origin + 2, origin + 18
+    if (not math.isfinite(origin) or len(captures) < 3 or captures[0] > origin or captures[-1] < hi
+            or any(not math.isfinite(t) for t in captures)
+            or any(a >= b for a, b in zip(captures, captures[1:]))):
+        raise ValueError('incomplete source window')
+    known = set(captures)
+    good, failed, writes, video = Counter(), Counter(), Counter(), Counter()
+    for stamp, ok in calls:
+        if stamp not in known or type(ok) is not bool:
+            raise ValueError('invalid encoder submission')
+        (good if ok else failed)[stamp] += 1
+    before = after = sent = 0
+    for u in units:
+        t, end = u['capture'], u['sent']
+        if t not in known or not math.isfinite(end) or t > end or u['kind'] not in ('H', 'V', 'F'):
+            raise ValueError('invalid write on source clock')
+        writes[t] += 1
+        if u['kind'] == 'H':
+            video[t] += 1
+        if lo <= end < hi:
+            sent += 1
+            before += int(t < lo)
+        elif lo <= t < hi:
+            after += 1
+    if video - good:
+        raise ValueError('missing H.264 submission for completed picture')
+
+    ticks = [int((t-captures[0])*60) for t in captures]
+    result = dict.fromkeys(('captures', 'same_tick', 'same_frame_new_tick', 'skipped_ticks',
+                            'repeat_no_write', 'changed_no_write', 'changed_no_attempt',
+                            'encode_attempts', 'encode_failures', 'encoded_no_write',
+                            'written_captures', 'writes', 'video_writes'), 0)
+    for i, t in enumerate(captures):
+        if not lo <= t < hi:
+            continue
+        tick, previous = ticks[i], ticks[i-1]
+        repeat = Film.prepared_index(tick) == Film.prepared_index(previous)
+        result['captures'] += 1
+        result['same_tick'] += int(tick == previous)
+        result['same_frame_new_tick'] += int(tick != previous and repeat)
+        result['skipped_ticks'] += max(0, tick - previous - 1)
+        result['encode_attempts'] += good[t] + failed[t]
+        result['encode_failures'] += failed[t]
+        result['encoded_no_write'] += good[t] - video[t]
+        if writes[t]:
+            result['written_captures'] += 1
+            result['writes'] += writes[t]
+            result['video_writes'] += video[t]
+        elif repeat:
+            result['repeat_no_write'] += 1
+        else:
+            result['changed_no_write'] += 1
+            result['changed_no_attempt'] += int(not good[t] and not failed[t])
+    if not result['captures'] or result['writes'] + before - after != sent:
+        raise ValueError('inconsistent source attribution')
+    return dict(result, from_before=before, after_window=after, sent_in_window=sent)
 
 
 class Display:
@@ -422,12 +505,14 @@ async def trial_with_screen(service, link, device, env, strategy):
 
 
 def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False,
-                  require_status=False, phase=None, names=False):
+                  require_status=False, phase=None, names=False, codec=None):
     """One requested strategy per invocation. Never start or share another simulator."""
     from run import active_peer
     root = check_output_dir(folder)
     if phase is not None and (not mobile or not prepared or strategy not in ('auto', 'view')):
         raise ValueError('display phase trials need prepared automatic mobile PC video')
+    if codec is not None and (not mobile or not prepared or strategy not in ('auto', 'view')):
+        raise ValueError('source counts require prepared mobile PC video')
     view = mobile and strategy == 'view'
     if view:
         strategy = 'auto'
@@ -445,7 +530,8 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
                 raise ValueError('build the Mac sink in an idle lab')
         source = Film(root, prepared=prepared)
         with tempfile.TemporaryDirectory(dir=root, prefix='pc-video-') as tmp:
-            with temporary_peer(Path(tmp), service) as endpoint:
+            with (temporary_peer(Path(tmp), service) as endpoint,
+                  (observe_encoder(source, codec) if codec is not None else nullcontext()) as calls):
                 trace, data, link = asyncio.run(synthetic_trial(root, endpoint, source,
                                                                 strategy=strategy, device=device, view=view,
                                                                 weak=weak, phase=phase, names=names))
@@ -474,6 +560,8 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
             if require_status or 'host_status' in data:
                 row['host_status'] = confirmed_status(data, trace.display_statuses)
             start = trace.packets[0][0]
+            if calls is not None:
+                row['cadence'] = source_cadence(source.captures, trace.units, calls, start)
             row['capture_origin'] = pc_startup_origin(source.captures[0], start, trace.units[0]['sequence'],
                                                       trace.first_ack)
             versions = sorted({u['kind']+str(u['version']) for u in trace.units if 2 <= u['sent']-start < 18})
