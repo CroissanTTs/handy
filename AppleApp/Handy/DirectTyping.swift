@@ -13,53 +13,20 @@ struct DirectTypingPanel: View {
     @State private var warning: String?
 
     var body: some View {
-        GeometryReader { area in
-            // Keep the same text field while iOS resizes the content for
-            // the keyboard, its accessory row, and the IME candidate bar.
-            let compact = area.size.height < 132
-            let gap = min(8, max(0, (area.size.height - 44) / 4))
-            panel(compact: compact, width: area.size.width)
-                .padding(.vertical, compact ? gap : 10)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: 540)
-                .handyPanel(16)
-                .measuredForLayoutCheck("directPanel")
-                .padding(.horizontal, 8)
-                .padding(.vertical, gap)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
-    }
-
-    private func panel(compact: Bool, width: CGFloat) -> some View {
-        VStack(spacing: 3) {
-            if !compact {
-                HStack {
-                    Label("直输", systemImage: "keyboard").font(.caption.weight(.semibold))
-                    Text(verbatim: remote.address).truncationMode(.middle).privacySensitive()
-                    Spacer(minLength: 0)
-                    Text(remote.mode == .text ? "纯文字，不能退格" : "选字后立即发送")
-                }.lineLimit(1).font(.caption)
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            if let warning {
+                Text(warning).font(.caption).foregroundStyle(.orange)
+                    .padding(6).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
-            HStack(spacing: 8) {
-                if compact {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: remote.address).truncationMode(.middle).privacySensitive()
-                        if let warning {
-                            Text(warning).foregroundStyle(.orange)
-                        } else {
-                            Text(remote.mode == .text ? "纯文字" : "直输")
-                        }
-                    }
-                    .lineLimit(1).font(.caption)
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                    .frame(width: min(124, width * 0.22), alignment: .leading)
-                }
-                DirectKeyboard(allowDeletion: remote.mode != .text, onFocusLost: {
-                    remote.endDirectTyping(generation: generation)
-                }) { edit in
+            // One row follows the keyboard safe area. Keep shortcuts visible with
+            // a floating or hardware keyboard even when UIKit hides accessories.
+            HStack(spacing: 0) {
+                DirectKeyboard(allowDeletion: remote.mode != .text, mac: remote.features?.macOS == true,
+                               onFocusLost: { remote.endDirectTyping(generation: generation) }) { edit in
                     do {
                         guard try remote.sendDirect(edit, generation: generation) else {
-                            warning = "输入目标已变化，请重新开启直输"
+                            warning = "连接已变化，请重新打开键盘"
                             return false
                         }
                         warning = nil
@@ -69,35 +36,66 @@ struct DirectTypingPanel: View {
                         return false
                     }
                 }
-                .frame(height: 44)
+                .frame(maxWidth: .infinity).frame(height: 52)
                 .measuredForLayoutCheck("directField")
                 Button {
                     remote.endDirectTyping(generation: generation)
                 } label: {
-                    Text("完成").fixedSize().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .frame(width: 50, height: 48).contentShape(Rectangle())
                 }
+                .accessibilityLabel("收起键盘")
                 .accessibilityIdentifier("desktop.directFinish")
                 .buttonStyle(.plain)
                 .measuredForLayoutCheck("directFinish")
             }
-            if !compact, let warning {
-                Text(warning).font(.caption).foregroundStyle(.orange)
-            }
+            .background(Color(uiColor: typingColor(\.surface)))
+            .measuredForLayoutCheck("directPanel")
         }
     }
 }
 
+/// Keep one native IME responder across rotations. Only the text-only mode
+/// needs a visible editing field. A desktop exposes just the shortcuts.
 private struct DirectKeyboard: UIViewRepresentable {
     let allowDeletion: Bool
+    let mac: Bool
     let onFocusLost: () -> Void
     let send: (DirectEdit) -> Bool
 
-    func makeUIView(context: Context) -> DirectTextField {
-        DirectTextField(allowDeletion: allowDeletion, onFocusLost: onFocusLost, send: send)
+    func makeUIView(context: Context) -> DirectKeyboardRow {
+        DirectKeyboardRow(field: DirectTextField(allowDeletion: allowDeletion, mac: mac,
+                                                  onFocusLost: onFocusLost, send: send))
     }
 
-    func updateUIView(_ view: DirectTextField, context: Context) {}
-    static func dismantleUIView(_ view: DirectTextField, coordinator: ()) { view.finish() }
+    func updateUIView(_ view: DirectKeyboardRow, context: Context) {}
+    static func dismantleUIView(_ view: DirectKeyboardRow, coordinator: ()) { view.field.finish() }
+}
+
+private final class DirectKeyboardRow: UIView {
+    let field: DirectTextField
+
+    init(field: DirectTextField) {
+        self.field = field
+        super.init(frame: .zero)
+        addSubview(field)
+        if let strip = field.keyStrip { addSubview(strip) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let strip = field.keyStrip {
+            // A tiny, live responder anchors the system candidate list. No
+            // duplicate text, destination address or send action is drawn.
+            field.frame = CGRect(x: 0, y: max(0, bounds.height - 2), width: 1, height: 1)
+            strip.frame = bounds
+        } else {
+            field.frame = bounds.insetBy(dx: 8, dy: 4)
+        }
+    }
 }
 
 private func typingColor(_ path: KeyPath<HandyPalette, Color>) -> UIColor {
@@ -107,14 +105,14 @@ private func typingColor(_ path: KeyPath<HandyPalette, Color>) -> UIColor {
     }
 }
 
-/// The system keyboard owns this row. Scrolling and tapping a button must
+/// Scrolling and tapping a key in the keyboard row must
 /// leave both the text field and its pending IME candidate in place.
 private final class DirectKeyStrip: UIScrollView {
     private let row = UIStackView()
     private var composing = false
     private var rejected = false
 
-    init(press: @escaping (RemoteEditingKey) -> Void) {
+    init(mac: Bool, press: @escaping (RemoteEditingKey) -> Void) {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 52))
         autoresizingMask = [.flexibleWidth]
         backgroundColor = typingColor(\.surface)
@@ -123,7 +121,7 @@ private final class DirectKeyStrip: UIScrollView {
         showsVerticalScrollIndicator = false
         accessibilityIdentifier = "desktop.directKeys"
         row.spacing = 6
-        row.distribution = .fillEqually
+        row.distribution = .fillProportionally
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
@@ -137,16 +135,37 @@ private final class DirectKeyStrip: UIScrollView {
         for key in RemoteEditingKey.allCases {
             var style = UIButton.Configuration.tinted()
             style.cornerStyle = .medium
-            style.title = key.title
-            style.contentInsets = .init(top: 0, leading: 10, bottom: 0, trailing: 10)
+            let hint = key.shortcut(mac: mac)
+            if key == .switchApp || key == .systemAction {
+                style.title = hint
+            } else {
+                style.title = key.title
+                if let hint {
+                    style.subtitle = hint
+                    style.titleAlignment = .center
+                    style.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { value in
+                        var result = value
+                        result.font = .systemFont(ofSize: 10, weight: .medium)
+                        return result
+                    }
+                }
+            }
+            style.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { value in
+                var result = value
+                result.font = .systemFont(ofSize: 15, weight: .medium)
+                return result
+            }
+            style.contentInsets = .init(top: 0, leading: 8, bottom: 0, trailing: 8)
             let button = UIButton(configuration: style)
             button.accessibilityIdentifier = "directKey." + key.rawValue
+            button.accessibilityHint = hint
             switch key {
             case .left: button.accessibilityLabel = "远端向左"
             case .right: button.accessibilityLabel = "远端向右"
             case .up: button.accessibilityLabel = "远端向上"
             case .down: button.accessibilityLabel = "远端向下"
             case .backward: button.accessibilityLabel = "退格"
+            case .systemAction: button.accessibilityLabel = mac ? "远端系统搜索" : "远端显示桌面"
             default: button.accessibilityLabel = "远端" + key.title
             }
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
@@ -189,7 +208,9 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
     private var pending = false
     private var started = false
 
-    init(allowDeletion: Bool, onFocusLost: @escaping () -> Void,
+    private(set) var keyStrip: UIScrollView?
+
+    init(allowDeletion: Bool, mac: Bool = false, onFocusLost: @escaping () -> Void,
          active: @escaping (UITextField) -> Bool = { field in
         field.isFirstResponder && field.window?.isKeyWindow == true &&
             field.window?.windowScene?.activationState == .foregroundActive
@@ -198,11 +219,13 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
         self.onFocusLost = onFocusLost
         self.active = active
         super.init(frame: .zero)
-        borderStyle = .roundedRect
+        borderStyle = allowDeletion ? .none : .roundedRect
         tintColor = typingColor(\.accent)
-        attributedPlaceholder = NSAttributedString(string: "在电脑上直接打字",
-                                                   attributes: [.foregroundColor: typingColor(\.muted)])
-        accessibilityLabel = "直接打字，确认后立即发送"
+        if !allowDeletion {
+            attributedPlaceholder = NSAttributedString(string: "在电脑上直接打字",
+                                                       attributes: [.foregroundColor: typingColor(\.muted)])
+        }
+        accessibilityLabel = "远程键盘"
         accessibilityIdentifier = "desktop.directField"
         autocapitalizationType = .none
         autocorrectionType = .no
@@ -212,17 +235,11 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
         smartInsertDeleteType = .no
         if #available(iOS 18.0, *) { writingToolsBehavior = .none }
         if allowDeletion {
-            inputAccessoryView = DirectKeyStrip { [weak self] key in self?.press(key) }
-            // Some software keyboards do not call deleteBackward for an empty field.
-            let button = UIButton(type: .system)
-            button.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
-            button.setImage(UIImage(systemName: "delete.left"), for: .normal)
-            button.accessibilityLabel = "退格"
-            button.accessibilityHint = "先修改正在组词的内容，没有组词时向远端发送退格"
-            button.accessibilityIdentifier = "desktop.directBackward"
-            button.addTarget(self, action: #selector(deleteBackward), for: .touchUpInside)
-            rightView = button
-            rightViewMode = .always
+            // Keep the system IME, but omit its second row of local paste/undo
+            // actions. The row above it always targets the authenticated host.
+            inputAssistantItem.leadingBarButtonGroups = []
+            inputAssistantItem.trailingBarButtonGroups = []
+            keyStrip = DirectKeyStrip(mac: mac) { [weak self] key in self?.press(key) }
         }
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         delegate = self
@@ -275,7 +292,7 @@ final class DirectTextField: UITextField, UITextFieldDelegate {
     private func commitIfReady() {
         guard !finishing, active(self) else { discard(); return }
         defer {
-            (inputAccessoryView as? DirectKeyStrip)?.update(composing: markedTextRange != nil, rejected: rejected)
+            (keyStrip as? DirectKeyStrip)?.update(composing: markedTextRange != nil, rejected: rejected)
         }
         guard markedTextRange == nil, let value = text, !value.isEmpty else { return }
         text = ""

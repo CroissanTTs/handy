@@ -275,8 +275,96 @@ struct MacConnectionCheck {
                     "Guest modified saved trust or recents")
     }
 
+    /// Start with a viewer that retained its original certificate and a Mac
+    /// with no durable viewer record, as happens when upgrading from build 54.
+    private static func checkSavedReceiver() async throws {
+        let suite = "handy.fixture." + UUID().uuidString
+        guard let preferences = UserDefaults(suiteName: suite) else { throw Failure(reason: "Missing fixture") }
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let host = "127.0.0.1"
+        preferences.set([host], forKey: "devices")
+        let identity = try MacHostIdentity()
+        let desktop = SyntheticDesktop(compact: true)
+        MemoryStore.saved = identity.fingerprint
+        var saved: Data?
+        var port: UInt16?, pending: (UUID, String)?
+        var reviews = 0, captures = 0, commands = 0
+        func listen() async throws -> MacReceiver {
+            port = nil
+            let book = try MacPairings(host: identity.fingerprint, data: saved) { prior, bytes in
+                try require(prior == saved, "Old listener overwrote trust")
+                saved = bytes
+            }
+            let server = try MacReceiver(identity: identity, loopback: true, allowInput: true,
+                controllerSize: { (128, 64) }, pairings: book, capture: {
+                    captures += 1
+                    return try desktop.capture()
+                }, input: { if $0 != nil { commands += 1 } }, event: { event in
+                    switch event {
+                    case .listening(let value): port = value
+                    case .review(let id, _, let code): pending = (id, code); reviews += 1
+                    default: break
+                    }
+                })
+            server.start()
+            try await waitFor(seconds: 3) { port != nil }
+            return server
+        }
+        func viewer() throws -> Remote {
+            guard let port else { throw Failure(reason: "Missing loopback port") }
+            let client = Remote(store: MemoryStore.self, preferences: preferences, port: port)
+            try require(client.address == host, "Lost address on reopen")
+            return client
+        }
+        var server = try await listen()
+        defer { server.stop() }
+        let client = try viewer()
+        defer { client.disconnect() }
+        client.connect()
+        try await waitFor(seconds: 3) { !client.busy }
+        try require(client.canRequestPairing && client.certificateChange == nil &&
+                    pending == nil && saved == nil && captures == 0 && MemoryStore.writes == 0,
+                    "An unknown key must only offer local, explicit renewal")
+        MemoryStore.hasKey = false
+        client.requestPairingAgain()
+        try require(!client.busy && pending == nil && !client.canRequestPairing,
+                    "Changed identity was silently accepted")
+        MemoryStore.hasKey = true
+        client.connect()
+        try await waitFor(seconds: 3) { !client.busy }
+        client.requestPairingAgain()
+        try await waitFor(seconds: 3) { pending != nil && client.code != nil }
+        guard let (request, expected) = pending, client.code == expected, !client.ready else {
+            throw Failure(reason: "Missing manual check")
+        }
+        try server.remember(request)
+        try await waitFor(seconds: 3) { client.pending == identity.fingerprint }
+        try require(!client.ready && captures == 0 && commands == 0, "Client decision was bypassed")
+        pending = nil
+        client.confirm()
+        try await waitFor(seconds: 4) { client.ready && client.frame != nil }
+        try require(!client.canRequestPairing && client.canInput && MemoryStore.writes == 1, "Renewal failed")
+        client.disconnect()
+        server.stop()
+        server = try await listen()
+        let next = try viewer()
+        defer { next.disconnect() }
+        next.connect()
+        try await waitFor(seconds: 4) { next.ready && next.frame != nil }
+        try require(next.canInput && next.code == nil && pending == nil && reviews == 1 && commands == 0 &&
+                    MemoryStore.writes == 1, "Reopened host prompted an already verified viewer")
+        guard let peer = server.pairings?.peers.first else { throw Failure(reason: "Lost device") }
+        try server.forget(peer.id)
+        try await waitFor(seconds: 6) { !next.busy }
+        try require(!next.ready && pending == nil && reviews == 1 && server.pairings?.peers.isEmpty == true &&
+                    MemoryStore.writes == 1 && MemoryStore.saved == identity.fingerprint,
+                    "Revocation replayed approval or rewrote the pinned host")
+        print("Verified explicit migration, restart of both roles, pinned reconnect and host revocation")
+    }
+
     private static func check() async throws {
         let arguments = CommandLine.arguments
+        if arguments.dropFirst() == ["receiver_pairing"] { return try await checkSavedReceiver() }
         guard arguments.count == 3, let port = UInt16(arguments[2]), port != 0 else {
             throw Failure(reason: "Missing test parameters")
         }

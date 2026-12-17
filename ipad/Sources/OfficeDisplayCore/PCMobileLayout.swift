@@ -6,6 +6,8 @@ import Foundation
 public struct PCMobileStage: Equatable {
     public static let headerHeight: CGFloat = 48
     public let tablet: Bool
+    public let floating: Bool
+    private let floatingRail: CGRect?
     public let media: CGRect
     public let portrait: PCMobilePortrait?
 
@@ -15,6 +17,7 @@ public struct PCMobileStage: Equatable {
     public var touchMedia: CGRect? { portrait?.media.offsetBy(dx: 0, dy: -touchTop) }
     public var reservedTouches: CGRect? {
         guard tablet else { return nil }
+        if let floatingRail { return floatingRail }
         if touchTop == 0 { return Self.handle(in: media.size) }
         guard let deck = portrait else { return nil }
         return CGRect(x: 0, y: deck.details.minY - touchTop, width: media.width,
@@ -25,10 +28,23 @@ public struct PCMobileStage: Equatable {
         CGRect(x: size.width - 44, y: (size.height - 60) / 2, width: 44, height: 60)
     }
 
-    public init(size: CGSize, width: Int, height: Int, expanded: Bool = true, allowPortrait: Bool = true) {
-        tablet = size.width >= 736 && size.height >= 520
-        let top: CGFloat = expanded && tablet ? Self.headerHeight : 0
-        portrait = expanded && allowPortrait ?
+    public static let signal = CGRect(x: 12, y: 10, width: 48, height: 48)
+
+    public static func isTablet(_ size: CGSize) -> Bool { size.width >= 736 && size.height >= 520 }
+
+    public static func rail(in size: CGSize, expanded: Bool, interactive: Bool = true) -> CGRect {
+        guard expanded else { return handle(in: size) }
+        let height = CGFloat(interactive ? 7 : 4) * 56 + 12
+        return CGRect(x: size.width - 82, y: (size.height - height) / 2, width: 70, height: height)
+    }
+
+    public init(size: CGSize, width: Int, height: Int, expanded: Bool = true, allowPortrait: Bool = true,
+                floating: Bool = false, interactive: Bool = true) {
+        tablet = Self.isTablet(size)
+        self.floating = tablet && floating
+        floatingRail = self.floating ? Self.rail(in: size, expanded: expanded, interactive: interactive) : nil
+        let top: CGFloat = expanded && tablet && !self.floating ? Self.headerHeight : 0
+        portrait = expanded && !self.floating && allowPortrait ?
             PCMobilePortrait(size: size, width: width, height: height, tablet: tablet) : nil
         media = portrait?.media ?? CGRect(x: 0, y: top, width: size.width, height: size.height - top)
     }

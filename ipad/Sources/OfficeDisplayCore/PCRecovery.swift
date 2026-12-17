@@ -4,7 +4,7 @@ import Security
 
 /// A protocol refusal or deliberate disconnect must never be inferred from localized UI strings.
 enum PCEndCause {
-    case network, busy, terminal
+    case network, busy, terminal, pairingRequired
 
     static func transport(_ error: NWError?) -> Self {
         guard let error else { return .network }  // EOF without a stop/disconnect message.
@@ -58,11 +58,18 @@ struct PCRecoveryPlan {
                                 elapsedMS: Int(max(0, now - start) * 1000))
     }
 
-    mutating func retry(_ cause: PCEndCause, at now: TimeInterval) -> Retry? {
+    /// Count foreground time only, both for the deadline and for earning a fresh budget.
+    mutating func pause(for interval: TimeInterval) {
+        let elapsed = max(0, interval)
+        interruptedAt = interruptedAt.map { $0 + elapsed }
+        onlineSince = onlineSince.map { $0 + elapsed }
+    }
+
+    mutating func retry(_ cause: PCEndCause, at now: TimeInterval, interruptedOpening: Bool = false) -> Retry? {
         // An occupied desktop is retryable only while the previous socket is being released.
         guard cause == .network || (cause == .busy && interruptedAt != nil) else { return nil }
-        if let since = onlineSince {
-            if now - since >= 30 { attemptsUsed = 0 }
+        if onlineSince != nil || (interruptedOpening && interruptedAt == nil) {
+            if let since = onlineSince, now - since >= 30 { attemptsUsed = 0 }
             interruptedAt = now
             onlineSince = nil
             interruptions += 1

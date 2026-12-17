@@ -24,6 +24,59 @@ extension RemoteShortcut {
     }
 }
 
+/// These are sampled traffic, accepted frames and TCP RTT. No host, address
+/// or credentials need to be visible on the remote desktop.
+struct TabletSignalDetails<Options: View, Diagnostics: View>: View {
+    @ObservedObject var remote: Remote
+    let close: () -> Void
+    @ViewBuilder let options: () -> Options
+    @ViewBuilder let diagnostics: () -> Diagnostics
+    @State private var revealing = false
+
+    private var rtt: String {
+        guard let value = remote.metrics?.transport.primaryMS, value.isFinite, value >= 0 else { return "—" }
+        return value < 1 ? "<1 ms" : String(format: "%.0f ms", value)
+    }
+
+    private func metric(_ title: String, _ value: String, icon: String) -> some View {
+        HStack {
+            Label(title, systemImage: icon).foregroundStyle(.secondary)
+            Spacer()
+            Text(verbatim: value).monospacedDigit()
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(revealing ? "连接诊断" : "连接状态").font(.headline)
+                Spacer()
+                Button("完成", action: close).frame(minWidth: 44, minHeight: 44)
+            }
+            if revealing {
+                ScrollView { diagnostics().frame(maxWidth: .infinity, alignment: .leading) }
+            } else {
+                metric("TCP 往返", rtt, icon: "arrow.left.arrow.right")
+                metric("下载", remote.activeRateLabels?.download ?? "—", icon: "arrow.down")
+                metric("接收帧率", remote.activeRateLabels?.pictureRate ?? "—", icon: "rectangle.stack")
+                Divider()
+            }
+            HStack {
+                if !revealing {
+                    Menu { options() } label: { Label("画面", systemImage: "slider.horizontal.3").frame(minHeight: 44) }
+                        .accessibilityIdentifier("desktop.signalPicture")
+                }
+                Spacer()
+                Button(revealing ? "返回简要信息" : "详细诊断") { revealing.toggle() }
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 8)
+        .frame(width: revealing ? 380 : 304, height: revealing ? 410 : nil)
+        .accessibilityIdentifier("desktop.signalSummary")
+    }
+}
+
 struct TabletSessionLabel: View {
     let title, symbol: String
     let width: CGFloat

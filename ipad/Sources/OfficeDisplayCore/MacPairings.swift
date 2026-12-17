@@ -1,0 +1,77 @@
+#if os(macOS)
+import Foundation
+
+/// Durable, host-bound primary grants. A name is only a local label. An
+/// address, a discovery result or the name-exchange database cannot grant access.
+@MainActor
+public final class MacPairings {
+    public enum Failure: Error { case changed, invalid, full }
+
+    public struct Peer: Codable, Equatable, Identifiable {
+        public let id: String
+        public let name: String
+        public let display, input: Bool
+    }
+
+    private struct Record: Codable {
+        let version: Int
+        let host: String
+        let peers: [Peer]
+    }
+
+    let host: String
+    public private(set) var peers: [Peer]
+    private var original: Data?
+    private let replace: (Data?, Data) throws -> Void
+
+    public init(host: String, data: Data?, replace: @escaping (Data?, Data) throws -> Void) throws {
+        guard Self.validKey(host) else { throw Failure.invalid }
+        if let data {
+            guard data.count <= 65_536,
+                  let record = try? JSONDecoder().decode(Record.self, from: data),
+                  record.version == 1, record.host == host, record.peers.count <= 64,
+                  Set(record.peers.map(\.id)).count == record.peers.count,
+                  record.peers.allSatisfy(Self.valid) else { throw Failure.invalid }
+            peers = record.peers
+        } else {
+            peers = []
+        }
+        self.host = host
+        original = data
+        self.replace = replace
+    }
+
+    private static func validKey(_ key: String) -> Bool {
+        key.utf8.count == 64 && key.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    private static func valid(_ peer: Peer) -> Bool {
+        validKey(peer.id) && PCProof.validName(peer.name) && (peer.display || peer.input)
+    }
+
+    func peer(_ key: String) -> Peer? { peers.first { $0.id == key } }
+
+    // Only MacReceiver's confirmed primary review can add or widen a grant.
+    // A clipboard, directory, upload, or secondary-controller invitation is
+    // never represented in the durable record.
+    func remember(key: String, name: String, display: Bool, input: Bool) throws {
+        let peer = Peer(id: key, name: name, display: display, input: input)
+        guard Self.valid(peer) else { throw Failure.invalid }
+        let remaining = peers.filter { $0.id != key }
+        guard remaining.count < 64 else { throw Failure.full }
+        try commit(remaining + [peer])
+    }
+
+    public func remove(_ key: String) throws {
+        guard peer(key) != nil else { throw Failure.changed }
+        try commit(peers.filter { $0.id != key })
+    }
+
+    private func commit(_ next: [Peer]) throws {
+        let bytes = try JSONEncoder().encode(Record(version: 1, host: host, peers: next))
+        try replace(original, bytes)
+        original = bytes
+        peers = next
+    }
+}
+#endif

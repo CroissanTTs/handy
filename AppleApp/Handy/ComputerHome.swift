@@ -335,6 +335,13 @@ struct ComputerHome<Status: View>: View {
         }
         if !remote.diagnostics.isEmpty && remote.certificateChange == nil {
             Text(remote.status).font(.callout).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+            if remote.canRequestPairing {
+                Button { remote.requestPairingAgain() } label: {
+                    Label("重新请求授权", systemImage: "checkmark.shield")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("connection.renew")
+            }
         }
     }
 

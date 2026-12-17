@@ -19,6 +19,10 @@ struct MacEntryCheck {
     private final class TestListener: MacListener {
         let certificateFingerprint = String(repeating: "a", count: 64)
         var starts = 0, stops = 0, decisions = 0
+        var pairings: MacPairings?
+        var primaryAllowsInput = true
+        func remember(_ id: UUID) throws { decisions += 1 }
+        func forget(_ key: String) throws { try pairings?.remove(key) }
         var invites = 0, revocations = 0
         var reportListeningImmediately = true
         var setup: MacHostSetup?
@@ -228,7 +232,83 @@ struct MacEntryCheck {
         if #available(macOS 14, *) {
             try checkLocalFileScope()
             try checkPermissionRefresh()
+            try checkAppReceiver()
         }
+    }
+
+    @available(macOS 14, *)
+    private static func checkAppReceiver() throws {
+        let suite = "HandyAppReceiverCheck-" + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Receiver preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        var permission = MacSharingPermissions(screen: true, input: true)
+        let listener = TestListener()
+        let make: () -> MacSharingSession = {
+            MacSharingSession(preferences: prefs, checkPermissions: { permission }) { setup in
+                listener.setup = setup
+                return listener
+            }
+        }
+        let tray = MacMenuBar()
+        var host = make()
+        host.launch(in: tray)
+        host.launch(in: tray)
+        guard host.automaticReception, host.appOwned, tray.state == .waiting, listener.starts == 1,
+              let first = listener.setup, first.automatic, first.allowDisplay, first.allowInput,
+              first.sharedFolder == nil, !first.deviceFiles, !first.fileWrite, first.clipboard == nil else {
+            throw Failure("Application launch did not prepare a single desktop-only receiver")
+        }
+        listener.primaryAllowsInput = false
+        first.event(.authorized)
+        first.event(.sharing)
+        guard !host.canReceiveInput, host.note == "正在共享主屏幕" else {
+            throw Failure("A remembered viewer was shown as a controller")
+        }
+        first.event(.disconnected)
+        listener.primaryAllowsInput = true
+        host.windowClosed()
+        guard listener.stops == 0, host.listening else { throw Failure("Window close stopped the app receiver") }
+        host.suspend(.sleep)
+        host.suspend(.locked)
+        host.resume(.sleep)
+        guard !host.listening, listener.stops == 1 else { throw Failure("Sleeping Mac started behind lock") }
+        host.resume(.locked)
+        guard host.listening, listener.starts == 2 else { throw Failure("Did not resume paired reception") }
+        host.stop()
+        host.suspend(.sleep)
+        host.resume(.sleep)
+        host.launch(in: tray)
+        guard !host.listening, listener.starts == 2 else { throw Failure("Manual pause lost on refocus") }
+        host.display = true
+        host.control = false
+        host.folder = FileManager.default.temporaryDirectory
+        host.fileWrite = true
+        host.start(synthetic: false)
+        host.stop()
+        host = make()
+        host.launch(in: tray)
+        guard let resumed = listener.setup, resumed.automatic, resumed.allowDisplay, !resumed.allowInput,
+              resumed.sharedFolder == nil, !resumed.deviceFiles, !resumed.fileWrite, resumed.clipboard == nil else {
+            throw Failure("Automatic launch expanded access or retained file permissions")
+        }
+        host.automaticReception = false
+        host.stop()
+        host = make()
+        host.launch(in: tray)
+        guard !host.listening, !host.automaticReception else { throw Failure("Disabled launch began receiving") }
+        host.automaticReception = true
+        permission.screen = false
+        host = make()
+        host.launch(in: tray)
+        guard !host.listening, host.blockedBy == .screen else { throw Failure("Missing permission ignored") }
+        permission.screen = true
+        host.checkAfterActivation()
+        guard host.listening, host.control == false else { throw Failure("Grant did not unblock automatic reception") }
+        host.stop()
+        host.start(synthetic: true)
+        host.windowClosed()
+        guard !host.listening else { throw Failure("Synthetic session silently persisted") }
+        print("App-owned reception, manual pause, wake, scope and permission recovery passed")
     }
 
     @available(macOS 14, *)
@@ -473,7 +553,8 @@ struct MacEntryCheck {
         var metrics = PCMetrics()
         let waiting = DesktopRateLabels(metrics)
         guard waiting.throughput == "速率采样中…", waiting.spoken == waiting.throughput, waiting.frames == nil,
-              waiting.compactTraffic == nil, waiting.stackedTraffic == nil, waiting.accepted == nil else {
+              waiting.compactTraffic == nil, waiting.stackedTraffic == nil, waiting.accepted == nil,
+              waiting.pictureRate == nil else {
             throw Failure("Waiting for a sample should not show zero FPS")
         }
         metrics.rates = PCSessionRates(interval: 1.25, receivedBytes: 1550000, sentBytes: 150,
@@ -481,7 +562,8 @@ struct MacEntryCheck {
         let control = DesktopRateLabels(metrics)
         guard control.throughput == "下行 1.2 MB/s · 上行 120 B/s", control.spoken == control.throughput,
               control.frames == nil,
-              control.compactTraffic == "↓ 1.2 MB/s   ↑ 120 B/s", control.accepted == nil else {
+              control.compactTraffic == "↓ 1.2 MB/s   ↑ 120 B/s", control.accepted == nil,
+              control.pictureRate == nil else {
             throw Failure("Unexpected controller rates")
         }
         metrics.hostVideo = PCHostVideoStatus(codec: "jpeg", reason: "video_encode_failed", fps: 1)
@@ -490,7 +572,7 @@ struct MacEntryCheck {
         let failed = DesktopRateLabels(metrics)
         guard failed.hostVideo == "主机上次报告 JPEG · 1 帧/秒\n视频编码失败 · 已回办公",
               failed.hostWarning == "主机编码失败，重连后可再试",
-              failed.accepted == "界面接收 20.0 帧/秒" else {
+              failed.accepted == "界面接收 20.0 帧/秒", failed.pictureRate == "20.0 帧/秒" else {
             throw Failure("Reported video failure is separate from received media")
         }
         metrics.hostVideo = PCHostVideoStatus(codec: "h264", reason: "video_decode_failed", fps: nil)

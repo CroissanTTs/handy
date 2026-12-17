@@ -2,8 +2,8 @@
 import AppKit
 import SwiftUI
 
-/// Only the primary window can own a receiver. The menu exposes its
-/// status, not peer names, addresses, invitations or approval decisions.
+/// The application owns one receiver, independent of page and window lifetime.
+/// The status menu never shows peer names, addresses or approval decisions.
 @MainActor
 final class MacMenuBar: ObservableObject {
     enum State: String {
@@ -20,6 +20,52 @@ final class MacMenuBar: ObservableObject {
     private(set) weak var window: NSWindow?
     private(set) var stop: (() -> Void)?
     private var listener: UUID?
+    private var applicationHost: AnyObject?
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+
+    @available(macOS 14, *)
+    var sharing: MacSharingSession? { applicationHost as? MacSharingSession }
+
+    init(ownsReceiver: Bool = false) {
+        #if !HANDY_ENTRY_CHECK
+        if ownsReceiver, #available(macOS 14, *) {
+            let session = MacSharingSession(open: { try $0.open() })
+            applicationHost = session
+            bind(session)
+            // Let SwiftUI finish creating the global StateObject first.
+            Task { @MainActor [weak self] in
+                if let self { session.launch(in: self) }
+            }
+        }
+        #endif
+    }
+
+    deinit {
+        for (center, token) in observers { center.removeObserver(token) }
+    }
+
+    @available(macOS 14, *)
+    private func bind(_ session: MacSharingSession) {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let locks = DistributedNotificationCenter.default()
+        func observe(_ source: NotificationCenter, _ name: Notification.Name,
+                     _ handle: @escaping @MainActor (MacSharingSession) -> Void) {
+            let observer = source.addObserver(forName: name, object: nil, queue: .main) { [weak session] _ in
+                MainActor.assumeIsolated {
+                    if let session { handle(session) }
+                }
+            }
+            observers.append((source, observer))
+        }
+        observe(workspace, NSWorkspace.willSleepNotification) { $0.suspend(.sleep) }
+        observe(workspace, NSWorkspace.didWakeNotification) { $0.resume(.sleep) }
+        observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.suspend(.switched) }
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.resume(.switched) }
+        observe(locks, MacHostAccess.screenLocked) { $0.suspend(.locked) }
+        observe(locks, Notification.Name("com.apple.screenIsUnlocked")) { $0.resume(.locked) }
+        observe(.default, NSApplication.didBecomeActiveNotification) { $0.checkAfterActivation() }
+        observe(.default, NSApplication.willTerminateNotification) { $0.stop() }
+    }
 
     static let icon: NSImage = {
         if let url = Bundle.main.url(forResource: "mark-graphite", withExtension: "png", subdirectory: "Brand"),
@@ -132,7 +178,15 @@ struct MacMenuCommands: View {
             }
         }
         if let stop = menu.stop {
-            Button("停止接收并撤销本次授权", action: stop)
+            Button("停止接收，保留配对", action: stop)
+        }
+        if #available(macOS 14, *), let host = menu.sharing {
+            Button("接收与配对设置…") {
+                host.requestsSharing = true
+                if !menu.restore() { openWindow(id: "desktop") }
+                NSApp.activate()
+                if host.receiver == nil { host.refreshPermissions() }
+            }
         }
         Divider()
         Button("退出 Handy") { NSApp.terminate(nil) }

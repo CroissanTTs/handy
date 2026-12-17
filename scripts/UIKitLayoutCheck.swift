@@ -26,7 +26,11 @@ private final class LayoutInput: DesktopInputLink {
         guard edits != nil else { return assertionFailure("No input expected in a layout test") }
         edits?.append(value)
     }
-    func stop() {}
+    var backgroundTransitions: [Bool] = []
+    var stops = 0
+    func enterBackground() { backgroundTransitions.append(true) }
+    func enterForeground() { backgroundTransitions.append(false) }
+    func stop() { stops += 1 }
     var releases = 0
     func releaseInputs() { releases += 1 }
     var choices: [PCStrategy] = []
@@ -343,6 +347,20 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             throw Failure(detail: "Background window accepted pointer input")
         }
         remote.sceneActivity(true)
+        let existing = remote.routedInput, zoomBefore = remote.desktopZoom
+        remote.sceneChanged(.inactive)
+        guard sink.backgroundTransitions.isEmpty else { throw Failure(detail: "Transient focus loss parked the link") }
+        remote.sceneChanged(.background)
+        remote.sceneChanged(.background)
+        existing(.key(65, true))
+        remote.routedInput(.key(66, true))
+        remote.sceneChanged(.inactive)
+        remote.sceneChanged(.active)
+        remote.sceneChanged(.active)
+        guard sink.edits?.isEmpty == true, sink.stops == 0, sink.backgroundTransitions == [true, false],
+              remote.desktopZoom == zoomBefore, remote.ready else {
+            throw Failure(detail: "A scene switch changed the session, replayed input or lost the viewport")
+        }
         remote.mode = .view
         guard !remote.setPointing(.direct, generation: remote.inputGeneration),
               remote.mobilePointing == .mouse else { throw Failure(detail: "View-only turned input on") }
@@ -784,24 +802,33 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             return true
         }
         field.frame = CGRect(x: 0, y: 0, width: 240, height: 44)
-        guard let strip = field.inputAccessoryView as? UIScrollView else {
+        guard let strip = field.keyStrip, field.inputAccessoryView == nil,
+              field.rightView == nil, field.placeholder == nil else {
             throw Failure(detail: "Missing direct keyboard shortcuts")
         }
         let plain = DirectTextField(allowDeletion: false, onFocusLost: {}, active: { _ in true }) { _ in false }
-        guard plain.inputAccessoryView == nil, plain.rightView == nil else {
+        guard plain.inputAccessoryView == nil, plain.keyStrip == nil, plain.rightView == nil else {
             throw Failure(detail: "Editing keys exposed in text-only mode")
         }
         guard strip.bounds.height >= 44 else { throw Failure(detail: "Direct shortcut bar is too short") }
         func buttons(_ field: DirectTextField) throws -> [UIButton] {
-            let row = field.inputAccessoryView?.subviews.compactMap { $0 as? UIStackView }.first
+            let row = field.keyStrip?.subviews.compactMap { $0 as? UIStackView }.first
             let keys = row?.arrangedSubviews.compactMap { $0 as? UIButton } ?? []
             guard keys.map({ $0.configuration?.title }) == ["复制", "粘贴", "Esc", "Tab", "撤销", "←", "→", "↑", "↓",
-                                                          "全选", "剪切", "保存", "退格", "删除", "回车"] else {
+                                                          "全选", "剪切", "保存", "退格", "删除", "回车", "Alt+Tab", "Win+D"],
+                  keys[0].accessibilityHint == "Ctrl+C" else {
                 throw Failure(detail: "Wrong editing key order")
             }
             return keys
         }
         let keys = try buttons(field)
+        let mac = DirectTextField(allowDeletion: true, mac: true, onFocusLost: {}, active: { _ in true }) { _ in false }
+        let macButtons = mac.keyStrip?.subviews.compactMap { $0 as? UIStackView }.first?
+            .arrangedSubviews.compactMap { $0 as? UIButton } ?? []
+        guard macButtons.first?.accessibilityHint == "⌘C",
+              macButtons.suffix(2).map({ $0.configuration?.title }) == ["⌘Tab", "⌘Space"] else {
+            throw Failure(detail: "Mac keyboard shortcuts did not follow the target")
+        }
         for width: CGFloat in [320, 568, 390, 844, 507, 834, 1194, 320] {
             strip.frame.size.width = width
             strip.layoutIfNeeded()
@@ -896,7 +923,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         invalid.insertText("OK")
         settle()
-        (invalid.rightView as? UIButton)?.sendActions(for: .touchUpInside)
+        invalidKeys.first { $0.accessibilityIdentifier == "directKey.backward" }?.sendActions(for: .touchUpInside)
         guard rejected.suffix(2) == [.commit("OK"), .key(.backward)] else { throw Failure(detail: "Delete button") }
         rejected.removeAll()
         invalid.insertText("汉字")
@@ -905,7 +932,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard rejected == [.commit("汉字")] + RemoteEditingKey.allCases.map(DirectEdit.key) else {
             throw Failure(detail: "Late candidate, missing or duplicate key")
         }
-        print("UIKit 15 direct keys, 8 width changes, marked text, rejected edits and focus passed")
+        print("UIKit 17 direct keys, 8 width changes, marked text, rejected edits and focus passed")
         print("UIKit marked text, confirmed insertion, cancellation, deletion and focus passed")
     }
 
@@ -955,7 +982,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             collect(root)
             let limit = bounds.insetBy(dx: -1, dy: -1)
             guard fields.count == 1, let input = fields.first, original == nil || original === input,
-                  let panel = frames["fixture.directPanel"], limit.contains(panel),
+                  let panel = frames["fixture.directPanel"], limit.contains(panel), panel.height <= 54,
+                  input.keyStrip?.superview != nil, input.placeholder == nil, input.inputAccessoryView == nil,
                   let field = frames["fixture.directField"], let finish = frames["fixture.directFinish"],
                   field.width >= 124, field.height >= 43, finish.height >= 43, finish.width >= 43,
                   limit.contains(field), limit.contains(finish), !field.intersects(finish),
@@ -967,9 +995,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit one direct editor survived 7 keyboard inset and rotation layouts")
     }
 
-    static func sampleCorner(in root: UIView, expanded: Bool = true) -> (area: CGRect, rgb: [UInt8], x: Int, y: Int)? {
+    static func sampleCorner(in root: UIView, expanded: Bool = true, floating: Bool = false) -> (area: CGRect, rgb: [UInt8], x: Int, y: Int)? {
         let bounds = root.bounds
-        let media = PCMobileStage(size: bounds.size, width: 1920, height: 1080, expanded: expanded).media
+        let media = PCMobileStage(size: bounds.size, width: 1920, height: 1080, expanded: expanded, floating: floating).media
         guard root.window?.isHidden == true, root.window?.isKeyWindow == false,
               let viewport = DesktopViewport(desktopWidth: 1920, desktopHeight: 1080, in: media),
               let point = viewport.position(x: 32, y: 32),
@@ -1007,6 +1035,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         for (w, h) in [(820, 1180), (1180, 820), (736, 520)] {
+            for collapsed in [true, false] {
+                try measure(CGSize(width: w, height: h), .desktop, production: true,
+                            expectedToolbar: (164, true, true, false), collapsed: collapsed, floating: true)
+            }
+            try measure(CGSize(width: w, height: h), .view, production: true, floating: true)
             try measure(CGSize(width: w, height: h), .desktop, production: true,
                         expectedToolbar: (164, true, true, false), collapsed: true)
         }
@@ -1092,13 +1125,16 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
 
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
                                 expectedToolbar: (status: CGFloat, keys: Bool, picture: Bool, clipboard: Bool)? = nil,
-                                category: ContentSizeCategory = .large, collapsed: Bool = false) throws {
+                                category: ContentSizeCategory = .large, collapsed: Bool = false,
+                                floating: Bool = false) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let suite = "HandyLayoutCheck." + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
         defer { prefs.removePersistentDomain(forName: suite) }
         let remote = Remote(preferences: prefs)
+        guard remote.floatingTablet, remote.showPointer else { throw Failure(detail: "Tablet defaults") }
+        remote.floatingTablet = floating
         let sink = LayoutInput()
         remote.attachFixture(sink)
         remote.mode = mode
@@ -1140,7 +1176,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         remote.metrics = metrics
         remote.ready = true
-        let overlay = Desktop(remote: remote, expanded: !collapsed, checkMobileLayout: !production)
+        let overlay = Desktop(remote: remote, floatingExpanded: !collapsed,
+                              expanded: !collapsed, checkMobileLayout: !production)
             .environment(\.colorScheme, size.width > size.height ? .dark : .light)
             .environment(\.sizeCategory, category)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
@@ -1188,6 +1225,37 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             node.subviews.forEach(collect)
         }
         collect(root)
+        if floating {
+            let signal = PCMobileStage.signal
+            let rail = PCMobileStage.rail(in: size, expanded: !collapsed, interactive: mode == .desktop)
+            let tools = (mode == .desktop ? ["quickInput", "pointingMode", "motion"] : []) +
+                ["picture", "more", "disconnect", "collapse"]
+            let expected = collapsed ? ["collapse"] : tools
+            let hits = expected.compactMap { frames[$0] }
+            guard frames["toolbar"] == nil, frames["tabletName"] == nil,
+                  frames["portraitPad"] == nil, frames["statusButton"] == signal,
+                  frames["floatingRail"] == rail, hits.count == expected.count,
+                  hits.allSatisfy({ rail.contains($0) && $0.height >= 44 && $0.width >= 44 }),
+                  zip(hits, hits.dropFirst()).allSatisfy({ $0.maxY <= $1.minY + 0.5 }),
+                  (frames["quickInput"] != nil) == (!collapsed && mode == .desktop),
+                  !collapsed || frames["disconnect"] == nil else {
+                throw Failure(detail: "Floating tools \(size) \(mode) \(frames)")
+            }
+            if mode == .desktop {
+                guard let canvas = canvases.first, canvas.convert(canvas.bounds, to: root) == bounds,
+                      canvas.media == nil, canvas.point(inside: CGPoint(x: size.width / 2, y: size.height / 2), with: nil),
+                      !canvas.point(inside: CGPoint(x: rail.midX, y: rail.midY), with: nil),
+                      !canvas.point(inside: CGPoint(x: signal.midX, y: signal.midY), with: nil),
+                      !(root.hitTest(CGPoint(x: signal.midX, y: signal.midY), with: nil) is TouchCanvas)
+                else { throw Failure(detail: "Floating controls leaked a desktop contact") }
+                if size.width != 736 {
+                    try saveSample(collapsed ? "immersive" : "floating", size: size, root: root, container: container)
+                }
+            } else if !canvases.isEmpty || frames["motion"] != nil || frames["pointingMode"] != nil {
+                throw Failure(detail: "View-only tablet revealed remote input")
+            }
+            return
+        }
         if collapsed {
             guard let handle = frames["collapse"], PCMobileStage.handle(in: size) == handle,
                   frames["toolbar"] == nil, frames["quickInput"] == nil, frames["portraitPad"] == nil,
@@ -1632,8 +1700,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard let panel = frames["directPanel"], tolerance.contains(panel),
                   let field = frames["directField"], let finish = frames["directFinish"],
                   field.height >= 43, field.width >= 124, finish.width >= 43, finish.height >= 43,
-                  fields.count == 1, (fields.first?.rightView != nil) == (mode != .text),
-                  (fields.first?.inputAccessoryView != nil) == (mode != .text),
+                  fields.count == 1, fields.first?.rightView == nil, fields.first?.inputAccessoryView == nil,
+                  (fields.first?.keyStrip?.superview != nil) == (mode != .text),
+                  panel.height <= 54,
                   panel.contains(field), panel.contains(finish), !field.intersects(finish),
                   frames["keyboard"] == nil, frames["pad"] == nil, frames["sender"] == nil, canvases.isEmpty
             else { throw Failure(detail: "Direct keyboard layout \(size) \(frames)") }
@@ -1666,7 +1735,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                                                      splitMode: mode.displays ? mode : nil)
                     let m = target == "macos" ? 91 : 17
                     let codes = [[m, 67], [m, 86], [27], [9], [m, 90], [37], [39], [38], [40],
-                                 [m, 65], [m, 88], [m, 83], [8], [46], [13]]
+                                 [m, 65], [m, 88], [m, 83], [8], [46], [13],
+                                 [m == 91 ? 91 : 18, 9], [91, m == 91 ? 32 : 68]]
                     sink.edits = []
                     for action in RemoteEditingKey.allCases {
                         guard try remote.sendDirect(.key(action), generation: key) else {

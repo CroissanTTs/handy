@@ -64,6 +64,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
     @Binding var showDraft: Bool
     var portrait: PCMobilePortrait? = nil
     var tabletBar = false
+    var floating = false
     @State private var tabletStatistics = false
     @State var detailsHeight: CGFloat? = nil
     @Environment(\.colorScheme) private var scheme
@@ -139,7 +140,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
     private var controls: some View {
         GeometryReader { proxy in
             #if os(iOS)
-            if usingDesktopBar && tabletBar {
+            if floating {
+                floatingTablet(in: proxy.size)
+            } else if usingDesktopBar && tabletBar {
                 tabletTools(in: proxy.size)
             } else if usingDesktopBar, let bar = PCMobileToolbar(size: proxy.size, desktop: visibleDesktop(in: proxy.size),
                                                           clipboard: remote.canExchangeClipboard) {
@@ -453,6 +456,93 @@ struct MobileControls<Stats: View, Sender: View>: View {
     private var usingDesktopBar: Bool {
         remote.mode == .desktop && canSend && !remote.isTemporary && !showPad && !showDraft &&
             !showStatistics && !editingDraft && textSize <= .extraLarge
+    }
+
+    private func railLabel(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon).font(.system(size: 18, weight: .medium))
+            Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+        }
+        .frame(width: 58, height: 56).contentShape(Rectangle())
+    }
+
+    private func floatingTablet(in size: CGSize) -> some View {
+        let generation = remote.inputGeneration
+        let signal = PCMobileStage.signal
+        let rail = PCMobileStage.rail(in: size, expanded: expanded, interactive: canSend)
+        return ZStack(alignment: .topLeading) {
+            Button { tabletStatistics.toggle() } label: {
+                Image(systemName: "cellularbars")
+                    .foregroundStyle(Color(red: 0.43, green: 0.84, blue: 0.68))
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: signal.width, height: signal.height)
+                    .background(.black.opacity(0.74), in: Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.16)))
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("desktop.signal")
+            .accessibilityLabel("连接状态")
+            .measuredForLayoutCheck("statusButton")
+            .popover(isPresented: $tabletStatistics) {
+                TabletSignalDetails(remote: remote, close: { tabletStatistics = false }) {
+                    pictureItems(generation)
+                } diagnostics: { statistics() }
+            }
+            .position(x: signal.midX, y: signal.midY)
+
+            VStack(spacing: 0) {
+                if expanded {
+                    if canSend {
+                        inputMenu(size: CGSize(width: 58, height: 56), generation: generation)
+                            .measuredForLayoutCheck("quickInput")
+                        Menu { mouseItems(generation) } label: { railLabel("鼠标", "cursorarrow") }
+                            .accessibilityIdentifier("desktop.pointingMode")
+                            .accessibilityLabel("鼠标与触控")
+                            .measuredForLayoutCheck("pointingMode")
+                        if physicalVisible {
+                            HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
+                                                   send: remote.routedInput)
+                                .id(generation).frame(width: 64, height: 56)
+                                .measuredForLayoutCheck("physicalInput")
+                        } else {
+                            MotionHold(send: remote.routedInput, compact: true, response: remote.motionResponse)
+                                .id(remote.motionResponse).id(generation)
+                                .frame(width: 58, height: 56)
+                                .measuredForLayoutCheck("motion")
+                        }
+                    }
+                    Menu { pictureItems(generation) } label: { railLabel("画面", "display") }
+                        .accessibilityIdentifier("desktop.picture").measuredForLayoutCheck("picture")
+                    moreMenu(generation: generation, tablet: true).measuredForLayoutCheck("more")
+                    Button(role: .destructive) { remote.disconnect() } label: {
+                        railLabel("断开", "power").foregroundStyle(Color(red: 1, green: 0.57, blue: 0.54))
+                    }
+                    .accessibilityIdentifier("desktop.disconnect").measuredForLayoutCheck("disconnect")
+                }
+                Button {
+                    remote.releaseInputs()
+                    expanded.toggle()
+                } label: {
+                    if expanded {
+                        railLabel("收起", "chevron.right")
+                    } else {
+                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                            .frame(width: rail.width, height: rail.height).contentShape(Rectangle())
+                    }
+                }
+                .accessibilityIdentifier("工具栏").accessibilityLabel(expanded ? "收起工具栏" : "展开工具栏")
+                .measuredForLayoutCheck("collapse")
+            }
+            .frame(width: rail.width, height: rail.height)
+            .foregroundStyle(.white).tint(.white)
+            .background(Color(white: 0.10).opacity(0.94), in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.18)).allowsHitTesting(false))
+            .shadow(color: .black.opacity(0.23), radius: 9, y: 4)
+            .measuredForLayoutCheck("floatingRail")
+            .position(x: rail.midX, y: rail.midY)
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .buttonStyle(.plain)
     }
 
     private func tabletTools(in size: CGSize) -> some View {
@@ -831,6 +921,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 Text("直接触摸 · 点击指下位置").tag(MobilePointing.direct)
             }
         }
+        Toggle("显示光标", isOn: $remote.showPointer)
+            .accessibilityIdentifier("desktop.showPointer")
         Menu("光标大小") {
             ForEach(PCMobilePointerSize.allCases, id: \.self) { size in
                 Button {
@@ -844,6 +936,13 @@ struct MobileControls<Stats: View, Sender: View>: View {
             }
         }
         if remote.mode == .desktop && canSend {
+            Menu("体感灵敏度") {
+                Picker("体感灵敏度", selection: $remote.motionResponse) {
+                    Text("精细").tag(PCMotionPointer.Response.fine)
+                    Text("标准").tag(PCMotionPointer.Response.standard)
+                    Text("快速").tag(PCMotionPointer.Response.fast)
+                }
+            }
             Button(showPad ? "收起浮动触控板" : "浮动触控板与体感") {
                 guard generation == remote.inputGeneration else { return }
                 showPad.toggle()
@@ -881,7 +980,19 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 }
             }
             Menu("光标与体感") { mouseItems(generation) }
-            if bar != nil || tablet {
+            if tablet && canSend {
+                if floating {
+                    Button("快捷键") { remote.beginShortcuts(generation: generation) }
+                }
+                Button(floating ? "使用顶部工具栏" : "使用悬浮工具栏") {
+                    guard remote.inputGeneration == generation else { return }
+                    remote.releaseInputs()
+                    physicalVisible = false
+                    remote.floatingTablet.toggle()
+                }
+                .accessibilityIdentifier("desktop.tabletLayout")
+            }
+            if (bar != nil || tablet) && canSend {
                 Button(physicalVisible ? "收起实体键盘按钮" : "显示实体键盘按钮") {
                     guard generation == remote.inputGeneration, canSend else { return }
                     physicalVisible.toggle()
@@ -898,7 +1009,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 Button("组合与语音") { remote.beginActions(at: .recipes, generation: generation) }
                     .accessibilityIdentifier("desktop.actions")
             }
-            if !tablet && remote.canOpenFiles {
+            if (!tablet || floating) && remote.canOpenFiles {
                 Button {
                     guard generation == remote.inputGeneration else { return }
                     remote.openFiles()
@@ -912,7 +1023,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 else { showStatistics.toggle() }
             }
         } label: {
-            if tablet { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            if floating { railLabel("更多", "ellipsis") }
+            else if tablet { Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle()) }
             else if let bar { barLabel("更多", "ellipsis.circle", bar) }
             else { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
         }
@@ -953,7 +1065,9 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     @ViewBuilder private func inputLabel(_ size: CGSize) -> some View {
-        if tabletBar {
+        if floating {
+            railLabel("输入", "keyboard")
+        } else if tabletBar {
             TabletSessionLabel(title: "输入", symbol: "keyboard", width: size.width)
         } else {
             compactInputLabel(size)

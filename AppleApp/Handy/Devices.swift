@@ -74,6 +74,32 @@ enum Devices {
         identity: { try read("ed25519", quiet: true) }
     )
 
+    #if os(macOS)
+    // Never display a Keychain prompt as a side effect of launching or waking.
+    // A missing identity beside an existing trust record is a recovery case.
+    private static let pairedControllers = "mac-paired-controllers-v1"
+
+    static func receiverIdentity(quiet: Bool) throws -> Data? {
+        if let identity = try read("host-tls", quiet: quiet) { return identity }
+        guard try read(pairedControllers, quiet: quiet) == nil else { throw Failure.changed }
+        return nil
+    }
+
+    @MainActor
+    static func receiverPairings(host: String, quiet: Bool) throws -> MacPairings {
+        let account = pairedControllers
+        return try MacPairings(host: host, data: read(account, quiet: quiet)) { old, new in
+            // Use this signed process's device-only Keychain item. Do not
+            // overwrite an unreadable item or a newer record from another launch.
+            guard try read(account, quiet: true) == old else { throw Failure.changed }
+            if old == nil { return try add(account, new, quiet: true) }
+            let update = [kSecValueData as String: new]
+            guard SecItemUpdate(access(account, quiet: true) as CFDictionary,
+                                update as CFDictionary) == errSecSuccess else { throw Failure.keychain }
+        }
+    }
+    #endif
+
     static func pin(_ address: String) throws -> String? {
         try read("peer-" + address).map { String(decoding: $0, as: UTF8.self) }
     }

@@ -6,7 +6,7 @@ import Security
 /// Persist the encoded value in Keychain only. The self-signed leaf is pinned by PC clients.
 public struct MacHostIdentity: Codable {
     private let native: SecIdentity
-    let fingerprint: String
+    public let fingerprint: String
 
     public enum Failure: Error { case credentials, protocolError }
 

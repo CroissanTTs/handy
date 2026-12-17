@@ -18,6 +18,10 @@ enum MacScroll {
 @MainActor
 protocol MacListener: AnyObject {
     var certificateFingerprint: String { get }
+    var pairings: MacPairings? { get }
+    var primaryAllowsInput: Bool { get }
+    func remember(_ id: UUID) throws
+    func forget(_ key: String) throws
     func start()
     func displayChanged()
     func stop()
@@ -112,6 +116,7 @@ struct MacSharingAccess {
 }
 
 struct MacHostSetup {
+    var automatic = false
     let sharedFolder: URL?
     var deviceFiles = false
     var fileWrite = false
@@ -129,12 +134,13 @@ struct MacHostSetup {
 
     @MainActor
     func open() throws -> any MacListener {
-        let identity = try MacHostAccess.shared.identity()
+        let identity = try MacHostAccess.shared.identity(automatic: automatic)
+        let book = deviceKind == nil ? nil : try Devices.receiverPairings(host: identity.fingerprint, quiet: automatic)
         return try MacReceiver(identity: identity, sharedFolder: sharedFolder,
                                deviceFiles: deviceFiles, fileWrite: fileWrite, allowDisplay: allowDisplay,
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
                                readCursor: readCursor, cadence: cadence, deviceKind: deviceKind, recognized: recognized,
-                               deviceNames: deviceKind == nil ? nil : Devices.directory,
+                               deviceNames: deviceKind == nil ? nil : Devices.directory, pairings: book,
                                capture: capture, input: input, event: event)
     }
 }
@@ -153,6 +159,25 @@ final class MacSharingSession: ObservableObject {
     @Published private(set) var secondDevice: SessionDevice?
     private let preferences: UserDefaults
     private var listenerID: UUID?
+    private(set) var appOwned = false
+    @Published var requestsSharing = false
+    @Published private(set) var paired: [MacPairings.Peer] = []
+    private var savedPairings: MacPairings?
+    @Published var pairingNotice: String?
+    @Published var automaticReception: Bool {
+        didSet {
+            if appOwned { preferences.set(automaticReception, forKey: Self.autoKey) }
+            if !automaticReception { waitingForAccess = false; resumeAfterWake = false }
+        }
+    }
+    private static let autoKey = "Handy.receiver.auto.v1"
+    private static let scopeKey = "Handy.receiver.scope.v1"
+    enum Pause { case locked, sleep, switched }
+    private var pauses = Set<Pause>()
+    private var waitingForAccess = false
+    private var resumeAfterWake = false
+    private var opening = false
+    private var cancelledStart = false
     weak var menuBar: MacMenuBar?
     private var streaming = false
 
@@ -193,8 +218,120 @@ final class MacSharingSession: ObservableObject {
          checkPermissions: @escaping @MainActor () -> MacSharingPermissions = MacSharingPermissions.current,
          open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) {
         self.preferences = preferences
+        automaticReception = preferences.object(forKey: Self.autoKey) as? Bool ?? true
         self.checkPermissions = checkPermissions
         self.open = open
+    }
+
+    /// Only the application-owned host uses startup preferences. Extra
+    /// windows, layout fixtures and synthetic listeners never enroll here.
+    func launch(in menu: MacMenuBar) {
+        guard !appOwned else { return }
+        appOwned = true
+        menuBar = menu
+        if automaticReception { startAutomatically() }
+    }
+
+    private func startAutomatically() {
+        guard receiver == nil, !opening, pauses.isEmpty else { return }
+        refreshPermissions()
+        let scope = preferences.dictionary(forKey: Self.scopeKey)
+        display = scope?["display"] as? Bool ?? true
+        control = scope?["input"] as? Bool ?? systemAccess.input
+        // A first launch can only listen. Pairing still requires a local
+        // review with the precise screen and input permissions visible.
+        clipboard = false
+        folder = nil
+        deviceFiles = false
+        fileWrite = false
+        waitingForAccess = blockedBy != nil
+        if let blockedBy {
+            note = blockedBy.rawValue
+            return
+        }
+        start(synthetic: false, automatic: true)
+    }
+
+    func checkAfterActivation() {
+        guard appOwned, !synthetic, !opening, pauses.isEmpty else { return }
+        refreshPermissions()
+        if receiver != nil, let reason = blockedBy {
+            stop()
+            note = reason.rawValue
+            waitingForAccess = automaticReception
+        } else if waitingForAccess, automaticReception, blockedBy == nil {
+            startAutomatically()
+        }
+    }
+
+    func windowClosed() {
+        if !appOwned || synthetic { stop() }
+    }
+
+    func suspend(_ reason: Pause) {
+        guard appOwned, pauses.insert(reason).inserted, pauses.count == 1 else { return }
+        let resume = automaticReception && !synthetic && (receiver != nil || opening || waitingForAccess)
+        stop()
+        paired.removeAll()
+        savedPairings = nil
+        resumeAfterWake = resume
+    }
+
+    func resume(_ reason: Pause) {
+        guard pauses.remove(reason) != nil, pauses.isEmpty, resumeAfterWake else { return }
+        resumeAfterWake = false
+        if automaticReception { startAutomatically() }
+    }
+
+    var canReceiveInput: Bool { synthetic || (control && receiver?.primaryAllowsInput == true) }
+
+    var canRemember: Bool {
+        receiver?.pairings != nil && !synthetic && (display || control)
+    }
+
+    func remember(_ request: UUID) {
+        guard review?.0 == request, let receiver, canRemember else { return }
+        do {
+            try receiver.remember(request)
+            paired = receiver.pairings?.peers ?? []
+            pairingNotice = nil
+        } catch MacPairings.Failure.full {
+            pairingNotice = "已达到配对数量上限，请先移除不用的设备。"
+        } catch {
+            pairingNotice = "未保存配对，也未允许连接。请检查登录钥匙串后重试。"
+        }
+    }
+
+    func loadPairedDevices() {
+        guard receiver == nil && appOwned else { return }
+        do {
+            let identity = try MacHostAccess.shared.identity()
+            let book = try Devices.receiverPairings(host: identity.fingerprint, quiet: false)
+            savedPairings = book
+            paired = book.peers
+            pairingNotice = paired.isEmpty ? "尚无已配对设备。" : nil
+        } catch {
+            pairingNotice = "无法读取已配对设备。请核对登录钥匙串与本机接收身份。"
+        }
+    }
+
+    func forget(_ key: String) {
+        guard let book = savedPairings, book.peers.contains(where: { $0.id == key }) else { return }
+        do {
+            if let receiver {
+                guard receiver.pairings === book else { throw MacPairings.Failure.changed }
+                try receiver.forget(key)
+            } else {
+                try book.remove(key)
+            }
+            paired = book.peers
+            pairingNotice = nil
+        } catch {
+            // A failed persistent revocation must not leave the peer online.
+            stop()
+            automaticReception = false
+            pairingNotice = "未能删除配对。已停止并关闭自动接收，请解锁钥匙串后再移除这台设备。"
+        }
     }
 
     var blockedBy: MacSharingBlock? {
@@ -264,8 +401,13 @@ final class MacSharingSession: ObservableObject {
         }
     }
 
-    func start(synthetic: Bool, showCode: Bool = false) {
-        guard receiver == nil else { return }
+    func start(synthetic: Bool, showCode: Bool = false, automatic: Bool = false) {
+        guard receiver == nil, !opening, pauses.isEmpty else { return }
+        opening = true
+        cancelledStart = false
+        waitingForAccess = false
+        pairingNotice = nil
+        defer { opening = false }
         // A selection is only intent. Never start or silently narrow its scope
         // using a cached permission from before the owner opened System Settings.
         if !synthetic {
@@ -282,7 +424,7 @@ final class MacSharingSession: ObservableObject {
         self.synthetic = synthetic
         let generation = UUID()
         do {
-            let setup = MacHostSetup(sharedFolder: synthetic ? nil : folder,
+            let setup = MacHostSetup(automatic: automatic, sharedFolder: synthetic ? nil : folder,
                                      deviceFiles: !synthetic && deviceFiles, fileWrite: !synthetic && fileWrite,
                                      allowDisplay: synthetic || display,
                                      allowInput: synthetic || control,
@@ -314,11 +456,15 @@ final class MacSharingSession: ObservableObject {
                 case .listening:
                     guard !self.listening, self.receiver != nil else { return }
                     self.listening = true
-                    self.note = "正在等待设备连接"
+                    if self.appOwned && !synthetic && !automatic && (self.display || self.control) {
+                        self.preferences.set(["display": self.display, "input": self.control], forKey: Self.scopeKey)
+                    }
+                    self.note = synthetic ? "正在等待设备连接" : "接收已开启"
                     self.showInvitation = showCode && self.canShowInvitation
                 case .review(let id, let name, let code):
                     self.showInvitation = false
                     self.releaseHeldInputs()
+                    self.pairingNotice = nil
                     self.review = (id, name, code)
                 case .companion(let state):
                     if case .review = state {
@@ -331,14 +477,18 @@ final class MacSharingSession: ObservableObject {
                 case .resizing(let pending):
                     self.resizing = pending
                     if pending { self.showInvitation = false }
-                case .authorized: self.approved = true; self.review = nil
+                case .authorized:
+                    self.approved = true
+                    self.review = nil
+                    self.pairingNotice = nil
+                    self.paired = self.receiver?.pairings?.peers ?? []
                 case .sharing:
                     self.streaming = true
                     if !synthetic {
                         self.captureSession = UUID()
                         self.displayID = CGMainDisplayID()
                     }
-                    self.note = synthetic ? "正在发送测试图" : (self.control ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
+                    self.note = synthetic ? "正在发送测试图" : (self.canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
                 case .controlling(let width, let height):
                     self.streaming = true
                     if !synthetic {
@@ -368,7 +518,12 @@ final class MacSharingSession: ObservableObject {
                 }
             })
             let server = try open(setup)
+            guard !cancelledStart, pauses.isEmpty else { server.stop(); return }
             receiver = server
+            if let book = server.pairings {
+                savedPairings = book
+                paired = book.peers
+            }
             listenerID = generation
             menuBar?.start(generation) { [weak self] in
                 guard self?.listenerID == generation else { return }
@@ -378,7 +533,11 @@ final class MacSharingSession: ObservableObject {
             server.start()
         } catch is TransferError { note = "无法打开传输文件夹，请重新选择" }
         catch Devices.Failure.keychain {
-            note = "未能使用这台 Mac 的接收身份。请解锁登录钥匙串后重试。若系统询问，请核对是 Handy 发起的请求。"
+            note = automatic ? "等待钥匙串授权，请在「共享本机」点「开始接收」。" : "未能使用这台 Mac 的接收身份。请解锁登录钥匙串后重试。若系统询问，请核对是 Handy 发起的请求。"
+        } catch Devices.Failure.changed {
+            note = "接收身份与配对记录不一致。原记录已保留，未开启接收。"
+        } catch is MacPairings.Failure {
+            note = "无法验证本机配对记录，未开启接收。请核对接收身份。"
         } catch is DecodingError {
             note = "无法读取已保存的接收身份。原记录已保留，未开启接收。"
         } catch is MacHostIdentity.Failure {
@@ -387,6 +546,9 @@ final class MacSharingSession: ObservableObject {
     }
 
     func stop() {
+        cancelledStart = true
+        waitingForAccess = false
+        resumeAfterWake = false
         if let listenerID { menuBar?.finish(listenerID) }
         streaming = false
         captureSession = nil
@@ -529,7 +691,7 @@ final class MacSharingSession: ObservableObject {
             controllerOnly = false
             return
         }
-        guard approved, control, AXIsProcessTrusted() else { return }
+        guard approved, control, canReceiveInput, AXIsProcessTrusted() else { return }
         let boundary = MacInputBoundary(primaryReview: review != nil, companion: companion,
                                         keyWindow: NSApp.isActive && NSApp.keyWindow != nil)
         guard !boundary.blocksPointer else { return releaseHeldInputs() }
@@ -653,13 +815,13 @@ struct MacHome<Client: View>: View {
 
     private enum Page { case client, share, synthetic }
 
-    init(connected: Bool, tools: ComputerTools? = nil,
+    init(connected: Bool, session: MacSharingSession? = nil, tools: ComputerTools? = nil,
          open: @escaping @MainActor (MacHostSetup) throws -> any MacListener = { try $0.open() },
          @ViewBuilder client: @escaping () -> Client) {
         self.connected = connected
         self.tools = tools
         self.client = client
-        _sharing = StateObject(wrappedValue: MacSharingSession(open: open))
+        _sharing = StateObject(wrappedValue: session ?? MacSharingSession(open: open))
     }
 
     private var colors: HandyPalette { HandyPalette(scheme: scheme) }
@@ -711,7 +873,7 @@ struct MacHome<Client: View>: View {
     @ViewBuilder private var stop: some View {
         if sharing.receiver != nil {
             MacAction(title: "停止接收", symbol: "stop.circle", id: "home.stop") { sharing.stop() }
-                .help("立即断开当前接收会话，撤销本次共享授权")
+                .help("立即断开接收，保留已配对的设备")
         }
     }
 
@@ -772,7 +934,16 @@ struct MacHome<Client: View>: View {
                     if wide { sidebar } else if visible { header }
                 }
         }
-        .onAppear { sharing.menuBar = menuBar }
+        .onAppear {
+            sharing.menuBar = menuBar
+            if sharing.review != nil || sharing.requestsSharing || sharing.menuBar?.state == .review {
+                page = sharing.synthetic ? .synthetic : .share
+                sharing.requestsSharing = false
+            }
+        }
+        .onChange(of: sharing.requestsSharing) { requested in
+            if requested { page = .share; sharing.requestsSharing = false }
+        }
         .onChange(of: page) { _ in sharing.showInvitation = false }
         .onChange(of: connected) { active in if active { page = .client } }
         .onChange(of: sharing.review?.0) { id in
@@ -782,13 +953,14 @@ struct MacHome<Client: View>: View {
             if case .review = state { page = sharing.synthetic ? .synthetic : .share }
         }
         .onChange(of: phase) { _ in
-            if sharing.receiver != nil && !sharing.synthetic &&
+            if sharing.appOwned { sharing.checkAfterActivation() }
+            else if sharing.receiver != nil && !sharing.synthetic &&
                 !sharing.access.canStart(screen: CGPreflightScreenCaptureAccess(), input: AXIsProcessTrusted()) {
                 sharing.stop()
             }
         }
         // Switching pages must never stop an existing listener or change its permissions.
-        .onDisappear { sharing.stop() }
+        .onDisappear { sharing.windowClosed() }
     }
 }
 
@@ -917,12 +1089,77 @@ private struct DiscoveryToggle: View {
 }
 
 @available(macOS 14, *)
+private struct MacTrustedDevices: View {
+    @ObservedObject var sharing: MacSharingSession
+    @State private var removing: MacPairings.Peer?
+
+    var body: some View {
+        if sharing.appOwned, !sharing.synthetic {
+            Section("自动接收与配对") {
+                Toggle("打开 Handy 时自动接收", isOn: $sharing.automaticReception)
+                    .accessibilityIdentifier("share.onLaunch")
+                Text("已配对设备可以直接连接。新设备必须先核对安全码。关闭窗口或切换页面不影响接收。")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let notice = sharing.pairingNotice, sharing.review == nil {
+                    Text(notice).fixedSize(horizontal: false, vertical: true)
+                }
+                if sharing.receiver == nil && sharing.paired.isEmpty {
+                    Button("查看已配对的设备") { sharing.loadPairedDevices() }
+                }
+                ForEach(sharing.paired) { peer in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(peer.name).lineLimit(1)
+                            Text((peer.display ? (peer.input ? "屏幕与键鼠" : "仅查看") : "仅键鼠") +
+                                 " · " + peer.id.suffix(8).uppercased()).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("取消配对", role: .destructive) { removing = peer }
+                            .accessibilityIdentifier("share.forget")
+                    }
+                }
+            }
+            .confirmationDialog("取消配对？", isPresented: Binding(
+                get: { removing != nil }, set: { if !$0 { removing = nil } }
+            ), titleVisibility: .visible, presenting: removing) { peer in
+                Button("取消配对", role: .destructive) { sharing.forget(peer.id) }
+                Button("保留", role: .cancel) {}
+            } message: { peer in
+                Text("\(peer.name) · \(peer.id.suffix(8).uppercased()) 将断开连接，下次需要重新配对。")
+            }
+        }
+    }
+}
+
+@available(macOS 14, *)
 private struct ActiveSharing: View {
     @ObservedObject var sharing: MacSharingSession
     let requestedSynthetic: Bool
 
     var body: some View {
         Form {
+            if let (id, name, code) = sharing.review {
+                Section("核对两端安全码") {
+                    Text(name).lineLimit(2)
+                    Text(code).font(.title.monospacedDigit()).privacySensitive()
+                    Text(sharing.permissions).fixedSize(horizontal: false, vertical: true)
+                    if sharing.canRemember {
+                        Text("配对后可直接重连。只记住本次选择的屏幕和键鼠权限，文件与剪贴板仅限本次。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if let issue = sharing.pairingNotice { Text(issue).foregroundStyle(.orange) }
+                        Button("安全码一致，配对并记住") { sharing.remember(id) }
+                            .accessibilityIdentifier("share.remember")
+                            .buttonStyle(.borderedProminent)
+                    }
+                    HStack {
+                        Button("拒绝", role: .cancel) { sharing.receiver?.decide(id, allow: false) }
+                        Button(sharing.canRemember ? "仅允许本次" : "安全码一致，允许本次共享") {
+                            sharing.receiver?.decide(id, allow: true)
+                        }
+                    }
+                }
+                .id(id)
+            }
             Section(sharing.synthetic ? "合成联调 · 仅测试图" : "共享此 Mac") {
                 if requestedSynthetic != sharing.synthetic {
                     Text(sharing.synthetic ? "测试图接收已开启，未切换到真实共享。" : "已有共享正在接收，未切换到合成联调。")
@@ -969,7 +1206,7 @@ private struct ActiveSharing: View {
                     } else {
                         Text("在查看端输入这台 Mac 的地址，选择远程桌面。已有旧授权时请选择重新授权。")
                     }
-                } else if sharing.control {
+                } else if sharing.canReceiveInput {
                     Text("对方选择「纯文字输入」时也拥有键鼠权限，请只批准可信设备。").font(.caption)
                 }
                 if sharing.transfers > 0 {
@@ -979,17 +1216,7 @@ private struct ActiveSharing: View {
                     }
                 }
             }
-            if let (id, name, code) = sharing.review {
-                Section("请求授权") {
-                    Text(name).lineLimit(2)
-                    Text(code).font(.title.monospacedDigit()).privacySensitive()
-                    HStack {
-                        Button("拒绝", role: .cancel) { sharing.receiver?.decide(id, allow: false) }
-                        Button("安全码一致，允许本次共享") { sharing.receiver?.decide(id, allow: true) }
-                    }
-                }
-            }
-            if (sharing.control || sharing.synthetic), sharing.metrics?.firstAckMS != nil,
+            if sharing.canReceiveInput, sharing.metrics?.firstAckMS != nil,
                !sharing.resizing || sharing.companion != .closed {
                 CompanionControls(sharing: sharing)
             }
@@ -1001,8 +1228,8 @@ private struct ActiveSharing: View {
                     }
                     .accessibilityIdentifier("share.revokeClipboard")
                 }
-                Button("停止接收并撤销授权", role: .destructive) { sharing.stop() }
-                Text("主设备可在停止接收前重新连接。切换共享权限需先手动停止。").font(.caption)
+                Button(sharing.synthetic ? "停止测试" : "停止接收，保留配对") { sharing.stop() }
+                Text(sharing.synthetic ? "测试授权随接收结束。" : "要修改共享范围请先停止接收。要阻止设备再次连接，请取消配对。").font(.caption)
                 if let receiver = sharing.receiver {
                     FingerprintReview(current: receiver.certificateFingerprint)
                     if !sharing.synthetic && sharing.listening {
@@ -1010,6 +1237,7 @@ private struct ActiveSharing: View {
                     }
                 }
             }
+            MacTrustedDevices(sharing: sharing)
             if let metrics = sharing.metrics {
                 Section {
                     DisclosureGroup("本次画面发送统计") {
@@ -1155,7 +1383,7 @@ struct HostPermissions: View {
                         start(showCode: false)
                     }
                 }
-                Text("仅在可信网络接收。双方确认后才能连接，停止接收即撤销授权。")
+                Text("新设备需核对安全码。停止接收会结束本次共享，已配对设备仍会保留。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 18).padding(.vertical, 12)
@@ -1185,6 +1413,9 @@ struct HostPermissions: View {
     private var options: some View {
         Form {
             Section("共享此 Mac") {
+                if sharing.appOwned, sharing.blockedBy == nil, sharing.note != "接收已关闭" {
+                    Text(sharing.note).fixedSize(horizontal: false, vertical: true)
+                }
                 DeviceNameButton(target: .local, title: "本机名称")
                 HStack {
                     Label(screen ? "已允许录屏" : "录屏未生效", systemImage: screen ? "checkmark.circle" : "circle")
@@ -1276,6 +1507,7 @@ struct HostPermissions: View {
                         .font(.caption)
                 } else { Text("文件传输已关闭。").font(.caption).foregroundStyle(.secondary) }
             }
+            MacTrustedDevices(sharing: sharing)
         }
         .formStyle(.grouped)
     }

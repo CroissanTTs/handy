@@ -5,7 +5,7 @@ import OfficeDisplayCore
 /// *on the target*, never an implicit local clipboard transfer.
 enum RemoteEditingKey: String, CaseIterable {
     case copy, paste, escape, tab, undo, left, right, up, down
-    case selectAll, cut, save, backward, delete, enter
+    case selectAll, cut, save, backward, delete, enter, switchApp, systemAction
 
     var title: String {
         switch self {
@@ -24,6 +24,23 @@ enum RemoteEditingKey: String, CaseIterable {
         case .backward: return "退格"
         case .delete: return "删除"
         case .enter: return "回车"
+        case .switchApp: return "切换应用"
+        case .systemAction: return "系统快捷键"
+        }
+    }
+
+    func shortcut(mac: Bool) -> String? {
+        let modifier = mac ? "⌘" : "Ctrl+"
+        switch self {
+        case .copy: return modifier + "C"
+        case .paste: return modifier + "V"
+        case .undo: return modifier + "Z"
+        case .selectAll: return modifier + "A"
+        case .cut: return modifier + "X"
+        case .save: return modifier + "S"
+        case .switchApp: return mac ? "⌘Tab" : "Alt+Tab"
+        case .systemAction: return mac ? "⌘Space" : "Win+D"
+        default: return nil
         }
     }
 
@@ -45,6 +62,8 @@ enum RemoteEditingKey: String, CaseIterable {
         case .backward: return [8]
         case .delete: return [46]
         case .enter: return [13]
+        case .switchApp: return [mac ? 91 : 18, 9]
+        case .systemAction: return [91, mac ? 32 : 68]
         }
     }
 }
@@ -68,8 +87,9 @@ struct RemoteShortcut: Identifiable {
             Self("paste", "远端粘贴", key + "V", RemoteEditingKey.paste.codes(mac: mac)),
             Self("undo", "撤销", key + "Z", RemoteEditingKey.undo.codes(mac: mac)),
             Self("save", "保存", key + "S", RemoteEditingKey.save.codes(mac: mac)),
-            Self("switch", mac ? "切换应用" : "切换窗口", mac ? "⌘Tab" : "Alt+Tab", [mac ? 91 : 18, 9]),
-            mac ? Self("search", "系统搜索", "⌘Space", [91, 32]) : Self("desktop", "显示桌面", "Win+D", [91, 68])
+            Self("switch", mac ? "切换应用" : "切换窗口", mac ? "⌘Tab" : "Alt+Tab", RemoteEditingKey.switchApp.codes(mac: mac)),
+            Self(mac ? "search" : "desktop", mac ? "系统搜索" : "显示桌面", mac ? "⌘Space" : "Win+D",
+                 RemoteEditingKey.systemAction.codes(mac: mac))
         ]
     }
 

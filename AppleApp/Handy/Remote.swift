@@ -23,6 +23,10 @@ protocol DesktopInputLink: AnyObject {
     func requestDisplayStrategy(_ value: PCStrategy) -> Bool
     func releaseInputs()
     func resumeInput()
+    #if os(iOS)
+    func enterBackground()
+    func enterForeground()
+    #endif
     func stop()
 }
 
@@ -167,6 +171,7 @@ final class Remote: ObservableObject {
         didSet {
             if PCDestination.validated(oldValue) != PCDestination.validated(address) {
                 preferDirect = false
+                retryPairing = nil
                 invitation = nil
                 comparedHost = nil
                 certificateChange = nil
@@ -234,11 +239,19 @@ final class Remote: ObservableObject {
     }
     #if os(iOS)
     @Published private(set) var mobilePointing = MobilePointing.mouse
+    @Published var floatingTablet = true
+    @Published var motionResponse: PCMotionPointer.Response = .standard {
+        didSet { preferences.set(motionResponse.rawValue, forKey: "mobileMotionResponse") }
+    }
+    @Published var showPointer = true {
+        didSet { preferences.set(showPointer, forKey: "mobileShowPointer") }
+    }
     @Published var pointerSize: PCMobilePointerSize = .standard {
         didSet { preferences.set(pointerSize.rawValue, forKey: "mobilePointerSize") }
     }
     #else
     let pointerSize = PCMobilePointerSize.standard
+    let showPointer = true
     #endif
     @Published var autoReconnect = true
     @Published var recovery: PCRecoveryReport?
@@ -283,6 +296,27 @@ final class Remote: ObservableObject {
     }
     #else
     private var foreground = false
+    private var backgrounded = false
+
+    /// Inactive also includes short system prompts and multitasking transitions.
+    /// Only background parks the stream. Never replay file, clipboard or text jobs.
+    func sceneChanged(_ phase: ScenePhase) {
+        sceneActivity(phase == .active)
+        switch phase {
+        case .background where !backgrounded:
+            backgrounded = true
+            fileTarget = nil
+            if check != nil || fileIntent {
+                disconnect("已暂停，请回到前台后重新开始此操作")
+            } else {
+                session?.enterBackground()
+            }
+        case .active where backgrounded:
+            backgrounded = false
+            session?.enterForeground()
+        default: break
+        }
+    }
 
     func sceneActivity(_ active: Bool) {
         foreground = active
@@ -374,6 +408,30 @@ final class Remote: ObservableObject {
         }
     }
     private var fileIntent = false
+    @Published private var retryPairing: (host: String, pin: String, key: Data)?
+    var canRequestPairing: Bool {
+        guard let retryPairing else { return false }
+        return !busy && fileTarget == nil && invitation == nil && certificateChange == nil &&
+            selectedHost == retryPairing.host
+    }
+
+    func requestPairingAgain() {
+        guard canRequestPairing, let retryPairing else { return }
+        do {
+            guard try store.pin(retryPairing.host) == retryPairing.pin,
+                  let key = try store.read("ed25519"),
+                  try Curve25519.Signing.PrivateKey(rawRepresentation: key).publicKey.rawRepresentation == retryPairing.key
+            else {
+                self.retryPairing = nil
+                status = "原配对已更改，请核对目标后重新连接"
+                return
+            }
+        } catch {
+            status = "无法核实原配对，请检查钥匙串访问权限"
+            return
+        }
+        connect(renew: true)
+    }
     private var session: (any DesktopInputLink)?
     #if HANDY_ENTRY_CHECK
     func attachFixture(_ sink: any DesktopInputLink) {
@@ -400,6 +458,9 @@ final class Remote: ObservableObject {
     private var connectionID = UUID()
     private var began: TimeInterval = 0
     private var retryNumber: String?
+    // Only the current recovery interval may keep local zoom. Do not hold a
+    // bitmap while disconnected or transfer the crop to another host or size.
+    private var recoveryViewport: (width: Int, height: Int, zoom: DesktopZoom)?
     private let store: ClientDeviceStore.Type
     #if HANDY_ENTRY_CHECK && targetEnvironment(simulator)
     var testNameBook: PCDeviceNames?
@@ -425,6 +486,10 @@ final class Remote: ObservableObject {
         if let value = preferences.string(forKey: "mobilePointing"), let saved = MobilePointing(rawValue: value) {
             _mobilePointing = Published(initialValue: saved)
         }
+        if let response = PCMotionPointer.Response(rawValue: preferences.integer(forKey: "mobileMotionResponse")) {
+            _motionResponse = Published(initialValue: response)
+        }
+        _showPointer = Published(initialValue: preferences.object(forKey: "mobileShowPointer") as? Bool ?? true)
         if let raw = preferences.object(forKey: "mobilePointerSize") as? Int,
            let choice = PCMobilePointerSize(rawValue: raw) { _pointerSize = Published(initialValue: choice) }
         #endif
@@ -510,6 +575,7 @@ final class Remote: ObservableObject {
     }
 
     private func beginTimeline() {
+        retryPairing = nil
         #if os(macOS)
         clearComparisonSummary()
         #endif
@@ -770,8 +836,10 @@ final class Remote: ObservableObject {
         busy = true
         pairingKey = pair ? identity : nil
         var validate: (() -> Bool)?
-        if autoReconnect, savesBinding, !pair, !fileIntent, let pin {
-            validate = { [store] in
+        if savesBinding, !pair, !fileIntent, let pin {
+            validate = { [weak self, store] in
+                guard let self, self.connectionID == id, self.selectedHost == host,
+                      self.target == host, self.savesBinding, self.activePin == pin else { return false }
                 do {
                     guard try store.pin(host) == pin,
                           let stored = try store.read("ed25519") else { return false }
@@ -784,7 +852,7 @@ final class Remote: ObservableObject {
                                 split: !isTemporary, deviceKind: pair || !savesBinding ? nil : LocalArtwork.kind,
                                 knownV3Hints: pin != nil && pin == knownHintHost,
                                 deviceNames: pair ? nil : deviceNames, validateBinding: validate,
-                                limits: limits, progress: { [weak self] step in
+                                autoReconnect: autoReconnect, limits: limits, progress: { [weak self] step in
             guard let self, self.connectionID == id else { return }
             if step != .ready { self.record(step) }
         }, certificateChanged: { [weak self] change in
@@ -797,6 +865,13 @@ final class Remote: ObservableObject {
             guard let self, self.connectionID == id else { return }
             self.accept(event)
         }
+        if !pair, savesBinding, !fileIntent, invitation == nil, let pin {
+            link.onPairingRequired = { [weak self] in
+                guard let self, self.connectionID == id, self.selectedHost == host,
+                      self.activePin == pin, let key = self.activePublicKey else { return }
+                self.retryPairing = (host, pin, key)
+            }
+        }
         #if os(iOS)
         link.timeToRefreshUS = { [weak displayFrames] sequence in
             guard let sample = displayFrames?.refresh, sample.sequence == sequence else { return nil }
@@ -805,6 +880,9 @@ final class Remote: ObservableObject {
         #endif
         session = link
         link.start()
+        #if os(iOS)
+        if backgrounded { link.enterBackground() }
+        #endif
     }
 
     private func accept(_ event: PCEvent) {
@@ -817,12 +895,16 @@ final class Remote: ObservableObject {
             features = value
         case .metrics(let value): metrics = value
         case .displayPending:
+            recoveryViewport = nil
             releaseInputs()
             frame = nil
         case .frame(let picture):
             frame = picture
             becameReady()
         case .reconnecting(let attempt, let limit, let reason):
+            if let frame, desktopZoom.scale > 1, mode.displays, !adjustingZoom {
+                recoveryViewport = (frame.image.width, frame.image.height, desktopZoom)
+            }
             releaseInputs()
             ready = false
             frame = nil
@@ -832,6 +914,11 @@ final class Remote: ObservableObject {
             retryNumber = "重连 \(attempt)/\(limit) · "
             status = "\(reason)，正在重连（\(attempt)/\(limit)）"
         case .restored(let report):
+            if let view = recoveryViewport, let frame, frame.image.width == view.width,
+               frame.image.height == view.height {
+                desktopZoom = view.zoom
+            }
+            recoveryViewport = nil
             releaseInputs()
             inputPaused = true
             retryNumber = nil
@@ -904,6 +991,7 @@ final class Remote: ObservableObject {
         do {
             invitation = nil
             try store.forget(host)
+            retryPairing = nil
             if let deviceNames { Task { try? await deviceNames.forgot(host) } }
             recentIllustrations[host] = nil
             #if os(iOS)
@@ -951,6 +1039,7 @@ final class Remote: ObservableObject {
         frame = nil
         metrics = nil
         recovery = nil
+        recoveryViewport = nil
         inputPaused = false
         features = nil
         sessionDevice = nil

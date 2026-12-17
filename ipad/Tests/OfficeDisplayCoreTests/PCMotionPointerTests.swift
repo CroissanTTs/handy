@@ -2,6 +2,21 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCMotionPointerTests: XCTestCase {
+    func testResponseChangesSpeedWithoutChangingSafetyLimits() {
+        for (response, expected) in [(PCMotionPointer.Response.fine, 12), (.standard, 18), (.fast, 27)] {
+            var pointer = PCMotionPointer(response: response)
+            func pan(_ t: Double, _ rate: Double) -> PCInput? {
+                pointer.sample(time: t, rate: (0, -rate, 0), gravity: (0, -1, 0), orientation: .portrait)
+            }
+            pointer.begin()
+            XCTAssertNil(pan(0, 1))
+            XCTAssertEqual(pan(0.02, 1), .relative(expected, 0))
+            XCTAssertEqual(pan(0.04, 40), .relative(80, 0))
+            pointer.stop()
+            XCTAssertNil(pan(0.06, 1))
+        }
+    }
+
     func testOnlyMovesWhileHeldAndStartsWithAReferenceSample() {
         var pointer = PCMotionPointer()
         func pan(_ t: Double) -> PCInput? {

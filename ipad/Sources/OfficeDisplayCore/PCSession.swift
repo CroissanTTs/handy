@@ -225,6 +225,8 @@ public final class PCSession {
     private let rate: PCDisplayRate
     private var mediaStream: PCMediaStream
     private var stage = Stage.opening
+    private var inBackground = false
+    private var parkedRead = false
     private var connection: NWConnection?
     private var split = false
     private var inputTarget: (host: String, port: NWEndpoint.Port, preference: PCPathPreference)?
@@ -628,8 +630,27 @@ public final class PCSession {
         }
     }
 
+    /// A partially read packet still belongs to this TLS stream. Pause at the next
+    /// packet boundary and let the existing display ACK window apply backpressure.
+    /// Handshakes, expiry, peer refusal and explicit disconnect keep their semantics.
+    func setBackground(_ value: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.inBackground != value else { return }
+            self.inBackground = value
+            if !value && self.parkedRead {
+                self.parkedRead = false
+                self.receive()
+            }
+        }
+    }
+
     private func receive() {
         guard stage != .ended, stage != .closing, stage != .binding else { return }
+        if inBackground && stage == .streaming && mode.displays {
+            parkedRead = true
+            deadline?.schedule(deadline: .distantFuture)
+            return
+        }
         let timeout = stage == .approval ? limits.approval : (stage == .hello ? 10 : 35)
         let cutoff = min(firstFrameDeadline ?? .distantFuture, repairDeadline ?? .distantFuture)
         deadline?.schedule(deadline: min(cutoff, .now() + .seconds(timeout)))
@@ -764,6 +785,12 @@ public final class PCSession {
     private func message(_ data: Data) throws {
         let value = try JSONDecoder().decode(Control.self, from: data)
         if value.type == "error" {
+            if value.code == -2 && value.reason?.value == "pairing_required" {
+                return finish("这台 Mac 未保存当前设备的配对，请重新请求授权", .pairingRequired)
+            }
+            if (value.code == -2 || value.code == -6) && value.reason?.value == "scope" {
+                return finish("当前配对未授权此操作，请在 Mac 核对共享范围")
+            }
             return finish([-2: "设备未授权，请重新配对", -3: "远端显示已占用", -4: "对方已撤销授权",
                            -5: "对方连接超时", -6: "对方输入不可用", -7: "远端传输中断"][value.code ?? 0] ?? "远端拒绝请求",
                           split && stage != .streaming ? .terminal : .peer(value.code, streaming: stage == .streaming))

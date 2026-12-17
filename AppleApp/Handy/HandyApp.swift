@@ -10,7 +10,7 @@ import AppKit
 #endif
 struct HandyApp: App {
     #if os(macOS)
-    @StateObject private var menuBar = MacMenuBar()
+    @StateObject private var menuBar = MacMenuBar(ownsReceiver: true)
     #endif
 
     var body: some Scene {
@@ -24,8 +24,8 @@ struct HandyApp: App {
             Image(nsImage: MacMenuBar.icon).accessibilityLabel("Handy，" + menuBar.state.rawValue)
         }
         .menuBarExtraStyle(.menu)
-        // Each window gets a fresh Home and Remote. Only the primary window
-        // creates MacHome, so another controller cannot start a second listener.
+        // Each controller window gets a separate Remote. Only the primary
+        // Home is attached to the application's shared receiver.
         WindowGroup("连接电脑", id: "controller", for: UUID.self) { _ in
             Home(controllerOnly: true).frame(minWidth: 600, minHeight: 490)
         }.defaultSize(width: 960, height: 640)
@@ -147,8 +147,36 @@ extension View {
     }
 }
 
+#if os(iOS)
+/// Follow the owning scene, including iPad multitasking. A sheet disappearing
+/// or a short interruption of focus does not mean the user ended the session.
+struct MobileSessionLifecycle: ViewModifier {
+    let remote: Remote
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let palette = HandyPalette(scheme: scheme)
+        content
+            .overlay {
+                if phase == .background {
+                    palette.canvas.ignoresSafeArea()
+                        .overlay(Text("Handy").font(.title2.bold()).foregroundStyle(palette.muted))
+                        .accessibilityHidden(true)
+                }
+            }
+            .onAppear { remote.sceneChanged(phase) }
+            .onChange(of: phase) { remote.sceneChanged($0) }
+            .onDisappear { remote.sceneActivity(false) }
+    }
+}
+#endif
+
 struct Home: View {
     @StateObject private var remote: Remote
+    #if os(macOS)
+    @Environment(\.handyMenuBar) private var receiverMenu
+    #endif
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.scenePhase) private var phase
@@ -172,7 +200,7 @@ struct Home: View {
             if controllerOnly {
                 client
             } else if #available(macOS 14, *) {
-                MacHome(connected: remote.ready, tools: remote.busy ? nil : ComputerTools(
+                MacHome(connected: remote.ready, session: receiverMenu?.sharing, tools: remote.busy ? nil : ComputerTools(
                     files: remote.selectedHost == nil ? nil : { remote.connect(files: true) },
                     shortcuts: { panel = .shortcuts }, settings: { panel = .settings }
                 )) { client }
@@ -228,14 +256,7 @@ struct Home: View {
             if remote.busy || remote.fileTarget != nil { remote.disconnect("用户已切换，连接结束") }
         }
         #else
-        .onAppear { remote.sceneActivity(phase == .active) }
-        .onChange(of: phase) { value in
-            remote.sceneActivity(value == .active)
-            if value == .background && (remote.busy || remote.fileTarget != nil) { remote.disconnect("已进入后台，连接结束") }
-        }
-        .onDisappear {
-            if remote.busy || remote.fileTarget != nil { remote.disconnect() }
-        }
+        .modifier(MobileSessionLifecycle(remote: remote))
         #endif
     }
 
@@ -814,8 +835,10 @@ struct DesktopRateLabels {
     let throughput: String
     let transport: String?
     let frames: String?
+    let download: String?
     let compactTraffic: String?
     let stackedTraffic: String?
+    let pictureRate: String?
     let accepted: String?
     let spoken: String
 
@@ -832,8 +855,10 @@ struct DesktopRateLabels {
             transport = nil
             spoken = throughput
             frames = nil
+            download = nil
             compactTraffic = nil
             stackedTraffic = nil
+            pictureRate = nil
             accepted = nil
             return
         }
@@ -850,10 +875,13 @@ struct DesktopRateLabels {
         }
         let down = bytes(rates.receivedBytesPerSecond), up = bytes(rates.sentBytesPerSecond)
         throughput = "下行 \(down) · 上行 \(up)"
+        download = down
         compactTraffic = "↓ \(down)   ↑ \(up)"
         stackedTraffic = "↓ \(down)\n↑ \(up)"
         if metrics.requestedRate != nil {
-            let label = "界面接收 \(decimal(rates.pictureFPS)) 帧/秒"
+            let rate = "\(decimal(rates.pictureFPS)) 帧/秒"
+            pictureRate = rate
+            let label = "界面接收 " + rate
             accepted = label
             spoken = throughput + "，" + label
             frames = "其中画面 \(bytes(rates.mediaBytesPerSecond))\n" +
@@ -862,6 +890,7 @@ struct DesktopRateLabels {
                     ? "\n另有仅光标 \(decimal(Double(rates.cursorOnlyFrames) / rates.interval)) 次/秒" : "")
         } else {
             spoken = throughput
+            pictureRate = nil
             accepted = nil
             frames = nil
         }
@@ -1177,11 +1206,12 @@ private struct LiveDesktop: View {
     let stretch: Bool
     let zoom: DesktopZoom
     let pointerSize: PCMobilePointerSize
+    let showPointer: Bool
 
     var body: some View {
         if let frame = frames.frame {
             OfficeDisplaySurface(width: frame.image.width, height: frame.image.height,
-                                 cursor: frame.visible ? (frame.x, frame.y) : nil, stretch: stretch,
+                                 cursor: showPointer && frame.visible ? (frame.x, frame.y) : nil, stretch: stretch,
                                  zoom: zoom, pointerSize: pointerSize) {
                 #if os(iOS)
                 DesktopBitmap(frames: frames, width: frame.image.width, height: frame.image.height)
@@ -1204,6 +1234,7 @@ struct Desktop: View {
     @State private var draft = ""
     @State private var draftHint = ""
     #if os(iOS)
+    @State var floatingExpanded = false
     @State private var showDraft = false
     @Environment(\.sizeCategory) private var textSize
     @State private var draftRequest: UUID?
@@ -1243,10 +1274,15 @@ struct Desktop: View {
     #if os(iOS)
     private func mobileStage(_ size: CGSize) -> PCMobileStage? {
         guard !stats, !pad, !showDraft, !draftFocused, textSize <= .extraLarge, !remote.isTemporary,
-              remote.canInput, remote.mode == .desktop, remote.fileTarget == nil, remote.actionToken == nil,
+              remote.fileTarget == nil, remote.actionToken == nil, !remote.adjustingZoom,
               let image = remote.frame?.image else { return nil }
-        return PCMobileStage(size: size, width: image.width, height: image.height, expanded: expanded,
-                             allowPortrait: !stretch && remote.mobilePointing == .mouse)
+        let interactive = remote.canInput && remote.mode == .desktop
+        let floating = remote.floatingTablet && PCMobileStage.isTablet(size)
+        guard interactive || (floating && remote.mode == .view) else { return nil }
+        return PCMobileStage(size: size, width: image.width, height: image.height,
+                             expanded: floating ? floatingExpanded : expanded,
+                             allowPortrait: !stretch && remote.mobilePointing == .mouse,
+                             floating: floating, interactive: interactive)
     }
     #endif
 
@@ -1260,10 +1296,11 @@ struct Desktop: View {
 
     private func desktop(stage: PCMobileStage?) -> some View {
         let portrait = stage?.portrait
+        let signal = stage?.floating == true ? PCMobileStage.signal : nil
         return ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
                 LiveDesktop(frames: remote.displayFrames, stretch: stretch, zoom: remote.desktopZoom,
-                            pointerSize: remote.pointerSize)
+                            pointerSize: remote.pointerSize, showPointer: remote.showPointer)
                 #if os(iOS)
                 .padding(.top, stage?.media.minY ?? 0)
                 .padding(.bottom, portrait.map { $0.dock.maxY - $0.media.maxY } ?? 0)
@@ -1277,7 +1314,8 @@ struct Desktop: View {
                     let generation = remote.inputGeneration
                     let editing = remote.adjustingZoom
                     LocalZoomSurface(width: frame.image.width, height: frame.image.height,
-                                     stretch: stretch, zoom: remote.desktopZoom) { zoom in
+                                     stretch: stretch, zoom: remote.desktopZoom,
+                                     reservedTouches: stage?.reservedTouches, signal: signal) { zoom in
                         if editing { remote.updateZoom(zoom, generation: generation) }
                         else { remote.zoomFromTouch(zoom, generation: generation) }
                     }
@@ -1291,7 +1329,7 @@ struct Desktop: View {
                     if remote.mobilePointing == .browse {
                         LocalZoomSurface(width: frame.image.width, height: frame.image.height,
                                          stretch: stretch, zoom: remote.desktopZoom,
-                                         reservedTouches: stage?.reservedTouches) { zoom in
+                                         reservedTouches: stage?.reservedTouches, signal: signal) { zoom in
                             remote.zoomFromTouch(zoom, generation: generation)
                         }
                         .padding(.top, stage?.media.minY ?? 0)
@@ -1301,7 +1339,7 @@ struct Desktop: View {
                         let mouse = remote.mobilePointing == .mouse
                         MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch),
                                            zoom: remote.desktopZoom, relativeTouches: mouse, media: stage?.touchMedia,
-                                           reservedTouches: stage?.reservedTouches,
+                                           reservedTouches: stage?.reservedTouches, signal: signal,
                                            zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
                                            send: remote.routedInput)
                             .padding(.top, stage?.touchTop ?? 0)
@@ -1333,8 +1371,10 @@ struct Desktop: View {
             if showTools {
                 MobileControls(remote: remote, stretch: $stretch, statistics: { statistics }, textSender: { textSender },
                                focusDraft: { draftRequest = $0 }, editingDraft: draftFocused,
-                               expanded: $expanded, showStatistics: $stats, showPad: $pad,
-                               showDraft: $showDraft, portrait: portrait, tabletBar: stage?.tablet == true)
+                               expanded: stage?.floating == true ? $floatingExpanded : $expanded,
+                               showStatistics: $stats, showPad: $pad,
+                               showDraft: $showDraft, portrait: portrait, tabletBar: stage?.tablet == true,
+                               floating: stage?.floating == true)
             } else {
                 Color.clear.allowsHitTesting(false)
                     .task {
@@ -1810,7 +1850,8 @@ struct Trackpad: View {
         VStack {
             #if os(iOS)
             if !remote.isTemporary {
-                MotionHold(send: remote.routedInput).frame(height: 44)
+                MotionHold(send: remote.routedInput, response: remote.motionResponse)
+                    .id(remote.motionResponse).frame(height: 44)
             }
             Text("单指移动 · 双指滚动")
                 .font(.callout)

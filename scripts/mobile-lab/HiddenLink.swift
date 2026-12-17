@@ -81,7 +81,7 @@ final class HiddenLink {
         try await wait("corner \(channel) at \(Int(root.bounds.width))") {
             root.layoutIfNeeded()
             guard root.window === self.window,
-                  let sample = UIKitLayoutCheck.sampleCorner(in: root) else { return false }
+                  let sample = UIKitLayoutCheck.sampleCorner(in: root, floating: true) else { return false }
             let rgb = sample.rgb
             return rgb[channel] > 155 && rgb[(channel+1)%3] < 95 && rgb[(channel+2)%3] < 95
         }
@@ -90,7 +90,7 @@ final class HiddenLink {
 
     private func click(_ button: Int, _ remote: Remote, in root: UIView) async throws {
         step = "click"
-        guard let sample = UIKitLayoutCheck.sampleCorner(in: root), remote.canInput,
+        guard let sample = UIKitLayoutCheck.sampleCorner(in: root, floating: true), remote.canInput,
               try remote.sendDraft("Handy 端侧合成校验", generation: remote.inputGeneration)
         else { throw LabError.invalid }
         let send = remote.routedInput
@@ -138,6 +138,14 @@ final class HiddenLink {
         try proof(code, nonce: nonce).write(to: folder.appendingPathComponent("proof"), options: .atomic)
         try await wait("approval", 10) { remote.pending != nil }
         guard remote.pending == leaf, !remote.ready else { throw LabError.invalid }
+        // A pending human decision is not a transport error. Crossing the
+        // scene boundary must neither accept nor lose the pending challenge.
+        remote.sceneChanged(.inactive)
+        remote.sceneChanged(.background)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        guard remote.busy, !remote.ready, remote.pending == leaf, remote.code == code,
+              MemoryStore.saved == nil else { throw LabError.invalid }
+        remote.sceneChanged(.active)
         remote.confirm()
         try await wait("first desktop", 20) { remote.ready && remote.frame != nil && remote.canInput }
         let windows = env["LAB_WINDOWS"] == "1"
@@ -152,15 +160,19 @@ final class HiddenLink {
         try await marker(0, in: wide)
 
         step = "open shortcuts"
-        guard remote.beginShortcuts(generation: remote.inputGeneration), remote.showingShortcuts else { throw LabError.invalid }
+        let savedView = DesktopZoom(scale: 2, center: CGPoint(x: 0.43, y: 0.56))
+        remote.zoomFromTouch(savedView, generation: remote.inputGeneration)
+        guard remote.desktopZoom == savedView, remote.beginShortcuts(generation: remote.inputGeneration), remote.showingShortcuts else { throw LabError.invalid }
         let menu = remote.inputGeneration
         try Data().write(to: folder.appendingPathComponent("interrupt"), options: .atomic)
         try await wait("recovery", 20) { remote.ready && remote.recovery != nil && remote.frame != nil }
         guard remote.needsResume, !remote.canInput, remote.inputGeneration != menu,
-              !remote.showingShortcuts, remote.recovery?.interruptions == 1 else { throw LabError.invalid }
+              remote.desktopZoom == savedView, !remote.showingShortcuts,
+              remote.recovery?.interruptions == 1 else { throw LabError.invalid }
         remote.input(.text("blocked during recovery"))
         remote.resumeInput()
         try await wait("resume") { remote.canInput }
+        remote.zoomFromTouch(DesktopZoom(), generation: remote.inputGeneration)
         guard !remote.sendShortcut([9], generation: menu), !remote.beginDirectTyping(generation: menu),
               try !remote.sendDraft("stale draft", generation: menu) else { throw LabError.invalid }
         previous(.text("stale canvas"))
@@ -177,10 +189,27 @@ final class HiddenLink {
         guard !reopened.busy, !reopened.ready, !reopened.canInput, reopened.address == "127.0.0.1",
               reopened.preferredHost == reopened.address, reopened.devices.first == reopened.address else { throw LabError.invalid }
         reopened.connect()
+        reopened.sceneChanged(.background)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        guard reopened.busy, !reopened.ready, reopened.frame == nil,
+              reopened.code == nil, reopened.pending == nil else { throw LabError.invalid }
+        reopened.sceneChanged(.active)
         try await wait("saved identity", 15) { reopened.ready && reopened.frame != nil && reopened.canInput }
         guard reopened.code == nil, reopened.pending == nil, MemoryStore.saved == leaf,
               reopened.features?.macOS == !windows, reopened.features?.splitInput == true,
               reopened.features?.dictionaryTiles == true else { throw LabError.invalid }
+        let previousRoute = reopened.routedInput
+        let grant = reopened.inputGeneration
+        reopened.sceneChanged(.inactive)
+        reopened.sceneChanged(.background)
+        previousRoute(.text("stale before background"))
+        reopened.input(.text("while in background"))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        guard reopened.busy, reopened.ready, reopened.frame != nil, grant != reopened.inputGeneration,
+              !reopened.beginDirectTyping(generation: reopened.inputGeneration) else { throw LabError.invalid }
+        reopened.sceneChanged(.active)
+        previousRoute(.text("stale after return"))
+        guard reopened.canInput, reopened.recovery == nil, reopened.code == nil else { throw LabError.invalid }
         let another = try show(reopened, size: landscape)
         try await marker(1, in: another)
         try await click(1, reopened, in: another)
@@ -189,7 +218,7 @@ final class HiddenLink {
         reopened.disconnect()
         try output(["case": name, "runtime": "hidden-catalyst", "split": true,
                     "platform": windows ? "windows" : "macos", "pinned": true, "resumed": true,
-                    "sizes": sizes, "colors": colors],
+                    "background": true, "sizes": sizes, "colors": colors],
                    to: folder.appendingPathComponent("mobile.json"))
     }
 }

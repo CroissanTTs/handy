@@ -35,6 +35,34 @@ final class PCMobileLayoutTests: XCTestCase {
         }
     }
 
+    func testFloatingTabletRailsLeaveTheDesktopAndTouchTransformAtFullSize() {
+        for size in [CGSize(width: 736, height: 520), CGSize(width: 768, height: 1024),
+                     CGSize(width: 810, height: 1080), CGSize(width: 1194, height: 834)] {
+            for expanded in [false, true] {
+                let stage = PCMobileStage(size: size, width: 1920, height: 1080,
+                                          expanded: expanded, floating: true)
+                XCTAssertTrue(stage.floating)
+                XCTAssertEqual(stage.media, CGRect(origin: .zero, size: size))
+                XCTAssertNil(stage.portrait)
+                XCTAssertEqual(stage.touchTop, 0)
+                XCTAssertNil(stage.touchMedia)
+                let rail = PCMobileStage.rail(in: size, expanded: expanded)
+                XCTAssertEqual(stage.reservedTouches, rail)
+                XCTAssertTrue(stage.media.contains(rail))
+                XCTAssertTrue(stage.media.contains(PCMobileStage.signal))
+                XCTAssertFalse(rail.intersects(PCMobileStage.signal))
+                XCTAssertEqual(rail.midY, size.height / 2)
+                XCTAssertGreaterThanOrEqual(rail.width, 44)
+                XCTAssertGreaterThanOrEqual(rail.minX, size.width - 90)
+                XCTAssertGreaterThanOrEqual(PCMobileStage.signal.height, 44)
+                XCTAssertEqual(rail.height >= 7 * 44, expanded)
+            }
+        }
+        let narrow = PCMobileStage(size: CGSize(width: 640, height: 820), width: 1920, height: 1080,
+                                   expanded: true, floating: true)
+        XCTAssertFalse(narrow.floating)
+    }
+
     func testTabletStageSeparatesTheBarAndRestoresEveryPixelInFullScreen() throws {
         for (w, h) in [(810, 1080), (820, 1180), (1180, 820), (1080, 810), (1024, 768),
                        (744, 1092), (744, 520), (1366, 1024), (1024, 1366)] {

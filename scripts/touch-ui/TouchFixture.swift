@@ -120,6 +120,7 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
             shortcut.append(value)
             copied = shortcut == [.key(modifier, true), .key(67, true), .key(67, false), .key(modifier, false)]
         } else if case .text(let draft) = value {
+            copied = false // The receipt describes the latest action, including a key followed by text.
             accepted = draft == "Handy"
             direct = draft == "x"
         } else { pointerEvents += 1 }
@@ -136,7 +137,14 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
         return true
     }
     func resumeInput() {}
-    func stop() {}
+    private var parked = false
+    @Published var returns = 0
+    func enterBackground() { parked = true }
+    func enterForeground() {
+        if parked { returns += 1 }
+        parked = false
+    }
+    func stop() { parked = false; returns = -1 }
 }
 
 /// No connection or device lookup. Supply the production desktop with synthetic counters.
@@ -202,6 +210,7 @@ private struct RateFixture: View {
             }
         }.onAppear {
             remote.attachFixture(sink)
+            remote.floatingTablet = !CommandLine.arguments.contains("--top-tools")
             let controller = !mode.displays
             remote.mode = mode
             let mac = controller || CommandLine.arguments.contains("--mac-peer")
@@ -233,6 +242,12 @@ private struct RateFixture: View {
             }
             remote.metrics = m
             remote.ready = true
+        }
+        .modifier(MobileSessionLifecycle(remote: remote))
+        .overlay(alignment: .bottomTrailing) {
+            if sink.returns != 0 {
+                Text(verbatim: "\(sink.returns)").accessibilityIdentifier("fixture.returns").allowsHitTesting(false)
+            }
         }
     }
 }

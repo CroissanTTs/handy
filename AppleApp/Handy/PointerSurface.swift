@@ -7,8 +7,12 @@ import CoreMotion
 /// Tie sensing to a physical hold in this scene, even on a multi-window iPad.
 struct MotionHold: UIViewRepresentable {
     let send: (PCInput) -> Void
+    var compact = false
+    var response = PCMotionPointer.Response.standard
 
-    func makeUIView(context: Context) -> MotionButton { MotionButton(send: send) }
+    func makeUIView(context: Context) -> MotionButton {
+        MotionButton(send: send, compact: compact, response: response)
+    }
     func updateUIView(_ view: MotionButton, context: Context) { view.send = send }
     static func dismantleUIView(_ view: MotionButton, coordinator: ()) { view.stop() }
 }
@@ -16,14 +20,18 @@ struct MotionHold: UIViewRepresentable {
 final class MotionButton: UIButton {
     private static let sensor = CMMotionManager()
     private static weak var owner: MotionButton?
-    private var pointer = PCMotionPointer()
+    private var pointer: PCMotionPointer
+    private let compact: Bool
     private var hold: UUID?
     var send: (PCInput) -> Void
 
-    init(send: @escaping (PCInput) -> Void) {
+    init(send: @escaping (PCInput) -> Void, compact: Bool = false,
+         response: PCMotionPointer.Response = .standard) {
         self.send = send
+        self.compact = compact
+        pointer = PCMotionPointer(response: response)
         super.init(frame: .zero)
-        configuration = .tinted()
+        configuration = compact ? .plain() : .tinted()
         configuration?.cornerStyle = .capsule
         configuration?.image = UIImage(systemName: "gyroscope")
         configuration?.imagePadding = 5
@@ -31,7 +39,18 @@ final class MotionButton: UIButton {
         accessibilityIdentifier = "trackpad.motion"
         accessibilityHint = "按住并转动设备移动鼠标，松手即停"
         isEnabled = Self.sensor.isDeviceMotionAvailable
-        configuration?.title = isEnabled ? "按住体感移动" : "体感不可用"
+        if compact {
+            configuration?.imagePlacement = .top
+            configuration?.imagePadding = 2
+            configuration?.contentInsets = .zero
+            configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var result = attributes
+                result.font = .systemFont(ofSize: 11, weight: .medium)
+                return result
+            }
+        }
+        accessibilityLabel = isEnabled ? "按住体感移动" : "体感不可用"
+        configuration?.title = compact ? (isEnabled ? "体感" : "无体感") : accessibilityLabel
         addTarget(self, action: #selector(start), for: .touchDown)
         addTarget(self, action: #selector(stop), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
         NotificationCenter.default.addObserver(self, selector: #selector(deactivate(_:)),
@@ -57,14 +76,14 @@ final class MotionButton: UIButton {
         let token = UUID()
         hold = token
         pointer.begin()
-        configuration?.title = "松开停止"
+        configuration?.title = compact ? "松开停" : "松开停止"
         Self.sensor.deviceMotionUpdateInterval = 1.0 / 40.0
         Self.sensor.startDeviceMotionUpdates(to: .main) { [weak self] motion, error in
             guard let self, self.hold == token else { return }
             guard let motion, error == nil, let scene = self.window?.windowScene,
                   scene.activationState == .foregroundActive else {
                 self.stop()
-                self.configuration?.title = "体感不可用"
+                self.configuration?.title = self.compact ? "不可用" : "体感不可用"
                 return
             }
             let orientation: PCMotionPointer.Orientation
@@ -87,7 +106,7 @@ final class MotionButton: UIButton {
         guard hold != nil else { return }
         hold = nil
         pointer.stop()
-        configuration?.title = "按住体感移动"
+        configuration?.title = compact ? "体感" : "按住体感移动"
         if Self.owner === self {
             Self.sensor.stopDeviceMotionUpdates()
             Self.owner = nil
@@ -102,6 +121,7 @@ struct LocalZoomSurface: UIViewRepresentable {
     let stretch: Bool
     let zoom: DesktopZoom
     var reservedTouches: CGRect? = nil
+    var signal: CGRect? = nil
     let change: (DesktopZoom) -> Void
 
     func makeUIView(context: Context) -> LocalZoomCanvas { LocalZoomCanvas(self) }
@@ -130,7 +150,8 @@ final class LocalZoomCanvas: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        model.reservedTouches?.contains(point) != true && super.point(inside: point, with: event)
+        model.reservedTouches?.contains(point) != true && model.signal?.contains(point) != true &&
+            super.point(inside: point, with: event)
     }
 
     func configure(_ next: LocalZoomSurface) {
@@ -188,6 +209,7 @@ struct MobileTouchSurface: UIViewRepresentable {
     var relativeTouches = false
     var media: CGRect?
     var reservedTouches: CGRect? = nil
+    var signal: CGRect? = nil
     var zoomChanged: ((DesktopZoom) -> Void)?
     let send: (PCInput) -> Void
 
@@ -195,6 +217,7 @@ struct MobileTouchSurface: UIViewRepresentable {
         let canvas = TouchCanvas(surface: surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
         canvas.media = media
         canvas.reservedTouches = reservedTouches
+        canvas.signal = signal
         canvas.zoomChanged = zoomChanged
         return canvas
     }
@@ -202,6 +225,7 @@ struct MobileTouchSurface: UIViewRepresentable {
     func updateUIView(_ view: TouchCanvas, context: Context) {
         view.media = media
         view.reservedTouches = reservedTouches
+        view.signal = signal
         view.zoomChanged = zoomChanged
         view.configure(surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
     }
@@ -219,9 +243,11 @@ final class TouchCanvas: UIView {
     // coordinates and pinch anchors still use the image's actual rectangle.
     var media: CGRect? { didSet { if media != oldValue { resetMapping() } } }
     var reservedTouches: CGRect? { didSet { if reservedTouches != oldValue { cancel() } } }
+    var signal: CGRect? { didSet { if signal != oldValue { cancel() } } }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        reservedTouches?.contains(point) != true && super.point(inside: point, with: event)
+        reservedTouches?.contains(point) != true && signal?.contains(point) != true &&
+            super.point(inside: point, with: event)
     }
 
     var zoomChanged: ((DesktopZoom) -> Void)?

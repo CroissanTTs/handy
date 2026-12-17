@@ -1,0 +1,427 @@
+#if os(macOS)
+import CryptoKit
+import Network
+import XCTest
+@testable import OfficeDisplayCore
+
+final class MacPairingTests: XCTestCase {
+    @MainActor
+    private final class Ledger {
+        var bytes: Data?
+        var canWrite = true
+        let pin = String(repeating: "2d", count: 32)
+
+        func open(_ fingerprint: String? = nil) throws -> MacPairings {
+            try MacPairings(host: fingerprint ?? pin, data: bytes) { old, new in
+                guard self.canWrite, self.bytes == old else { throw MacPairings.Failure.changed }
+                self.bytes = new
+            }
+        }
+    }
+
+    @MainActor
+    func testTrustSurvivesReopeningAndOnlyMatchesThisHostAndSignedPeer() async throws {
+        let ledger = Ledger()
+        let a = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.hex
+        let b = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.hex
+        let book = try ledger.open()
+        try book.remember(key: a, name: "Handy Apple", display: true, input: false)
+        let next = try ledger.open()
+        XCTAssertEqual(next.peers.first?.id, a)
+        XCTAssertTrue(next.peer(a)?.display == true)
+        XCTAssertFalse(next.peer(a)?.input == true)
+        XCTAssertNil(next.peer(b))
+        try next.remember(key: b, name: "Handy Apple", display: false, input: true)
+        XCTAssertEqual(try ledger.open().peers.count, 2)
+        XCTAssertThrowsError(try ledger.open(String(repeating: "93", count: 32)))
+        try next.remove(a)
+        XCTAssertNil(try ledger.open().peer(a))
+        XCTAssertEqual(try ledger.open().peers.map(\.id), [b])
+        XCTAssertThrowsError(try book.remember(key: a, name: "old", display: true, input: true))
+        XCTAssertNil(try ledger.open().peer(a))
+    }
+
+    @MainActor
+    func testFailedWriteAndInvalidDataNeverGrantOrSilentlyResetTrust() async throws {
+        let ledger = Ledger()
+        let book = try ledger.open()
+        let key = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.hex
+        ledger.canWrite = false
+        XCTAssertThrowsError(try book.remember(key: key, name: "Viewer", display: true, input: true))
+        XCTAssertTrue(book.peers.isEmpty)
+        XCTAssertNil(ledger.bytes)
+        ledger.canWrite = true
+        for invalid in ["", "network-address", String(key.dropLast()), String(repeating: "Z", count: 64)] {
+            XCTAssertThrowsError(try book.remember(key: invalid, name: "Viewer", display: true, input: true))
+        }
+        XCTAssertThrowsError(try book.remember(key: key, name: "bad\nlabel", display: true, input: true))
+        XCTAssertThrowsError(try book.remember(key: key, name: "Viewer", display: false, input: false))
+        try book.remember(key: key, name: "Viewer", display: true, input: false)
+        let saved = try XCTUnwrap(ledger.bytes)
+        ledger.canWrite = false
+        XCTAssertThrowsError(try book.remove(key))
+        XCTAssertThrowsError(try book.remember(key: key, name: "Viewer", display: true, input: true))
+        XCTAssertEqual(ledger.bytes, saved)
+        XCTAssertEqual(book.peer(key)?.input, false)
+        ledger.bytes = saved.dropLast()
+        XCTAssertThrowsError(try ledger.open())
+        XCTAssertEqual(ledger.bytes, saved.dropLast())
+    }
+
+    @MainActor
+    private final class Host {
+        let pattern = SyntheticDesktop(compact: true)
+        let ledger: Ledger
+        let identity: MacHostIdentity
+        var receiver: MacReceiver!
+        var port: NWEndpoint.Port?
+        var pending: (UUID, String)?
+        var approvals = 0
+        var unlinked = 0
+        var captures = 0
+        var incoming = [PCInput]()
+
+        init() throws {
+            ledger = Ledger()
+            identity = try MacHostIdentity()
+        }
+
+        func listen(input: Bool = true, display: Bool = true, files: URL? = nil) async throws {
+            receiver?.stop()
+            port = nil
+            pending = nil
+            let book = try ledger.open(identity.fingerprint)
+            receiver = try MacReceiver(identity: identity, loopback: true, sharedFolder: files,
+                allowDisplay: display, allowInput: input, controllerSize: { (128, 64) },
+                pairings: book, capture: { [unowned self] in
+                    captures += 1
+                    return try pattern.capture()
+                }, input: { [weak self] in if let value = $0 { self?.incoming.append(value) } },
+                event: { [weak self] in
+                    switch $0 {
+                    case .listening(let number): self?.port = NWEndpoint.Port(rawValue: number)
+                    case .review(let id, _, let code): self?.pending = (id, code)
+                    case .authorized: self?.approvals += 1
+                    case .disconnected: self?.unlinked += 1
+                    case .failed: XCTFail("Loopback listener failed")
+                    default: break
+                    }
+                })
+            receiver.start()
+            try await waitUntil { self.port != nil }
+        }
+
+        func waitUntil(seconds: Int = 3, _ check: () -> Bool) async throws {
+            let interval: UInt64 = seconds > 3 ? 100 : 10
+            for _ in 0..<(UInt64(seconds) * 1000 / interval) {
+                if check() { return }
+                try await Task.sleep(nanoseconds: interval * 1_000_000)
+            }
+            throw LoopbackFailure.timeout
+        }
+        private enum LoopbackFailure: Error { case timeout }
+
+        typealias Key = Curve25519.Signing.PrivateKey
+        func prove(_ key: Key, _ channel: PCChannel) async throws -> (NWConnection, PCStream, String) {
+            let q = DispatchQueue(label: "test.handypair")
+            let pin = identity.fingerprint
+            let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(port), pin: pin,
+                pair: channel == .pair, split: channel == .splitDesktop, offerDictionary: false,
+                queue: q) { XCTAssertEqual($0.fingerprint, pin) }
+            let stream = PCStream(link)
+            link.start(queue: q)
+            let hello = try await stream.json(timeout: 3)
+            let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
+            let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: channel, name: "Handy Apple")
+            try await stream.send(OfficeWire.jsonPacket(proof), timeout: 3)
+            return (link, stream, try proof.checkCode())
+        }
+
+        func read(_ stream: PCStream) async throws -> [String: Any] {
+            let data = try await stream.json(timeout: 3)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        func pair(_ key: Key, persist: Bool = true, failWrite: Bool = false) async throws {
+            pending = nil
+            let before = unlinked
+            let (link, stream, signature) = try await prove(key, .pair)
+            defer { link.cancel() }
+            try await waitUntil { self.pending != nil }
+            let (id, code) = try XCTUnwrap(pending)
+            guard code == signature else { return XCTFail("Check digits differ") }
+            XCTAssertThrowsError(try receiver.remember(UUID()))
+            if failWrite {
+                ledger.canWrite = false
+                XCTAssertThrowsError(try receiver.remember(id))
+                ledger.canWrite = true
+                receiver.decide(id, allow: false)
+            } else if persist {
+                try receiver.remember(id)
+            } else {
+                receiver.decide(id, allow: true)
+            }
+            let result = try await read(stream)
+            XCTAssertEqual(result["type"] as? String, failWrite ? "denied" : "paired")
+            try await waitUntil { self.unlinked > before }
+            XCTAssertThrowsError(try receiver.remember(id))
+        }
+
+        func access(_ key: Key, channel: PCChannel = .desktop, mode: PCMode = .control,
+                    error: Int? = nil, input: Bool = true) async throws {
+            let before = unlinked
+            let (link, stream, _) = try await prove(key, channel)
+            defer { link.cancel() }
+            if (error == nil || error == -6) && (channel == .desktop || channel == .splitDesktop) {
+                try await stream.send(mode.configuration(split: channel == .splitDesktop), timeout: 3)
+            }
+            let reply = try await read(stream)
+            if let error {
+                XCTAssertEqual(reply["code"] as? Int, error)
+                return
+            }
+            XCTAssertEqual(reply["type"] as? String, "ready")
+            let capabilities = try XCTUnwrap(reply["capabilities"] as? [String])
+            XCTAssertEqual(capabilities.contains("input"), input)
+            XCTAssertFalse(capabilities.contains("clipboard-v1"))
+            XCTAssertFalse(capabilities.contains("files-v2"))
+            link.cancel()
+            try await waitUntil { self.unlinked > before }
+        }
+    }
+
+    @MainActor
+    func testSignedViewerResumesAfterListenerRestartWithoutNewReviewAndRevocationWins() async throws {
+        let server = try Host()
+        defer { server.receiver?.stop() }
+        let first = Host.Key(), second = Host.Key(), stranger = Host.Key()
+        try await server.listen()
+        try await server.pair(first)
+        try await server.access(first)
+        try await server.pair(second)
+        try await server.listen()
+        try await server.access(stranger, error: -2)
+        XCTAssertNil(server.pending)
+        XCTAssertEqual(server.captures, 0)
+        try await server.access(first, channel: .splitDesktop, mode: .view, input: false)
+        try await server.access(second)
+        try await server.access(first)
+        XCTAssertNil(server.pending)
+        let id = first.publicKey.rawRepresentation.hex
+        let (link, stream, _) = try await server.prove(first, .desktop)
+        defer { link.cancel() }
+        try await stream.send(PCMode.control.configuration())
+        let ready = try await server.read(stream)
+        XCTAssertEqual(ready["type"] as? String, "ready")
+        let ends = server.unlinked
+        try server.receiver.forget(id)
+        XCTAssertGreaterThan(server.unlinked, ends)
+        try await server.access(first, error: -2)
+        try await server.access(second)
+        try await server.listen()
+        try await server.access(first, error: -2)
+        try await server.access(second)
+        XCTAssertEqual(server.receiver.pairings?.peers.count, 1)
+        XCTAssertNil(server.pending)
+        XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testTemporaryDenialAndNarrowGrantsNeverAcquireMorePermissions() async throws {
+        let server = try Host()
+        defer { server.receiver?.stop() }
+        let viewer = Host.Key(), once = Host.Key(), failed = Host.Key()
+        try await server.listen(input: false)
+        try await server.pair(viewer)
+        try await server.pair(once, persist: false)
+        try await server.pair(failed, failWrite: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await server.listen(files: folder)
+        try await server.access(once, error: -2)
+        try await server.access(failed, error: -2)
+        try await server.access(viewer, channel: .splitDesktop, mode: .desktop, input: false)
+        try await server.access(viewer, channel: .fileBrowser, error: -2)
+        try await server.access(viewer, error: -6)
+        try await server.listen(display: false)
+        try await server.access(viewer, error: -6)
+        XCTAssertEqual(server.receiver.pairings?.peers.count, 1)
+        XCTAssertNil(server.pending)
+        XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testForegroundUsesSameVerifiedSocketWhileOpeningAndWhileStreaming() async throws {
+        let server = try Host()
+        try await server.listen()
+        defer { server.receiver.stop() }
+        let viewer = Host.Key()
+        try await server.pair(viewer)
+        server.pending = nil
+        var reviews = 0, frames = 0, checks = 0, retries = 0, ended = false, valid = true
+        let before = server.unlinked
+        let viewerLink = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(server.port?.rawValue),
+            pin: server.identity.fingerprint, identity: viewer, mode: .desktop, pair: false,
+            validateBinding: { checks += 1; return valid }) { event in
+            switch event {
+            case .check: reviews += 1
+            case .frame: frames += 1
+            case .reconnecting: retries += 1
+            case .closed: ended = true
+            default: break
+            }
+        }
+        defer { viewerLink.stop() }
+        viewerLink.start()
+        viewerLink.enterBackground()
+        try await server.waitUntil { server.captures > 0 }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(frames, 0)
+        viewerLink.enterForeground()
+        try await server.waitUntil { frames > 0 }
+        viewerLink.input(.key(65, true))
+        try await server.waitUntil { server.incoming.contains(.key(65, true)) }
+        viewerLink.enterBackground()
+        viewerLink.enterBackground()
+        viewerLink.input(.text("never send"))
+        server.pattern.requestMotion()
+        let count = frames
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(frames, count)
+        XCTAssertEqual(server.incoming, [.key(65, true), .key(65, false)])
+        XCTAssertEqual(server.unlinked, before)
+        viewerLink.enterForeground()
+        viewerLink.enterForeground()
+        try await server.waitUntil { frames > count }
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(reviews, 0)
+        XCTAssertEqual(retries, 0)
+        XCTAssertNil(server.pending)
+        XCTAssertFalse(ended)
+        viewerLink.enterBackground()
+        valid = false
+        viewerLink.enterForeground()
+        XCTAssertTrue(ended)
+        try await server.waitUntil { server.unlinked > before }
+        XCTAssertEqual(retries, 0)
+    }
+
+    @MainActor
+    func testReturningStillChecksLocalRevocationWithAutoReconnectOff() async throws {
+        let server = try Host()
+        try await server.listen()
+        defer { server.receiver.stop() }
+        let viewer = Host.Key()
+        try await server.pair(viewer)
+        server.pending = nil
+        var valid = true, ready = false, closed = false, checks = 0
+        let link = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(server.port?.rawValue),
+            pin: server.identity.fingerprint, identity: viewer, mode: .control, pair: false,
+            validateBinding: { checks += 1; return valid }, autoReconnect: false) { event in
+            switch event {
+            case .controlsReady: ready = true
+            case .closed: closed = true
+            case .check, .paired, .reconnecting: XCTFail("Unexpected reconnection or pairing")
+            default: break
+            }
+        }
+        link.start()
+        defer { link.stop() }
+        try await server.waitUntil { ready }
+        link.enterBackground()
+        valid = false
+        link.enterForeground()
+        XCTAssertTrue(closed)
+        XCTAssertEqual(checks, 1)
+        XCTAssertNil(server.pending)
+        XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testHostTimeoutWhileAwayRestoresOnceAndDoesNotReplayOldActions() async throws {
+        let server = try Host()
+        try await server.listen()
+        defer { server.receiver.stop() }
+        let viewer = Host.Key()
+        try await server.pair(viewer)
+        let before = server.unlinked
+        server.pending = nil
+        var count = 0, retries = 0, validations = 0, reports = [PCRecoveryReport]()
+        let link = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(server.port?.rawValue),
+            pin: server.identity.fingerprint, identity: viewer, mode: .desktop, pair: false,
+            validateBinding: { validations += 1; return true }) { event in
+            switch event {
+            case .frame: count += 1
+            case .reconnecting: retries += 1
+            case .restored(let report): reports.append(report)
+            case .check, .paired, .closed: XCTFail("Should recover a trusted desktop without pairing")
+            default: break
+            }
+        }
+        link.start()
+        defer { link.stop() }
+        try await server.waitUntil { count > 0 }
+        link.input(.button(1, true))
+        try await server.waitUntil { !server.incoming.isEmpty }
+        link.enterBackground()
+        let previous = count
+        server.pattern.requestMotion()
+        // Exercise the real 15 second display watchdog, without closing the
+        // viewer, replacing the server or manipulating any private socket.
+        try await server.waitUntil(seconds: 20) { server.unlinked > before }
+        try await Task.sleep(nanoseconds: 1_150_000_000)
+        XCTAssertEqual(server.incoming, [.button(1, true), .button(1, false)])
+        XCTAssertEqual(count, previous)
+        XCTAssertEqual(validations, 0)
+        XCTAssertEqual(retries, 0)
+        link.enterForeground()
+        try await server.waitUntil(seconds: 5) { reports.count == 1 }
+        XCTAssertEqual(reports.first?.interruptions, 1)
+        XCTAssertEqual(retries, 1)
+        XCTAssertEqual(validations, 2)
+        XCTAssertGreaterThan(count, previous)
+        XCTAssertNil(server.pending)
+        link.input(.text("stale"))
+        link.resumeInput()
+        link.input(.text("fresh"))
+        try await server.waitUntil { server.incoming.count >= 3 }
+        XCTAssertEqual(server.incoming, [.button(1, true), .button(1, false), .text("fresh")])
+    }
+
+    @MainActor
+    func testNoBackgroundReconnectOrAutomaticPairingWhenReceiverRevokesAccess() async throws {
+        let server = try Host()
+        try await server.listen()
+        defer { server.receiver.stop() }
+        let viewer = Host.Key()
+        try await server.pair(viewer)
+        server.pending = nil
+        var frames = 0, retries = 0
+        var closed: String?
+        let link = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(server.port?.rawValue),
+            pin: server.identity.fingerprint, identity: viewer, mode: .view, pair: false,
+            validateBinding: { true }) { event in
+            switch event {
+            case .frame: frames += 1
+            case .closed(let reason): closed = reason
+            case .reconnecting: retries += 1
+            case .paired, .check: XCTFail("Revocation requested a new grant")
+            default: break
+            }
+        }
+        defer { link.stop() }
+        link.start()
+        try await server.waitUntil { frames > 0 }
+        link.enterBackground()
+        try server.receiver.forget(viewer.publicKey.rawRepresentation.hex)
+        try await Task.sleep(nanoseconds: 180_000_000)
+        XCTAssertEqual(retries, 0)
+        link.enterForeground()
+        try await server.waitUntil { closed != nil }
+        XCTAssertNil(server.pending)
+        XCTAssertTrue(closed?.contains("配对") == true)
+        XCTAssertLessThanOrEqual(retries, 1)
+    }
+}
+#endif

@@ -29,14 +29,18 @@ public struct PCProof: Codable {
         return bytes
     }
 
+    static func validName(_ name: String) -> Bool {
+        (1...63).contains(name.unicodeScalars.count) &&
+        name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "_. -".unicodeScalars.contains($0) } &&
+        !name.allSatisfy { $0 == " " }
+    }
+
     private static func challenge(_ host: String, _ nonce: String, _ channel: PCChannel,
                                   _ name: String, _ session: String?) throws -> Data {
         _ = try bytes(host, count: 32)
         guard nonce.utf8.count == 43, nonce.utf8.allSatisfy({
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
-        }), (1...63).contains(name.unicodeScalars.count),
-            name.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "_. -".unicodeScalars.contains($0) }),
-            !name.allSatisfy({ $0 == " " }) else { throw OfficeWire.Failure.invalidIdentity }
+        }), validName(name) else { throw OfficeWire.Failure.invalidIdentity }
         var fields = ["LRPC1", host, nonce, channel.rawValue, name]
         if channel == .splitInput {
             guard let session, session.utf8.count == 43, session.utf8.allSatisfy({

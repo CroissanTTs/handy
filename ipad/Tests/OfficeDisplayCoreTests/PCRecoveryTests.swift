@@ -65,6 +65,23 @@ final class PCRecoveryTests: XCTestCase {
         XCTAssertNil(plan.retry(.busy, at: 54))
     }
 
+    func testTimeInBackgroundDoesNotSpendOrRefillTheRetryBudget() throws {
+        var plan = PCRecoveryPlan()
+        XCTAssertNil(plan.retry(.terminal, at: 1, interruptedOpening: true))
+        XCTAssertNil(plan.retry(.busy, at: 1, interruptedOpening: true))
+        XCTAssertNil(plan.retry(.network, at: 1))
+        XCTAssertEqual(plan.retry(.network, at: 2, interruptedOpening: true)?.attempt, 1)
+        plan.pause(for: 100)
+        XCTAssertEqual(plan.expires, 122)
+        XCTAssertEqual(plan.becameReady(at: 105)?.elapsedMS, 3000)
+        plan.pause(for: 200)
+        XCTAssertEqual(plan.retry(.network, at: 306)?.attempt, 2)
+        XCTAssertNil(plan.retry(.terminal, at: 308, interruptedOpening: true))
+        XCTAssertEqual(plan.retry(.network, at: 309)?.attempt, 3)
+        plan.pause(for: 3600)
+        XCTAssertNil(plan.retry(.network, at: 3910))
+    }
+
     func testReleaseOnlyHeldKeysAndButtonsInReverseOrder() throws {
         var held = PCHeldInputs()
         held.record(.key(17, true))

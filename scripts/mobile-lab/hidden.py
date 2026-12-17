@@ -22,7 +22,7 @@ def check_evidence(shape, host, client, transports, platform='macos'):
             or platform not in ('macos', 'windows') or client.get('platform') != platform
             or client.get('runtime') != 'hidden-catalyst' or client.get('case') != shape
             or client.get('sizes') != SIZES[shape]
-            or any(client.get(k) is not True for k in ('split', 'pinned', 'resumed'))
+            or any(client.get(k) is not True for k in ('split', 'pinned', 'resumed', 'background'))
             or client.get('colors') != [2, 0, 0, 0, 1, 1, 0]):
         raise ValueError('incomplete synthetic pairing, recovery, input or color evidence')
 

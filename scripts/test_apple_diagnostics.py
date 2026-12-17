@@ -90,6 +90,11 @@ def test_guest_entry(app_probe, service, monkeypatch, role):
     exercise_guest(service, monkeypatch, role, run)
 
 
+def test_two_way_saved_apple_pairing(app_probe, tmp_path):
+    """Exercise both Apple roles together on an anonymous in-memory loopback host."""
+    subprocess.run([app_probe, "receiver_pairing"], check=True, cwd=tmp_path, timeout=30)
+
+
 @pytest.mark.parametrize("case", ["shortcuts", "address", "invalid_mode", "wrong_port", "refused", "silent",
                                   "probe_changed", "probe_refused", "probe_unanswered", "probe_silent", "probe_cancel",
                                   "compare_changed", "compare_preference_changed", "compare_refused",

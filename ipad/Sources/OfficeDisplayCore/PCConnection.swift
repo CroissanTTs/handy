@@ -1,12 +1,15 @@
 import CryptoKit
 import Foundation
 
-/// One foreground connection initiated by the user. Each retry creates a new PCSession
+/// One user-initiated connection, including a temporary stay in the background. Each retry creates a new PCSession
 /// with its own TLS verification, signed challenge, decoder, input state and ACK sequence.
 @MainActor
 public final class PCConnection {
     /// Optional local display observation. No wall time or device identity leaves the viewer.
     public var timeToRefreshUS: ((UInt32) -> Int?)?
+    /// A verified host explicitly lacks this viewer's pairing. The UI can offer a
+    /// manual renewal, but this connection never initiates a pairing on its own.
+    public var onPairingRequired: (() -> Void)?
     private let host: String
     private let port: UInt16
     private let pin: String?
@@ -25,6 +28,7 @@ public final class PCConnection {
     private let progress: (PCStep) -> Void
     private let certificateChanged: (PCFingerprintChange) -> Void
     private let validateBinding: (() -> Bool)?
+    private let autoReconnect: Bool
     private let event: (PCEvent) -> Void
     private var plan = PCRecoveryPlan()
     private var session: PCSession?
@@ -32,20 +36,26 @@ public final class PCConnection {
     private var display: PCDisplayBuffer?
     private var retryTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
+    private var backgroundSince: TimeInterval?
+    private var deferredEnd: (String, PCEndCause)?
+    private var scheduledRetry: PCRecoveryPlan.Retry?
+    private var interruptedOpening = false
+    private var pendingControls = false
     private var started = false
     private var stopped = false
     private var ready = false
     private var inputPaused = false
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    /// Pass a local binding check to enable bounded recovery for an already paired device.
+    /// A saved binding is checked before returning to a still-open socket, even
+    /// if the user disables automatic reconnection after network loss.
     /// The callback is never used to enroll a device or change its certificate.
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
                 strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
                 preference: PCPathPreference = .system, split: Bool = true,
                 deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false, deviceNames: PCDeviceNames? = nil,
-                validateBinding: (() -> Bool)? = nil,
+                validateBinding: (() -> Bool)? = nil, autoReconnect: Bool = true,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
                 certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
                 event: @escaping (PCEvent) -> Void) {
@@ -70,6 +80,7 @@ public final class PCConnection {
         self.progress = progress
         self.certificateChanged = certificateChanged
         self.validateBinding = pair || pin == nil ? nil : validateBinding
+        self.autoReconnect = autoReconnect
         self.event = event
     }
 
@@ -80,13 +91,13 @@ public final class PCConnection {
     }
 
     public func input(_ input: PCInput) {
-        guard ready, !inputPaused else { return }
+        guard backgroundSince == nil, ready, !inputPaused else { return }
         session?.input(input)
     }
 
     /// Only a fresh user action after .restored may re-enable control.
     public func resumeInput() {
-        guard ready else { return }
+        guard backgroundSince == nil, ready else { return }
         inputPaused = false
     }
 
@@ -94,7 +105,7 @@ public final class PCConnection {
     /// recovery uses the newest user selection on a new, fully verified link.
     @discardableResult
     public func requestDisplayRate(_ value: PCDisplayRate) -> Bool {
-        guard ready, !stopped, !pair, mode.displays, mode == .view || !inputPaused,
+        guard backgroundSince == nil, ready, !stopped, !pair, mode.displays, mode == .view || !inputPaused,
               supportsRateChanges, value != rate, let session else { return false }
         rate = value
         session.requestDisplayRate(value)
@@ -103,7 +114,7 @@ public final class PCConnection {
 
     @discardableResult
     public func requestDisplayStrategy(_ value: PCStrategy) -> Bool {
-        guard ready, !stopped, !pair, mode.displays, mode == .view || !inputPaused,
+        guard backgroundSince == nil, ready, !stopped, !pair, mode.displays, mode == .view || !inputPaused,
               supportsStrategyChanges, value != strategy, value == .office || rate.rawValue >= 1024,
               let session else { return false }
         strategy = value
@@ -113,10 +124,50 @@ public final class PCConnection {
 
     public func releaseInputs() { session?.releaseInputs() }
 
-    /// Invalidate callbacks before releasing the socket, including when the app goes into the background.
+    /// Keep the authenticated channel and any pending approval. No background
+    /// execution entitlement, retry timer, fresh input or display ACK is needed.
+    public func enterBackground() {
+        guard started, !stopped, backgroundSince == nil else { return }
+        backgroundSince = now
+        if !ready && plan.expires == nil { interruptedOpening = true }
+        session?.releaseInputs()
+        session?.setBackground(true)
+        retryTask?.cancel()
+        retryTask = nil
+        expiryTask?.cancel()
+        expiryTask = nil
+    }
+
+    public func enterForeground() {
+        guard !stopped, let since = backgroundSince else { return }
+        backgroundSince = nil
+        plan.pause(for: now - since)
+        guard validateBinding?() != false else { return invalidBinding() }
+        if let (reason, cause) = deferredEnd {
+            deferredEnd = nil
+            return recover(reason, cause: cause)
+        }
+        if let expires = plan.expires {
+            guard now < expires else { return timedOut() }
+            armExpiry(expires)
+            if let retry = scheduledRetry { return schedule(retry, expires: expires) }
+        }
+        let token = generation
+        session?.setBackground(false)
+        if pendingControls {
+            pendingControls = false
+            accept(.controlsReady, token: token)
+        }
+        drain(token)
+    }
+
+    /// Invalidate callbacks before releasing the socket on an explicit stop.
     public func stop() {
         guard !stopped else { return }
         stopped = true
+        deferredEnd = nil
+        backgroundSince = nil
+        scheduledRetry = nil
         expiryTask?.cancel()
         retryTask?.cancel()
         clearAttempt()
@@ -131,6 +182,7 @@ public final class PCConnection {
 
     private func clearAttempt() {
         generation = UUID()
+        pendingControls = false
         ready = false
         supportsRateChanges = false
         supportsStrategyChanges = false
@@ -141,7 +193,8 @@ public final class PCConnection {
     }
 
     private func dial() {
-        guard !stopped else { return }
+        guard !stopped, backgroundSince == nil else { return }
+        scheduledRetry = nil
         let token = generation
         let buffer = PCDisplayBuffer()
         display = buffer
@@ -167,10 +220,7 @@ public final class PCConnection {
             case .displayPending, .frame, .metrics:
                 guard buffer.offer(value) else { return }
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.generation == token, let update = buffer.take() else { return }
-                    if update.invalidated { self.accept(.displayPending, token: token) }
-                    if let frame = update.frame { self.accept(.frame(frame), token: token) }
-                    if let metrics = update.metrics { self.accept(.metrics(metrics), token: token) }
+                    self?.drain(token)
                 }
             default:
                 DispatchQueue.main.async { [weak self] in self?.accept(value, token: token) }
@@ -182,6 +232,13 @@ public final class PCConnection {
         }
         session = link
         link.start(host: host, pin: pin, port: port, preference: preference)
+    }
+
+    private func drain(_ token: UUID) {
+        guard generation == token, backgroundSince == nil, let update = display?.take() else { return }
+        if update.invalidated { accept(.displayPending, token: token) }
+        if let frame = update.frame { accept(.frame(frame), token: token) }
+        if let metrics = update.metrics { accept(.metrics(metrics), token: token) }
     }
 
     private func accept(_ value: PCEvent, token: UUID) {
@@ -198,6 +255,8 @@ public final class PCConnection {
             ready = false
             event(value)
         case .frame, .controlsReady:
+            if backgroundSince != nil { pendingControls = true; return }
+            interruptedOpening = false
             if let expires = plan.expires, now >= expires { return timedOut() }
             let report = plan.becameReady(at: now)
             if report != nil { inputPaused = true }
@@ -222,34 +281,55 @@ public final class PCConnection {
 
     private func ended(_ reason: String, cause: PCEndCause) {
         clearAttempt()
-        guard let validateBinding, let retry = plan.retry(cause, at: now), let expires = plan.expires else {
-            let endedDuringRetry = plan.expires != nil && cause != .terminal
+        if cause == .pairingRequired, !pair, pin != nil { onPairingRequired?() }
+        if backgroundSince != nil, autoReconnect, validateBinding != nil, cause == .network || cause == .busy {
+            deferredEnd = (reason, cause)
+            return
+        }
+        recover(reason, cause: cause)
+    }
+
+    private func recover(_ reason: String, cause: PCEndCause) {
+        guard autoReconnect, validateBinding != nil,
+              let retry = plan.retry(cause, at: now, interruptedOpening: interruptedOpening),
+              let expires = plan.expires else {
+            let endedDuringRetry = plan.expires != nil && (cause == .network || cause == .busy)
             stop()
             event(.closed(endedDuringRetry ? "\(reason)，已停止重连" : reason))
             return
         }
-        if expiryTask == nil {
-            let duration = max(0, expires - now)
-            expiryTask = Task { [weak self] in
-                do { try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000)) }
-                catch { return }
-                guard !Task.isCancelled, let self, self.plan.expires == expires else { return }
-                self.timedOut()
-            }
+        armExpiry(expires)
+        schedule(retry, expires: expires)
+        event(.reconnecting(attempt: retry.attempt, limit: PCRecoveryPlan.delays.count, reason: reason))
+    }
+
+    private func invalidBinding() {
+        stop()
+        event(.closed("无法确认原配对，已停止连接，请检查本地配对和钥匙串"))
+    }
+
+    private func armExpiry(_ expires: TimeInterval) {
+        guard expiryTask == nil else { return }
+        let duration = max(0, expires - now)
+        expiryTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000)) }
+            catch { return }
+            guard !Task.isCancelled, let self, self.backgroundSince == nil,
+                  self.plan.expires == expires else { return }
+            self.timedOut()
         }
+    }
+
+    private func schedule(_ retry: PCRecoveryPlan.Retry, expires: TimeInterval) {
         let token = generation
+        scheduledRetry = retry
         retryTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: UInt64(retry.delay) * 1_000_000_000) }
             catch { return }
-            guard !Task.isCancelled, let self, self.generation == token else { return }
-            if self.now >= expires { return self.timedOut() }
-            guard validateBinding() else {
-                self.stop()
-                self.event(.closed("无法确认原配对，已停止重连，请检查本地配对和钥匙串"))
-                return
-            }
+            guard !Task.isCancelled, let self, self.generation == token, self.backgroundSince == nil else { return }
+            guard self.now < expires else { return self.timedOut() }
+            guard self.validateBinding?() == true else { return self.invalidBinding() }
             self.dial()
         }
-        event(.reconnecting(attempt: retry.attempt, limit: PCRecoveryPlan.delays.count, reason: reason))
     }
 }

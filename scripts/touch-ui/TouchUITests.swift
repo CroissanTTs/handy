@@ -197,6 +197,131 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testHomeAndReopenPreservesTheDesktopAndEndsTyping() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates"]
+        app.launch()
+        let bar = app.buttons["工具栏"].firstMatch
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        let finish = app.buttons["desktop.directFinish"].firstMatch
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            bar.tap()
+        }
+        XCTAssertTrue(quick.waitForExistence(timeout: 8))
+        let hasDock = app.buttons["desktop.batch"].firstMatch.exists
+        quick.tap()
+        if !hasDock { app.buttons["虚拟键盘"].firstMatch.tap() }
+        XCTAssertTrue(finish.waitForExistence(timeout: 4))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        let returns = app.staticTexts["fixture.returns"].firstMatch
+        XCTAssertTrue(returns.waitForExistence(timeout: 6))
+        XCTAssertEqual(returns.label, "1")
+        XCTAssertTrue(quick.waitForExistence(timeout: 4))
+        XCTAssertFalse(finish.exists || app.staticTexts["fixture.events"].exists)
+        XCTAssertFalse(app.staticTexts["fixture.directAccepted"].exists)
+    }
+
+    @MainActor
+    func testTabletWindowsKeyboardAndMouseChoicesStayLocal() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--tablet-keys"]
+        app.launch()
+        let bar = app.buttons["工具栏"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        bar.tap()
+        let mouse = app.buttons["desktop.pointingMode"].firstMatch
+        XCTAssertTrue(mouse.waitForExistence(timeout: 4))
+        mouse.tap()
+        let visibility = app.descendants(matching: .any)["desktop.showPointer"].firstMatch
+        XCTAssertTrue(visibility.waitForExistence(timeout: 4))
+        visibility.tap()
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 4))
+        quick.tap()
+        app.buttons["虚拟键盘"].firstMatch.tap()
+        let paste = app.buttons["directKey.paste"].firstMatch
+        let copy = app.buttons["directKey.copy"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 4))
+        XCTAssertTrue(copy.isHittable && paste.isHittable)
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["fixture.copyShortcut"].firstMatch.waitForExistence(timeout: 4))
+        app.typeText("x")
+        XCTAssertTrue(app.staticTexts["fixture.directAccepted"].firstMatch.waitForExistence(timeout: 4))
+        app.buttons["desktop.directFinish"].firstMatch.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+    }
+
+    @MainActor
+    func testFloatingTabletToolsKeepDesktopTouchesLocal() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--ios15-layout", "--mac-peer", "--tablet-keys"]
+        app.launch()
+        let bar = app.buttons["工具栏"].firstMatch
+        let signal = app.buttons["desktop.signal"].firstMatch
+        let quick = app.buttons["desktop.quickInput"].firstMatch
+        let pointer = app.staticTexts["fixture.events"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        XCTAssertTrue(signal.isHittable)
+        XCTAssertFalse(quick.exists || pointer.exists)
+        XCTAssertLessThan(signal.frame.maxX, app.frame.width / 4)
+        XCTAssertGreaterThan(bar.frame.minX, app.frame.width * 0.8)
+        XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
+        signal.tap()
+        let done = app.buttons["完成"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["TCP 往返"].exists)
+        XCTAssertTrue(app.staticTexts["下载"].exists)
+        XCTAssertTrue(app.staticTexts["接收帧率"].exists)
+        XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
+        done.tap()
+        bar.tap()
+        let mouse = app.buttons["desktop.pointingMode"].firstMatch
+        let picture = app.buttons["desktop.picture"].firstMatch
+        XCTAssertTrue(quick.waitForExistence(timeout: 4))
+        XCTAssertTrue(quick.isHittable && mouse.isHittable && picture.isHittable)
+        XCTAssertLessThanOrEqual(quick.frame.maxY, mouse.frame.minY + 1)
+        XCTAssertLessThan(mouse.frame.maxY, picture.frame.minY)
+        XCTAssertTrue(abs(mouse.frame.midX - picture.frame.midX) <= 1)
+        XCTAssertFalse(pointer.exists)
+        quick.tap()
+        let keyboard = app.buttons["虚拟键盘"].firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        keyboard.tap()
+        let copy = app.buttons["directKey.copy"].firstMatch
+        let finish = app.buttons["desktop.directFinish"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 4))
+        XCTAssertTrue(finish.isHittable)
+        XCTAssertFalse(app.staticTexts["选字后立即发送"].exists)
+        XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["fixture.copyShortcut"].firstMatch.waitForExistence(timeout: 4))
+        device.orientation = .landscapeLeft
+        let horizontal = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.frame.width > app.frame.height && copy.isHittable && finish.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [horizontal], timeout: 7), .completed)
+        finish.tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: 4))
+        bar.tap()
+        XCTAssertFalse(quick.exists || pointer.exists)
+        XCTAssertTrue(signal.isHittable && bar.isHittable)
+    }
+
+    @MainActor
     func testTabletDesktopDockAndFullScreenStayLocal() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
             ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
@@ -205,7 +330,7 @@ final class TouchUITests: XCTestCase {
         device.orientation = .portrait
         defer { device.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--rates", "--tablet-keys"]
+        app.launchArguments = ["--rates", "--tablet-keys", "--top-tools"]
         app.launch()
         let copy = app.buttons["desktop.portrait.copy"].firstMatch
         let quick = app.buttons["desktop.quickInput"].firstMatch
@@ -253,7 +378,7 @@ final class TouchUITests: XCTestCase {
         device.orientation = .portrait
         defer { device.orientation = .portrait }
         let app = XCUIApplication()
-        app.launchArguments = ["--rates", "--ios15-layout"]
+        app.launchArguments = ["--rates", "--ios15-layout", "--top-tools"]
         app.launch()
         let voice = app.buttons["desktop.voice"].firstMatch
         let batch = app.buttons["desktop.batch"].firstMatch
@@ -659,14 +784,20 @@ final class TouchUITests: XCTestCase {
         app.launchArguments = ["--rates"]
         app.launch()
         let quick = app.buttons["desktop.quickInput"].firstMatch
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let bar = app.buttons["工具栏"].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 8))
+            bar.tap()
+        }
         XCTAssertTrue(quick.waitForExistence(timeout: 8))
         let hasDock = app.buttons["desktop.batch"].firstMatch.exists
         quick.tap()
         if !hasDock { app.buttons["虚拟键盘"].firstMatch.tap() }
         let live = app.textFields["desktop.directField"].firstMatch
         let finish = app.buttons["desktop.directFinish"].firstMatch
-        XCTAssertTrue(live.waitForExistence(timeout: 4))
-        if !app.keyboards.firstMatch.exists { live.tap() }
+        XCTAssertTrue(finish.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["选字后立即发送"].exists)
+        XCTAssertFalse(live.exists && live.isHittable)
         #if targetEnvironment(simulator)
         // A freshly created simulator can cover the input accessory with
         // the system's one-time QuickPath tutorial. Match that screen only.
@@ -681,9 +812,7 @@ final class TouchUITests: XCTestCase {
         #endif
         let tab = app.buttons["directKey.tab"].firstMatch
         let events = app.staticTexts["fixture.events"].firstMatch
-        if !tab.waitForExistence(timeout: 4) && !app.keyboards.firstMatch.exists {
-            throw XCTSkip("Software keyboard unavailable. Check the accessory on a device.")
-        }
+        XCTAssertTrue(tab.waitForExistence(timeout: 4))
         let available = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: tab)
         XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 4), .completed)
         XCTAssertTrue(tab.isHittable)
@@ -693,7 +822,7 @@ final class TouchUITests: XCTestCase {
             device.orientation = landscape ? .landscapeLeft : .portrait
             let ready = NSPredicate { _, _ in
                 (app.frame.width > app.frame.height) == landscape && tab.isHittable &&
-                    live.isHittable && finish.isHittable && app.frame.contains(finish.frame)
+                    finish.isHittable && app.frame.contains(finish.frame)
             }
             let settled = XCTNSPredicateExpectation(predicate: ready, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 7), .completed)

@@ -8,7 +8,12 @@ public struct PCMotionPointer {
     private var reference: (time: Double, orientation: Orientation)?
     private var dx = 0.0, dy = 0.0
 
-    public init() {}
+    public enum Response: Int, CaseIterable, Sendable {
+        case fine = 600, standard = 900, fast = 1350
+    }
+
+    private let response: Response
+    public init(response: Response = .standard) { self.response = response }
 
     public mutating func begin() {
         stop()
@@ -52,7 +57,7 @@ public struct PCMotionPointer {
         // Preserve subpixel movement, but never queue a jump after a sudden wrist motion.
         func advance(_ remainder: Double, _ speed: Double) -> Double {
             guard abs(speed) >= 0.015 else { return 0 }
-            return max(-80, min(80, remainder + speed * dt * 900))
+            return max(-80, min(80, remainder + speed * dt * Double(response.rawValue)))
         }
         dx = advance(dx, horizontal)
         dy = advance(dy, vertical)
