@@ -103,7 +103,7 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="55">Apple 55</option><option value="53mac55">移动 53 · Mac 55</option><option value="47mac55">移动 47 · Mac 55</option><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
  <select id="suite" aria-label="Windows 和 Android 对照版本">
   <option value="rc8">Windows 0.15 RC 8 · Android 0.15 RC 4</option>
@@ -171,7 +171,7 @@ footer{padding:20px 2px}
 <label>屏幕实显（帧/秒）<input type="number" min="0" max="1000" step="0.01" id="videoPaint"></label>
 <label>操作回显 P95（ms）<input type="number" min="0" max="600000" step="0.01" id="videoResponse"></label>
 </div>
-<p>Apple 49 至 54 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
+<p>Apple 49 至 55 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
 <p id="motionHint" aria-live="polite"></p>
 </details>
 <details id="reference" hidden>
@@ -218,7 +218,7 @@ function buildKey(id,selection=$('build').value){
  return mobileRoute(id)?selection.slice(0,2):selection.slice(-2)
 }
 const release51=()=>$('build').value.endsWith('51')
-const supportsRC8=()=>/5[2-4]$/.test($('build').value)
+const supportsRC8=()=>/5[2-5]$/.test($('build').value)
 const currentBuilds=()=>release51()||supportsRC8()
 const suite8=()=>supportsRC8()&&$('suite').value==='rc8'
 const suite7=()=>supportsRC8()&&['rc7','rc8'].includes($('suite').value)
@@ -259,7 +259,21 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const build=Number(pair.slice(0,2))
  const hostBuild=mixed?Number(pair.slice(-2)):build
  const tablet=id.startsWith('pad')&&build>=53
+ const appleMobile=mobile&&!android&&build>=55
+ const floating=tablet&&appleMobile
  const required=[
+  ...(macHost&&hostBuild>=55?[
+   ['receiver55','打开 Mac 后直接接收','首次核对安全码，机主选「配对并记住」。关闭窗口、停止后重新开始、退出应用再打开，各试一次。停留在首页也应能接入。未知设备不能看到画面。手动停止后切换页面不能自动重启。',true],
+   ['revoke55','一次授权与撤销','检查「仅允许本次」不会新增已配对设备。取消已配对设备后，其活动连接要结束，再连时应被拒绝。旧版未保存的授权，需由双方重新核对一次。桌面配对不能自动授予剪贴板和文件权限。',true]
+  ]:[]),
+  ...(appleMobile?[
+   ['background55','回到原桌面','分别在核对安全码、正在连接、显示桌面时回主屏再打开。短暂切走应留在原会话，后台不持续更新画面。长时间断网后返回，检查自动重连和「继续控制」。未发送文字、旧按键与手势不能重放。机主撤销配对后不能恢复控制。',true],
+   ['input55','键盘与系统快捷键','选「输入 → 虚拟键盘」，只显示系统键盘和一排操作。中文组词时不发快捷键。检查复制、粘贴、方向键和'+(macHost?' ⌘Tab、⌘Space。':' Alt+Tab、Win+D。')+'横竖屏各试一次。用收起键盘按钮退出，不能残留组合键。',true],
+   ['pointer55','光标与体感','从「光标与体感」切换显示光标，检查显示状态不影响点击落点。检查精细、标准、快速三档灵敏度。按住体感移动，松手或离开应用后立即停止。无传感器时按钮应禁用。',true]
+  ]:[]),
+  ...(floating?[
+   ['floating55','默认全屏与右侧工具条','正常字号进入桌面，顶部不显示地址。点左上信号浮标应先看到 TCP 往返、下载和接收帧率，另可调整画面。右侧把手展开竖条，点击工具不能操作远端。旋转后检查位置。再从「更多」切换顶部和悬浮工具栏。',true]
+  ]:[]),
   ...(macHost&&hostBuild>=48?[
    ['macPermissions','共享权限与接收',(hostBuild>=49?'在「共享本机」':'在「共享此 Mac」')+'勾选主屏幕和键鼠。返回后点「重新检查权限」。若有权限未生效，点击接收应说明原因、保留选择并保持关闭。已生效时应进入等待连接，确认前不发送桌面。',true]
   ]:[]),
@@ -276,14 +290,14 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':android?'长按「桌面」选择「仅显示」，返回后再进入「桌面」。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
   ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(android?'开启鼠标后单击、双指右击、双指滚动。关闭鼠标后平移画面。':mobile?(build>=49?'「鼠标 · 开」时单指移动，按稳后拖拽，双指右击、滚动或捏合。「鼠标 · 关」时平移不能输入。在「更多 → 光标与体感」切回直接触摸，确认切换会松键。':'试直接触摸、浮动触控板和全屏触控板。'):'进入和退出全屏后，检查指针位置与按键释放。')],
   ['text','中文与按键','在空白文档里选词、回车、退格。确认中文只出现一次，候选词不提前发出。切换窗口后不再向原目标发送按键。',true],
-  mobile?['orientation','横屏、竖屏与草稿',android?'点右下键盘图标，依次检查虚拟键盘、批量输出和语音输入。写草稿后切换横竖屏。未点发送时远端文档不变。':tablet?'竖屏点底部「批量输出」，输入中文后旋转两次，核对草稿和发送按钮。收起后从右侧把手恢复。未点发送前远端文档不变。':'分别展开和收起工具栏，点右下键盘图标。短窗口可在文字框旁打开。依次检查虚拟键盘、批量输出和语音输入。写草稿后旋转两次。未点发送时远端文档不变。',true]:
+  mobile?['orientation','横屏、竖屏与草稿',android?'点右下键盘图标，依次检查虚拟键盘、批量输出和语音输入。写草稿后切换横竖屏。未点发送时远端文档不变。':floating?'右侧展开「输入」，分别检查虚拟键盘、批量输出和语音。写草稿后旋转两次。未点击发送时远端文档不变。':tablet?'竖屏点底部「批量输出」，输入中文后旋转两次，核对草稿和发送按钮。收起后从右侧把手恢复。未点发送前远端文档不变。':'分别展开和收起工具栏，点右下键盘图标。短窗口可在文字框旁打开。依次检查虚拟键盘、批量输出和语音输入。写草稿后旋转两次。未点发送时远端文档不变。',true]:
    ['resize','缩放窗口与操作入口','宽窗找「组合与语音」，窄窗找「操作」。查看统计不移动画面。全屏与断开互相独立，切换电脑不带走草稿。'],
   ...(mobile?[
    ['cursor','光标三档与落点',(android||build>=49?'在「更多 → 光标与体感」找「光标大小」。':'在「更多」打开「光标大小」。')+'逐一选精细、标准、醒目，点击同一文字边缘。换档后尖端不能偏移。缩放桌面不改变光标大小，重新打开仍是上次选择。'],
    ['hold','长按与松键',android?'在桌面开启鼠标，按稳约 180 毫秒，见双圈后移动才开始拖拽，松开结束。独立「鼠标」约 500 毫秒后可直接按下。分别核对一次反馈及松键，捏放不误点。':'进入全屏触控板。在桌面按稳约 180 毫秒，在仅控制按稳约 500 毫秒。双圈只出现一次，支持触感时核对一次提示。持续按住不移动应无拖拽。移动后拖拽，松开立即结束。双指缩放动作不应误点。',true],
    ['shortcuts','快捷键与旧操作',(tablet?'打开「快捷键」，输入栏应隐藏。':'打开「快捷键」，右下输入入口应隐藏。')+(macHost?'核对 ⌘C 复制、⌘V 粘贴、⌘Z 撤销、⌘S 保存、⌘Tab 切换和 ⌘Space 搜索。':'核对 Ctrl+C 复制、Ctrl+V 粘贴、Ctrl+Z 撤销、Ctrl+S 保存、Alt+Tab 切换和 Win+D 显示桌面。'+(android?'':'宽窗另查 Win+E 打开文件资源管理器。'))+'选 Shift 再切到常用，返回按键页点 Tab，不能带上 Shift。掉线再恢复，旧按钮不能发到新会话。',true]
   ]:[]),
-  ...(tablet?[
+  ...(tablet&&!floating?[
    ['tabletDock53','竖屏手势、常用操作和输入','普通字号、等比画面，开启鼠标。查看手势后关闭，不应误点桌面。核对复制、粘贴、撤销、全选、保存和切换。点底部键盘、批量输出和语音，打开语音页不能自动录音。切到直接触摸或缩窄窗口后，检查输入仍可打开。',true],
    ['tabletStage53','横屏、文件与全屏把手','横放后从顶栏打开画面、快捷键、输入和文件。点网速查看统计，再点「完成」。画面四角与点击落点应一致。进入全屏，仅留右侧把手。点把手恢复工具栏，不能在远端误点。',true]
   ]:[]),
@@ -332,13 +346,13 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ]:[]),
   ...(mobile?[
    ['landscape','短横屏的按钮位置',android?'桌面默认横屏。展开「快捷键」查看常用、按键和组合。收起后点「全屏」，从右侧「工具」恢复。点右下键盘，横向滑动功能键。高度不足时检查侧栏和收起入口。':
-     (tablet?'横屏从顶栏打开快捷键，再用「输入」打开虚拟键盘。缩短窗口，核对紧凑工具栏也能打开输入。':'缩短窗口高度，检查横屏工具栏。点「快捷键」检查常用、按键、组合。收起后打开右下键盘。')+
-     (build>=45?'软键盘升起后横滑功能键。旋转两次，核对输入框、退格和「完成」仍可点。':'直输区没有功能键条。点「完成」再打开「快捷键」。')],
+     (floating?'横放后从右侧工具条打开输入，分别检查「更多」内的快捷键与文件。':tablet?'横屏从顶栏打开快捷键，再用「输入」打开虚拟键盘。缩短窗口，核对紧凑工具栏也能打开输入。':'缩短窗口高度，检查横屏工具栏。点「快捷键」检查常用、按键、组合。收起后打开右下键盘。')+
+     (appleMobile?'键盘展开后横滑功能键。旋转两次，检查退格、收起键和文字输入。':build>=45?'软键盘升起后横滑功能键。旋转两次，核对输入框、退格和「完成」仍可点。':'直输区没有功能键条。点「完成」再打开「快捷键」。')],
    ...(android||build>=45?[['editKeys','键盘上的功能键','用测试文档和测试剪贴板。在虚拟键盘上试复制、粘贴、Esc、Tab、撤销、方向键。横滑到回车。'+
      (android?'检查拼音未确认时切到后台不会发送候选词。'+(macHost?'再核对 ⌘C / V。':''):'中文组词时点 Tab、粘贴，远端应无变化。退格只修改拼音。选字后检查'+(macHost?' ⌘':' Ctrl+')+'C / V 作用于目标，不取用本机剪贴板。纯文字模式不显示功能键。'),true]]:[]),
    ...(android||build>=47?[['corner','桌面左上角','在合成测试桌面左上角放一个无副作用的可点击标记。横屏时展开、收起工具栏，再缩放和还原。'+
      (android?'分别试常规与全屏，记录标记能否看清、落点是否一致。':'等比时留意桌面两侧黑边。分别记录能否看清标记、点击是否命中。若工具栏挡住该处，收起后再试。')]]:[]),
-   ['portrait','竖屏的按钮位置',(android?'从「更多」选择旋转，切到竖屏。':'在允许旋转的情况下切到竖屏。')+(tablet?'检查底部三个入口都可点。':'展开输入菜单，检查三项都在可点区域。')+'工具栏折叠后仍能恢复。打开统计后再收起，画面上的点击点保持一致。'],
+   ['portrait','竖屏的按钮位置',(android?'从「更多」选择旋转，切到竖屏。':'在允许旋转的情况下切到竖屏。')+(floating?'点右侧把手，检查输入、鼠标、体感、画面和更多入口。':tablet?'检查底部三个入口都可点。':'展开输入菜单，检查三项都在可点区域。')+'工具栏折叠后仍能恢复。打开统计后再收起，画面上的点击点保持一致。'],
    ['menu','掉线时的旧菜单','分别在输入菜单打开、输入法组词中断开会话。'+(android?'检查面板、输入法和系统弹窗是否收起。':'检查旧菜单和输入框失效。')+'恢复后，旧操作不能发送文字或按键。先核对目标和授权，再重新选择输入方式。',true]
   ]:[
    ['narrow','窄窗与宽窗的按钮位置',(id==='pcmac'?
@@ -368,7 +382,7 @@ function saved(key) {
  try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
  const clean={}
  for(const id of Object.keys(routes)){
-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4)-(?:(47|5[0-4])-)?([a-z]+)$/)
+  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4)-(?:(47|5[0-5])-)?([a-z]+)$/)
   if(current){
    if(current[2]!==id)continue
   }else{
@@ -518,7 +532,7 @@ function render(previousPeer=null){
  }
  refreshPeers(id,previousPeer)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
- const reference49=(currentSuite(id)||/^(?:49mac5[01]|50mac51|47mac52|51mac52|47mac53|52mac53|47mac54|52mac54|53mac54)$/.test(buildKey(id)))&&(trial||mobilePC)
+ const reference49=(currentSuite(id)||/^(?:49mac5[01]|50mac51|47mac52|51mac52|47mac53|52mac53|47mac54|52mac54|53mac54|47mac55|53mac55)$/.test(buildKey(id)))&&(trial||mobilePC)
  $('reference-version').textContent='模拟器参考 · 构建 '+(reference49?'49':'41')
  $('reference').hidden=!trial&&!mobilePC
  $('reference-detail').textContent=trial?

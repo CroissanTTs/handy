@@ -1,6 +1,17 @@
 # iPhone、iPad 连接 Mac 的验收对照
 
-**构建 54 先只更换 Mac，移动端可保留 53。三项性能目标仍待同轮验证。** 选择 [iPad 53 连接 Mac 54](collaboration/handy-device-check.html#apple53mac54-pad) 或 [iPhone 53 连接 Mac 54](collaboration/handy-device-check.html#apple53mac54-phone)，先检查菜单栏和再次启动接收，再按构建 53 的顺序测性能与布局。移动端 54 沿用 53 的布局，两端都更新后使用[单独记录](collaboration/handy-device-check.html#apple54-pad)。
+**建议 Mac 和移动端都用 55。** 先验证配对和返回前台，再测试 [iPad 连接 Mac](collaboration/handy-device-check.html#apple55-pad)、[iPhone 连接 Mac](collaboration/handy-device-check.html#apple55-phone) 或 [iPad 连接 Windows](collaboration/handy-device-check.html#apple55-padpc)。移动端仍为 53 时使用[跨版本记录](collaboration/handy-device-check.html#apple53mac55-pad)，这组只复测 Mac 接收。
+
+### 快速核对
+
+1. 退出先前占用接收端口的 Handy。打开 Mac 55，保持在首页。首次使用需由机主完成系统授权。自动启动不会发起交互式钥匙串访问。如果系统阻止读取，请打开「共享本机」，明确点击一次「开始接收」，只核对本人发起的请求。
+2. 从已保存的电脑连接。若 Mac 没有这台设备的长期记录，点「重新请求授权」，双方核对安全码，再由机主「配对并记住」。主机证书变化时停止并另行核实。不要为省一步而删除证书或关闭校验。不同安装标识的应用可能有不同的本机身份。
+3. 两端先后重启，保持原设备和同一配对身份。只要主机仍授权且双方记录匹配，直接连接。机主关闭窗口、收起到菜单栏不应中断等待。主动停止接收后，本次运行保持停止。锁屏或切换用户暂停接收，解锁后按原设置恢复。
+4. 使用测试文档。在核对安全码、连接中、桌面可用三种状态各回主屏一次。短暂切走后仍可继续原步骤，背景中不应持续刷新。按住键鼠再切走，远端必须松键。输入法组词切走，不能发出候选词。返回后如画面尺寸未改变，已完成的缩放与位置应保留。
+5. 测试超过主机超时时间的离开。系统可能挂起或回收后台应用。进程仍在、网络恢复、配对未变且开启自动重连时，检查重连后首帧及「继续控制」。后台期间从 Mac 取消配对，返回后不能擅自授权或重放动作。明确断开、手动停止、机主拒绝、证书不符时不应自动进入配对流程。
+6. iPad 普通字号全屏试左上角信号点和右侧把手。输入菜单里选择「虚拟键盘」，检查只有系统键盘和一排快捷操作。旋转、批量输出、语音和外接键盘分别测试。麦克风与体感由本人主动触发。点击「鼠标」可以切换触摸方式、光标显示和体感灵敏度。窄窗口或较大辅助字号使用紧凑布局。
+
+历史对照可选择 [iPad 53 连接 Mac 54](collaboration/handy-device-check.html#apple53mac54-pad) 或 [iPhone 53 连接 Mac 54](collaboration/handy-device-check.html#apple53mac54-phone)，先检查菜单栏和再次启动接收，再按构建 53 的顺序测性能与布局。移动端 54 沿用 53 的布局，两端都更新后使用[单独记录](collaboration/handy-device-check.html#apple54-pad)。
 
 Mac 和 Windows 分别作为发送端。表中的发送、回执、解码与图层换图取自不同环节。没有测到的值留空，不按刷新率推算。下文保留旧版结果。
 
