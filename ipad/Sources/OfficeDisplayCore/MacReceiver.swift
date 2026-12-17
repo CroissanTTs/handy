@@ -417,7 +417,7 @@ private final class MacPeer {
     private var watchdog: Task<Void, Never>?
     private var work: Task<Void, Never>?
     private var idleTimer: Task<Void, Never>?
-    private var videoTimer: DispatchSourceTimer?
+    private var pacingTimer: DispatchSourceTimer?
     private var frames = MacFrameWindow()
     private var encoder = MacFrameEncoder()
     private var strategy = PCStrategy.office
@@ -575,8 +575,8 @@ private final class MacPeer {
         link.cancel()
         idleTimer?.cancel()
         idleTimer = nil
-        videoTimer?.cancel()
-        videoTimer = nil
+        pacingTimer?.cancel()
+        pacingTimer = nil
         work?.cancel()
         work = nil
         watchdog?.cancel()
@@ -926,7 +926,7 @@ private final class MacPeer {
 
     // A write completion or a cumulative ACK can free space. Both converge on a single sampler.
     private func pace(_ current: NWConnection, nanoseconds: UInt64) async throws {
-        guard frames.needsVideoTimer else {
+        guard frames.needsPreciseTimer else {
             try await Task.sleep(for: .nanoseconds(nanoseconds), tolerance: .microseconds(500))
             return
         }
@@ -934,17 +934,17 @@ private final class MacPeer {
         // disconnect go through cancellation, resuming the waiter once.
         // The caller rechecks the deadline, budget and session on wake.
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
-        videoTimer = timer
+        pacingTimer = timer
         await withCheckedContinuation { wake in
             timer.setCancelHandler { wake.resume() }
             timer.setEventHandler { [weak self, weak current] in
                 guard let self, let current, self.active === current else { return }
-                self.videoTimer?.cancel()
+                self.pacingTimer?.cancel()
             }
             timer.schedule(deadline: .now() + .nanoseconds(Int(nanoseconds)), leeway: .microseconds(500))
             timer.activate()
         }
-        if active === current { videoTimer = nil }
+        if active === current { pacingTimer = nil }
         try Task.checkCancellation()
     }
 

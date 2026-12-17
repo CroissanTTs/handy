@@ -487,32 +487,52 @@ final class MacFrameWindowTests: XCTestCase {
                        0.021 + 4096 / 512_000.0, accuracy: 0.000001)
     }
 
-    func testTightWakeAppliesOnlyDuringLightLiveSplitVideo() throws {
+    func testTightWakeAppliesOnlyDuringLightLiveSplitVideoOrSmallDelta() throws {
         func prepared(hz: MacStreamCadence = .smooth, rate: Int = 4096, split: Bool = true,
                       video: Bool = true, lag: TimeInterval = 0.012, bytes: Int = 6000) throws -> MacFrameWindow {
             var w = MacFrameWindow(rateKbps: rate, pipelineVideo: split, pcTiles: split, cadence: hz)
-            XCTAssertFalse(w.needsVideoTimer)
+            XCTAssertFalse(w.needsPreciseTimer)
             try w.sent(start: 1, now: 1.002, bytes: 300, delta: false, video: video)
             _ = w.written(1)
             _ = try w.acknowledge(1, at: 1.002 + lag)
-            XCTAssertFalse(w.needsVideoTimer)
+            XCTAssertFalse(w.needsPreciseTimer)
             let start = max(1.020, 1.003 + lag)
             try w.sent(start: start, now: start + 0.005, bytes: bytes, delta: !video, video: video)
             _ = w.written(2)
             return w
         }
         var live = try prepared()
-        XCTAssertTrue(live.needsVideoTimer)
+        XCTAssertTrue(live.needsPreciseTimer)
         _ = try live.acknowledge(2, at: 1.035)
-        XCTAssertTrue(live.needsVideoTimer)
+        XCTAssertTrue(live.needsPreciseTimer)
         XCTAssertFalse(try live.skipped(start: 1.04, now: 1.041))
-        XCTAssertFalse(live.needsVideoTimer)
-        XCTAssertFalse(try prepared(hz: .standard).needsVideoTimer)
-        XCTAssertFalse(try prepared(rate: 1024).needsVideoTimer)
-        XCTAssertFalse(try prepared(split: false).needsVideoTimer)
-        XCTAssertFalse(try prepared(video: false).needsVideoTimer)
-        XCTAssertFalse(try prepared(lag: 0.15).needsVideoTimer)
-        XCTAssertFalse(try prepared(bytes: 90_000).needsVideoTimer)
+        XCTAssertFalse(live.needsPreciseTimer)
+        XCTAssertFalse(try prepared(hz: .standard).needsPreciseTimer)
+        XCTAssertFalse(try prepared(rate: 1024).needsPreciseTimer)
+        XCTAssertFalse(try prepared(split: false).needsPreciseTimer)
+        XCTAssertFalse(try prepared(video: false).needsPreciseTimer)
+        XCTAssertFalse(try prepared(lag: 0.15).needsPreciseTimer)
+        XCTAssertFalse(try prepared(bytes: 90_000).needsPreciseTimer)
+
+        for bytes in [24, 25, 2048] {
+            var small = try prepared(video: false, bytes: bytes)
+            XCTAssertTrue(small.needsPreciseTimer)
+            var queued = small
+            try queued.sent(start: 1.04, now: 1.041, bytes: bytes, delta: true)
+            XCTAssertFalse(queued.needsPreciseTimer)
+            _ = try small.acknowledge(2, at: 1.035)
+            XCTAssertTrue(small.needsPreciseTimer)
+            var reset = small
+            XCTAssertTrue(reset.changeBudget(.kbps4096, at: 2))
+            XCTAssertFalse(reset.needsPreciseTimer)
+            XCTAssertFalse(try small.skipped(start: 1.04, now: 1.041))
+            XCTAssertFalse(small.needsPreciseTimer)
+        }
+        XCTAssertFalse(try prepared(video: false, bytes: 2049).needsPreciseTimer)
+        XCTAssertFalse(try prepared(hz: .standard, video: false, bytes: 24).needsPreciseTimer)
+        XCTAssertFalse(try prepared(rate: 1024, video: false, bytes: 24).needsPreciseTimer)
+        XCTAssertFalse(try prepared(split: false, video: false, bytes: 24).needsPreciseTimer)
+        XCTAssertFalse(try prepared(video: false, lag: 0.15, bytes: 24).needsPreciseTimer)
     }
 
     func testEarlyDuplicateGetsOneRetryAtTheLastVideoPicturesRealDeadline() throws {

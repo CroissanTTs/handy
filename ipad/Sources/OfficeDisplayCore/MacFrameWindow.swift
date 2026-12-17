@@ -91,7 +91,8 @@ struct MacFrameWindow {
     private var videoBase = VideoBase.none
     private var videoPaidThrough: TimeInterval?
     private var moving = false
-    private var lastWasVideo = false
+    private enum LastPayload { case video, smallDelta, other }
+    private var lastPayload = LastPayload.other
     private var earliest: TimeInterval = 0
     private var retryAnchor: TimeInterval?
     private var lastStart: TimeInterval = 0
@@ -102,9 +103,9 @@ struct MacFrameWindow {
 
     /// Short 60 Hz waits alone need sub-millisecond leeway. Avoid strict
     /// timers on still desktops, slow links and exclusive refreshes.
-    var needsVideoTimer: Bool {
+    var needsPreciseTimer: Bool {
         pipelineVideo && cadence == .smooth && bytesPerSecond >= 4096 * 125 &&
-            lastWasVideo && moving && !draining && !idleWait &&
+            lastPayload != .other && moving && !draining && !idleWait &&
             count <= 2 && pendingBytes <= byteLimit / 2 && lastPresentationDelay < 2.0 / 60
     }
     private var spacing: TimeInterval = 0
@@ -143,7 +144,7 @@ struct MacFrameWindow {
         videoPaidThrough = nil
         moving = false
         retryAnchor = nil
-        lastWasVideo = false
+        lastPayload = .other
         nextCursor = nil
         edit = EditPlan()
         return true
@@ -286,7 +287,11 @@ struct MacFrameWindow {
         moving = pipelineVideo && early == nil && motion
             && lastStart > 0 && start - lastStart < 2 / Double(cadence.rawValue)
         lastStart = start
-        lastWasVideo = video
+        // A cursor (24 bytes) or a copy/scroll update is cheap enough to
+        // keep the 60 Hz deadline while it is the only packet in flight.
+        if video { lastPayload = .video }
+        else if delta && bytes <= 2048 && pending.count == 1 { lastPayload = .smallDelta }
+        else { lastPayload = .other }
         idleStart = nil
         // Sending feedback during a long wait adds to the outstanding charge.
         // Never replace the still-unpaid bytes of the previous desktop image.
@@ -367,7 +372,7 @@ struct MacFrameWindow {
         // At a change of direction several source ticks can land on the
         // same integer pixel. Only a recent split 60 Hz video may poll for
         // up to three more ticks. A duplicate never extends this deadline.
-        let turning = pipelineVideo && cadence == .smooth && lastWasVideo &&
+        let turning = pipelineVideo && cadence == .smooth && lastPayload == .video &&
             start >= lastStart && start - lastStart < 4 / Double(cadence.rawValue)
         if moving || turning || (lastChange.map { $0 >= start } ?? false) {
             idleStart = nil
@@ -444,7 +449,7 @@ struct MacFrameWindow {
         videoPaidThrough = nil
         moving = false
         retryAnchor = nil
-        lastWasVideo = false
+        lastPayload = .other
         retire(through: count - 1, at: now)
         return true
     }
