@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 83,
+  "revision": 84,
   "phase": "paused",
-  "tested_commit": "c5e9b1180c42a94bd554c4a2c906befa9bb2d104",
+  "tested_commit": "934f120af22c8ce0974f7a695e9832e9fe0a2ec0",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -136,7 +136,9 @@
     "已收到 A-021 回复，W-031 的 iPadOS 图层结果与复现步骤放在 docs/collaboration/apple-windows-video.md。试验开关仅存在于合成回环，用于区分主机调度和查看端换图。发布版保持原状。",
     "Apple 52 接入 W-032。Mac 收发两端与 iPhone、iPad 查看端支持签名改名和按设备选择的共享发现。只打开列表、扫描、配对和临时邀请均不触发。已授权的桌面在首个画面回执后交换一次，仅控制等首条状态，文件等正式授权。代号只保存在本机。详见 docs/protocol/apple-pc-v3-interop.md。",
     "支持连接 Windows RC 7、RC 8 的限时邀请。机主可核对仅显示、控制或文件。临时连接不新增配对、不自动续接。Mac 接收端仍只支持常规共享。第 11 稿加入名称与发现、临时邀请，入口见 docs/collaboration/handy-ui-alignment.md。",
-    "补齐 W-031 的 19 轮 iPhone 结果。新增 Apple 52 对 Windows RC 8 的分段对照。在 iPadOS 模拟器按同一刷新时刻分别核对视频图层及其显示副本。结果和下一轮实机建议见 docs/collaboration/apple-windows-video.md。"
+    "补齐 W-031 的 19 轮 iPhone 结果。新增 Apple 52 对 Windows RC 8 的分段对照。在 iPadOS 模拟器按同一刷新时刻分别核对视频图层及其显示副本。结果和下一轮实机建议见 docs/collaboration/apple-windows-video.md。",
+    "Apple 52 完成 Windows RC 8 两端共 18 轮模拟器对照。带控制的 3 轮中位数，iPad 和 iPhone 显示副本分别每秒换图 57.00 和 57.94 次，采集至副本 P95 为 31.95 和 29.73 毫秒。14 个开启命名的合成会话均在首个画面回执后独立交换一次。",
+    "A-022 新增源图采样、编码与完整写出核对。8 轮附加试验每轮采集、提交和写出均为 960，编码失败 0。没有复现此前 iPad 仅显示第 3 轮的 132 次差额。仍有显示间隔波动，帧确认和发布版编码设置保持不变。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -199,10 +201,12 @@
     "Mac 编码回归和模拟器统计见 docs/benchmarks/apple-mac-clock-51.json。W-031 逐轮结果见 docs/benchmarks/apple-windows-phase-51.json。Windows 实验代码在 Mac 运行，iPadOS 26.5 模拟器试验 18 轮，另测未调整的 RC 5 一轮。采集到图层无法替代实际操作回显，TLS 统计也不覆盖 IP 头和无线重传。未通过真机性能验收。",
     "构建 52。Swift 设备名称 25 项中 22 通过、3 项需要专用端点。核心 393 项中 371 通过、22 跳过。另用合成身份和隔离的回环服务测试 Windows RC 6、7、8，依次通过 27、33、33 项。旧端回环 50 通过、11 跳过。诊断 130 通过、15 跳过。移动实验 43 通过。媒体回归 14 通过。各项独立统计，包含重复覆盖。",
     "Mac 入口和移动端布局检查通过。移动桌面工具栏 17 个尺寸，状态区域 6 个宽度与 2 种字号。交互稿 800 个变体，376 个布局，验收记录 48 组。移动端布局检查不能替代 iPadOS 15 实机，52 尚未在真机上更新。",
-    "Windows RC 8 代码在 macOS 运行。iPadOS 26.5 模拟器 9 轮，7 轮开启命名，2 轮带控制关闭命名作对照。仅显示第 3 轮每秒采集 60 次，发出和解码各 51.75 帧，显示副本换图 49.75 次。发送和图层两段均有差额。两种图层观测均无法证明物理实显。下载未计入 IP 包头和无线重传。"
+    "Windows RC 8 代码在 macOS 运行。iPadOS 26.5 模拟器 9 轮，7 轮开启命名，2 轮带控制关闭命名作对照。仅显示第 3 轮每秒采集 60 次，发出和解码各 51.75 帧，显示副本换图 49.75 次。发送和图层两段均有差额。两种图层观测均无法证明物理实显。下载未计入 IP 包头和无线重传。",
+    "对照 docs/benchmarks/apple-windows-rc8-52.json。Apple 52 应用基线 c5e9b11。18 轮合成 TLS 最高滑动单秒下载 514.584 KB/s，包含启动和命名，未计 IP 头和无线重传。标准版和语音版共四包签名、最低系统与权限对比通过。没有更新真机。",
+    "读源计数见 docs/benchmarks/apple-windows-cadence-52.json。iPhone 与 iPad 显示副本换图范围 55.188 至 58.812 次/秒。追加观测只用于经审阅的 RC 8 合成主机，不改发布代码。移动测量测试通过 47 项及 123 个子项。真机总下载、物理回显、实显仍需同轮核对。"
   ],
   "next": [
-    "先补 iPhone RC 8 对照和采样重复、编码输出的统计，核对标准版与语音版签名。再按设计稿复核 iPad 竖屏、横屏、分屏和键盘布局，保留 iPadOS 15 兼容。实机先保持旧移动端，只换 Mac 52，再对比新移动端。用相同视频对照 Windows RC 8 和 Android RC 4，记录总下载、实显、物理回显和清晰度。",
+    "核对 iPad 原生首页、分屏、旋转与连接后控制，兼容 iPadOS 15。继续分开检查收包、解码与主线程显示间隔。实机先保留移动 47，只换 Mac 52，明确自动 4096 和最高 1080p 60 帧，再测新移动端。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -332,6 +336,12 @@
       "revision": 1,
       "task": "参照 docs/collaboration/apple-windows-video.md 的 A-021，评估 Windows PC 主机在隔离开发环境试验 60 Hz 刷新提示开关与采集时机。Apple 49 已实现按 ready 能力回传。RC 4 继续使用旧 ACK。",
       "acceptance": "若方便对照，请提供固定提交与普通、仅显示和弱网的实验入口或数据，Apple 用同源素材复测。如暂缓，记录原因即可。无需改发布包或连接真实桌面。"
+    },
+    {
+      "id": "A-022",
+      "revision": 1,
+      "task": "请在下次手动开发中参照 docs/collaboration/apple-windows-video.md 的 A-022，核对 Windows 端固定素材的源画面与视频写出次数。优先复用已有合成结果，区分同一画面、未提交编码、编码失败与窗口边界。",
+      "acceptance": "给出使用的版本、观测时段和有无采集接近 60 但发送显著下降的现象。可附读到重复画面、编码提交和写出的计数。未复现或暂缓均可直接说明。无需真实桌面或改发布策略。"
     }
   ],
   "replies": [
@@ -513,7 +523,7 @@
       "id": "W-032",
       "revision": 1,
       "status": "done",
-      "evidence": "已先核对 da777256 固定样例，2 项通过。Apple 52 的 Mac 接收和查看端、iPhone 和 iPad 查看端接入直接改名与双向同意共享。XCTest 覆盖原编辑时间、转发签名、撤销作者授权、过期回执、代号隔离、无授权拒绝与下次独立配对。另测桌面、仅控制、文件、旧端和 RC 7、RC 8 访客跳过。iPadOS 模拟器 7 轮带命名的 RC 8 合成视频会话均在首个回执后交换一次，iPhone 使用相同实现，RC 8 视频复测待补。Mac 来访授权限本轮，未验证真实多机和真机系统授权。见 docs/protocol/apple-pc-v3-interop.md 及 docs/collaboration/apple-windows-video.md。"
+      "evidence": "已先核对 da777256 固定样例，2 项通过。Apple 52 的 Mac 接收和查看端、iPhone 和 iPad 查看端接入直接改名与双向同意共享。XCTest 覆盖原编辑时间、转发签名、撤销作者授权、过期回执、代号隔离、无授权拒绝与下次独立配对。另测桌面、仅控制、文件、旧端和 RC 7、RC 8 访客跳过。iPadOS 模拟器 7 轮带命名的 RC 8 合成视频会话均在首个回执后交换一次，iPhone 已补 7 轮同样核验，结果见 docs/benchmarks/apple-windows-rc8-52.json。Mac 来访授权限本轮，未验证真实多机和真机系统授权。见 docs/protocol/apple-pc-v3-interop.md 及 docs/collaboration/apple-windows-video.md。"
     }
   ],
   "blockers": [

@@ -1,0 +1,986 @@
+{
+  "schema": 1,
+  "apple_build": 52,
+  "apple_commit": "c5e9b1180c42a94bd554c4a2c906befa9bb2d104",
+  "windows_commit": "50259b0c21196b5fe7254b344d74e54652e29d0b",
+  "source_rgb_sha256": "3e38d03ed6908c4a97083f53745b9aab7710c8ebb4912d76e7a1e2e74f53a7cc",
+  "window_s": [
+    2,
+    18
+  ],
+  "method": "One additional instrumented run at a time for each of two repeats per mode on each simulator. Same viewer, prepared source, normal 10 Mbps / 4 ms simulated connection and host revision as apple-windows-rc8-52.json. Enabled --pc-names and --source-cadence, display refresh hints off. No extra traffic or real desktop. Time attributed to the source begins at each capture call.",
+  "key": {
+    "sequence": "Order within device. Order counts repeats per scenario. Input indicates a separate control channel with one synthetic text event.",
+    "names": "True requires exactly one completed name exchange after the first frame ACK, both sharing preferences set, no local alias transmitted and verified names at both endpoints. False disables this optional channel in the probe.",
+    "startup": "v1_ms and h1_ms give write completion, receive completion, decode, UI acceptance and layer observation relative to first capture. Null when not observed before 2 s. first_video_layer_ms includes later H.264 pictures if the first was coalesced.",
+    "layer": "Distinct video pictures per second matched against CALayer.contents on the model layer at display-link ticks. A separate observation of the presentation copy follows at the same ticks. Both are software observations.",
+    "layer_ms": "[P50,P95] from capture to first observed layer change, in ms. All paired interval fields use [P50,P95]. Gap fields in milliseconds.",
+    "presentation_layer": "Independent object identity match against the presentation copy of the same CALayer at the same display-link ticks. Rate and latency are null with incomplete coverage or a missing baseline. Neither layer measures physical output.",
+    "tls_down": "All TLS downloads through the simulated link in decimal KB/s, including the name connection when enabled. Window and session peaks are sliding one-second windows. Session includes startup. Excludes TCP/IP headers and radio retransmissions.",
+    "limitations": "No physical device, live Windows GPU, real Wi-Fi, or input-to-photon measurement. Synthetic results do not establish acceptance.",
+    "cadence": "Stable window [2,18) in seconds from the first fragment write. Count by capture time. Same tick and same frame on another tick compare to the preceding sampled scene. Encode failures are exceptions or missing output at the H.264 submission boundary. Total writes + from_before - after_window equals completed units sent in the window. See scripts/mobile-lab/README.md."
+  },
+  "runs": [
+    {
+      "device": "phone",
+      "order": 1,
+      "sequence": 1,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.375,
+        "max_layer_gap_ms": 33.36,
+        "layer_stalls_30ms": 26,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          8.1,
+          10.03
+        ],
+        "capture_layer_ms": [
+          23.59,
+          25.34
+        ]
+      },
+      "host_status": {
+        "reason": "motion_cost",
+        "fps": 60,
+        "status_codec": "h264"
+      },
+      "input": false,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        156.87,
+        169.51,
+        202.32,
+        203.36,
+        231.3
+      ],
+      "h1_ms": [
+        229.0,
+        246.42,
+        268.08,
+        null,
+        null
+      ],
+      "first_video_layer_ms": 297.94,
+      "first_change_ms": 297.94,
+      "first_ack_ms": 207.99,
+      "startup_layer_gap_ms": 66.64,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 60.0,
+      "send_stalls_30ms": 0,
+      "receive_stalls_30ms": 7,
+      "decode_stalls_30ms": 8,
+      "receive_gap_ms": 35.22,
+      "decode_gap_ms": 36.13,
+      "matched_percent": 100.0,
+      "media_kB_s": 468.729,
+      "tls_up": 3.405,
+      "sent_s": 60.0,
+      "ack_s": 60.0,
+      "decoded_s": 59.938,
+      "accepted_s": 59.938,
+      "coalesced": 1,
+      "layer": 59.312,
+      "layer_gap": 33.36,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 11,
+      "stalls_over_40ms": 0,
+      "before_send_ms": [
+        4.84,
+        5.84
+      ],
+      "decode_ms": [
+        2.32,
+        2.64
+      ],
+      "capture_receive_ms": [
+        13.2,
+        16.98
+      ],
+      "capture_decode_ms": [
+        15.53,
+        19.32
+      ],
+      "ui_layer_ms": [
+        8.1,
+        9.88
+      ],
+      "layer_ms": [
+        23.58,
+        25.22
+      ],
+      "send_ack_ms": [
+        15.22,
+        16.57
+      ],
+      "tls_down": 470.155,
+      "window_peak": 509.709,
+      "session_peak": 509.709,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 0,
+        "after_window": 0,
+        "sent_in_window": 960
+      }
+    },
+    {
+      "device": "phone",
+      "order": 1,
+      "sequence": 2,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 55.188,
+        "max_layer_gap_ms": 34.63,
+        "layer_stalls_30ms": 77,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          1.98,
+          17.92
+        ],
+        "capture_layer_ms": [
+          18.15,
+          34.34
+        ]
+      },
+      "host_status": {
+        "fps": 60,
+        "status_codec": "h264",
+        "reason": "motion_cost"
+      },
+      "input": true,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        155.27,
+        168.06,
+        203.57,
+        204.74,
+        224.3
+      ],
+      "h1_ms": [
+        235.59,
+        253.03,
+        274.19,
+        null,
+        null
+      ],
+      "first_video_layer_ms": 290.97,
+      "first_change_ms": 290.97,
+      "first_ack_ms": 209.54,
+      "startup_layer_gap_ms": 66.67,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 59.938,
+      "send_stalls_30ms": 0,
+      "receive_stalls_30ms": 7,
+      "decode_stalls_30ms": 8,
+      "receive_gap_ms": 35.23,
+      "decode_gap_ms": 36.22,
+      "matched_percent": 100.0,
+      "media_kB_s": 467.985,
+      "tls_up": 3.446,
+      "sent_s": 60.0,
+      "ack_s": 60.0,
+      "decoded_s": 60.0,
+      "accepted_s": 60.0,
+      "coalesced": 1,
+      "layer": 56.0,
+      "layer_gap": 34.63,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 64,
+      "stalls_over_40ms": 0,
+      "before_send_ms": [
+        4.88,
+        5.82
+      ],
+      "decode_ms": [
+        2.48,
+        2.75
+      ],
+      "capture_receive_ms": [
+        13.36,
+        16.7
+      ],
+      "capture_decode_ms": [
+        15.85,
+        18.85
+      ],
+      "ui_layer_ms": [
+        1.75,
+        17.86
+      ],
+      "layer_ms": [
+        17.86,
+        34.34
+      ],
+      "send_ack_ms": [
+        14.77,
+        16.35
+      ],
+      "tls_down": 469.373,
+      "window_peak": 507.51,
+      "session_peak": 513.13,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 0,
+        "after_window": 0,
+        "sent_in_window": 960
+      }
+    },
+    {
+      "device": "phone",
+      "order": 2,
+      "sequence": 3,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.25,
+        "max_layer_gap_ms": 33.37,
+        "layer_stalls_30ms": 28,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          7.43,
+          9.48
+        ],
+        "capture_layer_ms": [
+          23.97,
+          25.76
+        ]
+      },
+      "host_status": {
+        "status_codec": "h264",
+        "reason": "motion_cost",
+        "fps": 60
+      },
+      "input": false,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        151.81,
+        164.48,
+        198.72,
+        199.71,
+        264.85
+      ],
+      "h1_ms": [
+        230.87,
+        248.25,
+        268.28,
+        269.95,
+        null
+      ],
+      "first_video_layer_ms": 278.26,
+      "first_change_ms": 278.26,
+      "first_ack_ms": 204.33,
+      "startup_layer_gap_ms": 50.0,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 60.0,
+      "send_stalls_30ms": 0,
+      "receive_stalls_30ms": 8,
+      "decode_stalls_30ms": 9,
+      "receive_gap_ms": 36.86,
+      "decode_gap_ms": 37.52,
+      "matched_percent": 100.0,
+      "media_kB_s": 468.331,
+      "tls_up": 3.405,
+      "sent_s": 60.0,
+      "ack_s": 60.0,
+      "decoded_s": 60.0,
+      "accepted_s": 60.0,
+      "coalesced": 0,
+      "layer": 59.312,
+      "layer_gap": 33.37,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 11,
+      "stalls_over_40ms": 0,
+      "before_send_ms": [
+        4.82,
+        5.98
+      ],
+      "decode_ms": [
+        2.35,
+        2.68
+      ],
+      "capture_receive_ms": [
+        13.21,
+        16.89
+      ],
+      "capture_decode_ms": [
+        15.56,
+        19.22
+      ],
+      "ui_layer_ms": [
+        7.44,
+        9.33
+      ],
+      "layer_ms": [
+        23.97,
+        25.59
+      ],
+      "send_ack_ms": [
+        15.17,
+        16.52
+      ],
+      "tls_down": 469.757,
+      "window_peak": 507.799,
+      "session_peak": 508.164,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 0,
+        "after_window": 0,
+        "sent_in_window": 960
+      }
+    },
+    {
+      "device": "phone",
+      "order": 2,
+      "sequence": 4,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.812,
+        "max_layer_gap_ms": 33.36,
+        "layer_stalls_30ms": 19,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          13.54,
+          15.36
+        ],
+        "capture_layer_ms": [
+          29.12,
+          30.25
+        ]
+      },
+      "host_status": {
+        "reason": "motion_cost",
+        "status_codec": "h264",
+        "fps": 60
+      },
+      "input": true,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        155.54,
+        168.26,
+        200.46,
+        201.47,
+        221.82
+      ],
+      "h1_ms": [
+        232.02,
+        249.51,
+        269.55,
+        269.6,
+        273.18
+      ],
+      "first_video_layer_ms": 273.18,
+      "first_change_ms": 273.18,
+      "first_ack_ms": 205.69,
+      "startup_layer_gap_ms": 51.35,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 59.938,
+      "send_stalls_30ms": 0,
+      "receive_stalls_30ms": 6,
+      "decode_stalls_30ms": 7,
+      "receive_gap_ms": 35.29,
+      "decode_gap_ms": 36.13,
+      "matched_percent": 100.0,
+      "media_kB_s": 468.593,
+      "tls_up": 3.446,
+      "sent_s": 60.0,
+      "ack_s": 60.0,
+      "decoded_s": 60.0,
+      "accepted_s": 60.0,
+      "coalesced": 0,
+      "layer": 59.5,
+      "layer_gap": 33.33,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 8,
+      "stalls_over_40ms": 0,
+      "before_send_ms": [
+        4.78,
+        5.74
+      ],
+      "decode_ms": [
+        2.36,
+        2.72
+      ],
+      "capture_receive_ms": [
+        13.21,
+        16.73
+      ],
+      "capture_decode_ms": [
+        15.58,
+        18.94
+      ],
+      "ui_layer_ms": [
+        13.53,
+        15.25
+      ],
+      "layer_ms": [
+        29.08,
+        30.17
+      ],
+      "send_ack_ms": [
+        14.94,
+        16.51
+      ],
+      "tls_down": 469.82,
+      "window_peak": 508.259,
+      "session_peak": 508.259,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 0,
+        "after_window": 0,
+        "sent_in_window": 960
+      }
+    },
+    {
+      "device": "pad",
+      "order": 1,
+      "sequence": 1,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.625,
+        "max_layer_gap_ms": 33.35,
+        "layer_stalls_30ms": 22,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          12.47,
+          14.58
+        ],
+        "capture_layer_ms": [
+          28.71,
+          29.77
+        ]
+      },
+      "host_status": {
+        "fps": 60,
+        "status_codec": "h264",
+        "reason": "motion_cost"
+      },
+      "input": false,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        159.73,
+        172.52,
+        215.09,
+        216.18,
+        236.64
+      ],
+      "h1_ms": [
+        252.27,
+        270.77,
+        325.09,
+        null,
+        null
+      ],
+      "first_video_layer_ms": 469.99,
+      "first_change_ms": 469.99,
+      "first_ack_ms": 220.46,
+      "startup_layer_gap_ms": 233.35,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 60.0,
+      "send_stalls_30ms": 0,
+      "receive_stalls_30ms": 7,
+      "decode_stalls_30ms": 8,
+      "receive_gap_ms": 36.98,
+      "decode_gap_ms": 38.04,
+      "matched_percent": 100.0,
+      "media_kB_s": 468.49,
+      "tls_up": 3.399,
+      "sent_s": 60.0,
+      "ack_s": 59.938,
+      "decoded_s": 60.0,
+      "accepted_s": 60.0,
+      "coalesced": 2,
+      "layer": 59.5,
+      "layer_gap": 33.35,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 8,
+      "stalls_over_40ms": 0,
+      "before_send_ms": [
+        4.67,
+        5.81
+      ],
+      "decode_ms": [
+        2.14,
+        2.57
+      ],
+      "capture_receive_ms": [
+        13.15,
+        16.53
+      ],
+      "capture_decode_ms": [
+        15.3,
+        18.76
+      ],
+      "ui_layer_ms": [
+        12.48,
+        14.48
+      ],
+      "layer_ms": [
+        28.62,
+        29.65
+      ],
+      "send_ack_ms": [
+        14.56,
+        16.46
+      ],
+      "tls_down": 469.917,
+      "window_peak": 508.314,
+      "session_peak": 511.597,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 1,
+        "after_window": 1,
+        "sent_in_window": 960
+      }
+    },
+    {
+      "device": "pad",
+      "order": 1,
+      "sequence": 2,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 56.438,
+        "max_layer_gap_ms": 50.0,
+        "layer_stalls_30ms": 55,
+        "layer_stalls_40ms": 2,
+        "to_layer_ms": [
+          1.97,
+          13.14
+        ],
+        "capture_layer_ms": [
+          18.48,
+          35.14
+        ]
+      },
+      "host_status": {
+        "reason": "motion_cost",
+        "status_codec": "h264",
+        "fps": 60
+      },
+      "input": true,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        160.69,
+        173.4,
+        206.97,
+        208.24,
+        227.34
+      ],
+      "h1_ms": [
+        245.48,
+        263.35,
+        285.14,
+        null,
+        null
+      ],
+      "first_video_layer_ms": 410.67,
+      "first_change_ms": 410.67,
+      "first_ack_ms": 212.89,
+      "startup_layer_gap_ms": 183.32,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 60.0,
+      "send_stalls_30ms": 0,
+      "receive_stalls_30ms": 7,
+      "decode_stalls_30ms": 8,
+      "receive_gap_ms": 35.84,
+      "decode_gap_ms": 36.59,
+      "matched_percent": 100.0,
+      "media_kB_s": 468.493,
+      "tls_up": 3.442,
+      "sent_s": 60.0,
+      "ack_s": 59.938,
+      "decoded_s": 60.0,
+      "accepted_s": 60.0,
+      "coalesced": 2,
+      "layer": 57.562,
+      "layer_gap": 50.0,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 37,
+      "stalls_over_40ms": 2,
+      "before_send_ms": [
+        5.02,
+        5.91
+      ],
+      "decode_ms": [
+        2.22,
+        2.58
+      ],
+      "capture_receive_ms": [
+        13.48,
+        16.57
+      ],
+      "capture_decode_ms": [
+        15.73,
+        18.78
+      ],
+      "ui_layer_ms": [
+        1.99,
+        4.88
+      ],
+      "layer_ms": [
+        18.48,
+        20.46
+      ],
+      "send_ack_ms": [
+        14.91,
+        16.19
+      ],
+      "tls_down": 469.961,
+      "window_peak": 507.57,
+      "session_peak": 507.57,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 1,
+        "after_window": 1,
+        "sent_in_window": 960
+      }
+    },
+    {
+      "device": "pad",
+      "order": 2,
+      "sequence": 3,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.375,
+        "max_layer_gap_ms": 33.38,
+        "layer_stalls_30ms": 26,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          7.27,
+          9.23
+        ],
+        "capture_layer_ms": [
+          23.55,
+          25.31
+        ]
+      },
+      "host_status": {
+        "status_codec": "h264",
+        "reason": "motion_cost",
+        "fps": 60
+      },
+      "input": false,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        157.28,
+        170.07,
+        204.58,
+        205.56,
+        275.12
+      ],
+      "h1_ms": [
+        234.57,
+        251.94,
+        272.84,
+        null,
+        null
+      ],
+      "first_video_layer_ms": 288.46,
+      "first_change_ms": 288.46,
+      "first_ack_ms": 210.1,
+      "startup_layer_gap_ms": 50.08,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 60.0,
+      "send_stalls_30ms": 1,
+      "receive_stalls_30ms": 7,
+      "decode_stalls_30ms": 8,
+      "receive_gap_ms": 36.08,
+      "decode_gap_ms": 36.9,
+      "matched_percent": 100.0,
+      "media_kB_s": 467.77,
+      "tls_up": 3.405,
+      "sent_s": 60.0,
+      "ack_s": 60.0,
+      "decoded_s": 60.0,
+      "accepted_s": 60.0,
+      "coalesced": 1,
+      "layer": 59.375,
+      "layer_gap": 33.38,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 10,
+      "stalls_over_40ms": 0,
+      "before_send_ms": [
+        4.75,
+        5.81
+      ],
+      "decode_ms": [
+        2.27,
+        2.57
+      ],
+      "capture_receive_ms": [
+        13.18,
+        16.51
+      ],
+      "capture_decode_ms": [
+        15.42,
+        18.85
+      ],
+      "ui_layer_ms": [
+        7.28,
+        9.06
+      ],
+      "layer_ms": [
+        23.55,
+        25.13
+      ],
+      "send_ack_ms": [
+        14.76,
+        16.52
+      ],
+      "tls_down": 469.141,
+      "window_peak": 507.13,
+      "session_peak": 508.807,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 0,
+        "after_window": 0,
+        "sent_in_window": 960
+      }
+    },
+    {
+      "device": "pad",
+      "order": 2,
+      "sequence": 4,
+      "names": true,
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 57.938,
+        "max_layer_gap_ms": 50.02,
+        "layer_stalls_30ms": 32,
+        "layer_stalls_40ms": 1,
+        "to_layer_ms": [
+          7.18,
+          9.03
+        ],
+        "capture_layer_ms": [
+          22.5,
+          24.22
+        ]
+      },
+      "host_status": {
+        "fps": 60,
+        "reason": "motion_cost",
+        "status_codec": "h264"
+      },
+      "input": true,
+      "ms_rtt": 4,
+      "kbps_down": 10000,
+      "v1_ms": [
+        159.42,
+        172.19,
+        206.22,
+        207.03,
+        235.89
+      ],
+      "h1_ms": [
+        228.06,
+        245.42,
+        267.58,
+        null,
+        null
+      ],
+      "first_video_layer_ms": 285.86,
+      "first_change_ms": 285.86,
+      "first_ack_ms": 211.3,
+      "startup_layer_gap_ms": 50.0,
+      "stable_h": 960,
+      "video_errors": 0,
+      "captured_s": 60.0,
+      "received_s": 59.938,
+      "send_stalls_30ms": 0,
+      "receive_stalls_30ms": 7,
+      "decode_stalls_30ms": 8,
+      "receive_gap_ms": 40.7,
+      "decode_gap_ms": 41.8,
+      "matched_percent": 100.0,
+      "media_kB_s": 467.932,
+      "tls_up": 3.447,
+      "sent_s": 60.0,
+      "ack_s": 60.0,
+      "decoded_s": 60.0,
+      "accepted_s": 60.0,
+      "coalesced": 1,
+      "layer": 59.0,
+      "layer_gap": 50.02,
+      "display_ticks": 60.0,
+      "stalls_over_30ms": 15,
+      "stalls_over_40ms": 1,
+      "before_send_ms": [
+        4.79,
+        5.89
+      ],
+      "decode_ms": [
+        2.22,
+        2.51
+      ],
+      "capture_receive_ms": [
+        13.21,
+        16.57
+      ],
+      "capture_decode_ms": [
+        15.46,
+        18.79
+      ],
+      "ui_layer_ms": [
+        7.17,
+        8.89
+      ],
+      "layer_ms": [
+        22.5,
+        24.1
+      ],
+      "send_ack_ms": [
+        14.87,
+        16.29
+      ],
+      "tls_down": 469.256,
+      "window_peak": 506.787,
+      "session_peak": 513.08,
+      "cadence": {
+        "captures": 960,
+        "same_tick": 0,
+        "same_frame_new_tick": 0,
+        "skipped_ticks": 0,
+        "repeat_no_write": 0,
+        "changed_no_write": 0,
+        "changed_no_attempt": 0,
+        "encode_attempts": 960,
+        "encode_failures": 0,
+        "encoded_no_write": 0,
+        "written_captures": 960,
+        "writes": 960,
+        "video_writes": 960,
+        "from_before": 0,
+        "after_window": 0,
+        "sent_in_window": 960
+      }
+    }
+  ],
+  "probe_commit": "934f120af22c8ce0974f7a695e9832e9fe0a2ec0"
+}
