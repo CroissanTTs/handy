@@ -30,7 +30,7 @@ MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/androi
 def samples(file, compact, count):
     width, height = 1920, 1080
     sw, sh = (1280, 720) if compact else (width, height)
-    encoder = H264Encoder(sw, sh, bitrate=2000000 if compact else 4000000)
+    encoder = H264Encoder(sw, sh, bitrate=2000000 if compact else 4000000, rolling_refresh=True)
     decoder = av.CodecContext.create('h264','r')
     try:
         with file.open('xb') as out:
@@ -106,6 +106,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('output',type=Path)
     parser.add_argument('--tools',default='36.1.0')
-    parser.add_argument('--count',default=24,type=int,choices=range(9,61))
+    parser.add_argument('--count',default=24,type=int,choices=range(9,151))
     args = parser.parse_args()
     build(args.output.resolve(),Path(os.environ['ANDROID_HOME']),Path(os.environ['JAVA_HOME']),args.tools,args.count)

@@ -66,6 +66,8 @@ python -m tests.build_android_video_probe .cache\pixel-fixture.apk
 
 等当前模式的 `done` 出现，再分别把 `mode` 改成 1、2、3 重复最后两条命令。单独的探针不具备网络权限。它直接尝试所选滤镜，逐帧等待对应时间戳，再对合成色块的像素抽样。默认每档 24 帧，核对 `frames=24/24`、`checks=7`、`mismatches=0`、`status=ok`。同时查看 `filter` 与 `final`，确认滤镜是否降档。像素抽查用来识别旧纹理与错误画面，不能替代清晰度评估。
 
+使用 `--count 129` 可越过旧版第 60 帧的完整关键帧及新版第 120 帧的分段刷新点，检查安卓能否继续解析并显示后续帧。在模拟器自动降档时，可给上述探针的 `am start` 命令增加 `--ez holdFilter true`。仅在这个无网络权限的测试窗口跳过按耗时降档的逻辑，用 `filter` 与 `final` 确认实际滤镜。固定滤镜测试不能代表日常连接的性能。动态壁纸的亮度和细线连续性另用 `python -m pytest -q tests/test_mobile_refresh.py` 检查。
+
 ## 完整应用和回环 TLS
 
 ```powershell

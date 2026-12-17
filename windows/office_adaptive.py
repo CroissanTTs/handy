@@ -1151,7 +1151,7 @@ class AdaptiveEncoder:
             from windows.office_video import H264Encoder
             if reset:
                 self.video_encoder = H264Encoder(*size, fps=fps, bitrate=bitrate,
-                                                 low_bandwidth=constrained)
+                                                 low_bandwidth=constrained, rolling_refresh=self.mobile_tiles)
                 self._bounded_video = constrained
                 self.video_parameters = parameters
                 self.video_fps = fps

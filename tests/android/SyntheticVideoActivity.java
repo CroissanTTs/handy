@@ -33,6 +33,7 @@ public final class SyntheticVideoActivity extends Activity {
     private int rendered, retries, checked, misses, highest;
     private boolean ended;
     private int mode;
+    private boolean holdFilter;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -42,6 +43,9 @@ public final class SyntheticVideoActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         mode = getIntent().getIntExtra("mode", 0);
+        // Synthetic colors only. This isolates filter correctness from the
+        // shipping performance guard on a slow software-rendered emulator.
+        holdFilter = getIntent().getBooleanExtra("holdFilter", false);
         if (mode < 0 || mode > 3) { finish(); return; }
         surface = new OfficeVideoSurface(this);
         layer = new SpatialVideoLayer(this);
@@ -50,7 +54,7 @@ public final class SyntheticVideoActivity extends Activity {
         String name = mode == 0 ? "native.dat" : "compact.dat";
         try (DataInputStream stream = new DataInputStream(getAssets().open(name))) {
             int count = stream.readInt();
-            if (count < 1 || count > 90) throw new IllegalArgumentException();
+            if (count < 1 || count > 150) throw new IllegalArgumentException();
             for (int i = 0; i < count; i++) {
                 int size = stream.readInt();
                 if (size < 24 || size > 1048576) throw new IllegalArgumentException();
@@ -67,10 +71,10 @@ public final class SyntheticVideoActivity extends Activity {
             started = SystemClock.elapsedRealtime();
             layer.setMode(mode);
             Log.i(TAG,"start mode=" + mode + " size=" + layer.getWidth()+"x"+layer.getHeight() +
-                    " hardware=" + layer.isHardwareAccelerated());
+                    " hardware=" + layer.isHardwareAccelerated() + " fixed=" + holdFilter);
             next();
         },500);
-        handler.postDelayed(() -> end("deadline"), 45000);
+        handler.postDelayed(() -> end("deadline"), 60000);
     }
 
     private void next() {
@@ -86,9 +90,11 @@ public final class SyntheticVideoActivity extends Activity {
         surface.submit(frame, new OfficeVideoSurface.Callback() {
             @Override public void onPresentationTime(long ms) {
                 highest = Math.max(highest,(int)ms);
-                layer.presented(ms);
+                if (!holdFilter) layer.presented(ms);
             }
-            @Override public void onPresentationDelayed() { handler.post(layer::presentationDelayed); }
+            @Override public void onPresentationDelayed() {
+                if (!holdFilter) handler.post(layer::presentationDelayed);
+            }
             @Override public void onSoftwareRetry(String stage) {
                 retries++;
                 Log.i(TAG,"retry " + stage);

@@ -75,6 +75,7 @@ docs/release-0.14.0-rc.2.md
 docs/release-0.15.0-rc.1.md
 docs/release-0.15.0-rc.2.md
 docs/release-0.15.0-rc.3.md
+docs/release-0.15.0-rc.4.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -260,6 +261,7 @@ tests/test_mobile_clipboard.py
 tests/test_mobile_clipboard_win32.py
 tests/test_mobile_paste.py
 tests/test_mobile_readability.py
+tests/test_mobile_refresh.py
 tests/test_mobile_sync.py
 tests/test_mobile_tile_fidelity.py
 tests/test_network_access.py

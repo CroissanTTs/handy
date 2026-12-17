@@ -20,7 +20,7 @@ if __name__ == '__main__':
 from windows import voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.4'
+BUILD = '0.15.0-rc.5'
 ANDROID_BUILD = '0.15.0-rc.3'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
@@ -244,7 +244,7 @@ def self_checks(executable, scratch, voice):
     subprocess.run([executable, '--synthetic-codec-check', report], **opts)
     receipt = json.loads(regular(report).read_text('utf8'))
     if (receipt.get('synthetic_frames') != 8 or receipt.get('size') != [1920, 1080]
-            or receipt.get('encoded_bytes', 0) <= 0):
+            or receipt.get('encoded_bytes', 0) <= 0 or receipt.get('mobile_refresh_frames') != 49):
         raise RuntimeError('Invalid synthetic codec receipt')
     if voice:
         subprocess.run([executable, '--synthetic-voice-check'], **opts)

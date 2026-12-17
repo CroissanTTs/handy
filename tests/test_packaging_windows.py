@@ -81,10 +81,22 @@ def test_only_hidden_synthetic_checks(tmp_path, monkeypatch, pc, with_voice):
         if args[1] == '--synthetic-codec-check':
             report = Path(args[2])
             assert not report.is_relative_to(stage)
-            report.write_text(json.dumps({'synthetic_frames': 8, 'encoded_bytes': 128, 'size': [1920, 1080]}))
+            report.write_text(json.dumps({'synthetic_frames': 8, 'encoded_bytes': 128, 'size': [1920, 1080],
+                                          'mobile_refresh_frames': 49}))
     monkeypatch.setattr(subprocess, 'run', invoke)
     release.self_checks(exe, tmp_path, with_voice)
     assert calls == ['--synthetic-codec-check'] + (['--synthetic-voice-check'] if with_voice else [])
+
+
+def test_old_runtime_without_mobile_refresh_check_is_rejected(tmp_path, monkeypatch):
+    exe = put(tmp_path/'old'/'LANRemote.exe', b'old')
+
+    def old_probe(args, **options):
+        Path(args[2]).write_text(json.dumps({'synthetic_frames': 8, 'encoded_bytes': 128, 'size': [1920, 1080]}))
+
+    monkeypatch.setattr(subprocess, 'run', old_probe)
+    with pytest.raises(RuntimeError, match='Invalid synthetic codec receipt'):
+        release.self_checks(exe, tmp_path, False)
 
 
 def test_zero_exit_without_codec_receipt_is_rejected(tmp_path, monkeypatch):
@@ -143,10 +155,10 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.15.0-rc.4'
+    assert release.BUILD == '0.15.0-rc.5'
     assert release.ANDROID_BUILD == '0.15.0-rc.3'
-    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.15.0-rc.4'
-    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.15.0-rc.4'
+    assert release.product_name(release.BUILD, True, True) == 'HandyPC-0.15.0-rc.5'
+    assert release.product_name(release.BUILD, False, True) == 'Handy-Windows-0.15.0-rc.5'
     for path in ('windows/start.cmd', 'windows/firewall.ps1'):
         assert 'LANRemote.exe' in (release.ROOT/path).read_text('utf8')
 
@@ -192,7 +204,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.15.0-rc.4.md', b'new release')
+    put(tmp_path/'docs/release-0.15.0-rc.5.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -208,7 +220,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, pc, with_voice):
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.15.0-rc.4.md']}
+            'source/' + name for name in files + ['docs/release-0.15.0-rc.5.md']}
         if not pc:
             assert {'start.cmd', 'firewall.ps1'} <= entries
             assert z.read(prefix + 'README.md') == b'new release'

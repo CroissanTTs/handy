@@ -1,5 +1,6 @@
 """Headless release smoke test using only constant-color images and a one-off signing key."""
 import json
+import re
 
 
 def synthetic_check(result):
@@ -34,6 +35,24 @@ def synthetic_check(result):
                 count += 1
     finally:
         encoder.close()
+    # Exercise the frozen mobile encoder across its first refresh. The
+    # Android wire parser rejects parameter sets accompanying P slices.
+    mobile = H264Encoder(640, 360, fps=12, bitrate=500000, low_bandwidth=True, rolling_refresh=True)
+    display = av.CodecContext.create('h264', 'r')
+    decoded = 0
+    try:
+        for index in range(49):
+            unit = mobile.encode(Image.new('RGB', (640, 360), (index * 4, 24, 80)))
+            types = {nal[0] & 31 for nal in re.findall(rb'\x00\x00\x01(.)', unit, re.S)}
+            if (index == 0 and not {5, 7, 8} <= types) or (index and (1 not in types or types & {5, 7, 8})):
+                raise RuntimeError('Invalid mobile refresh')
+            if index == 48 and 6 not in types:
+                raise RuntimeError('Missing mobile recovery point')
+            decoded += len(display.decode(av.Packet(unit)))
+    finally:
+        mobile.close()
+    if decoded != 49:
+        raise RuntimeError('Synthetic mobile refresh verification failed')
     sample = Image.new('RGB', (128,72), '#224488')
     frame = decoder.decode(b'F', TileEncoder().encode(sample)[0])
     if count != 8 or frame[1].tobytes() != sample.tobytes():
@@ -50,5 +69,5 @@ def synthetic_check(result):
                 visuals.device_image(kind,finish,small)
             cases += 1
     result.write_text(json.dumps({'synthetic_frames':count,'encoded_bytes':total,
-        'size':size,'chunked_rgb':encoder._pack,'device_art':cases,
+        'size':size,'chunked_rgb':encoder._pack,'device_art':cases,'mobile_refresh_frames':decoded,
         'av':av.__version__, 'windows_peer':'signature, h264, tiles'}),encoding='utf-8')

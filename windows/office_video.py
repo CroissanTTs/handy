@@ -3,6 +3,7 @@ from fractions import Fraction
 import os
 
 import av
+from av.codec.context import Flags
 from PIL import Image
 
 
@@ -35,7 +36,8 @@ def _pack_rgb(image, frame):
 
 
 class H264Encoder:
-    def __init__(self, width, height, fps=30, bitrate=2000000, *, low_bandwidth=False):
+    def __init__(self, width, height, fps=30, bitrate=2000000, *, low_bandwidth=False,
+                 rolling_refresh=False):
         if (type(width) is not int or type(height) is not int or
                 not 0 < width <= 4096 or not 0 < height <= 4096 or width * height > 8847360):
             raise ValueError('Unsupported video dimensions')
@@ -58,25 +60,43 @@ class H264Encoder:
         self._fused_scale = True
         self.workers = 4 if width * height >= 1280 * 720 and (os.cpu_count() or 1) >= 8 else 2
         self.codec.thread_count = self.workers
-        self.codec.gop_size = fps * 2
+        # A four-second sweep leaves more bits for fine moving patterns.
+        # Hard resets still start a new independently decodable stream.
+        self.codec.gop_size = fps * (4 if rolling_refresh else 2)
         self.codec.max_b_frames = 0
+        params = f'repeat-headers={0 if rolling_refresh else 1}:annexb=1:scenecut=0:threads={self.workers}'
+        kbps = 500 if low_bandwidth else int(bitrate) // 1000
+        buffer = 192 if low_bandwidth else max(60, kbps * 120 // 1000)
+        initial = '0.85' if low_bandwidth else '0.90'
+        if rolling_refresh:
+            # An ordered mobile stream starts from an independent IDR on each
+            # reset. During playback renew the picture in strips. A periodic
+            # full IDR discards all the detail built up by the previous frames.
+            params += ':intra-refresh=1'
+            # x264 otherwise repeats SPS/PPS on each recovery point, which
+            # has P slices. The wire format permits parameter sets only on
+            # an IDR. Keep them out of band until the first access unit.
+            self.codec.flags |= Flags.global_header
+            # At 500 kbit/s the normal VBV holds only 7.5 kB. For 2560x1080
+            # even a nearly solid grey IDR can exceed that. Reserve space for
+            # the initial IDR based on the actual coded raster (24 bits per
+            # 16x16 block). Keep both the rate cap and media budget intact.
+            blocks = ((width + 15) // 16) * ((height + 15) // 16)
+            floor = (24 * blocks + 999) // 1000
+            if floor > 480:
+                # At UHD even this allowance exceeds our burst. Give complex
+                # areas of the first frame more weight within the same cap.
+                params += ':aq-mode=2:qcomp=0.85'
+            buffer = max(buffer, floor)
+        # Leave headroom in the 64 KiB burst for headers and active captures.
+        buffer = min(480, buffer)
+        params += f':vbv-maxrate={kbps}:vbv-bufsize={buffer}:vbv-init={initial}'
         self.codec.options = {'preset': 'veryfast', 'tune': 'zerolatency', 'profile': 'baseline',
-                              'x264-params': f'repeat-headers=1:annexb=1:scenecut=0:threads={self.workers}'}
-        if low_bandwidth:
-            # A nominal average bitrate alone permits very large initial IDRs.
-            # Bound bursts on the congested path without resizing the desktop.
-            self.codec.options = {**self.codec.options, 'x264-params':
-                self.codec.options['x264-params'] + ':vbv-maxrate=500:vbv-bufsize=192:vbv-init=0.85'}
-        else:
-            # A 2 s IDR can cost several hundred milliseconds at the average
-            # bit rate. Keep one burst within MediaBudget's 64 KiB allowance,
-            # reserving headroom for SPS/PPS, transport and active captures.
-            kbps = int(bitrate) // 1000
-            buffer = max(60, min(480, kbps * 120 // 1000))
-            self.codec.options = {**self.codec.options, 'x264-params':
-                self.codec.options['x264-params'] +
-                f':vbv-maxrate={kbps}:vbv-bufsize={buffer}:vbv-init=0.90'}
+                              'x264-params': params}
         self.codec.open()
+        self._headers = self.codec.extradata if rolling_refresh else b''
+        if rolling_refresh and not self._headers:
+            raise RuntimeError('Missing H.264 parameter sets')
 
     def encode(self, image):
         if self.codec is None:
@@ -142,7 +162,7 @@ class H264Encoder:
         unit = bytes(packets[0])
         if not unit.startswith((b'\x00\x00\x00\x01', b'\x00\x00\x01')):
             raise RuntimeError('Encoder did not produce Annex B')
-        return unit
+        return self._headers + unit if self.index == 1 else unit
 
     def close(self):
         # No pending pictures with zerolatency. Dropping the owning reference
