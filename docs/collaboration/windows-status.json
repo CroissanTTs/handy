@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 56,
+  "revision": 57,
   "phase": "paused",
-  "tested_commit": "da777256bdc79a9bf2535700a2558bd46a419f7a",
+  "tested_commit": "d01f4686e27de24b47fb1c300b55b0fae9367794",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -76,7 +76,8 @@
     "Windows 0.15.0 RC 5 与 Android 0.15.0 RC 3。安卓常规桌面的 H.264 把原有周期性整帧关键帧改为分散刷新，首帧空间按编码尺寸分配。保留重置和重连时的独立关键帧、既有码率和无损修复。PC 与 Apple 会话未改。",
     "A-021 已用仅供测试的合成回环实现 display-phase-v1，试验入口、逐轮数据与 Apple 接续位置见 windows-video-015.md。开关的收益不稳定。Windows 发行版继续使用原始 ACK。",
     "Windows 0.15.0 RC 6 和 Android 0.15.0 RC 4 已打包。配对后可离线改名，在已授权的桌面、鼠标或文件连接成功后交换签名记录。设备列表需双方分别开启共享发现。每一对新连接独立授权，本机代号和权限不转发。Windows 同版本唤回窗口，启动可识别的新版会请求旧版正常退出，标题栏跟随主题。",
-    "W-032 提供 docs/protocol/device-name-v1.md 和同名 JSON 样例。docs/collaboration/apple-device-names.md 及补丁包含 Swift 值校验和 XCTest，已对 Apple e23be29 核对补丁与语法。尚未在 Xcode 编译或接入 Apple 应用。"
+    "W-032 提供 docs/protocol/device-name-v1.md 和同名 JSON 样例。docs/collaboration/apple-device-names.md 及补丁包含 Swift 值校验和 XCTest，已对 Apple e23be29 核对补丁与语法。尚未在 Xcode 编译或接入 Apple 应用。",
+    "Windows 0.15.0 RC 7 将 Handy PC 合入 LANRemote.exe。「共享本机」可以选常规或临时共享。临时共享限一个来源地址和一个已核对的签名身份，默认 7 分钟、仅显示，允许 1 到 1440 分钟。可用一次安全码或指定已配对公钥，本轮权限和常规授权分开。临时访客不进入长期授权列表，也不参与名称和目录交换。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -157,9 +158,11 @@
     "A-020 核对 16 个历史源码点，运行两种 Windows ReceiverFeatures 和三种 Android OfficeAuth 解析器。Android PC 入口接受新名称和共 64 项，拒绝重复和 65 项。Windows RC 4 的三组只读回环中，原 ACK 在有无新名称时均能连续确认 6 张 H1。未协商却增加 refresh_us=5100，第一张 H1 返回 -1。",
     "930edca 通过 2088 项 Python、Java 和实际 JNI 检查。两种 Windows 包用合成画面和语音自检通过，552 份随附源码和两个 ZIP 均已核对。安卓模拟器在同一合成暗色画面上原尺寸亮度峰值 122.77 → 39.46。四种回放各完成 129 帧和 33 次像素校验。真实壁纸与真机未测。",
     "cfbee36 通过 82 项 PC 回环、移动画面和通道回归。17 次同源 1080p 60 Hz 合成实验，无视频错误。三个刷新起点的开关对照中，显示与控制的模拟换图中位数 54.438 → 53.188 次/s，仅显示 54.438 → 53.812 次/s。全程滑动 1 秒 TLS 下行峰值最高 503.948 KB。弱网提示未引入额外等待。没有真实图层或触摸实测。",
-    "da77725 通过 2235 项本机测试、Android Java 和 JNI 回归。独立模拟器配合回环 Windows 合成主机验证配对期间零交换、首帧显示后同步、仅查看拒绝改名后恢复主机原名、共享发现代号与文件连接。签名样例已由 Windows 和 Android 分别核验。Windows 两套包通过合成视频与语音检查及文件校验。没有对真实设备发起连接。"
+    "da77725 通过 2235 项本机测试、Android Java 和 JNI 回归。独立模拟器配合回环 Windows 合成主机验证配对期间零交换、首帧显示后同步、仅查看拒绝改名后恢复主机原名、共享发现代号与文件连接。签名样例已由 Windows 和 Android 分别核验。Windows 两套包通过合成视频与语音检查及文件校验。没有对真实设备发起连接。",
+    "Windows 全量回归通过 2275 项。补充托盘退出时回收窗口计时器后，从 d01f468 的干净导出目录复测 333 项，全部通过。四种窗口尺寸和两套配色通过界面检查，四轮 Tk 与回环 TLS 联调验证合成画面、模拟按键、临时文件传输、仅文件访问与退出。Windows 唯一完整版通过合成视频、语音、脚本与压缩包校验。未连接真实 Apple 或安卓设备，未实际修改防火墙。"
   ],
   "next": [
+    "Windows 入口变化见 docs/release-0.15.0-rc.7.md。无需变更 PC 传输协议。Mac、iPhone 或 iPad 验证临时邀请可沿用连接电脑和重新授权。W-032 的名称与发现同步、平板显示和手机控制的多端组合，请使用常规共享。",
     "后续通过 Git 手动协作。W-032 面向 Mac、iPhone 与 iPad 共用的直连协议。W-031 的显示节奏实验仍为可选，Windows 发行版保持原有画面 ACK。",
     "iPad 使用自动平衡 4096 控制同一桌面进行真机复测时，区分视频模式、实际分辨率、下行速度和实际换图。无需提交用户画面或配对材料。"
   ],
