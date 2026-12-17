@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Handy · iPad 远控操作原型</title>
+<!-- Prototype only. Compare three iPad control arrangements via ?variant=A, B or C. No live transport. -->
+<style>
+@@STYLE@@
+</style>
+<body>
+@@SPRITE@@
+<div id="studio">
+<header>
+ <div class="brand"><div class="logo">@@MARK@@</div><div><h1>Handy<span class="cut"> <span style="color:#808186">/</span> iPad</span></h1><small>远控交互原型 · 03</small></div></div>
+ <div class="grow"></div>
+ <div class="segment" id="rotation"></div>
+ <button hidden id="review55" class="secondary" aria-label="对照 55 的原生布局并标注" title="查看 55 原生布局并标注"><i data-i="layers"></i><span><span class="reviewText">对照 </span>55</span><span id="reviewCount"></span></button>
+ <button id="openPanel" class="secondary" aria-label="调整布局" data-a="settings"><i data-i="sliders-horizontal"></i><span>调整</span></button>
+ <button id="immersive" class="secondary" data-a="solo" aria-label="沉浸预览"><i data-i="maximize"></i><span>沉浸预览</span></button>
+</header>
+<main id="canvas">
+ <div id="space">
+ <div id="device" aria-label="模拟的 iPad 远程桌面">
+   <div id="desktop">
+    <div id="computer">
+     <div id="menubar"><i data-i="panels-top-left"></i><b>备忘录</b><span>文件</span><span>编辑</span><span>显示</span><span>窗口</span><span>帮助</span><span class="grow"></span><i data-i="battery-full"></i><i data-i="wifi"></i><i data-i="search"></i><span>周五  10:24</span></div>
+     <div id="window">
+      <div id="folders"><div class="lights"><i></i><i></i><i></i></div>
+      <p>资料库</p>
+      <div><i data-i="layers"></i>全部笔记<em>42</em></div>
+      <div><i data-i="clock"></i>最近编辑<em>8</em></div>
+      <div><i data-i="star"></i>收藏<em>6</em></div>
+      <p>文件夹</p>
+      <div class="active"><i data-i="folder-open"></i>山野手记<em>12</em></div>
+      <div><i data-i="folder"></i>灵感收集<em>9</em></div>
+      <div><i data-i="folder"></i>项目备忘<em>18</em></div>
+      <div><i data-i="folder"></i>待读清单<em>3</em></div></div>
+      <div id="article">
+       <div id="docbar"><i data-i="panel-left"></i><i data-i="chevron-left"></i><i data-i="chevron-right"></i>山野手记<span class="grow"></span><i data-i="type"></i><i data-i="clipboard-list"></i><i data-i="image"></i><i data-i="square-pen"></i><i data-i="ellipsis"></i></div>
+       <div id="note"><div class="cover"></div><h2>周末，去山里走走</h2>
+        <div class="meta"><i data-i="map-pin"></i>松林山脊线 · 轻徒步 · 8.6 km</div>
+        <div class="line"><i data-i="check"></i>08:30 在北门集合，沿松林步道上山</div>
+        <div class="line"><i data-i="circle"></i>11:00 到山顶观景台，拍照、休息</div>
+        <p id="typed"><span id="text">记得带水、相机和一件薄外套。</span><span id="typingCaret"></span></p>
+       </div>
+      </div>
+     </div>
+     <div id="dock"></div>
+    </div>
+    <div id="tap"></div>
+    <svg id="pointer" viewBox="0 0 28 36" aria-hidden="true"><path d="M2 2L25 21 15 22 21 32 15 35 10 24 2 31Z" fill="#161619" stroke="white" stroke-width="2.5" stroke-linejoin="round"/></svg>
+   </div>
+   <button id="signal" class="glass" data-a="signal" aria-label="连接状态与画面"></button>
+   <button id="grip" class="glass" data-a="toggleRail" aria-label="展开操作，可上下拖动"><i data-i="chevron-left"></i></button>
+   <div id="pins" class="glass" hidden></div>
+   <nav id="rail" class="rail glass" hidden aria-label="远控工具栏"></nav>
+   <section id="pop" class="glass" hidden></section>
+   <button id="gyro" class="glass" hidden><i data-i="axis-3d"></i>按住体感</button>
+   <div id="kbd" hidden><div id="kbtop"></div><div id="keys"></div></div>
+   <div id="toast" class="glass" role="status" hidden></div>
+   <div id="sessionEnd" hidden><h2>已结束模拟连接</h2><button data-a="restart" class="primary">重新体验</button></div>
+   <div id="bottomline"></div>
+ </div></div>
+ <div id="switcher" aria-label="原型切换"></div>
+ <button data-a="solo" id="resetMock" title="退出沉浸预览" aria-label="退出沉浸预览"><i data-i="minimize"></i></button>
+ <div id="flash" role="status" hidden></div>
+</main>
+<aside id="panel">
+ <section><div class="row"><h2 id="vTitle">贴边工具条</h2><button id="closePanel" data-a="settings" class="tiny" aria-label="关闭调节栏"><i data-i="x"></i></button></div><p id="vIntro"></p>
+ <div class="buttons" id="shortcuts"></div></section>
+ <section><div class="row"><h2>操作布局</h2><button class="tiny" data-a="reset" aria-label="重置布局"><i data-i="rotate-ccw"></i>重置</button></div>
+ <div class="field row"><label>被控端</label><div class="segment" id="os"></div></div>
+ <div class="field row"><label>信号悬浮窗</label><div class="segment" id="signalMode"></div></div>
+ <div class="field row"><label for="labels">显示按钮文字</label><button id="labels" class="toggle" role="switch" data-a="labels" aria-label="显示按钮文字"></button></div>
+ <div class="field"><div class="row"><label for="height">右侧把手位置</label><output id="heightValue"></output></div><input id="height" type="range" min="12" max="88" step="1"></div>
+ <div class="field"><div class="row"><label for="size">按钮尺寸</label><output id="sizeValue"></output></div><input id="size" type="range" min="48" max="72" step="2"></div>
+ <div class="field"><div class="row"><label for="opacity">浮层不透明度</label><output id="opacityValue"></output></div><input id="opacity" type="range" min="45" max="100" step="1"></div>
+ <div class="actions"><button class="soft" data-a="custom"><i data-i="sliders-horizontal"></i>键盘快捷键</button><button class="soft" data-a="reorder"><i data-i="move-vertical"></i>工具顺序</button></div>
+ </section>
+ <details id="presetMenu">
+  <summary>保存或载入布局</summary>
+  <div class="actions">
+   <button id="saveLayout" class="soft">保存布局</button>
+   <button id="restoreLayout" class="soft">载入布局</button>
+   <button id="deleteLayout" class="soft" aria-label="清除已存布局" title="清除已存布局"><i data-i="trash-2"></i></button>
+  </div>
+  <p id="storageStatus" role="status">只在当前浏览器保留一套布局。标注、文字和反馈不会保存。</p>
+ </details>
+ <section><h2>反馈给开发</h2><p id="state"></p><p id="noteCount" hidden></p>
+ <textarea id="feedback" aria-label="反馈意见" placeholder="比如，输入放在底部，鼠标再大些"></textarea>
+ <div id="report" hidden></div>
+ </section>
+ <footer>本地交互样例 · 数据为示意<br>不访问设备、麦克风或传感器。<br>交互参考
+ <a rel="noreferrer" target="_blank" href="https://www.todesk.com/helpcenter/solo-427.html">ToDesk</a>
+ <a rel="noreferrer" target="_blank" href="https://apps.apple.com/cn/app/id1642306791">UU 远程</a><br>Handy 2.0 设计资源 · Lucide 图标</footer>
+ <div id="copyDock">
+  <button id="writeNote" class="secondary">写意见</button>
+  <button data-a="report" class="primary"><i data-i="copy"></i><span id="copyLabel" role="status">复制方案和意见</span></button>
+ </div>
+</aside>
+</div>
+<section id="compare55" role="dialog" aria-modal="true" aria-labelledby="refTitle" hidden>
+ <header>
+  <h2 id="refTitle">App 55<small>iPad 原生界面 · 离屏合成图</small></h2>
+  <div class="grow"></div>
+  <div id="refTurn" class="segment" aria-label="查看方向">
+   <button data-turn="landscape">横屏</button><button data-turn="portrait">竖屏</button>
+  </div>
+  <div id="refScenes" class="segment" aria-label="工具栏状态">
+   <button data-scene="immersive">进入桌面</button><button data-scene="floating">右侧竖条</button><button data-scene="session">原顶部栏</button>
+  </div>
+  <div class="grow"></div>
+  <button id="refDone" class="secondary" aria-label="返回原型并保留标注"><i data-i="chevron-left"></i>返回<span class="iconDetail">原型</span></button>
+ </header>
+ <div id="refStage"><div id="refPhoto">
+   <img id="refImg" draggable="false" alt="iPad 55 离屏渲染的合成桌面">
+   <button id="newNote" aria-label="点选画面标注，按回车可标记中间位置"></button>
+   <div id="dots"></div>
+ </div></div>
+ <footer>
+  <div id="refHelp" role="status"></div>
+  <form id="refEditor" hidden>
+   <label for="refDraft" id="refCoord">位置</label>
+   <input type="text" autocomplete="off" spellcheck="false" id="refDraft" aria-label="修改意见" placeholder="这里希望怎么改？" maxlength="280">
+   <button type="submit" id="refSave" class="primary">记下</button>
+   <button type="button" id="refDelete" aria-label="删除这条标注" title="删除这条标注"><i data-i="trash-2"></i><span class="iconDetail">删除</span></button>
+   <button type="button" id="refCancel" class="secondary" aria-label="放弃本次编辑" title="放弃本次编辑"><i data-i="x"></i></button>
+  </form>
+ </footer>
+</section>
+
+<script id="photos" type="application/json">@@PHOTOS@@</script>
+<script>
+@@CONTROLS@@
+@@COMPARE_LOGIC@@
+</script>
+</body>
+</html>
