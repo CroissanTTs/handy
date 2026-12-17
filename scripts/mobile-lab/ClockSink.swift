@@ -44,10 +44,12 @@ private struct ClockSink {
         var split = false
         var sentText = false
         var complete = false
+        var report: PCHostVideoStatus?
         guard let strategy = PCStrategy(rawValue: env["LAB_STRATEGY"] ?? "auto") else { throw LabError.invalid }
         let client = PCSession(identity: key, mode: .desktop, pair: false, strategy: strategy, rate: .kbps4096,
                                deviceKind: env["LAB_STRATEGY"] == nil ? nil : .pro) { event in
             switch event {
+            case .metrics(let metrics): report = metrics.hostVideo
             case .features(let f):
                 split = f.splitDesktop && f.splitInput && f.dictionaryTiles &&
                     f.macOS == (env["LAB_WINDOWS"] != "1")
@@ -72,8 +74,10 @@ private struct ClockSink {
                 }
                 if !complete, elapsed >= 18.5, split {
                     do {
-                        try output(["times": received, "split": split, "sequences": sequences,
-                                    "decode": WindowSink.decoded], to: dir.appendingPathComponent("sink.json"))
+                        var payload: [String: Any] = ["times": received, "split": split, "sequences": sequences,
+                                                      "decode": WindowSink.decoded]
+                        if let status = report?.labStatus { payload["host_status"] = status }
+                        try output(payload, to: dir.appendingPathComponent("sink.json"))
                         complete = true
                     } catch { /* Missing output rejects the entire trial. */ }
                     done.signal()

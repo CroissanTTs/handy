@@ -1,5 +1,16 @@
 import CryptoKit
 import Foundation
+#if targetEnvironment(simulator) || targetEnvironment(macCatalyst)
+import OfficeDisplayCore
+#endif
+
+extension PCHostVideoStatus {
+    /// Keep the same allowlisted snapshot that was available to the viewer.
+    var labStatus: [String: Any]? {
+        guard let codec, let reason, let fps else { return nil }
+        return ["status_codec": codec.rawValue, "reason": reason.rawValue, "fps": fps]
+    }
+}
 
 #if HANDY_ENTRY_CHECK && (targetEnvironment(simulator) || (targetEnvironment(macCatalyst) && HANDY_LINK_CHECK))
 // One process, one temporary identity. Never consult or mutate Keychain.

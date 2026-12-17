@@ -24,6 +24,8 @@ REVIEWED_015_PC_PREVIEW = "b0aec374a5c2e9ce9d89c8df7007edd14a74da01"
 REVIEWED_015_RC2 = "699c496c70fe7bf568b8c77f15298934ca8d4b06"
 REVIEWED_015_RC3 = "f677822cf204a72b4afda12a0beacca30c43a791"
 REVIEWED_015_RC4 = "4e0095bb5a2e7c1a546f58c7fbc334e53dc0806d"
+REVIEWED_015_RC5 = "930edca844124415537abf4ea7c44dca7caeb7fb"
+REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "test_no_listener[shortcuts]",
@@ -107,12 +109,19 @@ def main():
                            help="use the reviewed Windows 0.15 RC 3 PC startup and ACK policy")
     candidate.add_argument("--rc15-4", action="store_true",
                            help="use the reviewed Windows 0.15 RC 4 sender with bounded video priming")
+    candidate.add_argument("--rc15-5", action="store_true",
+                           help="check the reviewed Windows 0.15 RC 5 PC path independently of Android refresh")
+    candidate.add_argument("--pc-phase", choices=("off", "on"),
+                           help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--weak-link", action="store_true",
                         help="use the Windows PC video comparison with 180 ms RTT and 1800 kbps downstream")
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
     film = args.rc15_video or args.rc15_video_mobile
+    if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
+                                      or film[1] not in ("auto", "view")):
+        parser.error("--pc-phase requires --rc15-video-mobile LAB auto|view --prepared-motion")
     if args.weak_link and not film:
         parser.error("--weak-link requires a PC video check")
     if args.prepared_motion and not film:
@@ -124,7 +133,7 @@ def main():
     mobile = args.rc15_mobile or args.rc14_mobile
     link = args.rc14_link or args.rc15_link
     rc15 = args.rc15 or args.rc15_mobile is not None or args.rc15_link or bool(film)
-    if (args.pc_cadence or args.pc_preview or args.rc15_2 or args.rc15_3 or args.rc15_4) and not rc15:
+    if (args.pc_cadence or args.pc_preview or args.rc15_2 or args.rc15_3 or args.rc15_4 or args.rc15_5) and not rc15:
         parser.error("PC candidates require a 0.15 check")
     current = rc15 or args.rc14 or mobile is not None or bool(args.rc14_clock) or link
     pc_media = args.rc4 or current
@@ -153,6 +162,10 @@ def main():
             reviewed = REVIEWED_015_RC3
         elif args.rc15_4:
             reviewed = REVIEWED_015_RC4
+        elif args.rc15_5:
+            reviewed = REVIEWED_015_RC5
+        elif args.pc_phase is not None:
+            reviewed = REVIEWED_015_DISPLAY_PHASE
         os.environ["HANDY_PC_HINTS_FIXTURE"] = "1"
     if pc_media:
         os.environ["HANDY_PC_REGIONS_FIXTURE"] = "1"
@@ -199,6 +212,9 @@ def main():
         if rc15:
             from windows import device_profiles, file_access, pc_client, pc_desktop
             modules.extend([device_profiles, file_access, pc_client, pc_desktop])
+        if args.pc_phase is not None:
+            from tests import pc_display_phase
+            modules.append(pc_display_phase)
         for module in modules:
             if not Path(module.__file__).resolve().is_relative_to(peer):
                 raise RuntimeError("Unexpected receiver source")
@@ -215,7 +231,8 @@ def main():
                     from windows_clock import measure_video
                     measure_video(Path(film[0]), film[1], reviewed, test_office_server.service,
                                   mobile=bool(args.rc15_video_mobile), prepared=args.prepared_motion,
-                                  weak=args.weak_link)
+                                  weak=args.weak_link, require_status=args.rc15_5 or args.pc_phase is not None,
+                                  phase=args.pc_phase)
                     return 0
                 from windows_clock import measure
                 folder, scene = args.rc14_clock

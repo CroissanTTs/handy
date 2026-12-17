@@ -4,6 +4,20 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCSessionTests: XCTestCase {
+    func testOnlyKnownHostVideoStatusFieldsAreReported() throws {
+        XCTAssertNil(PCHostVideoStatus(codec: nil, reason: nil, fps: nil))
+        XCTAssertNil(PCHostVideoStatus(codec: "future", reason: "untrusted text", fps: 61))
+        XCTAssertNil(PCHostVideoStatus(codec: "control", reason: "control", fps: -1))
+        let known = try XCTUnwrap(PCHostVideoStatus(codec: "png", reason: "video_decode_failed", fps: 0))
+        XCTAssertEqual(known.fps, 0)
+        XCTAssertEqual(known.codec, .png)
+        XCTAssertEqual(known.reason, .decodeFailed)
+        let partial = try XCTUnwrap(PCHostVideoStatus(codec: "other", reason: "budget_limited", fps: 1000))
+        XCTAssertNil(partial.codec)
+        XCTAssertNil(partial.fps)
+        XCTAssertEqual(partial.reason, .budgetLimited)
+    }
+
     // Keep the same new client for legacy Windows: only negotiated peers
     // should see an artwork code. These are fixture values, never hardware IDs.
     private var clientKind: PCDeviceKind {
@@ -585,14 +599,23 @@ final class PCSessionTests: XCTestCase {
                 outcome.fulfill()
             case .check, .paired: XCTFail("No automatic pairing during reconnect")
             case .metrics(let metrics):
-                if !mode.displays { XCTAssertNil(metrics.reportedEncodeMS) }
+                if !mode.displays {
+                    XCTAssertNil(metrics.reportedEncodeMS)
+                    XCTAssertNil(metrics.hostVideo)
+                }
                 if scenario != "desktop" || sample != nil {
                     XCTAssertEqual(metrics.requestedRate, mode.displays ? rate : nil)
                 } else if readyCount == 2 {
                     XCTAssertEqual(metrics.requestedRate, .kbps512)
                 }
                 if readyCount == 1, let r = metrics.rates, r.sentBytes > 0, sample != nil {
-                    if mode.displays { XCTAssertEqual(metrics.reportedEncodeMS, 71) }
+                    if mode.displays {
+                        XCTAssertEqual(metrics.reportedEncodeMS, 71)
+                        XCTAssertEqual(metrics.hostVideo?.reason, .encodeFailed)
+                        XCTAssertEqual(metrics.hostVideo?.codec, .jpeg)
+                        XCTAssertEqual(metrics.hostVideo?.fps, 1)
+                        XCTAssertFalse(metrics.videoFallback, "Peer telemetry must not trigger a local decoder error")
+                    }
                     if !mode.displays {
                         XCTAssertEqual(r.mediaBytes, 0)
                         XCTAssertEqual(r.decodedFrames, 0)
@@ -611,8 +634,12 @@ final class PCSessionTests: XCTestCase {
                     // status (72) to exercise both timings deterministically.
                     if mode.displays && (earlyStatus || metrics.reportedEncodeMS != nil) {
                         XCTAssertEqual(metrics.reportedEncodeMS, 72)
+                        XCTAssertEqual(metrics.hostVideo?.codec, .h264)
+                        XCTAssertEqual(metrics.hostVideo?.fps, 60)
+                        XCTAssertEqual(metrics.hostVideo?.reason, .motionCost)
                     } else {
                         XCTAssertNil(metrics.reportedEncodeMS)
+                        XCTAssertNil(metrics.hostVideo)
                     }
                     fresh?.fulfill()
                     fresh = nil

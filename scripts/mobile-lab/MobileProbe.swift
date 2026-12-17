@@ -353,6 +353,7 @@ private final class Probe: ObservableObject {
                 payload["coalesced"] = m.presentation.coalesced
                 payload["peak_waiting"] = m.presentation.peak
                 payload["fallback"] = m.videoFallback
+                if let status = m.hostVideo?.labStatus { payload["host_status"] = status }
             }
             if ["window", "weak", "coding"].contains(name) {
                 payload["static"] = try digest(image)

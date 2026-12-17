@@ -237,6 +237,37 @@ nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$fold
 - [W-027 的结果](../../docs/collaboration/apple-windows-video.md)按首个媒体包写完后第 2 秒至第 18 秒前统计。TLS 代理附加 RTT 4 ms，共享下行 10 Mbps。分包按各自写完时间计费，画面只计完整的有图更新。接收按末分片进入媒体解码前计时。由解码提交、界面接收、图层换图到回执分别计数。图层由 CADisplayLink 定时取样。ACK 从主机末包入队到收到确认，不代表屏幕响应。统计追加在实验目录的 `windows-video.jsonl`。
 - 只测解码时，在没有设备记录的独立实验目录用同样的素材并构建 `sink`。将上面的选项换为 `--rc15-video`，仅支持 `office`、`auto`、`video`，不产生真实界面或图层数据。
 
+### Windows 0.15 RC 5 的主机状态
+
+[Windows RC 5](https://github.com/CroissanTTs/handy/blob/930edca/docs/release-0.15.0-rc.5.md) 更新了 Android 移动视频刷新，Apple 走 PC 通道。以下命令使用已审阅的固定提交 `930edca`。先按上文准备实验目录和全屏素材。构建 51 的新 `sink` 或 `mobile` 需要重新编译才能读到主机报告。一次只执行一行，测试时不连接真实设备。
+
+```sh
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15 --rc15-5
+nice -n 19 "$py" -B "$lab/build.py" sink "$folder"
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video "$folder" auto --prepared-motion --rc15-5
+```
+
+在无模拟器的回环中，可单独把 `auto` 换成 `office` 或 `video`。移动模拟器请沿用上一节的准备与清理步骤，使用 `--rc15-video-mobile` 和 `--rc15-5`，可追加仅显示的 `view` 对照。比对 RC 4 时只把最后一个参数改为 `--rc15-4`。原有版本和测量窗口保留独立记录。
+
+使用 RC 5 时，`windows-video.jsonl` 的 `host_status` 必须是 Apple 客户端实际收到的某一条完整显示状态。检查编码、原因、整数帧率三项能同时对应到同一会话的主机状态。缺字段或拼接自多条消息时，本轮不记为有效。采样结束时主机还可能有状态正在路上。该值是最后一次读到的主机统计，不能代替稳定窗口内的发送、解码、图层或实显结果。
+
+### W-031 的开关对照
+
+`--pc-phase` 专供本机模拟器的 16 帧合成桌面。开关两侧使用同一份[隔离主机](https://github.com/CroissanTTs/handy/blob/cfbee367b9953d2fc1c2904776246363d657d993/tests/pc_display_phase.py)，不要再加 `--rc15-5`。省略 `--pc-phase` 走原路径，发布版不带实验模块。无需桌面授权或真实主机地址。
+
+按上文创建**一台**专用移动模拟器并安装新的 `mobile`。先固定设备、场景、画面设置和合帧逻辑，再为每一轮单独开启进程。准备连续复查时交换开关顺序。前两行是显示与控制，第二对仅显示，第三对将显示与控制改为附加 RTT 180 ms、下行 1800 kbps。仅显示不能发送输入。最后按原步骤释放本次模拟器。
+
+```sh
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --prepared-motion --pc-phase off
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --prepared-motion --pc-phase on
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" view --prepared-motion --pc-phase off
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" view --prepared-motion --pc-phase on
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --prepared-motion --weak-link --pc-phase off
+nice -n 19 "$py" -I -B scripts/check-apple-windows.py --rc15-video-mobile "$folder" auto --prepared-motion --weak-link --pc-phase on
+```
+
+关闭时不声明能力、没有刷新提示。开启时只允许已协商的主画面通道携带可选字段。检查 `phase` 下的 `announced`、`received`、`valid` 与 `adjustments`。有效数是落入主机采样条件的提示数，调整数是推迟后续采集的次数。收到过提示仍可能不采纳任何一条。首个 V1、首个 H1、首次观察到的视频图层分别记录。图层计数只说明应用更换了视频画面，不能代替硬件实显和物理回显。
+
 ## 用同一台模拟器检查 Windows 接收端
 
 只验证 Windows 时，无需准备合成素材、测量程序或正式配对。需要仓库内已有 Windows 0.15 RC 1 的固定源码 `0fd6eac` 和回环测试依赖。下例用 `--rc15-mobile`，还会核对独立控制通道的重连。换成 `--rc14-mobile` 则检查 0.14 RC 1 的 `ef2c237`。先确认没有其他模拟器、构建和测试正在运行。每条完成后再运行下一条。若中间步骤失败，仍用同一目录和机型执行最后一条，释放本次虚拟设备。

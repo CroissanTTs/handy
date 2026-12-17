@@ -228,6 +228,54 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 measure(**invalid)
 
+    def test_pc_phase_requires_consistent_negotiation_and_host_counts(self):
+        from types import SimpleNamespace
+        from windows_clock import phase_counts
+        trial = SimpleNamespace(announced=True, active=True, hints=40,
+                                phase=SimpleNamespace(valid=35, shifts=[(1.0, 1000), (2.0, 2000)]))
+        self.assertEqual(phase_counts(trial, "on", 40),
+                         dict(mode="on", announced=True, received=40, valid=35, adjustments=2))
+        trial.phase.valid = 0
+        trial.phase.shifts = []
+        self.assertEqual(phase_counts(trial, "on", 40)["adjustments"], 0)
+        for mode, seen in [("on", 39), ("off", 40), ("unknown", 40)]:
+            with self.assertRaises(ValueError):
+                phase_counts(trial, mode, seen)
+        trial.announced = False
+        trial.hints = 0
+        self.assertEqual(phase_counts(trial, "off", 0),
+                         dict(mode="off", announced=False, received=0, valid=0, adjustments=0))
+        trial.active = False
+        with self.assertRaises(ValueError):
+            phase_counts(trial, "off", 0)
+        trial.active = trial.announced = True
+        trial.hints = 17
+        for accepted, corrections in [(18, []), (15, [(1., 1000)]), (16, [(1., 4001)])]:
+            trial.phase.valid, trial.phase.shifts = accepted, corrections
+            with self.assertRaises(ValueError):
+                phase_counts(trial, "on", 17)
+
+    def test_pc_status_comes_from_the_same_host_report(self):
+        from windows_clock import confirmed_status
+        reports = [("jpeg", "first_frame", 0), ("h264", "motion_cost", 58)]
+        client = {"host_status": dict(status_codec="h264", reason="motion_cost", fps=58)}
+        self.assertEqual(confirmed_status(client, reports), client["host_status"])
+        # A report after the final frame may already have been sent by the host.
+        client = {"host_status": dict(status_codec="jpeg", reason="first_frame", fps=0)}
+        self.assertEqual(confirmed_status(client, reports)["fps"], 0)
+        for invalid in [None, {}, dict(status_codec="jpeg", reason="motion_cost", fps=0),
+                        dict(status_codec="jpeg", reason="first_frame", fps=False),
+                        dict(status_codec="jpeg", reason="first_frame", fps=0, unknown="unknown")]:
+            with self.assertRaises(ValueError):
+                confirmed_status({"host_status": invalid}, reports)
+        for bad in [("h264", "future", 9), ("invalid", "motion_cost", 9),
+                    ("jpeg", "office", 61), ("png", "office", -1), ("png", "office", 1.0)]:
+            value = dict(zip(("status_codec", "reason", "fps"), bad))
+            with self.assertRaises(ValueError):
+                confirmed_status({"host_status": value}, [bad])
+        with self.assertRaises(ValueError):
+            confirmed_status({}, reports)
+
     def test_pc_acks_clear_older_frames_in_the_same_batch(self):
         from windows_clock import acknowledge
         pending = {7: 13.1, 9: 13.2, 11: 13.4}

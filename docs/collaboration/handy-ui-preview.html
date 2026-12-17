@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
-<title>Handy · Apple 50 跨端界面评审</title>
+<title>Handy · Apple 51 跨端界面评审</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--base:#1B1C1E;--face:#222326;--lift:#2B2C2F;--line:#414245;--ink:#F1F0ED;--sub:#C2C1BE;--accent:#FFB45F;--on:#2B1907;--warn:#FF9287;--tint:#362C22}
@@ -178,7 +178,7 @@ footer span:last-child{color:#8ba7c2}
 #portrait-pad .dock{border-top:1px solid var(--line);padding-top:8px}
 </style>
 <header><div class="brand"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18.4 10.1V9.2Q18.4 6.35 21.47 5.63L40.3 1.33C43.86 .51 46.94 2.92 46.94 6.47V22.9C46.94 26.18 44.7 28.46 41.48 28.46H40.05V22.95Q40.05 17.32 34.83 15.56Z"/><path d="M1.06 15.25C1.06 11.42 4.38 8.64 8.13 9.89L33.92 18.47Q37 19.5 37 23.09V40.32Q37 41.67 36.4 42.65L30.6 35.68L33.63 34.42Q34.98 33.84 33.67 33.12L18.45 25.61Q17.04 24.93 17.36 26.53L20.94 42.46Q21.22 43.86 22.28 42.8L25.07 39.65L30.4 46.8L5.78 42.78C2.84 42.3 1.06 40.17 1.06 37.16Z"/></svg> Handy</div>
-<h1>跨端界面评审</h1><small>第 9 稿</small></header>
+<h1>跨端界面评审</h1><small>第 10 稿</small></header>
 <main>
 <aside>
  <section><label for="platform">设备与窗口</label><select id="platform">
@@ -253,7 +253,7 @@ const cases={
  S3:['输入','手机和窄分屏从右下展开。桌面实时输入从键盘进入，草稿和语音放在操作菜单。'],
  S4:['剪贴板','手动发送、取回和持续同步分开。没有相应授权就说明原因，不读取内容。'],
  S5:['文件传输','设备页与会话均可进入。标明范围和写入权限。刷新失败仍保留保存回执。'],
- S6:['连接状态','点网速或统计图标看详情。下方可切换三个离线示例，检查还没采到数据和本次静止能否分清。界面接收、应用绘制和屏幕实显分开记录。'],
+ S6:['连接状态','点网速看详情。试试编码失败、解码失败和限速。主机上次报告、界面接收、图层和屏幕实显分开记录。'],
  S7:['组合操作与电脑','先核对目标，再发组合。切换电脑时停下输入，不跨设备发送旧草稿。'],
  S8:['断开','收起键盘、面板或子页优先。仅结束本次控制，与主机上的停止共享分别确认。'],
  I1:['虚拟键盘','中文组词本地完成，再发送确认文字。横屏可用高度不足时把键盘模拟区移到侧边。'],
@@ -344,8 +344,8 @@ function paths(){
     pair=['更多 → 光标与体感。可选直接触摸、浮动触控板或光标大小，核对指针尖端。','更多 → 光标与体感。逐档核对小按钮落点。']
   }
   $('path-action').textContent=title
-  $('apple-name').textContent=apple+' · Apple 50'
-  $('peer-name').textContent=desk?'Windows · 0.15 RC 4':'Android · 0.15 RC 3'
+  $('apple-name').textContent=apple+' · Apple 51'
+  $('peer-name').textContent=desk?'Windows · 0.15 RC 5':'Android · 0.15 RC 3'
   $('apple-path').textContent=pair[0]
   $('peer-path').textContent=pair[1]
 }
@@ -471,17 +471,27 @@ function toolbar(){
   bar.remove()
   return result
 }
+const sampleModes=()=>[['wait','采样中'],['active','活动'],['idle','静止'],
+  ...(displays()?[['encode','编码失败'],['decode','解码失败'],['budget','限速']]:[])]
 function sampleValues(){
+  if(s.sample==='wait')return '速率采样中…'
   const idle=s.sample==='idle'
   const speed=idle?'↓ 0 B/s　↑ 0 B/s':'↓ 1.2 MB/s　↑ 120 B/s'
+  if(!displays())return speed
+  if(s.sample==='encode')return '主机上次报告 JPEG · 1 帧/秒<br>视频编码失败 · 已回办公<br>本机收到 JPEG<br>界面接收 1.0 帧/秒'
+  if(s.sample==='decode')return '主机上次报告 图块 · 4 帧/秒<br>视频解码失败 · 已切换兼容画面<br>本机收到 图块<br>界面接收 4.0 帧/秒'
+  if(s.sample==='budget')return '主机上次报告 H.264 · 24 帧/秒<br>正在按媒体限速发送<br>本机收到 H.264<br>界面接收 20.0 帧/秒'
   const frames=idle?'解码 0.0 帧/秒<br>界面接收 0.0 帧/秒':'解码 24.0 帧/秒<br>界面接收 20.0 帧/秒'
-  const layer=displays()&&!desktop()&&!idle&&s.quality!=='office'?'<br>视频图层 19.0 次/秒 · 最长间隔 66.7 ms':''
-  return s.sample==='wait'?'速率采样中…':speed+(displays()?'<br>'+frames+layer:'')
+  const layer=!desktop()&&!idle&&s.quality!=='office'?'<br>视频图层 19.0 次/秒 · 最长间隔 66.7 ms':''
+  const report=idle?'0 帧/秒<br>画面静止 · 不重复发送':s.quality==='office'?'图块 · 30 帧/秒<br>使用办公图块':'H.264 · 30 帧/秒'
+  return speed+'<br>主机上次报告 '+report+'<br>'+frames+layer
 }
 function sampleDetails(){
+  const modes=sampleModes()
+  if(!modes.some(([id])=>id===s.sample))s.sample='active'
   return '<p>离线示例 · '+s.selected+'</p>'+
     '<div role="group" aria-label="选择示例" class="key-tabs">'+
-    [['wait','采样中'],['active','活动'],['idle','静止']].map(([id,name])=>toggle('meter-'+id,name,s.sample===id)).join('')+'</div>'+
+    modes.map(([id,name])=>toggle('meter-'+id,name,s.sample===id)).join('')+'</div>'+
     '<p id="sample-data" aria-live="polite">'+sampleValues()+'</p>'+
     '<p class="sub">'+(displays()?'屏幕实显未测。':'此用途不接收桌面画面。')+'数值只用于演示，不计入验收。</p>'
 }
@@ -710,7 +720,7 @@ function act(id){
   else if(id==='confirm'){s.host=otherHost();s.draft='';s.fixed=false;s.page='home';s.id='H1';s.saved=false;resetPanel()}
   else if(id==='save')s.saved=true
   else if(id==='refresh')s.panel='refreshed'
-  else if(['meter-wait','meter-active','meter-idle'].includes(id)&&s.panel==='stats'){
+  else if(s.panel==='stats'&&sampleModes().some(([name])=>id==='meter-'+name)){
     s.sample=id.slice(6)
     const group=$('screen').querySelector('.key-tabs')
     group.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.action===id))

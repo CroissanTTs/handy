@@ -1,6 +1,6 @@
 """One synthetic PC session on macOS, using only the reviewed Windows sender."""
 import asyncio
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, contextmanager
 import fcntl
 import hashlib
 import json
@@ -146,10 +146,44 @@ def acknowledge(pending, sequence, now):
     return elapsed
 
 
+def phase_counts(trial, mode, observed):
+    """A-021 synthetic status. Only aggregate counts leave the temporary session."""
+    if mode not in ('on', 'off') or not trial.active or trial.announced != (mode == 'on'):
+        raise ValueError('unexpected display phase negotiation')
+    counts = trial.hints, trial.phase.valid, observed
+    changes = trial.phase.shifts
+    if (any(type(n) is not int or n < 0 for n in counts) or observed != trial.hints
+            or trial.phase.valid > observed or (mode == 'off' and observed)
+            or 16 * len(changes) > trial.phase.valid
+            or any(not 0 < us <= 4000 for _, us in changes)):
+        raise ValueError('unexpected display phase totals')
+    return dict(mode=mode, announced=trial.announced, received=observed,
+                valid=trial.phase.valid, adjustments=len(changes))
+
+
+def confirmed_status(client, reports):
+    """Last display snapshot read by Swift, potentially one or more reports behind send."""
+    fields = ('status_codec', 'reason', 'fps')
+    status = client.get('host_status')
+    if not isinstance(status, dict) or set(status) != set(fields):
+        raise ValueError('missing viewer report')
+    codec, reason, fps = (status[k] for k in fields)
+    if (codec not in ('jpeg', 'h264', 'png') or type(fps) is not int or not 0 <= fps <= 60
+            or reason not in ('first_frame', 'motion_cost', 'sparse_motion', 'office', 'static',
+                              'video_encode_failed', 'video_decode_failed', 'video_disabled',
+                              'video_unavailable', 'video', 'video_priority', 'auto', 'budget_limited',
+                              'waiting', 'configured', 'reset', 'pointer_busy')
+            or not any(type(sent[2]) is int and sent == (codec, reason, fps) for sent in reports)):
+        raise ValueError('viewer report does not match a Windows display status')
+    return status
+
+
 class Trace:
     def __init__(self, receiver, film=None):
         self.protocol = None
         self.units, self.video_flags = [], []
+        self.display_statuses = []
+        self.refresh_hints = 0
         self.auth, self.settings = [], []
         self.video_errors = self.fragment_bytes = 0
         self.attempt = None
@@ -170,6 +204,8 @@ class Trace:
                                                               'device_kind', 'timing')])
                 self.config.append([request.get(k) for k in ('role', 'strategy', 'rate_kbps', 'tile_codec')])
             if request['type'] == 'ack':
+                if 'refresh_us' in request:
+                    self.refresh_hints += 1
                 now = monotonic()
                 self.feedback.append([now, acknowledge(self.pending, request['sequence'], now)])
                 if self.first_ack is None:
@@ -198,6 +234,9 @@ class Trace:
 
                     kwargs['queued'] = mark
             await original_write(writer, lock, kind, value, *args, **kwargs)
+            if (kind == b'J' and isinstance(value, dict) and value.get('type') == 'status'
+                    and value.get('role') == 'display' and film is not None):
+                self.display_statuses.append(tuple(value.get(k) for k in ('status_codec', 'reason', 'fps')))
             if media:
                 sent = monotonic()
                 self.packets.append([sent, len(value)+5, kind.decode('ascii')])
@@ -247,7 +286,8 @@ async def match_pair(endpoint, client, nonce, proof):
     raise ValueError('Missing fresh synthetic proof')
 
 
-async def synthetic_trial(root, service, source, *, strategy=None, device=None, view=False, weak=False):
+async def synthetic_trial(root, service, source, *, strategy=None, device=None, view=False, weak=False,
+                          phase=None):
     receiver, _, _, captures, _, _, work = service
 
     def capture():
@@ -259,7 +299,14 @@ async def synthetic_trial(root, service, source, *, strategy=None, device=None, 
     nonce = str(uuid4())
     leaf = hashlib.sha256((work/'host.der').read_bytes()).hexdigest()
     rtt, down = (180, 1800) if weak else (4, 10000)
-    async with Bridge(receiver.port, rtt, down) as link:
+    async with AsyncExitStack() as stack:
+        if phase is not None:
+            # Trace observes the original ACK before the trial takes the optional field.
+            if not device or phase not in ('off', 'on') or strategy != 'auto':
+                raise ValueError('expected a single automatic mobile PC display')
+            from tests.pc_display_phase import display_trial
+            trial = stack.enter_context(display_trial(receiver, enabled=phase == 'on'))
+        link = await stack.enter_async_context(Bridge(receiver.port, rtt, down))
         env = dict(PATH=os.environ['PATH'], LAB_WINDOWS='1', LAB_LEAF=leaf, LAB_PORT=str(link.local),
                    LAB_CLOCK_DIR=str(work), LAB_NONCE=nonce)
         if strategy:
@@ -269,6 +316,8 @@ async def synthetic_trial(root, service, source, *, strategy=None, device=None, 
             data = await trial_with_screen(service, link, device, env, strategy)
             if link.failed or link.count != (2 if view else 3):
                 raise ValueError('unexpected simulator connection count')
+            if phase is not None:
+                trace.phase_result = phase_counts(trial, phase, trace.refresh_hints)
             return trace, data, link
         client = await asyncio.create_subprocess_exec(root/'clock-sink', env=env, stderr=asyncio.subprocess.DEVNULL)
         try:
@@ -316,10 +365,13 @@ async def trial_with_screen(service, link, device, env, strategy):
             folder.rmdir()
 
 
-def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False):
+def measure_video(folder, strategy, revision, service, *, mobile=False, prepared=False, weak=False,
+                  require_status=False, phase=None):
     """One requested strategy per invocation. Never start or share another simulator."""
     from run import active_peer
     root = check_output_dir(folder)
+    if phase is not None and (not mobile or not prepared or strategy not in ('auto', 'view')):
+        raise ValueError('display phase trials need prepared automatic mobile PC video')
     view = mobile and strategy == 'view'
     if view:
         strategy = 'auto'
@@ -340,7 +392,7 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
             with temporary_peer(Path(tmp), service) as endpoint:
                 trace, data, link = asyncio.run(synthetic_trial(root, endpoint, source,
                                                                 strategy=strategy, device=device, view=view,
-                                                                weak=weak))
+                                                                weak=weak, phase=phase))
             _, _, _, captures, inputs, _, _ = endpoint
             events = [v for target in inputs for v in target.events]
             hint = {'pad': 'ipad', 'phone': 'iphone', 'mac-decoder': 'pro'}[kind]
@@ -356,6 +408,10 @@ def measure_video(folder, strategy, revision, service, *, mobile=False, prepared
                 raise ValueError('unexpected first PC configuration or ALPN')
             row = pc_video_window(strategy, trace.units, source.captures, data, link.down.delivered,
                                   link.up.delivered, trace.feedback, trace.peak, fragments=trace.packets)
+            if phase is not None:
+                row['phase'] = trace.phase_result
+            if require_status or 'host_status' in data:
+                row['host_status'] = confirmed_status(data, trace.display_statuses)
             start = trace.packets[0][0]
             row['capture_origin'] = pc_startup_origin(source.captures[0], start, trace.units[0]['sequence'],
                                                       trace.first_ack)

@@ -483,6 +483,30 @@ struct MacEntryCheck {
               control.compactTraffic == "↓ 1.2 MB/s   ↑ 120 B/s", control.accepted == nil else {
             throw Failure("Unexpected controller rates")
         }
+        metrics.hostVideo = PCHostVideoStatus(codec: "jpeg", reason: "video_encode_failed", fps: 1)
+        guard DesktopRateLabels(metrics).hostVideo == nil else { throw Failure("Control has no media rate") }
+        metrics.requestedRate = .kbps4096
+        let failed = DesktopRateLabels(metrics)
+        guard failed.hostVideo == "主机上次报告 JPEG · 1 帧/秒\n视频编码失败 · 已回办公",
+              failed.hostWarning == "主机编码失败，重连后可再试",
+              failed.accepted == "界面接收 20.0 帧/秒" else {
+            throw Failure("Reported video failure is separate from received media")
+        }
+        metrics.hostVideo = PCHostVideoStatus(codec: "h264", reason: "video_decode_failed", fps: nil)
+        guard DesktopRateLabels(metrics).hostWarning == "主机报告解码失败，重连后可再试" else {
+            throw Failure("Decode failure must be distinct from encode failure")
+        }
+        metrics.hostVideo = PCHostVideoStatus(codec: "other", reason: "budget_limited", fps: 0)
+        let limited = DesktopRateLabels(metrics)
+        guard limited.hostVideo == "主机上次报告 0 帧/秒\n正在按媒体限速发送", limited.hostWarning == nil else {
+            throw Failure("Only known fields are shown, including a reported zero")
+        }
+        metrics.hostVideo = PCHostVideoStatus(codec: nil, reason: "office", fps: nil)
+        guard DesktopRateLabels(metrics).hostVideo == "主机上次报告 使用办公图块" else {
+            throw Failure("An office response must not be treated as a failure")
+        }
+        metrics.hostVideo = nil
+        guard DesktopRateLabels(metrics).hostVideo == nil else { throw Failure("Legacy status") }
         metrics.requestedRate = .kbps512
         guard DesktopRateLabels(metrics).policy == nil else { throw Failure("No policy was negotiated") }
         metrics.requestedStrategy = .auto

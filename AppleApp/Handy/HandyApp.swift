@@ -678,7 +678,50 @@ struct TrialConfirmation: View {
     }
 }
 
+private extension PCHostVideoStatus {
+    var lines: String {
+        let media = [codec.map { kind -> String in
+            switch kind {
+            case .h264: return "H.264"
+            case .jpeg: return "JPEG"
+            case .png: return "图块"
+            }
+        }, fps.map { "\($0) 帧/秒" }].compactMap { $0 }.joined(separator: " · ")
+        let detail: String
+        switch reason {
+        case .encodeFailed: detail = "视频编码失败 · 已回办公"
+        case .decodeFailed: detail = "视频解码失败 · 已切换兼容画面"
+        case .budgetLimited: detail = "正在按媒体限速发送"
+        case .videoDisabled: detail = "视频已停用 · 使用办公图块"
+        case .videoUnavailable: detail = "视频不可用 · 使用办公图块"
+        case .office: detail = "使用办公图块"
+        case .firstFrame: detail = "正在发送首屏预览"
+        case .motionCost: detail = "大范围运动 · 切换视频"
+        case .sparseMotion: detail = "稀疏变化 · 使用办公图块"
+        case .videoPriority, .video: detail = "视频优先"
+        case .auto: detail = PCStrategy.auto.title
+        case .pointerBusy: detail = "其他设备正在拖拽，请稍后接管"
+        case .still: detail = "画面静止 · 不重复发送"
+        case .reset: detail = "正在恢复清晰画面"
+        case .configured: detail = "配置已更新"
+        case .waiting: detail = "正在等待画面变化"
+        case nil: detail = ""
+        }
+        return "主机上次报告 " + [media, detail].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    var warning: String? {
+        switch reason {
+        case .encodeFailed: return "主机编码失败，重连后可再试"
+        case .decodeFailed: return "主机报告解码失败，重连后可再试"
+        default: return nil
+        }
+    }
+}
+
 struct DesktopRateLabels {
+    let hostVideo: String?
+    let hostWarning: String?
     let policy: String?
     let throughput: String
     let transport: String?
@@ -689,6 +732,9 @@ struct DesktopRateLabels {
     let spoken: String
 
     init(_ metrics: PCMetrics) {
+        let status = metrics.requestedRate == nil ? nil : metrics.hostVideo
+        hostVideo = status?.lines
+        hostWarning = status?.warning
         if let requested = metrics.requestedStrategy {
             let reported = metrics.reportedStrategy.map { "主机报告" + $0.title } ?? "主机未报告策略"
             policy = "请求" + requested.title + " · " + reported
@@ -786,6 +832,9 @@ struct SessionPictureOptions: View {
     let generation: UUID
 
     var body: some View {
+        if let warning = remote.activeRateLabels?.hostWarning, remote.metrics?.videoFallback != true {
+            Text(verbatim: warning).accessibilityIdentifier("desktop.hostVideoWarning")
+        }
         if remote.canChangeDisplayRate {
             if remote.canChangeDisplayStrategy && remote.displayRate.rawValue >= 1024 {
                 Picker("画面策略", selection: Binding(get: { remote.strategy }, set: {
@@ -1600,6 +1649,12 @@ struct Desktop: View {
                 if let policy = labels.policy {
                     Text(verbatim: policy).font(.caption).accessibilityIdentifier("desktop.picturePolicy")
                 }
+                if let video = labels.hostVideo {
+                    Text(verbatim: video).font(.caption.monospacedDigit())
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("desktop.hostVideo")
+                }
                 if let rate = m.requestedRate {
                     Text(verbatim: "请求画面上限 \(rate.rawValue) kbps")
                         .font(.caption.monospacedDigit())
@@ -1625,7 +1680,7 @@ struct Desktop: View {
                     }
                 }
                 if !m.codec.isEmpty {
-                    Text(m.codec + (m.hardwareVideo.map { $0 ? " · 硬件解码" : " · 软件解码" } ?? ""))
+                    Text("本机收到 " + m.codec + (m.hardwareVideo.map { $0 ? " · 硬件解码" : " · 软件解码" } ?? ""))
                         .font(.caption.bold())
                 }
                 if m.videoFallback { Text("视频解码已停用，回退至办公画面").font(.caption) }

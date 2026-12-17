@@ -136,7 +136,38 @@ public enum PCInput: Equatable {
     }
 }
 
+/// The most recent optional display status, separate from received media and local rendering.
+public struct PCHostVideoStatus: Equatable, Sendable {
+    public enum Codec: String, Sendable { case jpeg, png, h264 }
+    public enum Reason: String, Sendable {
+        case office, auto, video, waiting, reset, configured
+        case still = "static"
+        case firstFrame = "first_frame"
+        case motionCost = "motion_cost"
+        case sparseMotion = "sparse_motion"
+        case encodeFailed = "video_encode_failed"
+        case decodeFailed = "video_decode_failed"
+        case videoUnavailable = "video_unavailable"
+        case videoDisabled = "video_disabled"
+        case videoPriority = "video_priority"
+        case pointerBusy = "pointer_busy"
+        case budgetLimited = "budget_limited"
+    }
+
+    public let codec: Codec?
+    public let reason: Reason?
+    public let fps: Int?
+
+    init?(codec: String?, reason: String?, fps: Int?) {
+        self.codec = codec.flatMap(Codec.init(rawValue:))
+        self.reason = reason.flatMap(Reason.init(rawValue:))
+        self.fps = fps.flatMap { (0...60).contains($0) ? $0 : nil }
+        if self.codec == nil && self.reason == nil && self.fps == nil { return nil }
+    }
+}
+
 public struct PCMetrics {
+    public internal(set) var hostVideo: PCHostVideoStatus?
     /// The request sent in this connection's config, not a measurement or a host guarantee.
     public internal(set) var requestedRate: PCDisplayRate?
     /// Last supported setting explicitly reported in status. Never inferred from incoming bytes.
@@ -377,6 +408,7 @@ public final class PCSession {
                 self.metrics.reportedRate = nil
                 self.metrics.requestedStrategy = strategy
                 self.metrics.reportedStrategy = nil
+                self.metrics.hostVideo = nil
                 self.report()
             } catch { self.finish("画面流量设置无效") }
         }
@@ -471,6 +503,7 @@ public final class PCSession {
     private func invalidateDisplay() throws {
         interactive = false
         presentation.invalidate()
+        metrics.hostVideo = nil
         firstMediaHeader = nil
         metrics.feedback.discardPending()
         let data = try releases()
@@ -608,9 +641,20 @@ public final class PCSession {
         }
     }
 
+    // An unsupported diagnostic is absent. Only optional telemetry is
+    // decoded this way. Required role, dimensions and configuration stay strict.
+    private struct Diagnostic<Value: Decodable>: Decodable {
+        let value: Value?
+        init(from decoder: Decoder) throws {
+            value = try? decoder.singleValueContainer().decode(Value.self)
+        }
+    }
+
     private struct Control: Decodable {
         let type: String
         let host, nonce, codec, role, platform, strategy: String?
+        let status_codec, reason: Diagnostic<String>?
+        let fps: Diagnostic<Int>?
         let device_kind: PCDeviceHint?
         let capabilities: [String]?
         let width, height, tile, code, encode_ms, rate_kbps: Int?
@@ -789,6 +833,8 @@ public final class PCSession {
                 metrics.reportedEncodeMS = value.encode_ms.flatMap { $0 >= 0 ? $0 : nil }
                 metrics.reportedRate = value.rate_kbps.flatMap(PCDisplayRate.init(rawValue:))
                 metrics.reportedStrategy = value.strategy.flatMap(PCStrategy.init(rawValue:))
+                metrics.hostVideo = PCHostVideoStatus(codec: value.status_codec?.value, reason: value.reason?.value,
+                                                      fps: value.fps?.value)
             }
             report()
         case (.streaming, "stop"), (.streaming, "disconnect"): finish("对方已断开")

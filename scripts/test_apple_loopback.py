@@ -648,12 +648,19 @@ def check_swift_reconnect(service, monkeypatch, scenario, *, drop_input=False):
             # Mark each generation so its own sample is distinguishable from
             # stale telemetry, even if both real encodes rounded to 1 ms.
             marker = 71 if writer is viewers[0][0] else 72
+            # Synthetic markers deliberately differ from the received codec.
+            # A host diagnostic never authorizes a local change of strategy.
+            report = (dict(status_codec="jpeg", fps=1, reason="video_encode_failed") if marker == 71 else
+                      dict(status_codec="h264", fps=60, reason="motion_cost"))
             if value["type"] == "status" and value.get("role") == "display":
-                value = dict(value, encode_ms=marker)
+                value = dict(value, encode_ms=marker, **report)
             if value["type"] == "state" and value.get("display") and (marker == 71 or drop_input):
                 result = await original_write(writer, lock, kind, value, *args, **kwargs)
-                await original_write(writer, lock, b"J", dict(type="status", role="display",
-                                     width=value["width"], height=value["height"], encode_ms=marker))
+                status = dict(type="status", role="display", width=value["width"], height=value["height"])
+                if marker == 71:
+                    # Unknown optional fields cannot close an otherwise valid display.
+                    await original_write(writer, lock, b"J", dict(status, fps=True, reason={}, status_codec=[]))
+                await original_write(writer, lock, b"J", dict(status, encode_ms=marker, **report))
                 return result
         return await original_write(writer, lock, kind, value, *args, **kwargs)
 
