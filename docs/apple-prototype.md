@@ -2,6 +2,12 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## 构建 56 的锁屏和键鼠提示
+
+Mac 锁屏时终止共享，开启自动接收且系统仍清醒时保留 TCP 监听。已配对主设备通过签名验证后可收到锁定提示。解锁后重新检查系统权限和配对。睡眠、切换用户和主动停止接收会关闭监听。旧客户端可能显示远端占用。
+
+连接桌面时若主机未开放输入，点画面下方的「仅查看」了解如何修改。iPhone 和 iPad 的「输入」菜单可以直接打开快捷键。[实机复测步骤](apple-mobile-acceptance.md)列出了 Windows RC 8 默认权限和修改权限后的对照。
+
 ## 构建 55 的接收与移动控制
 
 完整步骤见[真机核对清单](apple-mobile-acceptance.md)。以下内容优先于早期构建说明。

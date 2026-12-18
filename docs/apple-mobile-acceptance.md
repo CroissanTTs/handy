@@ -1,6 +1,14 @@
 # iPhone、iPad 连接 Mac 的验收对照
 
-**建议 Mac 和移动端都用 55。** 先验证配对和返回前台，再测试 [iPad 连接 Mac](collaboration/handy-device-check.html#apple55-pad)、[iPhone 连接 Mac](collaboration/handy-device-check.html#apple55-phone) 或 [iPad 连接 Windows](collaboration/handy-device-check.html#apple55-padpc)。移动端仍为 53 时使用[跨版本记录](collaboration/handy-device-check.html#apple53mac55-pad)，这组只复测 Mac 接收。
+### 构建 56 的增量检查
+
+- **iPad 连接 Mac**　开启自动接收，用已配对的设备连接。保持 Mac 清醒并锁屏。原会话应断开，重新连接应提示 Mac 已锁定。未配对设备不能发起核对，画面、键鼠、文件和剪贴板均不可用。解锁后重新连接，无需重新配对。如果系统进入睡眠，需先唤醒。手动停止后锁屏再解锁，接收仍应关闭。
+- **iPad 连接 Windows**　用「显示与控制」连接。Windows RC 8 配对窗口默认只允许查看。此时应看到「仅查看 · Windows 未开放键鼠」。按提示在 Windows 的「设备与权限」修改这台设备的权限，允许键鼠、文字输入与显示适配。保存后重连，打开普通测试文档，核对指针移动、左右键及「输入」中的「快捷键」。主动选择「仅显示」时不应提示机主修改授权。
+- 以上为实机复测步骤。Mac 本地测试覆盖锁屏状态转换、签名挑战和恢复。Windows RC 8 接收代码使用模拟输入目标，覆盖默认仅查看和允许控制两种授权。未验证真实 Windows 系统输入或 UAC 窗口。
+
+### 构建 55 的基线
+
+先验证配对和返回前台，再测试 [iPad 连接 Mac](collaboration/handy-device-check.html#apple55-pad)、[iPhone 连接 Mac](collaboration/handy-device-check.html#apple55-phone) 或 [iPad 连接 Windows](collaboration/handy-device-check.html#apple55-padpc)。移动端仍为 53 时使用[跨版本记录](collaboration/handy-device-check.html#apple53mac55-pad)，这组只复测 Mac 接收。
 
 ### 快速核对
 
