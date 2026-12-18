@@ -158,6 +158,19 @@ public struct PCCanvasKeyboard {
     public enum TextFailure: Error { case tooLong, unsupported }
 
     public static let localCommandKeys: Set<UInt16> = [4, 12, 13, 46, 48, 49, 53, 50]
+    /// AppKit reserves these exact combinations in both the canvas and the
+    /// keyboard-only controller. In particular, plain Command-F stays remote.
+    public static func keepsLocal(_ key: UInt16, flags: Flags) -> Bool {
+        guard flags.contains(.command) else { return false }
+        if localCommandKeys.contains(key) { return true }
+        switch key {
+        case 43, 17: return flags == .command                  // Settings, new tab
+        case 3: return flags == [.command, .control]           // Full screen
+        case 33, 30: return flags == [.command, .shift]        // Previous / next tab
+        default: return false
+        }
+    }
+
     private static let editing: Set<UInt16> = [36, 48, 51, 53, 76, 115, 116, 117, 119, 121, 123, 124, 125, 126]
     public private(set) var nextKey = false
     public init() {}
@@ -168,7 +181,7 @@ public struct PCCanvasKeyboard {
                                marked: Bool = false, repeating: Bool = false, held: Bool = false) -> Action {
         if flags.contains(.command) {
             if key == 47 { return .exit }
-            if Self.localCommandKeys.contains(key) || PCKeys.scanCode(key) == nil { return .local }
+            if Self.keepsLocal(key, flags: flags) || PCKeys.scanCode(key) == nil { return .local }
             guard !repeating else { return .ignore }
             if !physical && key == 40 && flags == [.command, .option] {
                 guard !marked else { return .ignore }

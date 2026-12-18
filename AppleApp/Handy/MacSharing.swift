@@ -133,6 +133,7 @@ struct MacHostSetup {
     let cadence: MacStreamCadence
     let deviceKind: PCDeviceKind?
     let recognized: MacReceiver.Recognition
+    var onDisplayPause: (Bool) -> Void = { _ in }
     let capture: MacReceiver.Capture
     let input: MacReceiver.Input
     let event: (MacHostEvent) -> Void
@@ -146,7 +147,7 @@ struct MacHostSetup {
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
                                readCursor: readCursor, cadence: cadence, deviceKind: deviceKind, recognized: recognized,
                                deviceNames: deviceKind == nil ? nil : Devices.directory, pairings: book,
-                               capture: capture, input: input, event: event)
+                               onDisplayPause: onDisplayPause, capture: capture, input: input, event: event)
     }
 }
 
@@ -536,6 +537,11 @@ final class MacSharingSession: ObservableObject {
                 let device = SessionDevice(identity: .controller(key), hint: kind, defaults: self.preferences)
                 if secondary { self.secondDevice = device }
                 else { self.primaryDevice = device }
+            }, onDisplayPause: { [weak self] paused in
+                guard let self, self.listenerID == generation, self.streaming else { return }
+                if paused { self.stopFeed() }
+                self.note = paused ? "控制端已切换设备，暂停发送画面" :
+                    (synthetic ? "正在发送测试图" : (self.canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕"))
             }, capture: { [weak self] in
                 guard let self else { throw CancellationError() }
                 if synthetic { return try self.pattern.capture() }
@@ -907,6 +913,7 @@ extension EnvironmentValues {
 @available(macOS 14, *)
 @MainActor
 struct MacHome<Client: View>: View {
+    @Environment(\.handySessions) private var workspace
     @Environment(\.handyMenuBar) private var menuBar
     @Environment(\.colorScheme) private var scheme
     let connected: Bool
@@ -954,7 +961,10 @@ struct MacHome<Client: View>: View {
 
     @ViewBuilder private var pages: some View {
         MacAction(title: connected ? "返回桌面" : "我的电脑", symbol: "display", id: "home.client",
-                  selected: page == .client) { page = .client }
+                  selected: page == .client && tools?.browsingFiles != true) {
+            page = .client
+            if tools?.browsingFiles == true { tools?.devices() }
+        }
         MacAction(title: "共享本机", symbol: "rectangle.on.rectangle", id: "home.share",
                   selected: page == .share) { page = .share }
             .help("共享此 Mac，管理屏幕、键鼠和文件访问")
@@ -986,12 +996,13 @@ struct MacHome<Client: View>: View {
             branding.padding(.bottom, 12)
             pages
             if let tools {
-                MacAction(title: "文件传输", symbol: "folder", id: "home.files") {
+                MacAction(title: "文件传输", symbol: "folder", id: "home.files",
+                          selected: page == .client && tools.browsingFiles) {
                     page = .client
                     tools.files?()
                 }
                 .disabled(tools.files == nil)
-                .help("连接「我的电脑」中选中的设备并查看授权范围")
+                .help("先选择要传输文件的设备")
                 MacAction(title: "快捷操作", symbol: "command", id: "home.shortcuts", action: tools.shortcuts)
             }
             Spacer(minLength: 8)
@@ -1040,15 +1051,25 @@ struct MacHome<Client: View>: View {
         }
         .onAppear {
             sharing.menuBar = menuBar
+            workspace?.setClientVisible(page == .client || (connected && sharing.receiver == nil))
             if sharing.review != nil || sharing.requestsSharing || sharing.menuBar?.state == .review {
                 page = sharing.synthetic ? .synthetic : .share
                 sharing.requestsSharing = false
             }
         }
+        .onChange(of: workspace?.revealClient) { _ in
+            if sharing.review == nil { page = .client }
+        }
         .onChange(of: sharing.requestsSharing) { requested in
             if requested { page = .share; sharing.requestsSharing = false }
         }
-        .onChange(of: page) { _ in sharing.showInvitation = false }
+        .onChange(of: page) { value in
+            sharing.showInvitation = false
+            workspace?.setClientVisible(value == .client || (connected && sharing.receiver == nil))
+        }
+        .onChange(of: sharing.receiver != nil) { receiving in
+            workspace?.setClientVisible(page == .client || (connected && !receiving))
+        }
         .onChange(of: connected) { active in if active { page = .client } }
         .onChange(of: sharing.review?.0) { id in
             if id != nil { page = sharing.synthetic ? .synthetic : .share }

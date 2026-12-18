@@ -55,12 +55,22 @@ final class PCDisplayBuffer: @unchecked Sendable {
     private let lock = NSLock()
     private var pending: Update?
     private var closed = false
+    private var suspended = false
+
+    /// The main actor closes this gate immediately. Only the session queue
+    /// may reopen it, after it has stopped publishing the previous picture.
+    func suspend(_ value: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        suspended = value
+        if value { pending = nil }
+    }
 
     /// True only for the producer responsible for scheduling the next UI callback.
     func offer(_ event: PCEvent) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard !closed else { return false }
+        guard !closed, !suspended else { return false }
         let schedule = pending == nil
         switch event {
         case .displayPending: pending = Update(invalidated: true)

@@ -1,6 +1,6 @@
 # Windows 与 Mac 双向控制
 
-Apple 构建 58 已对接 [Windows 0.15 RC 9（08b897e）](https://github.com/CroissanTTs/handy/blob/08b897e55afd3f2f39945bca4f0f6354eff9b4d5/docs/collaboration/windows-apple-rc9.md) 的正式控制端和接收端代码。沿用 PC v3/v4 键码和通道。下方 RC 8 补丁仅供历史对照，RC 9 无需应用。
+Apple 构建 59 已对接 [Windows 0.15 RC 9（08b897e）](https://github.com/CroissanTTs/handy/blob/08b897e55afd3f2f39945bca4f0f6354eff9b4d5/docs/collaboration/windows-apple-rc9.md) 的正式控制端和接收端代码。沿用 PC v3/v4 键码和通道。下方 RC 8 补丁仅供历史对照，RC 9 无需应用。
 
 ## 实机检查入口
 
@@ -9,7 +9,20 @@ Apple 构建 58 已对接 [Windows 0.15 RC 9（08b897e）](https://github.com/Cr
 1. 分别确认左右 Ctrl、Shift、Alt / Option 和 Win / ⌘。同时按左右 Ctrl，先松开左侧，右侧应仍显示「按下中」。交换顺序再试。
 2. 试将右 Shift 映射到 Esc，核对左 Shift 保持原样。再将右 Ctrl 映射到右 Win / ⌘，同时按住两个源键，松开最后一个时目标才应松开。
 3. 按住 Shift，控制端切走，确认被控端收到松开。如被控端测试区也失焦，页面会显示「需重测」，不会推断松键成功。系统和浏览器可能拦截 Win 等按键，请结合系统键盘查看器复核。
-4. 按实际版本手工记录 [Mac 控制 Windows](handy-device-check.html#apple58-macpc) 和 [Windows 控制 Mac](handy-device-check.html#apple58-pcmac) 的结果。Windows RC 8 原版仍过滤 Win，补丁请另列版本。左右键检查无法确认系统快捷键已执行，也不代表真机验收通过。
+4. 按实际版本手工记录 [Mac 控制 Windows](handy-device-check.html#apple59-macpc) 和 [Windows 控制 Mac](handy-device-check.html#apple59-pcmac) 的结果。Windows RC 8 原版仍过滤 Win，补丁请另列版本。左右键检查无法确认系统快捷键已执行，也不代表真机验收通过。
+
+## 构建 59 的本机组合键与后台切换
+
+| Mac 组合键 | 预期操作 |
+| --- | --- |
+| ⌃⌘F | 切换当前 Handy 窗口全屏 |
+| ⌘, | 打开连接设置 |
+| ⌘T | 从远程会话进入设备选择，已在设备选择时打开添加电脑 |
+| ⇧⌘[ 或 ⇧⌘] | 切到上一个或下一个已打开的连接 |
+
+用「显示与控制」和「仅控制」各试一次。Mac 的组合键不能给 Windows 发送字母、逗号或孤立的 Win。单独的 ⌘F 仍按远程映射处理。附带按键保持原有左右映射，可用按键检查页核对失焦后无残留。
+
+RC 9 尚未声明 [display-pause-v1](apple-multisession.md)。Apple 控制端遇到旧桌面，不会发送新命令。请把切回时原通道可用、原身份重连和授权撤销分开记录。Mac 上的本地回环已复核 37 项双向检查和四组手机、平板连接，未验证实体 Windows 桌面或实际系统快捷键。
 
 ## 构建 58 对接 RC 9
 

@@ -80,6 +80,7 @@ final class MacPairingTests: XCTestCase {
         var fileSessions = 0
         var unlinked = 0
         var captures = 0
+        var pauseChanges: [Bool] = []
         var incoming = [PCInput]()
 
         init() throws {
@@ -88,7 +89,8 @@ final class MacPairingTests: XCTestCase {
         }
 
         func listen(input: Bool = true, display: Bool = true, files: URL? = nil,
-                    device: Bool = false, writable: Bool = false, clipboard: Bool = false) async throws {
+                    device: Bool = false, writable: Bool = false, clipboard: Bool = false,
+                    pause: Bool = true) async throws {
             receiver?.stop()
             port = nil
             pending = nil
@@ -97,7 +99,8 @@ final class MacPairingTests: XCTestCase {
             receiver = try MacReceiver(identity: identity, loopback: true, sharedFolder: files,
                 deviceFiles: device, fileWrite: writable, allowDisplay: display, allowInput: input,
                 clipboard: board, controllerSize: { (128, 64) },
-                pairings: book, capture: { [unowned self] in
+                pairings: book, allowDisplayPause: pause, onDisplayPause: { [weak self] in self?.pauseChanges.append($0) },
+                capture: { [unowned self] in
                     captures += 1
                     return try pattern.capture()
                 }, input: { [weak self] in if let value = $0 { self?.incoming.append(value) } },
@@ -626,9 +629,85 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
-    func testHostTimeoutWhileAwayRestoresOnceAndDoesNotReplayOldActions() async throws {
+    func testTwoDesktopsKeepTheirOwnBindingsAndStopInactiveCapturePastWatchdog() async throws {
+        let a = try Host(), b = try Host()
+        try await a.listen()
+        defer { a.receiver.stop() }
+        try await b.listen(input: false)
+        defer { b.receiver.stop() }
+        let key = Host.Key()
+        try await a.pair(key)
+        try await b.pair(key)
+        a.pending = nil
+        b.pending = nil
+        let closed = [a.unlinked, b.unlinked]
+        let approvals = [a.approvals, b.approvals]
+        var frames = [0, 0]
+        func connect(_ host: Host, _ index: Int) throws -> PCConnection {
+            let link = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port?.rawValue),
+                pin: host.identity.fingerprint, identity: key, mode: index == 0 ? .desktop : .view, pair: false,
+                validateBinding: { true }) { event in
+                switch event {
+                case .features(let features):
+                    XCTAssertTrue(features.canPauseDisplay)
+                    XCTAssertEqual(features.splitInput, index == 0)
+                case .frame: frames[index] += 1
+                case .reconnecting, .restored, .check, .paired, .temporaryPair, .closed:
+                    XCTFail("A tab switch changed the original session")
+                default: break
+                }
+            }
+            link.start()
+            return link
+        }
+        let first = try connect(a, 0)
+        defer { first.stop() }
+        try await a.waitUntil { frames[0] > 0 }
+        first.input(.key(0x19d, true))
+        try await a.waitUntil { a.incoming == [.key(0x19d, true)] }
+        first.enterBackground()
+        first.input(.text("blocked"))
+        try await a.waitUntil { a.pauseChanges == [true] && a.incoming.count == 2 }
+        let saved = (a.captures, frames[0])
+        a.pattern.requestMotion()
+        let second = try connect(b, 1)
+        defer { second.stop() }
+        try await b.waitUntil { frames[1] > 0 }
+        second.input(.button(1, true))
+        // Beyond the real primary watchdog and at least one independent input ping.
+        try await Task.sleep(for: .seconds(16))
+        XCTAssertEqual(a.captures, saved.0)
+        XCTAssertEqual(frames[0], saved.1)
+        XCTAssertEqual(a.incoming, [.key(0x19d, true), .key(0x19d, false)])
+        XCTAssertTrue(b.incoming.isEmpty)
+        second.enterBackground()
+        first.enterForeground()
+        try await b.waitUntil { b.pauseChanges == [true] }
+        try await a.waitUntil { frames[0] > saved.1 && a.pauseChanges == [true, false] }
+        let other = (b.captures, frames[1])
+        first.input(.text("only A"))
+        try await a.waitUntil { a.incoming.last == .text("only A") }
+        for _ in 0..<5 {
+            first.enterBackground()
+            first.enterForeground()
+        }
+        try await a.waitUntil { a.pauseChanges.count >= 4 && a.pauseChanges.last == false && frames[0] > saved.1 + 1 }
+        XCTAssertEqual(b.captures, other.0)
+        XCTAssertEqual(frames[1], other.1)
+        first.enterBackground()
+        second.enterForeground()
+        try await b.waitUntil { frames[1] > other.1 }
+        XCTAssertEqual([a.unlinked, b.unlinked], closed)
+        XCTAssertEqual([a.approvals, b.approvals], approvals)
+        XCTAssertNil(a.pending)
+        XCTAssertNil(b.pending)
+        XCTAssertTrue(b.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testLegacyHostTimeoutWhileAwayRestoresOnceAndDoesNotReplayOldActions() async throws {
         let server = try Host()
-        try await server.listen()
+        try await server.listen(pause: false)
         defer { server.receiver.stop() }
         let viewer = Host.Key()
         try await server.pair(viewer)

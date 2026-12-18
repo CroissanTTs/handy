@@ -74,6 +74,8 @@ private final class HostProbe {
     var receiver: MacReceiver?
     var pressed: Int?
     var reviews = 0, pairs = 0, streams = 0, texts = 0, clicks = 0, incorrect = 0
+    var pauses = 0, resumes = 0, extraSamples = 0
+    private var sampleAtPause: Int?
     var peak = 0, repairs = 0, skipped = 0
     var videoSkips = 0, firstSkipAfter = 0
     var fallback = false
@@ -91,7 +93,17 @@ private final class HostProbe {
 
     func start() throws {
         receiver = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowInput: true, cadence: cadence,
-                                   capture: { [unowned self] in try pictures.capture() },
+                                   onDisplayPause: { [weak self] paused in
+            guard let self else { return }
+            if paused {
+                self.pauses += 1
+                self.sampleAtPause = PacketProbe.starts.count
+            } else if let start = self.sampleAtPause {
+                self.resumes += 1
+                self.extraSamples += PacketProbe.starts.count - start
+                self.sampleAtPause = nil
+            }
+        }, capture: { [unowned self] in try pictures.capture() },
                                    input: { [weak self] in self?.apply($0) },
                                    event: { [weak self] in self?.receive($0) })
         receiver?.start()
@@ -169,6 +181,7 @@ private final class HostProbe {
             "headers": PacketProbe.headers, "starts": PacketProbe.starts, "receipts": PacketProbe.receipts,
             "keyframes": PacketProbe.keyframes, "copies": PacketProbe.copies,
             "click_applied": clickApplied,
+            "pauses": pauses, "resumes": resumes, "paused_samples": extraSamples,
             "source_hz": pictures.sourceHz, "fps_limit": cadence.rawValue,
             "times": PacketProbe.times, "sleeps": PacketProbe.sleeps, "refresh": PacketProbe.refresh,
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,

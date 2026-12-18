@@ -72,10 +72,22 @@ public final class MacReceiver {
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
     private var stopped = false
     private var ownership = MacInputOwnership()
+    private let allowDisplayPause: Bool
+    private let onDisplayPause: (Bool) -> Void
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
         clipboard: clipboard != nil, cadence: cadence,
         controllerSize: controllerSize, readCursor: readCursor, capture: capture,
+        allowDisplayPause: allowDisplayPause,
+        pauseChanged: { [weak self] paused in
+            guard let self else { return }
+            if paused {
+                self.clipboardLink?.cancel()
+                self.clipboardLink = nil
+                for up in self.ownership.release(.primary) { self.input(up) }
+            }
+            self.onDisplayPause(paused)
+        },
         input: { [weak self] in self?.route($0, from: .primary) },
         event: { [weak self] in self?.primaryEvent($0) })
     private var companion: MacPeer?
@@ -90,11 +102,14 @@ public final class MacReceiver {
                 cadence: MacStreamCadence = .standard,
                 deviceKind: PCDeviceKind? = nil, recognized: Recognition? = nil,
                 deviceNames: PCDeviceNames? = nil, pairings: MacPairings? = nil,
+                allowDisplayPause: Bool = true, onDisplayPause: @escaping (Bool) -> Void = { _ in },
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
         guard allowDisplay || (allowInput && controllerSize != nil) || sharedFolder != nil || deviceFiles else {
             throw TransferError.permission
         }
+        self.allowDisplayPause = allowDisplayPause
+        self.onDisplayPause = onDisplayPause
         if sharedFolder != nil || deviceFiles {
             shared = try MacFileShare(folder: sharedFolder, device: deviceFiles, writable: fileWrite ?? !deviceFiles)
         } else { shared = nil }
@@ -692,13 +707,21 @@ private final class MacPeer {
         return false
     }
     private var awaitingControllerPong = false
+    private let allowDisplayPause: Bool
+    private let pauseChanged: (Bool) -> Void
+    private var displayPaused = false
+    private var pauseWatch: Task<Void, Never>?
+    private var awaitingPausePong = false
+    private var resumeFence: String?
+    private var needsResumeAck = false
     private var windowStart: TimeInterval = 0
     private var messageCount = 0
 
     init(allowDisplay: Bool, allowInput: Bool, files: Bool, fileBrowser: Bool = false, clipboard: Bool = false,
          cadence: MacStreamCadence = .standard, controllerSize: MacReceiver.ControllerSize?,
          readCursor: MacReceiver.ReadCursor? = nil,
-         capture: @escaping MacReceiver.Capture, input: @escaping MacReceiver.Input,
+         capture: @escaping MacReceiver.Capture, allowDisplayPause: Bool = false,
+         pauseChanged: @escaping (Bool) -> Void = { _ in }, input: @escaping MacReceiver.Input,
          event: @escaping (MacHostEvent) -> Void) {
         self.allowDisplay = allowDisplay
         self.allowInput = allowInput
@@ -708,6 +731,8 @@ private final class MacPeer {
         self.cadence = cadence
         self.controllerSize = controllerSize
         self.readCursor = readCursor
+        self.allowDisplayPause = allowDisplayPause
+        self.pauseChanged = pauseChanged
         self.capture = capture
         self.input = input
         self.event = event
@@ -730,7 +755,7 @@ private final class MacPeer {
     }
 
     var clipboardDisplay: NWConnection? {
-        guard clipboard, allowInput, displayedSize != nil,
+        guard clipboard, !displayPaused, !needsResumeAck, allowInput, displayedSize != nil,
               !split.enabled || (split.control && inputLink != nil) else { return nil }
         return active
     }
@@ -804,7 +829,7 @@ private final class MacPeer {
     }
 
     func displayChanged() {
-        guard stage == .stream, !waitingForInput else { return }
+        guard stage == .stream, !displayPaused, !waitingForInput else { return }
         if frames.noteDisplayChange(at: ProcessInfo.processInfo.systemUptime) { idleTimer?.cancel() }
     }
 
@@ -817,7 +842,7 @@ private final class MacPeer {
             if !cadence.permitsPointerRepair(rateKbps: rateKbps) { lastRepairInterruption = now }
         default: lastRepairInterruption = now
         }
-        if stage == .stream, resize == .idle {
+        if stage == .stream, !displayPaused, resize == .idle {
             if frames.noteInput(input, at: now) { idleTimer?.cancel() }
             if metrics.firstAckMS != nil { metrics.feedback.note(input, at: now) }
         }
@@ -852,6 +877,12 @@ private final class MacPeer {
         work?.cancel()
         work = nil
         watchdog?.cancel()
+        pauseWatch?.cancel()
+        pauseWatch = nil
+        displayPaused = false
+        needsResumeAck = false
+        resumeFence = nil
+        awaitingPausePong = false
         pending = nil
         geometry = nil
         capturedSource = nil
@@ -1004,9 +1035,18 @@ private final class MacPeer {
             nextFrame()
         case .stream, .controller:
             if r.type == "stop" { return close() }
+            if r.type == "display_pause" {
+                guard stage == .stream, allowDisplayPause, geometry != nil, !isInput,
+                      !split.control || inputLink != nil else { throw invalid }
+                return try changeDisplayPause(PCDisplayPause.value(data))
+            }
             if r.type == "pong" {
                 if isInput {
                     if let fence = r.fence {
+                        if resumeFence == fence, displayPaused {
+                            resumeFence = nil
+                            return resumeDisplay()
+                        }
                         guard resize == .awaitingInput(fence) else { return }
                         resize = .idle
                         event(.resizing(false))
@@ -1014,7 +1054,12 @@ private final class MacPeer {
                     } else { awaitingInputPong = false }
                     return
                 }
-                if stage == .controller {
+                if displayPaused {
+                    if awaitingPausePong && resumeFence == nil {
+                        awaitingPausePong = false
+                        timeout(15)
+                    }
+                } else if stage == .controller {
                     if awaitingControllerPong {
                         awaitingControllerPong = false
                         timeout(15)
@@ -1022,6 +1067,9 @@ private final class MacPeer {
                 } else if frames.idlePong() { timeout(15) }
                 return
             }
+            // Old input-lane packets may be ordered after the main pause.
+            // No frame or input transition can reopen a paused session.
+            if displayPaused { return }
             if r.type == "video_error", stage == .stream {
                 // Viewers omit the ACK on decode or surface import failure. Send a fresh JPEG even
                 // if the desktop has stopped moving, keeping this session on office media.
@@ -1052,6 +1100,7 @@ private final class MacPeer {
                 guard stage == .stream else { throw invalid }
                 let hint = offersDisplayPhase ? r.refresh_us?.value : nil
                 guard let sent = try frames.acknowledge(r.sequence, at: now, refreshUS: hint) else { return }
+                needsResumeAck = false
                 if nameSession == nil { nameSession = DeviceNameLease() }
                 if case .awaiting(let sequence) = resize, r.sequence == sequence {
                     if let inputLink {
@@ -1075,7 +1124,7 @@ private final class MacPeer {
             }
             guard let (w, h) = geometry else { throw invalid }
             // Drop late old-canvas events before checking their coordinates against the new size.
-            guard allowInput, resize == .idle else {
+            guard allowInput, !needsResumeAck, resize == .idle else {
                 if ["move_abs", "pointer_button", "pointer_wheel", "move", "wheel", "button", "key", "text"]
                     .contains(r.type) { return }
                 throw invalid
@@ -1139,6 +1188,7 @@ private final class MacPeer {
         if fileBrowser { result.append("files-v2") }
         if stage == .stream {
             result.append("reconfigure")
+            if allowDisplayPause { result.append(PCDisplayPause.capability) }
             if advertisedVideo { result.append("h264") }
             if offersDisplayPhase { result.append(OfficeWire.displayPhaseCapability) }
         }
@@ -1173,6 +1223,66 @@ private final class MacPeer {
         guard active === current else { return false }
         send(fields)
         return active === current
+    }
+
+    private func changeDisplayPause(_ paused: Bool) throws {
+        guard let current = active, resumeFence == nil else { throw MacHostIdentity.Failure.protocolError }
+        if paused == displayPaused {
+            send(["type": "display_paused", "paused": paused])
+            return
+        }
+        if !paused {
+            // A primary message cannot order the independent input stream.
+            // Complete a fence before opening the new picture to input.
+            if let inputLink {
+                let token = UUID().uuidString
+                resumeFence = token
+                timeout(15)
+                sideMessage("ping", to: inputLink, fence: token)
+            } else { resumeDisplay() }
+            return
+        }
+        displayPaused = true
+        needsResumeAck = true
+        idleTimer?.cancel()
+        pacingTimer?.cancel()
+        work?.cancel()
+        if resize != .idle {
+            resize = .idle
+            event(.resizing(false))
+        }
+        lastRepairInterruption = nil
+        metrics.feedback.discardPending()
+        frames = MacFrameWindow(rateKbps: rateKbps, sequence: frames.sequence,
+                                pipelineVideo: split.enabled, pcTiles: dictionary && !regions, cadence: cadence)
+        encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy,
+                                  dictionary: dictionary, regions: regions, cadence: cadence)
+        pauseChanged(true)
+        guard active === current, stage == .stream else { return }
+        timeout(15)
+        send(["type": "display_paused", "paused": true])
+        pauseWatch = Task { [weak self, weak current] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard let self, let current, self.active === current, self.stage == .stream,
+                      self.displayPaused else { return }
+                self.awaitingPausePong = true
+                self.send(["type": "ping"])
+            }
+        }
+    }
+
+    private func resumeDisplay() {
+        guard displayPaused, let current = active else { return }
+        pauseWatch?.cancel()
+        pauseWatch = nil
+        awaitingPausePong = false
+        displayPaused = false
+        pauseChanged(false)
+        guard active === current, stage == .stream else { return }
+        timeout(15)
+        send(["type": "display_paused", "paused": false])
+        nextFrame()
     }
 
     private func startController() {
@@ -1226,15 +1336,21 @@ private final class MacPeer {
     }
 
     private func nextFrame() {
-        guard let current = active, stage == .stream, !waitingForInput, work == nil, frames.canSample else { return }
+        guard let current = active, stage == .stream, !displayPaused, !waitingForInput, work == nil, frames.canSample else { return }
         work = Task { [weak self] in
             guard let self else { return }
             // An ACK may arrive while capture or the encoder is suspended. There must
             // only ever be one sampler, including across a rapid disconnect/reconnect.
-            defer { if self.active === current { self.work = nil } }
+            defer {
+                if self.active === current {
+                    self.work = nil
+                    // A rapid resume can race cancellation of a suspended capture.
+                    if Task.isCancelled && !self.displayPaused { self.nextFrame() }
+                }
+            }
             do {
                 var nextPing = ProcessInfo.processInfo.systemUptime + 3
-                while self.active === current, self.stage == .stream, !self.waitingForInput, self.frames.canSample {
+                while self.active === current, self.stage == .stream, !self.displayPaused, !self.waitingForInput, self.frames.canSample {
                     try Task.checkCancellation()
                     let now = ProcessInfo.processInfo.systemUptime
                     let remaining = self.frames.remaining(at: now)

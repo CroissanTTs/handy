@@ -29,6 +29,7 @@ public struct PCMobileStage: Equatable {
     }
 
     public static let signal = CGRect(x: 12, y: 10, width: 48, height: 48)
+    public static let sessions = CGRect(x: signal.maxX + 8, y: signal.minY, width: 56, height: signal.height)
 
     public static func isTablet(_ size: CGSize) -> Bool { size.width >= 736 && size.height >= 520 }
 

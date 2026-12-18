@@ -726,10 +726,17 @@ class Measurements(unittest.TestCase):
 
     def test_hidden_link_requires_the_same_saved_host_and_correct_visible_replies(self):
         from hidden import check_evidence
-        host = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0, ack=[[1, 5]])
+        host = dict(reviews=1, pairs=1, streams=3, texts=3, clicks=3, incorrect=0, ack=[[1, 5]],
+                    pauses=2, resumes=2, paused_samples=0)
         client = dict(case='phone', runtime='hidden-catalyst', split=True, pinned=True, resumed=True, background=True,
                       sizes=[[402, 778], [750, 382]], colors=[2, 0, 0, 0, 1, 1, 0])
         client['platform'] = 'macos'
+        client['displayPause'] = True
+        for changes in (dict(pauses=0, resumes=0), dict(resumes=1), dict(paused_samples=1)):
+            with self.assertRaises(ValueError):
+                check_evidence('phone', dict(host, **changes), client, 7)
+        with self.assertRaises(ValueError):
+            check_evidence('phone', host, dict(client, displayPause=False), 7)
         check_evidence('phone', host, client, 7)
         with self.assertRaises(ValueError):
             check_evidence('phone', host, dict(client, background=False), 7)

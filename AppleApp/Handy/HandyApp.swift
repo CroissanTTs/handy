@@ -18,6 +18,7 @@ struct HandyApp: App {
         Window("Handy · Mac", id: "desktop") {
             MacMainWindow(menu: menuBar)
         }.defaultSize(width: 960, height: 640)
+        .commands { HandyWindowCommands() }
         MenuBarExtra {
             MacMenuCommands(menu: menuBar)
         } label: {
@@ -152,6 +153,7 @@ extension View {
 /// or a short interruption of focus does not mean the user ended the session.
 struct MobileSessionLifecycle: ViewModifier {
     let remote: Remote
+    var workspace: ControllerWorkspace? = nil
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
 
@@ -165,33 +167,57 @@ struct MobileSessionLifecycle: ViewModifier {
                         .accessibilityHidden(true)
                 }
             }
-            .onAppear { remote.sceneChanged(phase) }
-            .onChange(of: phase) { remote.sceneChanged($0) }
+            .onAppear { changed(phase) }
+            .onChange(of: phase, perform: changed)
             .onDisappear { remote.sceneActivity(false) }
+    }
+
+    private func changed(_ value: ScenePhase) {
+        if let workspace { workspace.sceneChanged(value) }
+        else { remote.sceneChanged(value) }
     }
 }
 #endif
 
 struct Home: View {
-    @StateObject private var remote: Remote
+    @StateObject private var workspace: ControllerWorkspace
+    private let controllerOnly: Bool
+
+    #if HANDY_ENTRY_CHECK
+    init(rendering workspace: ControllerWorkspace) {
+        _workspace = StateObject(wrappedValue: workspace)
+        controllerOnly = false
+    }
+    #endif
+
+    init(controllerOnly: Bool = false, preferences: UserDefaults = .standard) {
+        _workspace = StateObject(wrappedValue: ControllerWorkspace(initial: Remote(preferences: preferences)))
+        self.controllerOnly = controllerOnly
+    }
+
+    var body: some View {
+        WorkspacePage(filePage: workspace.filePage, workspace: workspace, remote: workspace.current.remote,
+                      controllerOnly: controllerOnly)
+            .environment(\.handySessions, workspace)
+    }
+}
+
+private struct WorkspacePage: View {
+    @ObservedObject var filePage: Remote
+    @ObservedObject var workspace: ControllerWorkspace
+    @ObservedObject var remote: Remote
+    @ObservedObject private var names = DeviceNameBook.shared
     #if os(macOS)
     @Environment(\.handyMenuBar) private var receiverMenu
     #endif
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.scenePhase) private var phase
-    private let controllerOnly: Bool
+    let controllerOnly: Bool
     @State private var forget = false
-    @State private var adding = false
     @State private var guestScope = Remote.GuestScope.view
     @State private var selectedGuest = false
     @State private var trial: Remote.Trial?
-    @State private var panel: ComputerPanel?
-
-    init(controllerOnly: Bool = false, preferences: UserDefaults = .standard) {
-        _remote = StateObject(wrappedValue: Remote(preferences: preferences))
-        self.controllerOnly = controllerOnly
-    }
 
     var body: some View {
         // Keep lifecycle handlers attached while switching between desktop and connection form.
@@ -201,8 +227,9 @@ struct Home: View {
                 client
             } else if #available(macOS 14, *) {
                 MacHome(connected: remote.ready, session: receiverMenu?.sharing, tools: remote.busy ? nil : ComputerTools(
-                    files: remote.selectedHost == nil ? nil : { remote.connect(files: true) },
-                    shortcuts: { panel = .shortcuts }, settings: { panel = .settings }
+                    files: workspace.showFiles, shortcuts: { workspace.panel = .shortcuts },
+                    settings: { workspace.panel = .settings }, browsingFiles: workspace.showingFiles,
+                    devices: workspace.showDevices
                 )) { client }
             } else {
                 VStack(spacing: 0) {
@@ -218,14 +245,26 @@ struct Home: View {
             client
             #endif
         }
-        .handyWorkspace(item: $panel) { page in
-            ComputerPanelContent(page: page, remote: remote, close: { panel = nil })
+        .handyWorkspace(item: $workspace.panel) { page in
+            ComputerPanelContent(page: page, remote: workspace.settingsRemote, close: { workspace.panel = nil })
         }
-        .sheet(isPresented: $adding) {
+        .onChange(of: workspace.current.id) { _ in
+            selectedGuest = false
+            guestScope = .view
+            forget = false
+            trial = nil
+        }
+        .sheet(isPresented: $workspace.adding) {
             DeviceSetup(use: remote.useInvitation, select: remote.useNearby)
         }
+        .handyWorkspace(item: $filePage.fileTarget) { target in
+            FileBrowser(target: target, deviceName: filePage.deviceLabel(target.address)) {
+                guard filePage.fileTarget?.id == target.id else { return }
+                filePage.fileTarget = nil
+            }
+        }
         .handyWorkspace(item: $remote.fileTarget) { target in
-            FileBrowser(target: target) {
+            FileBrowser(target: target, deviceName: remote.deviceLabel(target.address)) {
                 guard remote.fileTarget?.id == target.id else { return }
                 remote.fileTarget = nil
             }
@@ -237,47 +276,77 @@ struct Home: View {
             }
         }
         #if os(macOS)
-        .background { RemoteWindowBinding(remote: remote).frame(width: 0, height: 0) }
-        .navigationTitle(remote.busy ? "Handy · \(remote.address)" : (controllerOnly ? "连接电脑" : "Handy · Mac"))
+        .background { RemoteWindowBinding(remote: remote, workspace: workspace).frame(width: 1, height: 1) }
+        .navigationTitle(remote.busy ? "Handy · \(workspace.name(workspace.current))" :
+                            (workspace.showingFiles ? "文件传输" : controllerOnly ? "连接电脑" : "Handy · Mac"))
+        .focusedSceneObject(workspace)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(action: workspace.showSettings) {
+                    Label("设置", systemImage: "gearshape").labelStyle(.iconOnly)
+                }
+                .help("连接设置  ⌘,")
+                .disabled(remote.actionToken != nil || workspace.panel != nil || workspace.adding ||
+                          remote.fileTarget != nil || filePage.fileTarget != nil)
+                .accessibilityIdentifier("home.windowSettings")
+            }
+        }
         .onChange(of: phase) { value in
-            // A hidden Mac window or tab is still a live desktop.
             if value != .active { remote.releaseInputs() }
+            workspace.windowActivity(value == .active && workspace.window?.isKeyWindow == true)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            remote.clearComparisonSummary()
-            remote.disconnect()
+            workspace.closeAll()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
-            remote.clearComparisonSummary()
-            if remote.busy || remote.fileTarget != nil { remote.disconnect("电脑进入睡眠，连接结束") }
+            workspace.closeAll("电脑进入睡眠，连接结束")
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in
-            remote.clearComparisonSummary()
-            if remote.busy || remote.fileTarget != nil { remote.disconnect("用户已切换，连接结束") }
+            workspace.closeAll("用户已切换，连接结束")
         }
         #else
-        .modifier(MobileSessionLifecycle(remote: remote))
+        .modifier(MobileSessionLifecycle(remote: remote, workspace: workspace))
         #endif
     }
 
     @ViewBuilder private var client: some View {
+        VStack(spacing: 0) {
+            #if os(macOS)
+            if !workspace.tabs.isEmpty && !workspace.showingFiles {
+                SessionStrip(workspace: workspace).disabled(!workspace.canSwitch)
+            }
+            #else
+            if !remote.ready && !workspace.tabs.isEmpty && !workspace.showingFiles {
+                SessionStrip(workspace: workspace).disabled(!workspace.canSwitch)
+            }
+            #endif
+            clientPage.id(workspace.current.id)
+        }
+    }
+
+    @ViewBuilder private var clientPage: some View {
         if remote.ready {
             Desktop(remote: remote)
         } else if remote.busy {
             HandyNavigation {
                 Form {
-                    Section("电脑地址") {
-                        Label(remote.address, systemImage: "desktopcomputer").privacySensitive()
+                    Section("正在连接") {
+                        Label(remote.deviceLabel(), systemImage: "desktopcomputer").privacySensitive()
+                        if remote.code != nil || remote.certificateChange != nil {
+                            Text(verbatim: remote.address).font(.caption).foregroundStyle(.secondary).privacySensitive()
+                        } else {
+                            DisclosureGroup("连接地址") { Text(verbatim: remote.address).privacySensitive() }
+                        }
                     }
                     Section("连接状态") { connectionStatus }
                 }
                 .handyForm().background(palette.canvas)
                 .tint(palette.accent)
-                .navigationTitle("Handy · \(remote.address)")
+                .navigationTitle("Handy · \(remote.deviceLabel())")
             }
         } else {
-            ComputerHome(remote: remote, panel: $panel, forget: $forget,
-                         add: { adding = true }, open: openDesktop) {
+            ComputerHome(remote: remote, panel: $workspace.panel, forget: $forget, browsingFiles: workspace.showingFiles,
+                         add: workspace.newTab, open: openDesktop) {
                 connectionStatus
             }
             .confirmationDialog("请先核实对方身份。下次连接需重新配对。", isPresented: $forget) {
@@ -289,6 +358,8 @@ struct Home: View {
     // Opening a saved row does not silently create duplicate Mac sessions.
     private func openDesktop() {
         guard !remote.busy, remote.fileTarget == nil else { return }
+        if remote.invitation == nil, let host = remote.selectedHost,
+           workspace.openExisting(host, mode: remote.mode) { return }
         #if os(macOS)
         if remote.mode == .desktop, remote.invitation == nil,
            let host = remote.selectedHost, RemoteWindowLink.focusDesktop(host: host, from: remote) { return }
@@ -439,9 +510,14 @@ struct Home: View {
 #if os(macOS)
 private struct RemoteWindowBinding: NSViewRepresentable {
     let remote: Remote
+    let workspace: ControllerWorkspace
     @Environment(\.handyMenuBar) private var menuBar
-    func makeNSView(context: Context) -> RemoteWindowLink { RemoteWindowLink(remote: remote, menuBar: menuBar) }
-    func updateNSView(_ view: RemoteWindowLink, context: Context) {}
+    func makeNSView(context: Context) -> RemoteWindowLink {
+        RemoteWindowLink(remote: remote, menuBar: menuBar, workspace: workspace)
+    }
+    func updateNSView(_ view: RemoteWindowLink, context: Context) {
+        view.bind(remote, menuBar: menuBar, workspace: workspace)
+    }
 }
 
 /// Listen only to the exact window containing this Home. The weak list is used
@@ -452,14 +528,28 @@ final class RemoteWindowLink: NSView {
 
     private weak var menuBar: MacMenuBar?
 
-    init(remote: Remote, menuBar: MacMenuBar? = nil) {
+    private weak var workspace: ControllerWorkspace?
+
+    init(remote: Remote, menuBar: MacMenuBar? = nil, workspace: ControllerWorkspace? = nil) {
         self.remote = remote
         self.menuBar = menuBar
+        self.workspace = workspace
         super.init(frame: .zero)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func bind(_ target: Remote, menuBar: MacMenuBar?, workspace: ControllerWorkspace) {
+        if let owner = window {
+            if remote !== target && remote?.controllerWindow === owner { remote?.controllerWindow = nil }
+            target.controllerWindow = owner
+            workspace.window = owner
+        }
+        self.remote = target
+        self.menuBar = menuBar
+        self.workspace = workspace
+    }
 
     override func viewWillMove(toWindow next: NSWindow?) {
         if window !== next {
@@ -471,11 +561,11 @@ final class RemoteWindowLink: NSView {
                 for name in names {
                     NotificationCenter.default.removeObserver(self, name: name, object: previous)
                 }
-                menuBar?.detach(previous)
                 if remote?.controllerWindow === previous { remote?.controllerWindow = nil }
+                if workspace?.window === previous { workspace?.window = nil }
             }
             if let window = next {
-                menuBar?.attach(window)
+                workspace?.window = window
                 remote?.controllerWindow = window
                 Self.links.add(self)
                 for name in names {
@@ -488,21 +578,30 @@ final class RemoteWindowLink: NSView {
     }
 
     @objc private func changed(_ note: Notification) {
-        guard let remote, let owner = note.object as? NSWindow,
+        guard let remote = workspace?.current.remote ?? remote, let owner = note.object as? NSWindow,
               owner === window, remote.controllerWindow === owner else { return }
         switch note.name {
         case NSWindow.didBecomeKeyNotification:
             menuBar?.becameKey(owner)
-            remote.refreshSavedHosts()
-        case NSWindow.didResignKeyNotification, NSWindow.willEnterFullScreenNotification,
+            if let workspace { workspace.windowActivity(true) }
+            else { remote.refreshSavedHosts() }
+        case NSWindow.didResignKeyNotification:
+            if let workspace { workspace.windowActivity(false) }
+            else { remote.releaseInputs() }
+        case NSWindow.willEnterFullScreenNotification,
              NSWindow.willExitFullScreenNotification:
             remote.releaseInputs()
         case NSWindow.willCloseNotification:
             menuBar?.detach(owner)
             remote.controllerWindow = nil
             Self.links.remove(self)
-            remote.clearComparisonSummary()
-            remote.disconnect()
+            if let workspace {
+                workspace.window = nil
+                workspace.closeAll()
+            } else {
+                remote.clearComparisonSummary()
+                remote.disconnect()
+            }
         default: break
         }
     }
@@ -511,9 +610,16 @@ final class RemoteWindowLink: NSView {
     /// destination. A new QR pairing must always verify its own fingerprint.
     static func focusDesktop(host: String, from current: Remote) -> Bool {
         for link in links.allObjects {
+            guard let window = link.window, current.controllerWindow !== window else { continue }
+            if let workspace = link.workspace, workspace.canSwitch,
+               workspace.openExisting(host, mode: .desktop) {
+                current.releaseInputs()
+                if window.isMiniaturized { window.deminiaturize(nil) }
+                window.makeKeyAndOrderFront(nil)
+                return true
+            }
             guard let target = link.remote, target !== current, target.ready, target.mode == .desktop,
-                  !target.isTemporary, target.selectedHost == host, let window = link.window,
-                  target.controllerWindow === window else { continue }
+                  target.savesBinding, target.selectedHost == host, target.controllerWindow === window else { continue }
             current.releaseInputs()
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
@@ -552,12 +658,14 @@ final class RemoteWindowLink: NSView {
 }
 
 private struct ControllerMenu: View {
+    @Environment(\.handySessions) private var workspace
     @Environment(\.openWindow) private var openWindow
     @State private var tileHelp = false
     let remote: Remote
     var body: some View {
         Menu {
-            Button("连接另一台电脑…") {
+            if let workspace { SessionMenuContents(workspace: workspace) }
+            Button("新建独立连接窗口…") {
                 remote.releaseInputs()
                 openWindow(id: "controller", value: UUID())
             }
@@ -567,7 +675,7 @@ private struct ControllerMenu: View {
         } label: {
             Label("电脑", systemImage: "rectangle.on.rectangle")
         }
-        .help("在新窗口连接其他电脑，或并排显示各个远程桌面")
+        .help("切换会话、连接其他电脑或并排查看窗口")
         .accessibilityIdentifier("desktop.connections")
         .alert("暂时无法并排显示", isPresented: $tileHelp) {
             Button("知道了", role: .cancel) {}
@@ -1224,6 +1332,7 @@ private struct LiveDesktop: View {
 }
 
 struct Desktop: View {
+    @Environment(\.handySessions) private var workspace
     #if os(iOS)
     @State private var controlsMounted = false
     private var showTools: Bool { controlsMounted || !remote.mode.displays }
@@ -1302,7 +1411,10 @@ struct Desktop: View {
 
     private func desktop(stage: PCMobileStage?) -> some View {
         let portrait = stage?.portrait
-        let signal = stage?.floating == true ? PCMobileStage.signal : nil
+        // Both floating buttons own their contacts, including the gap. A
+        // missed tap on the session switcher must not click the remote PC.
+        let controls = workspace == nil ? PCMobileStage.signal : PCMobileStage.signal.union(PCMobileStage.sessions)
+        let signal = stage?.floating == true ? controls : nil
         return ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
                 LiveDesktop(frames: remote.displayFrames, stretch: stretch, zoom: remote.desktopZoom,
@@ -1421,7 +1533,7 @@ struct Desktop: View {
                         .measuredForLayoutCheck("header.status")
                         Divider().frame(height: 14)
                     }
-                    Text(verbatim: remote.address)
+                    Text(verbatim: remote.deviceLabel())
                         .font(.caption.bold()).lineLimit(1).truncationMode(.middle)
                         .frame(maxWidth: 275, alignment: .trailing).privacySensitive()
                         .measuredForLayoutCheck("header.target")
@@ -1710,7 +1822,7 @@ struct Desktop: View {
     }
 
     @ViewBuilder private var draftEditor: some View {
-        let target = "发送至 \(remote.address)"
+        let target = "发送至 \(remote.deviceLabel())"
         if #available(iOS 16, macCatalyst 16, *), !HandyLayout.exerciseIOS15 {
             TextField(target, text: $draft, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(1...3)

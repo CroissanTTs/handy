@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct FileBrowser: View {
     let address: String
+    let deviceName: String
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var model: FileBrowserModel
     @State private var picking = false
@@ -18,9 +19,10 @@ struct FileBrowser: View {
 
     private let close: (() -> Void)?
 
-    init(target: FileTarget, close: (() -> Void)? = nil) {
+    init(target: FileTarget, deviceName: String? = nil, close: (() -> Void)? = nil) {
         self.close = close
         address = target.address
+        self.deviceName = deviceName ?? "文件传输"
         model = target.model
     }
 
@@ -189,8 +191,15 @@ struct FileBrowser: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(address, systemImage: "desktopcomputer")
-                    .font(.headline).lineLimit(1).truncationMode(.middle)
+                Menu {
+                    Text(verbatim: address).privacySensitive()
+                } label: {
+                    Label(deviceName, systemImage: "desktopcomputer")
+                        .font(.headline).lineLimit(1).truncationMode(.middle).privacySensitive()
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text("查看设备地址，") + Text(verbatim: deviceName))
+                .accessibilityIdentifier("files.device")
                 Spacer(minLength: 0)
                 if let report = model.report, !model.selecting {
                     Button { review = FileReview(token: model.pickerToken, kind: .results(report)) } label: {

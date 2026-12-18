@@ -23,10 +23,8 @@ protocol DesktopInputLink: AnyObject {
     func requestDisplayStrategy(_ value: PCStrategy) -> Bool
     func releaseInputs()
     func resumeInput()
-    #if os(iOS)
     func enterBackground()
     func enterForeground()
-    #endif
     func stop()
 }
 
@@ -288,37 +286,68 @@ final class Remote: ObservableObject {
     var inputGeneration: UUID { routing.generation }
     var actionToken: UUID? { routing.actionToken }
     var actionPage: RemoteActionPage { routing.actionPage }
+    /// Page selection, application activity and file overlays are independent
+    /// reasons to suspend. Clearing just one must never reactivate a hidden tab.
+    private var selectedPage = true
+    private var obscured = false
+    private var inactiveWindow = false
+    @Published private var backgrounded = false
+    var isParked: Bool { backgrounded }
+    var canKeepTab: Bool { busy && session != nil && !fileIntent && check == nil }
+
+    func selectPage(_ selected: Bool) {
+        selectedPage = selected
+        updateDisplayActivity()
+    }
+
+    func setObscured(_ value: Bool) {
+        obscured = value
+        updateDisplayActivity()
+    }
+
+    private func updateDisplayActivity() {
+        let park = !selectedPage || inactiveWindow || obscured || (busy && fileTarget != nil)
+        guard backgrounded != park else { return }
+        backgrounded = park
+        if park {
+            releaseInputs()
+            session?.enterBackground()
+        } else if pending != nil {
+            finishApproval()
+        } else {
+            session?.enterForeground()
+            resumeVerifiedSession()
+        }
+    }
+
     #if os(macOS)
     weak var controllerWindow: NSWindow?
     private var foreground: Bool {
-        guard let window = controllerWindow else { return false }
+        guard !backgrounded, let window = controllerWindow else { return false }
         return window.isKeyWindow && window.attachedSheet == nil
+    }
+
+    func windowActivity(_ active: Bool) {
+        inactiveWindow = !active
+        updateDisplayActivity()
+        if active { refreshSavedHosts() }
     }
     #else
     private var foreground = false
-    private var backgrounded = false
 
-    /// Inactive also includes short system prompts and multitasking transitions.
-    /// Only background parks the stream. Never replay file, clipboard or text jobs.
     func sceneChanged(_ phase: ScenePhase) {
         sceneActivity(phase == .active)
         switch phase {
-        case .background where !backgrounded:
-            backgrounded = true
-            fileTarget = nil
+        case .background:
+            inactiveWindow = true
             if check != nil || fileIntent {
                 disconnect("已暂停，请回到前台后重新开始此操作")
-            } else {
-                session?.enterBackground()
             }
-        case .active where backgrounded:
-            backgrounded = false
-            if pending != nil {
-                finishApproval()
-            } else {
-                session?.enterForeground()
-                resumeVerifiedSession()
-            }
+            updateDisplayActivity()
+            fileTarget = nil
+        case .active:
+            inactiveWindow = false
+            updateDisplayActivity()
         default: break
         }
     }
@@ -337,12 +366,12 @@ final class Remote: ObservableObject {
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
     private var supportsInput: Bool { ready && !waitingForDisplay && mode != .view && features?.input == true }
     var typingDirectly: Bool { routing.directMode != nil }
-    private var interactive: Bool { supportsInput && !inputPaused && !adjustingZoom }
+    private var interactive: Bool { !backgrounded && supportsInput && !inputPaused && !adjustingZoom }
     var usingFullPad: Bool { routing.fullPad }
     var showingShortcuts: Bool { routing.shortcutMode != nil }
     private var normalControls: Bool { !typingDirectly && !usingFullPad && !showingShortcuts }
     var canInput: Bool { interactive && normalControls }
-    private var currentTarget: Bool { foreground && fileTarget == nil && target == address && session != nil }
+    private var currentTarget: Bool { !backgrounded && foreground && fileTarget == nil && target == address && session != nil }
     private var acceptsInput: Bool { canInput && currentTarget }
     #if os(macOS)
     func canFocusDesktop(generation: UUID, mode expected: PCMode = .desktop) -> Bool {
@@ -442,6 +471,7 @@ final class Remote: ObservableObject {
             // End file access immediately, before the sheet's dismissal animation.
             if fileTarget?.id != newValue?.id { fileTarget?.model.close() }
         }
+        didSet { updateDisplayActivity() }
     }
     private(set) var fileIntent = false
     @Published private var retryPairing: (host: String, pin: String, key: Data)?
@@ -470,8 +500,9 @@ final class Remote: ObservableObject {
     }
     private var session: (any DesktopInputLink)?
     #if HANDY_ENTRY_CHECK
-    func attachFixture(_ sink: any DesktopInputLink) {
-        address = "simulator.invalid"
+    func attachFixture(_ sink: any DesktopInputLink, host: String = "simulator.invalid") {
+        precondition(host.hasSuffix(".invalid"))
+        address = host
         target = address
         session = sink
         #if os(iOS)
@@ -497,6 +528,9 @@ final class Remote: ObservableObject {
     // Only the current recovery interval may keep local zoom. Do not hold a
     // bitmap while disconnected or transfer the crop to another host or size.
     private var recoveryViewport: (width: Int, height: Int, zoom: DesktopZoom)?
+    // Do not retain a bitmap for a paused display. Restore the local crop
+    // only for the same connection and an unchanged source geometry.
+    private var parkedViewport: (width: Int, height: Int, zoom: DesktopZoom)?
     private let store: ClientDeviceStore.Type
     #if HANDY_ENTRY_CHECK && targetEnvironment(simulator)
     var testNameBook: PCDeviceNames?
@@ -534,6 +568,18 @@ final class Remote: ObservableObject {
         preferredHost = nil
         refreshSavedHosts()
         address = preferredHost ?? devices.first ?? ""
+    }
+
+    /// Create independent form state without reading credentials or carrying
+    /// a QR constraint, guest key, pending approval or live transfer across.
+    func newPage() -> Remote {
+        let page = Remote(store: store, preferences: preferences, port: port, limits: limits)
+        page.mode = mode
+        page.strategy = strategy
+        page.displayRate = displayRate
+        page.autoReconnect = autoReconnect
+        page.recentIllustrations = recentIllustrations
+        return page
     }
 
     /// Windows share only saved addresses. Never overwrite another window's
@@ -918,9 +964,7 @@ final class Remote: ObservableObject {
         #endif
         session = link
         link.start()
-        #if os(iOS)
         if backgrounded { link.enterBackground() }
-        #endif
     }
 
     private func accept(_ event: PCEvent) {
@@ -942,11 +986,20 @@ final class Remote: ObservableObject {
             features = value
         case .metrics(let value): metrics = value
         case .displayPending:
+            if backgrounded, let frame, desktopZoom.scale > 1, !adjustingZoom {
+                parkedViewport = (frame.image.width, frame.image.height, desktopZoom)
+            }
             recoveryViewport = nil
             releaseInputs()
             frame = nil
         case .frame(let picture):
             frame = picture
+            if let view = parkedViewport {
+                parkedViewport = nil
+                if picture.image.width == view.width && picture.image.height == view.height {
+                    desktopZoom = view.zoom
+                }
+            }
             becameReady()
         case .reconnecting(let attempt, let limit, let reason):
             if let frame, desktopZoom.scale > 1, mode.displays, !adjustingZoom {
@@ -986,8 +1039,9 @@ final class Remote: ObservableObject {
     // A matching paired response belongs to the current request only. On
     // iOS wait for the active scene before using Keychain or starting a link.
     private func finishApproval() {
+        guard !backgrounded else { return }
         #if os(iOS)
-        guard foreground, !backgrounded else { return }
+        guard foreground else { return }
         #endif
         guard busy, let pending, let pairingKey, let host = target, code != nil else { return }
         guard pairingKey.publicKey.rawRepresentation == activePublicKey else {
@@ -1108,6 +1162,7 @@ final class Remote: ObservableObject {
         metrics = nil
         recovery = nil
         recoveryViewport = nil
+        parkedViewport = nil
         inputPaused = false
         features = nil
         sessionDevice = nil
@@ -1394,7 +1449,7 @@ final class Remote: ObservableObject {
     // and receiving fresh controls or a new frame. Old callbacks were retired
     // by releaseInputs(). Never resume a guest, a lab trial or a stale route.
     private func resumeVerifiedSession() {
-        guard savesBinding, inputPaused, ready, target == address,
+        guard !backgrounded, savesBinding, inputPaused, ready, target == address,
               activePreference == preference, session != nil else { return }
         #if os(iOS)
         guard !backgrounded, foreground else { return }

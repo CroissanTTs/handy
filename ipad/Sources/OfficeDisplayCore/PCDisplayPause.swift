@@ -1,0 +1,35 @@
+import Foundation
+
+/// One ordered exchange at a time. While a reply is in flight the caller
+/// keeps the current UI intent, then calls request again after confirm.
+struct PCDisplayPause {
+    static let capability = "display-pause-v1"
+    private(set) var paused = false
+    private(set) var pending: Bool?
+    var blocksMedia: Bool { paused || pending != nil }
+
+    mutating func request(_ desired: Bool) -> Bool? {
+        guard pending == nil, desired != paused else { return nil }
+        pending = desired
+        return desired
+    }
+
+    mutating func confirm(_ value: Bool) throws {
+        guard pending == value else { throw OfficeWire.Failure.invalidConfiguration }
+        paused = value
+        pending = nil
+    }
+
+    static func packet(_ paused: Bool, reply: Bool = false) throws -> Data {
+        try OfficeWire.message(["type": reply ? "display_paused" : "display_pause", "paused": paused])
+    }
+
+    static func value(_ data: Data, reply: Bool = false) throws -> Bool {
+        struct Message: Decodable { let type: String, paused: Bool }
+        let message = try JSONDecoder().decode(Message.self, from: data)
+        guard message.type == (reply ? "display_paused" : "display_pause") else {
+            throw OfficeWire.Failure.invalidConfiguration
+        }
+        return message.paused
+    }
+}

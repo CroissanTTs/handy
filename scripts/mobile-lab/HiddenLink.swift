@@ -257,18 +257,34 @@ final class HiddenLink {
         guard reopened.code == nil, reopened.pending == nil, MemoryStore.saved == leaf,
               reopened.features?.macOS == !windows, reopened.features?.splitInput == true,
               reopened.features?.dictionaryTiles == true else { throw LabError.invalid }
+        reopened.zoomFromTouch(savedView, generation: reopened.inputGeneration)
+        guard reopened.desktopZoom == savedView else { throw LabError.invalid }
+        let workspace = ControllerWorkspace(initial: reopened)
+        let savedTab = workspace.current.id
         let previousRoute = reopened.routedInput
         let grant = reopened.inputGeneration
-        reopened.sceneChanged(.inactive)
-        reopened.sceneChanged(.background)
+        let pauses = reopened.features?.canPauseDisplay == true
+        guard windows || pauses else { throw LabError.invalid }
+        let previousFrame = reopened.frame?.sequence
+        workspace.showDevices()
+        guard workspace.current.id != savedTab, workspace.tabs.count == 1,
+              workspace.current.remote !== reopened, reopened.isParked else { throw LabError.invalid }
+        workspace.sceneChanged(.inactive)
+        workspace.sceneChanged(.background)
         previousRoute(.text("stale before background"))
         reopened.input(.text("while in background"))
         try await Task.sleep(nanoseconds: 200_000_000)
-        guard reopened.busy, reopened.ready, reopened.frame != nil, grant != reopened.inputGeneration,
+        guard reopened.busy, reopened.ready, (reopened.frame == nil) == pauses, grant != reopened.inputGeneration,
               !reopened.beginDirectTyping(generation: reopened.inputGeneration) else { throw LabError.invalid }
-        reopened.sceneChanged(.active)
+        workspace.sceneChanged(.active)
+        guard reopened.isParked, !reopened.canInput else { throw LabError.invalid }
+        workspace.select(savedTab)
+        try await wait("resume saved tab", 12) { reopened.canInput && reopened.frame != nil }
         previousRoute(.text("stale after return"))
-        guard reopened.canInput, reopened.recovery == nil, reopened.code == nil else { throw LabError.invalid }
+        guard !reopened.isParked, reopened.recovery == nil, reopened.code == nil,
+              reopened.desktopZoom == savedView,
+              !pauses || reopened.frame?.sequence != previousFrame else { throw LabError.invalid }
+        reopened.zoomFromTouch(DesktopZoom(), generation: reopened.inputGeneration)
         let another = try show(reopened, size: landscape)
         try await marker(1, in: another)
         try await click(1, reopened, in: another)
@@ -277,7 +293,7 @@ final class HiddenLink {
         reopened.disconnect()
         try output(["case": name, "runtime": "hidden-catalyst", "split": true,
                     "platform": windows ? "windows" : "macos", "pinned": true, "resumed": true,
-                    "background": true, "sizes": sizes, "colors": colors],
+                    "background": true, "displayPause": pauses, "sizes": sizes, "colors": colors],
                    to: folder.appendingPathComponent("mobile.json"))
     }
 }

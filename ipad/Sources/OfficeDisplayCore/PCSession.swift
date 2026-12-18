@@ -25,6 +25,7 @@ public struct PCFeatures {
     /// Nil when the host predates capability announcements.
     public let canReconfigure: Bool?
     public let canChangeStrategy: Bool
+    public let canPauseDisplay: Bool
     let displayPhase: Bool
     public let hostKind: PCDeviceKind?
     public let negotiatedDeviceHints: Bool
@@ -34,6 +35,7 @@ public struct PCFeatures {
         guard !dictionary || splitMode != nil, (capabilities?.count ?? 0) <= 64, capabilities?.allSatisfy({ $0.utf8.count <= 64 }) != false
         else { throw OfficeWire.Failure.invalidConfiguration }
         macOS = platform == "macos"
+        canPauseDisplay = (macOS || platform == "windows") && capabilities?.contains(PCDisplayPause.capability) == true
         hostKind = PCDeviceKind.host(platform: platform, hint: deviceKind)
         negotiatedDeviceHints = hints
         splitDesktop = splitMode != nil
@@ -228,6 +230,10 @@ public final class PCSession {
     private var stage = Stage.opening
     private var inBackground = false
     private var parkedRead = false
+    private var supportsDisplayPause = false
+    private var displayPause = PCDisplayPause()
+    private var pauseDeadline: DispatchTime?
+    private var requireBase = false
     private var connection: NWConnection?
     private var split = false
     private var inputTarget: (host: String, port: NWEndpoint.Port, preference: PCPathPreference)?
@@ -385,7 +391,7 @@ public final class PCSession {
     public func input(_ value: PCInput) {
         let submitted = ProcessInfo.processInfo.systemUptime
         queue.async {
-            guard self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
+            guard !self.inBackground, !self.displayPause.blocksMedia, self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
             do {
                 let data = try value.packet(self.mode)
                 guard self.held.record(value) else { return }
@@ -400,7 +406,7 @@ public final class PCSession {
     /// the original request asked for more control than the host approved.
     func requestDisplayRate(_ value: PCDisplayRate, strategy choice: PCStrategy? = nil) {
         queue.async {
-            guard self.stage == .streaming, self.supportsRateChanges,
+            guard self.stage == .streaming, !self.inBackground, !self.displayPause.blocksMedia, self.supportsRateChanges,
                   choice == nil || (self.supportsStrategyChanges && !self.metrics.videoFallback) else { return }
             let strategy = self.metrics.videoFallback ? .office : (choice ?? self.metrics.requestedStrategy ?? self.strategy)
             guard value != self.metrics.requestedRate || strategy != self.metrics.requestedStrategy else { return }
@@ -448,7 +454,7 @@ public final class PCSession {
         queue.async {
             guard self.stage == .streaming else { return }
             self.startSampling()
-            guard self.presentation.accept(sequence, at: accepted) else { return }
+            guard !self.displayPause.blocksMedia, self.presentation.accept(sequence, at: accepted) else { return }
             let publish = self.metrics.feedback.acknowledge(sequence, at: accepted)
             do {
                 self.write(try OfficeWire.displayAck(sequence, refreshUS: self.reportsDisplayPhase ? refreshUS : nil),
@@ -633,13 +639,15 @@ public final class PCSession {
         }
     }
 
-    /// A partially read packet still belongs to this TLS stream. Pause at the next
-    /// packet boundary and let the existing display ACK window apply backpressure.
-    /// Handshakes, expiry, peer refusal and explicit disconnect keep their semantics.
-    func setBackground(_ value: Bool) {
+    /// Never interrupt a partial packet. New hosts stop at the source and
+    /// retain both heartbeats. Legacy hosts rely on the bounded ACK window.
+    func setBackground(_ value: Bool, resuming buffer: PCDisplayBuffer? = nil) {
         queue.async { [weak self] in
             guard let self, self.inBackground != value else { return }
             self.inBackground = value
+            if !value { buffer?.suspend(false) }
+            do { try self.updateDisplayPause() }
+            catch { return self.finish("无法切换画面状态") }
             if !value && self.parkedRead {
                 self.parkedRead = false
                 self.receive()
@@ -647,16 +655,42 @@ public final class PCSession {
         }
     }
 
+    private func updateDisplayPause() throws {
+        guard supportsDisplayPause, stage == .streaming,
+              let desired = displayPause.request(inBackground) else { return }
+        if desired {
+            try invalidateDisplay()
+            mediaStream.discardDisplay()
+            firstFrameDeadline = nil
+            repairDeadline = nil
+            requireBase = true
+        }
+        let limit = DispatchTime.now() + .seconds(15)
+        pauseDeadline = limit
+        deadline?.schedule(deadline: limit)
+        write(try PCDisplayPause.packet(desired))
+    }
+
+    private func acceptDisplayPause(_ data: Data) throws {
+        guard supportsDisplayPause else { throw OfficeWire.Failure.invalidConfiguration }
+        let paused = try PCDisplayPause.value(data, reply: true)
+        try displayPause.confirm(paused)
+        pauseDeadline = nil
+        firstMediaHeader = nil
+        if !paused { firstFrameDeadline = .now() + .seconds(limits.firstFrame) }
+        try updateDisplayPause()
+    }
+
     private func receive() {
         guard stage != .ended, stage != .closing, stage != .binding else { return }
-        if inBackground && stage == .streaming && mode.displays {
+        if inBackground && !supportsDisplayPause && stage == .streaming && mode.displays {
             parkedRead = true
             deadline?.schedule(deadline: .distantFuture)
             return
         }
         let timeout = stage == .approval ? limits.approval : (stage == .hello ? 10 : 35)
         let cutoff = min(firstFrameDeadline ?? .distantFuture, repairDeadline ?? .distantFuture)
-        deadline?.schedule(deadline: min(cutoff, .now() + .seconds(timeout)))
+        deadline?.schedule(deadline: min(cutoff, pauseDeadline ?? .distantFuture, .now() + .seconds(timeout)))
         read(5) { session, prefix in
             let header = try OfficeWire.header(prefix)
             let media = header.kind != .json
@@ -698,6 +732,7 @@ public final class PCSession {
         supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
         supportsStrategyChanges = supportsRateChanges && features.canChangeStrategy
         reportsDisplayPhase = features.displayPhase
+        supportsDisplayPause = mode.displays && features.canPauseDisplay
         event(.features(features))
         stage = .state
         reached(mode.displays ? .firstFrame : .controls)
@@ -856,13 +891,14 @@ public final class PCSession {
         case (.state, "state"), (.streaming, "state"):
             guard value.display == mode.displays else { throw invalid }
             let updated = try size()
-            if mode.displays, let geometry, geometry != updated {
+            if mode.displays, !displayPause.blocksMedia, let geometry, geometry != updated {
                 try invalidateDisplay()
                 // A stream of pings or repeated changes must not hide a missing replacement.
                 if firstFrameDeadline == nil { firstFrameDeadline = .now() + .seconds(limits.firstFrame) }
             }
             geometry = updated
             stage = .streaming
+            try updateDisplayPause()
             startSampling()
             if !mode.displays {
                 interactive = true
@@ -872,6 +908,7 @@ public final class PCSession {
                 names?.ready()
                 report()
             }
+        case (.streaming, "display_paused"): try acceptDisplayPause(data)
         case (.streaming, "ping"): write(try OfficeWire.pong())
         case (.streaming, "keepalive"): break
         case (.streaming, "status"):
@@ -894,6 +931,20 @@ public final class PCSession {
     private func media(_ kind: OfficeWire.Kind, _ data: Data) throws {
         guard stage == .streaming, mode.displays, let geometry else {
             throw OfficeWire.Failure.invalidConfiguration
+        }
+        if displayPause.blocksMedia {
+            // Only bytes ordered before the pause confirmation may still be
+            // in flight. A confirmed idle stream must carry no more media.
+            guard !displayPause.paused else { throw OfficeWire.Failure.invalidConfiguration }
+            firstMediaHeader = nil
+            return
+        }
+        if requireBase {
+            guard data.first == 1,
+                  kind == .visual || (data.dropFirst().first ?? 0) & 1 == 1 else {
+                throw PCDecoder.Failure.header
+            }
+            requireBase = false
         }
         let began = ProcessInfo.processInfo.systemUptime
         let frame: PCFrame

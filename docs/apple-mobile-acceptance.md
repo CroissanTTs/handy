@@ -1,5 +1,14 @@
 # iPhone、iPad 连接 Mac 的验收对照
 
+### 构建 59 的多设备和文件
+
+在 [iPad 连接 Mac](collaboration/handy-device-check.html#apple59-pad)、[iPhone 连接 Mac](collaboration/handy-device-check.html#apple59-phone)、[iPad 连接 Windows](collaboration/handy-device-check.html#apple59-padpc) 或 [iPhone 连接 Windows](collaboration/handy-device-check.html#apple59-phonepc) 按实际构建记录。若设备保留旧安装，请使用 [iPad 55 连接 Mac 59](collaboration/handy-device-check.html#apple55mac59-pad) 或 [iPad 59 连接 Mac 58](collaboration/handy-device-check.html#apple59mac58-pad) 等对应组合。
+
+1. 在 iOS 或 iPadOS 15 及以上，打开两个已授权的测试设备。iPad 点信号旁的设备数，手机用「更多」。交替切换、横竖屏旋转，再回主屏幕一次。检查旧手势与按键不能跨设备，原有缩放只在相同分辨率恢复。
+2. 两台 Mac 59 都运行测试画面。A 在后台停留超过 15 秒，B 继续变化。核对 A 暂停确认后无画面，恢复无需重配或重建连接。记录断网、系统挂起、撤权和旧版兼容路径的实际情况。
+3. 在首页选 A，从全局文件入口搜索并打开 B。只用测试目录，确认关闭后仍在文件设备列表，返回首页仍选 A。再从 A 的设备菜单直接打开 A 的文件，确认只读范围不变。重名设备通过序号和地址详情区分。
+4. 继续以下配对、输入和性能检查。填表时选 59 及实际对端版本，旧数据不能代替本轮结果。
+
 ### 构建 58 的配对与恢复
 
 按实际版本选择 [iPad 连接 Mac](collaboration/handy-device-check.html#apple58-pad)、[iPhone 连接 Mac](collaboration/handy-device-check.html#apple58-phone)、[iPad 连接 Windows](collaboration/handy-device-check.html#apple58-padpc) 或 [iPhone 连接 Windows](collaboration/handy-device-check.html#apple58-phonepc)。移动端仍为 55 可记录 [Mac 56](collaboration/handy-device-check.html#apple55mac56-pad) 或 [Mac 58](collaboration/handy-device-check.html#apple55mac58-pad)。请在被控电脑本地打开 [左右键检查](collaboration/handy-keyboard-check.html)，选择平台，进入检查后再从移动端按键。系统拦截、未接外设或左右键无法区分时，保留未测并说明原因。

@@ -94,10 +94,13 @@ final class MacMenuBar: ObservableObject {
         if primary === window && tucked { tucked = false }
     }
 
-    func tuck() {
-        guard let window, !tucked, window.attachedSheet == nil, state != .review else { return }
+    @discardableResult
+    func tuck() -> Bool {
+        guard let window, window.attachedSheet == nil, state != .review else { return false }
+        if tucked && !window.isVisible { return true }
         tucked = true
         window.orderOut(nil)
+        return true
     }
 
     @discardableResult
@@ -144,23 +147,88 @@ extension EnvironmentValues {
     }
 }
 
+// Attach at the main window itself. A zero-sized child in a changing
+// navigation hierarchy is not a reliable lifetime anchor for a toolbar item.
+private struct MainWindowAnchor: NSViewRepresentable {
+    let menu: MacMenuBar
+    final class Anchor: NSView {
+        weak var tray: MacMenuBar?
+        override func viewWillMove(toWindow next: NSWindow?) {
+            if let window, window !== next { tray?.detach(window) }
+            super.viewWillMove(toWindow: next)
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { tray?.attach(window) }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context: Context) -> Anchor {
+        let view = Anchor(frame: .zero)
+        view.tray = menu
+        return view
+    }
+    func updateNSView(_ view: Anchor, context: Context) {
+        if let window = view.window, view.tray !== menu { view.tray?.detach(window) }
+        view.tray = menu
+        if let window = view.window { menu.attach(window) }
+    }
+}
+
 struct MacMainWindow: View {
     @ObservedObject var menu: MacMenuBar
+    var preferences: UserDefaults = .standard
+    @State private var tuckError = false
 
     var body: some View {
-        Home()
+        Home(preferences: preferences)
             .environment(\.handyMenuBar, menu)
             .frame(minWidth: 600, minHeight: 490)
+            .background { MainWindowAnchor(menu: menu).frame(width: 1, height: 1) }
+            .alert("暂时无法收起", isPresented: $tuckError) {
+                Button("知道了", role: .cancel) {}
+            } message: { Text("请先关闭弹窗或处理连接请求。") }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { menu.tuck() } label: {
-                        Label("收起到菜单栏", systemImage: "arrow.up.right.square")
+                    Button { tuckError = !menu.tuck() } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "menubar.arrow.up.rectangle")
+                            Text("收起到菜单栏")
+                        }.fixedSize()
                     }
-                    .disabled(menu.state == .review)
-                    .help("收起到右上角菜单栏，保持连接和接收状态")
+                    .help(menu.state == .review ? "请先核对连接请求" : "收起到菜单栏，从右上角 Handy 图标重新显示。继续接收连接。")
                     .accessibilityIdentifier("home.tuck")
                 }
             }
+    }
+}
+
+struct HandyWindowCommands: Commands {
+    @FocusedObject private var workspace: ControllerWorkspace?
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("设置…") { workspace?.showSettings() }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(workspace == nil)
+        }
+        CommandGroup(after: .newItem) {
+            Button("新建连接标签页") { workspace?.newTab() }
+                .keyboardShortcut("t", modifiers: .command)
+                .disabled(workspace == nil)
+        }
+        CommandGroup(after: .toolbar) {
+            Button("切换全屏") { workspace?.toggleFullScreen() }
+                .keyboardShortcut("f", modifiers: [.control, .command])
+                .disabled(workspace == nil)
+            Divider()
+            Button("上一个连接") { workspace?.cycle(-1) }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+                .disabled(workspace?.tabs.isEmpty != false || workspace?.canSwitch != true)
+            Button("下一个连接") { workspace?.cycle(1) }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+                .disabled(workspace?.tabs.isEmpty != false || workspace?.canSwitch != true)
+        }
     }
 }
 

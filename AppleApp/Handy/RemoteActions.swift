@@ -228,7 +228,8 @@ struct RemoteActions: View {
                     if editingOnly {
                         Text("连接后可在桌面执行组合").font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text(remote.address).font(.caption).foregroundStyle(.secondary).lineLimit(1).privacySensitive()
+                        Text(verbatim: remote.deviceLabel()).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).privacySensitive()
                     }
                 }
                 Spacer()

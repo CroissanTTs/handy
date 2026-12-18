@@ -8,7 +8,11 @@ bin="$(nice -n 15 swift build -j 1 --package-path ipad --show-bin-path)"
 mkdir -p .tmp
 scratch="$(mktemp -d .tmp/handy-entry-check.XXXXXXXX)"
 probe="$scratch/handy-entry-check"
-trap '/bin/rm -f "$probe"; /bin/rmdir "$scratch"' EXIT
+trap '/bin/rm -f "$probe" "$scratch/Brand" "$scratch/DeviceArt"; /bin/rmdir "$scratch"' EXIT
+# Render the same bundled icons in the isolated fixture as in the app.
+for folder in Brand DeviceArt; do
+    /bin/ln -s "$PWD/AppleApp/$folder" "$scratch/$folder"
+done
 set --
 minimum=13.0
 runtime=ipad/Vendor/HandyWhisperRuntime.xcframework/macos-arm64_x86_64

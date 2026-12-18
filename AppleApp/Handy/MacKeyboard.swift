@@ -41,6 +41,8 @@ final class MacKeyboardButton: NSButton {
     private var send: (PCInput) -> Void
     private var macHost: Bool
     private(set) var forwarding = false
+    private var commands: Set<UInt16> = []
+    private var commandTap: UInt16?
     var focusOnEntry: (() -> Bool)?
 
     override func viewDidMoveToWindow() {
@@ -108,6 +110,8 @@ final class MacKeyboardButton: NSButton {
     @objc func stopForwarding() {
         guard forwarding else { return }
         forwarding = false
+        commands.removeAll()
+        commandTap = nil
         keyboard.release().forEach(send)
         refreshTitle()
     }
@@ -157,25 +161,60 @@ final class MacKeyboardButton: NSButton {
         guard let (family, side, other) = Self.modifiers[event.keyCode] else { return }
         let flags = event.modifierFlags
         let hasSides = flags.rawValue & UInt(side | other) != 0
-        let down = hasSides ? flags.rawValue & UInt(side) != 0 : flags.contains(family) && !keyboard.holds(event.keyCode)
-        keyboard.change(event.keyCode, down: down).forEach(send)
+        let key = event.keyCode
+        if family == .command {
+            if !hasSides && !flags.contains(.command) {
+                if let tap = commandTap, tap == key, !keyboard.holds(tap) {
+                    keyboard.change(tap, down: true).forEach(send)
+                }
+                for source in commands.sorted() { keyboard.change(source, down: false).forEach(send) }
+                commands.removeAll()
+                commandTap = nil
+                return
+            }
+            let down = hasSides ? flags.rawValue & UInt(side) != 0 : !commands.contains(key)
+            if down {
+                commands.insert(key)
+                commandTap = commands.count == 1 && flags.intersection([.control, .option, .shift]).isEmpty ? key : nil
+                keyboard.retainSharedCommands(in: commands)
+            } else {
+                commandTap = nil
+                commands.remove(key)
+                keyboard.change(key, down: false).forEach(send)
+            }
+            return
+        }
+        commandTap = nil
+        let down = hasSides ? flags.rawValue & UInt(side) != 0 : flags.contains(family) && !keyboard.holds(key)
+        keyboard.change(key, down: down).forEach(send)
+        if down { keyboard.retainSharedCommands(in: commands) }
+    }
+
+    fileprivate static func routingFlags(_ event: NSEvent) -> PCCanvasKeyboard.Flags {
+        var flags: PCCanvasKeyboard.Flags = []
+        if event.modifierFlags.contains(.command) { flags.insert(.command) }
+        if event.modifierFlags.contains(.control) { flags.insert(.control) }
+        if event.modifierFlags.contains(.option) { flags.insert(.option) }
+        if event.modifierFlags.contains(.shift) { flags.insert(.shift) }
+        if event.modifierFlags.contains(.function) { flags.insert(.function) }
+        return flags
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard focused, belongsHere(event), event.type == .keyDown, event.modifierFlags.contains(.command),
-              keyboard.holds(54) || keyboard.holds(55),
-              !Self.localCommandKeys.contains(event.keyCode),
+        guard focused, belongsHere(event), event.type == .keyDown,
+              event.modifierFlags.contains(.command) else { return false }
+        commandTap = nil
+        guard !commands.isEmpty,
+              !PCCanvasKeyboard.keepsLocal(event.keyCode, flags: Self.routingFlags(event)),
               PCKeys.scanCode(event.keyCode) != nil else { return false }
         // AppKit may consume key-up for a menu equivalent. Complete the chord here.
         if !event.isARepeat && !keyboard.holds(event.keyCode) {
+            for source in commands.sorted() { keyboard.change(source, down: true).forEach(send) }
             keyboard.change(event.keyCode, down: true).forEach(send)
             keyboard.change(event.keyCode, down: false).forEach(send)
         }
         return true
     }
-
-    // Leave hide, quit, close, minimize, app switching, Spotlight, Esc and window cycling local.
-    private static let localCommandKeys = PCCanvasKeyboard.localCommandKeys
 
     override func keyDown(with event: NSEvent) {
         guard belongsHere(event) else { return }
@@ -376,12 +415,7 @@ class MacCanvasInput: NSView, NSTextInputClient {
     }
 
     private func route(_ event: NSEvent) -> PCCanvasKeyboard.Action {
-        var flags: PCCanvasKeyboard.Flags = []
-        if event.modifierFlags.contains(.command) { flags.insert(.command) }
-        if event.modifierFlags.contains(.control) { flags.insert(.control) }
-        if event.modifierFlags.contains(.option) { flags.insert(.option) }
-        if event.modifierFlags.contains(.shift) { flags.insert(.shift) }
-        if event.modifierFlags.contains(.function) { flags.insert(.function) }
+        let flags = MacKeyboardButton.routingFlags(event)
         let previous = routing.nextKey
         let action = routing.route(event.keyCode, flags: flags, physical: physical,
                                    marked: hasMarkedText(), repeating: event.isARepeat,

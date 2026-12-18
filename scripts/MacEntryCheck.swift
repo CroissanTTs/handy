@@ -75,6 +75,7 @@ struct MacEntryCheck {
         try checkCanvasKeyboard()
         try checkKeyboardEditor()
         try checkWindowIsolation()
+        try checkWorkspace()
         try checkActionOwnership()
         try checkFileResults()
         try checkFileBatches()
@@ -1165,16 +1166,22 @@ struct MacEntryCheck {
         let window = TrayWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520),
                                 styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        tray.attach(window)
+        let suite = "HandyTray." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("No isolated tray preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        guard !tray.tuck() else { throw Failure("Unattached tray reported success") }
+        let content = NSHostingView(rootView: MacMainWindow(menu: tray, preferences: prefs))
+        window.contentView = content
+        content.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        guard tray.window === window, !window.isVisible else { throw Failure("Main window did not anchor tray") }
         session.start(synthetic: false)
         guard let first = listener.setup, let stop = tray.stop, tray.state == .waiting else {
             throw Failure("Active receiver missing from the status menu")
         }
-        tray.tuck()
-        guard window.hides == 1, tray.tucked, listener.stops == 0 else { throw Failure("Hiding stopped the listener") }
+        guard tray.tuck(), window.hides == 1, tray.tucked, listener.stops == 0 else { throw Failure("Hiding stopped the listener") }
         first.event(.review(UUID(), "Fixture", "123456"))
-        tray.tuck()
-        guard tray.state == .review, window.shows == 1, window.hides == 1, !tray.tucked,
+        guard !tray.tuck(), tray.state == .review, window.shows == 1, window.hides == 1, !tray.tucked,
               listener.decisions == 0 else { throw Failure("Review was hidden or approved from the menu") }
         first.event(.authorized)
         first.event(.sharing)
@@ -1189,7 +1196,7 @@ struct MacEntryCheck {
         guard tray.state == .synthetic, listener.stops == 1 else { throw Failure("Stale menu stopped the next listener") }
         tray.stop?()
         guard tray.state == .off, listener.stops == 2 else { throw Failure("Synthetic stop") }
-        tray.detach(window)
+        window.contentView = nil
         guard tray.window == nil, !window.isVisible else { throw Failure("Menu retained a closed window") }
         print("Local status menu, approval guard, stale stop, host identity reuse and lock boundaries passed")
     }
@@ -1266,6 +1273,112 @@ struct MacEntryCheck {
             throw Failure("Old local editor could submit to a new session")
         }
         print("Action batches stayed bound to their owning window and focus generation")
+    }
+
+    @MainActor
+    private final class WorkspaceLink: DesktopInputLink {
+        var changes: [Bool] = []
+        var releases = 0
+        var stops = 0
+        func releaseInputs() { releases += 1 }
+        func enterBackground() { changes.append(true) }
+        func enterForeground() { changes.append(false) }
+        func requestDisplayRate(_ value: PCDisplayRate) -> Bool { false }
+        func requestDisplayStrategy(_ value: PCStrategy) -> Bool { false }
+        func resumeInput() {}
+        func stop() { stops += 1 }
+        func input(_ value: PCInput) { preconditionFailure("Unexpected remote input") }
+    }
+
+    private static func checkWorkspace() throws {
+        let suite = "HandyTabs." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["one.invalid", "two.invalid"], forKey: "devices")
+        defaults.set("one.invalid", forKey: "preferredHost")
+        let a = Remote(preferences: defaults)
+        let desk = ControllerWorkspace(initial: a)
+        let first = desk.current.id
+        let one = WorkspaceLink(), two = WorkspaceLink()
+        let w = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560),
+                           styleMask: [.titled], backing: .buffered, defer: false)
+        let link = RemoteWindowLink(remote: a, workspace: desk)
+        w.contentView = link
+        defer { w.contentView = nil }
+        guard desk.window === w, !w.isVisible else { throw Failure("No controller window binding") }
+        guard NSImage(systemSymbolName: "menubar.arrow.up.rectangle", accessibilityDescription: nil) != nil else {
+            throw Failure("Missing toolbar image")
+        }
+        desk.showFiles()
+        guard desk.showingFiles, desk.filePage !== a, desk.filePage.address.isEmpty, !desk.filePage.busy,
+              desk.filePage.fileTarget == nil else { throw Failure("Files followed a desktop selection") }
+        desk.filePage.selectComputer("two.invalid")
+        desk.showDevices()
+        guard a.selectedHost == "one.invalid", !desk.showingFiles, !a.busy,
+              desk.filePage.selectedHost == "two.invalid", desk.filePage.fileTarget == nil else {
+            throw Failure("File target leaked back to desktop")
+        }
+        let title = DeviceLabel.name(host: "192.0.2.3", profile: .empty, kind: nil, saved: true)
+        let peers = ["192.0.2.5", "192.0.2.3", "192.0.2.3"]
+        guard !title.contains("192"), DeviceLabel.distinguish(title, host: peers[0], candidates: peers,
+                                                             name: { _ in title }) == title + " · 2" else {
+            throw Failure("Missing stable duplicate names")
+        }
+        a.attachFixture(one, host: "one.invalid")
+        a.busy = true
+        a.ready = true
+        desk.synchronize(first)
+        let generation = a.inputGeneration
+        desk.newTab()
+        let b = desk.current.remote
+        let second = desk.current.id
+        guard first != second, desk.tabs.count == 1, a.isParked, a.inputGeneration != generation,
+              one.changes == [true], one.stops == 0, b !== a, b.controllerWindow === w else {
+            throw Failure("New page destroyed or leaked the first link")
+        }
+        desk.newTab()
+        guard desk.adding, !desk.canSwitch else { throw Failure("Adding a computer did not isolate the form") }
+        desk.adding = false
+        b.attachFixture(two, host: "two.invalid")
+        b.busy = true // A tab can be parked before the handshake finishes.
+        desk.synchronize(second)
+        guard !desk.openExisting("one.invalid", mode: .view),
+              desk.openExisting("one.invalid", mode: .desktop), desk.current.remote === a,
+              desk.tabs.count == 2, one.changes == [true, false], two.changes == [true],
+              b.controllerWindow == nil, a.controllerWindow === w else { throw Failure("Saved tab selection") }
+        desk.showSettings()
+        guard desk.panel == .settings, a.isParked, desk.settingsRemote !== a, desk.settingsRemote !== b else {
+            throw Failure("Settings stole or mutated the live session")
+        }
+        desk.windowActivity(false)
+        desk.panel = nil
+        guard a.isParked, one.changes == [true, false, true] else { throw Failure("Restored a covered page") }
+        desk.windowActivity(true)
+        desk.toggleFullScreen()
+        guard w.fullScreenActions == 1, !a.isParked, one.changes.last == false else {
+            throw Failure("Full screen did not reach the key window")
+        }
+        desk.setClientVisible(false)
+        desk.cycle(1)
+        guard desk.current.remote === b, a.isParked, b.isParked, two.changes == [true] else {
+            throw Failure("A hidden host page resumed a tab")
+        }
+        desk.setClientVisible(true)
+        guard two.changes == [true, false], a.isParked, !b.isParked else { throw Failure("Wrong foreground tab") }
+        desk.close(first)
+        desk.synchronize(first)
+        guard one.stops == 1, two.stops == 0, desk.current.id == second,
+              desk.tabs.map(\.id) == [second] else { throw Failure("Tab close leaked to another link") }
+        desk.showFiles()
+        guard desk.showingFiles, desk.filePage.address.isEmpty, two.changes.last == true, two.stops == 0 else {
+            throw Failure("Opening Files started media or reused a file target")
+        }
+        desk.showDevices()
+        desk.cycle(-1)
+        guard desk.current.id == second, two.changes.last == false else { throw Failure("Returning from Files") }
+        desk.closeAll()
+        guard !b.busy, desk.tabs.isEmpty, one.stops == 1, two.stops == 1 else { throw Failure("Close all") }
+        print("Named tabs, idle file picker, hidden window, settings and full screen passed")
     }
 
     private static func checkWindowIsolation() throws {
@@ -1398,9 +1511,11 @@ struct MacEntryCheck {
         }
         window.focused = true
         button.performClick(nil)
+        inputs.removeAll()
         button.flagsChanged(with: try key(55, .flagsChanged, .command))
+        guard button.performKeyEquivalent(with: copy) else { throw Failure("Shortcut before remapping") }
         button.configure(command: .system, macHost: false) { inputs.append($0) }
-        guard !button.forwarding, inputs.suffix(2) == [.key(17, true), .key(17, false)] else {
+        guard !button.forwarding, inputs == PCKeys.chord([17, 67]) else {
             throw Failure("Changed mapping while key held")
         }
         _ = window.makeFirstResponder(nil)
@@ -1420,6 +1535,21 @@ struct MacEntryCheck {
         guard automatic.performKeyEquivalent(with: copy) else { throw Failure("Control-only custom mapping") }
         automatic.flagsChanged(with: try key(54, .flagsChanged, []))
         guard inputs == PCKeys.chord([0x19d, 0x12e]) else { throw Failure("Custom right Cmd lost its side") }
+        inputs.removeAll()
+        for (code, flags): (UInt16, NSEvent.ModifierFlags) in [
+            (43, .command), (17, .command), (3, [.control, .command]),
+            (33, [.shift, .command]), (30, [.shift, .command])
+        ] {
+            automatic.flagsChanged(with: try key(55, .flagsChanged, .command))
+            guard !automatic.performKeyEquivalent(with: try key(code, .keyDown, flags)) else {
+                throw Failure("Handy shortcut was forwarded to the remote keyboard")
+            }
+            automatic.flagsChanged(with: try key(55, .flagsChanged, []))
+            guard inputs.isEmpty else { throw Failure("Local shortcut leaked a lone modifier") }
+        }
+        automatic.flagsChanged(with: try key(55, .flagsChanged, .command))
+        automatic.flagsChanged(with: try key(55, .flagsChanged, []))
+        guard inputs == PCKeys.chord([0x11d]) else { throw Failure("Lone mapped Cmd did not survive") }
         automatic.stopForwarding()
         print("Focused keyboard passed deliberate start, shortcut, both shifts, text field, Escape and focus loss")
     }
@@ -1715,6 +1845,17 @@ struct MacEntryCheck {
         guard !canvas.performKeyEquivalent(with: try key(12, .command)) else { throw Failure("Local quit") }
         canvas.flagsChanged(with: try key(55, [], .flagsChanged))
         try expect([], "do not open Start on local shortcuts")
+        for (code, flags): (UInt16, NSEvent.ModifierFlags) in [
+            (3, [.control, .command]), (43, .command), (17, .command),
+            (33, [.shift, .command]), (30, [.shift, .command])
+        ] {
+            canvas.flagsChanged(with: try key(55, .command, .flagsChanged))
+            guard !canvas.performKeyEquivalent(with: try key(code, flags)) else {
+                throw Failure("Handy shortcut was intercepted by canvas")
+            }
+            canvas.flagsChanged(with: try key(55, [], .flagsChanged))
+            try expect([], "Handy menu shortcuts do not open Start")
+        }
         canvas.flagsChanged(with: try key(62, .control, .flagsChanged))
         canvas.keyDown(with: try key(8, .control))
         canvas.keyUp(with: try key(8, .control, .keyUp))
@@ -1835,10 +1976,27 @@ struct MacEntryCheck {
         defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set(["studio.invalid", "laptop.invalid"], forKey: "devices")
         preferences.set("studio.invalid", forKey: "preferredHost")
-        let home = show(Home(preferences: preferences).frame(minWidth: 600, minHeight: 490))
+        let tabsModel = ControllerWorkspace(initial: Remote(preferences: preferences))
+        let home = show(Home(rendering: tabsModel).frame(minWidth: 600, minHeight: 490))
+        func saveSample(_ name: String) throws {
+            guard let folder = ProcessInfo.processInfo.environment["HANDY_ENTRY_SAMPLES"] else { return }
+            let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".tmp")
+            let dir = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL
+            guard !window.isVisible, dir.deletingLastPathComponent().path == root.path,
+                  dir.path == dir.resolvingSymlinksInPath().path,
+                  dir.lastPathComponent.hasPrefix("handy-entry-samples-"),
+                  let bitmap = home.bitmapImageRepForCachingDisplay(in: home.bounds) else {
+                throw Failure("Only save the isolated home fixture in .tmp")
+            }
+            home.cacheDisplay(in: home.bounds, to: bitmap)
+            guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                throw Failure("Failed to render the offscreen fixture")
+            }
+            try png.write(to: dir.appendingPathComponent("\(name)-\(Int(size.width)).png"), options: .withoutOverwriting)
+        }
         settle(home)
         let primary = try visible(home, "connection.connect", "连接桌面")
-        let files = try visible(home, "connection.files", "文件传输")
+        let files = try visible(home, "connection.files", "这台电脑的文件")
         let search = try visible(home, "connection.search", "搜索局域网")
         let a = primary.convert(primary.bounds, to: home), b = files.convert(files.bounds, to: home)
         guard a.maxX < b.minX, abs(a.midY - b.midY) < 2,
@@ -1867,6 +2025,32 @@ struct MacEntryCheck {
         guard find(home, "synthetic.start") == nil, find(home, "home.stop") == nil else {
             throw Failure("Unexpected initial page or stop action")
         }
+        try visible(home, "home.files", "文件传输").performClick(nil)
+        settle(home)
+        guard tabsModel.showingFiles, tabsModel.filePage.address.isEmpty, !tabsModel.filePage.busy,
+              tabsModel.filePage.fileTarget == nil, tabsModel.current.remote.selectedHost == "studio.invalid",
+              find(home, "connection.connect") == nil else { throw Failure("Sidebar did not open a device list") }
+        try saveSample("files")
+        try visible(home, "home.client", "我的电脑").performClick(nil)
+        settle(home)
+        guard !tabsModel.showingFiles, tabsModel.current.remote.selectedHost == "studio.invalid" else {
+            throw Failure("Returning from Files changed the desktop selection")
+        }
+        for name in ["studio.invalid", "laptop.invalid"] {
+            let form = tabsModel.current.remote
+            form.attachFixture(WorkspaceLink(), host: name)
+            form.busy = true
+            form.ready = true
+            tabsModel.showDevices()
+        }
+        settle(home)
+        guard tabsModel.tabs.count == 2, tabsModel.tabs.allSatisfy({ $0.remote.isParked }),
+              tabsModel.current.remote.selectedHost == "studio.invalid" else { throw Failure("Mac tab rendering") }
+        let returnButton = try visible(home, "connection.connect", "切回桌面")
+        guard returnButton.title == "切回桌面" else { throw Failure("Open tab still offers a duplicate connection") }
+        try saveSample("tabs")
+        tabsModel.closeAll()
+        settle(home)
         entry.performClick(nil)
         settle(home)
         guard entry.bezelColor != nil, selected.bezelColor == nil else {

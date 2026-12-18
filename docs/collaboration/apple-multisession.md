@@ -1,6 +1,6 @@
 # 多设备会话、文件和名称
 
-Apple 提案 1，基线为 Apple 58 和 Windows 0.15 RC 9。请在各自分支实现，按协作状态逐项回执。定时任务继续暂停。参考 [ToDesk 的多标签模式与设备列表](https://www.todesk.com/helpcenter/solo-181.html) 中同窗切换和从具体设备打开文件的操作。以下协议与权限约定供 Handy 各端使用。
+Apple 构建 59 实现提案 1。兼容基线为 Apple 58 和 Windows 0.15 RC 9。请在各自分支实现，按协作状态逐项回执。定时任务继续暂停。参考 [ToDesk 的多标签模式与设备列表](https://www.todesk.com/helpcenter/solo-181.html) 中同窗切换和从具体设备打开文件的操作。以下协议与权限约定供 Handy 各端使用。
 
 ## A-028 · 可选的画面暂停
 
@@ -18,6 +18,22 @@ Apple 提案 1，基线为 Apple 58 和 Windows 0.15 RC 9。请在各自分支�
 - 桌面端以「设备」入口、按名称区分的会话标签和添加入口组织。前台唯一，切走释放按键。重新选同一台已连接设备应回到原会话。关闭一个会话不影响其他设备。手机端收进紧凑的会话切换器，平板留出完整画布。只显示状态，不在后台维护动态预览。
 - 全局「文件」入口先显示可选择的设备和连接状态，不借用桌面首页最后选中的地址。设备行和当前会话的「文件」是明确指向该设备的快捷入口。文件浏览标题标明设备，从浏览器返回应回到原来的文件列表或控制会话。切换设备不能让旧上传、下载或确认框作用到新主机。原有范围与只读限制保留。
 - 首页、切换菜单、连接中、标签、窗口标题和文件浏览器优先展示本机代号或设备名称。无自定义名时使用已验证的机型或简短可区分的名称。重复名称需要区分。完整地址保留在手动连接、详情、必要的身份核对和搜索里。名称只负责展示，不能用作路由或授权依据。
+
+## 共享样例与对接位置
+
+[display-pause-v1.json](../protocol/display-pause-v1.json) 包含六组协商结果、四个完整 J 包、十四个非法值和五组切换顺序。长度是大端四字节，包含 J 类型字节，正文以 UTF-8 编码。字段顺序无关。将每组 traces 从前台状态开始回放，want 表示最新的暂停意图，reply 表示收到的确认值。每步核对 emit 应发送的布尔值，null 表示不发送。blocked 表示禁止处理媒体。error 表示该回执必须被拒绝。可在 Apple 的 [Swift 检查](../../ipad/Tests/OfficeDisplayCoreTests/PCDisplayPauseTests.swift) 中核对使用方法。
+
+以 Windows RC 9 源码为参照，建议优先看以下位置。请在各自分支改动。
+
+- Windows 主机在 windows/office_server.py 里构造 view.pc_ready。需要同时处理 _inputs、_frames_v2、独立输入流与 _heartbeat。暂停前丢弃旧画面的等待，先停止生产，再确认。携带 probe 的心跳和 fence 的用途不同。
+- Windows 查看器的 windows/pc_desktop.py 由 ReceiverFeatures 解析能力，Desktop 管理画面和独立输入。切换要同时释放输入、失效旧画布、保留读控制消息的任务。窗口关闭只终止对应的 Desktop。
+- Android 的 patches/android.patch 涉及 HandyWorkspace、OfficeActivity、OfficePacketReader 和 FileTransferActivity。区分 Activity 的生命周期、文件页和应用内切换。若走独立移动协议，先确认该链路的协商入口及发送端已实现暂停，再发扩展消息。旧版不能仅靠停止绘制宣称省下下载量。
+
+## Apple 接口和复测入口
+
+- 接收端和查看端均在 OfficeDisplayCore 中实现，消息结构和顺序检查见 [PCDisplayPause.swift](../../ipad/Sources/OfficeDisplayCore/PCDisplayPause.swift)。独立输入通道恢复时，Mac 先发送带随机 fence 的 ping，收到同值 pong 后才在主通道确认恢复。沿用尺寸切换时的输入屏障。控制端继续处理这一类心跳。
+- [两台主机回环](../../ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift)验证快速切换、按键释放、超过 15 秒的后台停留和恢复。[报文测试](../../ipad/Tests/OfficeDisplayCoreTests/TransferPermissionTests.swift)检查暂停后只收到心跳、无画面包以及恢复后的首帧。手机和平板的离屏回环还会核对采样计数、已有配对和旧输入回调。
+- Mac 端保留 ⌘,、⌃⌘F、⌘T、⇧⌘[ 和 ⇧⌘]。单独的 ⌘F 保持远程映射。请 Windows、Android 端按各自平台习惯提供等价操作并保留显式断开入口。没有协商暂停能力时按兼容情况记录，不推断对端已升级。
 
 ## 互测
 

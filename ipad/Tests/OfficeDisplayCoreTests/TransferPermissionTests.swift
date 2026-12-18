@@ -1094,7 +1094,7 @@ final class TransferPermissionTests: XCTestCase {
         let ready = try await controllerReply(stream, "ready")
         XCTAssertEqual(ready["platform"] as? String, "macos")
         XCTAssertEqual(ready["codec"] as? String, "adaptive-v4")
-        XCTAssertEqual(ready["capabilities"] as? [String], ["reconfigure", "h264", "display-phase-v1"])
+        XCTAssertEqual(ready["capabilities"] as? [String], ["reconfigure", "display-pause-v1", "h264", "display-phase-v1"])
         XCTAssertEqual(ready["fps_limit"] as? Int, 60)
         XCTAssertEqual(ready["device_kind"] as? String, "pro")
         _ = try await controllerReply(stream, "state")
@@ -1169,6 +1169,50 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(captures, stopped)
     }
 
+    func testPausedWireHasOnlyHeartbeatThenFreshBaseEvenWithoutLastAck() async throws {
+        var step = 1, captures = 0
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            return try MacTestPicture.sample(step)
+        })
+        defer { receiver.stop() }
+        let (display, _) = try await authenticated(.desktop, key: key, port: port, pin: pin)
+        defer { display.link.cancel() }
+        try await display.send(PCMode.view.configuration())
+        let ready = try await controllerReply(display, "ready")
+        XCTAssertTrue((ready["capabilities"] as? [String])?.contains(PCDisplayPause.capability) == true)
+        _ = try await controllerReply(display, "state")
+        func independentFrame() async throws -> PCFrame {
+            let header = try OfficeWire.header(await display.read(5, timeout: 3))
+            XCTAssertEqual(header.kind, .visual)
+            let data = try await display.read(header.payloadBytes, timeout: 3)
+            return try XCTUnwrap(PCDecoder().decode(header.kind, data))
+        }
+        let first = try await independentFrame()
+        try await display.send(PCDisplayPause.packet(true))
+        let paused = try await controllerReply(display, "display_paused")
+        XCTAssertEqual(paused["paused"] as? Bool, true)
+        step = 2
+        let before = captures
+        receiver.displayChanged()
+        // Read the very next two packets. A single media byte before the ping
+        // would fail the framing or the strict JSON check.
+        for _ in 0..<2 {
+            _ = try await controllerReply(display, "ping", timeout: 5)
+            try await display.message(["type": "pong"])
+        }
+        XCTAssertEqual(captures, before)
+        try await display.send(PCDisplayPause.packet(false))
+        let resumed = try await controllerReply(display, "display_paused")
+        XCTAssertEqual(resumed["paused"] as? Bool, false)
+        let next = try await independentFrame()
+        XCTAssertEqual(next.sequence, first.sequence &+ 1)
+        try await display.message(["type": "ack", "sequence": next.sequence])
+        XCTAssertGreaterThan(captures, before)
+        try await display.message(["type": "display_pause", "paused": 1])
+        _ = try await controllerReply(display, "error")
+    }
+
     func testLiveBudgetCoalescesBeforeAckWithoutChangingViewGrantOrCanvas() async throws {
         var step = 1
         let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true,
@@ -1179,7 +1223,7 @@ final class TransferPermissionTests: XCTestCase {
         try await display.send(PCMode.view.configuration(split: true))
         let ready = try await controllerReply(display, "ready")
         let capabilities = try XCTUnwrap(ready["capabilities"] as? [String])
-        XCTAssertEqual(capabilities, ["reconfigure"])
+        XCTAssertEqual(capabilities, ["reconfigure", "display-pause-v1"])
         _ = try await controllerReply(display, "state")
         let decoder = PCDecoder()
         func frame(_ expected: OfficeWire.Kind) async throws -> PCFrame {
@@ -2054,7 +2098,7 @@ final class TransferPermissionTests: XCTestCase {
         try await transport.send(OfficeWire.displayConfiguration(rateKbps: 4096))
         let ready = try await message("ready")
         XCTAssertEqual(ready["platform"] as? String, "macos")
-        XCTAssertEqual(ready["capabilities"] as? [String], ["reconfigure"])
+        XCTAssertEqual(ready["capabilities"] as? [String], ["reconfigure", "display-pause-v1"])
         XCTAssertEqual(ready["fps_limit"] as? Int, 30)
         let state = try await message("state")
         XCTAssertEqual(state["adapted"] as? Bool, false)

@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"58")
+  assert.equal(await page.inputValue("#build"),"59")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
@@ -537,8 +537,16 @@ async function run(){
   }
   const row57=id=>page.locator('[data-id="'+id+'"]')
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
-    await pair('58',route)
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
+    await pair('59',route)
+    assert.equal(await page.inputValue('#suite'),'rc9')
+    assert.equal(await row57('tabs59').count(),Number(appleViewer))
+    assert.equal(await row57('files59').count(),Number(appleViewer))
+    assert.equal(await row57('toolbar59').count(),Number(['phone','pad','macpc','pcmac','androidmac'].includes(route)))
+    assert.equal(await row57('pause59').count(),Number(['phone','pad'].includes(route)))
+    assert.equal(await row57('legacy59').count(),Number(appleViewer&&route.endsWith('pc')))
+    await pair('58',route)
+    assert.equal(await row57('tabs59').count(),0)
     assert.equal(await page.inputValue('#suite'),'rc9')
     assert.equal(await row57('overlapRC9').count(),Number(route==='pcmac'))
     if(route==='pcmac'){
@@ -551,6 +559,20 @@ async function run(){
     assert.equal(await row57('overlap58').count(),Number(appleViewer))
     if(appleViewer)assert((await row57('overlap58').innerText()).includes(route.endsWith('pc')?'右 Win':'右 ⌘'))
   }
+  await pair('59mac58','pad')
+  assert.equal(await row57('legacy59').count(),1)
+  assert.equal(await row57('pause59').count(),0)
+  await pair('55mac59','pad')
+  assert.equal(await row57('tabs59').count(),0)
+  assert.equal(await row57('toolbar59').count(),1)
+  await pair('58mac59','phone')
+  assert.equal(await row57('pause59').count(),0)
+  await pair('59','macpc')
+  await choose('tabs59','pass')
+  await pair('58','macpc')
+  assert.equal(await row57('tabs59').count(),0)
+  await pair('59','macpc')
+  assert.equal(await selectedStep('tabs59'),'pass')
   await pair('58','pcmac')
   await choose('overlapRC9','pass')
   await page.selectOption('#suite','rc8')

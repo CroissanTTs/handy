@@ -160,6 +160,26 @@ final class PCKeyboardTests: XCTestCase {
         XCTAssertThrowsError(try PCCanvasKeyboard.committed(String(repeating: "a", count: 65537)))
     }
 
+    func testHandyCommandsStayLocalInBothModesWithoutStealingRemoteKeys() {
+        for physical in [false, true] {
+            var keyboard = PCCanvasKeyboard()
+            let local: [(UInt16, PCCanvasKeyboard.Flags)] = [
+                (3, [.control, .command]), (43, [.command]), (17, [.command]),
+                (33, [.shift, .command]), (30, [.shift, .command])
+            ]
+            for (key, flags) in local {
+                XCTAssertEqual(keyboard.route(key, flags: flags, physical: physical), .local)
+                XCTAssertEqual(keyboard.route(key, flags: flags, physical: physical, repeating: true), .local)
+            }
+            for key: UInt16 in [3, 33, 30] {
+                XCTAssertEqual(keyboard.route(key, flags: .command, physical: physical), .shortcut)
+            }
+            XCTAssertEqual(keyboard.route(17, flags: [.command, .shift], physical: physical), .shortcut)
+            XCTAssertEqual(keyboard.route(43, flags: .control, physical: physical), .raw)
+            XCTAssertEqual(keyboard.route(3, flags: .control, physical: physical), .raw)
+        }
+    }
+
     func testCanvasModesKeepShortcutsSeparateFromLocalComposition() {
         var k = PCCanvasKeyboard()
         for key: UInt16 in [0, 1, 8, 9, 49] {

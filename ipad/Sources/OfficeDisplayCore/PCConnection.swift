@@ -20,6 +20,7 @@ public final class PCConnection {
     private var strategy: PCStrategy
     private var rate: PCDisplayRate
     private var supportsRateChanges = false
+    private var supportsDisplayPause = false
     private var supportsStrategyChanges = false
     private let preference: PCPathPreference
     private let split: Bool
@@ -134,6 +135,13 @@ public final class PCConnection {
         backgroundSince = now
         if !ready && plan.expires == nil { interruptedOpening = true }
         session?.releaseInputs()
+        if supportsDisplayPause {
+            display?.suspend(true)
+            if ready {
+                ready = false
+                event(.displayPending)
+            }
+        }
         session?.setBackground(true)
         retryTask?.cancel()
         retryTask = nil
@@ -156,7 +164,7 @@ public final class PCConnection {
             if let retry = scheduledRetry { return schedule(retry, expires: expires) }
         }
         let token = generation
-        session?.setBackground(false)
+        session?.setBackground(false, resuming: supportsDisplayPause ? display : nil)
         if pendingControls {
             pendingControls = false
             accept(.controlsReady, token: token)
@@ -188,6 +196,7 @@ public final class PCConnection {
         pendingControls = false
         ready = false
         supportsRateChanges = false
+        supportsDisplayPause = false
         supportsStrategyChanges = false
         display?.close()
         display = nil
@@ -248,6 +257,8 @@ public final class PCConnection {
         guard generation == token else { return }
         switch value {
         case .features(let features):
+            supportsDisplayPause = mode.displays && features.canPauseDisplay
+            if supportsDisplayPause, backgroundSince != nil { display?.suspend(true) }
             supportsRateChanges = features.canReconfigure == true
             supportsStrategyChanges = features.canChangeStrategy
             event(value)

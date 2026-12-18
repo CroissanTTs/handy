@@ -27,6 +27,13 @@ final class PCMediaStream {
         if !failedVideo { video = true }
     }
 
+    /// The host may have discarded several in-flight pictures. A fresh
+    /// decoder forgets both the previous sequence and all reference images.
+    func discardDisplay() {
+        decoder = PCDecoder(dictionary: dictionary, regions: regions)
+        needsReset = false
+    }
+
     func consume(_ kind: OfficeWire.Kind, _ data: Data, geometry: (Int, Int)) throws -> Result {
         if needsReset {
             // A V2 patch cannot recreate the canvas lost with the predictor.

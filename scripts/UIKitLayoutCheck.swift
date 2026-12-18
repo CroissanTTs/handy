@@ -97,6 +97,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkInvitationAndRouting()
         try checkPointingAndZoom()
         try checkTabletRows()
+        try checkPageSwitching()
         let homeSizes = [(320, 568), (390, 763), (507, 730), (744, 320), (694, 770), (735, 858), (736, 980), (810, 620), (944, 740),
                          (810, 1080), (744, 1092), (768, 1024), (820, 1180), (1024, 1366),
                          (1024, 768), (1080, 810), (1180, 820), (1366, 1024)]
@@ -496,6 +497,87 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
+    private static func checkPageSwitching() throws {
+        let suite = "HandySessions." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No isolated preferences") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["studio.invalid", "laptop.invalid"], forKey: "devices")
+        defaults.set("studio.invalid", forKey: "preferredHost")
+        let a = Remote(preferences: defaults)
+        let desk = ControllerWorkspace(initial: a)
+        let first = desk.current.id
+        let one = LayoutInput(), two = LayoutInput()
+        a.attachFixture(one, host: "studio.invalid")
+        a.busy = true
+        desk.showDevices()
+        let b = desk.current.remote
+        let second = desk.current.id
+        b.attachFixture(two, host: "laptop.invalid")
+        b.busy = true
+        b.ready = true
+        desk.synchronize(second)
+        desk.sceneChanged(.background)
+        desk.select(first)
+        guard a.isParked, b.isParked, one.backgroundTransitions == [true],
+              two.backgroundTransitions == [true], desk.tabs.count == 2 else {
+            throw Failure(detail: "Switching pages while iOS was backgrounded resumed the wrong link")
+        }
+        desk.sceneChanged(.active)
+        guard !a.isParked, b.isParked, one.backgroundTransitions == [true, false],
+              two.backgroundTransitions == [true] else { throw Failure(detail: "Only the selected link should resume") }
+        desk.showDevices()
+        let primary = desk.current.remote
+        primary.selectComputer("studio.invalid")
+        for (w, h) in [(320, 568), (810, 1080), (1080, 810)] {
+            let size = CGSize(width: w, height: h)
+            let bounds = CGRect(origin: .zero, size: size)
+            let container = UIWindow(frame: bounds)
+            let page = Home(rendering: desk)
+                .environment(\.scenePhase, .active)
+                .environment(\.horizontalSizeClass, w < 600 ? .compact : .regular)
+                .environment(\.verticalSizeClass, .regular)
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.colorScheme, w > h ? .dark : .light)
+                .frame(width: size.width, height: size.height).ignoresSafeArea()
+            let host = UIHostingController(rootView: page)
+            guard let root = host.view else { throw Failure(detail: "No directory root") }
+            root.frame = bounds
+            container.rootViewController = host
+            if root.superview == nil { container.addSubview(root) }
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer {
+                host.beginAppearanceTransition(false, animated: false)
+                host.endAppearanceTransition()
+                root.removeFromSuperview()
+                container.rootViewController = nil
+            }
+            guard let tabs = controlFrames("sessions", in: root)["sessionsStrip"], tabs.height >= 44,
+                  bounds.contains(tabs), desk.tabs.count == 2 else { throw Failure(detail: "Tab strip \(size)") }
+            try saveSample("tabs", size: size, root: root, container: container)
+            desk.showFiles()
+            let controls = controlFrames("directory", in: root)
+            guard let back = controls["directoryBack"], let search = controls["directorySearch"],
+                  let name = controls["directoryName"], name.height < 32, name.width >= 42, let open = controls["directoryOpen"],
+                  name.maxX < open.minX, search.minY >= back.maxY, open.minY >= search.maxY,
+                  [back, search, open].allSatisfy({ bounds.contains($0) && $0.height >= 43.5 }),
+                  desk.filePage.address.isEmpty, !desk.filePage.busy, desk.filePage.fileTarget == nil,
+                  primary.selectedHost == "studio.invalid", one.stops + two.stops == 0 else {
+                throw Failure(detail: "File directory \(size): \(controls)")
+            }
+            try saveSample("directory", size: size, root: root, container: container)
+            desk.filePage.selectComputer("laptop.invalid")
+            desk.showDevices()
+            guard primary.selectedHost == "studio.invalid", !desk.showingFiles else {
+                throw Failure(detail: "File selection changed the desktop target")
+            }
+        }
+        desk.close(first)
+        desk.close(second)
+        guard one.stops == 1, two.stops == 1, desk.tabs.isEmpty else { throw Failure(detail: "Leaked hidden link") }
+        print("UIKit session switching and independent Files directory passed at 3 sizes")
+    }
+
     private static func checkTabletRows() throws {
         // The keyboard takes a large portion of a landscape iPad, but it must
         // not replace the active field with an entirely different form.
@@ -538,6 +620,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let container = UIWindow(frame: bounds)
         let dark = (size.width > size.height) != alternateColor
         let overlay = Home(preferences: defaults)
+            .environment(\.scenePhase, .active)
             .environment(\.tabletSamples, devices)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
             .environment(\.verticalSizeClass, size.height < 400 ? .compact : .regular)
@@ -603,13 +686,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             if !devices.isEmpty {
                 guard let table = tablet["tabletTable"], table.maxY <= size.height - 10,
                       table.minY >= hero.maxY, table.height >= 360,
-                      (tablet["tabletAddressHeading"] != nil) == !portrait else {
+                      (tablet["tabletKindHeading"] != nil) == !portrait else {
                     throw Failure(detail: "Expected all four device rows and adaptive columns at \(size): \(tablet)")
                 }
             }
-            if let address = tablet["tabletAddressHeading"] {
-                guard (0.31...0.42).contains((address.minX - hero.minX) / hero.width) else {
-                    throw Failure(detail: "Landscape address column should follow the name at \(size): \(tablet)")
+            if let kind = tablet["tabletKindHeading"] {
+                guard (0.31...0.42).contains((kind.minX - hero.minX) / hero.width) else {
+                    throw Failure(detail: "Landscape kind column should follow the name at \(size): \(tablet)")
                 }
             }
             if portrait {
@@ -1219,8 +1302,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         remote.metrics = metrics
         remote.ready = true
+        let workspace = ControllerWorkspace(initial: remote)
+        remote.busy = true
+        workspace.synchronize(workspace.current.id)
         let overlay = Desktop(remote: remote, floatingExpanded: !collapsed,
                               expanded: !collapsed, checkMobileLayout: !production)
+            .environment(\.handySessions, workspace)
             .environment(\.colorScheme, size.width > size.height ? .dark : .light)
             .environment(\.sizeCategory, category)
             .environment(\.horizontalSizeClass, size.width < 600 ? .compact : .regular)
@@ -1290,6 +1377,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             let hits = expected.compactMap { frames[$0] }
             guard frames["toolbar"] == nil, frames["tabletName"] == nil,
                   frames["portraitPad"] == nil, frames["statusButton"] == signal,
+                  frames["sessionSwitcher"] == PCMobileStage.sessions,
                   frames["floatingRail"] == rail, hits.count == expected.count,
                   hits.allSatisfy({ rail.contains($0) && $0.height >= 44 && $0.width >= 44 }),
                   zip(hits, hits.dropFirst()).allSatisfy({ $0.maxY <= $1.minY + 0.5 }),
@@ -1302,6 +1390,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                       canvas.media == nil, canvas.point(inside: CGPoint(x: size.width / 2, y: size.height / 2), with: nil),
                       !canvas.point(inside: CGPoint(x: rail.midX, y: rail.midY), with: nil),
                       !canvas.point(inside: CGPoint(x: signal.midX, y: signal.midY), with: nil),
+                      !canvas.point(inside: CGPoint(x: PCMobileStage.sessions.midX, y: signal.midY), with: nil),
                       !(root.hitTest(CGPoint(x: signal.midX, y: signal.midY), with: nil) is TouchCanvas)
                 else { throw Failure(detail: "Floating controls leaked a desktop contact") }
                 if size.width != 736 {

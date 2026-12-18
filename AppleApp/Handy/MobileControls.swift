@@ -50,6 +50,7 @@ private struct DetailsHeight: PreferenceKey {
 /// The controller panel and floating pad share the same bounds so landscape,
 /// split view and keyboard resizes cannot put controls on top of one another.
 struct MobileControls<Stats: View, Sender: View>: View {
+    @Environment(\.handySessions) private var workspace
     @ObservedObject var remote: Remote
     @Binding var stretch: Bool
     // Most frames and pointer updates never need the detail or draft view.
@@ -505,6 +506,21 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 } diagnostics: { statistics() }
             }
             .position(x: signal.midX, y: signal.midY)
+            if let workspace {
+                Menu { SessionMenuContents(workspace: workspace) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.on.rectangle")
+                        Text("\(max(1, workspace.tabs.count))").font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white).frame(width: PCMobileStage.sessions.width, height: PCMobileStage.sessions.height)
+                    .background(.black.opacity(0.74), in: Capsule())
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("切换设备或添加连接")
+                .accessibilityIdentifier("desktop.sessions")
+                .measuredForLayoutCheck("sessionSwitcher")
+                .position(x: PCMobileStage.sessions.midX, y: PCMobileStage.sessions.midY)
+            }
 
             VStack(spacing: 0) {
                 if expanded {
@@ -598,8 +614,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
     private func tabletHeader(size: CGSize, generation: UUID) -> some View {
         let narrow = size.width < 850
         let width: CGFloat = narrow ? 66 : 78
-        let host = remote.selectedHost ?? remote.address
-        let title = DeviceNameBook.shared.profile(.host(host)).title ?? host
+        let title = remote.deviceLabel()
         return HStack(spacing: 0) {
             Button(role: .destructive) { remote.disconnect() } label: {
                 Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -968,6 +983,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     private func moreMenu(generation: UUID, bar: PCMobileToolbar? = nil, tablet: Bool = false) -> some View {
         Menu {
+            if let workspace { SessionMenuContents(workspace: workspace) }
             if tablet && remote.canExchangeClipboard {
                 Button("剪贴板") { remote.beginActions(at: .clipboard, generation: generation) }
             }

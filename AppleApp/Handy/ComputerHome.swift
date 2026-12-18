@@ -11,6 +11,8 @@ struct ComputerTools {
     let files: (() -> Void)?
     let shortcuts: () -> Void
     let settings: () -> Void
+    var browsingFiles = false
+    var devices: () -> Void = {}
 }
 #endif
 
@@ -107,6 +109,11 @@ struct ComputerHome<Status: View>: View {
     @ObservedObject var remote: Remote
     @Binding var panel: ComputerPanel?
     @Binding var forget: Bool
+    var browsingFiles = false
+    @Environment(\.handySessions) private var workspace
+    @State private var editingAddress = false
+    @FocusState private var addressFocused: Bool
+    @State private var details: ComputerRow?
     var add: () -> Void
     var open: () -> Void
     @ViewBuilder var status: () -> Status
@@ -131,7 +138,14 @@ struct ComputerHome<Status: View>: View {
     #endif
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     private var selected: String? { remote.selectedHost }
-    private var primaryTitle: String { remote.mode == .desktop ? "连接桌面" : remote.mode.rawValue }
+    private func connectTitle(_ host: String?) -> String {
+        if let host, remote.invitation == nil, workspace?.existing(host, mode: remote.mode) != nil {
+            return remote.mode == .desktop ? "切回桌面" : "切回连接"
+        }
+        return remote.mode == .desktop ? "连接桌面" : remote.mode.rawValue
+    }
+
+    private var primaryTitle: String { connectTitle(selected) }
     private var rows: [ComputerRow] {
         ComputerRow.list(preferred: remote.preferredHost, saved: remote.devices, nearby: search.addresses)
     }
@@ -150,22 +164,29 @@ struct ComputerHome<Status: View>: View {
             let width = geo.size.width - inset
             let compact = geo.size.height < 535 || stacked
             ScrollViewReader { reader in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: compact ? 10 : 18) {
-                        #if os(iOS)
-                        if let tablet {
-                            tabletHome(tablet, top: { reader.scrollTo("top", anchor: .top) },
-                                       reveal: { reader.scrollTo("tablet.list", anchor: .top) })
-                        } else {
-                            standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
+                Group {
+                    if browsingFiles, let workspace {
+                        DeviceFileDirectory(files: workspace.filePage, close: workspace.showDevices,
+                                            compact: width < 430 || stacked)
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: compact ? 10 : 18) {
+                                #if os(iOS)
+                                if let tablet {
+                                    tabletHome(tablet, top: { reader.scrollTo("top", anchor: .top) },
+                                               reveal: { reader.scrollTo("tablet.list", anchor: .top) })
+                                } else {
+                                    standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
+                                }
+                                #else
+                                standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
+                                #endif
+                            }
+                            .padding(.horizontal, margin).padding(.vertical, compact ? 8 : 14)
+                            .frame(maxWidth: 1160, alignment: .leading)
+                            .frame(maxWidth: .infinity)
                         }
-                        #else
-                        standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
-                        #endif
                     }
-                    .padding(.horizontal, margin).padding(.vertical, compact ? 8 : 14)
-                    .frame(maxWidth: 1160, alignment: .leading)
-                    .frame(maxWidth: .infinity)
                 }
                 .padding(.leading, inset)
                 #if os(iOS)
@@ -185,7 +206,13 @@ struct ComputerHome<Status: View>: View {
         .background(palette.canvas).tint(palette.accent)
         .foregroundStyle(palette.ink)
         .onDisappear { search.stop() }
-        #if !(HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst))
+        .onChange(of: browsingFiles) { if $0 { search.stop() } }
+        .onChange(of: addressFocused) { if !$0 { editingAddress = false } }
+        .alert(item: $details) { row in
+            Alert(title: Text(verbatim: remote.deviceLabel(row.host)), message: Text(verbatim: row.host),
+                  dismissButton: .default(Text("知道了")))
+        }
+        #if !HANDY_ENTRY_CHECK
         .task { await book.refresh() }
         #endif
         .sheet(item: $nameEditor) { DeviceNameEditor(selection: $0, service: book.service) }
@@ -233,7 +260,7 @@ struct ComputerHome<Status: View>: View {
                 Menu {
                     ForEach(rows.filter { $0.preferred || $0.saved }) { row in
                         Button { remote.selectComputer(row.host) } label: {
-                            Label(row.host, systemImage: row.preferred ? "pin" : "display")
+                            Label(remote.deviceLabel(row.host), systemImage: row.preferred ? "pin" : "display")
                         }
                     }
                 } label: {
@@ -250,7 +277,13 @@ struct ComputerHome<Status: View>: View {
             .accessibilityIdentifier("connection.add")
             .measuredForLayoutCheck("homeAdd")
             #else
-            if navigation != .detail { panelMenu }
+            if navigation != .detail {
+                panelMenu
+                if let workspace {
+                    MacAction(title: "文件传输", symbol: "folder", id: "home.files", action: workspace.showFiles)
+                        .help("选择文件设备")
+                }
+            }
             MacAction(title: "添加电脑", symbol: "plus", id: "connection.add", action: add)
             #endif
         }
@@ -258,13 +291,19 @@ struct ComputerHome<Status: View>: View {
 
     private var panelMenu: some View {
         Menu {
+            #if os(iOS)
+            if let workspace {
+                Button { workspace.showFiles() } label: { Label("文件传输", systemImage: "folder") }
+            }
+            #endif
             Button { panel = .settings } label: { Label("连接设置", systemImage: "gearshape") }
             Button { panel = .shortcuts } label: { Label("快捷操作", systemImage: "command") }
         } label: {
-            Image(systemName: "gearshape")
-                #if os(iOS)
-                .frame(width: 44, height: 44)
-                #endif
+            #if os(iOS)
+            Image(systemName: "gearshape").frame(width: 44, height: 44)
+            #else
+            Image(systemName: "ellipsis.circle")
+            #endif
         }
         .fixedSize().accessibilityLabel("设置与快捷操作")
         .accessibilityIdentifier("connection.tools")
@@ -354,21 +393,40 @@ struct ComputerHome<Status: View>: View {
             }
             .font(.caption).foregroundStyle(palette.muted)
             HStack(spacing: 8) {
-                TextField("IP、主机名或 Tailscale 地址", text: $remote.address)
-                    .privacySensitive()
-                    .textFieldStyle(.plain)
-                    .font(selected == nil ? .body : .title3.weight(.semibold))
+                if remote.isListed && !editingAddress && !addressFocused && remote.invitation == nil {
+                    Button { editingAddress = true } label: {
+                        HStack(spacing: 6) {
+                            Text(verbatim: remote.deviceLabel()).font(.title3.weight(.semibold))
+                                .lineLimit(1).truncationMode(.middle).privacySensitive()
+                            Image(systemName: "pencil").font(.callout).foregroundStyle(palette.muted)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).handyHelp("查看或更改地址")
                     .accessibilityIdentifier("connection.host")
                     #if os(iOS)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.asciiCapable)
-                    .frame(minHeight: 44)
                     .measuredForLayoutCheck("homeHost")
-                    #else
-                    .frame(minHeight: 34)
                     #endif
-                    .onSubmit(open)
+                } else {
+                    TextField("IP、主机名或 Tailscale 地址", text: $remote.address)
+                        .privacySensitive()
+                        .textFieldStyle(.plain)
+                        .font(.body)
+                        .focused($addressFocused)
+                        .onAppear { if editingAddress { addressFocused = true } }
+                        .accessibilityIdentifier("connection.host")
+                        #if os(iOS)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
+                        .frame(minHeight: 44)
+                        .measuredForLayoutCheck("homeHost")
+                        #else
+                        .frame(minHeight: 34)
+                        #endif
+                        .onSubmit(open)
+                }
                 Button { remote.togglePreferredHost() } label: {
                     #if os(iOS)
                     tool(remote.isPreferred ? "取消固定" : "固定地址",
@@ -404,7 +462,7 @@ struct ComputerHome<Status: View>: View {
                 .disabled(remote.address.isEmpty)
             Menu { modePicker } label: { Image(systemName: "chevron.down") }
                 .menuIndicator(.hidden).fixedSize().accessibilityLabel("工作模式")
-            MacAction(title: "文件传输", symbol: "folder", id: "connection.files") {
+            MacAction(title: "这台电脑的文件", symbol: "folder", id: "connection.files") {
                 remote.connect(files: true)
             }
             .disabled(remote.address.isEmpty)
@@ -485,13 +543,13 @@ struct ComputerHome<Status: View>: View {
 
     @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout, top: @escaping () -> Void,
                                          reveal: @escaping () -> Void) -> some View {
-        let computers = rows.map { row in
+        let computers = TabletComputer.named(rows.map { row in
             #if HANDY_ENTRY_CHECK
             if let sample = tabletSamples.first(where: { $0.id == row.host }) { return sample }
             #endif
             return TabletComputer(row: row, profile: row.saved ? book.profile(.host(row.host)) : .empty,
                            look: remote.lastIllustration(row.host), lastSession: remote.lastSessions[row.host])
-        }
+        })
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter { term.isEmpty || $0.matches(term) } : []
         TabletHeading(add: add, palette: palette).id("top")
@@ -535,9 +593,10 @@ struct ComputerHome<Status: View>: View {
             .accessibilityAddTraits(active ? .isSelected : [])
         }
         @ViewBuilder var buttons: some View {
-            item(vertical ? "我的电脑" : "电脑", icon: "display", active: true, action: top)
-            item(vertical ? "文件传输" : "文件", icon: "folder") { remote.connect(files: true) }
-                .disabled(remote.address.isEmpty)
+            item(vertical ? "我的电脑" : "电脑", icon: "display", active: !browsingFiles) {
+                if browsingFiles { workspace?.showDevices() } else { top() }
+            }
+            item(vertical ? "文件传输" : "文件", icon: "folder", active: browsingFiles) { workspace?.showFiles() }
                 .accessibilityIdentifier("home.files")
             item("快捷操作", icon: "command") { panel = .shortcuts }
                 .accessibilityIdentifier("home.shortcuts")
@@ -570,6 +629,7 @@ struct ComputerHome<Status: View>: View {
         let shared = filtering ? discovered.filter { $0.matches(value) } : discovered
         let visible = all.filter {
             !filtering || value.isEmpty || $0.host.localizedCaseInsensitiveContains(value)
+                || remote.deviceLabel($0.host).localizedCaseInsensitiveContains(value)
                 || remote.lastIllustration($0.host)?.kind.title.localizedCaseInsensitiveContains(value) == true
                 || book.list?.hosts[$0.host]?.title?.localizedCaseInsensitiveContains(value) == true
                 || book.list?.hosts[$0.host]?.alias?.localizedCaseInsensitiveContains(value) == true
@@ -673,6 +733,11 @@ struct ComputerHome<Status: View>: View {
         let profile = row.saved ? book.profile(.host(row.host)) : .empty
         if row.saved {
             Menu {
+                Button("查看设备地址") { details = row }
+                if let workspace {
+                    Button("浏览这台电脑的文件") { workspace.openFiles(row.host) }
+                }
+                Divider()
                 Button("修改设备名称") { nameEditor = .init(.host(row.host), profile, look: look) }
                 Button("修改本机代号") { nameEditor = .init(.host(row.host), profile, look: look, alias: true) }
                 Button("共享发现") { nameEditor = .init(.host(row.host), profile, look: look, sharing: true) }
@@ -698,10 +763,11 @@ struct ComputerHome<Status: View>: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 5) {
                             if row.preferred { Image(systemName: "pin.fill").font(.caption) }
-                            Text(verbatim: profile.title ?? row.host).font(.body.weight(.medium)).lineLimit(1)
+                            Text(verbatim: remote.deviceLabel(row.host, among: rows.map(\.host)))
+                                .font(.body.weight(.medium)).lineLimit(1)
                                 .truncationMode(.middle).privacySensitive()
                         }
-                        if profile.title != nil {
+                        if !row.saved {
                             Text(verbatim: row.host).font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
                                 .lineLimit(1).truncationMode(.middle).privacySensitive()
                         }
@@ -727,7 +793,7 @@ struct ComputerHome<Status: View>: View {
             deviceMenu(row)
             #if os(macOS)
             if row.saved {
-                Button(primaryTitle) {
+                Button(connectTitle(row.host)) {
                     remote.selectComputer(row.host)
                     guard self.selected == row.host else { return }
                     open()

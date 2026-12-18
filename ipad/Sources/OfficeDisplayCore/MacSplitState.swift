@@ -43,7 +43,7 @@ struct MacSplitState: Equatable {
     func accepts(_ type: String, fromInput: Bool) -> Bool {
         if fromInput && phase != .bound { return false }
         switch type {
-        case "ack", "config", "video_error": return !fromInput
+        case "ack", "config", "video_error", "display_pause": return !fromInput
         case "stop", "pong": return true
         case "move_abs", "pointer_button", "pointer_wheel", "move", "wheel", "button", "key", "text":
             return fromInput ? phase == .bound : phase == .legacy

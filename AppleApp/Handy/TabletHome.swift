@@ -19,8 +19,8 @@ extension EnvironmentValues {
 struct TabletHomeLayout {
     let window: CGSize
     let railWidth, margin, pictureWidth: CGFloat
-    let portrait, showAddress: Bool
-    let addressWidth, statusWidth, dateWidth: CGFloat
+    let portrait, showKind: Bool
+    let kindWidth, statusWidth, dateWidth: CGFloat
 
     init?(_ size: CGSize, largeType: Bool, bottomInset: CGFloat = 0) {
         let height = size.height + bottomInset
@@ -30,9 +30,9 @@ struct TabletHomeLayout {
         railWidth = size.width < 800 ? 168 : portrait ? 180 : 192
         margin = size.width < 800 ? 24 : 32
         let usable = min(size.width - railWidth, 1160) - 2 * margin
-        showAddress = !portrait && usable >= 680
+        showKind = !portrait && usable >= 680
         pictureWidth = portrait ? min(444, usable * 0.76) : min(404, usable * 0.38, usable - 428)
-        addressWidth = usable * 0.23
+        kindWidth = usable * 0.23
         statusWidth = portrait ? 86 : usable * 0.17
         dateWidth = portrait ? 120 : usable * 0.155
     }
@@ -45,11 +45,25 @@ struct TabletComputer: Identifiable {
     let lastSession: Date?
 
     var id: String { row.host }
-    var title: String { profile.title ?? look?.kind.title ?? row.host }
+    var displayTitle: String?
+    var title: String {
+        displayTitle ?? DeviceLabel.name(host: id, profile: profile, kind: look?.kind.title, saved: row.saved)
+    }
+
+    static func named(_ computers: [Self]) -> [Self] {
+        let labels = Dictionary(uniqueKeysWithValues: computers.map { ($0.id, $0.title) })
+        return computers.map { item in
+            var result = item
+            result.displayTitle = DeviceLabel.distinguish(item.title, host: item.id, candidates: Array(labels.keys)) {
+                labels[$0] ?? ""
+            }
+            return result
+        }
+    }
     var status: String { row.nearby ? "附近发现" : row.saved ? "已配对" : "待核对" }
 
     func matches(_ query: String) -> Bool {
-        query.isEmpty || [row.host, profile.name, profile.alias, look?.kind.title]
+        query.isEmpty || [row.host, title, profile.name, profile.alias, look?.kind.title]
             .contains { $0?.localizedCaseInsensitiveContains(query) == true }
     }
 }
@@ -122,6 +136,9 @@ struct TabletDestination<Actions: View>: View {
     let open: () -> Void
     @ViewBuilder let actions: () -> Actions
 
+    @State private var editingAddress = false
+    @FocusState private var addressFocused: Bool
+
     private var selected: TabletComputer? {
         computers.first { $0.id == remote.selectedHost }
     }
@@ -183,7 +200,7 @@ struct TabletDestination<Actions: View>: View {
     }
 
     private var title: String {
-        selected?.profile.title ?? selected?.look?.kind.title
+        selected?.title
             ?? (remote.selectedHost == nil ? "选择或添加电脑" : remote.isListed ? "已配对的电脑" : "电脑地址")
     }
 
@@ -201,7 +218,7 @@ struct TabletDestination<Actions: View>: View {
             Menu {
                 ForEach(targets) { item in
                     Button { remote.selectComputer(item.id) } label: {
-                        Label(item.profile.title.map { $0 + " · " + item.id } ?? item.id,
+                        Label(item.title,
                               systemImage: item.id == remote.selectedHost ? "checkmark" : "display")
                     }
                 }
@@ -223,23 +240,36 @@ struct TabletDestination<Actions: View>: View {
 
     private var address: some View {
         HStack(spacing: 8) {
-            // Size the edit area to the address up to the available width. A
-            // fixed gap to the pin keeps short local addresses grouped with it.
-            Text(verbatim: remote.address.isEmpty ? "IP、主机名或 Tailscale 地址" : remote.address)
-                .font(.callout.monospacedDigit()).lineLimit(1).padding(.horizontal, 4)
-                .frame(minWidth: 100, minHeight: 44).hidden().accessibilityHidden(true)
-                .overlay {
-                    TextField("IP、主机名或 Tailscale 地址", text: $remote.address)
-                        .font(.callout.monospacedDigit()).foregroundStyle(palette.ink)
-                        .textFieldStyle(.plain).autocorrectionDisabled()
-                        .textInputAutocapitalization(.never).keyboardType(.asciiCapable)
-                        .multilineTextAlignment(centered ? .center : .leading)
-                        .frame(minWidth: 100, minHeight: 44)
-                        .privacySensitive().accessibilityLabel("电脑地址")
-                        .accessibilityIdentifier("connection.host")
-                        .measuredForLayoutCheck("homeHost")
-                        .onSubmit(open)
+            if remote.isListed && remote.invitation == nil && !editingAddress && !addressFocused {
+                Button { editingAddress = true } label: {
+                    Label("查看地址", systemImage: "pencil")
+                        .font(.subheadline).frame(minWidth: 100, minHeight: 44)
+                        .foregroundStyle(palette.muted).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("connection.host")
+                .measuredForLayoutCheck("homeHost")
+            } else {
+                // Size the edit area to the address up to the available width. A
+                // fixed gap to the pin keeps short local addresses grouped with it.
+                Text(verbatim: remote.address.isEmpty ? "IP、主机名或 Tailscale 地址" : remote.address)
+                    .font(.callout.monospacedDigit()).lineLimit(1).padding(.horizontal, 4)
+                    .frame(minWidth: 100, minHeight: 44).hidden().accessibilityHidden(true)
+                    .overlay {
+                        TextField("IP、主机名或 Tailscale 地址", text: $remote.address)
+                            .font(.callout.monospacedDigit()).foregroundStyle(palette.ink)
+                            .textFieldStyle(.plain).autocorrectionDisabled()
+                            .textInputAutocapitalization(.never).keyboardType(.asciiCapable)
+                            .multilineTextAlignment(centered ? .center : .leading)
+                            .frame(minWidth: 100, minHeight: 44)
+                            .privacySensitive().accessibilityLabel("电脑地址")
+                            .accessibilityIdentifier("connection.host")
+                            .measuredForLayoutCheck("homeHost")
+                            .focused($addressFocused)
+                            .onAppear { if editingAddress { addressFocused = true } }
+                            .onSubmit(open)
+                    }
+            }
             Button { remote.togglePreferredHost() } label: {
                 Label(remote.isPreferred ? "取消固定" : "固定地址",
                       systemImage: remote.isPreferred ? "pin.fill" : "pin")
@@ -252,6 +282,7 @@ struct TabletDestination<Actions: View>: View {
             .accessibilityIdentifier("connection.pinHost")
             .measuredForLayoutCheck("homePin")
         }
+        .onChange(of: addressFocused) { if !$0 { editingAddress = false } }
         .frame(maxWidth: 400, alignment: centered ? .center : .leading)
     }
 }
@@ -363,9 +394,9 @@ struct TabletDirectory<More: View>: View {
     private var headings: some View {
         HStack(spacing: 8) {
             Text("电脑名称").frame(maxWidth: .infinity, alignment: .leading)
-            if layout.showAddress {
-                Text("IP 或主机名").frame(width: layout.addressWidth, alignment: .leading)
-                    .measuredForLayoutCheck("tabletAddressHeading")
+            if layout.showKind {
+                Text("设备类型").frame(width: layout.kindWidth, alignment: .leading)
+                    .measuredForLayoutCheck("tabletKindHeading")
             }
             Text("状态").frame(width: layout.statusWidth, alignment: .leading)
             Text("上次连接").frame(width: layout.dateWidth, alignment: .leading)
@@ -382,10 +413,10 @@ struct TabletDirectory<More: View>: View {
             Button { editing = false; choose(item.id) } label: {
                 HStack(spacing: 8) {
                     label(item).frame(maxWidth: .infinity, alignment: .leading)
-                    if layout.showAddress {
-                        Text(verbatim: item.id).font(.subheadline.monospacedDigit())
+                    if layout.showKind {
+                        Text(item.look?.kind.title ?? "电脑").font(.subheadline)
                             .lineLimit(1).truncationMode(.middle).foregroundStyle(palette.muted)
-                            .frame(width: layout.addressWidth, alignment: .leading).privacySensitive()
+                            .frame(width: layout.kindWidth, alignment: .leading).privacySensitive()
                     }
                     HStack(spacing: 5) {
                         Circle().fill(item.row.nearby ? palette.online : palette.muted)
@@ -417,16 +448,16 @@ struct TabletDirectory<More: View>: View {
                     if item.row.preferred {
                         Image(systemName: "pin.fill").font(.caption).accessibilityLabel("已固定")
                     }
-                    Text(verbatim: item.title).font(.body.weight(.semibold)).foregroundStyle(palette.ink).foregroundStyle(palette.ink)
+                    Text(verbatim: item.title).font(.body.weight(.semibold)).foregroundStyle(palette.ink)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 if item.profile.denied {
                     Text("对方未接受改名").foregroundStyle(palette.warning)
                 } else if item.profile.pending {
                     Text("改名待确认")
-                } else if !layout.showAddress && item.title != item.id {
+                } else if !item.row.saved {
                     Text(verbatim: item.id).lineLimit(1).truncationMode(.middle)
-                } else if let look = item.look, item.profile.title != nil, item.title != look.kind.title {
+                } else if !layout.showKind, let look = item.look, item.profile.title != nil, item.title != look.kind.title {
                     Text(look.kind.title)
                 } else {
                     Text(item.row.saved ? "有配对记录" : "尚未配对")
