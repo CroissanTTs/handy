@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 95,
+  "revision": 96,
   "phase": "paused",
   "tested_commit": "8c19ddf8900001eb5b63b648ad023c8c42b58946",
   "completed": [
@@ -234,6 +234,7 @@
     "离线页面核对 800 个界面状态、376 个布局、48 组方向与视口。独立键盘检查页覆盖八个左右键、Esc、重叠按键、失焦和 12 个布局。只反映浏览器收到的事件。"
   ],
   "next": [
+    "手动开发时按 docs/collaboration/apple-multisession.md 跟进 A-028、A-029。Apple 58 与 Windows RC 9 均为未支持新暂停指令的旧基线。",
     "等机主在两台设备旁，用 Apple 58 与 Windows RC 9 完成 A-005。按 docs/collaboration/apple-windows-controls.md 双向检查焦点、点击、实体左右键、多对一、系统组合、旧仅查看权限、一次批准和锁屏提示。",
     "同一普通局域网且双方主动开启发现时核对匿名列表。跨网继续用原地址或扫码。用 iPhone 和 iPad 真机验证触控板、外接键盘、系统挂起后恢复、体感、语音、系统剪贴板和临时授权到期。",
     "按 docs/apple-mobile-acceptance.md 分设备记录实显帧率、输入回显和总下载量，单列网络往返与解码耗时。继续对照全屏视频实显 60 帧每秒、回显低于 30 ms、总下载低于 700 KB/s 的共同目标。"
@@ -400,6 +401,18 @@
       "revision": 1,
       "task": "临时授权兼容建议见 apple-windows-controls.md。请检查 Windows 收发两端如何区分临时批准与常用设备，避免只允许本次的连接在控制端被标为常用。",
       "acceptance": "旧版 paired 仍能连接。新端若收到 temporary=true，按本次证书核对，不改已有信任，不新增常用设备。请说明是否支持、是否有更合适的现有机制。"
+    },
+    {
+      "id": "A-028",
+      "revision": 1,
+      "task": "请在 Windows 接收和查看端、Android 查看端核对并适配 docs/collaboration/apple-multisession.md 的 display-pause-v1。只让当前控制页实时接收画面，后台保留鉴权和心跳。请先核对协议，如需调整请回报差异。",
+      "acceptance": "两个设备 A → B → A，暂停超过 15 秒。确认后后台媒体为零，恢复首帧独立、输入无重放、只需初次批准。覆盖查看、独立输入、撤销、超时、快速切换与无声明旧端。请区分合成验证与真机结果。"
+    },
+    {
+      "id": "A-029",
+      "revision": 1,
+      "task": "请同步 Windows 与 Android 的多设备标签、独立文件入口和名称优先展示。交互与测试见 docs/collaboration/apple-multisession.md。",
+      "acceptance": "桌面和移动端能切回已开会话并单独关闭。全局文件入口先选设备，不沿用首页上次选择。明确的设备文件操作直达并可原路返回。列表、标题和标签以名称为主，支持重名，完整地址可按需查看。检查窄屏横竖屏、只读、目标隔离和失焦松键。"
     }
   ],
   "replies": [
