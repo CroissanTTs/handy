@@ -18,7 +18,7 @@ struct AppleLoopbackPeer {
         return Self(test: test, folder: URL(fileURLWithPath: folder), port: port)
     }
 
-    private func beginPairing() -> (done: XCTestExpectation, result: () throws -> Pair) {
+    private func beginPairing(expectTemporary: Bool = false) -> (done: XCTestExpectation, result: () throws -> Pair) {
         let key = Curve25519.Signing.PrivateKey()
         let paired = test.expectation(description: "pair")
         var pin: String?
@@ -28,7 +28,12 @@ struct AppleLoopbackPeer {
                 let path = folder.appendingPathComponent("synthetic-check")
                 do { try code.write(to: path, atomically: true, encoding: .utf8) }
                 catch { XCTFail("Failed to exchange synthetic code") }
-            case .paired(let fingerprint): pin = fingerprint
+            case .paired(let fingerprint):
+                XCTAssertFalse(expectTemporary)
+                pin = fingerprint
+            case .temporaryPair(let fingerprint):
+                XCTAssertTrue(expectTemporary)
+                pin = fingerprint
             case .closed(let reason):
                 XCTAssertNotNil(pin, reason)
                 paired.fulfill()
@@ -48,8 +53,8 @@ struct AppleLoopbackPeer {
         return try pairing.result()
     }
 
-    func pair() async throws -> Pair {
-        let pairing = beginPairing()
+    func pair(expectTemporary: Bool = false) async throws -> Pair {
+        let pairing = beginPairing(expectTemporary: expectTemporary)
         await test.fulfillment(of: [pairing.done], timeout: 12)
         return try pairing.result()
     }

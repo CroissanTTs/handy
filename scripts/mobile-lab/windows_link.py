@@ -19,8 +19,11 @@ def validate_events(events):
     expected = [dict(type='key', code=code, down=down)
                 for code, down in [(17, True), (67, True), (67, False), (17, False),
                                    (18, True), (9, True), (9, False), (18, False),
+                                   *((key, state) for key in (0x11d, 0x12a, 0x138, 91, 0x19d, 0x136, 0x1b8, 92)
+                                     for state in (True, False)),
                                    (0x11d, True), (92, True), (0x11d, False),
-                                   (0x12f, True), (0x12f, False), (92, False),
+                                   (0x12f, True), (0x12f, False),
+                                   (0x101, True), (0x101, False), (92, False),
                                    (0x12a, True), (0x101, True), (0x101, False), (0x12a, False)]]
     expected.append(dict(type='move', dx=14, dy=-7))
     for button in (1, 3, 1):
@@ -147,7 +150,7 @@ def run_suite(binary, service):
                     if (result != {'readOnly': True} or count != 2 or auth != ['pair', 'adaptive-v4']
                             or not acks or any(target.events for target in endpoint[4])):
                         raise ValueError('Unexpected input or transport in a view-only PC session')
-                    print('Windows default grant: visible explanation, no input channel or events', flush=True)
+                    print('Windows view-only grant: visible explanation, no input channel or events', flush=True)
             for rtt, kbps in ((4, 10000), (180, 1600)):
                 for shape in SIZES:
                     with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:

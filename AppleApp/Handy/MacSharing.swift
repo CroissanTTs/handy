@@ -342,7 +342,7 @@ final class MacSharingSession: ObservableObject {
     var canReceiveInput: Bool { synthetic || (control && receiver?.primaryAllowsInput == true) }
 
     var canRemember: Bool {
-        receiver?.pairings != nil && !synthetic && (display || control) && review?.1 != PCProof.appleGuestName
+        receiver?.pairings != nil && !synthetic && (display || control) && !PCProof.isVisitor(review?.1)
     }
 
     var temporaryChoices: [MacTemporaryAccess] {

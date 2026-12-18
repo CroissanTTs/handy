@@ -235,7 +235,8 @@ public final class MacReceiver {
             else { throw TransferError.permission }
             guard !stopped, !Task.isCancelled else { return }
             if let lockedKeys {
-                guard proof.codec == .desktop || proof.codec == .splitDesktop,
+                guard !PCProof.isVisitor(proof.name),
+                      proof.codec == .desktop || proof.codec == .splitDesktop,
                       lockedKeys.contains(proof.key) else { throw TransferError.permission }
                 // Legacy viewers understand "busy". Only a signed, known
                 // desktop learns the reason. No admission is created here.
@@ -244,6 +245,12 @@ public final class MacReceiver {
             if let deadline = temporaryDeadline, deadline <= .now {
                 endTemporaryAccess()
                 throw TransferError.permission
+            }
+            // Do not let a late guest file, clipboard or desktop request
+            // resume a broader saved grant for the same public key.
+            if proof.codec != .pair, PCProof.isVisitor(proof.name),
+               temporaryAccess == nil || allowed != proof.key {
+                return try await channel.message(["type": "error", "code": -4])
             }
             if proof.codec == .splitInput {
                 guard proof.key == allowed, PCTransport.isSplit(link), primaryAllowsInput, let parent = proof.session
@@ -261,7 +268,7 @@ public final class MacReceiver {
                     reviewName = proof.name
                     primary.begin(link, review: (id, proof.key))
                     event(.review(id, proof.name, check))
-                } else if let companion, invited === companion, companion.active == nil,
+                } else if !PCProof.isVisitor(proof.name), let companion, invited === companion, companion.active == nil,
                           controllerKey == nil, proof.key != allowed, companionSize() != nil {
                     companion.begin(link, review: (id, proof.key))
                     event(.companion(.review(id, proof.name, check)))
@@ -404,7 +411,7 @@ public final class MacReceiver {
     /// pairing. A failed save leaves the review open and grants nothing.
     public func remember(_ id: UUID) throws {
         guard !stopped, let pairings, let pending = primary.review, pending.0 == id,
-              let reviewName, reviewName != PCProof.appleGuestName, allowDisplay || allowInput else { throw MacPairings.Failure.changed }
+              let reviewName, !PCProof.isVisitor(reviewName), allowDisplay || allowInput else { throw MacPairings.Failure.changed }
         try saveScope(in: pairings, key: pending.1, name: reviewName)
         decide(id, allow: true)
     }
@@ -434,7 +441,7 @@ public final class MacReceiver {
         let display = access == .view || access == .control
         let input = access == .control || access == .keyboard
         guard !display || allowDisplay, !input || allowInput, access != .files || shared != nil else { return }
-        let notifyTemporary = reviewName == PCProof.appleName || reviewName == PCProof.appleGuestName
+        let notifyTemporary = PCProof.acceptsTemporaryFlag(reviewName)
         reviewName = nil
         clearAdmission()
         // No durable pairing, name exchange, clipboard or second controller.
@@ -482,6 +489,8 @@ public final class MacReceiver {
     public func decide(_ id: UUID, allow: Bool) {
         guard !stopped else { return }
         if let pending = primary.review, pending.0 == id {
+            // Real visitor reviews must choose an explicit temporary scope.
+            if allow, pairings != nil, PCProof.isVisitor(reviewName) { return }
             reviewName = nil
             if allow {
                 grant(Admission(key: pending.1, display: allowDisplay, input: allowInput,

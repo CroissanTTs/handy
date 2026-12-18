@@ -11,11 +11,39 @@ public enum PCChannel: String, Codable {
     case splitDesktop = "adaptive-v4", splitInput = "input-v1"
 }
 
+/// An old peer can omit the field. A peer that sends null or a non-boolean
+/// cannot establish a durable pairing by accident.
+struct PCPairApproval: Decodable {
+    let temporary: Bool
+    private enum CodingKeys: String, CodingKey { case type, temporary }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        guard try fields.decode(String.self, forKey: .type) == "paired" else {
+            throw OfficeWire.Failure.invalidConfiguration
+        }
+        temporary = fields.contains(.temporary) ? try fields.decode(Bool.self, forKey: .temporary) : false
+    }
+}
+
 public struct PCProof: Codable {
     /// A signed label can only narrow what is offered. Neither label can
     /// identify a trusted device or take the place of the owner's decision.
     public static let appleName = "Handy Apple"
     public static let appleGuestName = "Handy Apple Guest"
+
+    /// A-027. Only consult these labels after checking the signature. A label
+    /// may request a less privileged visit or a reply format, never a grant.
+    public static func isVisitor(_ name: String?) -> Bool {
+        name == appleGuestName || name == "Handy Windows Guest" || name == "Handy Android Guest"
+    }
+
+    static func acceptsTemporaryFlag(_ name: String?) -> Bool {
+        guard let name else { return false }
+        if isVisitor(name) || name == appleName || name == "Handy Android v2" { return true }
+        let prefix = "Handy Windows - "
+        return name.hasPrefix(prefix) && name.dropFirst(prefix.count).contains { $0 != " " }
+    }
     public let type, key, name, signature: String
     public let codec: PCChannel
     public let session: String?

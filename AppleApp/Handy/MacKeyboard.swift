@@ -372,6 +372,7 @@ class MacCanvasInput: NSView, NSTextInputClient {
         if !down || (physical && family != .command) {
             keyboard.change(event.keyCode, down: down).forEach(send)
         }
+        if physical && down { keyboard.retainSharedCommands(in: heldModifiers) }
     }
 
     private func route(_ event: NSEvent) -> PCCanvasKeyboard.Action {

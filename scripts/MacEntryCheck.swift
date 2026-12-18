@@ -272,6 +272,22 @@ struct MacEntryCheck {
               listener.decisions == 0, host.temporaryChoices == [.view, .control, .keyboard, .files] else {
             throw Failure("Fresh regular setup should offer full access and await host approval")
         }
+        listener.pairings = try MacPairings(host: listener.certificateFingerprint, data: nil) { _, _ in
+            throw Failure("Review must not persist test data")
+        }
+        for name in [PCProof.appleGuestName, "Handy Windows Guest", "Handy Android Guest"] {
+            let ticket = UUID()
+            first.event(.review(ticket, name, "TEST CODE"))
+            host.remember(ticket)
+            guard !host.canRemember, listener.decisions == 0, host.temporaryChoices.contains(.view) else {
+                throw Failure("Visitor was offered a permanent grant")
+            }
+            first.event(.disconnected)
+        }
+        first.event(.review(UUID(), "Handy Windows - Desktop", "TEST CODE"))
+        guard host.canRemember, listener.decisions == 0 else { throw Failure("Missing host approval choice") }
+        first.event(.disconnected)
+        listener.pairings = nil
         listener.primaryAllowsInput = false
         first.event(.authorized)
         first.event(.sharing)
@@ -1709,6 +1725,27 @@ struct MacEntryCheck {
         canvas.keyUp(with: try key(123, .option, .keyUp))
         canvas.flagsChanged(with: try key(61, [], .flagsChanged))
         try expect(PCKeys.chord([0x1b8, 0x1cb]), "right Alt+Left")
+        var overlap = PCKeyLayout()
+        overlap[62] = 54
+        canvas.configureKeyboard(command: .system, layout: overlap, physical: true, enabled: true, focus: { _ in })
+        for ctrlFirst in [true, false] {
+            for liftCtrlFirst in [true, false] {
+                canvas.flagsChanged(with: try key(ctrlFirst ? 62 : 54, ctrlFirst ? .control : .command, .flagsChanged))
+                canvas.flagsChanged(with: try key(ctrlFirst ? 54 : 62, [.command, .control], .flagsChanged))
+                try expect([.key(92, true)], "right Ctrl and Cmd share one Win down")
+                canvas.flagsChanged(with: try key(liftCtrlFirst ? 62 : 54, liftCtrlFirst ? .command : .control, .flagsChanged))
+                try expect([], "first of two sources must not release right Win")
+                canvas.flagsChanged(with: try key(liftCtrlFirst ? 54 : 62, [], .flagsChanged))
+                try expect([.key(92, false)], "last source releases right Win")
+            }
+        }
+        canvas.flagsChanged(with: try key(54, .command, .flagsChanged))
+        canvas.flagsChanged(with: try key(62, [.command, .control], .flagsChanged))
+        canvas.flagsChanged(with: try key(62, .command, .flagsChanged))
+        try expect([.key(92, true)], "mapped right Cmd still held before changing layouts")
+        canvas.configureKeyboard(command: .system, physical: true, enabled: true, focus: { _ in })
+        canvas.flagsChanged(with: try key(54, [], .flagsChanged))
+        try expect([.key(92, false)], "layout change releases a shared key exactly once")
         canvas.keyDown(with: try key(0))
         canvas.setFrameSize(NSSize(width: 401, height: 299))
         try expect(PCKeys.chord([0x11e]), "resize releases held keys")

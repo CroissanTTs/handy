@@ -134,12 +134,27 @@ class Measurements(unittest.TestCase):
         for first, second in [(17, 67), (18, 9)]:
             for down, order in [(True, [first, second]), (False, [second, first])]:
                 events.extend(dict(type='key', code=key, down=down) for key in order)
+        for key in (0x11d, 0x12a, 0x138, 91, 0x19d, 0x136, 0x1b8, 92):
+            events.extend(dict(type='key', code=key, down=state) for state in (True, False))
+        # The mapped right Ctrl shares right Win with right Command. The
+        # second position stays held through V and the first Esc marker.
+        for code, down in [(0x11d, True), (92, True), (0x11d, False),
+                           (0x12f, True), (0x12f, False),
+                           (0x101, True), (0x101, False), (92, False),
+                           (0x12a, True), (0x101, True), (0x101, False), (0x12a, False)]:
+            events.append(dict(type='key', code=code, down=down))
         events.append(dict(type='move', dx=14, dy=-7))
         for button in (1, 3, 1):
             events.append(dict(type='text', text='Handy 端侧合成校验'))
             for down in (True, False):
                 events += [dict(type='move_abs', x=32, y=32), dict(type='button', button=button, down=down)]
         validate_events(events)
+        early_release = events.copy()
+        marker = early_release.index(dict(type='key', code=0x101, down=True))
+        up = early_release.index(dict(type='key', code=92, down=False), marker)
+        early_release.insert(up-2, early_release.pop(up))
+        with self.assertRaises(ValueError):
+            validate_events(early_release)
         for sequence in [events[:-1], events + [events[-1]], events[:5] + events[:5] + events[10:]]:
             with self.assertRaises(ValueError):
                 validate_events(sequence)

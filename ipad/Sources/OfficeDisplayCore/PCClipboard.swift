@@ -12,17 +12,19 @@ public final class PCClipboard {
     private let identity: Curve25519.Signing.PrivateKey
     private let preference: PCPathPreference
     private let allowStyled: Bool
+    private let visitor: Bool
     private let current: @MainActor () -> Bool
 
     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
                 preference: PCPathPreference = .system, allowStyled: Bool = false,
-                current: @escaping @MainActor () -> Bool) {
+                visitor: Bool = false, current: @escaping @MainActor () -> Bool) {
         self.host = host
         self.pin = pin
         self.identity = identity
         self.port = port
         self.preference = preference
         self.allowStyled = allowStyled
+        self.visitor = visitor
         self.current = current
     }
 
@@ -60,7 +62,8 @@ public final class PCClipboard {
                 guard trust.verified else { throw PCClipboardError.identity }
                 let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
                 try requireCurrent()
-                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: .clipboard, name: "Handy Apple")
+                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: .clipboard,
+                                        name: visitor ? PCProof.appleGuestName : PCProof.appleName)
                 try await stream.send(OfficeWire.jsonPacket(proof), timeout: 8)
                 let grant = try await read(stream)
                 guard grant["type"] as? String == "clipboard", grant.count == 1 else { throw PCClipboardError.denied }

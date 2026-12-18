@@ -76,13 +76,14 @@ public final class PCConnection {
         // until this pinned host actually negotiated hints in a display session.
         // A failed handshake must never cause a second, downgraded attempt.
         let compatible = mode.offersSplit(enabled: split, pair: pair) || knownV3Hints
-        self.deviceKind = !pair && pin != nil && compatible ? deviceKind : nil
-        self.deviceNames = pair || pin == nil ? nil : deviceNames
+        let bound = !pair && !guestPair && pin != nil
+        self.deviceKind = bound && compatible ? deviceKind : nil
+        self.deviceNames = bound ? deviceNames : nil
         self.limits = limits
         self.progress = progress
         self.certificateChanged = certificateChanged
-        self.validateBinding = pair || pin == nil ? nil : validateBinding
-        self.autoReconnect = autoReconnect
+        self.validateBinding = bound ? validateBinding : nil
+        self.autoReconnect = !guestPair && autoReconnect
         self.event = event
     }
 

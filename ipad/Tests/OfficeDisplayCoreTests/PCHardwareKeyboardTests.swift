@@ -38,6 +38,43 @@ final class PCHardwareKeyboardTests: XCTestCase {
         XCTAssertEqual(keyboard.lift(4), [.key(0x130, false), .key(0x11d, false)])
     }
 
+    func testDeferredCommandSharesMappedKeyInBothPressAndReleaseOrders() {
+        for ctrlFirst in [false, true] {
+            for liftCtrlFirst in [false, true] {
+                var layout = PCKeyLayout()
+                layout[62] = 54
+                var keys = PCHardwareKeyboard(command: .system, layout: layout)
+                let presses = ctrlFirst ? [0xe4, 0xe7] : [0xe7, 0xe4]
+                let lifts = liftCtrlFirst ? [0xe4, 0xe7] : [0xe7, 0xe4]
+                XCTAssertEqual(presses.flatMap { keys.press($0) }, [.key(92, true)])
+                XCTAssertTrue(keys.lift(lifts[0]).isEmpty, "Early release, presses \(presses), lifts \(lifts)")
+                XCTAssertEqual(keys.lift(lifts[1]), [.key(92, false)])
+                XCTAssertTrue(keys.release().isEmpty)
+            }
+        }
+    }
+
+    func testCommandSharingAlsoWorksForRemappedCommandAndBlur() {
+        for (target, wire) in [(59, 0x11d), (53, 0x101), (55, 91)] {
+            var layout = PCKeyLayout()
+            layout[55] = UInt16(target)
+            layout[60] = UInt16(target)
+            var keys = PCHardwareKeyboard(command: .system, layout: layout)
+            XCTAssertTrue(keys.press(0xe3).isEmpty)
+            XCTAssertEqual(keys.press(0xe5), [.key(wire, true)])
+            XCTAssertTrue(keys.lift(0xe5).isEmpty)
+            XCTAssertEqual(keys.release(), [.key(wire, false)])
+            XCTAssertTrue(keys.lift(0xe3).isEmpty)
+            XCTAssertTrue(keys.release().isEmpty)
+        }
+        // An unrelated pending Command should not become a Win key.
+        var keys = PCHardwareKeyboard(command: .system)
+        XCTAssertEqual(keys.press(0xe0), [.key(0x11d, true)])
+        XCTAssertTrue(keys.press(0xe7).isEmpty)
+        XCTAssertTrue(keys.press(0x2b, modifiers: [.command, .control]).isEmpty)
+        XCTAssertEqual(keys.release(), [.key(0x11d, false)])
+    }
+
     func testCommandTapLocalShortcutsAndBlur() {
         var keyboard = PCHardwareKeyboard(command: .system)
         XCTAssertTrue(keyboard.press(0xe7).isEmpty)

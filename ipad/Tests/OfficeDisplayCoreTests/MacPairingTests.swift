@@ -127,17 +127,18 @@ final class MacPairingTests: XCTestCase {
         private enum LoopbackFailure: Error { case timeout }
 
         typealias Key = Curve25519.Signing.PrivateKey
-        func prove(_ key: Key, _ channel: PCChannel) async throws -> (NWConnection, PCStream, String) {
+        func prove(_ key: Key, _ channel: PCChannel, name: String = PCProof.appleName) async throws -> (NWConnection, PCStream, String) {
             let q = DispatchQueue(label: "test.handypair")
             let pin = identity.fingerprint
             let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(port), pin: pin,
-                pair: channel == .pair, split: channel == .splitDesktop, offerDictionary: false,
+                pair: channel == .pair, split: channel == .splitDesktop || channel == .splitInput, offerDictionary: false,
                 queue: q) { XCTAssertEqual($0.fingerprint, pin) }
             let stream = PCStream(link)
             link.start(queue: q)
             let hello = try await stream.json(timeout: 3)
             let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
-            let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: channel, name: "Handy Apple")
+            let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: channel, name: name,
+                                    session: channel == .splitInput ? String(repeating: "s", count: 43) : nil)
             try await stream.send(OfficeWire.jsonPacket(proof), timeout: 3)
             return (link, stream, try proof.checkCode())
         }
@@ -280,6 +281,63 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
+    func testTemporarySignalsForOtherPlatformsAndOldAndroid() async throws {
+        for (name, marked, guest) in [
+            ("Handy Apple", true, false), ("Handy Android", false, false),
+            ("Handy Android v2", true, false), ("Handy Windows - Desk", true, false),
+            ("Handy Windows - ", false, false), ("Handy Apple Guest", true, true),
+            ("Handy Windows Guest", true, true), ("Handy Android Guest", true, true)
+        ] {
+            let host = try Host(), key = Host.Key()
+            defer { host.receiver?.stop() }
+            try await host.listen()
+            let (link, stream, signature) = try await host.prove(key, .pair, name: name)
+            defer { link.cancel() }
+            try await host.waitUntil { host.pending != nil }
+            let (id, code) = try XCTUnwrap(host.pending)
+            XCTAssertEqual(code, signature)
+            if guest {
+                XCTAssertThrowsError(try host.receiver.remember(id))
+                host.receiver.decide(id, allow: true)
+                XCTAssertNil(host.receiver.temporaryAccess)
+                XCTAssertFalse(host.receiver.primaryAllowsInput)
+            }
+            host.receiver.allowTemporarily(id, access: .view)
+            let result = try await host.read(stream)
+            XCTAssertEqual(result["type"] as? String, "paired")
+            XCTAssertEqual(result.count, marked ? 2 : 1)
+            XCTAssertEqual(result["temporary"] as? Bool, marked ? true : nil)
+            XCTAssertTrue(try XCTUnwrap(host.receiver.pairings).peers.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testVisitorProofNeverRestoresAnExistingDeviceAfterTemporaryAccess() async throws {
+        let host = try Host(), key = Host.Key()
+        defer { host.receiver?.stop() }
+        try await host.listen(device: true, writable: true, clipboard: true)
+        try await host.pair(key)
+        try await host.pair(key, temporary: .view)
+        let (link, stream, _) = try await host.prove(key, .desktop, name: PCProof.appleGuestName)
+        defer { link.cancel() }
+        try await stream.send(PCMode.desktop.configuration())
+        let first = try await host.read(stream)
+        XCTAssertEqual(first["type"] as? String, "ready")
+        XCTAssertFalse(try XCTUnwrap(first["capabilities"] as? [String]).contains("input"))
+        link.cancel()
+        try await host.waitUntil { host.receiver.temporaryAccess == nil }
+        for name in [PCProof.appleGuestName, "Handy Windows Guest", "Handy Android Guest"] {
+            for channel in [PCChannel.desktop, .splitDesktop, .splitInput, .fileBrowser, .files, .clipboard] {
+                let (late, messages, _) = try await host.prove(key, channel, name: name)
+                defer { late.cancel() }
+                let reply = try await host.read(messages)
+                XCTAssertEqual(reply["code"] as? Int, -4, "late visitor on \(channel)")
+            }
+        }
+        try await host.access(key, mode: .desktop, input: true, clipboard: true, files: true)
+    }
+
+    @MainActor
     func testTemporaryAccessEndsAtDesktopCloseOrExpiryWithoutExtras() async throws {
         let server = try Host(), one = Host.Key(), two = Host.Key()
         defer { server.receiver?.stop() }
@@ -333,6 +391,11 @@ final class MacPairingTests: XCTestCase {
             XCTAssertEqual(reply["code"] as? Int, -3)
             XCTAssertEqual(reply["reason"] as? String, "host_locked")
         }
+        let (late, messages, _) = try await server.prove(viewer, .desktop, name: "Handy Windows Guest")
+        defer { late.cancel() }
+        let rejected = try await server.read(messages)
+        XCTAssertEqual(rejected["code"] as? Int, -2)
+        XCTAssertNil(rejected["reason"])
         try await server.access(Host.Key(), error: -2)
         try await server.access(viewer, channel: .pair, error: -2)
         try await server.access(viewer, channel: .fileBrowser, error: -2)
@@ -353,6 +416,65 @@ final class MacPairingTests: XCTestCase {
         try await server.listen()
         try await server.access(viewer)
         XCTAssertNil(server.pending)
+    }
+
+    /// Exercise the actual RC 9 Windows peer against a loopback-only receiver.
+    /// The lock below changes only this fixture, never the user's desktop.
+    @MainActor
+    func testWindowsApprovalAndLock() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_RC9_FIXTURE"] == "1", let path = env["HANDY_RC9_AUTH_DIR"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-9")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let host = try Host()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        func mark(_ name: String, _ text: String = "") throws {
+            try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        func wait(_ name: String) async throws {
+            try await host.waitUntil(seconds: 10) {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
+            }
+        }
+        try mark("port", String(try XCTUnwrap(host.port).rawValue))
+        // The first request is explicitly temporary. The second starts as a
+        // normal request but is narrowed by the Mac owner. Only the third persists.
+        for (index, access) in [MacTemporaryAccess.view, .control, nil].enumerated() {
+            try await host.waitUntil(seconds: 10) { host.pending != nil }
+            let (id, code) = try XCTUnwrap(host.pending)
+            host.pending = nil
+            try await wait("check-\(index)")
+            let check = try String(contentsOf: folder.appendingPathComponent("check-\(index)"), encoding: .utf8)
+            guard code == check else { return XCTFail("Mismatched synthetic review") }
+            let prior = host.unlinked
+            if let access {
+                if index == 0 { XCTAssertThrowsError(try host.receiver.remember(id)) }
+                host.receiver.allowTemporarily(id, access: access)
+                XCTAssertTrue(try XCTUnwrap(host.receiver.pairings).peers.isEmpty)
+            } else {
+                try host.receiver.remember(id)
+                XCTAssertEqual(try XCTUnwrap(host.receiver.pairings).peers.count, 1)
+            }
+            try await wait("end-\(index)")
+            try await host.waitUntil { host.unlinked >= prior + 2 }
+            if access != nil {
+                try await host.waitUntil { host.receiver.temporaryAccess == nil }
+                XCTAssertFalse(host.receiver.primaryAllowsInput)
+                XCTAssertTrue(try XCTUnwrap(host.receiver.pairings).peers.isEmpty)
+            }
+            try mark("ended-\(index)")
+        }
+        try await wait("lock")
+        XCTAssertEqual(host.approvals, 3)
+        XCTAssertNil(host.pending)
+        XCTAssertTrue(host.incoming.isEmpty)
+        host.receiver.lockForStatus()
+        try mark("locked")
+        try await wait("done")
+        XCTAssertFalse(host.receiver.primaryAllowsInput)
+        XCTAssertNil(host.pending)
     }
 
     @MainActor

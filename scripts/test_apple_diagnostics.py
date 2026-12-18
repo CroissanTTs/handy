@@ -77,7 +77,57 @@ def drive(program, case, folder, port, receiver=None, seen=None, closed=None, cl
                 child.terminate()
 
 
-@pytest.mark.parametrize("role", ["view", "control", "files"])
+def test_guest_selected_key(app_probe, service, monkeypatch):
+    """Issue a temporary session to the just-paired synthetic Apple key."""
+    if os.environ.get("HANDY_PC_RC9_FIXTURE") != "1":
+        pytest.skip("Requires Windows RC 9")
+    from windows import pc_share
+    from windows.pc_pairing import Access
+
+    previous, _, _, _, inputs, _, folder = service
+    assert previous.host == "127.0.0.1" and not previous.pc_pairs.devices()
+    setup(previous)
+    selected = None
+    seen = []
+
+    def switch():
+        nonlocal selected
+        if not (folder / "select").exists():
+            return False
+        previous.stop()
+        key, = previous.pc_pairs.devices()
+        selected = pc_share.OneSessionReceiver(
+            folder, previous.host, previous.host, selected=key, scope=Access(control=True),
+            seconds=420, file_scope="off", port=0, capture_factory=previous.capture_factory,
+            input_factory=previous.input_factory)
+        setup(selected)
+        original = selected._read
+
+        async def read(reader):
+            message = await original(reader)
+            if message.get("type") == "pc_auth":
+                seen.append((message["codec"], message["name"] == "Handy Apple", message["key"] == key))
+            return message
+
+        monkeypatch.setattr(selected, "_read", read)
+        selected.start()
+        (folder / "next-port").write_text(str(selected.port))
+        (folder / "next-port").rename(folder / "selected-port")
+        return True
+
+    try:
+        drive(app_probe, "guest_selected", folder, previous.port, previous, seen=switch)
+        assert selected and selected.ended.wait(5) and selected.reason == "disconnected"
+        assert seen == [("adaptive-v4", True, True), ("input-v1", True, True)]
+        assert not any(item.events for item in inputs)
+        assert selected.rule is None and not selected.pc_pairs.reviews()
+        assert len(previous.pc_pairs.devices()) == 1
+    finally:
+        if selected is not None:
+            selected.stop()
+
+
+@pytest.mark.parametrize("role", ["view", "control", "files", "clipboard"])
 def test_guest_entry(app_probe, service, monkeypatch, role):
     if os.environ.get("HANDY_GUEST_FIXTURE") != "1":
         pytest.skip("Requires a reviewed Windows temporary sharing fixture")
@@ -87,7 +137,7 @@ def test_guest_entry(app_probe, service, monkeypatch, role):
         receiver, *_, folder = active
         drive(app_probe, "guest_" + role, folder, receiver.port, receiver)
 
-    exercise_guest(service, monkeypatch, role, run)
+    exercise_guest(service, monkeypatch, role, run, explicit=True)
 
 
 def test_two_way_saved_apple_pairing(app_probe, tmp_path):
@@ -629,8 +679,11 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
                 (0x19d, True), (0x12e, True), (0x12e, False), (0x19d, False),
                 (0x1b8, True), (0x1cb, True), (0x1cb, False), (0x1b8, False),
                 (0x136, True), (0x11e, True), (0x11e, False), (0x136, False),
+                *((position, state) for position in (0x11d, 0x12a, 0x138, 91, 0x19d, 0x136, 0x1b8, 92)
+                  for state in (True, False)),
                 (92, True), (0x12f, True), (0x12f, False), (92, False),
-                (0x101, True), (0x101, False), (0x11e, True), (0x11e, False),
+                (92, True), (0x101, True), (0x101, False), (92, False),
+                (0x11e, True), (0x11e, False),
             ]
             right = events.index(dict(type="button", button=3, down=True))
             assert events[right:right+6] == [

@@ -65,6 +65,7 @@ public struct PCHardwareKeyboard {
                 events += keyboard.change(key, down: true)
             }
         }
+        if !includeCommand { keyboard.retainSharedCommands(in: explicit) }
         return events
     }
 

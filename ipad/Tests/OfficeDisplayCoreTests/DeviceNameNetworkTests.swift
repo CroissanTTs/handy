@@ -84,9 +84,12 @@ final class DeviceNameNetworkTests: XCTestCase {
               ["view", "control", "files"].contains(role) else {
             throw XCTSkip("Requires a reviewed Windows guest listener on loopback")
         }
-        let (port, key, pin) = try await AppleLoopbackPeer.external(self).pair()
+        // Ordinary request narrowed by a temporary host. An older host
+        // omits the marker and keeps the old signed name on later channels.
+        let visitor = env["HANDY_PC_RC9_FIXTURE"] == "1"
+        let (port, key, pin) = try await AppleLoopbackPeer.external(self).pair(expectTemporary: visitor)
         if role == "files" {
-            let client = PCFiles(host: loopback, pin: pin, identity: key, port: port)
+            let client = PCFiles(host: loopback, pin: pin, identity: key, port: port, visitor: visitor)
             for _ in 0..<2 {
                 let listing = try await client.browse(nil)
                 XCTAssertFalse(listing.device)
@@ -98,7 +101,7 @@ final class DeviceNameNetworkTests: XCTestCase {
         let first = expectation(description: "First video frame from limited guest session")
         var received = false, announced = false
         let session = PCConnection(host: loopback, port: port, pin: pin, identity: key,
-                                   mode: role == "view" ? .view : .desktop, pair: false) { event in
+                                   mode: role == "view" ? .view : .desktop, pair: false, guestPair: visitor) { event in
             switch event {
             case .features(let scope):
                 announced = true

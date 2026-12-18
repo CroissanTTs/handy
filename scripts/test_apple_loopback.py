@@ -50,7 +50,8 @@ def swift_client_command(case, env):
         for key in ("HANDY_TEST_DIR", "HANDY_TEST_PORT", "HANDY_TEST_RECONNECT", "HANDY_TEST_HELLO_PORT",
                     "HANDY_TEST_VIEW_ONLY", "HANDY_TEST_BUSY_DISPLAY", "HANDY_FILE_PORT", "HANDY_TEST_EARLY_STATUS",
                     "HANDY_DEVICE_NAMES_FIXTURE", "HANDY_NAMES_ROLE", "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE",
-                    "HANDY_FILE_PIN", "HANDY_FILE_TEST_DIR", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND"):
+                    "HANDY_FILE_PIN", "HANDY_FILE_TEST_DIR", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND",
+                    "HANDY_PC_RC9_FIXTURE"):
             if key in env:
                 env["TEST_RUNNER_" + key] = env[key]
         build = hashlib.sha256(simulator.encode()).hexdigest()[:12]
@@ -103,7 +104,7 @@ def test_apple_guest(service, monkeypatch, role):
     exercise_guest(service, monkeypatch, role, run)
 
 
-def exercise_guest(service, monkeypatch, role, run):
+def exercise_guest(service, monkeypatch, role, run, *, explicit=False):
     """Exercise the guest listener without the Windows UI, firewall or a real desktop."""
     if os.environ.get("HANDY_GUEST_FIXTURE") != "1":
         pytest.skip("Requires a reviewed Windows temporary sharing fixture")
@@ -115,14 +116,24 @@ def exercise_guest(service, monkeypatch, role, run):
     assert not previous.pc_pairs.devices()
     hint_fixture(monkeypatch)
     previous.stop()
-    access = Access(view=role != "files", control=role == "control", files=role == "files")
+    clip = role == "clipboard"
+    if clip:
+        from windows import pc_clipboard
+
+        def read_only_synthetic(value=None):
+            assert value is None
+            return "LOOPBACK"
+
+        monkeypatch.setattr(pc_clipboard, "clipboard", read_only_synthetic)
+    access = Access(view=role != "files", control=role == "control" or clip,
+                    files=role == "files" or clip, clipboard=clip)
     receiver = pc_share.OneSessionReceiver(
         folder, previous.host, previous.host, selected=None, scope=access, seconds=420,
-        file_scope="folder-read" if access.files else "off", port=0,
+        file_scope="write" if clip else "folder-read" if access.files else "off", port=0,
         capture_factory=previous.capture_factory, input_factory=previous.input_factory)
     if access.view:
         setup(receiver)
-    seen, reads = [], []
+    seen, reads, labels = [], [], []
     original = receiver._read
 
     async def read(reader):
@@ -130,6 +141,7 @@ def exercise_guest(service, monkeypatch, role, run):
         reads.append(value.get("type"))
         if value.get("type") == "pc_auth":
             seen.append(value["codec"])
+            labels.append(value["name"])
         return value
 
     monkeypatch.setattr(receiver, "_read", read)
@@ -140,11 +152,16 @@ def exercise_guest(service, monkeypatch, role, run):
             assert receiver.ended.wait(5)
             assert receiver.reason == "disconnected"
             assert "ack" in reads and captures
-            assert seen == ["pair", "adaptive-v4"] + (["input-v1"] if access.control else [])
+            assert seen == (["pair", "adaptive-v4"] + (["input-v1"] if access.control else [])
+                            + (["clipboard-v1"] if clip else []))
         else:
             assert not receiver.ended.is_set() and not receiver.done
             assert seen == ["pair", "files-v2", "files-v2"]
             assert not captures and not inputs
+        if os.environ.get("HANDY_PC_RC9_FIXTURE") == "1":
+            # Explicit visitors and ordinary applications narrowed by the
+            # receiver must both retain their guest label across every lane.
+            assert labels == ["Handy Apple Guest" if explicit else "Handy Apple"] + ["Handy Apple Guest"] * (len(labels)-1)
         assert receiver.counts["tcp"] == len(seen)
         assert not any(item.events for item in inputs)
         assert receiver.rule is None
@@ -1730,6 +1747,124 @@ def test_mac_receiver(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.environ.get("HANDY_PC_SPLIT_FIXTURE") != "1",
                     reason="Requires the reviewed Windows RC, use check-apple-windows.py --rc")
+def test_windows_approval_and_lock(tmp_path, monkeypatch):
+    """A real RC 9 PC peer, in-memory Swift ledger and synthetic loopback screen."""
+    if os.environ.get("HANDY_PC_RC9_FIXTURE") != "1":
+        pytest.skip("Requires Windows RC 9")
+    from windows import pc_pairing
+    from windows.pc_client import HostLocked, Peer, PeerError, SessionBusy
+    from windows.pc_desktop import configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    program = mac_test_command("MacPairingTests.testWindowsApprovalAndLock")
+    env = dict(os.environ, HANDY_RC9_AUTH_DIR=str(tmp_path))
+    with subprocess.Popen(program, env=env, cwd=ROOT) as child:
+        def wait(name):
+            marker = tmp_path / name
+            deadline = time.monotonic() + 9
+            while not marker.exists():
+                assert child.poll() is None and time.monotonic() < deadline, name
+                time.sleep(.02)
+            return marker
+
+        def peer(*, temporary=False):
+            return Peer(tmp_path / "viewer", "127.0.0.1", port, temporary=temporary)
+
+        def display(client):
+            return client.connect("adaptive-v3", split=True)
+
+        def configure(channel, *, control=True):
+            config = configuration("office", rate=1024)
+            config["input"] = control
+            channel.send(config)
+            return channel.receive("ready")
+
+        try:
+            port = int(wait("port").read_text())
+            assert 0 < port < 65536
+            for i in range(3):
+                def approve(note):
+                    if note.startswith("请在对方电脑核对 "):
+                        (tmp_path / f"check-{i}").write_text(note.split("核对 ")[1][:14])
+
+                client = peer(temporary=i == 0)
+                client.prepare(approve)
+                assert client.temporary is (i < 2)
+                assert bool(pc_pairing.read_map(client.book)) is (i == 2)
+                with display(client) as main:
+                    ready = configure(main)
+                    for feature in ["input", "input-v1"]:
+                        assert (feature in ready["capabilities"]) is (i != 0)
+                    if i != 0:
+                        with client.connect_input(main.nonce):
+                            if i == 2:
+                                with display(peer()) as duplicate, pytest.raises(SessionBusy):
+                                    configure(duplicate)
+                            main.send(dict(type="stop"))
+                    else:
+                        main.send(dict(type="stop"))
+                (tmp_path / f"end-{i}").touch()
+                wait(f"ended-{i}")
+                if i < 2:
+                    # RC 9 consumes the ticket locally before a second TLS
+                    # attempt. MacPairingTests separately replays a fresh signed
+                    # visitor proof against the receiver after cancellation.
+                    with pytest.raises(PeerError, match="临时访问已使用"):
+                        display(client)
+                client.cancel()
+
+            # The remembered client should have no second approval request.
+            resumed = peer()
+            resumed.prepare(lambda _: pytest.fail("unexpected second review"))
+            with display(resumed) as main:
+                ready = configure(main, control=False)
+                assert not {"input", "input-v1"}.intersection(ready["capabilities"])
+                main.send(dict(type="stop"))
+            (tmp_path / "lock").touch()
+            wait("locked")
+            with display(peer()) as locked, pytest.raises(HostLocked):
+                configure(locked)
+            (tmp_path / "done").touch()
+            assert child.wait(timeout=8) == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+
+
+def rc9_viewer_keys(send):
+    """Route synthetic Win32 messages through the real RC 9 viewer and its
+    physical map. No Tk window, system input registration or actual desktop."""
+    from types import SimpleNamespace
+    from windows.pc_controls import Controls
+    from windows.pc_viewer import Viewer
+
+    view = Viewer.__new__(Viewer)
+    view.native = SimpleNamespace(enabled=True)
+    view.controls = Controls(send, platform="macos")
+    view.cross_keys = view.win_next = False
+    for vk, left, right in [(17, 0x1d, 0x11d), (16, 0x2a, 0x36), (18, 0x38, 0x138)]:
+        view.key(vk, left << 16, True)
+        view.key(vk, right << 16, True)
+        first, last = (right, left) if vk == 16 else (left, right)
+        view.key(vk, first << 16, False)
+        view.key(vk, last << 16, False)
+    for vk, scan in [(91, 0x15b), (92, 0x15c)]:
+        view.key(vk, scan << 16, True)
+        view.key(vk, (scan << 16) | (1 << 30), True)
+        view.key(vk, scan << 16, False)
+    view.controls.set_mapping({0x19d: 92, 0x136: 0x101})
+    view.key(17, 0x11d << 16, True)
+    view.key(92, 0x15c << 16, True)
+    view.key(17, 0x11d << 16, False)
+    view.key(16, 0x36 << 16, True)
+    view.key(16, 0x36 << 16, False)
+    view.key(92, 0x15c << 16, False)
+    view.key(91, 0x15b << 16, True)
+    view.release()
+    view.key(92, 0x15c << 16, True)  # focus lost
+    assert not view.controls.keys and not view.native.enabled
+
+
 def test_windows_split_mac(monkeypatch):
     """The real RC Python client and a loopback-only Mac receiver with artificial I/O."""
     from tempfile import TemporaryDirectory
@@ -1870,16 +2005,20 @@ def test_windows_split_mac(monkeypatch):
                         assert browser.browse(sub, roots=root.roots).rows == [(stored, sample.stat().st_size)]
                         saved = browser.download(stored, folder, lambda *_: None, location=sub)
                         assert saved != sample and saved.read_bytes() == sample.read_bytes()
-                        # RC 8 routes Ctrl and Shift by scan/extended bit with
-                        # the Mac-shortcut preset off. Win is still filtered
-                        # by the RC 8 window, so test its transport explicitly.
-                        focused = Controls(keys.send)
-                        for vk, scan, down in [(17, 0x1d, True), (17, 0x11d, True),
-                                               (17, 0x1d, False), (17, 0x11d, False),
-                                               (16, 0x2a, True), (16, 0x36, True),
-                                               (16, 0x36, False), (16, 0x2a, False)]:
-                            focused.key(vk, scan << 16, down)
-                        for code in (91, 92, 0x1db, 0x1dc):
+                        if os.environ.get("HANDY_PC_RC9_FIXTURE") == "1":
+                            rc9_viewer_keys(keys.send)
+                        else:
+                            # Older viewers filter Win. Test those wire codes separately.
+                            focused = Controls(keys.send)
+                            for vk, scan, down in [(17, 0x1d, True), (17, 0x11d, True),
+                                                   (17, 0x1d, False), (17, 0x11d, False),
+                                                   (16, 0x2a, True), (16, 0x36, True),
+                                                   (16, 0x36, False), (16, 0x2a, False)]:
+                                focused.key(vk, scan << 16, down)
+                            for code in (91, 92):
+                                keys.send(dict(type="key", code=code, down=True))
+                                keys.send(dict(type="key", code=code, down=False))
+                        for code in (0x1db, 0x1dc):
                             keys.send(dict(type="key", code=code, down=True))
                             keys.send(dict(type="key", code=code, down=False))
                         keys.send(dict(type="key", code=65, down=True))

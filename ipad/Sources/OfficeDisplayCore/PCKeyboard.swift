@@ -77,6 +77,16 @@ public struct PCKeyboard {
         return PCKeys.scanCode(key)
     }
 
+    /// Command may be waiting for a shortcut so that local app switching
+    /// never sends a stray Win. When another source already pressed the
+    /// same destination, keep ownership without emitting a second down.
+    public mutating func retainSharedCommands(in modifiers: Set<UInt16>) {
+        for source: UInt16 in [55, 54] where modifiers.contains(source) && !holds(source) {
+            guard let target = code(source), pressed.contains(where: { $0.code == target }) else { continue }
+            pressed.append((source, target))
+        }
+    }
+
     public mutating func change(_ key: UInt16, down: Bool, isRepeat: Bool = false) -> [PCInput] {
         if let index = pressed.firstIndex(where: { $0.key == key }) {
             let code = pressed[index].code

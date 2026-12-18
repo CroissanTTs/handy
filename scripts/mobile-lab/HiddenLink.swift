@@ -183,6 +183,11 @@ final class HiddenLink {
             // precise position and lifetime of every key on the input lane.
             step = "Windows physical key layout"
             let send = remote.routedInput
+            var defaults = PCHardwareKeyboard(command: .system)
+            for usage in 0xe0...0xe7 {
+                defaults.press(usage).forEach(send)
+                defaults.lift(usage).forEach(send)
+            }
             var layout = PCKeyLayout()
             layout[62] = 54
             layout[60] = 53
@@ -193,7 +198,13 @@ final class HiddenLink {
             hardware.lift(0xe0).forEach(send)
             hardware.press(0x06, modifiers: .control).forEach(send)
             hardware.lift(0x06).forEach(send)
+            // Right Command takes over the same mapped position. Keep it
+            // pressed through the Esc marker until its own HID release.
+            hardware.press(0xe7).forEach(send)
             hardware.lift(0xe4).forEach(send)
+            hardware.press(0xe5).forEach(send)
+            hardware.lift(0xe5).forEach(send)
+            hardware.lift(0xe7).forEach(send)
             hardware.press(0xe1).forEach(send)
             hardware.press(0xe5).forEach(send)
             hardware.release().forEach(send)

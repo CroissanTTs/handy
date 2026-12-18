@@ -28,6 +28,7 @@ REVIEWED_015_RC5 = "930edca844124415537abf4ea7c44dca7caeb7fb"
 REVIEWED_015_RC6 = "da777256bdc79a9bf2535700a2558bd46a419f7a"
 REVIEWED_015_RC7 = "d01f4686e27de24b47fb1c300b55b0fae9367794"
 REVIEWED_015_RC8 = "50259b0c21196b5fe7254b344d74e54652e29d0b"
+REVIEWED_015_RC9 = "08b897e55afd3f2f39945bca4f0f6354eff9b4d5"
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
@@ -120,6 +121,8 @@ def main():
                            help="check Windows 0.15 RC 7 regular sessions and time-limited guest scopes")
     candidate.add_argument("--rc15-8", action="store_true",
                            help="check Windows 0.15 RC 8 regular sessions and guest scopes with the Handy PC protocol")
+    candidate.add_argument("--rc15-9", action="store_true",
+                           help="check Windows 0.15 RC 9 signed visits, per-side keys and lock status")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--input-only", action="store_true",
@@ -150,11 +153,11 @@ def main():
     mobile = args.rc15_mobile or args.rc14_mobile
     link = args.rc14_link or args.rc15_link
     rc15 = args.rc15 or args.rc15_mobile is not None or args.rc15_link or bool(film)
-    guests = args.rc15_7 or args.rc15_8
+    guests = args.rc15_7 or args.rc15_8 or args.rc15_9
     names = args.rc15_6 or guests
     if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
                           or film[1] not in ("auto", "view")):
-        parser.error("--pc-names requires a reviewed RC 6–8 and --rc15-video-mobile LAB auto|view --prepared-motion")
+        parser.error("--pc-names requires a reviewed RC 6–9 and --rc15-video-mobile LAB auto|view --prepared-motion")
     if args.source_cadence and (not args.rc15_8 or not args.rc15_video_mobile or not args.prepared_motion
                                 or film[1] not in ("auto", "view")):
         parser.error("--source-cadence requires --rc15-8 --rc15-video-mobile LAB auto|view --prepared-motion")
@@ -169,7 +172,7 @@ def main():
     for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_LOCAL_FILES_FIXTURE",
                  "HANDY_PC_REGIONS_FIXTURE", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND",
                  "HANDY_NAMES_ROLE", "HANDY_NAMES_HOST_DIR", "HANDY_DEVICE_NAMES_FIXTURE",
-                 "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE"):
+                 "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE"):
         os.environ.pop(flag, None)
     if styled:
         reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
@@ -198,6 +201,8 @@ def main():
             reviewed = REVIEWED_015_RC7
         elif args.rc15_8:
             reviewed = REVIEWED_015_RC8
+        elif args.rc15_9:
+            reviewed = REVIEWED_015_RC9
         elif args.pc_phase is not None:
             reviewed = REVIEWED_015_DISPLAY_PHASE
         os.environ["HANDY_PC_HINTS_FIXTURE"] = "1"
@@ -216,8 +221,11 @@ def main():
     sys.dont_write_bytecode = True
     import pytest
 
+    # The real desktop viewer imports these read-only appearance tables.
+    # Keep the archive limited to source and the two explicitly reviewed files.
+    design = ("docs/handy-design/tokens.json", "docs/handy-design/devices.json") if args.rc15_9 else ()
     source = subprocess.check_output(
-        ["git", "--no-replace-objects", "archive", "--format=tar", reviewed, "--", "windows/*.py", "tests/*.py"]
+        ["git", "--no-replace-objects", "archive", "--format=tar", reviewed, "--", "windows/*.py", "tests/*.py", *design]
     )
     with tempfile.TemporaryDirectory(prefix="handy-loopback-") as directory:
         peer = Path(directory).resolve()
@@ -225,7 +233,7 @@ def main():
             for entry in archive:
                 if entry.isdir():
                     continue
-                if not entry.isfile() or not entry.name.endswith(".py"):
+                if not entry.isfile() or not (entry.name.endswith(".py") or entry.name in design):
                     raise ValueError("Unexpected receiver archive entry")
                 archive.extract(entry, peer, filter="data")
         (peer / "tests/__init__.py").touch()
@@ -254,6 +262,10 @@ def main():
             from windows import pc_share
             modules.append(pc_share)
             os.environ["HANDY_GUEST_FIXTURE"] = "1"
+        if args.rc15_9:
+            from windows import pc_controls, pc_keymap, pc_viewer
+            modules.extend([pc_controls, pc_keymap, pc_viewer])
+            os.environ["HANDY_PC_RC9_FIXTURE"] = "1"
         if args.pc_phase is not None:
             from tests import pc_display_phase
             modules.append(pc_display_phase)
@@ -346,6 +358,14 @@ def main():
         if args.input_only:
             cases = ["scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[permanent]",
                      "scripts/test_apple_loopback.py::test_swift_input_recovery"]
+        if args.input_only and args.rc15_9 and mobile is None:
+            cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
+        if args.rc15_9 and mobile is None:
+            cases.append("scripts/test_apple_loopback.py::test_windows_approval_and_lock")
+            if not args.input_only:
+                cases.extend(["scripts/test_apple_diagnostics.py::test_two_way_saved_apple_pairing",
+                              "scripts/test_apple_diagnostics.py::test_guest_selected_key",
+                              "scripts/test_apple_diagnostics.py::test_guest_entry[clipboard]"])
         scratch = peer / "test-data"
         if scratch.exists() or scratch.is_symlink():
             raise RuntimeError("Test data path must be fresh")

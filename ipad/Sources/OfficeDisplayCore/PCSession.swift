@@ -211,7 +211,7 @@ public final class PCSession {
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
-    private let guestPair: Bool
+    private let signedName: String
     private let offerSplit: Bool
     private let deviceKind: PCDeviceKind?
     private var hints = false
@@ -270,9 +270,10 @@ public final class PCSession {
         self.identity = identity
         self.mode = mode
         self.pair = pair
-        self.guestPair = pair && guestPair
+        // Keep the signed guest label on the desktop and its auxiliary lane too.
+        self.signedName = guestPair ? PCProof.appleGuestName : PCProof.appleName
         self.offerSplit = mode.offersSplit(enabled: split, pair: pair)
-        self.deviceKind = pair ? nil : deviceKind
+        self.deviceKind = pair || guestPair ? nil : deviceKind
         self.strategy = strategy
         self.rate = rate
         self.mediaStream = PCMediaStream(video: mode.displays && strategy != .office)
@@ -685,7 +686,6 @@ public final class PCSession {
         let type: String
         let host, nonce, codec, role, platform, strategy: String?
         let status_codec, reason: Diagnostic<String>?
-        let temporary: Bool?
         let fps: Diagnostic<Int>?
         let device_kind: PCDeviceHint?
         let capabilities: [String]?
@@ -732,7 +732,9 @@ public final class PCSession {
                     let nonce = try OfficeWire.validatedHello(hello, fingerprint: fingerprint)
                     guard nonce != desktopNonce else { throw OfficeWire.Failure.invalidHello }
                     let proof = try PCProof(identity: session.identity, host: fingerprint, nonce: nonce,
-                                            channel: .splitInput, name: "Handy Apple", session: desktopNonce)
+                                            channel: .splitInput,
+                                            name: session.signedName,
+                                            session: desktopNonce)
                     session.write(try OfficeWire.jsonPacket(proof), lane: .input)
                     session.readInput { session, data in
                         guard try JSONDecoder().decode([String: String].self, from: data) == ["type": "input_ready"]
@@ -816,7 +818,7 @@ public final class PCSession {
             if split { desktopNonce = try OfficeWire.validatedHello(data, fingerprint: fingerprint) }
             let channel: PCChannel = pair ? .pair : (split ? .splitDesktop : .desktop)
             let proof = try PCProof(identity: identity, host: fingerprint, nonce: nonce,
-                                    channel: channel, name: guestPair ? PCProof.appleGuestName : PCProof.appleName)
+                                    channel: channel, name: signedName)
             write(try OfficeWire.jsonPacket(proof))
             if pair {
                 stage = .approval
@@ -829,11 +831,16 @@ public final class PCSession {
                                              deviceKind: hints ? deviceKind : nil))
                 if mode.displays { metrics.requestedRate = rate; metrics.requestedStrategy = strategy }
             }
-        case (.approval, "denied"): finish("授权被拒绝或已超时")
+        case (.approval, "denied"):
+            if value.reason?.value == "temporary_required" {
+                finish("请机主在「共享本机 → 临时共享」开启本次邀请，再重新连接")
+            } else { finish("授权被拒绝或已超时") }
         case (.approval, "paired"):
             guard let fingerprint else { throw invalid }
+            let approval = try JSONDecoder().decode(PCPairApproval.self, from: data)
             reached(.confirmation)
-            event(guestPair || value.temporary == true ? .temporaryPair(fingerprint) : .paired(fingerprint))
+            let temporary = signedName == PCProof.appleGuestName || approval.temporary
+            event(temporary ? .temporaryPair(fingerprint) : .paired(fingerprint))
             finish("对方已批准")
         case (.ready, "ready"):
             let channel: PCChannel = split ? .splitDesktop : .desktop

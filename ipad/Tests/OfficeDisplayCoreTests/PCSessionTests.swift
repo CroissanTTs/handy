@@ -4,6 +4,19 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCSessionTests: XCTestCase {
+    func testTemporaryFlagRequiresABooleanWhenPresent() throws {
+        func approval(_ value: String) throws -> Bool {
+            try JSONDecoder().decode(PCPairApproval.self, from: Data(value.utf8)).temporary
+        }
+        XCTAssertFalse(try approval(#"{"type":"paired"}"#))
+        XCTAssertFalse(try approval(#"{"type":"paired","temporary":false}"#))
+        XCTAssertTrue(try approval(#"{"type":"paired","temporary":true}"#))
+        for value in ["null", "0", "1", "{}", "[]", #""true""#] {
+            XCTAssertThrowsError(try approval(#"{"type":"paired","temporary":\#(value)}"#))
+        }
+        XCTAssertThrowsError(try approval(#"{"type":"denied"}"#))
+    }
+
     func testOnlyKnownHostVideoStatusFieldsAreReported() throws {
         XCTAssertNil(PCHostVideoStatus(codec: nil, reason: nil, fps: nil))
         XCTAssertNil(PCHostVideoStatus(codec: "future", reason: "untrusted text", fps: 61))

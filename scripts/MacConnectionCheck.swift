@@ -225,12 +225,53 @@ struct MacConnectionCheck {
         print("Verified shortcuts, invitations, migration, removal and missing credentials")
     }
 
+    // An invitation that names a previously paired key uses the existing
+    // binding directly. No guest re-pair, pin overwrite or device sync.
+    private static func checkSelectedGuest(_ remote: Remote, preferences: UserDefaults) async throws {
+        let address = "127.0.0.1"
+        MemoryStore.saved = nil
+        remote.address = address
+        remote.mode = .view
+        remote.connect()
+        try await waitFor { remote.code != nil || !remote.busy }
+        guard let code = remote.code else { throw Failure(reason: "Missing initial review") }
+        try code.write(to: URL(fileURLWithPath: "synthetic-check"), atomically: true, encoding: .utf8)
+        try await waitFor { remote.ready && remote.frame != nil }
+        guard let pin = MemoryStore.saved, MemoryStore.writes == 1 else {
+            throw Failure(reason: "No saved binding")
+        }
+        remote.disconnect()
+        let prior = preferences.stringArray(forKey: "devices")
+        let file = URL(fileURLWithPath: "selected-port")
+        try "ready".write(to: URL(fileURLWithPath: "select"), atomically: true, encoding: .utf8)
+        try await waitFor { FileManager.default.fileExists(atPath: file.path) }
+        guard let port = UInt16(try String(contentsOf: file, encoding: .utf8)), port != 0 else {
+            throw Failure(reason: "Invalid loopback port")
+        }
+        let invited = Remote(store: MemoryStore.self, preferences: preferences, port: port)
+        defer { invited.disconnect() }
+        invited.controllerWindow = remote.controllerWindow
+        invited.address = address
+        invited.connectGuest(.control, savedIdentity: true)
+        try await waitFor { invited.ready && invited.frame != nil || !invited.busy || invited.code != nil }
+        try require(invited.ready && invited.frame != nil && invited.code == nil && invited.isGuest &&
+                    !invited.savesBinding && invited.canInput && invited.features?.splitInput == true,
+                    "Selected guest did not reuse the original key")
+        try require(invited.sessionDevice == nil && !invited.canOpenFiles && !invited.canExchangeClipboard,
+                    "Selected permission scope changed")
+        try await Task.sleep(nanoseconds: 120_000_000)
+        invited.disconnect()
+        try require(MemoryStore.writes == 1 && MemoryStore.saved == pin && prior == preferences.stringArray(forKey: "devices"),
+                    "Selected invitation changed a saved device")
+    }
+
     private static func checkGuest(_ test: String, remote: Remote, preferences: UserDefaults,
                                    prior: [String]) async throws {
         let role: Remote.GuestScope
         switch test {
         case "guest_view": role = .view
-        case "guest_control": role = .control
+        case "guest_control", "guest_clipboard": role = .control
+        case "guest_selected": return try await checkSelectedGuest(remote, preferences: preferences)
         case "guest_files": role = .files
         default: throw Failure(reason: "Unknown guest case")
         }
@@ -259,9 +300,17 @@ struct MacConnectionCheck {
         } else {
             try require(remote.ready && remote.isGuest && remote.frame != nil && remote.features?.splitDesktop == true,
                         "Guest desktop failed to start")
-            try require(remote.canInput == (role == .control) && !remote.canOpenFiles &&
-                        !remote.canExchangeClipboard && remote.sessionDevice == nil,
+            let includesClipboard = test == "guest_clipboard"
+            try require(remote.canInput == (role == .control) && remote.canOpenFiles == includesClipboard &&
+                        remote.canExchangeClipboard == includesClipboard && remote.sessionDevice == nil,
                         "Guest inherited a different grant")
+            if includesClipboard {
+                guard let token = remote.beginActions() else { throw Failure(reason: "Missing guest clipboard") }
+                let board = try remote.clipboard(token: token)
+                let value = try await board.fetchText()
+                remote.endActions(token: token)
+                try require(value == "LOOPBACK", "Unexpected synthetic clipboard value")
+            }
             try await Task.sleep(nanoseconds: 120_000_000)
         }
         remote.disconnect()
@@ -684,14 +733,29 @@ struct MacConnectionCheck {
                 try chord(62, .control, 8)
                 try chord(61, .option, 123)
                 try chord(60, .shift, 0)
+                // Exercise both halves of every family with the default map.
+                let sides: [(UInt16, NSEvent.ModifierFlags)] = [
+                    (59, .control), (56, .shift), (58, .option), (55, .command),
+                    (62, .control), (60, .shift), (61, .option), (54, .command)
+                ]
+                for (position, flags) in sides {
+                    canvas.flagsChanged(with: try key(position, flags, .flagsChanged))
+                    canvas.flagsChanged(with: try key(position, [], .flagsChanged))
+                }
                 var layout = PCKeyLayout()
                 layout[62] = 54
                 layout[60] = 53
                 layout[8] = 9
                 canvas.configureKeyboard(command: .system, layout: layout, physical: true, enabled: true, focus: { _ in })
                 try chord(62, .control, 8)
-                canvas.flagsChanged(with: try key(60, .shift, .flagsChanged))
-                canvas.flagsChanged(with: try key(60, [], .flagsChanged))
+                // Marker Esc must arrive while right Win is still held by
+                // the physical Command, even after the remapped Ctrl lifts.
+                canvas.flagsChanged(with: try key(62, .control, .flagsChanged))
+                canvas.flagsChanged(with: try key(54, [.command, .control], .flagsChanged))
+                canvas.flagsChanged(with: try key(62, .command, .flagsChanged))
+                canvas.flagsChanged(with: try key(60, [.command, .shift], .flagsChanged))
+                canvas.flagsChanged(with: try key(60, .command, .flagsChanged))
+                canvas.flagsChanged(with: try key(54, [], .flagsChanged))
                 canvas.keyDown(with: try key(0))
                 _ = window.makeFirstResponder(nil)
                 canvas.keyUp(with: try key(0, [], .keyUp))

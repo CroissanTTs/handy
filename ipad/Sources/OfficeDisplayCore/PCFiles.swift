@@ -149,19 +149,22 @@ public struct PCFiles {
     private let preference: PCPathPreference
     public let browser: Bool
     private let reportCertificateChanges: Bool
+    private let visitor: Bool
     private let names: DeviceNameClient?
 
     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
                 preference: PCPathPreference = .system, browser: Bool = true,
-                reportCertificateChanges: Bool = false, deviceNames: PCDeviceNames? = nil) {
+                reportCertificateChanges: Bool = false, deviceNames: PCDeviceNames? = nil,
+                visitor: Bool = false) {
         self.host = host
         self.pin = pin
         self.identity = identity
         self.port = port
         self.preference = preference
         self.browser = browser
-        self.reportCertificateChanges = reportCertificateChanges
-        names = deviceNames.map {
+        self.visitor = visitor
+        self.reportCertificateChanges = !visitor && reportCertificateChanges
+        names = visitor ? nil : deviceNames.map {
             DeviceNameClient(book: $0, host: host, port: port, pin: pin,
                              identity: identity, preference: preference, fileOnly: true)
         }
@@ -186,7 +189,8 @@ public struct PCFiles {
             return try await withTaskCancellationHandler {
                 let hello = try await channel.receive("hello", timeout: 10)
                 guard trust.verified, hello.host == pin, let nonce = hello.nonce else { throw TransferError.identity }
-                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: codec, name: "Handy Apple")
+                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: codec,
+                                        name: visitor ? PCProof.appleGuestName : PCProof.appleName)
                 try await channel.send(OfficeWire.jsonPacket(proof))
                 let grant = try await channel.receive("files", tree: codec == .fileBrowser)
                 names?.ready()
