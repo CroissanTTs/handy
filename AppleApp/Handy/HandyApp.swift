@@ -344,6 +344,10 @@ struct Home: View {
         }
         if let code = remote.code {
             Text(code).font(.title.monospacedDigit()).textSelection(.enabled).privacySensitive()
+            if remote.mode == .desktop && remote.savesBinding && !remote.fileIntent {
+                Text("如需控制 Windows，请在电脑配对窗口勾选「允许键鼠、文字输入与显示适配」。")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
         }
         if remote.busy {
             if remote.pending != nil {
@@ -1241,6 +1245,7 @@ struct Desktop: View {
     @FocusState private var draftFocused: Bool
     #endif
     @State var expanded = true
+    @State private var showInputHelp = false
     @State private var stats = false
     @State private var pad = false
     @State private var stretch = false
@@ -1537,6 +1542,24 @@ struct Desktop: View {
             #endif
         }
         .disabled(remote.actionToken != nil)
+        .overlay(alignment: .bottom) {
+            if let notice = remote.hostInputNotice {
+                Button { showInputHelp = true } label: {
+                    Label("仅查看 · " + notice.title, systemImage: "info.circle")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .foregroundStyle(.white).background(.black.opacity(0.82), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("查看如何开启鼠标和快捷键")
+                .accessibilityIdentifier("desktop.hostInputNotice")
+                .measuredForLayoutCheck("hostInputNotice")
+                .padding(8)
+                .alert(notice.title, isPresented: $showInputHelp) {
+                    Button("知道了", role: .cancel) {}
+                } message: { Text(notice.help) }
+            }
+        }
         .allowsHitTesting(remote.actionToken == nil)
         .overlay {
             if let token = remote.actionToken {

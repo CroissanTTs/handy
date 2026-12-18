@@ -16,13 +16,16 @@ from windows_clock import match_pair, Source, temporary_peer
 
 
 def validate_events(events):
-    expected = []
+    expected = [dict(type='key', code=code, down=down)
+                for code, down in [(17, True), (67, True), (67, False), (17, False),
+                                   (18, True), (9, True), (9, False), (18, False)]]
+    expected.append(dict(type='move', dx=14, dy=-7))
     for button in (1, 3, 1):
         expected.append(dict(type='text', text='Handy 端侧合成校验'))
         for down in (True, False):
             expected.extend((dict(type='move_abs', x=32, y=32), dict(type='button', button=button, down=down)))
     if events != expected:
-        raise ValueError('Unexpected text, pointer position or button in the synthetic input target')
+        raise ValueError('Unexpected shortcut, text, pointer position or button in the synthetic input target')
 
 
 def observe(endpoint, source):
@@ -62,16 +65,24 @@ def observe(endpoint, source):
     return auth, settings, acks
 
 
-async def connect(binary, endpoint, shape, rtt, kbps):
+async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False):
     receiver, _, _, _, _, _, case = endpoint
     nonce = str(uuid4())
     mobile = case/nonce
     leaf = hashlib.sha256((case/'host.der').read_bytes()).hexdigest()
     async with Bridge(receiver.port, rtt, kbps) as bridge:
         env = dict(os.environ, LAB_NONCE=nonce, LAB_LEAF=leaf, LAB_PORT=str(bridge.local),
-                   LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='1')
+                   LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='1', LAB_DEFAULT_SCOPE=str(int(default_scope)))
         client = await asyncio.create_subprocess_exec(binary, env=env)
         try:
+            if default_scope:
+                # The RC 8 approval form uses Access(), unlike the legacy
+                # test-pattern approval API which grants keyboard and mouse.
+                from windows.pc_pairing import Access
+                await match_pair(endpoint, client, nonce, mobile/'proof', access=Access())
+                if await asyncio.wait_for(client.wait(), timeout=30):
+                    raise ValueError('Windows default view-only authorization was not explained')
+                return json.loads((mobile/'mobile.json').read_text()), bridge.count
             await match_pair(endpoint, client, nonce, mobile/'proof')
             for _ in range(800):
                 if client.returncode is not None:
@@ -109,7 +120,7 @@ def measure(binary, case, service, source, shape, rtt, kbps):
                 clicks=sum(e['type'] == 'button' and not e['down'] for e in events), incorrect=0)
     check_evidence(shape, host, payload, streams, platform='windows')
     print(f'Hidden Windows PC {shape} {rtt} ms / {kbps} kbps passed, one pair, three desktops, '
-          'three input channels, three clicks, three texts and no extra input', flush=True)
+          'three input channels, Ctrl+C, Alt+Tab, movement, three clicks, three texts and no extra input', flush=True)
 
 
 def run_suite(binary, service):
@@ -124,6 +135,15 @@ def run_suite(binary, service):
             root = check_output_dir(directory)
             native_assets(root)
             source = Source(root, 30)
+            if os.environ.get('HANDY_GUEST_FIXTURE') == '1':
+                with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:
+                    with temporary_peer(Path(folder), service) as endpoint:
+                        auth, _, acks = observe(endpoint, source)
+                        result, count = asyncio.run(connect(binary, endpoint, 'pad', 4, 10000, default_scope=True))
+                    if (result != {'readOnly': True} or count != 2 or auth != ['pair', 'adaptive-v4']
+                            or not acks or any(target.events for target in endpoint[4])):
+                        raise ValueError('Unexpected input or transport in a view-only PC session')
+                    print('Windows default grant: visible explanation, no input channel or events', flush=True)
             for rtt, kbps in ((4, 10000), (180, 1600)):
                 for shape in SIZES:
                     with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:

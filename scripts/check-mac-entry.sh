@@ -2,6 +2,7 @@
 # Offscreen AppKit and SwiftUI smoke check. Requires a Mac with macOS 14 or later.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+check="${1:-}"
 nice -n 15 swift build -j 1 --package-path ipad --target OfficeDisplayCore
 bin="$(nice -n 15 swift build -j 1 --package-path ipad --show-bin-path)"
 mkdir -p .tmp
@@ -23,4 +24,4 @@ while IFS= read -r file; do core+=("$file"); done <<< "$objects"
 nice -n 15 xcrun swiftc -j 1 -target "$(uname -m)-apple-macosx$minimum" -parse-as-library -whole-module-optimization \
     -D HANDY_ENTRY_CHECK -I "$bin/Modules" "${core[@]}" \
     "$@" AppleApp/Handy/*.swift scripts/MacEntryCheck.swift -o "$probe"
-"$probe"
+if [[ "$check" == --receiver ]]; then "$probe" --receiver; else "$probe"; fi

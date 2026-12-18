@@ -41,7 +41,8 @@ public final class MacReceiver {
     private let capture: Capture
     private let readCursor: ReadCursor?
     private let input: Input
-    public let pairings: MacPairings?
+    public private(set) var pairings: MacPairings?
+    private var lockedKeys: Set<String>?
     private struct Admission {
         let key: String
         let display, input, sessionExtras: Bool
@@ -53,7 +54,7 @@ public final class MacReceiver {
     private let allowDisplay: Bool
     private let allowInput: Bool
     private let controllerSize: ControllerSize?
-    private let shared: MacFileShare?
+    private var shared: MacFileShare?
     private var clipboard: MacClipboardAccess?
     private var clipboardLink: NWConnection?
     private var fileSessions = 0
@@ -188,6 +189,10 @@ public final class MacReceiver {
                 .replacingOccurrences(of: "=", with: "")
             try await channel.send(OfficeWire.message(["type": "hello", "host": host, "nonce": nonce]), timeout: 10)
             let data = try await channel.json(timeout: 10)
+            guard !stopped, !Task.isCancelled else { return }
+            if lockedKeys != nil, PCTransport.selected(link) == DeviceNameV1.alpn {
+                throw TransferError.permission
+            }
             if PCTransport.selected(link) == DeviceNameV1.alpn {
                 guard !stopped, !Task.isCancelled, let address, let names else { throw TransferError.permission }
                 let proof = try DeviceNameWire.proof(data, pin: host, nonce: nonce)
@@ -218,6 +223,13 @@ public final class MacReceiver {
                   PCTransport.validHintChannel(proof.codec, selected: PCTransport.selected(link))
             else { throw TransferError.permission }
             guard !stopped, !Task.isCancelled else { return }
+            if let lockedKeys {
+                guard proof.codec == .desktop || proof.codec == .splitDesktop,
+                      lockedKeys.contains(proof.key) else { throw TransferError.permission }
+                // Legacy viewers understand "busy". Only a signed, known
+                // desktop learns the reason. No admission is created here.
+                return try await channel.message(["type": "error", "code": -3, "reason": "host_locked"])
+            }
             if proof.codec == .splitInput {
                 guard proof.key == allowed, PCTransport.isSplit(link), primaryAllowsInput, let parent = proof.session
                 else { throw TransferError.permission }
@@ -496,12 +508,28 @@ public final class MacReceiver {
         clipboardLink = nil
     }
 
+    /// One-way transition. Unlock must reopen the pairing ledger and
+    /// recheck system permissions before any new desktop can be admitted.
+    public func lockForStatus() {
+        guard !stopped, lockedKeys == nil else { return }
+        lockedKeys = Set(pairings?.peers.map(\.id) ?? [])
+        pairings = nil
+        shared = nil
+        closeSessions()
+    }
+
     public func stop() {
+        guard !stopped else { return }
         stopped = true
+        listener.cancel()
+        lockedKeys = nil
+        closeSessions()
+    }
+
+    private func closeSessions() {
         revokeClipboard()
         clearAdmission()
         reviewName = nil
-        listener.cancel()
         for value in incoming.values {
             value.operation.cancel()
             value.link.cancel()

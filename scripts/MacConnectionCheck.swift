@@ -632,7 +632,11 @@ struct MacConnectionCheck {
             }
             remote.input(.click(73, 75, 1, true))
             remote.input(.click(73, 75, 1, false))
-            if split { exerciseFullPad(remote.routedInput) }
+            if split {
+                exerciseFullPad(remote.routedInput)
+                remote.chord(RemoteEditingKey.copy.codes(mac: remote.features?.macOS == true))
+                remote.chord(RemoteEditingKey.switchApp.codes(mac: remote.features?.macOS == true))
+            }
             if pattern {
                 remote.input(.scrollAt(x: 73, y: 75, vertical: -120, horizontal: 0))
                 remote.input(.scroll(0, 120))

@@ -785,6 +785,9 @@ public final class PCSession {
     private func message(_ data: Data) throws {
         let value = try JSONDecoder().decode(Control.self, from: data)
         if value.type == "error" {
+            if value.code == -3 && value.reason?.value == "host_locked" && stage == .ready {
+                return finish("Mac 已锁定，请在 Mac 解锁后连接", .busy)
+            }
             if value.code == -2 && value.reason?.value == "pairing_required" {
                 return finish("这台 Mac 未保存当前设备的配对，请重新请求授权", .pairingRequired)
             }

@@ -1225,6 +1225,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             node.subviews.forEach(collect)
         }
         collect(root)
+        // The desktop mounts its controls asynchronously after the first
+        // frame. A cold Catalyst launch can exceed the initial layout tick.
+        if production && mode.displays && frames.isEmpty {
+            let deadline = ProcessInfo.processInfo.systemUptime + 1
+            while frames.isEmpty && ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                root.layoutIfNeeded()
+                canvases.removeAll()
+                fields.removeAll()
+                editors.removeAll()
+                collect(root)
+            }
+        }
         if floating {
             let signal = PCMobileStage.signal
             let rail = PCMobileStage.rail(in: size, expanded: !collapsed, interactive: mode == .desktop)

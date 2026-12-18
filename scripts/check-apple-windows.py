@@ -122,6 +122,8 @@ def main():
                            help="check Windows 0.15 RC 8 regular sessions and guest scopes with the Handy PC protocol")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
+    parser.add_argument("--input-only", action="store_true",
+                        help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
                         help="count repeated source frames and H.264 submissions in an RC 8 simulator trial")
     parser.add_argument("--pc-names", action="store_true",
@@ -131,6 +133,8 @@ def main():
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
+    if args.input_only and not args.rc15:
+        parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
     if args.pc_phase is not None and (not args.rc15_video_mobile or not args.prepared_motion
                                       or film[1] not in ("auto", "view")):
@@ -339,6 +343,9 @@ def main():
         # Keep the probe binary, synthetic credentials, receipts and media
         # under the same disposable parent as the reviewed sources. Pytest
         # normally retains the last three sessions in the shared temp root.
+        if args.input_only:
+            cases = ["scripts/test_apple_diagnostics.py::test_stages_and_temporary_identity[permanent]",
+                     "scripts/test_apple_loopback.py::test_swift_input_recovery"]
         scratch = peer / "test-data"
         if scratch.exists() or scratch.is_symlink():
             raise RuntimeError("Test data path must be fresh")

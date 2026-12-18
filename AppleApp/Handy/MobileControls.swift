@@ -1107,6 +1107,11 @@ struct MobileControls<Stats: View, Sender: View>: View {
         Button { remote.beginDirectTyping(generation: generation) } label: {
             Label("虚拟键盘", systemImage: "keyboard")
         }
+        if remote.mode == .desktop || remote.mode == .control {
+            Button { remote.beginShortcuts(generation: generation) } label: {
+                Label("快捷键", systemImage: "command")
+            }
+        }
         Button { beginBatch(generation) } label: {
             Label("批量输出", systemImage: "doc.text")
         }

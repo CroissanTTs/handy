@@ -24,6 +24,7 @@ protocol MacListener: AnyObject {
     func forget(_ key: String) throws
     func start()
     func displayChanged()
+    func lockForStatus()
     func stop()
     func inviteController()
     func revokeController()
@@ -167,13 +168,18 @@ final class MacSharingSession: ObservableObject {
     @Published var automaticReception: Bool {
         didSet {
             if appOwned { preferences.set(automaticReception, forKey: Self.autoKey) }
-            if !automaticReception { waitingForAccess = false; resumeAfterWake = false }
+            if !automaticReception {
+                waitingForAccess = false
+                resumeAfterWake = false
+                stopLockedListener()
+            }
         }
     }
     private static let autoKey = "Handy.receiver.auto.v1"
     private static let scopeKey = "Handy.receiver.scope.v1"
     enum Pause { case locked, sleep, switched }
     private var pauses = Set<Pause>()
+    private var lockedListener: (any MacListener)?
     private var waitingForAccess = false
     private var resumeAfterWake = false
     private var opening = false
@@ -269,18 +275,36 @@ final class MacSharingSession: ObservableObject {
     }
 
     func suspend(_ reason: Pause) {
-        guard appOwned, pauses.insert(reason).inserted, pauses.count == 1 else { return }
+        guard appOwned, pauses.insert(reason).inserted else { return }
+        guard pauses.count == 1 else {
+            // Sleep and switching users take precedence over a screen lock.
+            stopLockedListener()
+            return
+        }
         let resume = automaticReception && !synthetic && (receiver != nil || opening || waitingForAccess)
-        stop()
+        if reason == .locked, resume, listening, let receiver {
+            receiver.lockForStatus()
+            lockedListener = receiver
+            self.receiver = nil
+        }
+        resetSharing()
         paired.removeAll()
         savedPairings = nil
         resumeAfterWake = resume
+        if lockedListener != nil { note = "Mac 已锁定，解锁后自动恢复接收" }
     }
 
     func resume(_ reason: Pause) {
-        guard pauses.remove(reason) != nil, pauses.isEmpty, resumeAfterWake else { return }
+        guard pauses.remove(reason) != nil, pauses.isEmpty else { return }
+        stopLockedListener()
+        guard resumeAfterWake else { return }
         resumeAfterWake = false
         if automaticReception { startAutomatically() }
+    }
+
+    private func stopLockedListener() {
+        lockedListener?.stop()
+        lockedListener = nil
     }
 
     var canReceiveInput: Bool { synthetic || (control && receiver?.primaryAllowsInput == true) }
@@ -546,6 +570,11 @@ final class MacSharingSession: ObservableObject {
     }
 
     func stop() {
+        stopLockedListener()
+        resetSharing()
+    }
+
+    private func resetSharing() {
         cancelledStart = true
         waitingForAccess = false
         resumeAfterWake = false
@@ -1100,6 +1129,10 @@ private struct MacTrustedDevices: View {
                     .accessibilityIdentifier("share.onLaunch")
                 Text("已配对设备可以直接连接。新设备必须先核对安全码。关闭窗口或切换页面不影响接收。")
                     .font(.caption).foregroundStyle(.secondary)
+                if sharing.automaticReception {
+                    Text("锁屏时只向已配对设备提示锁定，解锁后恢复接收。睡眠或切换用户时暂停监听。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let notice = sharing.pairingNotice, sharing.review == nil {
                     Text(notice).fixedSize(horizontal: false, vertical: true)
                 }

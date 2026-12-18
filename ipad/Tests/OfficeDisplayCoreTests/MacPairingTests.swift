@@ -191,6 +191,53 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
+    func testLockedListenerOnlyReportsStatusToRememberedDesktop() async throws {
+        let server = try Host()
+        let viewer = Host.Key()
+        try await server.listen()
+        defer { server.receiver.stop() }
+        try await server.pair(viewer)
+        server.pending = nil
+        let (active, stream, _) = try await server.prove(viewer, .desktop)
+        defer { active.cancel() }
+        try await stream.send(PCMode.control.configuration())
+        let initial = try await server.read(stream)
+        XCTAssertEqual(initial["type"] as? String, "ready")
+        let before = server.unlinked
+        let approvals = server.approvals
+        server.receiver.lockForStatus()
+        XCTAssertEqual(server.unlinked, before + 1)
+        XCTAssertFalse(server.receiver.primaryAllowsInput)
+        for channel in [PCChannel.desktop, .splitDesktop] {
+            let (link, check, _) = try await server.prove(viewer, channel)
+            defer { link.cancel() }
+            let reply = try await server.read(check)
+            XCTAssertEqual(reply["code"] as? Int, -3)
+            XCTAssertEqual(reply["reason"] as? String, "host_locked")
+        }
+        try await server.access(Host.Key(), error: -2)
+        try await server.access(viewer, channel: .pair, error: -2)
+        try await server.access(viewer, channel: .fileBrowser, error: -2)
+        try await server.access(viewer, channel: .clipboard, error: -2)
+        XCTAssertEqual(server.approvals, approvals)
+        XCTAssertNil(server.pending)
+        XCTAssertEqual(server.captures, 0)
+        XCTAssertTrue(server.incoming.isEmpty)
+        var ended: String?
+        let client = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(server.port?.rawValue),
+            pin: server.identity.fingerprint, identity: viewer, mode: .desktop, pair: false) {
+            if case .closed(let reason) = $0 { ended = reason }
+        }
+        defer { client.stop() }
+        client.start()
+        try await server.waitUntil { ended != nil }
+        XCTAssertTrue(ended?.contains("锁定") == true, ended ?? "")
+        try await server.listen()
+        try await server.access(viewer)
+        XCTAssertNil(server.pending)
+    }
+
+    @MainActor
     func testSignedViewerResumesAfterListenerRestartWithoutNewReviewAndRevocationWins() async throws {
         let server = try Host()
         defer { server.receiver?.stop() }

@@ -620,6 +620,10 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
         buttons = [(e["button"], e["down"]) for e in events if e["type"] == "button"]
         assert buttons == [(1, True), (1, False)] + ([(3, True), (3, False), (1, True), (1, False)] if split else [])
         if split:
+            assert [(e["code"], e["down"]) for e in events if e["type"] == "key"] == [
+                (17, True), (67, True), (67, False), (17, False),
+                (18, True), (9, True), (9, False), (18, False),
+            ]
             right = events.index(dict(type="button", button=3, down=True))
             assert events[right:right+6] == [
                 dict(type="button", button=3, down=True), dict(type="button", button=3, down=False),

@@ -131,6 +131,10 @@ class Measurements(unittest.TestCase):
     def test_windows_fixture_requires_the_two_exact_pointer_positions_per_click(self):
         from windows_link import validate_events
         events = []
+        for first, second in [(17, 67), (18, 9)]:
+            for down, order in [(True, [first, second]), (False, [second, first])]:
+                events.extend(dict(type='key', code=key, down=down) for key in order)
+        events.append(dict(type='move', dx=14, dy=-7))
         for button in (1, 3, 1):
             events.append(dict(type='text', text='Handy 端侧合成校验'))
             for down in (True, False):

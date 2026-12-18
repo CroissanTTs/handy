@@ -334,6 +334,21 @@ final class Remote: ObservableObject {
     private var currentTarget: Bool { foreground && fileTarget == nil && target == address && session != nil }
     private var acceptsInput: Bool { canInput && currentTarget }
     var needsResume: Bool { supportsInput && inputPaused }
+    /// A missing input lane is distinct from local view mode and paused input.
+    var hostInputNotice: (title: String, help: String)? {
+        guard ready, mode == .desktop, frame != nil, !isTemporary,
+              let features, !features.input else { return nil }
+        if isGuest {
+            return ("临时共享仅允许查看", "请机主核对本次临时共享的键鼠权限，再重新连接。")
+        }
+        if features.macOS {
+            return ("Mac 未开放键鼠", "请机主在「共享本机」核对键鼠权限和这台设备的配对范围，再重新连接。")
+        }
+        if features.hostKind != nil {
+            return ("Windows 未开放键鼠", "在 Windows 的 Handy 中打开「设备与权限」，选中这台设备，点「修改权限」。勾选「允许键鼠、文字输入与显示适配」，保存后重新连接。")
+        }
+        return ("键鼠通道未开启", "请在远端核对这台设备的键鼠权限，然后重新连接。")
+    }
     var canOpenFiles: Bool { ready && !isTemporary && features?.files == true && !adjustingZoom && normalControls }
     @Published private(set) var isTemporary = false
     @Published private(set) var isGuest = false
@@ -407,7 +422,7 @@ final class Remote: ObservableObject {
             if fileTarget?.id != newValue?.id { fileTarget?.model.close() }
         }
     }
-    private var fileIntent = false
+    private(set) var fileIntent = false
     @Published private var retryPairing: (host: String, pin: String, key: Data)?
     var canRequestPairing: Bool {
         guard let retryPairing else { return false }

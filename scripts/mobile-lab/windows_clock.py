@@ -401,7 +401,7 @@ def temporary_peer(path, service):
         next(fixture, None)
 
 
-async def match_pair(endpoint, client, nonce, proof):
+async def match_pair(endpoint, client, nonce, proof, *, access=None):
     receiver, _, _, captures, inputs, _, _ = endpoint
     deadline = monotonic() + 11
     while monotonic() < deadline and (client is None or client.returncode is None):
@@ -411,7 +411,7 @@ async def match_pair(endpoint, client, nonce, proof):
             expected = hashlib.sha256((nonce+'|'+item['check']).encode()).digest()
             if (receiver.host != '127.0.0.1' or captures or inputs or item['address'] != '127.0.0.1'
                     or proof.is_symlink() or proof.read_bytes() != expected
-                    or not receiver.pc_pairs.decide(item['id'], True)):
+                    or not receiver.pc_pairs.decide(item['id'], True, **({} if access is None else {'access': access}))):
                 raise ValueError('Synthetic pairing failed')
             return
         await asyncio.sleep(.02)

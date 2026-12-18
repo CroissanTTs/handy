@@ -147,12 +147,46 @@ final class HiddenLink {
               MemoryStore.saved == nil else { throw LabError.invalid }
         remote.sceneChanged(.active)
         remote.confirm()
+        if env["LAB_WINDOWS"] == "1", env["LAB_DEFAULT_SCOPE"] == "1" {
+            try await wait("Windows default desktop", 20) { remote.ready && remote.frame != nil }
+            guard remote.mode == .desktop, remote.features?.input == false, !remote.canInput,
+                  !remote.beginShortcuts(generation: remote.inputGeneration) else { throw LabError.invalid }
+            remote.input(.relative(14, -7))
+            remote.chord([17, 67])
+            let root = try show(remote, size: portrait)
+            func hasReason(_ view: UIView) -> Bool {
+                view.accessibilityIdentifier == "fixture.hostInputNotice" || view.subviews.contains(where: hasReason)
+            }
+            try await wait("Windows keyboard and mouse permission notice") {
+                root.layoutIfNeeded()
+                return hasReason(root)
+            }
+            try output(["readOnly": true], to: folder.appendingPathComponent("mobile.json"))
+            return
+        }
         try await wait("first desktop", 20) { remote.ready && remote.frame != nil && remote.canInput }
         let windows = env["LAB_WINDOWS"] == "1"
         guard remote.features?.macOS == !windows, remote.features?.splitDesktop == true, remote.features?.splitInput == true,
               remote.features?.dictionaryTiles == true, MemoryStore.saved == leaf else { throw LabError.invalid }
         let root = try show(remote, size: portrait)
         try await marker(2, in: root)
+        if windows {
+            step = "Windows shortcut and relative mouse"
+            guard remote.beginShortcuts(generation: remote.inputGeneration) else { throw LabError.invalid }
+            let panel = remote.inputGeneration
+            guard remote.sendShortcut(RemoteEditingKey.copy.codes(mac: false), generation: panel)
+            else { throw LabError.invalid }
+            remote.endShortcuts(generation: panel)
+            guard remote.beginDirectTyping(generation: remote.inputGeneration) else { throw LabError.invalid }
+            let keyboard = remote.inputGeneration
+            guard try remote.sendDirect(.key(.switchApp), generation: keyboard) else { throw LabError.invalid }
+            remote.endDirectTyping(generation: keyboard)
+            var pad = PCFullScreenPad(bounds: root.bounds)
+            let send = remote.routedInput
+            pad.sample([CGPoint(x: 110, y: 200)], at: 1).forEach(send)
+            pad.sample([CGPoint(x: 124, y: 193)], at: 1.06).forEach(send)
+            pad.cancel().forEach(send)
+        }
         let previous = remote.routedInput
         try await click(1, remote, in: root)
         let wide = try show(remote, size: landscape)

@@ -19,6 +19,8 @@ struct MacEntryCheck {
     private final class TestListener: MacListener {
         let certificateFingerprint = String(repeating: "a", count: 64)
         var starts = 0, stops = 0, decisions = 0
+        var locks = 0
+        func lockForStatus() { locks += 1 }
         var pairings: MacPairings?
         var primaryAllowsInput = true
         func remember(_ id: UUID) throws { decisions += 1 }
@@ -42,6 +44,12 @@ struct MacEntryCheck {
         if CommandLine.arguments.dropFirst() == ["--read-parent-fixture"] {
             let expected = MacCheckSummary(plain: .tcpReady, secure: .helloOK)
             exit(MacCheckSummary.read(pid: getppid()) == expected ? 0 : 1)
+        }
+        if CommandLine.arguments.dropFirst() == ["--receiver"] {
+            guard #available(macOS 14, *) else { exit(1) }
+            do { try checkAppReceiver() }
+            catch { print("Mac receiver check failed: \(error)"); exit(1) }
+            return
         }
         do { try run() }
         catch { print("Mac entry check failed: \(error)"); exit(1) }
@@ -279,6 +287,30 @@ struct MacEntryCheck {
         host.resume(.sleep)
         host.launch(in: tray)
         guard !host.listening, listener.starts == 2 else { throw Failure("Manual pause lost on refocus") }
+        host.suspend(.locked)
+        host.resume(.locked)
+        guard listener.locks == 0, !host.listening else { throw Failure("Manual stop reopened TCP") }
+        host.start(synthetic: false)
+        let beforeLock = listener.stops
+        host.suspend(.locked)
+        host.suspend(.locked)
+        guard listener.stops == beforeLock, listener.locks == 1, !host.listening,
+              host.receiver == nil, host.review == nil else {
+            throw Failure("Screen lock closed TCP or left desktop access active")
+        }
+        host.resume(.locked)
+        guard host.listening, listener.stops == beforeLock + 1 else {
+            throw Failure("Unlock did not replace the status listener with a fresh receiver")
+        }
+        host.suspend(.locked)
+        host.suspend(.switched)
+        host.resume(.switched)
+        guard !host.listening, listener.stops == beforeLock + 2 else {
+            throw Failure("User switch left the locked listener open")
+        }
+        host.resume(.locked)
+        guard host.listening else { throw Failure("Did not resume after both pauses ended") }
+        host.stop()
         host.display = true
         host.control = false
         host.folder = FileManager.default.temporaryDirectory
