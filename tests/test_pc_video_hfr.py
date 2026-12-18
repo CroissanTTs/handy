@@ -80,7 +80,8 @@ def test_ack_after_empty_preview_poll_respects_the_new_session_limit(monkeypatch
         ready.set()
         policy = SimpleNamespace(settings=lambda: (after, 85))
         monkeypatch.setattr(server, 'time', SimpleNamespace(perf_counter=lambda: 1.01))
-        monkeypatch.setattr(server, 'asyncio', SimpleNamespace(wait_for=asyncio.wait_for, sleep=record))
+        # Preserve the real delivery event and its cancellation-safe deadline.
+        monkeypatch.setattr(server.asyncio, 'sleep', record)
         await server._wait_preview_ack(ready, policy, 1., 15)
         assert waits == pytest.approx([delay - .01])
 

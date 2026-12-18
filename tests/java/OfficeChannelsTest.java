@@ -797,17 +797,19 @@ public final class OfficeChannelsTest {
         }
     }
     private static final String PAUSE_CAPS="[\"input\",\"input-v1\",\"display-pause-v1\",\"future-option\"]";
-    private static void pauseSplit(X509Certificate pin,String host) throws Exception {
+    private static void pauseSplit(X509Certificate pin,String host,boolean mac) throws Exception {
         Wire media=new Wire(host,510).splitCapable(),side=new Wire(host,511).splitCapable();
         try(Session s=new Session(pin,media,side)) {
             OfficeConnection c=s.connection;
             openPcSplit(s,host,media,side,false);
-            media.json(splitReady("macos",PAUSE_CAPS));
+            media.json(splitReady(mac?"macos":"windows",PAUSE_CAPS));
             side.take("pc_auth");side.json("{\"type\":\"input_ready\"}");await(s.bound,"PC split unavailable");
             check(!c.supportsDisplayPause()&&!c.setDisplayPaused(true),"Cannot pause before state");
             media.state(true);media.frame(1);media.take("ack");
             check(c.supportsDisplayPause()&&c.acceptsDisplayFrames()&&c.isInputChannelReady(),"Missing PC pause");
-            c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);side.take("key");
+            long ctrl=mac?17L:0x80a2L;
+            c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);
+            check(side.take("key").equals(Map.of("type","key","code",ctrl,"down",true)),"Wrong pre-pause Ctrl");
             c.sendMouseButtonDown((byte)1);side.take("pointer_button");
             media.frame(2);await(s.rendering,"Pre-pause frame did not reach the renderer");
             long previous=c.displayEpoch();
@@ -818,7 +820,7 @@ public final class OfficeChannelsTest {
             side.unblock.countDown();
             media.expectPause(true);
             check(Boolean.FALSE.equals(side.take("button").get("down"))&&
-                    side.take("key").equals(Map.of("type","key","code",17L,"down",false)),"Lost held controls");
+                    side.take("key").equals(Map.of("type","key","code",ctrl,"down",false)),"Lost held controls");
             c.setDisplayPaused(false);c.setDisplayPaused(true);c.setDisplayPaused(true);c.setDisplayPaused(false);
             long epoch=c.displayEpoch();
             check(epoch>previous&&!c.acceptsDisplayFrames(),"Re-entry raced the pause confirmation");
@@ -826,6 +828,12 @@ public final class OfficeChannelsTest {
             media.frame(3);media.ping();side.ping();
             media.paused(true);s.event("true:"+epoch);media.expectPause(false);
             c.sendUtf8Text("before resume");media.ping();side.ping();
+            // Apple 59 fences before the resume receipt. Windows fences
+            // after fresh presentation. Neither round trip stands for paint.
+            if(mac) {
+                resumeFence(side);
+                check(!c.acceptsDisplayFrames()&&!c.isInputChannelReady(),"Input fence cannot restore the canvas");
+            }
             s.manualPresentation=true;media.paused(false);s.event("false:"+epoch);
             check(c.acceptsDisplayFrames()&&!c.isInputChannelReady(),"Input before fresh image");
             media.state(true,32,16);media.visual(4);s.event("frame:4");
@@ -834,9 +842,7 @@ public final class OfficeChannelsTest {
             check(!c.isInputChannelReady(),"Dropped or batched feedback unlocked input");
             c.acknowledgeFrame(4);s.event("shown:"+epoch);
             check(Long.valueOf(4).equals(media.take("ack").get("sequence")),"Incorrect resume ACK");
-            String fence="331551AF-3127-4C11-831A-A30C983602AE";
-            side.json("{\"type\":\"ping\",\"fence\":\""+fence+"\"}");
-            check(fence.equals(side.take("pong").get("fence")),"Lost post-resume input fence");
+            if(!mac)resumeFence(side);
             c.acknowledgeFrame(2);c.acknowledgeFrame(4);media.ping();
             check(c.isInputChannelReady()&&c.offerText("new"),"Fresh presentation did not enable input");
             check("new".equals(side.take("text").get("text")),"Old controls arrived after the fence");
@@ -846,6 +852,11 @@ public final class OfficeChannelsTest {
             check(s.error==-6&&s.opened.get()==2&&!c.supportsDisplayPause()&&!c.setDisplayPaused(false),
                     "Pause masked revocation or redialed");
         }
+    }
+    private static void resumeFence(Wire side) throws Exception {
+        String fence="331551AF-3127-4C11-831A-A30C983602AE";
+        side.json("{\"type\":\"ping\",\"fence\":\""+fence+"\"}");
+        check(fence.equals(side.take("pong").get("fence")),"Lost input fence");
     }
     private static void pauseRoutes(X509Certificate pin,String host) throws Exception {
         for(String protocol:new String[]{"handy-mobile-60-pause-v1","handy-mobile-regions-pause-v1",
@@ -1016,7 +1027,8 @@ public final class OfficeChannelsTest {
                 &&!OfficeConnection.supportsHighRefresh(Float.NaN)&&!OfficeConnection.supportsHighRefresh(Float.POSITIVE_INFINITY),"real screen cadence eligibility");
         split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);pcMedia(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
         mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);
-        pauseRoutes(pin,host);pauseSplit(pin,host);pauseGeometry(pin,host);pauseBoundaries(pin,host);
+        pauseRoutes(pin,host);pauseSplit(pin,host,true);pauseSplit(pin,host,false);
+        pauseGeometry(pin,host);pauseBoundaries(pin,host);
         String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
         Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));
         check("files-v2".equals(files.get("codec"))&&files.size()==4,"Invalid file challenge shape");

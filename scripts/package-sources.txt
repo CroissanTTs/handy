@@ -90,6 +90,7 @@ docs/release-0.15.0-rc.7.md
 docs/release-0.15.0-rc.8.md
 docs/release-0.15.0-rc.9.md
 docs/release-0.15.0-rc.10.md
+docs/release-0.15.0-rc.11.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -266,6 +267,7 @@ tests/test_android_pc.py
 tests/test_android_voice_cancel.py
 tests/test_apple15_handoff.py
 tests/test_apple_discovery.py
+tests/test_apple_display_pause.py
 tests/test_approval_interop.py
 tests/test_bonjour.py
 tests/test_channels_review.py
@@ -503,5 +505,6 @@ tests/test_name_channel.py
 tests/test_name_ui.py
 tests/test_window_caption.py
 docs/protocol/device-name-v1.json
+docs/protocol/display-pause-v1.json
 docs/protocol/device-name-v1.md
 docs/protocol/pc-physical-keys-v1.json

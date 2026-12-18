@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "capability": "display-pause-v1",
+  "lane": "desktop",
+  "kind": "J",
+  "offers": [
+    {"platform":"macos","capabilities":["display-pause-v1"],"display":true,"enabled":true},
+    {"platform":"windows","capabilities":["input","display-pause-v1","h264"],"display":true,"enabled":true},
+    {"platform":"windows","capabilities":["input","reconfigure","h264"],"display":true,"enabled":false},
+    {"platform":"macos","capabilities":["display-pause-v1"],"display":false,"enabled":false},
+    {"platform":"windows","capabilities":["display-pause-v10"],"display":true,"enabled":false},
+    {"platform":null,"capabilities":["display-pause-v1"],"display":true,"enabled":false}
+  ],
+  "packets": [
+    {"reply":false,"paused":true,"payload":"{\"type\":\"display_pause\",\"paused\":true}","packet_hex":"000000274a7b2274797065223a22646973706c61795f7061757365222c22706175736564223a747275657d"},
+    {"reply":true,"paused":true,"payload":"{\"type\":\"display_paused\",\"paused\":true}","packet_hex":"000000284a7b2274797065223a22646973706c61795f706175736564222c22706175736564223a747275657d"},
+    {"reply":false,"paused":false,"payload":"{\"type\":\"display_pause\",\"paused\":false}","packet_hex":"000000284a7b2274797065223a22646973706c61795f7061757365222c22706175736564223a66616c73657d"},
+    {"reply":true,"paused":false,"payload":"{\"type\":\"display_paused\",\"paused\":false}","packet_hex":"000000294a7b2274797065223a22646973706c61795f706175736564222c22706175736564223a66616c73657d"}
+  ],
+  "reject": [
+    {"reply":false,"payload":"{\"type\":\"display_pause\",\"paused\":null}"},
+    {"reply":false,"payload":"{\"type\":\"display_pause\",\"paused\":1}"},
+    {"reply":false,"payload":"{\"type\":\"display_pause\",\"paused\":0}"},
+    {"reply":false,"payload":"{\"type\":\"display_pause\",\"paused\":\"true\"}"},
+    {"reply":false,"payload":"{\"type\":\"display_pause\",\"paused\":[]}"},
+    {"reply":false,"payload":"{\"type\":\"display_pause\",\"paused\":{}}"},
+    {"reply":false,"payload":"{\"type\":\"display_pause\"}"},
+    {"reply":true,"payload":"{\"type\":\"display_paused\",\"paused\":null}"},
+    {"reply":true,"payload":"{\"type\":\"display_paused\",\"paused\":1}"},
+    {"reply":true,"payload":"{\"type\":\"display_paused\",\"paused\":0}"},
+    {"reply":true,"payload":"{\"type\":\"display_paused\",\"paused\":\"true\"}"},
+    {"reply":true,"payload":"{\"type\":\"display_paused\",\"paused\":[]}"},
+    {"reply":true,"payload":"{\"type\":\"display_paused\",\"paused\":{}}"},
+    {"reply":true,"payload":"{\"type\":\"display_paused\"}"}
+  ],
+  "traces": [
+    {"name": "foreground-background-foreground", "steps": [
+      {"want":false,"emit":null,"blocked":false},
+      {"want":true,"emit":true,"blocked":true},
+      {"reply":true,"emit":null,"blocked":true},
+      {"want":false,"emit":false,"blocked":true},
+      {"reply":false,"emit":null,"blocked":false}
+    ]},
+    {"name": "burst-before-both-replies", "steps": [
+      {"want":true,"emit":true,"blocked":true},
+      {"want":false,"emit":null,"blocked":true},
+      {"reply":true,"emit":false,"blocked":true},
+      {"want":true,"emit":null,"blocked":true},
+      {"reply":false,"emit":true,"blocked":true},
+      {"reply":true,"emit":null,"blocked":true},
+      {"want":false,"emit":false,"blocked":true},
+      {"reply":false,"emit":null,"blocked":false}
+    ]},
+    {"name": "coalesce-duplicate", "steps": [
+      {"want":true,"emit":true,"blocked":true},
+      {"want":false,"emit":null,"blocked":true},
+      {"want":true,"emit":null,"blocked":true},
+      {"reply":true,"emit":null,"blocked":true},
+      {"want":true,"emit":null,"blocked":true},
+      {"reply":true,"error":true}
+    ]},
+    {"name": "mismatched-reply", "steps": [
+      {"want":true,"emit":true,"blocked":true},
+      {"reply":false,"error":true}
+    ]},
+    {"name": "unsolicited-reply", "steps": [
+      {"reply":false,"error":true}
+    ]}
+  ]
+}

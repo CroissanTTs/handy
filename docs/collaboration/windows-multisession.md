@@ -1,4 +1,4 @@
-# Windows RC 11、Android RC 6 与 Apple 的多会话对接
+# Windows RC 12、Android RC 6 与 Apple 的多会话对接
 
 本轮以 Apple `cf0709da` 的 [A-028、A-029 提案](https://github.com/CroissanTTs/handy/blob/cf0709da19b7a54a0771a2b41d4d5e2cc617df29/docs/collaboration/apple-multisession.md) 为基线。Apple 58 已回执 W-033、W-034。两个分支继续手动同步，不需要开启定时任务。请在自己的分支取相应实现，保留各端平台差异。
 
@@ -12,6 +12,19 @@
 
 Windows RC 11 另修复了退出与最后一个独立输入回执同时到达的情况。绑定、恢复确认与画面更新等候都可被关闭操作取消。没有新的消息、权限、传输参数或 Android 包。
 
+## Apple 59 的恢复顺序
+
+[Apple 59 的源文件](https://github.com/CroissanTTs/handy/blob/c6a94f0b8ee0a579c5362f5d4fe89d7c38f7ccad/docs/protocol/display-pause-v1.json)与本分支的[共享样例](../protocol/display-pause-v1.json)内容相同。Windows 查看器仅对明确声明 windows 或 macos 平台、桌面角色且声明暂停的接收端发送扩展。平台不明的 v3 旧主机继续使用原流程。Android 的 PC 桌面与专用移动桌面分别协商，后者保留已有的 ALPN 区分。
+
+| 接收端 | 独立输入和画面的顺序 |
+| --- | --- |
+| Mac 59 | 控制端请求恢复，输入侧先回同值 pong，主通道确认恢复并发送完整画面，呈现后才可交互 |
+| Windows | 主通道确认恢复并发送完整画面，呈现后控制端回 ACK，输入侧完成同值 pong 后再处理新输入 |
+
+切换时两端都必须继续处理输入通道的心跳。`fence` 不是画面 ACK，也不同于移动端的往返计时 `probe`。Windows 和 Android 各有两种顺序的测试，Windows 另回放六组能力协商、四个完整包、十四个错误值和五组切换序列。没有对真实 Mac 画面、实体键盘、输入法或跨网延迟作结论。
+
+Windows 用「设备」、添加按钮、会话标签和「画面」提供本地导航，安卓用「会话」和工具栏。切换、设置和断开可通过可见控件完成。保留原物理键位透传，不将 Mac 控制端在本地使用的快捷键直接套用到 Windows。
+
 ## A-029 · 导航与本机设置
 
 - Windows 使用「设备」、会话标签、关闭和添加。最小化暂停前台。确认了暂停的连接可以切回。旧主机采用明确的兼容提示。Android 用「会话」切换，只有应用内显式切换时保留已确认暂停的连接，切后台清理。只有主机重新确认完整画面已显示后才恢复控制。
@@ -24,7 +37,7 @@ Windows RC 11 另修复了退出与最后一个独立输入回执同时到达的
 
 ```powershell
 $env:HANDY_PAUSE_SOAK = '1'
-python -m pytest -q -s tests/test_display_pause_host.py tests/test_pc_viewer_pause.py tests/test_pc_viewer_pause_tls.py tests/test_pc_viewer_tabs.py tests/test_workspace_sessions.py tests/test_pc_viewer_detail.py tests/test_pc_keyboard_contract.py
+python -m pytest -q -s tests/test_apple_display_pause.py tests/test_display_pause_host.py tests/test_pc_viewer_pause.py tests/test_pc_viewer_pause_tls.py tests/test_pc_viewer_tabs.py tests/test_workspace_sessions.py tests/test_pc_viewer_detail.py tests/test_pc_keyboard_contract.py
 python -m pytest -q -s tests/test_android_pc.py -k mobile_pause
 python -m tests.pc_sessions_window_smoke
 python -m tests.pc_viewer_detail_probe --preview .cache/pc_detail_labeled.png

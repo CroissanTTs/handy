@@ -114,6 +114,10 @@ class ReceiverFeatures:
         self.fps_limit = limit if type(limit) is int and 0 < limit <= 240 else None
 
     def supports(self, name):
+        # A legacy v3 endpoint can omit the platform. Its pause and input
+        # ordering is unknown even if a capability string is present.
+        if name == 'display-pause-v1' and self.platform not in ('windows', 'macos'):
+            return False
         if not self._request_control and name in CONTROL_FEATURES:
             return False
         if self.features is not None:
