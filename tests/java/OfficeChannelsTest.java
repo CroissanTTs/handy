@@ -383,6 +383,25 @@ public final class OfficeChannelsTest {
             c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);
             check(Long.valueOf(0x80a2).equals(win.take("key").get("code")),"Windows PC must retain Moonlight flags");
         }
+        Map<String,String> conflicts=Map.of(
+                "desktop_active","正在使用", "desktop_paused","后台", "controller_active","键鼠",
+                "approval_pending","核对", "temporary_access","临时", "transfer_active","文件",
+                "desktop_transition","释放", "host_locked","解锁", "unrecognized_peer_text","正忙");
+        for(var conflict:conflicts.entrySet()) {
+            Wire media=new Wire(host,109);
+            try(Session s=new Session(pin,media)) {
+                s.connection.setPcPeer((fp,n,c,session)->"{\"type\":\"pc_auth\"}");
+                s.connection.start();media.take("pc_auth");media.take("config");
+                media.json("{\"type\":\"error\",\"code\":-3,\"reason\":\""+conflict.getKey()+"\"}");
+                await(s.closed,"PC display conflict must close the rejected connection");
+                check(s.opened.get()==1&&s.errors.get()==1&&s.error==-3,"No fallback or pairing on desktop conflict");
+                check(s.errorDetail.contains(conflict.getValue())&&!s.errorDetail.contains("unrecognized_peer_text"),
+                        "Present a local message for "+conflict.getKey());
+                if(conflict.getKey().equals("unrecognized_peer_text"))
+                    check(!s.errorStage.equals(conflict.getKey()),"Unknown reason must stay private");
+                else check(s.errorStage.equals(conflict.getKey()),"Match Mac conflict with UI stage");
+            }
+        }
         for(String response:new String[]{"{\"type\":\"error\",\"code\":-2}",
                 "{\"type\":\"error\",\"code\":-3,\"reason\":\"host_locked\"}",
                 "{\"type\":\"error\",\"code\":-3}",

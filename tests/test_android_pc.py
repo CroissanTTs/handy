@@ -60,7 +60,7 @@ def java(tmp_path_factory):
                 return identity;
             }
         }''', encoding='utf8')
-    production = ['OfficeChannel', 'OfficeConnection', 'OfficeInputQueue', 'OfficeFrame', 'OfficeFrameOrder',
+    production = ['OfficeChannel', 'OfficeConnection', 'ChineseUi', 'OfficeInputQueue', 'OfficeFrame', 'OfficeFrameOrder',
                   'OfficeVideoFrame', 'OfficeStatus', 'RemoteInput', 'FileTransfer', 'MobileSyncLink']
     subprocess.run([JDK/'javac.exe', '-encoding', 'UTF-8', '-cp', BC, '-d', classes,
                     source/'OfficeAuth.java', source/'OfficePacketReader.java', source/'HostAddress.java', source/'PcIdentity.java',

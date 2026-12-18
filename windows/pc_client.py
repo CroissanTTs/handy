@@ -27,7 +27,7 @@ LENGTH = struct.Struct('!I')
 MESSAGES = {
     -1: '连接协议不兼容，请确认两台电脑均为 v0.10.0 或更新版本',
     -2: '这台电脑未获授权，请点击“重新授权”',
-    -3: '远端桌面已被占用，请先断开原来的显示端',
+    -3: '远端资源正被占用，请核对已有的桌面、键鼠或文件会话',
     -4: '远端已撤销授权',
     -5: '连接超时，请检查网络和接收端状态',
     -6: '远端键鼠输入不可用',
@@ -37,6 +37,17 @@ MESSAGES = {
     -10: '对方剪贴板未更新，请在远端选中要复制的文字或文件再试',
 }
 
+
+# Apple 60. A reason is optional and is never itself displayed or persisted.
+DESKTOP_CONFLICTS = {
+    'desktop_active': '已有桌面正在使用，请切回原窗口或先断开该桌面',
+    'desktop_paused': '已有桌面在后台保持连接，请切回或关闭原标签',
+    'controller_active': '已有键鼠连接，请先断开原来的仅控制会话',
+    'approval_pending': '对方正在核对连接请求，请稍后重试',
+    'temporary_access': '对方仍有临时访问，请先结束临时连接',
+    'transfer_active': '另一台设备正在传输文件，请在传输结束后重试',
+    'desktop_transition': '原连接正在建立或释放，请稍后重试',
+}
 
 FILE_PERMISSION = '尚未获准传输文件。请在被控端为这台电脑开启「文件传输」后重试。'
 FILE_ERRORS = {
@@ -143,7 +154,14 @@ class HostLocked(RemoteRejection):
 
 
 class SessionBusy(RemoteRejection):
-    """A claimed display or controller slot. Not retryable by default."""
+    """No retry unless a pinned display is already resuming during handoff."""
+    def __init__(self, message, *, possible_release=False):
+        super().__init__(message)
+        self.possible_release = possible_release
+
+
+class ResumeBusy(SessionBusy):
+    """Keep the specific message while spending an existing display retry."""
 
 
 class StreamLost(PeerError):
@@ -151,7 +169,7 @@ class StreamLost(PeerError):
 
 
 def transient(error):
-    return isinstance(error, (StreamLost, ConnectionError, TimeoutError, socket.gaierror, ssl.SSLEOFError))
+    return isinstance(error, (StreamLost, ResumeBusy, ConnectionError, TimeoutError, socket.gaierror, ssl.SSLEOFError))
 
 
 class StreamWake:
@@ -284,10 +302,12 @@ class Channel:
         limit = 32769 if self.codec in ('files-v1', 'files-v2', device_names.CODEC) else MAX_FRAME + 1
         if not 2 <= length <= limit:
             raise PeerError('远端数据长度异常')
-        return self.decode(self.exact(length))
+        # The desktop codec is set only after the pinned hello. The first
+        # response to the signed display request is the only conflict offer.
+        return self.decode(self.exact(length), desktop_offer=self.codec in ('adaptive-v3', 'adaptive-v4'))
 
     @staticmethod
-    def decode(raw, *, desktop_stream=False):
+    def decode(raw, *, desktop_stream=False, desktop_offer=False):
         kind = raw[:1]
         if kind in (b'F', b'V', b'H'):
             return kind, raw[1:]
@@ -305,9 +325,15 @@ class Channel:
             if code == -2:
                 raise AuthorizationRequired(MESSAGES[code])
             if code == -3:
-                if value.get('reason') == 'host_locked':
+                detail = value.get('reason') if desktop_offer else None
+                if detail == 'host_locked':
                     raise HostLocked('Mac 已锁定，请在 Mac 解锁后重试')
-                raise SessionBusy(MESSAGES[code])
+                if not isinstance(detail, str):
+                    detail = None
+                # Legacy hosts omit reason, including during a delayed key
+                # release. An explicit unknown value never implies a retry.
+                releasing = desktop_offer and ('reason' not in value or detail == 'desktop_transition')
+                raise SessionBusy(DESKTOP_CONFLICTS.get(detail, MESSAGES[code]), possible_release=releasing)
             if code == -4:
                 raise AccessRevoked(MESSAGES[code])
             if code == -7:
@@ -426,6 +452,8 @@ class Channel:
             if not complete or outgoing:
                 timeout = 0 if pending or complete else (.2 if signal is not None else .006)
                 readable, writable, _ = select.select(watch, [sock] if outgoing else [], [], timeout)
+            if cancelled.is_set():
+                return  # A concurrent shutdown also makes the socket writable.
             if signal in readable:
                 wake.drain()
             if writable:

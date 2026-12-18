@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..d7b670f2738ee7ae26b3634dcc4aa3f458b5dffd 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..8654877628524b46427024a2d7eebca5c523ec7a 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,9 @@
@@ -20,8 +20,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..d7b670f2738ee7ae26b3634dcc4aa3f4
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.6"
-+        versionCode = 45
++        versionName "0.15.0-rc.7"
++        versionCode = 46
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -2910,10 +2910,10 @@ index 0000000000000000000000000000000000000000..7bdca98ae648ed0edc78f96b224c9663
 +}
 diff --git a/app/src/main/java/com/limelight/control/ChineseUi.java b/app/src/main/java/com/limelight/control/ChineseUi.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4723241415044bf8770aa27e0430d0b022611f9
+index 0000000000000000000000000000000000000000..acd5b89de313cc204d0b35b16d59673c72745b11
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ChineseUi.java
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,174 @@
 +package com.limelight.control;
 +
 +import java.util.Locale;
@@ -2959,6 +2959,22 @@ index 0000000000000000000000000000000000000000..e4723241415044bf8770aa27e0430d0b
 +        }
 +    }
 +
++    /** Only known codes from the signed PC desktop request can select a hint. */
++    static String desktopConflict(String reason) {
++        if (reason == null) return null;
++        switch (reason) {
++            case "host_locked": return "Mac 已锁定。请先在 Mac 上解锁后重试。";
++            case "desktop_active": return "已有桌面正在使用。请切回原窗口或先断开该桌面。";
++            case "desktop_paused": return "已有桌面在后台保持连接。请切回或关闭原标签。";
++            case "controller_active": return "已有键鼠连接。请先断开原来的仅控制会话。";
++            case "approval_pending": return "对方正在核对连接请求，请稍后重试。";
++            case "temporary_access": return "对方仍有临时访问，请先结束临时连接。";
++            case "transfer_active": return "另一台设备正在传输文件，请在传输结束后重试。";
++            case "desktop_transition": return "原连接正在建立或释放，请稍后重试。";
++            default: return null;
++        }
++    }
++
 +    public static String stage(String name) {
 +        if (name == null || name.isEmpty()) return "连接";
 +        switch (name.toLowerCase(Locale.ROOT)) {
@@ -2979,6 +2995,9 @@ index 0000000000000000000000000000000000000000..e4723241415044bf8770aa27e0430d0b
 +            case "tls": return "建立 TLS 加密连接";
 +            case "auth": return "验证设备身份";
 +            case "host_locked": return "等待 Mac 解锁";
++            case "desktop_active": case "desktop_paused": case "controller_active":
++            case "approval_pending": case "temporary_access": case "transfer_active":
++            case "desktop_transition": return "核对已有会话";
 +            case "frame": return "接收画面";
 +            case "render": case "renderer": return "绘制画面";
 +            case "feedback": return "回传显示状态";
@@ -3796,7 +3815,7 @@ index 0000000000000000000000000000000000000000..78ce613b11df6e5c8316083bfbec2bb9
 +}
 diff --git a/app/src/main/java/com/limelight/control/ConnectionScreen.java b/app/src/main/java/com/limelight/control/ConnectionScreen.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ee6b3dc68772b2caa5cf6e8ef6009d6183d1464
+index 0000000000000000000000000000000000000000..f643edbb0403dd39965ad3d31cff4f2d543244fa
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ConnectionScreen.java
 @@ -0,0 +1,242 @@
@@ -3925,10 +3944,10 @@ index 0000000000000000000000000000000000000000..6ee6b3dc68772b2caa5cf6e8ef6009d6
 +    private static String failureHint(String stage,int code) {
 +        if (code == -2 || code == -4 || "certificate".equals(stage))
 +            return "电脑未授权此设备，或已保存的电脑身份失效。请返回列表核对配对。";
-+        if (code == -3 && "host_locked".equals(stage))
-+            return "Mac 已锁定。请先在 Mac 上解锁，再点重试。";
-+        if (code == -3)
-+            return "电脑上的同类会话仍在使用。结束旧会话后可以在这里重试。";
++        if (code == -3) {
++            String hint = ChineseUi.desktopConflict(stage);
++            return hint != null ? hint : "电脑正忙，请核对已有的桌面、键鼠或文件会话。";
++        }
 +        if (code == -6)
 +            return "电脑暂时无法接收输入。请确认桌面已解锁，并检查屏幕和输入权限。";
 +        if ("connect".equals(stage))
@@ -13614,10 +13633,10 @@ index 0000000000000000000000000000000000000000..90c0e5a18f0cd6fefffee32f3cb60983
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeActivity.java b/app/src/main/java/com/limelight/control/OfficeActivity.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..b2f620989ee555d92cf8280f8c7bb1f99f880787
+index 0000000000000000000000000000000000000000..f7312ced5fbc2280d15ee8c5625fd2114c1e53fc
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeActivity.java
-@@ -0,0 +1,1780 @@
+@@ -0,0 +1,1781 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -15367,7 +15386,8 @@ index 0000000000000000000000000000000000000000..b2f620989ee555d92cf8280f8c7bb1f9
 +            } finally { batch.close(); if(!waitingDraw) permit.release(); }
 +        }
 +        @Override public void onError(String stage, int code, String message) {
-+            fail(stage, code, "无法建立或保持安全的办公连接。" + (message == null || message.isEmpty() ? "" : "\n" + message));
++            fail(stage, code, code == -3 ? message :
++                    "无法建立或保持安全的办公连接。" + (message == null || message.isEmpty() ? "" : "\n" + message));
 +        }
 +        @Override public void onClosed() { if (!closed && !failed.get()) fail("connection", -1, "电脑已关闭办公连接"); }
 +        void fail(String stage, int code, String message) {
@@ -15831,10 +15851,10 @@ index 0000000000000000000000000000000000000000..160644b8d2f7247b4a7c274db23715b7
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a4d174135c4ee81b98acb6fb1394de7498000a2
+index 0000000000000000000000000000000000000000..ba235df14673049416ee30ebee481ede4895e15e
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,1127 @@
+@@ -0,0 +1,1131 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -16150,11 +16170,15 @@ index 0000000000000000000000000000000000000000..7a4d174135c4ee81b98acb6fb1394de7
 +            }
 +            byte[] response=channel.packets.readAuthPacket(remainingMillis(authDeadline));
 +            Map<String,Object> ready=json(response,'J',pcPeer!=null||channel.mobilePause,channel.deviceHints);
-+            // Only the authenticated PC ready exchange can report the Apple lock sentinel.
-+            if(pcPeer!=null&&"error".equals(ready.get("type"))&&"host_locked".equals(ready.get("reason"))
++            // Apple 60 supplies an optional reason only after the signed
++            // desktop request. Never carry arbitrary text into UI or logs.
++            if(pcPeer!=null&&"error".equals(ready.get("type"))&&ready.containsKey("reason")
 +                    &&integer(ready,"code")==-3) {
 +                exact(ready,"type","code","reason");
-+                fail("host_locked",-3,"Mac 已锁定，请在 Mac 上解锁后重试。");
++                Object detail=ready.get("reason");
++                String reason=detail instanceof String?(String)detail:null;
++                String hint=ChineseUi.desktopConflict(reason);
++                fail(hint==null?channel.stage:reason,-3,hint==null?pcDenial(-3):hint);
 +                return false;
 +            }
 +            remoteError(ready);
@@ -16472,7 +16496,7 @@ index 0000000000000000000000000000000000000000..7a4d174135c4ee81b98acb6fb1394de7
 +    private static String pcDenial(int code) {
 +        switch(code) {
 +            case -2:return "电脑未授权，请在电脑上检查配对和权限。";
-+            case -3:return "电脑正忙，请结束之前的连接后重试。";
++            case -3:return "电脑正忙，请核对已有的桌面、键鼠或文件会话。";
 +            case -6:return "电脑的屏幕或输入权限已变化，请检查后重连。";
 +            default:return "电脑拒绝连接，请检查 Handy 版本、配对和访问权限。";
 +        }

@@ -846,6 +846,7 @@ class _InputWorker:
 
 class OfficeReceiver:
     pc_split = True
+    display_release_timeout = .4
 
     remember_device_hints = True
 
@@ -877,6 +878,7 @@ class OfficeReceiver:
         self._tls_counts = Counter()
         self._active = False
         self._viewer = None
+        self._viewer_release = None
         self._collaborators = {}
         self._mobile_sessions = {}
         self._name_sessions = {}
@@ -1195,6 +1197,20 @@ class OfficeReceiver:
         for worker in self._control_workers:
             if not worker.closed.is_set() and not worker.failed.is_set():
                 worker.invalidate_input()
+
+    async def _wait_display_release(self, owner, reader, writer):
+        """A new connection can win the race with the old input worker's exit."""
+        with self._claim_lock:
+            previous = self._viewer_release
+        if previous is None or previous[0] != owner or previous[1] is not asyncio.get_running_loop():
+            return True
+        # Never evict or alter an active display. Only the previous worker can
+        # signal release. Simultaneous arrivals must still claim the slot below.
+        try:
+            await asyncio.wait_for(previous[2].wait(), timeout=self.display_release_timeout)
+        except asyncio.TimeoutError:
+            pass
+        return not (reader.at_eof() or reader.exception() is not None or writer.is_closing())
 
     def _session_access(self, lease):
         return lease.access
@@ -1638,9 +1654,17 @@ class OfficeReceiver:
                         raise ProtocolError('Unknown split tile codec')
                     request, split_control = _split_config(request)
                 configuration = _view_config(request, version3, spatial=spatial)
+            owner = None
+            if (self.display_release_timeout and version3 and configuration['role'] == 'display'
+                    and configuration['display'] and (not pc or access.view)):
+                # Only a previously verified identity can wait for its own
+                # session, regardless of IP. No wait on controller or file paths.
+                owner = (pc, cert if pc else cert.fingerprint(hashes.SHA256()))
+                if not await self._wait_display_release(owner, reader, writer):
+                    return
             if pc or version2:
-                # The authenticated peer may have waited up to IO_TIMEOUT to send
-                # its config. Check current grants before claiming any session.
+                # Recheck grants after the config and any release wait, while
+                # still on the loop that claims the slot without yielding.
                 try:
                     if pc:
                         lease.check(refresh=True)
@@ -1667,6 +1691,8 @@ class OfficeReceiver:
                     self._collaborators[claim] = role
                     if role == 'display':
                         self._viewer = claim
+                        if owner is not None:
+                            self._viewer_release = (owner, loop, asyncio.Event())
                         if pc:
                             self.pc_viewer = (cert, claim, writer.get_extra_info('peername')[0].removeprefix('::ffff:'),
                                               access.clipboard and split_control is not False)
@@ -1826,8 +1852,9 @@ class OfficeReceiver:
                 except Exception as exc:
                     self._log('display_restore_failed class=' + _error_class(exc))
             def release_claim():
-                # Only this small state flag crosses threads. TLS objects stay
-                # exclusively on their loop, including during shutdown.
+                # The worker can finish on another thread or while the listener
+                # shuts down. Only signal the event on its creating loop.
+                released = None
                 with self._claim_lock:
                     if self._active is claim:
                         self._active = False
@@ -1835,6 +1862,12 @@ class OfficeReceiver:
                     if self._viewer is claim:
                         self._viewer = None
                         self._viewer_mode = None
+                        released, self._viewer_release = self._viewer_release, None
+                if released is not None:
+                    try:
+                        released[1].call_soon_threadsafe(released[2].set)
+                    except RuntimeError:
+                        pass  # The listener loop has already closed.
             if worker is not None:
                 worker.close(release_claim)
             elif claimed:

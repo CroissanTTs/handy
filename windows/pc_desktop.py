@@ -14,7 +14,7 @@ from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
 from windows.office_input_queue import LatestInputQueue
-from windows.pc_client import PeerError, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
+from windows.pc_client import PeerError, ResumeBusy, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
 from windows.pc_controls import fit
 
 
@@ -423,6 +423,7 @@ class Desktop:
         self.error = None
         self.wake = None
         self.input_wake = None
+        self._local_stop = threading.Event()
         self.prefer_split = split
         self.prefer_dict_tiles = dict_tiles
         self.device_hints = device_hints
@@ -947,6 +948,16 @@ class Desktop:
                     self._input_error = exc
                     media_wake.notify()
 
+    def cancel(self):
+        # Detach both TCP streams now. A full decode queue can leave the TLS
+        # owner waiting on its local signal rather than on the display socket.
+        self._local_stop.set()
+        signals = self.wake, self.input_wake
+        self.peer.cancel()
+        for signal in signals:
+            if signal is not None:
+                signal.notify()
+
     def run(self, config):
         split = self.prefer_split and config.get('role') == 'display' and config.get('display') is True
         control = config.get('input', True)
@@ -978,9 +989,10 @@ class Desktop:
                     # Spend only the remaining pinned display retries. Never
                     # evict the owner or retry a fresh/manual connection.
                     pin = self.peer.resume_pin
-                    if (pin and self.peer.fingerprint == pin and not self.peer.cancelled.is_set()
+                    if (exc.possible_release and pin and self.peer.fingerprint == pin
+                            and not self.peer.cancelled.is_set() and not self.peer.temporary
                             and config.get('role') == 'display' and config.get('display') is True):
-                        raise StreamLost(str(exc)) from exc
+                        raise ResumeBusy(str(exc)) from exc
                     raise
                 if ready.get('codec') != channel.codec or ready.get('tile') != 64:
                     raise PeerError('接收端没有启用兼容的桌面协议')
@@ -1022,6 +1034,11 @@ class Desktop:
                             self._display_paused(value)
                         continue
                     self._queue_picture(kind, value)
+        except (OSError, StreamLost):
+            # shutdown can race a TLS write already inside the OS. Only a
+            # local stop retires this class of error. Denials still propagate.
+            if not self._local_stop.is_set():
+                raise
         finally:
             self.peer.cancel()
             if self.input_wake is not None:

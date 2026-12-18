@@ -632,6 +632,11 @@ class Hub:
         if self.viewers.get(address) is not viewer:
             return
         del self.viewers[address]
+        # A stale close is fenced above. Stop only work for this desktop.
+        # File windows and jobs on other hosts have independent lifetimes.
+        self.cancel_retry(address)
+        if (self.job and self.desktop is not None and self.job.peer.address == address):
+            self.cancel()
         if getattr(viewer, 'temporary', False) is True:
             plan = None
             reason = '临时访问已结束  ·  ' + reason
@@ -871,12 +876,18 @@ class Hub:
         if attempt.timer is not None:
             self.window.after_cancel(attempt.timer)
         if attempt.job:
-            attempt.job.peer.cancel()
+            if attempt.desktop is not None:
+                attempt.desktop.cancel()
+            else:
+                attempt.job.peer.cancel()
 
     def poll_retries(self):
         for address, attempt in tuple(self.retries.items()):
             job = attempt.job
             if not job or self.retries.get(address) is not attempt:
+                continue
+            if self.closed or address in self.viewers:
+                self.cancel_retry(address)
                 continue
             if job.done.is_set():
                 del self.retries[address]
@@ -885,14 +896,14 @@ class Hub:
                 elif not self.job:
                     self.note.set(self.device_label(address) + '  ·  ' + (job.error or '自动重连已停止'))
                 self.refresh()
-            elif not attempt.desktop.frames.empty():
+            elif not job.peer.cancelled.is_set() and not attempt.desktop.frames.empty():
                 del self.retries[address]
                 self.open_viewer(attempt.desktop, job, attempt.plan.config)
 
     def open_viewer(self, desktop, job, config):
         from windows.pc_viewer import Viewer
         address = job.peer.address
-        if self.closed or address in self.viewers:
+        if self.closed or address in self.viewers or job.peer.cancelled.is_set():
             job.peer.cancel()
             return
         self.viewers[address] = Viewer(self, desktop, job, config)
@@ -1024,7 +1035,11 @@ class Hub:
     def cancel(self):
         self._clear_offer()
         if self.job:
-            self.job.peer.cancel()
+            if self.desktop is not None:
+                self.cancel_retry(self.job.peer.address)
+                self.desktop.cancel()
+            else:
+                self.job.peer.cancel()
             self.job = self.desktop = None
             self._display_controls(True)
             self.note.set('已取消连接')
@@ -1072,7 +1087,7 @@ class Hub:
                         self.note.set('临时文件访问  ·  关闭文件浏览后失效')
                     if not guest and job.result is not None and hasattr(self, 'names'):
                         self.names.connected(job.peer.address, job.peer.fingerprint, job.peer.public_id)
-            elif self.desktop and not self.desktop.frames.empty():
+            elif self.desktop and not job.peer.cancelled.is_set() and not self.desktop.frames.empty():
                 desktop = self.desktop
                 self.job = self.desktop = None
                 self._display_controls(True)

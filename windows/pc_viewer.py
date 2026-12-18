@@ -1088,7 +1088,7 @@ class Viewer:
         self.cancel_clip()
         self.release()
         self.native.close()
-        self.job.peer.cancel()
+        self.desktop.cancel()
         self.window.destroy()
         if hasattr(self.hub, 'viewer_closed'):
             self.hub.viewer_closed(self, reason, plan)
