@@ -1,0 +1,616 @@
+diff --git a/tests/test_pc_mac_positions.py b/tests/test_pc_mac_positions.py
+new file mode 100644
+index 0000000..457eea6
+--- /dev/null
++++ b/tests/test_pc_mac_positions.py
+@@ -0,0 +1,119 @@
++"""Synthetic events only. No system keyboard, display, credentials or LAN."""
++import queue
++from types import SimpleNamespace
++import time
++
++import pytest
++
++from windows import pc_keymap
++from windows.pc_client import Channel, RemoteRejection, SessionBusy
++from windows.pc_controls import Controls, physical_key
++from windows.pc_pairing import Access, PcPairs
++from windows.pc_viewer import Viewer
++
++
++def viewer():
++    sent = []
++    view = Viewer.__new__(Viewer)
++    view.native = SimpleNamespace(enabled=True)
++    view.controls = Controls(lambda e: sent.append((e['code'], e['down'])), mac_target=True)
++    view.cross_keys = view.win_next = False
++    view.events = queue.SimpleQueue()
++    return view, sent
++
++
++@pytest.mark.parametrize('vk, params, wire', [
++    (91, 0x15b0000, 91), (92, 0x15c0000, 92), (17, 0x1d0000, 0x11d), (17, 0x11d0000, 0x19d),
++    (16, 0x2a0000, 0x12a), (16, 0x360000, 0x136), (18, 0x380000, 0x138), (18, 0x1380000, 0x1b8),
++])
++def test_hold_and_release_each_physical_side(vk, params, wire):
++    view, sent = viewer()
++    assert physical_key(vk, params) == wire
++    for _ in range(2):
++        view.key(vk, params, True)
++    for letter, scan in [(67, 0x2e), (86, 0x2f)]:
++        view.key(letter, scan << 16, True)
++        view.key(letter, scan << 16, False)
++    view.key(vk, params, False)
++    assert sent == [(wire, True), (0x12e, True), (0x12e, False),
++                    (0x12f, True), (0x12f, False), (wire, False)]
++    assert not view.controls.keys and not view.controls.sources
++
++
++def test_windows_modifier_virtual_keys_without_scan_codes():
++    assert [physical_key(vk, 0) for vk in range(160, 166)] == [
++        0x12a, 0x136, 0x11d, 0x19d, 0x138, 0x1b8]
++
++
++def test_side_and_normal_remap_duplicates_focus_and_exit(tmp_path):
++    mapping = {0x19d: 92, 0x136: 0x101, 0x12e: 0x12f}
++    pc_keymap.save(tmp_path, mapping)
++    view, sent = viewer()
++    view.controls.set_layout(pc_keymap.load(tmp_path))
++    assert view.controls.layout == mapping
++    view.key(17, 0x1d0000, True)
++    view.key(17, 0x11d0000, True)
++    view.key(92, 0x15c0000, True)
++    view.key(17, 0x11d0000, False)
++    view.key(16, 0x360000, True)
++    view.key(67, 0x2e0000, True)
++    view.release()
++    assert sent == [(0x11d, True), (92, True), (0x101, True), (0x12f, True),
++                    (0x12f, False), (0x101, False), (92, False), (0x11d, False)]
++    before = list(sent)
++    view.key(67, 0x2e0000, True)
++    assert sent == before
++    view.native.enabled = True
++    view.key(17, 0x11d0000, True)
++    view.key(18, 0x380000, True)
++    view.key(0x24, 0x1470000, True)
++    assert view.events.get_nowait() is None and not view.native.enabled
++    assert not view.controls.keys
++    pc_keymap.save(tmp_path, {})
++    assert not pc_keymap.load(tmp_path)
++    with pytest.raises(ValueError):
++        pc_keymap.save(tmp_path, {91: 5000})
++    (tmp_path / pc_keymap.FILE).write_text('{"91":true}', encoding='utf-8')
++    assert not pc_keymap.load(tmp_path)
++
++
++def test_attached_win_is_distinct_from_real_win_and_clipboard():
++    view, sent = viewer()
++    view.win_next = True
++    view.key(67, 0x2e0000, True)
++    view.key(67, 0x2e0000, False)
++    assert sent == [(91, True), (0x12e, True), (0x12e, False), (91, False)]
++    view.cross_keys = True
++    view.key(17, 0x1d0000, True)
++    view.key(67, 0x2e0000, True)
++    view.key(67, 0x2e0000, False)
++    view.key(17, 0x1d0000, False)
++    assert view.events.empty()
++    view.key(92, 0x15c0000, True)
++    view.key(67, 0x2e0000, True)
++    assert view.events.get_nowait() == ('clipboard', 67)
++    assert not view.controls.keys
++
++
++def test_locked_mac_is_not_session_busy():
++    with pytest.raises(RemoteRejection, match='锁定') as locked:
++        Channel.decode(b'J{"type":"error","code":-3,"reason":"host_locked"}')
++    assert not isinstance(locked.value, SessionBusy)
++    for payload in (b'J{"type":"error","code":-3}', b'J{"type":"error","code":-3,"reason":"unknown"}'):
++        with pytest.raises(SessionBusy):
++            Channel.decode(payload)
++
++
++def test_new_regular_preset_only_existing_access_unchanged(tmp_path):
++    pairs = PcPairs(tmp_path)
++    key = 'ac' * 32
++    assert pairs.review_access('missing') == Access()
++    item = dict(id='sample', name='sample', expires=time.time() + 30)
++    pairs.pending['sample'] = [item, key, None]
++    assert pairs.review_access('sample') == Access(control=True, files=True, clipboard=True)
++    assert not pairs.path.exists()
++    assert pairs.decide('sample', True, access=Access())
++    pairs.pending['next'] = [item, key, None]
++    assert pairs.review_access('next') == Access()
++    assert pairs.decide('next', False)
++    assert pairs.require(bytes.fromhex(key)) == Access()
+diff --git a/windows/host_runtime.py b/windows/host_runtime.py
+index 5d03d9b..afaf3ae 100644
+--- a/windows/host_runtime.py
++++ b/windows/host_runtime.py
+@@ -324,6 +324,8 @@ class HostRuntime:
+ 
+     def approval_requests(self):
+         result = self.office.pc_pairs.reviews() if getattr(self.office, 'pc_pairs', None) else []
++        for item in result:
++            item['initial_access'] = self.office.pc_pairs.review_access(item['id'])
+         for item in self.pending()[:64]:
+             try:
+                 result.append(self.approval.review(item))
+diff --git a/windows/host_ui.py b/windows/host_ui.py
+index 2d37b52..66d4bfc 100644
+--- a/windows/host_ui.py
++++ b/windows/host_ui.py
+@@ -1138,8 +1138,8 @@ class Home(ReceiverWindow):
+             tk.Label(
+                 code, text=item['check'], bg=PANEL, fg=MINT, font=t.font(22, True, 'Consolas'), padx=0, pady=0
+             ).pack(side='right')
+-            note = '默认仅显示。可在「设备与权限」中更改已授权电脑的权限。'
+-            access = AccessForm(body)
++            note = '核对一致后允许。可收窄以下权限，本机磁盘仍由「文件访问」单独管理。'
++            access = AccessForm(body, item.get('initial_access'))
+         else:
+             note = (
+                 '允许后，对方可以查看和控制这台电脑，并收发传输目录中的文件。'
+diff --git a/windows/pc_client.py b/windows/pc_client.py
+index 40458a4..717b42a 100644
+--- a/windows/pc_client.py
++++ b/windows/pc_client.py
+@@ -293,6 +293,8 @@ class Channel:
+             if code == -2:
+                 raise AuthorizationRequired(MESSAGES[code])
+             if code == -3:
++                if value.get('reason') == 'host_locked':
++                    raise RemoteRejection('Mac 已锁定，请在 Mac 解锁后重试')
+                 raise SessionBusy(MESSAGES[code])
+             if code == -4:
+                 raise AccessRevoked(MESSAGES[code])
+diff --git a/windows/pc_controls.py b/windows/pc_controls.py
+index 7c73367..3c71ce4 100644
+--- a/windows/pc_controls.py
++++ b/windows/pc_controls.py
+@@ -8,6 +8,11 @@ from windows.pc_ime import (CanvasComposition, CompositionReader, WM_IME_STARTCO
+ 
+ 
+ def physical_key(vk, params):
++    if vk in (0x5b, 0x5c):
++        return vk
++    if 0xa0 <= vk <= 0xa5:
++        # Some focused-window messages carry only a side-specific VK.
++        return (0x12a, 0x136, 0x11d, 0x19d, 0x138, 0x1b8)[vk - 0xa0]
+     scan = (params >> 16) & 255
+     extended = bool(params & (1 << 24))
+     if vk in (0x13, 0x2c) or not 1 <= scan < 127:
+@@ -34,15 +39,39 @@ def map_point(bounds, size, x, y, clamp=False):
+ 
+ 
+ class Controls:
+-    def __init__(self, send):
++    def __init__(self, send, *, mac_target=False):
+         self.send = send
++        self.mac_target = mac_target
++        self.layout = {}
++        self.sources = {}  # physical source -> (wire key on key-down, local VK)
++        self.attached_win = False
+         self.keys = {}
+         self.buttons = set()
+         self.mac_shortcuts = False
+ 
+     @property
+     def shortcut_modifier(self):
+-        return 0x5b if self.mac_shortcuts else 17
++        return 0x5b if self.mac_target or self.mac_shortcuts else 17
++
++    def set_layout(self, layout):
++        self.release()
++        self.layout = dict(layout)
++
++    @property
++    def shortcut_held(self):
++        codes = (91, 92) if self.shortcut_modifier == 91 else (17, 162, 163, 0x11d, 0x19d)
++        return bool(self.keys) and all(key in codes for key in self.keys)
++
++    @property
++    def local_keys(self):
++        return [vk for code, vk in self.sources.values()]
++
++    def attach_win(self):
++        # A menu-generated Win must never consume a physical Win release.
++        if 91 not in self.keys and 92 not in self.keys:
++            self.attached_win = True
++            self.keys[91] = 91
++            self.send(dict(type='key', code=91, down=True))
+ 
+     def set_mac_shortcuts(self, enabled):
+         # Key-up must be sent in the same layout as the corresponding key-down.
+@@ -51,25 +80,45 @@ class Controls:
+             self.mac_shortcuts = bool(enabled)
+ 
+     def wire_code(self, vk, params):
+-        # Left Ctrl acts as Command. Right Ctrl (E0 1D) stays a genuine Control
+-        # key for terminals and Ctrl-click.
++        source = physical_key(vk, params)
+         if self.mac_shortcuts and (vk == 0xa2 or (vk == 17 and not params & (1 << 24))):
+-            return 0x5b
+-        return physical_key(vk, params)
++            return 91
++        return self.layout.get(source, source)
+ 
+     def key(self, vk, params, down):
+-        if not 1 <= vk <= 254 or vk in (0x5b, 0x5c, 0xe5, 0xe7):
++        if (not 1 <= vk <= 254 or vk in (0xe5, 0xe7)
++                or (vk in (91, 92) and not self.mac_target)):
+             return
+-        code = self.wire_code(vk, params)
++        source = physical_key(vk, params)
+         if down:
+-            if code in self.keys:
+-                if vk in (16, 17, 18, 20, 144, 145, *range(160, 166)):
++            code = self.wire_code(vk, params)
++            if source in self.sources:
++                if (vk in (16, 17, 18, 20, 91, 92, 144, 145, *range(160, 166)) or
++                        code in (91, 92, 0x11d, 0x19d, 0x138, 0x1b8, 0x12a, 0x136)
++                        or sum(owner[0] == code for owner in self.sources.values()) > 1):
+                     return
+                 self.send(dict(type='key', code=code, down=False))
++            elif code in self.keys:
++                self.sources[source] = code, vk
++                return
++            self.sources[source] = code, vk
+             self.keys[code] = vk
+-        elif self.keys.pop(code, None) is None:
+-            return
++        else:
++            target = self.sources.pop(source, None)
++            if target is None:
++                return
++            code = target[0]
++            if any(owner[0] == code for owner in self.sources.values()):
++                return
++            if self.attached_win and code == 91:
++                return
++            self.keys.pop(code, None)
+         self.send(dict(type='key', code=code, down=down))
++        if not down and self.attached_win and vk not in (16, 17, 18, 91, 92, *range(160, 166)):
++            self.attached_win = False
++            if not any(owner[0] == 91 for owner in self.sources.values()):
++                self.keys.pop(91, None)
++                self.send(dict(type='key', code=91, down=False))
+ 
+     def chord(self, *keys):
+         self.release()
+@@ -90,6 +139,8 @@ class Controls:
+         for code in reversed(self.keys):
+             self.send(dict(type='key', code=code, down=False))
+         self.keys.clear()
++        self.sources.clear()
++        self.attached_win = False
+         for button in self.buttons:
+             self.send(dict(type='button', button=button, down=False))
+         self.buttons.clear()
+@@ -97,7 +148,7 @@ class Controls:
+ 
+ class WindowMessages:
+     """Subclass only our own HWNDs, on Tk's UI thread. Keep callbacks alive until detach."""
+-    def __init__(self, window, drop, canvas=None, key=None, commit=None):
++    def __init__(self, window, drop, canvas=None, key=None, commit=None, *, mac_target=False):
+         self._enabled = False
+         self.composition = None
+         self.handles = []
+@@ -145,10 +196,11 @@ class WindowMessages:
+                     if msg in (0x100, 0x104) and self.composition.owner is not None:
+                         # The IME owns conversion, selection and navigation. Releases
+                         # for existing PC keys must still be allowed through.
+-                        if wp not in (0x5b, 0x5c):
+-                            return 0
++                        if wp in (0x5b, 0x5c):
++                            return common.DefSubclassProc(hwnd, msg, wp, lp)
++                        return 0
+                 if msg in (0x100, 0x101, 0x104, 0x105):
+-                    if wp not in (0x5b, 0x5c):
++                    if mac_target or wp not in (0x5b, 0x5c):
+                         key(wp, lp, msg in (0x100, 0x104))
+                         return 0
+                 if msg in (0x102, 0x103, 0x106, 0x107):
+diff --git a/windows/pc_keymap.py b/windows/pc_keymap.py
+new file mode 100644
+index 0000000..4cf6380
+--- /dev/null
++++ b/windows/pc_keymap.py
+@@ -0,0 +1,142 @@
++"""Per-user physical positions. No input collection, global hook or text remapping."""
++import tkinter as tk
++from tkinter import ttk
++
++from windows.pc_pairing import read_map, write_map
++
++
++MODIFIERS = {
++    0x11d: '左 Ctrl', 0x19d: '右 Ctrl', 0x12a: '左 Shift', 0x136: '右 Shift',
++    0x138: '左 Alt', 0x1b8: '右 Alt', 91: '左 Win', 92: '右 Win',
++}
++POSITIONS = {
++    **MODIFIERS,
++    **{code: name for name, code in zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (
++        0x11e, 0x130, 0x12e, 0x120, 0x112, 0x121, 0x122, 0x123, 0x117, 0x124, 0x125,
++        0x126, 0x132, 0x131, 0x118, 0x119, 0x110, 0x113, 0x11f, 0x114, 0x116, 0x12f,
++        0x111, 0x12d, 0x115, 0x12c))},
++    **{0x102 + i: v for i, v in enumerate('1234567890')},
++    **{0x13b + i: f'F{i+1}' for i in range(10)}, 0x157: 'F11', 0x158: 'F12',
++    0x11c: 'Enter', 0x19c: '数字键盘 Enter', 0x101: 'Esc', 0x139: '空格', 0x10f: 'Tab',
++    0x10e: '退格', 0x1d3: 'Delete', 0x1c7: 'Home', 0x1cf: 'End',
++    0x1c9: 'Page Up', 0x1d1: 'Page Down', 0x1cb: '←', 0x1cd: '→', 0x1c8: '↑', 0x1d0: '↓',
++    0x129: chr(96), 0x10c: '-', 0x10d: '=', 0x11a: '[', 0x11b: ']', 0x12b: '\\',
++    0x127: ';', 0x128: "'", 0x133: ',', 0x134: '.', 0x135: '/',
++}
++MAC = {**POSITIONS, 91: '左 ⌘ Command', 92: '右 ⌘ Command', 0x138: '左 ⌥ Option', 0x1b8: '右 ⌥ Option'}
++FILE = 'pc-mac-keys-v1.json'
++
++
++def load(data):
++    try:
++        path = data / FILE
++        if path.stat().st_size > 4096:
++            return {}
++        raw = read_map(path)
++        result = {}
++        for key, value in raw.items():
++            source = int(key)
++            if (str(source) != key or source not in POSITIONS or type(value) is not int
++                    or value not in POSITIONS or source == value):
++                return {}
++            result[source] = value
++        return result
++    except (OSError, ValueError, TypeError):
++        return {}
++
++
++def save(data, values):
++    if not all(type(k) is int and k in POSITIONS and type(v) is int and v in POSITIONS
++               for k, v in values.items()):
++        raise ValueError('不支持的键位')
++    write_map(data / FILE, {str(k): v for k, v in values.items() if k != v})
++
++
++def open_editor(view):
++    if not view.current() or not view.interactive or view.clip_job or not view.controls.mac_target:
++        return
++    view.lost_focus()
++    panel = tk.Toplevel(view.window)
++    panel.title('自定义键位 · Windows 控制 Mac')
++    panel.transient(view.window)
++    panel.resizable(False, False)
++    body = ttk.Frame(panel, padding=16)
++    body.pack(fill='both')
++    ttk.Label(body, text='分别指定左右键。Ctrl + Alt + Home 始终释放控制。').pack(anchor='w')
++    labels = tuple(MAC.values())
++    positions = tuple(MAC)
++    draft = dict(view.controls.layout)
++    rows = []
++    for key, title in MODIFIERS.items():
++        row = ttk.Frame(body)
++        row.pack(fill='x', pady=2)
++        ttk.Label(row, text=title, width=16).pack(side='left')
++        combo = ttk.Combobox(row, state='readonly', values=labels, height=12, width=24)
++        combo.pack(side='right')
++        rows.append((key, combo))
++    ttk.Separator(body).pack(fill='x', pady=8)
++    normal = tuple(key for key in positions if key not in MODIFIERS)
++    row = ttk.Frame(body)
++    row.pack(fill='x')
++    which = ttk.Combobox(row, values=[POSITIONS[k] for k in normal], state='readonly', width=13)
++    which.pack(side='left')
++    which.current(0)
++    target = ttk.Combobox(row, values=labels, state='readonly', height=12, width=24)
++    target.pack(side='right')
++    summary = ttk.Label(body, wraplength=360)
++    summary.pack(anchor='w', pady=6)
++
++    def select(event=None):
++        key = normal[which.current()]
++        target.current(positions.index(draft.get(key, key)))
++        changed = [f'{POSITIONS[k]} → {MAC[draft[k]]}' for k in normal if k in draft]
++        summary.configure(text='普通键已修改 ' + str(len(changed)) + ' 项   ' + '，'.join(changed[:4]))
++
++    def update(event):
++        key, choice = normal[which.current()], positions[target.current()]
++        if key == choice:
++            draft.pop(key, None)
++        else:
++            draft[key] = choice
++        select()
++
++    def refresh():
++        for key, combo in rows:
++            combo.current(positions.index(draft.get(key, key)))
++        select()
++
++    def reset():
++        draft.clear()
++        refresh()
++
++    def commit():
++        if not view.current() or not view.interactive or view.clip_job:
++            return panel.destroy()
++        for key, combo in rows:
++            choice = positions[combo.current()]
++            if choice == key:
++                draft.pop(key, None)
++            else:
++                draft[key] = choice
++        try:
++            save(view.hub.data, draft)
++        except (OSError, ValueError):
++            summary.configure(text='保存失败，请检查本机设置目录')
++            return
++        view.controls.set_layout(draft)
++        view.mac_keys.set(False)
++        view.controls.set_mac_shortcuts(False)
++        panel.destroy()
++        view.note.set('键位已保存。点击画面继续控制。')
++
++    which.bind('<<ComboboxSelected>>', select)
++    target.bind('<<ComboboxSelected>>', update)
++    refresh()
++    bar = ttk.Frame(body)
++    bar.pack(fill='x', pady=4)
++    ttk.Button(bar, text='恢复默认', command=reset).pack(side='left')
++    ttk.Button(bar, text='保存', command=commit).pack(side='right')
++    ttk.Button(bar, text='取消', command=panel.destroy).pack(side='right', padx=6)
++    panel.bind('<Escape>', lambda e: panel.destroy())
++    panel.grab_set()
++    panel.focus_set()
+diff --git a/windows/pc_pairing.py b/windows/pc_pairing.py
+index 82c0267..16ae909 100644
+--- a/windows/pc_pairing.py
++++ b/windows/pc_pairing.py
+@@ -162,6 +162,22 @@ class PcPairs:
+             with LOCK:
+                 self.pending.pop(token, None)
+ 
++    def review_access(self, token):
++        # A preset for the regular local approval UI only. Temporary access
++        # and the parser for old, restricted entries keep their own defaults.
++        with LOCK:
++            entry = self.pending.get(token)
++            if not entry or entry[2] is not None or entry[0]['expires'] <= time.time():
++                return Access()
++            key = entry[1]
++            try:
++                records = read_map(self.path)
++                if key in records or _SCOPED + key in records:
++                    return self._read(records, key)[1]
++            except (OSError, ValueError):
++                return Access()
++            return Access(view=True, control=True, files=True, clipboard=True)
++
+     def reviews(self):
+         with LOCK:
+             return [dict(item) for item, _, decision in self.pending.values()
+diff --git a/windows/pc_viewer.py b/windows/pc_viewer.py
+index 5f8f9bc..63d2f6d 100644
+--- a/windows/pc_viewer.py
++++ b/windows/pc_viewer.py
+@@ -5,7 +5,7 @@ import tkinter as tk
+ 
+ from PIL import Image, ImageDraw, ImageTk
+ 
+-from windows import pc_clipboard
++from windows import pc_clipboard, pc_keymap
+ from windows.office_budget import ALLOWED_RATES
+ from windows.pc_client import Peer
+ from windows.pc_controls import Controls, WindowMessages, fit, map_point
+@@ -164,7 +164,7 @@ class Viewer:
+         self.frame_wait = False
+         self.engaged = False
+         self.keyboard = tk.BooleanVar(self.window, self.interactive and (not resume or resume.keyboard))
+-        self.mac_keys = tk.BooleanVar(self.window, resume.mac_keys if resume else features.platform == 'macos')
++        self.mac_keys = tk.BooleanVar(self.window, resume.mac_keys if resume else False)
+         self.diagnostics = tk.BooleanVar(self.window, False)
+         self.adapt = tk.BooleanVar(self.window, config['adapt'] and features.supports('display-mode'))
+         self.mode = tk.StringVar(self.window, config['strategy'])
+@@ -178,7 +178,9 @@ class Viewer:
+         self.win_next = False
+         self.clip_option = tk.BooleanVar(self.window, False)
+         self.events = queue.SimpleQueue()
+-        self.controls = Controls(desktop.send)
++        self.controls = Controls(desktop.send, mac_target=features.platform == 'macos')
++        if self.controls.mac_target:
++            self.controls.set_layout(pc_keymap.load(hub.data))
+         self.controls.set_mac_shortcuts(self.mac_keys.get())
+         self.last_status = 0
+         self.paint_ack = None
+@@ -205,8 +207,10 @@ class Viewer:
+         picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
+         keys = header.menu('键盘')
+         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
+-        keys.add_checkbutton(label='控制 Mac 时将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
+-                             command=self.change_keys)
++        if self.controls.mac_target:
++            keys.add_command(label='自定义键位…', command=lambda: pc_keymap.open_editor(self))
++            keys.add_checkbutton(label='临时将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
++                                 command=self.change_keys)
+         keys.add_command(label='下一组按键附加 Win / ⌘', command=self.arm_win)
+         keys.add_separator()
+         for platform, shortcuts in (('Windows 快捷键', SHORTCUTS), ('Mac 快捷键', MAC_SHORTCUTS)):
+@@ -215,7 +219,7 @@ class Viewer:
+             for title, codes in shortcuts:
+                 group.add_command(label=title, command=lambda seq=codes: self.chord(seq))
+         clip = header.menu('剪贴板')
+-        clip.add_checkbutton(label='跨机 Ctrl+C / Ctrl+V', variable=self.clip_option, command=self.toggle_clipboard)
++        clip.add_checkbutton(label='跨机复制粘贴 · 按目标键位', variable=self.clip_option, command=self.toggle_clipboard)
+         clip.add_separator()
+         clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
+         clip.add_command(label='发送并粘贴到远端', command=lambda: self.exchange(True, True))
+@@ -266,7 +270,8 @@ class Viewer:
+         self.pointer = ImageTk.PhotoImage(pointer, master=self.canvas)
+         self.marker = self.canvas.create_image(0, 0, image=self.pointer, anchor='nw', state='hidden')
+         self.window.update_idletasks()
+-        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit)
++        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit,
++                                     mac_target=self.controls.mac_target)
+         self.canvas.bind('<FocusIn>', lambda e: self.focused())
+         self.canvas.bind('<FocusOut>', lambda e: self.lost_focus())
+         self.canvas.bind('<KeyPress>', lambda e: self.fallback_key(e, True))
+@@ -341,7 +346,8 @@ class Viewer:
+         self.full = not self.full
+         self.window.attributes('-fullscreen', self.full)
+         self.window.update_idletasks()
+-        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit)
++        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit,
++                                     mac_target=self.controls.mac_target)
+         self.full_button.config(text='退出全屏' if self.full else '全屏')
+         self.canvas.focus_set()
+         self.route()
+@@ -386,7 +392,8 @@ class Viewer:
+                                and self.window.focus_get() == self.canvas and self.clip_job is None)
+         if self.win_next or self.clip_job:
+             return
+-        mode = '左 Ctrl → ⌘，右 Ctrl → Control' if self.controls.mac_shortcuts else '控制中'
++        mode = ('临时左 Ctrl → ⌘' if self.controls.mac_shortcuts else
++                '自定义键位' if self.controls.layout else 'Win → ⌘，Ctrl → Control' if self.controls.mac_target else '控制中')
+         self.note.set(mode + '  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled else
+                       ('键盘留在本机  ·  可在“键盘”中切换' if not self.keyboard.get() else '点击画面直接打字'))
+ 
+@@ -441,33 +448,30 @@ class Viewer:
+         self.cross_keys = self.clip_option.get()
+         self.canvas.focus_set()
+         self.route()
+-        self.note.set('已启用跨机复制粘贴' if self.cross_keys else 'Ctrl+C / Ctrl+V 仅操作远端剪贴板')
++        self.note.set('已启用跨机复制粘贴' if self.cross_keys else '复制粘贴仅操作远端剪贴板')
+ 
+     def key(self, vk, params, down):
+         # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
+         if hasattr(self, 'native') and not self.native.enabled:
+             return
+-        keys = self.controls.keys.values()
++        keys = self.controls.local_keys
+         if down and vk == 0x24 and any(k in keys for k in (17,162,163)) and any(k in keys for k in (18,164,165)):
+             self.release()
+             self.events.put(None)
+             return
+-        if (self.cross_keys and down and vk in (67,86) and keys and
+-                (not self.controls.mac_shortcuts or 0x5b in self.controls.keys) and
+-                all(k in (17,162,163) for k in keys) and not self.win_next):
++        target = self.controls.wire_code(vk, params)
++        edit = {67: 67, 86: 86, 0x12e: 67, 0x12f: 86}.get(target)
++        if (self.cross_keys and down and edit and self.controls.shortcut_held
++                and not self.win_next and not self.controls.attached_win):
+             self.controls.release()
+-            self.pending_clipboard = ('clipboard', vk)
++            self.pending_clipboard = ('clipboard', edit)
+             self.events.put(self.pending_clipboard)
+             return
+         if self.win_next and down:
+             self.win_next = False
+-            if self.controls.wire_code(vk, params) != 0x5b:
+-                self.controls.keys[0x5b] = 0x5b
+-                self.desktop.send(dict(type='key', code=0x5b, down=True))
++            if target not in (91, 92):
++                self.controls.attach_win()
+         self.controls.key(vk, params, down)
+-        if not down and self.controls.keys.get(0x5b) == 0x5b and vk not in (16,17,18, *range(160,166)):
+-            self.controls.keys.pop(0x5b)
+-            self.desktop.send(dict(type='key', code=0x5b, down=False))
+ 
+     def fallback_key(self, event, down):
+         if self.native.enabled:

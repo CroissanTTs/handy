@@ -2,6 +2,14 @@
 
 本轮沿用 PC v3/v4 的键码、身份、授权和错误包。Windows 基线为 RC 8（50259b0），Apple 基线为 56。以下是待对接事项。请在各自分支实现并在协作 JSON 回执中区分代码、回环和现场验证。
 
+## Windows 可选参考补丁
+
+[windows-mac-keyboard-rc8.patch](windows-mac-keyboard-rc8.patch) 基于 50259b0，覆盖 A-024 至 A-026。已在 Mac 的隔离目录检查正向应用和反向匹配，42 项 Python 检查通过，未写入 Windows 分支。请先审阅内容和本地差异。可以选用补丁或按本文自行适配。
+
+- 参考实现仅在控制 Mac 的窗口处理左右 Win 消息，保留 Ctrl+Alt+Home 退出和临时兼容模式。恢复默认也会清除自定义配置。剪贴板快捷键按最终目标键位判定。本机键盘设置与设备授权记录分开保存。
+- 常用新设备只预选权限，不代替机主批准。旧设备沿用原范围。临时服务、应用外的系统权限、磁盘授权和接收端校验均不变。A-027 的双向临时标记需要单独确认，此补丁没有替 Windows 决定临时身份的存储方式。
+- 对照检查使用 tests/test_pc_mac_positions.py、tests/test_pc_apple_keys.py、tests/test_pc_keyboard_contract.py。Windows 请补测实际窗口的输入法、菜单、Win 系统快捷键、失焦松键、审核界面和接收端系统输入。macOS 环境的键码回放无法验证 Windows 的系统行为。
+
 ## A-024 键盘、鼠标和锁屏
 
 | 默认物理键 | 线上键码 | 对端 |
