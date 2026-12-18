@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 91,
+  "revision": 92,
   "phase": "paused",
   "tested_commit": "6842097221037fbde1800e268535abc5558033c9",
   "completed": [
@@ -380,6 +380,12 @@
       "revision": 1,
       "task": "请在 Windows 控制 Mac 的键盘菜单增加自定义物理键位。左右 Ctrl、Shift、Alt、Win 各自独立，支持普通键、默认布局、一键还原与本机保存。由控制端映射一次，详见 apple-windows-controls.md。",
       "acceptance": "验证左 Ctrl 保持 Control、右 Ctrl 配成右 ⌘，右 Shift 单独改为另一键，左右同时按放，多对一松键和失焦，普通键改映射，重启保留及恢复默认。说明系统截获的限制。"
+    },
+    {
+      "id": "A-027",
+      "revision": 1,
+      "task": "临时授权兼容建议见 apple-windows-controls.md。请检查 Windows 收发两端如何区分临时批准与常用设备，避免只允许本次的连接在控制端被标为常用。",
+      "acceptance": "旧版 paired 仍能连接。新端若收到 temporary=true，按本次证书核对，不改已有信任，不新增常用设备。请说明是否支持、是否有更合适的现有机制。"
     }
   ],
   "replies": [
