@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 93,
+  "revision": 94,
   "phase": "paused",
-  "tested_commit": "6842097221037fbde1800e268535abc5558033c9",
+  "tested_commit": "511477e1a4644196f7fb1e581206dd8312a535d5",
   "completed": [
     "Swift 已接入 PC Ed25519 签名和验证、JPEG 首屏、PNG 图块、缓存引用、复制与分片重组。",
     "已接收 A-001 revision 1 的 5 段合成会话，加入 Swift 离线测试。兼容 91/92 左右 Command、物理 Ctrl 和 Set 1 常用键。",
@@ -146,7 +146,10 @@
     "按 A-022 补充 Apple 54、Windows RC 8 主机代码与两台模拟器共 12 轮逐帧对照。461 组超过 30 毫秒的副本间隔中，423 组首次超限出现在模型图层或副本。详见 docs/benchmarks/apple-windows-gaps-54.json 和 docs/collaboration/apple-windows-video.md。该采样不代表实体屏幕、总下载或触控回显。",
     "在 scripts/ipad-preview 提供可离线打包的 iPad 控件试用稿。支持三个布局、两种方向、按 Mac 或 Windows 切换的 17 个编辑键、工具排序、光标和体感模拟、布局保存与复制反馈。可用本机生成的合成图标注位置，仓库仅含源码，跨端复现步骤见 docs/collaboration/handy-ui-alignment.md。",
     "Apple 56 在 Mac 清醒且自动接收时保留锁屏状态监听。只对已记住的主设备验证公钥签名后返回锁定原因，关闭桌面、键鼠、文件和剪贴板。解锁后重新验证权限。Apple 查看端区分主机未授权键鼠和本机主动仅显示，移动端输入菜单加入快捷键。",
-    "已为 A-024 至 A-026 提供 docs/collaboration/windows-mac-keyboard-rc8.patch，供 Windows 端独立审阅。包含双侧修饰键、自定义映射、失焦释放、锁屏提示和新设备常用权限预选。未合入 Windows 分支。"
+    "已为 A-024 至 A-026 提供 docs/collaboration/windows-mac-keyboard-rc8.patch，供 Windows 端独立审阅。包含双侧修饰键、自定义映射、失焦释放、锁屏提示和新设备常用权限预选。未合入 Windows 分支。",
+    "构建 57（f376688）在 Mac、iPhone、iPad 增加按目标平台保存的实体键位。左右 Ctrl、Shift、Alt / Option、Win / Command 分开，支持普通键、预设、逐键复原和多对一松键。Mac 在获得控制与画面后请求本窗口键盘焦点。Apple 移动端提供「输入 → 自定义实体键位」，未收到独立修饰键事件时按左侧处理。",
+    "常用设备由机主核对并批准一次。Apple 端核对本次请求和绑定后自动进入，恢复前丢弃旧操作。Mac 新设备在系统授权范围内预选常用权限。旧设备保持原范围，机主可在空闲时更新。临时授权另选单一用途，最长 15 分钟，桌面断开即结束。A-027 兼容标记在 Apple 57 双端生效。",
+    "标准版、离线语音版及移动预览版已在本机签名，移动端最低 iOS / iPadOS 15.0。清理脚本分开识别通用移动预览版，保护运行中的应用及各版本最新可用包。"
   ],
   "checks": [
     "320 个移动视口边角坐标组合，Mac Catalyst 离屏 UIKit 10 种尺寸和 4 种模式，AppKit 入口均通过。签名 Mac、未签名通用设备包两种版本和移动测试包均编译通过。未启动模拟器。",
@@ -219,10 +222,13 @@
     "标准和离线语音版共四个 Apple 55 安装包通过签名、标识、权限和最低系统校验。Mac 图标通过系统读取，移动端最低 15.0。构建 55 实机安装、旧版配对补录、长后台恢复和三项性能同时达标仍待现场核对。",
     "Apple 0ff07ab 原型打包 3 项通过。带对照图与普通版分别通过 42 项离线布局核对，带图版另通过 36 组视口、方向与状态检查，验证本地存储受限时降级、标注编辑删除和复制隔离。Mac WebKit 复核键盘、换向、标注和 6 张原生布局。应用代码保持 fc0db26，实机验收状态未变。",
     "Apple 56 本地签名检查通过。Mac 接收状态检查和 15 项 Swift 配对与恢复测试通过。Windows 0.15 RC 8 代码 50259b0 在 Mac 回环上按配对窗口默认权限验证只显示提示和零输入。授权控制后，隐藏的 Catalyst 手机和平板两种布局各测 4 ms 与 180 ms 往返，Ctrl+C、Alt+Tab、相对移动、左右键、文字和重连检查通过。Mac 模型另测 2 项。常规和 iOS 15 兼容布局通过。未验证 56 实机锁屏及 Windows 系统输入。",
-    "对 Windows 50259b0 的独立副本验证补丁正反向应用，Mac 上 42 项 Python 物理键、键盘协议、锁屏和权限用例通过。未验证真实 Windows GUI、系统热键或跨机输入。"
+    "对 Windows 50259b0 的独立副本验证补丁正反向应用，Mac 上 42 项 Python 物理键、键盘协议、锁屏和权限用例通过。未验证真实 Windows GUI、系统热键或跨机输入。",
+    "Apple 57 分轮通过 64 项不同 Swift 用例、AppKit 隐藏窗口和 UIKit 隐藏布局检查（含 iOS 15 布局分支及大字号）。打包、清理与语音资源脚本 38 项通过。5 个开发签名包复核通过，未在实机安装或替换运行中的应用。",
+    "Windows RC 8（50259b0）隔离代码与 Mac 双向回环 33 项通过。Windows 原控制器关闭 Ctrl 转换后可传左右 Ctrl、Shift。原版 Win 键仅验证独立传输层。另用参考补丁副本的 Viewer.key 经 input-v1 验证左 Win、右 Ctrl 映射和右 Win 同时按住的释放顺序。Windows 实机系统快捷键及界面尚未验收。",
+    "iPhone 和 iPad 的 Catalyst 隐藏窗口分别连接 Mac 和 Windows RC 8 隔离接收端，4 ms / 10 Mbps 与 180 ms / 1.6 Mbps 共八组回环通过。每组一次批准、三次连接。Windows 侧额外核对自定义实体键事件与默认仅查看零输入。未以本机回环代替跨机性能验收。"
   ],
   "next": [
-    "优先按 docs/apple-mobile-acceptance.md 复测构建 56 锁屏状态、解锁恢复和 Windows 键鼠授权。继续对齐 A-022 的性能指标和 iPad 控件布局。",
+    "按 docs/collaboration/apple-windows-controls.md 跟进 A-024 至 A-027 的 Windows 适配与回执。用 57 复测 Windows / Mac 双向实体键、锁屏原因、一次授权和临时收回。用 docs/apple-mobile-acceptance.md 检查移动端，继续跟进 A-022。",
     "A-005 由用户在场操作正式 Windows 查看端和 Mac 接收端，按 docs/apple-first-release.md 记录首帧、发送尺寸、点击、文字和同次共享重连。",
     "iPhone 与 iPad 在已登记真机上安装后分别验证触控板、键盘、体感、语音及系统剪贴板。A-006 待 Windows 提供可选 Bonjour 广播，现有地址和扫码可继续使用。"
   ],
@@ -573,6 +579,6 @@
     }
   ],
   "blockers": [
-    "A-005 缺正式 Windows 控制 Mac 的现场验收。iPhone 和 iPad 真机安装、键鼠、输入法、手势、体感、系统剪贴板和麦克风仍需用户在场。"
+    "A-005、A-024 至 A-027 仍需 Windows 窗口与系统输入的联合验证。RC 8 查看器会过滤 Win 并将部分左 Ctrl 映射成 ⌘，需 Windows 侧发布适配。iPhone 和 iPad 实机的硬件键盘左右键送达、系统挂起与联合性能指标仍待用户在场验证。"
   ]
 }
