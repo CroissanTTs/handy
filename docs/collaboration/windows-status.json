@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 58,
+  "revision": 59,
   "phase": "paused",
-  "tested_commit": "50259b0c21196b5fe7254b344d74e54652e29d0b",
+  "tested_commit": "08b897e55afd3f2f39945bca4f0f6354eff9b4d5",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -78,7 +78,9 @@
     "Windows 0.15.0 RC 6 和 Android 0.15.0 RC 4 已打包。配对后可离线改名，在已授权的桌面、鼠标或文件连接成功后交换签名记录。设备列表需双方分别开启共享发现。每一对新连接独立授权，本机代号和权限不转发。Windows 同版本唤回窗口，启动可识别的新版会请求旧版正常退出，标题栏跟随主题。",
     "W-032 提供 docs/protocol/device-name-v1.md 和同名 JSON 样例。docs/collaboration/apple-device-names.md 及补丁包含 Swift 值校验和 XCTest，已对 Apple e23be29 核对补丁与语法。尚未在 Xcode 编译或接入 Apple 应用。",
     "Windows 0.15.0 RC 7 将 Handy PC 合入 LANRemote.exe。「共享本机」可以选常规或临时共享。临时共享限一个来源地址和一个已核对的签名身份，默认 7 分钟、仅显示，允许 1 到 1440 分钟。可用一次安全码或指定已配对公钥，本轮权限和常规授权分开。临时访客不进入长期授权列表，也不参与名称和目录交换。",
-    "Windows 0.15.0 RC 8 统一使用 Handy.exe。文件属性、启动脚本、接收网络授权和临时共享核验已跟进。本机身份、设置目录、设备授权和连接协议沿用旧版。原有快捷方式需要指向新版程序。"
+    "Windows 0.15.0 RC 8 统一使用 Handy.exe。文件属性、启动脚本、接收网络授权和临时共享核验已跟进。本机身份、设置目录、设备授权和连接协议沿用旧版。原有快捷方式需要指向新版程序。",
+    "Windows 0.15.0 RC 9 和 Android 0.15.0 RC 5 对齐 Apple 57（511477e）。见 docs/collaboration/windows-apple-rc9.md。包括四项普通配对预选、键位、锁屏提示、主动访客、仅本次授权和可选 Apple 发现。W-031 实验保持关闭，W-032 已收到 Apple 回执，设备改名和共享发现限已授权的常规连接。",
+    "Windows 合成视频路径降低整帧估算成本，保持原码率上限、图块策略、输入通道和 ACK。Windows 仍用同一套 Handy.exe，未新增独立接收程序。安卓常规 PC 配对保留手机一侧核对。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -161,12 +163,15 @@
     "cfbee36 通过 82 项 PC 回环、移动画面和通道回归。17 次同源 1080p 60 Hz 合成实验，无视频错误。三个刷新起点的开关对照中，显示与控制的模拟换图中位数 54.438 → 53.188 次/s，仅显示 54.438 → 53.812 次/s。全程滑动 1 秒 TLS 下行峰值最高 503.948 KB。弱网提示未引入额外等待。没有真实图层或触摸实测。",
     "da77725 通过 2235 项本机测试、Android Java 和 JNI 回归。独立模拟器配合回环 Windows 合成主机验证配对期间零交换、首帧显示后同步、仅查看拒绝改名后恢复主机原名、共享发现代号与文件连接。签名样例已由 Windows 和 Android 分别核验。Windows 两套包通过合成视频与语音检查及文件校验。没有对真实设备发起连接。",
     "Windows 全量回归通过 2275 项。补充托盘退出时回收窗口计时器后，从 d01f468 的干净导出目录复测 333 项，全部通过。四种窗口尺寸和两套配色通过界面检查，四轮 Tk 与回环 TLS 联调验证合成画面、模拟按键、临时文件传输、仅文件访问与退出。Windows 唯一完整版通过合成视频、语音、脚本与压缩包校验。未连接真实 Apple 或安卓设备，未实际修改防火墙。",
-    "Windows 全量回归 2282 项通过。另从 50259b0 干净导出复测 199 项。Windows 文件属性和图标、合成视频与离线语音、临时共享回环 TLS、四种尺寸与两套配色、压缩包及源码清单均已检查。隔离窗口用 RC 7 与 RC 8 代码模拟跨版本交接并复测同版本五次唤回。未操作真实客户端、设备与系统防火墙。"
+    "Windows 全量回归 2282 项通过。另从 50259b0 干净导出复测 199 项。Windows 文件属性和图标、合成视频与离线语音、临时共享回环 TLS、四种尺寸与两套配色、压缩包及源码清单均已检查。隔离窗口用 RC 7 与 RC 8 代码模拟跨版本交接并复测同版本五次唤回。未操作真实客户端、设备与系统防火墙。",
+    "Windows 08b897e 全量 2522 项通过。Git 干净导出按锁定上游和补丁重建安卓 Java 源码、校验依赖后，470 项复测通过。压缩包内 2300 个文件、608 份对应源码、Handy.exe 属性及图标、运行时模块、网络助手、合成视频与离线语音检查通过。未切换用户版本或开放真实桌面。",
+    "真实 Tk 控件和隔离套接字实测批准与收窄、临时显示和文件、过期回调、输入释放和自定义键盘。Android RC 5 在一次性模拟器完成主动访客和普通申请仅获临时查看。动态 1080p60、自动 4096、4 ms / 10 Mbps 单轮，稳定区间仅显示和控制展示回调分别约 47.38、50.44 次每秒。静止编辑器补清后下行 137 B/s。并非真机或 VPN 测速。",
+    "Apple 57 键表比对一致。A-027 补丁在 a42d5ae 的 8 个 Swift 文件上正向反向应用和逐字节核对通过，语法解析无错误。未执行 Xcode 类型检查、XCTest、真实系统输入或 Apple 设备局域网测试。"
   ],
   "next": [
-    "Windows 唯一入口 Handy.exe，见 docs/release-0.15.0-rc.8.md。无需变更 PC 传输协议。Mac、iPhone 或 iPad 验证临时邀请可沿用连接电脑和重新授权。W-032 的名称与发现同步、平板显示和手机控制的多端组合，请使用常规共享。",
-    "后续通过 Git 手动协作。W-032 面向 Mac、iPhone 与 iPad 共用的直连协议。W-031 的显示节奏实验仍为可选，Windows 发行版保持原有画面 ACK。",
-    "iPad 使用自动平衡 4096 控制同一桌面进行真机复测时，区分视频模式、实际分辨率、下行速度和实际换图。无需提交用户画面或配对材料。"
+    "先在 codex/apple 手动核对 W-033 的跨平台临时授权差异，再跑 W-034 的输入与发现对照。两个方向的步骤和范围见 docs/collaboration/windows-apple-rc9.md。无需开启定时任务。",
+    "Apple 57 接收 Windows RC 9 或 Android RC 5 的临时请求，当前请从主动访客入口开始并选择临时权限。仅有普通成功消息时，控制端无法区分 Mac 机主临时批准与长期批准。",
+    "等用户在两台设备旁，再按 A-005 做真实 Windows 控制 Mac 的确认，分别记录 iPad、iPhone 的实际显示和输入。不传配对材料、地址、截图或原始日志。"
   ],
   "requests": [
     {
@@ -348,6 +353,18 @@
       "revision": 1,
       "task": "下一次手动开发时，请用 da777256bdc79a9bf2535700a2558bd46a419f7a 的 docs/collaboration/apple-device-names.md、Swift 补丁和 docs/protocol/device-name-v1.json 对齐 Mac、iPhone 与 iPad。先核验样例，接入已配对的直接改名，再接双向同意的共享发现。",
       "acceptance": "只有已授权并成功建立的连接可以同步。验证离线编辑时间不被转发改写、原作者授权撤销后拒绝改名、列表代号独立、新设备单独授权。仅打开列表或扫描时不得同步。请回报已验证的平台、XCTest 与剩余限制。可使用合成身份，无需真实桌面或定时任务。"
+    },
+    {
+      "id": "W-033",
+      "revision": 1,
+      "task": "请在手动开发时核对 A-027 的跨平台临时授权。Windows 08b897e55afd3f2f39945bca4f0f6354eff9b4d5 提供 docs/collaboration/windows-apple-rc9.md 和基于 Apple 57 的 apple-temporary-57.patch，供审阅或按现有实现调整。Apple 57 目前仅给 Apple 标签附加临时标记。",
+      "acceptance": "临时批准时 Windows 新端及 Handy Android v2 收到 temporary:true。旧安卓仍只收到 paired。三类主动访客均不显示长期授权。临时访客的桌面、输入、文件和剪贴板沿用访客名，过期后不恢复已有常规权限。直接指定已有公钥仍使用普通身份。请核对 Swift 构建、MacPairingTests 及移动端回环。"
+    },
+    {
+      "id": "W-034",
+      "revision": 1,
+      "task": "请用 Windows 08b897e55afd3f2f39945bca4f0f6354eff9b4d5 的正式查看器和接收逻辑替换 RC 8 参考补丁做一次 Apple 57 或后续版本的合成互通。Windows 已提供可选匿名 Bonjour。",
+      "acceptance": "双向左右 Win / ⌘、Ctrl、Alt / ⌥、Shift、重映射最后松开、仅显示无输入、锁屏提示、常用设备一次批准。仅在机主主动打开 Apple 发现并有同一普通局域网时验证列表，无法实测请标记待测。只提供匿名结果。无需自动运行或真实桌面。"
     }
   ],
   "replies": [
@@ -384,8 +401,8 @@
     {
       "id": "A-006",
       "revision": 1,
-      "status": "blocked",
-      "evidence": "已评估 _handy-pc._tcp. 可作为 Windows 完整版接收时独立选择的发现方式。同意仅发布匿名实例与接收端口，停止时撤销，测试图与未开启的设备不发布。Windows 当前保留原有 UDP 发现、二维码与手填地址，尚未实现 Bonjour 发布。可先用构建 31 起的扫码功能。"
+      "status": "done",
+      "evidence": "Windows RC 9 的「共享本机 → 常规共享 → Apple 发现」可按需发布 _handy-pc._tcp.。仅供本次选择的物理局域网接口使用，匿名随机标签，不带 TXT。默认关闭，停止接收、离开常规共享或网络失效时撤销。模拟注册、失败与撤销以及 Tk 开关验证通过。详见 windows-bonjour.md。实际 Apple 同网可见性仍需现场验证。"
     },
     {
       "id": "A-007",
@@ -476,9 +493,45 @@
       "revision": 1,
       "status": "done",
       "evidence": "实验代码固定 cfbee367b9953d2fc1c2904776246363d657d993，见 windows-video-015.md。python -m tests.pc_display_phase_probe --phase off，开启时使用 --phase on，另加 --view-only 或 --weak，--phase silent 可复核旧端。仅回环 PC v4 dict-v1 主显示，保留原认证、ACK 与流量校验。开启时普通和仅显示的模拟换图中位数未改善。弱网开启收到 635 条提示，采纳 0 条。暂不进入发行包。"
+    },
+    {
+      "id": "A-022",
+      "revision": 1,
+      "status": "done",
+      "evidence": "见 windows-cadence-015.md。Windows RC 9、1080p60 往返合成源、6 对交错、每轮 16 秒。仅显示和普通连接的采集与写出见逐轮表。完整画面比较改为等价的快速比较，周期帧耗时中位 29.32 → 13.65 ms，超过 30 ms 的采集间隔合计 66 → 0，写出中位 58.38 → 59.94 帧每秒，TLS 下行中位 458.4 → 469.9 KB/s。仍有同片及换片同图，不能推算客户端实显。"
+    },
+    {
+      "id": "A-023",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows RC 9 真实 Tk 审核、签名回环和模拟 Windows 输入。原只读记录没有 input 且拒绝 input-v1，在设备与权限允许控制并重连后两者生效。移动、左右键、复制、运行、后退、切换窗口及修饰键共 33 条事件提交到模拟接口。设置里的连接日志区分未授权、通道、收到与执行。Mac 准入的 -3 / host_locked 单独提示，普通 -3 仍显示占用。"
+    },
+    {
+      "id": "A-024",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows 已去掉查看画布对 Win 的过滤。左右 Win 发送 91、92，左右 Ctrl、Shift、Alt 按各自 Set 1 发送。左 Ctrl 默认是 Control，Ctrl 转 ⌘ 只作可选兼容。剪贴板快捷键按目标平台。隔离真实窗口检查键位与焦点，失焦、关闭和修改时释放。操作系统截获的组合可用键盘菜单或附加 Win / ⌘，Ctrl + Alt + Home 仍可退出。Windows 键鼠接收见 A-023，Android 也识别锁屏与只读原因。未替用户操作真实设备。"
+    },
+    {
+      "id": "A-025",
+      "revision": 1,
+      "status": "done",
+      "evidence": "已按机主选择给 Windows 新普通 PC 审核预选画面、键鼠、文件传输及剪贴板。机主比对并确认一次，可取消各项、切为仅显示或拒绝。历史记录复审不扩权，改变范围通过本机设备管理。传输许可不授予全盘访问，临时共享默认 7 分钟仅显示。实际审核控件、身份或信任改变、到期收回以及恢复时不重放旧输入均有合成测试。Windows 控制端确认绑定后继续，Android 初次仍有本地比对。"
+    },
+    {
+      "id": "A-026",
+      "revision": 1,
+      "status": "done",
+      "evidence": "PCKeys.swift 按 Apple 57 核对 82 个位置。Windows 侧支持左右修饰键、普通键、按目标系统本机保存与复原。验证右 Ctrl 到右 ⌘、右 Shift 独立改键、多对一等最后松开、焦点、重读与默认。Tk 隔离窗口覆盖 100%、125%、150% 缩放。Apple 已有实现，无需套用旧补丁。见 apple-physical-keys.md。"
+    },
+    {
+      "id": "A-027",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows RC 9 与 Android RC 5 兼容原 paired 以及 temporary:true。主动访客即使旧端省略标记也不记住，临时批准不替换旧信任，不自动重连，后续通道使用已签名访客名。Windows 邀请服务向已知新端发标记，旧 Android 仍收到单字段。常规服务和指定已配对公钥的服务拒绝访客回退。Windows Tk 及 Android 空白模拟器已实测两种批准。Mac 57 对非 Apple 的回包及后续签名标签仍需 W-033，见 windows-apple-rc9.md。"
     }
   ],
   "blockers": [
-    "未在 Windows 上执行 Xcode 或实际 Apple 签名验证。手机厂商输入法、真实麦克风、服务商接口、真机系统剪贴板和持续 GPU 增强需分别实测。Windows 尚无 Bonjour 发布。"
+    "A-005 等待用户在场做真实双机确认。Apple 57 跨平台访客标记需 Apple 处理 W-033。Windows 无法完成 Apple SDK 编译、真机触控与系统输入法、Bonjour 同网发现、物理显示和网络时延验收。"
   ]
 }
