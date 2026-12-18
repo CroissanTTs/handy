@@ -1,0 +1,125 @@
+#if os(macOS)
+import AppKit
+import IOKit.ps
+import IOKit.pwr_mgt
+
+/// Scope every idle-sleep request to the receiver. Never change pmset, ask
+/// the display to stay on or override a deliberate system sleep or lid close.
+@MainActor
+final class MacHostPower {
+    enum Policy: String, CaseIterable {
+        case receiving, pluggedIn, connected, system
+
+        var label: String {
+            switch self {
+            case .pluggedIn: return "仅接电源时"
+            case .receiving: return "接电和电池供电时"
+            case .connected: return "仅有连接时"
+            case .system: return "跟随系统"
+            }
+        }
+
+        func shouldHold(listening: Bool, connected: Bool, onPower: Bool) -> Bool {
+            guard listening else { return false }
+            switch self {
+            case .pluggedIn: return onPower
+            case .receiving: return true
+            case .connected: return connected
+            case .system: return false
+            }
+        }
+    }
+
+    private var displayActivity: IOPMAssertionID = 0
+    private var policy = Policy.system
+    private var listening = false
+    private var connected = false
+    private var release: (() -> Void)?
+    private var source: CFRunLoopSource?
+    private let pluggedIn: () -> Bool
+    private let begin: () -> (() -> Void)
+    private let observeChanges: Bool
+    private let onDisplayRequest: (() -> Void)?
+    private var lastDisplayRequest: ContinuousClock.Instant?
+
+    init(pluggedIn: @escaping () -> Bool = {
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let power = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() else { return false }
+        return power as String == kIOPSACPowerValue
+    }, observeChanges: Bool = true, onDisplayRequest: (() -> Void)? = nil, begin: @escaping () -> (() -> Void) = {
+        let process = ProcessInfo.processInfo
+        let token = process.beginActivity(options: [.idleSystemSleepDisabled], reason: "Handy 远程接收")
+        return { process.endActivity(token) }
+    }) {
+        self.pluggedIn = pluggedIn
+        self.observeChanges = observeChanges
+        self.begin = begin
+        self.onDisplayRequest = onDisplayRequest
+    }
+
+    deinit {
+        if let source { CFRunLoopSourceInvalidate(source) }
+        if displayActivity != 0 { IOPMAssertionRelease(displayActivity) }
+        release?()
+    }
+
+    /// Request the framebuffer only for a foreground, authenticated desktop.
+    /// This is not a keep-awake loop. The normal display timeout still applies.
+    func requestDisplay() {
+        let now = ContinuousClock.now
+        if let lastDisplayRequest, now - lastDisplayRequest < .seconds(1) { return }
+        guard observeChanges else {
+            lastDisplayRequest = now
+            onDisplayRequest?()
+            return
+        }
+        guard CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
+        lastDisplayRequest = now
+        IOPMAssertionDeclareUserActivity("Handy 远程桌面" as CFString,
+            kIOPMUserActiveRemote, &displayActivity)
+    }
+
+    func releaseDisplay() {
+        lastDisplayRequest = nil
+        guard displayActivity != 0 else { return }
+        IOPMAssertionRelease(displayActivity)
+        displayActivity = 0
+    }
+
+    func update(_ policy: Policy, listening: Bool, connected: Bool) {
+        if !listening || !connected { releaseDisplay() }
+        self.policy = policy
+        self.listening = listening
+        self.connected = connected
+        if observeChanges && listening && policy == .pluggedIn {
+            if source == nil {
+                let context = Unmanaged.passUnretained(self).toOpaque()
+                let observer = IOPSNotificationCreateRunLoopSource({ pointer in
+                    guard let pointer else { return }
+                    MainActor.assumeIsolated {
+                        Unmanaged<MacHostPower>.fromOpaque(pointer).takeUnretainedValue().refresh()
+                    }
+                }, context)?.takeRetainedValue()
+                if let observer {
+                    source = observer
+                    CFRunLoopAddSource(CFRunLoopGetMain(), observer, .commonModes)
+                }
+            }
+        } else if let source {
+            CFRunLoopSourceInvalidate(source)
+            self.source = nil
+        }
+        refresh()
+    }
+
+    func refresh() {
+        let external = listening && policy == .pluggedIn && (!observeChanges || source != nil) && pluggedIn()
+        if policy.shouldHold(listening: listening, connected: connected, onPower: external) {
+            if release == nil { release = begin() }
+        } else {
+            release?()
+            release = nil
+        }
+    }
+}
+#endif

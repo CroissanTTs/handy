@@ -77,10 +77,13 @@ final class MacPairingTests: XCTestCase {
         var port: NWEndpoint.Port?
         var pending: (UUID, String)?
         var approvals = 0
+        var reviews = 0
         var fileSessions = 0
         var unlinked = 0
         var captures = 0
+        var nextPicture: (@MainActor () async throws -> HostPicture)?
         var pauseChanges: [Bool] = []
+        var changing = false
         var conflicts: [PCDesktopConflict] = []
         var incoming = [PCInput]()
 
@@ -104,13 +107,17 @@ final class MacPairingTests: XCTestCase {
                 onDesktopConflict: { [weak self] in self?.conflicts.append($0) },
                 capture: { [unowned self] in
                     captures += 1
+                    if let nextPicture { return try await nextPicture() }
                     return try pattern.capture()
                 }, input: { [weak self] in if let value = $0 { self?.incoming.append(value) } },
                 event: { [weak self] in
                     switch $0 {
                     case .listening(let number): self?.port = NWEndpoint.Port(rawValue: number)
-                    case .review(let id, _, let code): self?.pending = (id, code)
+                    case .review(let id, _, let code):
+                        self?.reviews += 1
+                        self?.pending = (id, code)
                     case .authorized: self?.approvals += 1
+                    case .resizing(let value): self?.changing = value
                     case .fileSessions(let count): self?.fileSessions = count
                     case .disconnected: self?.unlinked += 1
                     case .failed: XCTFail("Loopback listener failed")
@@ -529,6 +536,152 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
+    func testDisplaySleepCancelsSuspendedCaptureAndReplacesSameSizeCardWithoutReconnecting() async throws {
+        let host = try Host(), key = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(key)
+        let approvals = host.approvals
+        var frames = 0, closed = false, suspended = false, cancelled = false
+        let view = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port?.rawValue),
+            pin: host.identity.fingerprint, identity: key, mode: .desktop, pair: false, autoReconnect: false) {
+            if case .frame(let frame) = $0 {
+                XCTAssertEqual(frame.image.width, 128)
+                frames += 1
+            }
+            if case .closed = $0 { closed = true }
+        }
+        defer { view.stop() }
+        view.start()
+        try await host.waitUntil { frames == 1 && !host.changing }
+        XCTAssertTrue(host.receiver.primaryIsPairedViewer)
+        let card = HostPicture(waitingScreen: try host.pattern.capture().image)
+        host.nextPicture = {
+            suspended = true
+            do { try await Task.sleep(for: .seconds(15)) }
+            catch { cancelled = true; throw error }
+            return card
+        }
+        host.receiver.displayChanged()
+        try await host.waitUntil { suspended }
+        host.nextPicture = { card }
+        host.receiver.refreshDesktop()
+        try await host.waitUntil { cancelled && frames == 2 && !host.changing }
+        let count = host.captures
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(host.captures, count)
+        XCTAssertTrue(host.receiver.protectDesktop { card })
+        try await host.waitUntil { frames == 3 && !host.changing }
+        view.input(.text("ignored while locked"))
+        host.nextPicture = nil
+        try host.receiver.restoreDesktop(pairings: host.ledger.open(host.identity.fingerprint))
+        try await host.waitUntil { frames == 4 && !host.changing }
+        view.input(.text("awake"))
+        try await host.waitUntil { host.incoming.last == .text("awake") }
+        XCTAssertEqual(host.incoming, [.text("awake")])
+        XCTAssertEqual(host.approvals, approvals)
+        XCTAssertFalse(closed)
+    }
+
+    @MainActor
+    func testProtectedDesktopRejectsVisitorsAndControlOnlyAndPreservesReadOnlyGrant() async throws {
+        let host = try Host(), read = Host.Key(), keys = Host.Key(), guest = Host.Key()
+        defer { host.receiver?.stop() }
+        try await host.listen(input: false)
+        try await host.pair(read)
+        try await host.listen(display: false)
+        try await host.pair(keys)
+        try await host.listen()
+        try await host.pair(guest, temporary: .control)
+        let card = HostPicture(waitingScreen: try host.pattern.capture().image)
+        XCTAssertTrue(host.receiver.protectDesktop { card })
+        XCTAssertNil(host.receiver.temporaryAccess)
+        try await host.access(guest, error: -2)
+        try await host.access(keys, error: -2)
+        try await host.access(read, channel: .splitDesktop, mode: .desktop, input: false)
+        XCTAssertFalse(host.receiver.primaryAllowsInput)
+        XCTAssertEqual(host.captures, 0)
+        try host.receiver.restoreDesktop(pairings: host.ledger.open(host.identity.fingerprint))
+        try await host.access(read, error: -6)
+        try await host.access(guest, error: -2)
+        XCTAssertTrue(host.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testProtectedDesktopKeepsPairedViewerAndNeverSendsTheUnlockedSourceOrRoutesStaleInput() async throws {
+        let host = try Host(), key = Host.Key()
+        try await host.listen(clipboard: true)
+        defer { host.receiver.stop() }
+        try await host.pair(key)
+        host.pending = nil
+        let locked = SyntheticDesktop()
+        var frames = [Int](), closed = false
+        let view = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port?.rawValue),
+            pin: host.identity.fingerprint, identity: key, mode: .desktop, pair: false, autoReconnect: false) {
+            if case .frame(let frame) = $0 { frames.append(frame.image.width) }
+            if case .closed = $0 { closed = true }
+        }
+        defer { view.stop() }
+        view.start()
+        try await host.waitUntil { frames.last == 128 }
+        view.input(.key(0x19d, true))
+        try await host.waitUntil { host.incoming.count == 1 }
+        let initial = (host.captures, host.unlinked, host.approvals)
+        XCTAssertTrue(host.receiver.protectDesktop { try locked.capture() })
+        try await host.waitUntil { frames.last == 960 }
+        XCTAssertFalse(host.receiver.primaryAllowsInput)
+        view.input(.text("locked"))
+        try await host.access(key, channel: .clipboard, error: -2)
+        try await host.access(key, channel: .fileBrowser, error: -2)
+        try await host.access(key, channel: .pair, error: -2)
+        try await host.access(Host.Key(), channel: .desktop, error: -2)
+        host.receiver.inviteController()
+        XCTAssertNil(host.pending)
+        XCTAssertEqual(host.captures, initial.0)
+        XCTAssertFalse(closed)
+        XCTAssertEqual(host.incoming, [.key(0x19d, true), .key(0x19d, false)])
+        let book = try host.ledger.open(host.identity.fingerprint)
+        try host.receiver.restoreDesktop(pairings: book)
+        try await host.waitUntil { frames.last == 128 && !host.changing }
+        view.input(.text("fresh"))
+        try await host.waitUntil { host.incoming.last == .text("fresh") }
+        XCTAssertEqual(host.incoming.count, 3)
+        XCTAssertEqual(host.unlinked, initial.1)
+        XCTAssertEqual(host.approvals, initial.2)
+        XCTAssertFalse(closed)
+    }
+
+    @MainActor
+    func testPairedViewerCanDialDuringLockAndRevocationWinsBeforeResuming() async throws {
+        let host = try Host(), key = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(key)
+        let locked = SyntheticDesktop()
+        XCTAssertTrue(host.receiver.protectDesktop { try locked.capture() })
+        var widths = [Int](), closed = false
+        let view = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port?.rawValue),
+            pin: host.identity.fingerprint, identity: key, mode: .desktop, pair: false, autoReconnect: false) {
+            if case .frame(let frame) = $0 { widths.append(frame.image.width) }
+            if case .closed = $0 { closed = true }
+        }
+        defer { view.stop() }
+        view.start()
+        try await host.waitUntil { widths.last == 960 }
+        view.input(.text("private"))
+        XCTAssertThrowsError(try host.receiver.restoreDesktop(pairings: host.ledger.open(String(repeating: "8d", count: 32))))
+        XCTAssertFalse(host.receiver.primaryAllowsInput)
+        let book = try host.ledger.open(host.identity.fingerprint)
+        try book.remove(key.publicKey.rawRepresentation.hex)
+        try host.receiver.restoreDesktop(pairings: book)
+        try await host.waitUntil { closed }
+        XCTAssertFalse(widths.contains(128))
+        XCTAssertEqual(host.captures, 0)
+        XCTAssertTrue(host.incoming.isEmpty)
+        try await host.access(key, error: -2)
+    }
+
+    @MainActor
     func testLockedListenerOnlyReportsStatusToRememberedDesktop() async throws {
         let server = try Host()
         let viewer = Host.Key()
@@ -785,6 +938,59 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(checks, 1)
         XCTAssertNil(server.pending)
         XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testWindowsViewerEntersProtectedMacAndRecoversWithoutPairingAgain() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_RC12_FIXTURE"] == "1", let path = env["HANDY_LOCK_HOST"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-14 --sessions-only lock")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let host = try Host(), screen = SyntheticDesktop()
+        try await host.listen(clipboard: true)
+        defer { host.receiver.stop() }
+        func mark(_ name: String, _ text: String = "") throws {
+            try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        func wait(_ name: String, seconds: Int = 9) async throws {
+            try await host.waitUntil(seconds: seconds) {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
+            }
+        }
+        try mark("port", String(try XCTUnwrap(host.port).rawValue))
+        try await host.waitUntil(seconds: 8) { host.pending != nil }
+        try await wait("check")
+        let (id, code) = try XCTUnwrap(host.pending)
+        let check = try String(contentsOf: folder.appendingPathComponent("check"), encoding: .utf8)
+        guard code == check else { return XCTFail("Unexpected test approval") }
+        host.pending = nil
+        try host.receiver.remember(id)
+        try await host.waitUntil { host.unlinked == 1 }
+        XCTAssertTrue(host.receiver.protectDesktop { try screen.capture() })
+        try mark("locked")
+        for index in 0..<2 {
+            try await wait("resume-\(index)", seconds: 24)
+            XCTAssertEqual(host.unlinked, 1)
+            XCTAssertTrue(host.incoming.isEmpty)
+            XCTAssertFalse(host.receiver.primaryAllowsInput)
+            try host.receiver.restoreDesktop(pairings: host.ledger.open(host.identity.fingerprint))
+            try await host.waitUntil(seconds: 8) { !host.changing && host.receiver.primaryAllowsInput }
+            try mark("restored-\(index)")
+            try await host.waitUntil(seconds: 8) { host.incoming.last == .text("new") }
+            XCTAssertEqual(host.incoming, [.text("new")])
+            host.incoming.removeAll()
+            if index == 0 {
+                let last = host.captures
+                XCTAssertTrue(host.receiver.protectDesktop { try screen.capture() })
+                try await wait("relocked")
+                XCTAssertEqual(host.captures, last)
+            }
+        }
+        try mark("done")
+        try await host.waitUntil { host.unlinked == 2 }
+        XCTAssertEqual(host.reviews, 1)
+        XCTAssertTrue(host.conflicts.isEmpty && host.pending == nil)
     }
 
     @MainActor

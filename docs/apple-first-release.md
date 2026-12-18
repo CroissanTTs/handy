@@ -1,6 +1,10 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 60，Windows 为 0.15 RC 9，Android 为 0.15 RC 5。保留 Android 0.15 RC 2 至 RC 4 和 Windows 0.15 RC 1 至 RC 8、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 62，Windows 为 0.15 RC 14，Android 为 0.15 RC 7。保留 Android 0.15 RC 2 至 RC 6 和 Windows 0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## 构建 62 的持续接收
+
+分别记录显示器熄屏、系统锁屏、整机睡眠。检查 [Windows](collaboration/handy-device-check.html#apple62-pcmac)、[Android](collaboration/handy-device-check.html#apple62-androidmac)、[iPad](collaboration/handy-device-check.html#apple62-pad) 和 [iPhone](collaboration/handy-device-check.html#apple62-phone) 作为控制端的实际表现。锁屏后已有常用桌面和锁屏期间的新签名连接都要测。只显示等待画面，机主解锁后恢复原桌面。接电、电池各试一次。手动停止后不得自启。操作边界见[持续接收说明](apple-prototype.md#构建-62-的持续接收)。
 
 ## 构建 60 的连接切换与占用
 

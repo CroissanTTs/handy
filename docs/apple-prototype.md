@@ -2,6 +2,21 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## 构建 62 的持续接收
+
+在 Mac 上打开「共享本机 → 自动接收与配对 → 防止 Mac 闲置睡眠」。默认在接电和电池供电时都保持接收，电池续航会缩短。可选仅接电源时、仅有连接时或跟随系统。关闭窗口或收起到菜单栏不停止接收。点「停止接收」或退出 Handy 即释放[防止闲置睡眠的活动](https://developer.apple.com/documentation/foundation/processinfo/activityoptions/idlesystemsleepdisabled)。不会修改系统电源、密码或锁屏时间设置。
+
+| Mac 当前状态 | 已配对且可看桌面的设备 |
+| --- | --- |
+| 只有[显示器熄灭](https://developer.apple.com/documentation/appkit/nsworkspace/screensdidsleepnotification) | 已有连接保留。前台新接入或切回时向系统[请求唤醒显示器](https://developer.apple.com/documentation/iokit/1557127-iopmassertiondeclareuseractivity)。有控制权的设备也可点一次等待画面，该次点击不会操作桌面。本机屏幕可能亮起。 |
+| Mac 已锁屏，系统仍运行 | 可以连接等待。只显示 Handy 绘制的等待画面。暂停真实桌面、光标和输入，关闭其他访问通道。机主通过系统解锁后，重新核对权限和配对，再恢复当前桌面。 |
+| 电脑已睡眠、合盖进入睡眠或切换到其他用户 | 原会话结束。若已启用自动接收，正常唤醒并回到原账户后尝试恢复监听。 |
+| 主动停止、退出 Handy、重启后还未登录 | 无法接入。停止后请主动重新开启接收。 |
+
+亮屏或解锁后，「共享本机」会显示最近一次熄屏或锁屏期间的接收情况。原连接保持、期间新接入、连接已断开和仅接收待机分别记录。它只反映桌面连接状态，不能证明画面已显示。记录只在内存中保留一条，停止接收后清空。
+
+锁屏等待仅限预先批准的桌面设备。临时授权结束，未配对设备不能在锁屏时新增绑定。此版本不提供远程登录或代输 Mac 密码。被撤销的设备不能恢复桌面。仅键鼠连接与未能安全保留桌面的情况仍可返回旧版锁定提示。
+
 ## 构建 60 的断开与接入
 
 断开后立即重连，如果已验证设备的新连接先于原连接的结束消息到达，Mac 会给原连接最多约 400 毫秒自行结束。空闲时直接处理。接收端在「共享本机」显示最近一次受阻的时间和原因。成功接入、关闭接收或点击「知道了」会清除。不会自动挤掉已有连接，也不需要为占用重新配对。其他平台版本差异见 [A-030](collaboration/apple-windows-controls.md#a-030--windows-再连接-mac-时的占用提示)。

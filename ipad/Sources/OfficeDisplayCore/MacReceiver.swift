@@ -60,7 +60,11 @@ public final class MacReceiver {
     private var temporaryExpiry: Task<Void, Never>?
     private var temporaryDesktopStarted = false
     private var allowed: String? { admission?.key }
-    public var primaryAllowsInput: Bool { admission?.input == true }
+    public var primaryIsPairedViewer: Bool {
+        guard !stopped, temporaryAccess == nil, admission?.display == true, let allowed else { return false }
+        return pairings?.peer(allowed)?.display == true && primary.hasDisplay
+    }
+    public var primaryAllowsInput: Bool { primary.protectedSource == nil && admission?.input == true }
     private var reviewName: String?
     private let allowDisplay: Bool
     private let allowInput: Bool
@@ -219,7 +223,7 @@ public final class MacReceiver {
             try await channel.send(OfficeWire.message(["type": "hello", "host": host, "nonce": nonce]), timeout: 10)
             let data = try await channel.json(timeout: 10)
             guard !stopped, !Task.isCancelled else { return }
-            if lockedKeys != nil, PCTransport.selected(link) == DeviceNameV1.alpn {
+            if lockedKeys != nil || primary.protectedSource != nil, PCTransport.selected(link) == DeviceNameV1.alpn {
                 throw TransferError.permission
             }
             if PCTransport.selected(link) == DeviceNameV1.alpn {
@@ -269,6 +273,10 @@ public final class MacReceiver {
                 // desktop learns the reason. No admission is created here.
                 return try await channel.message(["type": "error", "code": -3, "reason": "host_locked"])
             }
+            if primary.protectedSource != nil {
+                guard !PCProof.isVisitor(proof.name), pairings?.peer(proof.key)?.display == true,
+                      desktop || proof.codec == .splitInput else { throw TransferError.permission }
+            }
             if let deadline = temporaryDeadline, deadline <= .now {
                 endTemporaryAccess()
                 throw TransferError.permission
@@ -280,7 +288,7 @@ public final class MacReceiver {
                 return try await channel.message(["type": "error", "code": -4])
             }
             if proof.codec == .splitInput {
-                guard proof.key == allowed, PCTransport.isSplit(link), primaryAllowsInput, let parent = proof.session
+                guard proof.key == allowed, PCTransport.isSplit(link), admission?.input == true, let parent = proof.session
                 else { throw TransferError.permission }
                 guard primary.attach(link, parent: parent) else {
                     return try await channel.message(["type": "error", "code": -4])
@@ -452,7 +460,7 @@ public final class MacReceiver {
     private func grant(_ value: Admission) {
         clearAdmission()
         admission = value
-        primaryGrant = try? names?.admit(value.key, control: value.input)
+        if primary.protectedSource == nil { primaryGrant = try? names?.admit(value.key, control: value.input) }
     }
 
     /// Only a live, locally confirmed primary review can create a durable
@@ -561,7 +569,8 @@ public final class MacReceiver {
     // Check current input permission and display identity, then use the same pixel coordinates
     // as the visible desktop. The standalone controller's logical size can differ on Retina.
     private func companionSize() -> (Int, Int)? {
-        guard !stopped, temporaryAccess == nil, admission?.input == true, controllerSize?() != nil else { return nil }
+        guard !stopped, primary.protectedSource == nil, temporaryAccess == nil,
+              admission?.input == true, controllerSize?() != nil else { return nil }
         if let inviteDeadline, .now >= inviteDeadline { return nil }
         return primary.displayedSize
     }
@@ -630,6 +639,7 @@ public final class MacReceiver {
 
     private func route(_ value: PCInput?, from owner: MacInputOwnership.Owner) {
         if let value {
+            guard primary.protectedSource == nil else { return }
             if let accepted = ownership.accept(value, from: owner) {
                 primary.noteInput(accepted)
                 input(accepted)
@@ -652,6 +662,59 @@ public final class MacReceiver {
         primary.clipboard = false
         clipboardLink?.cancel()
         clipboardLink = nil
+    }
+
+    /// A stale or suspended SCStream must not tear down a signed transport.
+    /// Require a new base and input fence, even for identical output sizes.
+    public func refreshDesktop() {
+        guard !stopped, primary.protectedSource == nil else { return }
+        primary.replaceSource(nil)
+    }
+
+    /// Keep only a previously approved display. Even on a live connection
+    /// the locked source cannot use the desktop sampler, cursor or input.
+    @discardableResult
+    public func protectDesktop(capture: @escaping Capture) -> Bool {
+        guard !stopped, lockedKeys == nil, allowDisplay, let pairings else { return false }
+        if primary.protectedSource != nil { return true }
+        let saved = allowed.flatMap { pairings.peer($0) }
+        let keep = temporaryAccess == nil && saved?.display == true && admission?.display == true &&
+            (admission?.input != true || saved?.input == true) && primary.hasDisplay
+        cancelSecondaryAccess()
+        if !keep {
+            clearAdmission()
+            primary.close()
+        }
+        primary.replaceSource(capture)
+        return true
+    }
+
+    /// Resume only with a freshly loaded ledger for this same TLS identity.
+    /// A changed scope, revocation or replacement closes the old connection.
+    public func restoreDesktop(pairings fresh: MacPairings) throws {
+        guard !stopped, primary.protectedSource != nil, lockedKeys == nil,
+              fresh.host == host, let previous = pairings else { throw MacPairings.Failure.changed }
+        if let key = allowed, fresh.peer(key)?.display != true || previous.peer(key) != fresh.peer(key) {
+            clearAdmission()
+            primary.close()
+        }
+        pairings = fresh
+        if let admission { primaryGrant = try? names?.admit(admission.key, control: admission.input) }
+        primary.replaceSource(nil)
+    }
+
+    private func cancelSecondaryAccess() {
+        reviewName = nil
+        revokeController()
+        clipboardLink?.cancel()
+        clipboardLink = nil
+        fileNames.clear()
+        if let primaryGrant { names?.revoke(primaryGrant); self.primaryGrant = nil }
+        for value in incoming.values {
+            value.operation.cancel()
+            value.link.cancel()
+        }
+        for up in ownership.release() { input(up) }
     }
 
     /// One-way transition. Unlock must reopen the pairing ledger and
@@ -731,6 +794,7 @@ private final class MacPeer {
     private var lastRepairInterruption: TimeInterval?
     private var geometry: (Int, Int)?
     private var capturedSource: MacCaptureGeometry?
+    private var waitingScreenSent = false
     private enum Resize: Equatable { case idle, resampling, awaiting(UInt32), awaitingInput(String) }
     private var resize = Resize.idle {
         didSet {
@@ -811,6 +875,31 @@ private final class MacPeer {
     }
 
     var review: (UUID, String)? { stage == .review ? pending : nil }
+
+    private(set) var protectedSource: MacReceiver.Capture?
+    var hasDisplay: Bool { active != nil && stage == .stream }
+
+    func replaceSource(_ source: MacReceiver.Capture?) {
+        protectedSource = source
+        waitingScreenSent = false
+        guard hasDisplay, !displayPaused else { return }
+        // Cancel suspended sampling and invalidate even a same-size image.
+        // The old picture must drain before switching the encoder or input.
+        work?.cancel()
+        idleTimer?.cancel()
+        pacingTimer?.cancel()
+        if geometry != nil {
+            resize = .resampling
+            event(.resizing(true))
+        } else {
+            // The first encode may already have advanced its private reference
+            // surface, even if cancellation prevented any bytes reaching the peer.
+            encoder = MacFrameEncoder(rateKbps: rateKbps, strategy: strategy,
+                                      dictionary: dictionary, regions: regions, cadence: cadence)
+        }
+        displayChanged()
+        nextFrame()
+    }
 
     func owns(_ link: NWConnection) -> Bool { active === link || inputLink === link }
 
@@ -934,6 +1023,7 @@ private final class MacPeer {
         pending = nil
         geometry = nil
         capturedSource = nil
+        waitingScreenSent = false
         resize = .idle
         awaitingControllerPong = false
         lastRepairInterruption = nil
@@ -1083,7 +1173,12 @@ private final class MacPeer {
             let rate = try r.configuration(controller: controller)
             guard split.configure(controller: controller, request: r.input, allowed: allowInput) else { throw invalid }
             remoteKind = r.device_kind?.kind
-            if controller { return startController() }
+            if controller {
+                guard protectedSource == nil else {
+                    return send(["type": "error", "code": -3, "reason": "host_locked"], final: true)
+                }
+                return startController()
+            }
             guard allowDisplay else { throw invalid }
             metrics = MacHostMetrics(start: now, displayRate: rate)
             strategy = MacFrameEncoder.strategy(r.requestedStrategy, rateKbps: rateKbps)
@@ -1136,6 +1231,7 @@ private final class MacPeer {
                 // Viewers omit the ACK on decode or surface import failure. Send a fresh JPEG even
                 // if the desktop has stopped moving, keeping this session on office media.
                 guard frames.rejectVideo(at: now) else { return }
+                waitingScreenSent = false
                 // A rejected replacement will never be acknowledged. Wait for its new JPEG.
                 if case .awaiting = resize { resize = .resampling }
                 strategy = .office
@@ -1306,6 +1402,7 @@ private final class MacPeer {
             return
         }
         displayPaused = true
+        waitingScreenSent = false
         needsResumeAck = true
         continueInputRead()
         idleTimer?.cancel()
@@ -1417,6 +1514,12 @@ private final class MacPeer {
                 while self.active === current, self.stage == .stream, !self.displayPaused, !self.waitingForInput, self.frames.canSample {
                     try Task.checkCancellation()
                     let now = ProcessInfo.processInfo.systemUptime
+                    if self.waitingScreenSent && self.pendingQuality == nil {
+                        guard self.frames.count == 0 else { return self.frames.waitForDrain() }
+                        if self.frames.idlePing(at: now) { self.send(["type": "ping"]) }
+                        try await Task.sleep(for: .seconds(3))
+                        continue
+                    }
                     let remaining = self.frames.remaining(at: now)
                     if remaining > 0 {
                         if now >= nextPing {
@@ -1464,7 +1567,7 @@ private final class MacPeer {
                         self.event(.metrics(self.metrics))
                         guard self.active === current, self.stage == .stream else { return }
                     }
-                    try await self.sample(current)
+                    if !self.waitingScreenSent { try await self.sample(current) }
                     nextPing = ProcessInfo.processInfo.systemUptime + 3
                 }
             } catch {
@@ -1474,7 +1577,7 @@ private final class MacPeer {
     }
 
     private func sampleFeedback(_ current: NWConnection, started: TimeInterval) async throws {
-        if let readCursor {
+        if protectedSource == nil, let readCursor {
             guard let size = displayedSize, let pointer = readCursor() else {
                 return frames.cursorUnchanged(at: ProcessInfo.processInfo.systemUptime)
             }
@@ -1506,7 +1609,7 @@ private final class MacPeer {
 
     private func sample(_ current: NWConnection, started: TimeInterval = ProcessInfo.processInfo.systemUptime,
                         editLimit: Int? = nil) async throws {
-        let picture = try await capture()
+        let picture = try await (protectedSource ?? capture)()
         let captured = ProcessInfo.processInfo.systemUptime
         try Task.checkCancellation()
         guard active === current, stage == .stream else { return }
@@ -1570,6 +1673,7 @@ private final class MacPeer {
             send(["type": "state", "width": w, "height": h, "display": true,
                   "adapted": false, "reason": "disabled"])
         }
+        waitingScreenSent = protectedSource != nil || picture.isWaitingScreen
         try write(encoded, to: current, number: number, started: started, now: now,
                   report: report || (encoded.early == .edit && metrics.earlyEditFrames == 1))
     }

@@ -2,6 +2,10 @@
 
 W-002 revision 1 的离线入口是 [四段 Mac 合成会话](apple-pc-v3-sessions.json) 和 [Windows 回放测试](../../tests/test_apple_interop_fixture.py)。样例由真实的 Swift MacReceiver 和 Windows Python Peer 在 Mac 回环网络中生成，使用一次性测试身份、合成画面和模拟输入。仅供协议验证。
 
+## 构建 62 和 Windows RC 14
+
+[持续接收](../collaboration/apple-windows-controls.md)沿用已有签名挑战、画面、ACK、重置和输入通道心跳。锁屏时，已获准的常用桌面可以保持原连接或新建连接。第一张等待画面照常确认，随后只需响应心跳。切换设备已确认暂停时连等待画面也不发送。解锁后要显示新的独立完整画面，不能重放等待期间的输入。先前的 `host_locked` 仍用于无法保留桌面的情形。不得根据静止画面、连接超时、菜单状态、分辨率或文字推断系统是否锁定。
+
 ## 构建 58 和 Windows RC 9
 
 - 常用设备按物理位置映射，保留左右 Ctrl、Shift、Alt / ⌥ 和 Win / ⌘。自定义映射只在控制端应用一次。[双向检查](../collaboration/apple-windows-controls.md)列出具体键码、验证范围和实机步骤。RC 9 已识别 `reason=host_locked`。未收到该字段时，沿用原有忙碌提示。

@@ -20,6 +20,7 @@ protocol MacListener: AnyObject {
     var certificateFingerprint: String { get }
     var pairings: MacPairings? { get }
     var primaryAllowsInput: Bool { get }
+    var primaryIsPairedViewer: Bool { get }
     func remember(_ id: UUID) throws
     func applyCurrentScope(to peer: MacPairings.Peer) throws
     var temporaryAccess: MacTemporaryAccess? { get }
@@ -28,7 +29,10 @@ protocol MacListener: AnyObject {
     func forget(_ key: String) throws
     func start()
     func displayChanged()
+    func refreshDesktop()
     func lockForStatus()
+    func protectDesktop(capture: @escaping MacReceiver.Capture) -> Bool
+    func restoreDesktop(pairings: MacPairings) throws
     func stop()
     func inviteController()
     func revokeController()
@@ -203,6 +207,27 @@ final class MacSharingSession: ObservableObject {
             }
         }
     }
+    @Published private(set) var protected = false
+    @Published var powerPolicy: MacHostPower.Policy {
+        didSet {
+            guard appOwned else { return }
+            preferences.set(powerPolicy.rawValue, forKey: Self.powerKey)
+            updateAvailability()
+        }
+    }
+    private static let powerKey = "Handy.receiver.availability.v1"
+    private let power: MacHostPower?
+    private var console = MacConsoleState()
+    private var transition: MacReceptionTransition?
+    @Published private(set) var lastTransition: MacReceptionTransition.Result?
+    private let inspectConsole: (() -> MacConsoleState.Snapshot)?
+    private var recheckConsole: Task<Void, Never>?
+    private var unlockRetry: Task<Void, Never>?
+    private var sleepingPicture: HostPicture?
+    private var displayPaused = false
+    @Published private(set) var displayAsleep = false
+    private let reloadPairings: (String) throws -> MacPairings
+    private var protectOnWake = false
     private static let autoKey = "Handy.receiver.auto.v1"
     private static let scopeKey = "Handy.receiver.scope.v1"
     enum Pause { case locked, sleep, switched }
@@ -216,6 +241,7 @@ final class MacSharingSession: ObservableObject {
     private var streaming = false
 
     private var menuStatus: MacMenuBar.State {
+        if protected { return .protected }
         if review != nil { return .review }
         if case .review = companion { return .review }
         if synthetic { return .synthetic }
@@ -249,9 +275,18 @@ final class MacSharingSession: ObservableObject {
     private let checkPermissions: @MainActor () -> MacSharingPermissions
 
     init(preferences: UserDefaults = .standard,
+         power: MacHostPower? = nil,
+         inspectConsole: (() -> MacConsoleState.Snapshot)? = nil,
+         reloadPairings: @escaping @MainActor (String) throws -> MacPairings = {
+             try Devices.receiverPairings(host: $0, quiet: true)
+         },
          checkPermissions: @escaping @MainActor () -> MacSharingPermissions = MacSharingPermissions.current,
          open: @escaping @MainActor (MacHostSetup) throws -> any MacListener) {
         self.preferences = preferences
+        self.power = power
+        self.inspectConsole = inspectConsole
+        self.reloadPairings = reloadPairings
+        powerPolicy = preferences.string(forKey: Self.powerKey).flatMap(MacHostPower.Policy.init) ?? .receiving
         automaticReception = preferences.object(forKey: Self.autoKey) as? Bool ?? true
         self.checkPermissions = checkPermissions
         self.open = open
@@ -329,31 +364,201 @@ final class MacSharingSession: ObservableObject {
         if !appOwned || synthetic { stop() }
     }
 
+    /// The system lock and display power are independent. Never promote a
+    /// wake, transport ping or remote action into an authenticated unlock.
+    func consoleChanged(_ event: MacConsoleState.Signal, snapshot: MacConsoleState.Snapshot = .current()) {
+        guard appOwned else { return }
+        let wasAsleep = displayAsleep, wasProtected = protected
+        let restricted = console.update(event, snapshot)
+        if wasAsleep != console.displayAsleep {
+            displayAsleep = console.displayAsleep
+            sleepingPicture = nil
+        }
+        if !synthetic, listening, displayAsleep || event == .locked || snapshot.lockReported {
+            if transition == nil { transition = MacReceptionTransition(streaming: streaming && !controllerOnly) }
+            if event == .locked || snapshot.lockReported { transition?.locked = true }
+        }
+        if restricted { suspend(.locked) } else { resume(.locked) }
+        finishTransition()
+        if event == .locked || event == .unlocked { recheckConsole?.cancel() }
+        if event == .unlocked && console.unlockPending { scheduleConsoleCheck() }
+        guard !restricted, !wasProtected, !protected, !synthetic, streaming else { return }
+        if wasAsleep != displayAsleep {
+            releaseHeldInputs()
+            if !controllerOnly {
+                // Mark the old sampling task cancelled before closing SCStream.
+                // Late blank/stopped frames must not close the TCP connection.
+                receiver?.refreshDesktop()
+                captureSession = UUID()
+                captured = nil
+                dimensions = .zero
+                displayID = CGMainDisplayID()
+            }
+        } else if event == .displayOn || event == .wake { receiver?.displayChanged() }
+    }
+
+    private func finishTransition() {
+        guard let transition, listening, pauses.isEmpty, !protected, !displayAsleep else { return }
+        lastTransition = transition.result(streaming: streaming && !controllerOnly)
+        self.transition = nil
+    }
+
+    /// Some wake and unlock notifications precede their WindowServer state.
+    /// Check only during that transition, never poll or simulate input at idle.
+    private func scheduleConsoleCheck() {
+        guard let inspectConsole else { return }
+        recheckConsole?.cancel()
+        recheckConsole = Task { @MainActor [weak self] in
+            for delay in [200, 800, 2_000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.consoleChanged(.check, snapshot: inspectConsole())
+                if !self.console.unlockPending && !self.displayAsleep { break }
+            }
+        }
+    }
+
+    private var canWakeDisplay: Bool {
+        appOwned && !synthetic && !protected && displayAsleep && streaming && !displayPaused &&
+            !controllerOnly && temporaryAccess == nil && receiver?.primaryIsPairedViewer == true
+    }
+
+    private func requestDisplay() {
+        guard canWakeDisplay else { return }
+        power?.requestDisplay()
+        scheduleConsoleCheck()
+    }
+
+    private func foregroundDesktop() {
+        guard !synthetic else { return }
+        if let inspectConsole { consoleChanged(.check, snapshot: inspectConsole()) }
+        requestDisplay()
+    }
+
+    private func updateAvailability() {
+        power?.update(powerPolicy, listening: appOwned && !synthetic && listening,
+                      connected: streaming || transfers != 0)
+    }
+
+    private func protect(_ receiver: any MacListener) -> Bool {
+        guard display, let picture = try? MacWaitingScreen.make(),
+              receiver.protectDesktop(capture: { picture }) else { return false }
+        unlockRetry?.cancel()
+        unlockRetry = nil
+        protected = true
+        announcement.stop()
+        sleepingPicture = nil
+        power?.releaseDisplay()
+        releaseHeldInputs()
+        captureSession = nil
+        captured = nil
+        displayID = nil
+        controllerOnly = false
+        dimensions = .zero
+        showInvitation = false
+        review = nil
+        paired = []
+        savedPairings = nil
+        temporaryAccess = nil
+        lastRefusal = nil
+        note = protectedNote
+        if let listenerID { menuBar?.update(menuStatus, for: listenerID) }
+        return true
+    }
+
+    private var protectedNote: String {
+        if unlockRetry != nil { return "已解锁，正在重新核对本机授权" }
+        return streaming ? "设备已连接，等待系统解锁" : "桌面已暂停，已配对设备可连接等待"
+    }
+
+    private func restore(_ receiver: any MacListener, attempt: Int = 0) {
+        unlockRetry = nil
+        refreshPermissions()
+        do {
+            guard blockedBy == nil else { throw MacPairings.Failure.changed }
+            let book = try reloadPairings(receiver.certificateFingerprint)
+            try receiver.restoreDesktop(pairings: book)
+            savedPairings = book
+            paired = book.peers
+            protected = false
+            if streaming {
+                captureSession = UUID()
+                displayID = CGMainDisplayID()
+            }
+            finishTransition()
+            note = streaming ? desktopNote : "接收已开启"
+            if let listenerID { menuBar?.update(menuStatus, for: listenerID) }
+        } catch Devices.Failure.keychain where attempt < 3 {
+            // The user's login keychain can lag the unlock notification.
+            // Keep the protected source, never fall back to stale grants.
+            let generation = listenerID
+            unlockRetry = Task { @MainActor [weak self] in
+                let delay = [250, 750, 2_000][attempt]
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, !Task.isCancelled, self.listenerID == generation else { return }
+                if let inspect = self.inspectConsole { self.consoleChanged(.check, snapshot: inspect()) }
+                guard !Task.isCancelled, self.listenerID == generation, self.pauses.isEmpty,
+                      self.protected, let current = self.receiver else { return }
+                self.restore(current, attempt: attempt + 1)
+            }
+            note = protectedNote
+        } catch {
+            // Never continue using the pre-lock permissions on a failed read.
+            resetSharing()
+            if automaticReception { startAutomatically() }
+            else { note = "解锁后请检查权限并重新开启接收" }
+        }
+    }
+
     func suspend(_ reason: Pause) {
         guard appOwned, pauses.insert(reason).inserted else { return }
         guard pauses.count == 1 else {
-            // Sleep and switching users take precedence over a screen lock.
+            // Locking can precede a real sleep or a change of console user.
+            if protected {
+                resetSharing()
+                resumeAfterWake = automaticReception
+                protectOnWake = automaticReception
+            }
             stopLockedListener()
             return
         }
         let resume = automaticReception && !synthetic && (receiver != nil || opening || waitingForAccess)
+        if reason == .locked, !synthetic, let receiver, protect(receiver) { return }
         if reason == .locked, resume, listening, let receiver {
             receiver.lockForStatus()
             lockedListener = receiver
             self.receiver = nil
         }
+        let protectAfterSleep = reason == .sleep && resume && display && receiver is MacReceiver
         resetSharing()
         paired.removeAll()
         savedPairings = nil
         resumeAfterWake = resume
+        protectOnWake = protectAfterSleep
         if lockedListener != nil { note = "Mac 已锁定，解锁后自动恢复接收" }
     }
 
     func resume(_ reason: Pause) {
-        guard pauses.remove(reason) != nil, pauses.isEmpty else { return }
+        guard pauses.remove(reason) != nil else { return }
+        if pauses == [.locked], protectOnWake, resumeAfterWake, automaticReception {
+            // A fresh listener can serve the protected screen after a sleep.
+            // This all runs on the main actor before the first accept callback.
+            pauses.remove(.locked)
+            protectOnWake = false
+            resumeAfterWake = false
+            startAutomatically()
+            suspend(.locked)
+            return
+        }
+        guard pauses.isEmpty else { return }
+        if protected, let receiver {
+            restore(receiver)
+            return
+        }
         stopLockedListener()
         guard resumeAfterWake else { return }
         resumeAfterWake = false
+        protectOnWake = false
         if automaticReception { startAutomatically() }
     }
 
@@ -456,7 +661,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     var canShowInvitation: Bool {
-        guard receiver != nil, listening, review == nil, !resizing, temporaryAccess == nil else { return false }
+        guard receiver != nil, listening, !protected, review == nil, !resizing, temporaryAccess == nil else { return false }
         if case .review = companion { return false }
         return !synthetic || !approved || companion == .waiting
     }
@@ -471,7 +676,16 @@ final class MacSharingSession: ObservableObject {
                          deviceFiles: deviceFiles, fileWrite: fileWrite, clipboard: clipboard)
     }
 
+    private var desktopNote: String {
+        if protected { return protectedNote }
+        if displayPaused { return "控制端已切换设备，暂停发送画面" }
+        if synthetic { return "正在发送测试图" }
+        return canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕"
+    }
+
     var indicator: String {
+        if protected { return protectedNote }
+        if displayAsleep && streaming && !controllerOnly && !synthetic && !displayPaused { return "设备已连接，等待显示器唤醒" }
         if resizing { return "正在等待主设备确认新画面" }
         switch companion {
         case .review: return "请核对第二台设备的安全码"
@@ -561,9 +775,12 @@ final class MacSharingSession: ObservableObject {
                 else { self.primaryDevice = device }
             }, onDisplayPause: { [weak self] paused in
                 guard let self, self.listenerID == generation, self.streaming else { return }
-                if paused { self.stopFeed() }
-                self.note = paused ? "控制端已切换设备，暂停发送画面" :
-                    (synthetic ? "正在发送测试图" : (self.canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕"))
+                self.displayPaused = paused
+                if paused {
+                    self.stopFeed()
+                    self.power?.releaseDisplay()
+                } else { self.foregroundDesktop() }
+                self.note = self.desktopNote
             }, onDesktopConflict: { [weak self] reason in
                 guard let self, !synthetic, self.listenerID == generation, self.receiver != nil else { return }
                 self.lastRefusal = MacConnectionRefusal(reason: reason)
@@ -577,11 +794,18 @@ final class MacSharingSession: ObservableObject {
                 else { self.apply(value) }
             }, event: { [weak self] event in
                 guard let self, self.listenerID == generation else { return }
-                defer { self.menuBar?.update(self.menuStatus, for: generation) }
+                defer {
+                    if self.protected {
+                        self.note = self.protectedNote
+                        self.paired = []
+                    }
+                    self.menuBar?.update(self.menuStatus, for: generation)
+                }
                 switch event {
                 case .listening:
                     guard !self.listening, self.receiver != nil else { return }
                     self.listening = true
+                    self.updateAvailability()
                     if !synthetic && !automatic { self.saveScope() }
                     self.note = synthetic ? "正在等待设备连接" : "接收已开启"
                     self.showInvitation = showCode && self.canShowInvitation
@@ -608,16 +832,21 @@ final class MacSharingSession: ObservableObject {
                     self.pairingNotice = nil
                     self.paired = self.receiver?.pairings?.peers ?? []
                 case .sharing:
+                    self.transition?.connected()
                     self.lastRefusal = nil
                     self.streaming = true
-                    if !synthetic {
+                    self.updateAvailability()
+                    self.displayPaused = false
+                    if !synthetic && !self.protected {
                         self.captureSession = UUID()
                         self.displayID = CGMainDisplayID()
                     }
-                    self.note = synthetic ? "正在发送测试图" : (self.canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
+                    self.foregroundDesktop()
+                    if self.streaming { self.note = self.desktopNote }
                 case .controlling(let width, let height):
                     self.lastRefusal = nil
                     self.streaming = true
+                    self.updateAvailability()
                     if !synthetic {
                         self.captureSession = nil
                         self.captured = nil
@@ -627,13 +856,20 @@ final class MacSharingSession: ObservableObject {
                     }
                     self.note = synthetic ? "正在接收模拟输入，未发送测试图" : "正在接收键鼠和文字输入，未共享画面"
                 case .metrics(let metrics): self.metrics = metrics
-                case .fileSessions(let active): self.transfers = active
+                case .fileSessions(let active):
+                    self.transfers = active
+                    self.updateAvailability()
                 case .disconnected:
                     if self.temporaryAccess != nil, self.receiver?.temporaryAccess == nil {
                         self.temporaryAccess = nil
                         self.approved = false
                     }
+                    if self.streaming && !self.controllerOnly { self.transition?.disconnected() }
                     self.streaming = false
+                    self.displayPaused = false
+                    self.sleepingPicture = nil
+                    self.power?.releaseDisplay()
+                    self.updateAvailability()
                     self.captureSession = nil
                     self.captured = nil
                     self.companion = .closed
@@ -664,6 +900,7 @@ final class MacSharingSession: ObservableObject {
             server.start()
         } catch is TransferError { note = "无法打开传输文件夹，请重新选择" }
         catch Devices.Failure.keychain {
+            waitingForAccess = automatic && automaticReception
             note = automatic ? "等待钥匙串授权，请在「共享本机」点「开始接收」。" : "未能使用这台 Mac 的接收身份。请解锁登录钥匙串后重试。若系统询问，请核对是 Handy 发起的请求。"
         } catch Devices.Failure.changed {
             note = "接收身份与配对记录不一致。原记录已保留，未开启接收。"
@@ -684,6 +921,16 @@ final class MacSharingSession: ObservableObject {
 
     private func resetSharing() {
         cancelledStart = true
+        transition = nil
+        lastTransition = nil
+        recheckConsole?.cancel()
+        recheckConsole = nil
+        unlockRetry?.cancel()
+        unlockRetry = nil
+        sleepingPicture = nil
+        displayPaused = false
+        protected = false
+        protectOnWake = false
         waitingForAccess = false
         resumeAfterWake = false
         if let listenerID { menuBar?.finish(listenerID) }
@@ -693,6 +940,7 @@ final class MacSharingSession: ObservableObject {
         showInvitation = false
         announcement.stop()
         listening = false
+        updateAvailability()
         lastRefusal = nil
         receiver?.stop()
         receiver = nil
@@ -718,7 +966,7 @@ final class MacSharingSession: ObservableObject {
     private func readCursor() -> HostCursor? {
         guard approved, !controllerOnly, !resizing, metrics?.firstAckMS != nil else { return nil }
         if synthetic { return pattern.cursorSample }
-        guard let captured, let session = captureSession, currentGeometry(session) == captured,
+        guard !protected, !displayAsleep, let captured, let session = captureSession, currentGeometry(session) == captured,
               let location = CGEvent(source: nil)?.location else { return nil }
         return HostCursor(width: Int(captured.output.width), height: Int(captured.output.height),
                           position: captured.imagePoint(location))
@@ -748,7 +996,36 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func capture() async throws -> HostPicture {
-        guard let session = captureSession else { throw CancellationError() }
+        guard !protected, let session = captureSession else { throw CancellationError() }
+        if displayAsleep {
+            if let sleepingPicture { return sleepingPicture }
+            let wakeable = canWakeDisplay && canReceiveInput
+            let picture = try MacWaitingScreen.make(wakeable ? .wakeable : .asleep)
+            sleepingPicture = picture
+            return picture
+        }
+        do {
+            return try await captureDesktop(session)
+        } catch {
+            // A suspended display can invalidate the surface before AppKit
+            // delivers the power event. Do not retry access denial or dismissal.
+            try Task.checkCancellation()
+            if let inspectConsole, captureSession == session {
+                var state = inspectConsole()
+                if error is CancellationError && state.active && !state.lockReported && !state.displayAsleep {
+                    try await Task.sleep(for: .milliseconds(160))
+                    state = inspectConsole()
+                }
+                try Task.checkCancellation()
+                if captureSession == session && (state.displayAsleep || state.lockReported || !state.active) {
+                    consoleChanged(.check, snapshot: state)
+                }
+            }
+            throw error
+        }
+    }
+
+    private func captureDesktop(_ session: UUID) async throws -> HostPicture {
         for _ in 0..<2 {
             try Task.checkCancellation()
             guard let scope = captureScope(session) else { throw CancellationError() }
@@ -830,7 +1107,17 @@ final class MacSharingSession: ObservableObject {
             controllerOnly = false
             return
         }
-        guard approved, control, canReceiveInput, AXIsProcessTrusted() else { return }
+        guard approved, !protected, control, canReceiveInput else { return }
+        if displayAsleep {
+            // Consume the first wake click locally. No queued key, text,
+            // button-up or pointer event is replayed on the restored desktop.
+            switch input {
+            case .click(_, _, _, true), .button(_, true): requestDisplay()
+            default: break
+            }
+            return
+        }
+        guard AXIsProcessTrusted() else { return }
         let boundary = MacInputBoundary(primaryReview: review != nil, companion: companion,
                                         keyWindow: NSApp.isActive && NSApp.keyWindow != nil)
         guard !boundary.blocksPointer else { return releaseHeldInputs() }
@@ -1267,10 +1554,16 @@ private struct MacTrustedDevices: View {
                     .accessibilityIdentifier("share.onLaunch")
                 Text("已配对设备可以直接连接。新设备必须先核对安全码。关闭窗口或切换页面不影响接收。")
                     .font(.caption).foregroundStyle(.secondary)
-                if sharing.automaticReception {
-                    Text("锁屏时只向已配对设备提示锁定，解锁后恢复接收。睡眠或切换用户时暂停监听。")
-                        .font(.caption).foregroundStyle(.secondary)
+                Picker("防止 Mac 闲置睡眠", selection: $sharing.powerPolicy) {
+                    ForEach(MacHostPower.Policy.allCases, id: \.self) { policy in
+                        Text(policy.label).tag(policy)
+                    }
                 }
+                .accessibilityIdentifier("share.availability")
+                Text("仅接收开启时生效。屏幕仍可熄灭，使用电池时会增加耗电。合盖睡眠或切换用户时暂停接收。")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("已配对且获准查看的设备可在锁屏时连接，系统解锁后自动恢复桌面。")
+                    .font(.caption).foregroundStyle(.secondary)
                 if let notice = sharing.pairingNotice, sharing.review == nil {
                     Text(notice).fixedSize(horizontal: false, vertical: true)
                 }
@@ -1396,7 +1689,16 @@ private struct ActiveSharing: View {
                         LabeledContent("画面上限", value: "\(sharing.captureLimit.rawValue) · \(sharing.cadence.rawValue) 帧/秒")
                     }
                 }
-                Text((sharing.resizing ? sharing.indicator : sharing.note) + " · TCP 47993")
+                Text(sharing.indicator + " · TCP 47993")
+                if let latest = sharing.lastTransition, !sharing.protected, !sharing.displayAsleep {
+                    HStack {
+                        Text(latest.label).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Text(latest.time, style: .time)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("share.lastTransition")
+                }
                 if sharing.canShowInvitation {
                     MacAction(title: "扫码配对", symbol: "qrcode", id: "share.qrcode") {
                         if sharing.canShowInvitation { sharing.showInvitation = true }
@@ -1442,7 +1744,7 @@ private struct ActiveSharing: View {
                 Text(sharing.synthetic ? "测试授权随接收结束。" : "要修改共享范围请先停止接收。要阻止设备再次连接，请取消配对。").font(.caption)
                 if let receiver = sharing.receiver {
                     FingerprintReview(current: receiver.certificateFingerprint)
-                    if !sharing.synthetic && sharing.listening {
+                    if !sharing.synthetic && !sharing.protected && sharing.listening {
                         DiscoveryToggle(announcement: sharing.announcement)
                     }
                 }

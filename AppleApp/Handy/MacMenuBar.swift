@@ -8,6 +8,7 @@ import SwiftUI
 final class MacMenuBar: ObservableObject {
     enum State: String {
         case off = "接收已关闭"
+        case protected = "等待系统解锁"
         case starting = "正在启动接收"
         case waiting = "正在等待设备连接"
         case review = "请在主窗口核对安全码"
@@ -29,12 +30,16 @@ final class MacMenuBar: ObservableObject {
     init(ownsReceiver: Bool = false) {
         #if !HANDY_ENTRY_CHECK
         if ownsReceiver, #available(macOS 14, *) {
-            let session = MacSharingSession(open: { try $0.open() })
+            let session = MacSharingSession(power: MacHostPower(), inspectConsole: MacConsoleState.Snapshot.current,
+                                            open: { try $0.open() })
             applicationHost = session
             bind(session)
             // Let SwiftUI finish creating the global StateObject first.
             Task { @MainActor [weak self] in
-                if let self { session.launch(in: self) }
+                if let self {
+                    session.launch(in: self)
+                    session.consoleChanged(.initial)
+                }
             }
         }
         #endif
@@ -58,12 +63,23 @@ final class MacMenuBar: ObservableObject {
             observers.append((source, observer))
         }
         observe(workspace, NSWorkspace.willSleepNotification) { $0.suspend(.sleep) }
-        observe(workspace, NSWorkspace.didWakeNotification) { $0.resume(.sleep) }
+        observe(workspace, NSWorkspace.didWakeNotification) {
+            $0.consoleChanged(.wake)
+            $0.resume(.sleep)
+        }
+        observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.consoleChanged(.displayOff) }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) { $0.consoleChanged(.displayOn) }
         observe(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.suspend(.switched) }
-        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.resume(.switched) }
-        observe(locks, MacHostAccess.screenLocked) { $0.suspend(.locked) }
-        observe(locks, Notification.Name("com.apple.screenIsUnlocked")) { $0.resume(.locked) }
-        observe(.default, NSApplication.didBecomeActiveNotification) { $0.checkAfterActivation() }
+        observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) {
+            $0.consoleChanged(.wake)
+            $0.resume(.switched)
+        }
+        observe(locks, MacHostAccess.screenLocked) { $0.consoleChanged(.locked) }
+        observe(locks, Notification.Name("com.apple.screenIsUnlocked")) { $0.consoleChanged(.unlocked) }
+        observe(.default, NSApplication.didBecomeActiveNotification) {
+            $0.consoleChanged(.activated)
+            $0.checkAfterActivation()
+        }
         observe(.default, NSApplication.willTerminateNotification) { $0.stop() }
     }
 

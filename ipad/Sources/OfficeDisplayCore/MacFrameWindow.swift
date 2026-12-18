@@ -365,7 +365,7 @@ struct MacFrameWindow {
     }
 
     mutating func skipped(start: TimeInterval, now: TimeInterval, videoDropped: Bool = false) throws -> Bool {
-        guard canSample, let lastActivity else { throw MacHostIdentity.Failure.protocolError }
+        guard canSample, lastActivity != nil else { throw MacHostIdentity.Failure.protocolError }
         nextCursor = nil
         retryAnchor = nil
         edit = EditPlan()
@@ -404,7 +404,11 @@ struct MacFrameWindow {
         // sampled image was taken even if that image turned out unchanged.
         if let lastEdit, lastEdit >= start { _ = shortenIdleWait(after: lastEdit) }
         lastEdit = nil
-        guard pending.isEmpty, now - lastActivity >= 3 else { return false }
+        return idlePing(at: now)
+    }
+
+    mutating func idlePing(at now: TimeInterval) -> Bool {
+        guard let lastActivity, pending.isEmpty, writing == nil, now - lastActivity >= 3 else { return false }
         self.lastActivity = now
         waitingForIdlePong = true
         return true

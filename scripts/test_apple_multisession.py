@@ -271,3 +271,80 @@ def test_windows_switches_mac(tmp_path, monkeypatch):
             assert main.media[count] == ((main.media[count-1][0]+1) & 0xffffffff, True)
         print(f"Windows viewer: pause {elapsed:.2f}s, 0 bytes, pongs {primary}/{side}, "
               "two independent replacements and matching pre-resume input replies")
+
+
+def test_windows_locked_mac(tmp_path, monkeypatch):
+    """A signed Windows desktop can start before, and survive, real protocol transitions."""
+    from concurrent.futures import ThreadPoolExecutor
+    from windows import pc_pairing
+    from windows.pc_client import Peer
+    from windows.pc_desktop import Desktop, configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    with ExitStack() as stack:
+        wait = stack.enter_context(verified_child(
+            "MacPairingTests.testWindowsViewerEntersProtectedMacAndRecoversWithoutPairingAgain",
+            HANDY_LOCK_HOST=str(tmp_path)))
+
+        def expect(name):
+            wait(name, lambda: (tmp_path / name).is_file())
+
+        def approve(note):
+            if note.startswith("请在对方电脑核对 "):
+                (tmp_path / "check").write_text(note.split("核对 ")[1][:14])
+
+        expect("port")
+        port = int((tmp_path / "port").read_text())
+        assert 0 < port < 65536
+        peer = Peer(tmp_path / "viewer", "127.0.0.1", port)
+        peer.prepare(approve)
+        expect("locked")
+        desk = Desktop(peer, ack_on_paint=True)
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        stop = getattr(desk, "cancel", peer.cancel)
+        stack.callback(stop)
+        worker = pool.submit(desk.run, configuration("office"))
+
+        def paint(width):
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                if worker.done():
+                    worker.result()
+                    pytest.fail("Unexpected close during console change")
+                try:
+                    seq, image, _ = desk.frames.get(timeout=.2)
+                except Empty:
+                    continue
+                if desk.presented(seq) and image.width == width:
+                    return
+            pytest.fail(f"Missing synthetic desktop width {width}")
+
+        for index in range(2):
+            paint(960)
+            assert desk.split_input and not peer.cancelled.is_set()
+            if index:
+                (tmp_path / "relocked").touch()
+            # Only the protected bitmap is visible. A premature command must
+            # never reach the host or be deferred into the next canvas.
+            desk.send(dict(type="text", text="blocked"))
+            if not index:
+                start = time.monotonic()
+                while time.monotonic() - start < 16:
+                    if worker.done():
+                        worker.result()
+                        pytest.fail("Closed during protected wait")
+                    try:
+                        seq, frame, _ = desk.frames.get(timeout=.15)
+                    except Empty:
+                        continue
+                    assert frame.width == 960 and desk.presented(seq)
+            (tmp_path / f"resume-{index}").touch()
+            paint(128)
+            expect(f"restored-{index}")
+            desk.send(dict(type="text", text="new"))
+        expect("done")
+        stop()
+        wait("closing after unlock", worker.done)
+        if hasattr(desk, "cancel"):
+            worker.result()
+        print("Windows viewer: one signed desktop, protected connect for 16s, two unlocks, no stale input")

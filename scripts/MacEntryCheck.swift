@@ -21,8 +21,19 @@ struct MacEntryCheck {
         var starts = 0, stops = 0, decisions = 0
         var locks = 0
         func lockForStatus() { locks += 1 }
+        var protects = false
+        var screen: MacReceiver.Capture?
+        func protectDesktop(capture: @escaping MacReceiver.Capture) -> Bool {
+            guard protects else { return false }
+            screen = capture
+            return true
+        }
+        func restoreDesktop(pairings: MacPairings) throws { screen = nil; self.pairings = pairings }
         var pairings: MacPairings?
         var primaryAllowsInput = true
+        var primaryIsPairedViewer = false
+        var refreshes = 0
+        func refreshDesktop() { refreshes += 1 }
         func remember(_ id: UUID) throws { decisions += 1 }
         func applyCurrentScope(to peer: MacPairings.Peer) throws { decisions += 1 }
         var temporaryAccess: MacTemporaryAccess?
@@ -57,6 +68,18 @@ struct MacEntryCheck {
         }
         do { try run() }
         catch { print("Mac entry check failed: \(error)"); exit(1) }
+    }
+
+    private static func sampleDirectory() throws -> URL? {
+        guard let folder = ProcessInfo.processInfo.environment["HANDY_ENTRY_SAMPLES"] else { return nil }
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".tmp")
+        let dir = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL
+        guard dir.deletingLastPathComponent().path == root.path,
+              dir.path == dir.resolvingSymlinksInPath().path,
+              dir.lastPathComponent.hasPrefix("handy-entry-samples-") else {
+            throw Failure("Only save isolated fixtures in .tmp")
+        }
+        return dir
     }
 
     private static func run() throws {
@@ -251,7 +274,152 @@ struct MacEntryCheck {
     }
 
     @available(macOS 14, *)
+    private static func checkProtectedReception() throws {
+        let suite = "HandyConsoleCheck-" + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Console preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let listener = TestListener()
+        listener.protects = true
+        var external = true, begins = 0, ends = 0, checks = 0, wakes = 0, deniedReads = 0
+        let power = MacHostPower(pluggedIn: { external }, observeChanges: false, onDisplayRequest: { wakes += 1 }) {
+            begins += 1
+            return { ends += 1 }
+        }
+        let host = MacSharingSession(preferences: prefs, power: power, reloadPairings: { fingerprint in
+            checks += 1
+            if deniedReads > 0 { deniedReads -= 1; throw Devices.Failure.keychain }
+            return try MacPairings(host: fingerprint, data: nil) { _, _ in throw Failure("Wrote test credentials") }
+        }, checkPermissions: { MacSharingPermissions(screen: true, input: true) }) { setup in
+            listener.setup = setup
+            return listener
+        }
+        let tray = MacMenuBar()
+        let on = MacConsoleState.Snapshot(active: true, displayAsleep: false, lockReported: false)
+        let off = MacConsoleState.Snapshot(active: true, displayAsleep: true, lockReported: false)
+        let locked = MacConsoleState.Snapshot(active: true, displayAsleep: false, lockReported: true)
+        host.launch(in: tray)
+        host.consoleChanged(.initial, snapshot: on)
+        guard host.listening, host.powerPolicy == .receiving, begins == 1 else { throw Failure("Availability") }
+        host.consoleChanged(.displayOff, snapshot: off)
+        guard host.listening, !host.protected, listener.stops == 0, listener.locks == 0 else {
+            throw Failure("Display turning off locked the Mac")
+        }
+        external = false
+        power.refresh()
+        power.refresh()
+        guard ends == 0, begins == 1, wakes == 0 else { throw Failure("Battery lost default reception") }
+        host.powerPolicy = .pluggedIn
+        guard ends == 1, begins == 1 else { throw Failure("AC only held an idle assertion on battery") }
+        host.powerPolicy = .connected
+        listener.setup?.event(.authorized)
+        listener.setup?.event(.sharing)
+        guard begins == 2, wakes == 0 else { throw Failure("Unexpected assertion or guest wake") }
+        listener.primaryIsPairedViewer = true
+        listener.setup?.onDisplayPause(true)
+        listener.setup?.input(.button(1, true))
+        guard wakes == 0 else { throw Failure("Paused desktop woke the display") }
+        listener.setup?.onDisplayPause(false)
+        guard wakes == 1, host.displayAsleep else { throw Failure("No paired display request") }
+        host.consoleChanged(.displayOn, snapshot: on)
+        host.consoleChanged(.displayOn, snapshot: on)
+        guard host.lastTransition?.locked == false, host.lastTransition?.outcome == .joined else {
+            throw Failure("New desktop during display sleep was not distinguished from a retained session")
+        }
+        host.consoleChanged(.displayOff, snapshot: off)
+        power.releaseDisplay()
+        listener.setup?.input(.key(65, true))
+        listener.setup?.input(.button(1, false))
+        guard wakes == 1, listener.refreshes == 2, host.displayAsleep, !host.protected else {
+            throw Failure("Power event duplicated or non-click woke the display")
+        }
+        listener.setup?.input(.click(0, 0, 1, true))
+        listener.setup?.input(.button(1, true))
+        guard wakes == 2, listener.refreshes == 2, listener.stops == 0 else { throw Failure("Wake click not bounded") }
+        host.consoleChanged(.locked, snapshot: locked)
+        host.consoleChanged(.locked, snapshot: locked)
+        host.consoleChanged(.displayOn, snapshot: on)
+        guard host.listening, host.protected, listener.screen != nil, tray.state == .protected,
+              listener.stops == 0, checks == 0, !host.canShowInvitation else {
+            throw Failure("A display wake bypassed system lock or tore down a trusted listener")
+        }
+        host.consoleChanged(.displayOff, snapshot: off)
+        listener.setup?.input(.button(1, true))
+        guard wakes == 2, listener.refreshes == 2 else { throw Failure("Protected screen leaked input") }
+        host.consoleChanged(.unlocked, snapshot: locked)
+        guard host.protected, checks == 0 else { throw Failure("Early unlock won against current state") }
+        host.consoleChanged(.displayOn, snapshot: on)
+        guard !host.protected, listener.screen == nil, checks == 1, listener.starts == 1,
+              host.lastTransition?.locked == true, host.lastTransition?.outcome == .retained else {
+            throw Failure("Did not revalidate on the existing listener")
+        }
+        host.consoleChanged(.locked, snapshot: locked)
+        host.consoleChanged(.activated, snapshot: on)
+        guard !host.protected, checks == 2 else { throw Failure("Stale lock after owner activation") }
+        deniedReads = 1
+        host.consoleChanged(.locked, snapshot: locked)
+        host.consoleChanged(.unlocked, snapshot: on)
+        guard host.protected, checks == 3, listener.screen != nil else { throw Failure("Keychain race exposed desktop") }
+        let deadline = Date().addingTimeInterval(2)
+        while host.protected && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        guard !host.protected, checks == 4, listener.screen == nil, listener.starts == 1,
+              listener.stops == 0 else { throw Failure("Keychain retry lost protected session") }
+        deniedReads = 1
+        host.consoleChanged(.locked, snapshot: locked)
+        host.consoleChanged(.unlocked, snapshot: on)
+        host.consoleChanged(.locked, snapshot: locked)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+        guard host.protected, checks == 5, listener.screen != nil else { throw Failure("Retry bypassed relock") }
+        host.consoleChanged(.unlocked, snapshot: on)
+        guard !host.protected, checks == 6 else { throw Failure("Latest unlock did not revalidate") }
+        listener.setup?.event(.disconnected)
+        guard ends == 2 else { throw Failure("Active-only assertion retained") }
+        host.powerPolicy = .receiving
+        host.consoleChanged(.locked, snapshot: locked)
+        host.suspend(.sleep)
+        guard listener.stops == 1, ends == 3, !host.listening else { throw Failure("System sleep ignored") }
+        host.resume(.sleep)
+        guard host.listening, host.protected, begins == 4 else { throw Failure("No protected reception on wake") }
+        host.suspend(.switched)
+        guard !host.listening, listener.stops == 2, ends == 4 else { throw Failure("User switch left service active") }
+        host.resume(.switched)
+        guard host.listening, host.protected else { throw Failure("User switch restored unprotected service") }
+        host.stop()
+        host.consoleChanged(.unlocked, snapshot: on)
+        guard !host.listening, begins == ends, listener.decisions == 0, host.lastTransition == nil else {
+            throw Failure("Stop lost or leaked activity")
+        }
+        var cycle = MacReceptionTransition(streaming: true)
+        cycle.disconnected()
+        guard cycle.result(streaming: false).outcome == .ended else { throw Failure("Lost disconnect") }
+        cycle.connected()
+        guard cycle.result(streaming: true).outcome == .joined else { throw Failure("Redial counted as retained") }
+        var console = MacConsoleState()
+        let inactive = MacConsoleState.Snapshot(active: false, displayAsleep: true, lockReported: false)
+        guard console.update(.initial, inactive), !console.update(.wake, on),
+              console.update(.locked, locked), console.update(.displayOn, on),
+              console.update(.unlocked, locked), !console.update(.check, on) else {
+            throw Failure("Inactive console, stale lock and display wake conflated")
+        }
+        for (name, message) in [("locked", MacWaitingScreen.Message.locked),
+                                ("asleep", .asleep), ("wakeable", .wakeable)] {
+            let picture = try MacWaitingScreen.make(message)
+            guard picture.cursor == nil, picture.captureGeometry == nil,
+                  picture.image.width == 960, picture.image.height == 540 else { throw Failure("Waiting screen") }
+            if let dir = try sampleDirectory() {
+                let file = dir.appendingPathComponent("mac-" + name + ".png")
+                let image = NSBitmapImageRep(cgImage: picture.image)
+                guard let data = image.representation(using: .png, properties: [:]) else { throw Failure("PNG") }
+                try data.write(to: file, options: .withoutOverwriting)
+            }
+        }
+        print("Display sleep, protected TCP, revalidation, power changes and user switch passed")
+    }
+
+    @available(macOS 14, *)
     private static func checkAppReceiver() throws {
+        try checkProtectedReception()
         let suite = "HandyAppReceiverCheck-" + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Receiver preferences") }
         defer { prefs.removePersistentDomain(forName: suite) }
@@ -2010,12 +2178,8 @@ struct MacEntryCheck {
         let tabsModel = ControllerWorkspace(initial: Remote(preferences: preferences))
         let home = show(Home(rendering: tabsModel).frame(minWidth: 600, minHeight: 490))
         func saveSample(_ name: String) throws {
-            guard let folder = ProcessInfo.processInfo.environment["HANDY_ENTRY_SAMPLES"] else { return }
-            let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".tmp")
-            let dir = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL
-            guard !window.isVisible, dir.deletingLastPathComponent().path == root.path,
-                  dir.path == dir.resolvingSymlinksInPath().path,
-                  dir.lastPathComponent.hasPrefix("handy-entry-samples-"),
+            guard let dir = try sampleDirectory() else { return }
+            guard !window.isVisible,
                   let bitmap = home.bitmapImageRepForCachingDisplay(in: home.bounds) else {
                 throw Failure("Only save the isolated home fixture in .tmp")
             }

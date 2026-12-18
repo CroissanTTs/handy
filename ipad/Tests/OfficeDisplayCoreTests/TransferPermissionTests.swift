@@ -233,7 +233,8 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(inputs, [.key(65, true)])
         input.link.cancel()
         try await waitForHost { disconnected }
-        XCTAssertEqual(inputs, [.key(65, true), nil])
+        // Drain held controls exactly once before the final connection reset.
+        XCTAssertEqual(inputs, [.key(65, true), .key(65, false), nil])
         try await rejected(key, parent, -4)
     }
 
@@ -755,7 +756,8 @@ final class TransferPermissionTests: XCTestCase {
         let refused = try await controllerReply(transport, "error")
         XCTAssertEqual(refused["code"] as? Int, -6)
         await fulfillment(of: [released], timeout: 2)
-        XCTAssertEqual(received, [.key(65, true), nil])
+        // Revocation may release the old key, but must never forward the new text.
+        XCTAssertEqual(received, [.key(65, true), .key(65, false), nil])
     }
 
     private func controllerReply(_ transport: PCStream, _ type: String, timeout: Int = 3) async throws -> [String: Any] {

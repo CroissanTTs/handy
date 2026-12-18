@@ -30,6 +30,7 @@ REVIEWED_015_RC7 = "d01f4686e27de24b47fb1c300b55b0fae9367794"
 REVIEWED_015_RC8 = "50259b0c21196b5fe7254b344d74e54652e29d0b"
 REVIEWED_015_RC9 = "08b897e55afd3f2f39945bca4f0f6354eff9b4d5"
 REVIEWED_015_RC12 = "e8ab61529d2b3f30c4935dd78e5d3ac99add130c"
+REVIEWED_015_RC14 = "4d6f3934031f105015af72b80d3a16eee0f204f2"
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
@@ -126,10 +127,12 @@ def main():
                            help="check Windows 0.15 RC 9 signed visits, per-side keys and lock status")
     candidate.add_argument("--rc15-12", action="store_true",
                            help="check Windows 0.15 RC 12 desktop pause, input fences and signed visits")
+    candidate.add_argument("--rc15-14", action="store_true",
+                           help="check Windows 0.15 RC 14 disconnects, busy reasons and protected Mac desktop")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "both"), const="both",
-                        help="test two isolated TLS desktops with the chosen viewer and --rc15 --rc15-12")
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "both"), const="both",
+                        help="test isolated TLS desktops with the chosen viewer and Windows RC 12 or 14")
     parser.add_argument("--input-only", action="store_true",
                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
@@ -141,8 +144,9 @@ def main():
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
-    if args.sessions_only and (not args.rc15 or not args.rc15_12 or args.input_only):
-        parser.error("--sessions-only requires --rc15 --rc15-12 without --input-only")
+    pause_peer = args.rc15_12 or args.rc15_14
+    if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
+        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 without --input-only")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -160,12 +164,12 @@ def main():
     mobile = args.rc15_mobile or args.rc14_mobile
     link = args.rc14_link or args.rc15_link
     rc15 = args.rc15 or args.rc15_mobile is not None or args.rc15_link or bool(film)
-    modern = args.rc15_9 or args.rc15_12
+    modern = args.rc15_9 or pause_peer
     guests = args.rc15_7 or args.rc15_8 or modern
     names = args.rc15_6 or guests
     if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
                           or film[1] not in ("auto", "view")):
-        parser.error("--pc-names requires a reviewed RC 6–9 or RC 12 and --rc15-video-mobile LAB auto|view --prepared-motion")
+        parser.error("--pc-names requires a reviewed RC 6–9, 12 or 14 and --rc15-video-mobile LAB auto|view --prepared-motion")
     if args.source_cadence and (not args.rc15_8 or not args.rc15_video_mobile or not args.prepared_motion
                                 or film[1] not in ("auto", "view")):
         parser.error("--source-cadence requires --rc15-8 --rc15-video-mobile LAB auto|view --prepared-motion")
@@ -180,7 +184,8 @@ def main():
     for flag in ("HANDY_PC_SPLIT_FIXTURE", "HANDY_PC_STYLED_FIXTURE", "HANDY_PC_LOCAL_FILES_FIXTURE",
                  "HANDY_PC_REGIONS_FIXTURE", "HANDY_PC_HINTS_FIXTURE", "HANDY_PC_CLIENT_KIND",
                  "HANDY_NAMES_ROLE", "HANDY_NAMES_HOST_DIR", "HANDY_DEVICE_NAMES_FIXTURE",
-                 "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE", "HANDY_PC_RC12_FIXTURE"):
+                 "HANDY_GUEST_FIXTURE", "HANDY_GUEST_ROLE", "HANDY_PC_RC9_FIXTURE", "HANDY_PC_RC12_FIXTURE",
+                 "HANDY_PC_RC14_FIXTURE", "HANDY_TABS_HOST", "HANDY_TABS_VIEWER", "HANDY_LOCK_HOST"):
         os.environ.pop(flag, None)
     if styled:
         reviewed = REVIEWED_013_RC2 if args.rc2 else REVIEWED_013
@@ -211,8 +216,10 @@ def main():
             reviewed = REVIEWED_015_RC8
         elif args.rc15_9:
             reviewed = REVIEWED_015_RC9
-        elif args.rc15_12:
-            reviewed = REVIEWED_015_RC12
+        elif pause_peer:
+            reviewed = REVIEWED_015_RC14 if args.rc15_14 else REVIEWED_015_RC12
+            if args.rc15_14:
+                os.environ["HANDY_PC_RC14_FIXTURE"] = "1"
             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
         elif args.pc_phase is not None:
             reviewed = REVIEWED_015_DISPLAY_PHASE
@@ -377,10 +384,12 @@ def main():
                 cases.extend(["scripts/test_apple_diagnostics.py::test_two_way_saved_apple_pairing",
                               "scripts/test_apple_diagnostics.py::test_guest_selected_key",
                               "scripts/test_apple_diagnostics.py::test_guest_entry[clipboard]"])
-        if args.rc15_12 and mobile is None and not args.input_only:
+        if pause_peer and mobile is None and not args.input_only:
             sessions = ["scripts/test_apple_multisession.py"]
             if args.sessions_only in ("swift", "windows"):
                 sessions += ["-k", f"test_{args.sessions_only}_switches"]
+            elif args.sessions_only == "lock":
+                sessions += ["-k", "test_windows_locked"]
             cases = sessions if args.sessions_only else cases + sessions
         scratch = peer / "test-data"
         if scratch.exists() or scratch.is_symlink():
