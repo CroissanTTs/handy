@@ -1184,7 +1184,16 @@ struct MacEntryCheck {
         guard !tray.tuck(), tray.state == .review, window.shows == 1, window.hides == 1, !tray.tucked,
               listener.decisions == 0 else { throw Failure("Review was hidden or approved from the menu") }
         first.event(.authorized)
+        first.onDesktopConflict(.transfer)
+        guard session.lastRefusal?.reason == .transfer, tray.state == .waiting else {
+            throw Failure("A transfer refusal changed reception or lost its reason")
+        }
         first.event(.sharing)
+        guard session.lastRefusal == nil else { throw Failure("New desktop showed an old refusal") }
+        first.onDesktopConflict(.paused)
+        guard session.lastRefusal?.detail.contains("后台") == true else { throw Failure("Missing paused desktop explanation") }
+        session.dismissRefusal()
+        guard session.lastRefusal == nil else { throw Failure("Could not dismiss refusal") }
         guard tray.state == .sharing else { throw Failure("Status did not reflect active sharing") }
         first.event(.disconnected)
         guard tray.state == .waiting else { throw Failure("Menu did not return to waiting") }
@@ -1193,6 +1202,8 @@ struct MacEntryCheck {
         session.start(synthetic: true)
         stop()
         first.event(.failed)
+        first.onDesktopConflict(.active)
+        guard session.lastRefusal == nil else { throw Failure("Stale listener published a refusal") }
         guard tray.state == .synthetic, listener.stops == 1 else { throw Failure("Stale menu stopped the next listener") }
         tray.stop?()
         guard tray.state == .off, listener.stops == 2 else { throw Failure("Synthetic stop") }

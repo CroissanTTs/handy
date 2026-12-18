@@ -1,5 +1,9 @@
 # iPhone、iPad 连接 Mac 的验收对照
 
+### 构建 60 的连接切换
+
+选择 [iPhone 60 连接 Mac 60](collaboration/handy-device-check.html#apple60-phone)、[iPad 60 连接 Mac 60](collaboration/handy-device-check.html#apple60-pad) 或对应的混合版本。关闭当前桌面后立即重连，旧设备彻底退出时再换设备。保留桌面标签时分别测试前台、后台和仅键鼠三种占用。新控制端要能区分提示，原连接须保留。主动停止、撤销授权和锁屏优先。继续下方多设备、文件和性能检查，按本次实际版本记录。
+
 ### 构建 59 的多设备和文件
 
 在 [iPad 连接 Mac](collaboration/handy-device-check.html#apple59-pad)、[iPhone 连接 Mac](collaboration/handy-device-check.html#apple59-phone)、[iPad 连接 Windows](collaboration/handy-device-check.html#apple59-padpc) 或 [iPhone 连接 Windows](collaboration/handy-device-check.html#apple59-phonepc) 按实际构建记录。若设备保留旧安装，请使用 [iPad 55 连接 Mac 59](collaboration/handy-device-check.html#apple55mac59-pad) 或 [iPad 59 连接 Mac 58](collaboration/handy-device-check.html#apple59mac58-pad) 等对应组合。

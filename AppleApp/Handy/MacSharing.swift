@@ -134,6 +134,7 @@ struct MacHostSetup {
     let deviceKind: PCDeviceKind?
     let recognized: MacReceiver.Recognition
     var onDisplayPause: (Bool) -> Void = { _ in }
+    var onDesktopConflict: (PCDesktopConflict) -> Void = { _ in }
     let capture: MacReceiver.Capture
     let input: MacReceiver.Input
     let event: (MacHostEvent) -> Void
@@ -147,7 +148,25 @@ struct MacHostSetup {
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
                                readCursor: readCursor, cadence: cadence, deviceKind: deviceKind, recognized: recognized,
                                deviceNames: deviceKind == nil ? nil : Devices.directory, pairings: book,
-                               onDisplayPause: onDisplayPause, capture: capture, input: input, event: event)
+                               onDisplayPause: onDisplayPause, onDesktopConflict: onDesktopConflict,
+                               capture: capture, input: input, event: event)
+    }
+}
+
+struct MacConnectionRefusal {
+    let reason: PCDesktopConflict
+    let time = Date()
+
+    var detail: String {
+        switch reason {
+        case .active: return "当时已有桌面正在使用。可以切回原窗口，或先断开原桌面。"
+        case .paused: return "当时有桌面在后台保持连接。请在原设备切回或关闭标签。"
+        case .controller: return "当时已有设备使用键鼠。请先结束原来的仅控制会话。"
+        case .approval: return "当时正在核对另一个连接请求。处理后可以重试。"
+        case .temporary: return "当时有临时授权。结束临时连接后可以重试。"
+        case .transfer: return "当时另一台设备正在传输文件。传输完成后可以重试。"
+        case .transition: return "当时原连接正在建立或释放。稍后可以重试，无需重新配对。"
+        }
     }
 }
 
@@ -156,6 +175,9 @@ struct MacHostSetup {
 final class MacSharingSession: ObservableObject {
     @Published private(set) var receiver: (any MacListener)?
     @Published private(set) var listening = false
+    @Published private(set) var lastRefusal: MacConnectionRefusal?
+
+    func dismissRefusal() { lastRefusal = nil }
     @Published private(set) var systemAccess = MacSharingPermissions()
     @Published var showInvitation = false
     let announcement = NearbyAnnouncement()
@@ -542,6 +564,9 @@ final class MacSharingSession: ObservableObject {
                 if paused { self.stopFeed() }
                 self.note = paused ? "控制端已切换设备，暂停发送画面" :
                     (synthetic ? "正在发送测试图" : (self.canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕"))
+            }, onDesktopConflict: { [weak self] reason in
+                guard let self, !synthetic, self.listenerID == generation, self.receiver != nil else { return }
+                self.lastRefusal = MacConnectionRefusal(reason: reason)
             }, capture: { [weak self] in
                 guard let self else { throw CancellationError() }
                 if synthetic { return try self.pattern.capture() }
@@ -583,6 +608,7 @@ final class MacSharingSession: ObservableObject {
                     self.pairingNotice = nil
                     self.paired = self.receiver?.pairings?.peers ?? []
                 case .sharing:
+                    self.lastRefusal = nil
                     self.streaming = true
                     if !synthetic {
                         self.captureSession = UUID()
@@ -590,6 +616,7 @@ final class MacSharingSession: ObservableObject {
                     }
                     self.note = synthetic ? "正在发送测试图" : (self.canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕")
                 case .controlling(let width, let height):
+                    self.lastRefusal = nil
                     self.streaming = true
                     if !synthetic {
                         self.captureSession = nil
@@ -666,6 +693,7 @@ final class MacSharingSession: ObservableObject {
         showInvitation = false
         announcement.stop()
         listening = false
+        lastRefusal = nil
         receiver?.stop()
         receiver = nil
         listenerID = nil
@@ -1323,6 +1351,19 @@ private struct ActiveSharing: View {
                             }
                         }.accessibilityIdentifier("share.temporary")
                     }
+                }
+            }
+            if let item = sharing.lastRefusal {
+                Section {
+                    HStack {
+                        Label("上次未能接入", systemImage: "info.circle")
+                        Text(item.time, style: .time).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("知道了", action: sharing.dismissRefusal)
+                            .accessibilityIdentifier("share.clearRefusal")
+                    }
+                    Text(item.detail).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("share.refusalReason")
                 }
             }
             if let scope = sharing.temporaryAccess {

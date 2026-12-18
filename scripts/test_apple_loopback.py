@@ -1819,7 +1819,18 @@ def test_windows_approval_and_lock(tmp_path, monkeypatch):
             with display(resumed) as main:
                 ready = configure(main, control=False)
                 assert not {"input", "input-v1"}.intersection(ready["capabilities"])
-                main.send(dict(type="stop"))
+                # Separate sockets can deliver the authenticated reconnect
+                # before the previous stop reaches the receiver.
+                returning = peer()
+                returning.prepare(lambda _: pytest.fail("unexpected handoff review"))
+                with display(returning) as replacement:
+                    time.sleep(.08)
+                    main.send(dict(type="stop"))
+                    next_ready = configure(replacement)
+                    assert "input-v1" in next_ready["capabilities"]
+                    with returning.connect_input(replacement.nonce):
+                        replacement.send(dict(type="stop"))
+                returning.cancel()
             (tmp_path / "lock").touch()
             wait("locked")
             with display(peer()) as locked, pytest.raises(HostLocked):

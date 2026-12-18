@@ -2,6 +2,12 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## 构建 60 的断开与接入
+
+断开后立即重连，如果已验证设备的新连接先于原连接的结束消息到达，Mac 会给原连接最多约 400 毫秒自行结束。空闲时直接处理。接收端在「共享本机」显示最近一次受阻的时间和原因。成功接入、关闭接收或点击「知道了」会清除。不会自动挤掉已有连接，也不需要为占用重新配对。其他平台版本差异见 [A-030](collaboration/apple-windows-controls.md#a-030--windows-再连接-mac-时的占用提示)。
+
+系统共享菜单由 [macOS 的 ScreenCaptureKit](https://developer.apple.com/videos/play/wwdc2023/10136/) 管理。收起 Handy 窗口仍保留已获准的共享，无法通过 Handy 把系统菜单切换成圆点。等待连接或单独使用键鼠时不采集屏幕。桌面断开，或者支持暂停的控制端切走后，Handy 停止该桌面的屏幕采集。屏幕采集配置不包含系统音频。
+
 ## 构建 59 的多设备操作
 
 - **Mac**　在远控窗口顶端点「设备」或按 ⌘T，原连接留在标签栏。选择另一台电脑开始控制。点标签切换，点标签上的 × 只断开这一台。⇧⌘[ 和 ⇧⌘] 依次切换上一台、下一台。在设备页按 ⌘T 可添加电脑。

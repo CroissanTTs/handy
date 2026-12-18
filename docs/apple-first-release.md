@@ -1,6 +1,10 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 59，Windows 为 0.15 RC 9，Android 为 0.15 RC 5。保留 Android 0.15 RC 2 至 RC 4 和 Windows 0.15 RC 1 至 RC 8、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 60，Windows 为 0.15 RC 9，Android 为 0.15 RC 5。保留 Android 0.15 RC 2 至 RC 4 和 Windows 0.15 RC 1 至 RC 8、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## 构建 60 的连接切换与占用
+
+本版包含构建 59 的多设备、文件和窗口改动。入口见 [Windows 控制 Mac 60](collaboration/handy-device-check.html#apple60-pcmac)、[移动 55 连接 Mac 60](collaboration/handy-device-check.html#apple55mac60-pad) 和 [双方构建 60](collaboration/handy-device-check.html#apple60-pad)。先确认测试设备和授权，再断开并立即重连。另一台设备保持连接时，应在「共享本机」看到拒绝的时间与具体原因，不中断原桌面。更换控制设备前先结束原桌面。保留在后台的桌面仍持有会话。
 
 ## 构建 59 复测入口
 

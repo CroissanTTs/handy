@@ -828,6 +828,10 @@ public final class PCSession {
             if value.code == -3 && value.reason?.value == "host_locked" && stage == .ready {
                 return finish("Mac 已锁定，请在 Mac 解锁后连接", .busy)
             }
+            if value.code == -3, stage == .ready, let raw = value.reason?.value,
+               let conflict = PCDesktopConflict(rawValue: raw) {
+                return finish(conflict.explanation, conflict == .transition ? .busy : .terminal)
+            }
             if value.code == -2 && value.reason?.value == "pairing_required" {
                 return finish("这台 Mac 未保存当前设备的配对，请重新请求授权", .pairingRequired)
             }

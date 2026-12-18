@@ -81,6 +81,7 @@ final class MacPairingTests: XCTestCase {
         var unlinked = 0
         var captures = 0
         var pauseChanges: [Bool] = []
+        var conflicts: [PCDesktopConflict] = []
         var incoming = [PCInput]()
 
         init() throws {
@@ -100,6 +101,7 @@ final class MacPairingTests: XCTestCase {
                 deviceFiles: device, fileWrite: writable, allowDisplay: display, allowInput: input,
                 clipboard: board, controllerSize: { (128, 64) },
                 pairings: book, allowDisplayPause: pause, onDisplayPause: { [weak self] in self?.pauseChanges.append($0) },
+                onDesktopConflict: { [weak self] in self?.conflicts.append($0) },
                 capture: { [unowned self] in
                     captures += 1
                     return try pattern.capture()
@@ -201,6 +203,163 @@ final class MacPairingTests: XCTestCase {
             link.cancel()
             try await waitUntil { self.unlinked > before }
         }
+    }
+
+    @MainActor
+    func testFastReturnLetsPreviousOwnerFinishWithoutClosingTheListener() async throws {
+        let host = try Host(), first = Host.Key(), second = Host.Key()
+        defer { host.receiver?.stop() }
+        try await host.listen()
+        try await host.pair(first)
+        try await host.pair(second)
+        // A fresh signed hello can reach the receiver before the old display's
+        // stop or TCP FIN. Do not require another manual connect or approval.
+        for (current, next, explicit) in [(first, first, true), (first, second, false)] {
+            let (owner, old, _) = try await host.prove(current, .desktop)
+            defer { owner.cancel() }
+            try await old.send(PCMode.control.configuration())
+            let start = try await host.read(old)
+            XCTAssertEqual(start["type"] as? String, "ready")
+            let (new, stream, _) = try await host.prove(next, .splitDesktop)
+            defer { new.cancel() }
+            try await stream.send(PCMode.desktop.configuration(split: true))
+            let before = host.unlinked
+            try await Task.sleep(for: .milliseconds(80))
+            XCTAssertEqual(host.unlinked, before, "Connecting must not evict a live owner")
+            if explicit { try await old.message(["type": "stop"]) } else { owner.cancel() }
+            let reply = try await host.read(stream)
+            try await host.waitUntil { host.unlinked > before }
+            guard reply["type"] as? String == "ready" else {
+                XCTFail("Fast return rejected with \(reply["code"] as? Int ?? 0)")
+                continue
+            }
+            let oldCount = host.unlinked
+            new.cancel()
+            try await host.waitUntil { host.unlinked > oldCount }
+        }
+        XCTAssertEqual(host.receiver.pairings?.peers.count, 2)
+    }
+
+    @MainActor
+    func testBusyReasonRequiresARecognizedPeerAndNeverEvictsTheOwner() async throws {
+        let host = try Host(), owner = Host.Key(), other = Host.Key()
+        defer { host.receiver?.stop() }
+        try await host.listen(device: true)
+        try await host.pair(other)
+        try await host.pair(owner)
+        func expect(_ key: Host.Key, code: Int = -3, reason: String) async throws {
+            let (link, stream, _) = try await host.prove(key, .splitDesktop)
+            defer { link.cancel() }
+            let answer = try await host.read(stream)
+            XCTAssertEqual(answer["code"] as? Int, code)
+            XCTAssertEqual(answer["reason"] as? String, reason)
+            XCTAssertEqual(Set(answer.keys), ["type", "code", "reason"])
+        }
+        let (link, control, _) = try await host.prove(owner, .desktop)
+        defer { link.cancel() }
+        try await expect(Host.Key(), code: -2, reason: "pairing_required")
+        try await expect(other, reason: "desktop_transition")
+        try await control.send(PCMode.control.configuration())
+        let ready = try await host.read(control)
+        XCTAssertEqual(ready["type"] as? String, "ready")
+        try await expect(other, reason: "controller_active")
+        let before = host.unlinked
+        try await control.message(["type": "stop"])
+        try await host.waitUntil { host.unlinked > before }
+        let (file, stream, _) = try await host.prove(owner, .fileBrowser)
+        defer { file.cancel() }
+        let files = try await host.read(stream)
+        XCTAssertEqual(files["type"] as? String, "files")
+        try await expect(other, reason: "transfer_active")
+        XCTAssertEqual(host.fileSessions, 1)
+        file.cancel()
+        try await host.waitUntil { host.fileSessions == 0 }
+        // An unused invitation can outlive the pairing socket.
+        try await host.pair(Host.Key(), temporary: .files)
+        try await expect(other, reason: "temporary_access")
+        XCTAssertEqual(host.receiver.temporaryAccess, .files)
+        host.receiver.endTemporaryAccess()
+        try await host.access(other, input: true, files: true)
+    }
+
+    @MainActor
+    func testActiveAndPausedTabsHaveDifferentRefusalsAndKeepTheirSocket() async throws {
+        let host = try Host(), viewer = Host.Key()
+        try await host.listen(input: false)
+        defer { host.receiver.stop() }
+        try await host.pair(viewer)
+        let port = try XCTUnwrap(host.port?.rawValue)
+        var frames = 0
+        let current = PCConnection(host: "127.0.0.1", port: port, pin: host.identity.fingerprint, identity: viewer,
+                                   mode: .view, pair: false, validateBinding: { true }) { event in
+            if case .frame = event { frames += 1 }
+        }
+        defer { current.stop() }
+        current.start()
+        try await host.waitUntil { frames > 0 }
+        let ends = host.unlinked
+        for reason in [PCDesktopConflict.active, .paused] {
+            if reason == .paused {
+                current.enterBackground()
+                try await host.waitUntil { host.pauseChanges == [true] }
+            }
+            var ended: String?
+            let second = PCConnection(host: "127.0.0.1", port: port, pin: host.identity.fingerprint,
+                                      identity: viewer, mode: .view, pair: false) {
+                switch $0 {
+                case .closed(let text): ended = text
+                case .reconnecting, .check, .paired, .frame: XCTFail("A refusal opened another session")
+                default: break
+                }
+            }
+            defer { second.stop() }
+            second.start()
+            try await host.waitUntil { ended != nil }
+            XCTAssertEqual(ended, reason.explanation)
+            XCTAssertEqual(host.conflicts.last, reason)
+            XCTAssertEqual(host.unlinked, ends)
+        }
+        let before = frames
+        current.enterForeground()
+        try await host.waitUntil { frames > before && host.pauseChanges == [true, false] }
+        XCTAssertEqual(host.unlinked, ends)
+        XCTAssertEqual(host.conflicts, [.active, .paused])
+    }
+
+    @MainActor
+    func testPendingReviewAndRevocationWinDuringHandoff() async throws {
+        let host = try Host(), current = Host.Key(), next = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(next)
+        try await host.pair(current)
+        host.pending = nil
+        let (request, decision, _) = try await host.prove(Host.Key(), .pair)
+        defer { request.cancel() }
+        try await host.waitUntil { host.pending != nil }
+        try await host.access(current, error: -3)
+        XCTAssertEqual(host.conflicts, [.approval])
+        let id = try XCTUnwrap(host.pending?.0)
+        let closed = host.unlinked
+        host.receiver.decide(id, allow: false)
+        let rejection = try await host.read(decision)
+        XCTAssertEqual(rejection["type"] as? String, "denied")
+        try await host.waitUntil { host.unlinked > closed }
+        let (link, old, _) = try await host.prove(current, .desktop)
+        defer { link.cancel() }
+        try await old.send(PCMode.control.configuration())
+        let owner = try await host.read(old)
+        XCTAssertEqual(owner["type"] as? String, "ready")
+        let (candidate, stream, _) = try await host.prove(next, .desktop)
+        defer { candidate.cancel() }
+        try await Task.sleep(for: .milliseconds(80))
+        try host.receiver.forget(next.publicKey.rawRepresentation.hex)
+        try await old.message(["type": "stop"])
+        let result = try await host.read(stream)
+        XCTAssertEqual(result["code"] as? Int, -2)
+        XCTAssertEqual(result["reason"] as? String, "pairing_required")
+        XCTAssertEqual(host.conflicts, [.approval])
+        try await host.access(current)
     }
 
     @MainActor

@@ -74,6 +74,7 @@ public final class MacReceiver {
     private var ownership = MacInputOwnership()
     private let allowDisplayPause: Bool
     private let onDisplayPause: (Bool) -> Void
+    private let onDesktopConflict: (PCDesktopConflict) -> Void
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
         clipboard: clipboard != nil, cadence: cadence,
@@ -103,6 +104,7 @@ public final class MacReceiver {
                 deviceKind: PCDeviceKind? = nil, recognized: Recognition? = nil,
                 deviceNames: PCDeviceNames? = nil, pairings: MacPairings? = nil,
                 allowDisplayPause: Bool = true, onDisplayPause: @escaping (Bool) -> Void = { _ in },
+                onDesktopConflict: @escaping (PCDesktopConflict) -> Void = { _ in },
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
         guard allowDisplay || (allowInput && controllerSize != nil) || sharedFolder != nil || deviceFiles else {
@@ -110,6 +112,7 @@ public final class MacReceiver {
         }
         self.allowDisplayPause = allowDisplayPause
         self.onDisplayPause = onDisplayPause
+        self.onDesktopConflict = onDesktopConflict
         if sharedFolder != nil || deviceFiles {
             shared = try MacFileShare(folder: sharedFolder, device: deviceFiles, writable: fileWrite ?? !deviceFiles)
         } else { shared = nil }
@@ -249,6 +252,15 @@ public final class MacReceiver {
                   PCTransport.validHintChannel(proof.codec, selected: PCTransport.selected(link))
             else { throw TransferError.permission }
             guard !stopped, !Task.isCancelled else { return }
+            let desktop = proof.codec == .desktop || proof.codec == .splitDesktop
+            if desktop, lockedKeys == nil, temporaryAccess == nil, !PCProof.isVisitor(proof.name),
+               proof.key != controllerKey, proof.key == allowed || pairings?.peer(proof.key) != nil,
+               primary.active != nil || (proof.key != allowed && fileSessions > 0) {
+                try await waitForRelease(of: primary.active, key: proof.key)
+                // Recheck all authority after yielding. A new owner, lock,
+                // revoke, temporary invitation or cancellation takes priority.
+                guard !stopped, !Task.isCancelled, case .ready = link.state else { return }
+            }
             if let lockedKeys {
                 guard !PCProof.isVisitor(proof.name),
                       proof.codec == .desktop || proof.codec == .splitDesktop,
@@ -293,18 +305,15 @@ public final class MacReceiver {
             } else if proof.key == controllerKey, let companion, invited === companion {
                 guard proof.codec == .desktop else { throw TransferError.permission }
                 guard companionSize() != nil else { return try await channel.message(["type": "error", "code": -6]) }
-                guard companion.active == nil else { return try await channel.message(["type": "error", "code": -3]) }
+                guard companion.active == nil else { return try await refuseBusy(channel, peer: companion) }
                 companion.begin(link, exchange: exchange(link, key: proof.key, secondary: true))
             } else {
-                let desktop = proof.codec == .desktop || proof.codec == .splitDesktop
                 // Only a fresh signature can restore a saved grant. Intersect
                 // each permission with this listener. Never substitute a newly
                 // selected folder for the device-file permission.
                 if proof.key != allowed, let saved = pairings?.peer(proof.key),
                    desktop || (proof.codec == .fileBrowser && saved.deviceFiles && shared?.device == true) {
-                    guard canChangePrimary else {
-                        return try await channel.message(["type": "error", "code": -3])
-                    }
+                    guard canChangePrimary else { return try await refuseBusy(channel, desktop: desktop) }
                     let screen = saved.display && allowDisplay
                     let input = saved.input && allowInput
                     if desktop && (!(screen || input) || (proof.codec == .splitDesktop && !screen)) {
@@ -377,7 +386,7 @@ public final class MacReceiver {
                         throw TransferError.permission
                     }
                 }
-                guard primary.active == nil else { return try await channel.message(["type": "error", "code": -3]) }
+                guard primary.active == nil else { return try await refuseBusy(channel) }
                 primary.configureAccess(display: admission.display, input: admission.input,
                                         files: admission.files?.legacy == true,
                                         fileBrowser: admission.files != nil,
@@ -398,6 +407,30 @@ public final class MacReceiver {
             guard let self, !self.stopped else { return false }
             return (secondary ? self.controllerKey : self.allowed) == key
         }, observed: { [weak self] kind in self?.recognized?(key, kind, secondary) })
+    }
+
+    /// A new TLS connection can overtake stop/FIN on the old display or
+    /// input connection. Give a known peer a bounded handoff window without
+    /// taking any authorization snapshots across the suspension.
+    private func waitForRelease(of previous: NWConnection?, key: String) async throws {
+        for delay in [20, 60, 120, 200] {
+            try Task.checkCancellation()
+            guard !stopped, lockedKeys == nil, primary.active === previous,
+                  primary.review == nil, temporaryAccess == nil,
+                  previous != nil || (key != allowed && fileSessions > 0) else { return }
+            try await Task.sleep(for: .milliseconds(delay))
+        }
+    }
+
+    private func refuseBusy(_ channel: PCStream, desktop: Bool = true, peer: MacPeer? = nil) async throws {
+        guard desktop else { return try await channel.message(["type": "error", "code": -3]) }
+        let reason: PCDesktopConflict
+        if let conflict = (peer ?? primary).conflict { reason = conflict }
+        else if temporaryAccess != nil { reason = .temporary }
+        else if fileSessions > 0 { reason = .transfer }
+        else { reason = .transition }
+        onDesktopConflict(reason)
+        try await channel.message(["type": "error", "code": -3, "reason": reason.rawValue])
     }
 
     private var canChangePrimary: Bool {
@@ -762,6 +795,16 @@ private final class MacPeer {
 
     var displayedSize: (Int, Int)? {
         stage == .stream && resize == .idle && metrics.firstAckMS != nil ? geometry : nil
+    }
+
+    var conflict: PCDesktopConflict? {
+        guard active != nil else { return nil }
+        switch stage {
+        case .review: return .approval
+        case .config, .closing: return .transition
+        case .stream: return displayPaused ? .paused : .active
+        case .controller: return .controller
+        }
     }
 
     var review: (UUID, String)? { stage == .review ? pending : nil }

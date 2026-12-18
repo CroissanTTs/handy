@@ -2,6 +2,30 @@ import Foundation
 import Network
 import Security
 
+/// Optional, privacy-preserving detail on a signed desktop refusal. An
+/// unknown value is treated like a legacy -3, never a request to re-pair.
+public enum PCDesktopConflict: String, Sendable {
+    case active = "desktop_active"
+    case paused = "desktop_paused"
+    case controller = "controller_active"
+    case approval = "approval_pending"
+    case temporary = "temporary_access"
+    case transfer = "transfer_active"
+    case transition = "desktop_transition"
+
+    var explanation: String {
+        switch self {
+        case .active: return "已有桌面正在使用，请切回原窗口或先断开该桌面"
+        case .paused: return "已有桌面在后台保持连接，请切回或关闭原标签"
+        case .controller: return "已有键鼠连接，请先断开原来的仅控制会话"
+        case .approval: return "对方正在核对连接请求，请稍后重试"
+        case .temporary: return "对方仍有临时访问，请先结束临时连接"
+        case .transfer: return "另一台设备正在传输文件，请在传输结束后重试"
+        case .transition: return "原连接正在建立或释放，请稍后重试"
+        }
+    }
+}
+
 /// A protocol refusal or deliberate disconnect must never be inferred from localized UI strings.
 enum PCEndCause {
     case network, busy, terminal, pairingRequired

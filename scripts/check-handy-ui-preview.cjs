@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"59")
+  assert.equal(await page.inputValue("#build"),"60")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
@@ -538,7 +538,12 @@ async function run(){
   const row57=id=>page.locator('[data-id="'+id+'"]')
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
+    await pair('60',route)
+    assert.equal(await page.inputValue('#suite'),'rc9')
+    for(const item of ['handoff60','capture60'])
+      assert.equal(await row57(item).count(),Number(['phone','pad','pcmac','androidmac'].includes(route)))
     await pair('59',route)
+    assert.equal(await row57('handoff60').count(),0)
     assert.equal(await page.inputValue('#suite'),'rc9')
     assert.equal(await row57('tabs59').count(),Number(appleViewer))
     assert.equal(await row57('files59').count(),Number(appleViewer))
@@ -558,6 +563,18 @@ async function run(){
     if(route.startsWith('android'))assert((await page.inputValue('#note')).includes('Android 0.15 RC 5'))
     assert.equal(await row57('overlap58').count(),Number(appleViewer))
     if(appleViewer)assert((await row57('overlap58').innerText()).includes(route.endsWith('pc')?'右 Win':'右 ⌘'))
+  }
+  await pair('60','pcmac')
+  await choose('handoff60','pass')
+  await pair('59','pcmac')
+  assert.equal(await row57('handoff60').count(),0)
+  await pair('60','pcmac')
+  await page.reload()
+  assert.equal(await selectedStep('handoff60'),'pass')
+  for(const b of ['55mac60','58mac60','59mac60','60mac59','60mac58']){
+    await pair(b,'pad')
+    assert.equal(await row57('handoff60').count(),Number(b.endsWith('60')))
+    assert.equal(await row57('pause59').count(),Number(b==='59mac60'||b==='60mac59'))
   }
   await pair('59mac58','pad')
   assert.equal(await row57('legacy59').count(),1)

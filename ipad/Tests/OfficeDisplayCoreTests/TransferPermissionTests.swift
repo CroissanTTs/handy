@@ -2001,6 +2001,33 @@ final class TransferPermissionTests: XCTestCase {
         XCTAssertEqual(captures, 4)
     }
 
+    func testImmediateExitDuringFirstCaptureStopsAndStaysIdle() async throws {
+        let started = expectation(description: "First screen sample requested")
+        let stopped = expectation(description: "Unfinished first sample cancelled")
+        var captures = 0
+        let (receiver, _, key, port, pin) = try await fixture(folder: nil, display: true, capture: {
+            captures += 1
+            started.fulfill()
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch is CancellationError { stopped.fulfill(); throw CancellationError() }
+            XCTFail("A disconnected viewer kept the first sample alive")
+            return try MacTestPicture.sample(captures)
+        })
+        defer { receiver.stop() }
+        XCTAssertEqual(captures, 0)
+        let stream = try await channel(.desktop, key: key, port: port, pin: pin)
+        defer { stream.link.cancel() }
+        XCTAssertEqual(captures, 0)
+        try await stream.send(OfficeWire.displayConfiguration(rateKbps: 4096))
+        await fulfillment(of: [started], timeout: 2)
+        // The owner can leave before the first ready, picture or ACK.
+        try await stream.message(["type": "stop"])
+        await fulfillment(of: [stopped], timeout: 2)
+        receiver.displayChanged()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(captures, 1)
+    }
+
     func testAckDuringSuspendedCaptureCannotSpawnAnotherSamplerAndStopCancelsIt() async throws {
         let suspended = expectation(description: "Waiting for the next capture")
         let cancelled = expectation(description: "Stop cancels the live capture")
