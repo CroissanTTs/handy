@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"62")
+  assert.equal(await page.inputValue("#build"),"63")
   assert.equal(await page.inputValue("#suite"),"rc14")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
@@ -539,9 +539,14 @@ async function run(){
   const row57=id=>page.locator('[data-id="'+id+'"]')
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
-    await pair('62',route)
-    assert.equal(await page.inputValue('#suite'),'rc14')
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
+    await pair('63',route)
+    assert.equal(await page.inputValue('#suite'),'rc14')
+    for(const item of ['sleep62','lock62','availability62','wake63'])assert.equal(await row57(item).count(),Number(host62))
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 63 overflow '+route)
+    await pair('62',route)
+    assert.equal(await row57('wake63').count(),0)
+    assert.equal(await page.inputValue('#suite'),'rc14')
     for(const item of ['sleep62','lock62','availability62'])assert.equal(await row57(item).count(),Number(host62))
     assert.equal(await row57('lock56').count(),0)
     assert.equal(await row57('pause59').count(),1)
@@ -577,6 +582,18 @@ async function run(){
     assert.equal(await row57('overlap58').count(),Number(appleViewer))
     if(appleViewer)assert((await row57('overlap58').innerText()).includes(route.endsWith('pc')?'右 Win':'右 ⌘'))
   }
+  for(const b of ['55mac63','58mac63','59mac63','60mac63','62mac63','63mac62','63mac60','63mac59','63mac58']){
+    await pair(b,'pad')
+    assert.equal(await row57('wake63').count(),Number(b.endsWith('63')))
+    assert.equal(await row57('lock62').count(),Number(Number(b.slice(-2))>=62))
+  }
+  await pair('63','pcmac')
+  await choose('lock62','pass')
+  await pair('62','pcmac')
+  assert.equal(await selectedStep('lock62'),'pending')
+  await pair('63','pcmac')
+  assert.equal(await selectedStep('lock62'),'pass')
+  await choose('lock62','pending')
   for(const b of ['55mac62','58mac62','59mac62','60mac62','62mac60','62mac59','62mac58']){
     await pair(b,'pad')
     assert.equal(await row57('lock62').count(),Number(b.endsWith('62')))

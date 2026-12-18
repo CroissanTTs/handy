@@ -2,6 +2,14 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## 构建 63 的唤醒恢复
+
+整机睡眠会中断原来的 TCP。启用自动接收时，Handy 会在系统唤醒后尝试重新监听。如果此时钥匙串暂时不可读取，Handy 会依次等待 0.25 秒、0.75 秒和 2 秒，最多再静默尝试三次。每次重试都要核对当前会话和系统权限。机主停止接收、关闭自动接收、再次锁屏或身份不匹配都会终止本轮重试。仍无法读取时，在「共享本机」检查本机授权。
+
+「共享本机」也会识别监听刚就绪时已经发生的熄屏或锁屏。之后首次建立的桌面连接会显示为「有新桌面接入」。可用 `nice -n 19 bash scripts/check-mac-entry.sh --receiver` 隔离复测通知顺序、钥匙串延迟和取消条件。检查使用临时偏好和模拟的权限与钥匙串结果，不会锁定电脑。
+
+另用 `nice -n 19 bash scripts/check-mac-entry.sh --console` 检查接收端和控制端之间的 TLS 连接。脚本只在本机回环地址开启临时端口，使用临时身份和固定测试画面。分别模拟启动时熄屏、启动时锁屏、连接期间锁屏、接入时才检测到锁屏，以及控制端切到后台后解锁。最后一项还会模拟钥匙串暂不可用，验证切回前没有新画面。每次都要收到等待画面，恢复后确认新画面与输入，期间不能重复配对或重新拨号。此检查不操作真实锁屏和桌面。
+
 ## 构建 62 的持续接收
 
 在 Mac 上打开「共享本机 → 自动接收与配对 → 防止 Mac 闲置睡眠」。默认在接电和电池供电时都保持接收，电池续航会缩短。可选仅接电源时、仅有连接时或跟随系统。关闭窗口或收起到菜单栏不停止接收。点「停止接收」或退出 Handy 即释放[防止闲置睡眠的活动](https://developer.apple.com/documentation/foundation/processinfo/activityoptions/idlesystemsleepdisabled)。不会修改系统电源、密码或锁屏时间设置。

@@ -417,9 +417,119 @@ struct MacEntryCheck {
         print("Display sleep, protected TCP, revalidation, power changes and user switch passed")
     }
 
+    /// NWListener reports readiness asynchronously. At startup or after a
+    /// wake, the console signal can come first and the keychain can lag.
+    @available(macOS 14, *)
+    private static func checkWakeStartup() throws {
+        let name = "HandyWakeCheck-" + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: name) else { throw Failure("Wake preferences") }
+        defer { prefs.removePersistentDomain(forName: name) }
+        let awake = MacConsoleState.Snapshot(active: true, displayAsleep: false, lockReported: false)
+        let off = MacConsoleState.Snapshot(active: true, displayAsleep: true, lockReported: false)
+        let locked = MacConsoleState.Snapshot(active: true, displayAsleep: true, lockReported: true)
+        var console = awake
+        let tray = MacMenuBar(), listener = TestListener()
+        listener.protects = true
+        listener.reportListeningImmediately = false
+        var reads = 0, denials = 0
+        var changed = false, permission = true
+        let host = MacSharingSession(preferences: prefs, inspectConsole: { console }, reloadPairings: {
+            try MacPairings(host: $0, data: nil) { _, _ in throw Failure("Unexpected write") }
+        }, checkPermissions: { MacSharingPermissions(screen: permission, input: true) }) { setup in
+            reads += 1
+            guard setup.automatic else { throw Failure("Interactive wake") }
+            if changed { throw Devices.Failure.changed }
+            if denials > 0 { denials -= 1; throw Devices.Failure.keychain }
+            listener.setup = setup
+            return listener
+        }
+        defer { host.stop() }
+        var issues = [String]()
+        for state in [off, locked] {
+            console = state
+            if host.appOwned { host.resume(.sleep) } else { host.launch(in: tray) }
+            host.consoleChanged(.initial, snapshot: state)
+            guard !host.listening, let setup = listener.setup else { throw Failure("No delayed listener") }
+            setup.event(.listening(OfficeWire.port))
+            setup.event(.authorized)
+            setup.event(.sharing)
+            console = awake
+            host.consoleChanged(state.lockReported ? .unlocked : .displayOn, snapshot: awake)
+            guard host.listening, !host.protected, tray.state == .sharing else { throw Failure("No desktop on wake") }
+            if host.lastTransition?.outcome != .joined || host.lastTransition?.locked != state.lockReported {
+                issues.append(state.lockReported ? "Lock before listen miscounted" : "Display off before listen miscounted")
+            }
+            host.suspend(.sleep)
+        }
+        listener.reportListeningImmediately = true
+        let before = reads
+        denials = 1
+        host.resume(.sleep)
+        guard !host.listening else { throw Failure("Denied keychain read ignored") }
+        let deadline = Date().addingTimeInterval(1.5)
+        while !host.listening && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        if !host.listening || reads != before + 2 { issues.append("No quiet retry after wake") }
+        guard issues.isEmpty else { throw Failure(issues.joined(separator: ", ")) }
+
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.4)) }
+        func blockWake() -> Int {
+            host.suspend(.sleep)
+            denials = 1
+            host.resume(.sleep)
+            return reads
+        }
+        let waiting = blockWake()
+        console = locked
+        settle()
+        guard reads == waiting, !host.listening else { throw Failure("Retried through lock") }
+        console = awake
+        host.consoleChanged(.unlocked, snapshot: awake)
+        guard host.listening, reads == waiting + 1 else { throw Failure("Unlock did not reopen receiver") }
+
+        let restricted = blockWake()
+        permission = false
+        settle()
+        guard reads == restricted, host.blockedBy == .screen, !host.listening else { throw Failure("Retried without permission") }
+        permission = true
+        host.checkAfterActivation()
+        guard host.listening else { throw Failure("Permission recovery failed") }
+        let disabled = blockWake()
+        host.automaticReception = false
+        host.automaticReception = true
+        settle()
+        guard reads == disabled, !host.listening else { throw Failure("Re-enabling resurrected a retry") }
+        host.start(synthetic: false, automatic: true)
+        let stopped = blockWake()
+        host.stop()
+        settle()
+        guard reads == stopped, !host.listening else { throw Failure("Stop did not cancel wake") }
+
+        host.start(synthetic: false, automatic: true)
+        host.suspend(.sleep)
+        changed = true
+        let mismatch = reads
+        host.resume(.sleep)
+        settle()
+        guard reads == mismatch + 1, !host.listening else { throw Failure("Retried an identity mismatch") }
+        changed = false
+        host.start(synthetic: false, automatic: true)
+        host.suspend(.sleep)
+        let limited = reads
+        denials = 8
+        host.resume(.sleep)
+        let limit = Date().addingTimeInterval(5)
+        while reads < limited + 4 && Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.04)) }
+        settle()
+        guard reads == limited + 4, !host.listening, host.note.contains("钥匙串授权") else {
+            throw Failure("Wake retry budget exhausted incorrectly")
+        }
+        print("Delayed listener, bounded wake recovery, relock, permission, stop and identity checks passed")
+    }
+
     @available(macOS 14, *)
     private static func checkAppReceiver() throws {
         try checkProtectedReception()
+        try checkWakeStartup()
         let suite = "HandyAppReceiverCheck-" + UUID().uuidString
         guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Receiver preferences") }
         defer { prefs.removePersistentDomain(forName: suite) }

@@ -4,6 +4,10 @@ Apple 构建 59 已对接 [Windows 0.15 RC 9（08b897e）](https://github.com/Cr
 
 ## A-031　Mac 熄屏与锁屏时的已配对桌面
 
+Apple 63 兼容本项的 62 测试流程，协议与任务版本保持不变。新增检查仅涉及 Mac 唤醒后的静默重试和接入记录。已在 Mac 上用 Windows RC 14 的 `Peer` 和 `Desktop` 连接 Apple 63 隔离接收端，临时身份、测试图和模拟系统事件。收到等待画面后前台 16 秒新增媒体 0 字节，切走后 16 秒新增媒体 0 字节。期间模拟系统解锁与首次读取钥匙串失败。切回后收到新画面，再锁定和解锁一次。两个阶段只接受各自恢复后的新输入。此次测量未含网络心跳，也未使用真实 Windows 设备。
+
+[Windows 控制 Mac 63](handy-device-check.html#apple63-pcmac) 和 [Android 控制 Mac 63](handy-device-check.html#apple63-androidmac) 可单独记录整机唤醒。该场景允许新建 TCP，不能与下面的锁屏保活混计。
+
 Apple 62 和 [Windows RC 14 / Android RC 7](https://github.com/CroissanTTs/handy/blob/4d6f3934031f105015af72b80d3a16eee0f204f2/docs/collaboration/windows-apple-rc14.md) 沿用现有协议。显示器熄灭与用户锁屏单独处理。正常连接收到 `ready`、`state` 和画面以后继续确认和保活。主机可能只发送一张静止的等待画面，随后仅做心跳。无需重新配对或按画面内容判定状态。收到明确的 `-3` 时仍按 A-030 处理。
 
 - 仅保存过的公钥、通过本次挑战且允许查看桌面的主设备可进入锁屏等待。真实采集暂停，输入不执行也不排队。临时授权、文件传输、剪贴板、名称交换及第二控制器停止。机主在系统解锁后才能恢复桌面。主机重新读取授权，撤权、范围变化和手动停止优先。

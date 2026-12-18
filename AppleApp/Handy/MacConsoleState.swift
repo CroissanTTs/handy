@@ -24,7 +24,7 @@ struct MacConsoleState {
     private(set) var protected = false
     private(set) var displayAsleep = false
     private(set) var unlockPending = false
-    private var locked = false
+    private(set) var locked = false
 
     mutating func update(_ signal: Signal, _ state: Snapshot) -> Bool {
         displayAsleep = signal == .displayOff || (signal != .displayOn && state.displayAsleep)

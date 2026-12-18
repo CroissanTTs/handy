@@ -1,6 +1,10 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 62，Windows 为 0.15 RC 14，Android 为 0.15 RC 7。保留 Android 0.15 RC 2 至 RC 6 和 Windows 0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 63，Windows 为 0.15 RC 14，Android 为 0.15 RC 7。保留 Android 0.15 RC 2 至 RC 6 和 Windows 0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## 构建 63 的睡眠恢复
+
+沿用构建 62 的熄屏和锁屏流程，另测整机唤醒后是否自动接收。分开记录新建连接和原有连接，机主无需调整密码或电源设置。入口包括 [Windows](collaboration/handy-device-check.html#apple63-pcmac)、[Android](collaboration/handy-device-check.html#apple63-androidmac)、[iPad](collaboration/handy-device-check.html#apple63-pad) 和 [iPhone](collaboration/handy-device-check.html#apple63-phone)。参见[唤醒恢复](apple-prototype.md#构建-63-的唤醒恢复)。
 
 ## 构建 62 的持续接收
 

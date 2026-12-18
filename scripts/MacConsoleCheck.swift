@@ -1,0 +1,182 @@
+import Foundation
+import AppKit
+import CryptoKit
+@testable import OfficeDisplayCore
+
+// App-owned host plus PCConnection on an ephemeral loopback port. Only
+// the host's console snapshots, storage, permissions, picture, input and
+// power effects are simulated. Neither side uses the owner's device data.
+@main
+@MainActor
+struct MacConsoleCheck {
+    enum Failure: Error { case fixture, loopback, timeout, privateSource, unsafe, mismatch }
+
+    enum Mode: String, CaseIterable { case launchOff, launchLocked, retain, detectLater, backgroundUnlock }
+
+    @available(macOS 14, *)
+    static func run(_ mode: Mode) async throws {
+        typealias Snapshot = MacConsoleState.Snapshot
+        let awake = Snapshot(active: true, displayAsleep: false, lockReported: false)
+        let asleep = Snapshot(active: true, displayAsleep: true, lockReported: false)
+        let restricted = Snapshot(active: true, displayAsleep: true, lockReported: true)
+        var console: Snapshot
+        switch mode {
+        case .launchOff: console = asleep
+        case .launchLocked, .backgroundUnlock: console = restricted
+        case .retain, .detectLater: console = awake
+        }
+        let sleepScreen = try MacWaitingScreen.make(.wakeable)
+        print("Starting isolated TLS case", mode.rawValue)
+        // A static, distinct-sized base makes stale frames and unintended resends observable.
+        let picture = HostPicture(waitingScreen: try SyntheticDesktop(compact: true).capture().image)
+        let name = "HandyConsoleTransport-" + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: name) else { throw Failure.fixture }
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(["display": true, "input": true, "clipboard": false, "deviceFiles": false, "fileWrite": false],
+                     forKey: "Handy.receiver.scope.v1")
+        let identity = try MacHostIdentity(), privateKey = Curve25519.Signing.PrivateKey()
+        var stored: Data?
+        let ledger = try MacPairings(host: identity.fingerprint, data: nil) { _, new in stored = new }
+        try ledger.remember(key: privateKey.publicKey.rawRepresentation.hex, name: "Handy Apple",
+                            display: true, input: true)
+        var port: UInt16?, captures = 0, events = 0, admissions = 0, sessions = 0
+        var disconnects = 0, screenRequests = 0, reloads = 0, reviews = 0
+        var strayInput = false, pauses = [Bool]()
+        let power = MacHostPower(observeChanges: false, onDisplayRequest: { screenRequests += 1 }, begin: { {} })
+        let tray = MacMenuBar()
+        let session = MacSharingSession(preferences: defaults, power: power,
+            inspectConsole: { console }, reloadPairings: { host in
+                reloads += 1
+                if mode == .backgroundUnlock && reloads == 1 { throw Devices.Failure.keychain }
+                return try MacPairings(host: host, data: stored) { _, _ in throw Failure.unsafe }
+            }, checkPermissions: { MacSharingPermissions(screen: true, input: true) }) { setup in
+                // Deliberately ignore production identity, desktop and input closures.
+                try MacReceiver(identity: identity, loopback: true, allowDisplay: true, allowInput: true,
+                    controllerSize: { nil }, pairings: ledger,
+                    onDisplayPause: { paused in
+                        pauses.append(paused)
+                        setup.onDisplayPause(paused)
+                    }, capture: {
+                        captures += 1
+                        if console.lockReported { throw Failure.privateSource }
+                        return console.displayAsleep ? sleepScreen : picture
+                    }, input: { input in
+                        guard let input else { return }
+                        if case .text("resumed") = input { events += 1 }
+                        else { strayInput = true }
+                    }, event: { state in
+                        switch state {
+                        case .listening(let value): port = value
+                        case .authorized: admissions += 1
+                        case .review: reviews += 1
+                        case .sharing: sessions += 1
+                        case .disconnected: disconnects += 1
+                        default: break
+                        }
+                        setup.event(state)
+                    })
+            }
+        func wait(_ ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(6)
+            while !ready() {
+                guard ContinuousClock.now < deadline else { throw Failure.timeout }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        session.launch(in: tray)
+        defer { session.stop() }
+        session.consoleChanged(.initial, snapshot: console)
+        try await wait { session.listening }
+        guard let port, port != 0, port != OfficeWire.port,
+              session.protected == console.lockReported else { throw Failure.loopback }
+        var cards = 0, testScreens = 0, wrong = false, closed = false
+        let viewer = PCConnection(host: "127.0.0.1", port: port, pin: identity.fingerprint,
+            identity: privateKey, mode: .desktop, pair: false, autoReconnect: false) {
+                switch $0 {
+                case .frame(let frame):
+                    switch (frame.image.width, frame.image.height) {
+                    case (960, 540): cards += 1
+                    case (128, 64): testScreens += 1
+                    default: wrong = true
+                    }
+                case .closed: closed = true
+                case .check, .paired, .temporaryPair, .reconnecting: wrong = true
+                default: break
+                }
+            }
+        defer { viewer.stop() }
+        // No notification this time. The host must discover the restriction
+        // while handling the first signed connection, before any real sample.
+        if mode == .detectLater { console = restricted }
+        viewer.start()
+        try await wait { (cards + testScreens > 0 && !session.resizing) || closed || wrong }
+        guard !closed && !wrong && admissions == 1 && sessions == 1 else { throw Failure.loopback }
+        if mode == .retain {
+            guard cards == 0, testScreens == 1, !session.protected else { throw Failure.mismatch }
+            console = restricted
+            session.consoleChanged(.locked, snapshot: console)
+        }
+        try await wait { (cards > 0 && !session.resizing) || closed || wrong }
+        let prior = testScreens, before = captures
+        guard !wrong, !closed, session.listening, cards == 1, reloads == 0, events == 0 else { throw Failure.unsafe }
+        if mode == .launchOff {
+            guard !session.protected, screenRequests == 1, tray.state == .sharing else { throw Failure.mismatch }
+        } else {
+            guard session.protected, !session.canReceiveInput, !session.canShowInvitation,
+                  screenRequests == 0, tray.state == .protected else { throw Failure.unsafe }
+            viewer.input(.text("ignored"))
+        }
+        // Stay past one keepalive interval. A still card is sent only once.
+        try await Task.sleep(for: .milliseconds(3_300))
+        guard !closed, !strayInput, events == 0, prior == testScreens, before == captures, cards == 1 else { throw Failure.unsafe }
+        if mode == .backgroundUnlock {
+            viewer.enterBackground()
+            try await wait { pauses == [true] }
+        }
+        console = awake
+        session.consoleChanged(mode == .launchOff ? .displayOn : .unlocked, snapshot: console)
+        if mode == .backgroundUnlock {
+            // A slow keychain must not reactivate a background tab.
+            guard session.protected, reloads == 1 else { throw Failure.unsafe }
+            try await wait { reloads == 2 && !session.protected }
+            viewer.input(.text("background"))
+            try await Task.sleep(for: .milliseconds(3_300))
+            guard captures == 0, testScreens == 0, events == 0, !strayInput,
+                  screenRequests == 0, pauses == [true] else { throw Failure.unsafe }
+            viewer.enterForeground()
+            try await wait { pauses == [true, false] }
+        }
+        try await wait { closed || wrong || (testScreens > prior && !session.resizing) }
+        let expectedReads = mode == .backgroundUnlock ? 2 : (mode == .launchOff ? 0 : 1)
+        guard !wrong, !closed, !session.protected, session.canReceiveInput, tray.state == .sharing,
+              reloads == expectedReads, events == 0,
+              session.lastTransition?.locked == (mode != .launchOff),
+              session.lastTransition?.outcome == (mode == .retain ? .retained : .joined) else { throw Failure.mismatch }
+        viewer.input(.text("resumed"))
+        try await wait { events == 1 || closed || wrong }
+        guard admissions == 1, sessions == 1, disconnects == 0, events == 1, reviews == 0,
+              !closed, !wrong, !strayInput else {
+            throw Failure.unsafe
+        }
+        viewer.stop()
+        try await wait { disconnects == 1 }
+        guard !strayInput, events == 1 else { throw Failure.unsafe }
+        print("OK", mode.rawValue, "one signed connection, one waiting frame and fresh synthetic input")
+    }
+
+    static func main() {
+        guard #available(macOS 14, *) else { exit(77) }
+        setbuf(stdout, nil)
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            do {
+                for mode in Mode.allCases { try await run(mode) }
+                exit(0)
+            } catch {
+                print("Mac console check failed", (error as? Failure).map(String.init(describing:)) ?? String(describing: type(of: error)))
+                exit(1)
+            }
+        }
+        RunLoop.main.run()
+    }
+}

@@ -1,5 +1,9 @@
 # iPhone、iPad 连接 Mac 的验收对照
 
+### 构建 63 的唤醒恢复
+
+保留原移动设备配对，可从 [iPad 55 连接 Mac 63](collaboration/handy-device-check.html#apple55mac63-pad) 或 [iPad 62 连接 Mac 63](collaboration/handy-device-check.html#apple62mac63-pad) 开始。新版的 [iPad](collaboration/handy-device-check.html#apple63-pad) 和 [iPhone](collaboration/handy-device-check.html#apple63-phone) 分开记录。沿用下方熄屏与锁屏检查。整机唤醒后还要核实接收端能否自行恢复，断开后重新连接应单列。
+
 ### 构建 62 的熄屏与锁屏
 
 - 在 [iPad 55 与 Mac 62](collaboration/handy-device-check.html#apple55mac62-pad) 先复用原配对。升级后再按 [iPad 62](collaboration/handy-device-check.html#apple62-pad) 或 [iPhone 62](collaboration/handy-device-check.html#apple62-phone) 留一份独立记录。旧构建 56 至 60 的锁屏断开预期不适用。

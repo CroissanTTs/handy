@@ -201,6 +201,8 @@ final class MacSharingSession: ObservableObject {
         didSet {
             if appOwned { preferences.set(automaticReception, forKey: Self.autoKey) }
             if !automaticReception {
+                if wakeRetry != nil { note = "接收已关闭" }
+                cancelWakeRetry()
                 waitingForAccess = false
                 resumeAfterWake = false
                 stopLockedListener()
@@ -222,7 +224,9 @@ final class MacSharingSession: ObservableObject {
     @Published private(set) var lastTransition: MacReceptionTransition.Result?
     private let inspectConsole: (() -> MacConsoleState.Snapshot)?
     private var recheckConsole: Task<Void, Never>?
+    private static let keychainDelaysMS = [250, 750, 2_000]
     private var unlockRetry: Task<Void, Never>?
+    private var wakeRetry: Task<Void, Never>?
     private var sleepingPicture: HostPicture?
     private var displayPaused = false
     @Published private(set) var displayAsleep = false
@@ -348,6 +352,30 @@ final class MacSharingSession: ObservableObject {
         start(synthetic: false, automatic: true)
     }
 
+    // A full system sleep closes the listener. On wake the login keychain
+    // can still be unavailable even though the console has been restored.
+    // Retry only a quiet keychain failure, never a permission or identity change.
+    private func reopenAfterWake(attempt: Int = 0) {
+        startAutomatically()
+        guard receiver == nil, automaticReception, waitingForAccess, blockedBy == nil,
+              !cancelledStart, attempt < Self.keychainDelaysMS.count else { return }
+        let delay = Self.keychainDelaysMS[attempt]
+        note = "正在恢复接收，等待钥匙串就绪"
+        wakeRetry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.wakeRetry = nil
+            if let inspect = self.inspectConsole { self.consoleChanged(.check, snapshot: inspect()) }
+            guard self.pauses.isEmpty, self.waitingForAccess, self.automaticReception, self.receiver == nil else { return }
+            self.reopenAfterWake(attempt: attempt + 1)
+        }
+    }
+
+    private func cancelWakeRetry() {
+        wakeRetry?.cancel()
+        wakeRetry = nil
+    }
+
     func checkAfterActivation() {
         guard appOwned, !synthetic, !opening, pauses.isEmpty else { return }
         refreshPermissions()
@@ -355,7 +383,7 @@ final class MacSharingSession: ObservableObject {
             stop()
             note = reason.rawValue
             waitingForAccess = automaticReception
-        } else if waitingForAccess, automaticReception, blockedBy == nil {
+        } else if waitingForAccess, automaticReception, blockedBy == nil, wakeRetry == nil {
             startAutomatically()
         }
     }
@@ -374,10 +402,7 @@ final class MacSharingSession: ObservableObject {
             displayAsleep = console.displayAsleep
             sleepingPicture = nil
         }
-        if !synthetic, listening, displayAsleep || event == .locked || snapshot.lockReported {
-            if transition == nil { transition = MacReceptionTransition(streaming: streaming && !controllerOnly) }
-            if event == .locked || snapshot.lockReported { transition?.locked = true }
-        }
+        trackTransition()
         if restricted { suspend(.locked) } else { resume(.locked) }
         finishTransition()
         if event == .locked || event == .unlocked { recheckConsole?.cancel() }
@@ -395,6 +420,12 @@ final class MacSharingSession: ObservableObject {
                 displayID = CGMainDisplayID()
             }
         } else if event == .displayOn || event == .wake { receiver?.displayChanged() }
+    }
+
+    private func trackTransition() {
+        guard !synthetic, listening, displayAsleep || console.locked else { return }
+        if transition == nil { transition = MacReceptionTransition(streaming: streaming && !controllerOnly) }
+        if console.locked { transition?.locked = true }
     }
 
     private func finishTransition() {
@@ -488,12 +519,12 @@ final class MacSharingSession: ObservableObject {
             finishTransition()
             note = streaming ? desktopNote : "接收已开启"
             if let listenerID { menuBar?.update(menuStatus, for: listenerID) }
-        } catch Devices.Failure.keychain where attempt < 3 {
+        } catch Devices.Failure.keychain where attempt < Self.keychainDelaysMS.count {
             // The user's login keychain can lag the unlock notification.
             // Keep the protected source, never fall back to stale grants.
             let generation = listenerID
             unlockRetry = Task { @MainActor [weak self] in
-                let delay = [250, 750, 2_000][attempt]
+                let delay = Self.keychainDelaysMS[attempt]
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard let self, !Task.isCancelled, self.listenerID == generation else { return }
                 if let inspect = self.inspectConsole { self.consoleChanged(.check, snapshot: inspect()) }
@@ -559,7 +590,7 @@ final class MacSharingSession: ObservableObject {
         guard resumeAfterWake else { return }
         resumeAfterWake = false
         protectOnWake = false
-        if automaticReception { startAutomatically() }
+        if automaticReception { reopenAfterWake() }
     }
 
     private func stopLockedListener() {
@@ -735,6 +766,7 @@ final class MacSharingSession: ObservableObject {
 
     func start(synthetic: Bool, showCode: Bool = false, automatic: Bool = false) {
         guard receiver == nil, !opening, pauses.isEmpty else { return }
+        cancelWakeRetry()
         opening = true
         cancelledStart = false
         waitingForAccess = false
@@ -805,6 +837,8 @@ final class MacSharingSession: ObservableObject {
                 case .listening:
                     guard !self.listening, self.receiver != nil else { return }
                     self.listening = true
+                    // The display can already be off before NWListener becomes ready.
+                    self.trackTransition()
                     self.updateAvailability()
                     if !synthetic && !automatic { self.saveScope() }
                     self.note = synthetic ? "正在等待设备连接" : "接收已开启"
@@ -832,7 +866,6 @@ final class MacSharingSession: ObservableObject {
                     self.pairingNotice = nil
                     self.paired = self.receiver?.pairings?.peers ?? []
                 case .sharing:
-                    self.transition?.connected()
                     self.lastRefusal = nil
                     self.streaming = true
                     self.updateAvailability()
@@ -842,7 +875,10 @@ final class MacSharingSession: ObservableObject {
                         self.displayID = CGMainDisplayID()
                     }
                     self.foregroundDesktop()
-                    if self.streaming { self.note = self.desktopNote }
+                    if self.streaming {
+                        self.transition?.connected()
+                        self.note = self.desktopNote
+                    }
                 case .controlling(let width, let height):
                     self.lastRefusal = nil
                     self.streaming = true
@@ -921,6 +957,7 @@ final class MacSharingSession: ObservableObject {
 
     private func resetSharing() {
         cancelledStart = true
+        cancelWakeRetry()
         transition = nil
         lastTransition = nil
         recheckConsole?.cancel()
