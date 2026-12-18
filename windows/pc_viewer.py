@@ -152,6 +152,7 @@ class Viewer:
     immersive = chrome_visible = False
     chrome_height = 0
     focus_tip = focus_timer = None
+    win_option = None
     _minimized = False
     _epoch = 0
 
@@ -204,6 +205,8 @@ class Viewer:
         if resume and self.interactive and resume.mac_keys != self.controls.mac_shortcuts:
             self.controls.set_mac_shortcuts(resume.mac_keys)
         self.mac_keys = tk.BooleanVar(self.window, self.controls.mac_shortcuts)
+        if target == 'macos' and self.interactive:
+            self.win_option = tk.BooleanVar(self.window, getattr(resume, 'win_shortcuts', True))
         self.diagnostics = tk.BooleanVar(self.window, False)
         self.text_detail = tk.BooleanVar(self.window, features.platform == 'macos')
         self.desktop.set_text_detail(self.text_detail.get())
@@ -254,6 +257,9 @@ class Viewer:
             picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
         keys = header.menu('键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
+        if self.win_option is not None:
+            keys.add_checkbutton(label='将 Win 组合键发送到 Mac', variable=self.win_option,
+                                 command=self.change_win_shortcuts)
         keys.add_command(label='自定义物理键位（左 / 右）…', command=self.edit_keys)
         if target == 'macos':
             keys.add_checkbutton(label='本次将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
@@ -358,6 +364,13 @@ class Viewer:
 
         self.native = WindowMessages(self.window, current(self.events.put), self.canvas,
                                      current(self.key), current(self.commit))
+        self.native.release_keys = current(self.release)
+        if self.win_option is not None:
+            self.native.win_shortcuts = self.win_option.get()
+            self.native.can_forward = current(
+                lambda: self.interactive and self.engaged and not self.resume_wait and self.frame is not None
+                and self.clip_job is None and not self.job.done.is_set() and not self.job.peer.cancelled.is_set()
+                and not self.desktop.legacy_wait and not self.desktop.waiting_for_frame)
 
     def unmapped(self, event):
         if (event.widget is not self.window or self.closed or not self.foreground
@@ -426,7 +439,8 @@ class Viewer:
             config.update(input=False, adapt=False)
         return Reconnect(self.address, self.job.peer.fingerprint, config,
                          self.keyboard.get(), self.mac_keys.get(), attempts,
-                         '' if self.full else self.window.geometry(), self.job.peer.public_id)
+                         '' if self.full else self.window.geometry(), self.job.peer.public_id,
+                         win_shortcuts=self.win_option is None or self.win_option.get())
 
     def reconnect_legacy(self):
         if (self.foreground and self.current() and self.desktop.legacy_wait
@@ -631,11 +645,17 @@ class Viewer:
             self.native.enabled = False
             self.note.set(self.view_only_note())
             return
+        self.native.win_shortcuts = self.win_option is not None and self.win_option.get()
         self.native.enabled = (self.engaged and self.keyboard.get() and self.frame is not None
                                and self.window.focus_get() == self.canvas and self.clip_job is None)
         if self.win_next or self.clip_job:
             return
         mode = '已启用自定义键位' if self.controls.mapping else '控制中'
+        if self.native.enabled and self.native.win_shortcuts:
+            if not self.native.shortcut_gate or not self.native.shortcut_gate.active:
+                self.note.set('Win 组合键未接管，可用「键盘 → Mac 快捷键」')
+                return
+            mode = 'Win 组合键发往 Mac'
         self.note.set(mode + '  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled else
                       ('键盘留在本机  ·  可在“键盘”中切换' if not self.keyboard.get() else '点击画面直接打字'))
 
@@ -712,6 +732,29 @@ class Viewer:
         self.canvas.focus_set()
         self.focused()
 
+    def dispatch_win_shortcuts(self):
+        if self.win_option is None or self.native.shortcut_gate is None:
+            return
+        gate = self.native.shortcut_gate
+        if gate.pending:
+            try:
+                on_canvas = self.window.focus_get() == self.canvas
+            except (KeyError, tk.TclError):
+                on_canvas = False
+            if not on_canvas:
+                self.lost_focus()
+                return
+            gate.dispatch()
+        if gate.failed:
+            self.lost_focus()
+            self.note.set('已释放键盘，点击画面继续控制')
+
+    def change_win_shortcuts(self):
+        if self.closed or not self.foreground:
+            return
+        self.canvas.focus_set()
+        self.route()
+
     def toggle_clipboard(self):
         self.cross_keys = self.clip_option.get()
         self.canvas.focus_set()
@@ -721,6 +764,8 @@ class Viewer:
     def key(self, vk, params, down):
         # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
         if not self.foreground or (hasattr(self, 'native') and not self.native.enabled):
+            return
+        if vk in pc_keymap.SYSTEM and self.win_option is not None and not self.native.win_shortcuts:
             return
         if self.immersive and vk == 27:
             if down and not params & (1 << 30):
@@ -865,6 +910,7 @@ class Viewer:
                 if not self.native.enabled and self.keyboard.get():
                     self.focused()
             self.pending_move = None
+            self.dispatch_win_shortcuts()
             self.controls.button(number, down, point)
 
     def wheel(self, event):
@@ -979,6 +1025,7 @@ class Viewer:
             self.focused()
             self.cursor()
         self.wait_for_display()
+        self.dispatch_win_shortcuts()
         while not self.events.empty():
             item = self.events.get()
             if item is EXIT_IMMERSIVE:

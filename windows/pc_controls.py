@@ -1,8 +1,8 @@
-"""Input routing scoped to a focused remote canvas. No system-wide hooks."""
+"""Input routing for one focused remote canvas, including optional Mac shortcuts."""
 import ctypes as c
 import os
 
-from windows import pc_keymap as km
+from windows import pc_keymap as km, pc_win_shortcuts as win_keys
 from windows.pc_clipboard import paths_from_drop
 from windows.pc_ime import (CanvasComposition, CompositionReader, WM_IME_STARTCOMPOSITION,
                             WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION)
@@ -193,7 +193,8 @@ class Controls:
 class WindowMessages:
     """Subclass only our own HWNDs, on Tk's UI thread. Keep callbacks alive until detach."""
     def __init__(self, window, drop, canvas=None, key=None, commit=None):
-        self._enabled = False
+        self._enabled = self.win_shortcuts = False
+        self.shortcut_gate = self.release_keys = self.can_forward = None
         self.composition = None
         self.handles = []
         if os.name != 'nt':
@@ -220,6 +221,15 @@ class WindowMessages:
         self.remove = common.RemoveWindowSubclass
 
         def handle(hwnd, msg, wp, lp, ident, data):
+            # Tk's FocusOut can arrive after Win32 has changed the foreground
+            # window. Disarm before returning to the shell or a local dialog.
+            if self.win_shortcuts and self.enabled and (
+                    (msg == 0x0008 and wp not in self.handles) or  # WM_KILLFOCUS
+                    (msg == 0x001c and not wp) or                  # WM_ACTIVATEAPP
+                    (msg == 0x0082 and hwnd == self.root)):       # WM_NCDESTROY
+                self.enabled = False
+                if self.release_keys:
+                    self.release_keys()
             if msg == 0x233:  # WM_DROPFILES
                 try:
                     drop(paths_from_drop(wp))
@@ -231,6 +241,9 @@ class WindowMessages:
             if self.composition is not None and msg == 0x0008:  # WM_KILLFOCUS
                 self.composition.reset()
             if self.enabled and key:
+                if (self.shortcut_gate is not None and self.shortcut_gate.active
+                        and msg in (0x0211, 0x0231, 0x001f, WM_IME_STARTCOMPOSITION)):
+                    self.shortcut_gate.cancel()  # menu, move/size, cancel, IME
                 if self.composition is not None:
                     if msg in (WM_IME_STARTCOMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_COMPOSITION):
                         if self.composition.process(hwnd, msg, lp):
@@ -242,7 +255,10 @@ class WindowMessages:
                         # for existing PC keys must still be allowed through.
                         return 0
                 if msg in (0x100, 0x101, 0x104, 0x105):
-                    key(wp, lp, msg in (0x100, 0x104))
+                    if self.shortcut_gate is not None and self.shortcut_gate.pending:
+                        self.shortcut_gate.dispatch()
+                    if self.enabled:
+                        key(wp, lp, msg in (0x100, 0x104))
                     return 0
                 if msg in (0x102, 0x103, 0x106, 0x107):
                     return 0
@@ -257,6 +273,14 @@ class WindowMessages:
                 self.handles.append(hwnd)
         if self.root in self.handles:
             self.shell.DragAcceptFiles(self.root, True)
+            if canvas is not None and key:
+                self.shortcut_gate = win_keys.WinShortcuts(
+                    self.root, self.handles, key, allowed=self._shortcuts_allowed)
+
+    def _shortcuts_allowed(self):
+        return (self.enabled and self.win_shortcuts and
+                (self.can_forward is None or self.can_forward()) and
+                (self.composition is None or self.composition.owner is None))
 
     @property
     def enabled(self):
@@ -265,6 +289,11 @@ class WindowMessages:
     @enabled.setter
     def enabled(self, value):
         self._enabled = bool(value)
+        if self.shortcut_gate is not None:
+            if self._enabled and self.win_shortcuts:
+                self.shortcut_gate.start()
+            else:
+                self.shortcut_gate.stop()
         if not value and self.composition is not None:
             self.composition.reset()
 

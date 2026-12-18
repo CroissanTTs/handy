@@ -396,6 +396,7 @@ class Reconnect:
     attempts: int = 0
     geometry: str = ''
     public_id: str = None
+    win_shortcuts: bool = True
     delays = (800, 1800, 4000)
 
 

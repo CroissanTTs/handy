@@ -91,6 +91,7 @@ docs/release-0.15.0-rc.8.md
 docs/release-0.15.0-rc.9.md
 docs/release-0.15.0-rc.10.md
 docs/release-0.15.0-rc.11.md
+docs/release-0.15.0-rc.12.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -312,6 +313,7 @@ tests/test_pc_viewer_detail.py
 tests/test_pc_viewer_pause.py
 tests/test_pc_viewer_pause_tls.py
 tests/test_pc_viewer_tabs.py
+tests/test_pc_win_shortcuts.py
 tests/test_office_input.py
 tests/test_office_input_queue.py
 tests/test_office_media_heartbeat.py
@@ -460,6 +462,7 @@ windows/pc_share.py
 windows/pc_share_rule.py
 windows/pc_ui.py
 windows/pc_viewer.py
+windows/pc_win_shortcuts.py
 windows/rtsp-10s-baseline.cmd
 windows/rtsp-60s-test.cmd
 windows/session_tabs.py
