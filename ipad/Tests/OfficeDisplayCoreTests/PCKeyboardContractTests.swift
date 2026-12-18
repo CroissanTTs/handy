@@ -24,16 +24,87 @@ final class PCKeyboardContractTests: XCTestCase {
         let windows_to_mac, apple_to_windows: [Row]
     }
 
-    private func fixture() throws -> Fixture {
+    private func load(_ file: String) throws -> Data {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let data = try Data(contentsOf: root.appendingPathComponent("docs/protocol/pc-v3-keys.json"))
+        return try Data(contentsOf: root.appendingPathComponent("docs/protocol/" + file))
+    }
+
+    private func fixture() throws -> Fixture {
+        let data = try load("pc-v3-keys.json")
         let doc = try JSONDecoder().decode(Fixture.self, from: data)
         XCTAssertEqual(doc.schema, 1)
         XCTAssertEqual(doc.windows_to_mac.count, 14)
         XCTAssertEqual(doc.apple_to_windows.count, 10)
         XCTAssertEqual(Set((doc.windows_to_mac + doc.apple_to_windows).map(\.id)).count, 24)
         return doc
+    }
+
+    // Exact copy of the Windows RC 9 position table. Keep this independent
+    // of the Swift mapping used by both the controller and receiver.
+    private func positions() throws -> [(wire: Int, key: UInt16)] {
+        struct Table: Decodable {
+            let schema: Int
+            let columns: [String]
+            let positions: [[Int]]
+        }
+        let table = try JSONDecoder().decode(Table.self, from: load("pc-physical-keys-v1.json"))
+        XCTAssertEqual(table.schema, 1)
+        XCTAssertEqual(table.columns, ["wire", "mac_keycode"])
+        XCTAssertEqual(table.positions.count, 82)
+        let rows = try table.positions.map { row -> (Int, UInt16) in
+            guard row.count == 2 else { throw CocoaError(.fileReadCorruptFile) }
+            return (row[0], try XCTUnwrap(UInt16(exactly: row[1])))
+        }
+        XCTAssertEqual(Set(rows.map { $0.0 }).count, rows.count)
+        XCTAssertEqual(Set(rows.map { $0.1 }).count, rows.count)
+        return rows
+    }
+
+    func testPhysicalPositionsMatchWindowsAndMobile() throws {
+        let rows = try positions()
+        let supported = (UInt16(0)...127).filter(PCKeyLayout.supports)
+        XCTAssertEqual(rows.map { $0.key }.sorted(), supported)
+        var receiver = MacKeyState()
+        for (wire, key) in rows {
+            XCTAssertEqual(physical([key]), PCKeys.chord([wire]))
+            XCTAssertEqual(receiver.apply(code: wire, down: true)?.key, key)
+            XCTAssertEqual(receiver.apply(code: wire, down: false)?.key, key)
+        }
+        XCTAssertTrue(receiver.release().isEmpty)
+
+        // Include standalone Command taps which are deferred until key-up.
+        var mobile = PCHardwareKeyboard(command: .system)
+        var taps = [Int]()
+        for usage in 0...255 where mobile.captures(usage) {
+            let events = mobile.press(usage) + mobile.lift(usage)
+            guard case let .key(code, true)? = events.first else {
+                return XCTFail("No down for HID usage \(usage)")
+            }
+            XCTAssertEqual(events, PCKeys.chord([code]), "HID usage \(usage)")
+            taps.append(code)
+        }
+        XCTAssertEqual(taps.sorted(), rows.map { $0.wire }.sorted())
+        XCTAssertTrue(mobile.release().isEmpty)
+    }
+
+    func testEverySourceCanShareAnyPhysicalDestinationAfterSaving() throws {
+        let rows = try positions()
+        for (_, source) in rows {
+            for (wire, target) in rows {
+                var layout = PCKeyLayout()
+                layout[source] = target
+                let saved = try XCTUnwrap(PCKeyLayout(rawValue: layout.rawValue))
+                var keys = PCKeyboard(command: .system, layout: saved)
+                XCTAssertEqual(keys.change(source, down: true), [.key(wire, true)])
+                if source != target {
+                    XCTAssertTrue(keys.change(target, down: true).isEmpty)
+                    XCTAssertTrue(keys.change(source, down: false).isEmpty)
+                }
+                XCTAssertEqual(keys.change(target, down: false), [.key(wire, false)])
+                XCTAssertTrue(keys.release().isEmpty)
+            }
+        }
     }
 
     private func unpack(_ packet: Data) throws -> Wire {

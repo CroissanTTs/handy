@@ -13,6 +13,8 @@ Apple 构建 58 已对接 [Windows 0.15 RC 9（08b897e）](https://github.com/Cr
 
 ## 构建 58 对接 RC 9
 
+[物理键位表](../protocol/pc-physical-keys-v1.json)与 Windows 提交 `08b897e` 一致。表内 `source_commit` 记录最初核对的 Apple 源码，构建 58 沿用相同的 82 个位置。在仓库根目录运行 `nice -n 19 swift test --package-path ipad -j 1 --no-parallel --filter PCKeyboardContractTests`，可离线检查双方键码、移动端可输出的键码集合，以及保存和重读之后全部 6,724 种来源与目标组合。组合计数包括保持原键的配置，不代表实际系统放行所有快捷键。
+
 - Windows 控制 Mac。在「键盘」中开启「将按键发送到远端」，从「自定义物理键位」调整左右键。默认左右 Win 对应左右 ⌘，左右 Ctrl 保持 Control。RC 9 的 `Viewer.key` 通过 `input-v1` 分别传递了八个修饰键。Mac 合成接收端已验证右 Ctrl 改为右 Win 后与物理右 Win 共同按住的顺序。桌面真正占用与 `-3` 加 `reason=host_locked` 已分开处理。
 - Mac 控制 Windows。远程画布得到焦点后，从「键盘 → 自定义键位」修改。iPhone 和 iPad 从「输入 → 自定义实体键位」修改。每台控制端分别保存 Windows 和 Mac 两套配置。八个左右键、组合键与重映射已通过 RC 9 接收代码。把两个来源映射到同一键时，松开最后一个来源才会抬起目标键。切换配置或失焦会释放按键。
 - W-033。Mac 识别三端主动访客并隐藏长期批准选项。机主将普通申请改为临时批准时，新版查看器收到临时标记，后续通道继续签访客名。已有常用设备的同一把公钥也不能绕过访客到期。具体字段见[协议对照](../protocol/apple-pc-v3-interop.md)。RC 9 的常规接收若拒绝主动访客，请机主开启「共享本机 → 临时共享」。
