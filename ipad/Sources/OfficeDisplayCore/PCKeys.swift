@@ -37,7 +37,21 @@ public enum PCKeys {
         (0x101...0x1fe).contains(code) ? (key, code) : nil
     })
 
-    public static func macKey(_ wireCode: Int) -> UInt16? { mapping[wireCode] }
+    public static func macKey(_ wireCode: Int) -> UInt16? {
+        // Windows has both side-specific virtual keys and extended Set 1
+        // events. Keep one canonical code in the reverse (outgoing) table.
+        switch wireCode {
+        case 0x1db: return 55
+        case 0x1dc: return 54
+        case 160: return 56
+        case 161: return 60
+        case 162: return 59
+        case 163: return 62
+        case 164: return 58
+        case 165: return 61
+        default: return mapping[wireCode]
+        }
+    }
     public static func scanCode(_ macKey: UInt16) -> Int? { scansByKey[macKey] }
 
     static func letter(_ macKey: UInt16) -> Int? {

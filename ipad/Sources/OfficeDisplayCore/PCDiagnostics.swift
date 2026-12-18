@@ -26,7 +26,7 @@ public enum PCStep: String, Equatable, Sendable {
     case hello = "TLS 已建立，等待主机 hello"
     case checkedHello = "hello 与本次证书一致"
     case approval = "等待对方批准配对"
-    case confirmation = "等待本机核对安全码"
+    case confirmation = "已批准，核对本机身份"
     case authorization = "等待主机验证授权"
     case firstFrame = "等待完整首帧"
     case controls = "等待控制通道就绪"

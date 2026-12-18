@@ -192,7 +192,7 @@ public struct PCMetrics {
 }
 
 public enum PCEvent {
-    case check(String), paired(String), controlsReady, frame(PCFrame), metrics(PCMetrics)
+    case check(String), paired(String), temporaryPair(String), controlsReady, frame(PCFrame), metrics(PCMetrics)
     /// The previous canvas is no longer valid. Wait for a fresh full frame before enabling input.
     case displayPending
     case features(PCFeatures)
@@ -211,6 +211,7 @@ public final class PCSession {
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
+    private let guestPair: Bool
     private let offerSplit: Bool
     private let deviceKind: PCDeviceKind?
     private var hints = false
@@ -261,7 +262,7 @@ public final class PCSession {
                   deviceKind: deviceKind, onEnd: { reason, _ in event(.closed(reason)) }, event: event)
     }
 
-    init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, strategy: PCStrategy,
+    init(identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, guestPair: Bool = false, strategy: PCStrategy,
          rate: PCDisplayRate = .kbps4096, split: Bool = true,
          deviceKind: PCDeviceKind? = nil, limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
          certificateChanged: @escaping (PCFingerprintChange) -> Void = { _ in },
@@ -269,6 +270,7 @@ public final class PCSession {
         self.identity = identity
         self.mode = mode
         self.pair = pair
+        self.guestPair = pair && guestPair
         self.offerSplit = mode.offersSplit(enabled: split, pair: pair)
         self.deviceKind = pair ? nil : deviceKind
         self.strategy = strategy
@@ -683,6 +685,7 @@ public final class PCSession {
         let type: String
         let host, nonce, codec, role, platform, strategy: String?
         let status_codec, reason: Diagnostic<String>?
+        let temporary: Bool?
         let fps: Diagnostic<Int>?
         let device_kind: PCDeviceHint?
         let capabilities: [String]?
@@ -813,7 +816,7 @@ public final class PCSession {
             if split { desktopNonce = try OfficeWire.validatedHello(data, fingerprint: fingerprint) }
             let channel: PCChannel = pair ? .pair : (split ? .splitDesktop : .desktop)
             let proof = try PCProof(identity: identity, host: fingerprint, nonce: nonce,
-                                    channel: channel, name: "Handy Apple")
+                                    channel: channel, name: guestPair ? PCProof.appleGuestName : PCProof.appleName)
             write(try OfficeWire.jsonPacket(proof))
             if pair {
                 stage = .approval
@@ -830,7 +833,7 @@ public final class PCSession {
         case (.approval, "paired"):
             guard let fingerprint else { throw invalid }
             reached(.confirmation)
-            event(.paired(fingerprint))
+            event(guestPair || value.temporary == true ? .temporaryPair(fingerprint) : .paired(fingerprint))
             finish("对方已批准")
         case (.ready, "ready"):
             let channel: PCChannel = split ? .splitDesktop : .desktop

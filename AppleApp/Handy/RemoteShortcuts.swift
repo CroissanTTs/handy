@@ -115,6 +115,10 @@ struct RemoteShortcutItems: View {
         if !mac {
             let item = RemoteShortcut.explorer
             Button(item.title + "  " + item.hint) { PCKeys.chord(item.keys).forEach(send) }
+            Button("运行  Win+R") { PCKeys.chord([91, 82]).forEach(send) }
+            Button("任务视图  Win+Tab") { PCKeys.chord([91, 9]).forEach(send) }
+            Button("切换输入法  Win+空格") { PCKeys.chord([91, 32]).forEach(send) }
+            Button("最小化所有窗口  Win+M") { PCKeys.chord([91, 77]).forEach(send) }
         }
         Button("回车") { PCKeys.chord([13]).forEach(send) }
         Button("退格") { PCKeys.chord([8]).forEach(send) }

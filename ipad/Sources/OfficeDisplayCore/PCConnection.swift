@@ -16,6 +16,7 @@ public final class PCConnection {
     private let identity: Curve25519.Signing.PrivateKey
     private let mode: PCMode
     private let pair: Bool
+    private let guestPair: Bool
     private var strategy: PCStrategy
     private var rate: PCDisplayRate
     private var supportsRateChanges = false
@@ -51,7 +52,7 @@ public final class PCConnection {
     /// if the user disables automatic reconnection after network loss.
     /// The callback is never used to enroll a device or change its certificate.
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
-                identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool,
+                identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, guestPair: Bool = false,
                 strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
                 preference: PCPathPreference = .system, split: Bool = true,
                 deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false, deviceNames: PCDeviceNames? = nil,
@@ -65,6 +66,7 @@ public final class PCConnection {
         self.identity = identity
         self.mode = mode
         self.pair = pair
+        self.guestPair = guestPair
         self.strategy = strategy
         self.rate = rate
         self.preference = preference
@@ -95,7 +97,7 @@ public final class PCConnection {
         session?.input(input)
     }
 
-    /// Only a fresh user action after .restored may re-enable control.
+    /// The owner must discard stale input handlers before resuming after .restored.
     public func resumeInput() {
         guard backgroundSince == nil, ready else { return }
         inputPaused = false
@@ -198,7 +200,7 @@ public final class PCConnection {
         let token = generation
         let buffer = PCDisplayBuffer()
         display = buffer
-        let link = PCSession(identity: identity, mode: mode, pair: pair, strategy: strategy, rate: rate,
+        let link = PCSession(identity: identity, mode: mode, pair: pair, guestPair: guestPair, strategy: strategy, rate: rate,
                              split: split, deviceKind: deviceKind, limits: limits, progress: { [weak self] step in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }

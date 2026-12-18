@@ -2,6 +2,57 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCHardwareKeyboardTests: XCTestCase {
+    func testHIDSidesNeverCollapseIntoTheLeftModifier() {
+        var keyboard = PCHardwareKeyboard(command: .system)
+        for (left, right, flag, lcode, rcode): (Int, Int, PCHardwareKeyboard.Modifiers, Int, Int) in [
+            (0xe0, 0xe4, .control, 0x11d, 0x19d), (0xe1, 0xe5, .shift, 0x12a, 0x136),
+            (0xe2, 0xe6, .option, 0x138, 0x1b8)
+        ] {
+            XCTAssertTrue(keyboard.captures(right))
+            XCTAssertEqual(keyboard.press(right), [.key(rcode, true)])
+            XCTAssertTrue(keyboard.press(right).isEmpty)
+            XCTAssertEqual(keyboard.press(left), [.key(lcode, true)])
+            XCTAssertEqual(keyboard.lift(left), [.key(lcode, false)])
+            XCTAssertEqual(keyboard.press(4, modifiers: flag), [.key(0x11e, true)])
+            XCTAssertEqual(keyboard.lift(4), [.key(0x11e, false)])
+            XCTAssertEqual(keyboard.lift(right), [.key(rcode, false)])
+            XCTAssertTrue(keyboard.release().isEmpty)
+        }
+    }
+
+    func testHardwareLayoutSharesOrdinaryKeysDuplicatesAndSideFallback() {
+        var layout = PCKeyLayout()
+        layout[62] = 54
+        layout[60] = 53
+        layout[0] = 11
+        var keyboard = PCHardwareKeyboard(command: .system, layout: layout)
+        XCTAssertEqual(keyboard.press(0xe4), [.key(92, true)])
+        XCTAssertEqual(keyboard.press(0xe5), [.key(0x101, true)])
+        XCTAssertEqual(keyboard.press(4, modifiers: [.control, .shift]), [.key(0x130, true)])
+        XCTAssertTrue(keyboard.press(5, modifiers: [.control, .shift]).isEmpty)
+        XCTAssertTrue(keyboard.lift(4).isEmpty)
+        XCTAssertEqual(keyboard.release(), [.key(0x130, false), .key(0x101, false), .key(92, false)])
+        XCTAssertTrue(keyboard.lift(0xe4).isEmpty)
+        // A flag without an HID usage has no side. Fall back to left only.
+        XCTAssertEqual(keyboard.press(4, modifiers: .control), [.key(0x11d, true), .key(0x130, true)])
+        XCTAssertEqual(keyboard.lift(4), [.key(0x130, false), .key(0x11d, false)])
+    }
+
+    func testCommandTapLocalShortcutsAndBlur() {
+        var keyboard = PCHardwareKeyboard(command: .system)
+        XCTAssertTrue(keyboard.press(0xe7).isEmpty)
+        XCTAssertEqual(keyboard.lift(0xe7), [.key(92, true), .key(92, false)])
+        XCTAssertTrue(keyboard.press(0xe3).isEmpty)
+        XCTAssertTrue(keyboard.press(0x2b, modifiers: .command).isEmpty)
+        XCTAssertTrue(keyboard.lift(0xe3).isEmpty)
+        XCTAssertTrue(keyboard.press(0xe7).isEmpty)
+        XCTAssertTrue(keyboard.release().isEmpty)
+        XCTAssertTrue(keyboard.press(0xe7).isEmpty)
+        XCTAssertEqual(keyboard.press(0x15, modifiers: .command), [.key(92, true), .key(0x113, true)])
+        XCTAssertEqual(keyboard.lift(0x15), [.key(0x113, false)])
+        XCTAssertEqual(keyboard.lift(0xe7), [.key(92, false)])
+    }
+
     func testSemanticCommandFollowsHostAndStopsOnBlur() {
         var win = PCHardwareKeyboard(command: .control)
         XCTAssertEqual(win.press(0x06, modifiers: [.command]), [.key(17, true), .key(67, true)])

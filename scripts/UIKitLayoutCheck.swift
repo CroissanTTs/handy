@@ -119,6 +119,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("UIKit connection and address controls passed at \(homeSizes.count) sizes, including first use and 5 text sizes")
         if CommandLine.arguments.contains("--home-only") { return }
         try checkInterruptedInputMenu()
+        try physicalKeyboardEditor()
         try directKeyboard()
         try directPanel()
         for (width, height) in [(320, 568), (390, 763), (507, 730), (744, 320), (834, 1194), (1194, 834)] {
@@ -443,9 +444,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.fixtureEvent(.features(granted))
         remote.fixtureEvent(.frame(frame))
         remote.fixtureEvent(.restored(PCRecoveryReport(interruptions: 1, attempts: 1, elapsedMS: 1001)))
-        guard remote.needsResume else { throw Failure(detail: "Recovered without confirmation") }
-        try blocked(remote.inputGeneration)
-        remote.resumeInput()
+        guard !remote.needsResume, remote.canInput else { throw Failure(detail: "Verified reconnect still paused") }
         try blocked(interruptedKeys)
         try blocked(secondMenu)
         try blocked(secondPanel)
@@ -458,8 +457,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.fixtureEvent(.features(granted))
         remote.fixtureEvent(.frame(frame))
         remote.fixtureEvent(.restored(PCRecoveryReport(interruptions: 2, attempts: 2, elapsedMS: 2020)))
-        try blocked(beforeDrop)
-        remote.resumeInput()
+        guard remote.canInput else { throw Failure(detail: "Second recovery still paused") }
         try blocked(beforeDrop)
         guard let fresh = remote.prepareBatch(generation: remote.inputGeneration),
               try remote.sendDraft("fresh", generation: fresh), sink.edits == [.text("fresh")] else {
@@ -790,6 +788,51 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try check(["fileSelect", "fileUpload", "fileRefresh", "fileLocations"])
         guard !target.model.hasError, peer.visits == 5, target.model.location?.root == "transfer"
         else { throw Failure(detail: "Manual refresh did not recover the transfer directory") }
+    }
+
+    private static func physicalKeyboardEditor() throws {
+        var example = PCKeyLayout()
+        example[62] = 54
+        example[60] = 53
+        example[8] = 9
+        var writes = 0
+        for size in [CGSize(width: 320, height: 568), CGSize(width: 540, height: 770), CGSize(width: 390, height: 844)] {
+            let bounds = CGRect(origin: .zero, size: size)
+            let container = UIWindow(frame: bounds)
+            let largeText = size.width == 390
+            container.overrideUserInterfaceStyle = size.width > 400 ? .dark : .light
+            let editor = PhysicalKeyEditor(destination: .windows, draft: example) { _ in writes += 1 }
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.sizeCategory, largeText ? .accessibilityMedium : .large)
+                .environment(\.colorScheme, size.width > 400 ? .dark : .light)
+                .frame(width: size.width, height: size.height)
+            let host = UIHostingController(rootView: editor)
+            container.rootViewController = host
+            guard let root = host.view else { throw Failure(detail: "No physical keyboard editor") }
+            if root.superview == nil { container.addSubview(root) }
+            root.frame = bounds
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer {
+                host.beginAppearanceTransition(false, animated: false)
+                host.endAppearanceTransition()
+                root.removeFromSuperview()
+                container.rootViewController = nil
+            }
+            let controls = controlFrames("keyboard", in: root)
+            let rows = controls.filter { $0.key.hasPrefix("keyboardMap") }
+            guard let title = controls["keyboardTitle"], bounds.contains(title), title.width > 40 else {
+                throw Failure(detail: "Missing keyboard layout title")
+            }
+            try saveSample("keyboard-map", size: size, root: root, container: container)
+            let required = size.width > 400 ? PCKeyLayout.modifiers : Array(PCKeyLayout.modifiers.prefix(largeText ? 2 : 4))
+            guard container.isHidden, writes == 0, required.allSatisfy({ key in
+                guard let frame = rows["keyboardMap\(key)"] else { return false }
+                return bounds.insetBy(dx: -1, dy: -1).contains(frame) && frame.height >= 43.5 &&
+                    rows.allSatisfy { $0.key == "keyboardMap\(key)" || !$0.value.intersects(frame) }
+            }) else { throw Failure(detail: "Physical keyboard editor at \(size): \(rows)") }
+        }
+        print("UIKit independent left and right mappings passed at phone and tablet sheet sizes")
     }
 
     private static func directKeyboard() throws {

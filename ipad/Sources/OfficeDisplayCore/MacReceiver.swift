@@ -7,6 +7,10 @@ public enum MacCompanionState: Equatable {
     case closed, waiting, review(UUID, String, String), approved, connected
 }
 
+public enum MacTemporaryAccess: String, CaseIterable, Sendable {
+    case view = "仅查看屏幕", control = "屏幕与键鼠", keyboard = "仅键鼠", files = "仅文件"
+}
+
 public enum MacHostEvent {
     case companion(MacCompanionState)
     case resizing(Bool)
@@ -45,9 +49,16 @@ public final class MacReceiver {
     private var lockedKeys: Set<String>?
     private struct Admission {
         let key: String
-        let display, input, sessionExtras: Bool
+        let display, input: Bool
+        let files: MacFileShare?
+        let clipboard: Bool
+        var restored = false
     }
     private var admission: Admission?
+    public private(set) var temporaryAccess: MacTemporaryAccess?
+    private var temporaryDeadline: ContinuousClock.Instant?
+    private var temporaryExpiry: Task<Void, Never>?
+    private var temporaryDesktopStarted = false
     private var allowed: String? { admission?.key }
     public var primaryAllowsInput: Bool { admission?.input == true }
     private var reviewName: String?
@@ -230,6 +241,10 @@ public final class MacReceiver {
                 // desktop learns the reason. No admission is created here.
                 return try await channel.message(["type": "error", "code": -3, "reason": "host_locked"])
             }
+            if let deadline = temporaryDeadline, deadline <= .now {
+                endTemporaryAccess()
+                throw TransferError.permission
+            }
             if proof.codec == .splitInput {
                 guard proof.key == allowed, PCTransport.isSplit(link), primaryAllowsInput, let parent = proof.session
                 else { throw TransferError.permission }
@@ -239,7 +254,10 @@ public final class MacReceiver {
             } else if proof.codec == .pair {
                 let id = UUID()
                 let check = try proof.checkCode()
-                if primary.active == nil, allowed == nil || allowed == proof.key || canChangePrimary {
+                // A second review must not narrow an already open transfer
+                // while its old capability is still in use.
+                if primary.active == nil, temporaryAccess == nil, fileSessions == 0, clipboardLink == nil,
+                   allowed == nil || allowed == proof.key || canChangePrimary {
                     reviewName = proof.name
                     primary.begin(link, review: (id, proof.key))
                     event(.review(id, proof.name, check))
@@ -257,19 +275,25 @@ public final class MacReceiver {
                 companion.begin(link, exchange: exchange(link, key: proof.key, secondary: true))
             } else {
                 let desktop = proof.codec == .desktop || proof.codec == .splitDesktop
-                // A signed, fresh challenge on a primary desktop channel is
-                // required. Neither an input socket nor a file/name request may
-                // upgrade a remembered screen grant to another capability.
-                if desktop, proof.key != allowed, let saved = pairings?.peer(proof.key) {
+                // Only a fresh signature can restore a saved grant. Intersect
+                // each permission with this listener. Never substitute a newly
+                // selected folder for the device-file permission.
+                if proof.key != allowed, let saved = pairings?.peer(proof.key),
+                   desktop || (proof.codec == .fileBrowser && saved.deviceFiles && shared?.device == true) {
                     guard canChangePrimary else {
                         return try await channel.message(["type": "error", "code": -3])
                     }
                     let screen = saved.display && allowDisplay
                     let input = saved.input && allowInput
-                    guard screen || input, proof.codec != .splitDesktop || screen else {
+                    if desktop && (!(screen || input) || (proof.codec == .splitDesktop && !screen)) {
                         return try await channel.message(["type": "error", "code": -6, "reason": "scope"])
                     }
-                    grant(Admission(key: proof.key, display: screen, input: input, sessionExtras: false))
+                    var files: MacFileShare?
+                    if saved.deviceFiles, let shared, shared.device {
+                        files = try MacFileShare(folder: nil, device: true, writable: saved.fileWrite && shared.writable)
+                    }
+                    grant(Admission(key: proof.key, display: screen, input: input, files: files,
+                                    clipboard: saved.clipboard && screen && input && clipboard != nil, restored: true))
                     event(.authorized)
                 }
                 guard let admission, admission.key == proof.key, !stopped else {
@@ -279,7 +303,7 @@ public final class MacReceiver {
                     throw TransferError.permission
                 }
                 if proof.codec == .clipboard {
-                    guard admission.sessionExtras else { throw TransferError.permission }
+                    guard admission.clipboard else { throw TransferError.permission }
                     guard let clipboard, let display, primary.clipboardDisplay === display,
                           clipboardLink == nil, companion?.review == nil else {
                         return try await channel.message(["type": "error", "code": -8])
@@ -292,7 +316,8 @@ public final class MacReceiver {
                     }
                     return
                 }
-                if admission.sessionExtras, let shared, proof.codec == .fileBrowser || (proof.codec == .files && shared.legacy) {
+                if let shared = admission.files, proof.codec == .fileBrowser || (proof.codec == .files && shared.legacy) {
+                    guard primary.review == nil else { throw TransferError.permission }
                     fileSessions += 1
                     event(.fileSessions(fileSessions))
                     defer {
@@ -322,7 +347,7 @@ public final class MacReceiver {
                     guard dictionary || PCTransport.isPrimarySplit(link) else { throw TransferError.permission }
                     guard admission.display else {
                         // File-only and controller-only approvals retain the v3 denial code.
-                        let code = admission.sessionExtras ? -2 : -6
+                        let code = admission.restored ? -6 : -2
                         return try await channel.message(["type": "error", "code": code, "reason": "scope"])
                     }
                 } else {
@@ -332,9 +357,10 @@ public final class MacReceiver {
                 }
                 guard primary.active == nil else { return try await channel.message(["type": "error", "code": -3]) }
                 primary.configureAccess(display: admission.display, input: admission.input,
-                                        files: admission.sessionExtras && shared?.legacy == true,
-                                        fileBrowser: admission.sessionExtras && shared != nil,
-                                        clipboard: admission.sessionExtras && clipboard != nil)
+                                        files: admission.files?.legacy == true,
+                                        fileBrowser: admission.files != nil,
+                                        clipboard: admission.clipboard && clipboard != nil)
+                temporaryDesktopStarted = temporaryAccess != nil
                 primary.begin(link, splitSession: split ? nonce : nil,
                               exchange: exchange(link, key: proof.key, secondary: false))
             }
@@ -345,7 +371,7 @@ public final class MacReceiver {
     }
 
     private func exchange(_ link: NWConnection, key: String, secondary: Bool) -> MacDeviceExchange? {
-        guard let deviceKind, PCTransport.usesHints(link) else { return nil }
+        guard temporaryAccess == nil, let deviceKind, PCTransport.usesHints(link) else { return nil }
         return MacDeviceExchange(local: deviceKind, valid: { [weak self] in
             guard let self, !self.stopped else { return false }
             return (secondary ? self.controllerKey : self.allowed) == key
@@ -353,11 +379,16 @@ public final class MacReceiver {
     }
 
     private var canChangePrimary: Bool {
-        pairings != nil && primary.active == nil && companion == nil &&
+        pairings != nil && temporaryAccess == nil && primary.active == nil && companion == nil &&
             fileSessions == 0 && clipboardLink == nil
     }
 
     private func clearAdmission() {
+        temporaryExpiry?.cancel()
+        temporaryExpiry = nil
+        temporaryAccess = nil
+        temporaryDeadline = nil
+        temporaryDesktopStarted = false
         admission = nil
         fileNames.clear()
         if let primaryGrant { names?.revoke(primaryGrant); self.primaryGrant = nil }
@@ -373,9 +404,61 @@ public final class MacReceiver {
     /// pairing. A failed save leaves the review open and grants nothing.
     public func remember(_ id: UUID) throws {
         guard !stopped, let pairings, let pending = primary.review, pending.0 == id,
-              let reviewName, allowDisplay || allowInput else { throw MacPairings.Failure.changed }
-        try pairings.remember(key: pending.1, name: reviewName, display: allowDisplay, input: allowInput)
+              let reviewName, reviewName != PCProof.appleGuestName, allowDisplay || allowInput else { throw MacPairings.Failure.changed }
+        try saveScope(in: pairings, key: pending.1, name: reviewName)
         decide(id, allow: true)
+    }
+
+    private func saveScope(in book: MacPairings, key: String, name: String) throws {
+        let device = shared?.device == true
+        try book.remember(key: key, name: name, display: allowDisplay, input: allowInput,
+                          deviceFiles: device, fileWrite: device && shared?.writable == true,
+                          clipboard: clipboard != nil)
+    }
+
+    /// An explicit owner action for a previously narrowed device. Do not
+    /// modify the capabilities of an open desktop or an in-flight transfer.
+    public func applyCurrentScope(to peer: MacPairings.Peer) throws {
+        guard !stopped, let pairings, canChangePrimary, pairings.peer(peer.id) == peer,
+              allowDisplay || allowInput else { throw MacPairings.Failure.changed }
+        try saveScope(in: pairings, key: peer.id, name: peer.name)
+        if allowed == peer.id { clearAdmission() }
+    }
+
+    public func allowTemporarily(_ id: UUID, access: MacTemporaryAccess) {
+        allowTemporarily(id, access: access, until: .now + .seconds(15 * 60))
+    }
+
+    func allowTemporarily(_ id: UUID, access: MacTemporaryAccess, until deadline: ContinuousClock.Instant) {
+        guard !stopped, let pending = primary.review, pending.0 == id, deadline > .now else { return }
+        let display = access == .view || access == .control
+        let input = access == .control || access == .keyboard
+        guard !display || allowDisplay, !input || allowInput, access != .files || shared != nil else { return }
+        let notifyTemporary = reviewName == PCProof.appleName || reviewName == PCProof.appleGuestName
+        reviewName = nil
+        clearAdmission()
+        // No durable pairing, name exchange, clipboard or second controller.
+        admission = Admission(key: pending.1, display: display, input: input,
+                              files: access == .files ? shared : nil, clipboard: false)
+        temporaryAccess = access
+        temporaryDeadline = deadline
+        temporaryExpiry = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard !Task.isCancelled, self?.temporaryDeadline == deadline else { return }
+            self?.endTemporaryAccess()
+        }
+        primary.answer(true, temporary: notifyTemporary)
+        event(.authorized)
+    }
+
+    public func endTemporaryAccess() {
+        guard temporaryAccess != nil else { return }
+        clearAdmission()
+        for value in incoming.values {
+            value.operation.cancel()
+            value.link.cancel()
+        }
+        if primary.active != nil { primary.close() } else { event(.disconnected) }
     }
 
     /// Forgetting a device invalidates all its channels and any outstanding
@@ -401,7 +484,8 @@ public final class MacReceiver {
         if let pending = primary.review, pending.0 == id {
             reviewName = nil
             if allow {
-                grant(Admission(key: pending.1, display: allowDisplay, input: allowInput, sessionExtras: true))
+                grant(Admission(key: pending.1, display: allowDisplay, input: allowInput,
+                                files: shared, clipboard: clipboard != nil))
             }
             primary.answer(allow)
             if allow { event(.authorized) }
@@ -420,7 +504,7 @@ public final class MacReceiver {
     // Check current input permission and display identity, then use the same pixel coordinates
     // as the visible desktop. The standalone controller's logical size can differ on Retina.
     private func companionSize() -> (Int, Int)? {
-        guard !stopped, admission?.input == true, controllerSize?() != nil else { return nil }
+        guard !stopped, temporaryAccess == nil, admission?.input == true, controllerSize?() != nil else { return nil }
         if let inviteDeadline, .now >= inviteDeadline { return nil }
         return primary.displayedSize
     }
@@ -463,6 +547,9 @@ public final class MacReceiver {
     }
 
     private func primaryEvent(_ update: MacHostEvent) {
+        // The pairing response also closes its socket. Only consume a
+        // one-session desktop grant after the actual desktop was opened.
+        if case .disconnected = update, temporaryDesktopStarted { clearAdmission() }
         if case .resizing(true) = update {
             for up in ownership.release() { input(up) }
             // The display ACK cannot order input still in flight on a separate TCP link.
@@ -700,9 +787,11 @@ private final class MacPeer {
         })
     }
 
-    func answer(_ allow: Bool) {
+    func answer(_ allow: Bool, temporary: Bool = false) {
         pending = nil
-        send(["type": allow ? "paired" : "denied"], final: true)
+        var reply: [String: Any] = ["type": allow ? "paired" : "denied"]
+        if allow && temporary { reply["temporary"] = true }
+        send(reply, final: true)
     }
 
     func displayChanged() {

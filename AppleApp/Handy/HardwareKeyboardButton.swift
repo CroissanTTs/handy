@@ -6,22 +6,22 @@ import UIKit
 /// The visible keyboard button itself owns first responder. It never installs
 /// a window monitor and cannot intercept typing in the local draft field.
 struct HardwareKeyboardButton: UIViewRepresentable {
-    let command: PCKeyboard.Command
+    let layout: PCKeyLayout
     let send: (PCInput) -> Void
 
     func makeUIView(context: Context) -> KeyTarget {
-        KeyTarget(command: command, send: send)
+        KeyTarget(layout: layout, send: send)
     }
 
     func updateUIView(_ view: KeyTarget, context: Context) {
         view.scheme = context.environment.colorScheme
-        view.apply(command: command, send: send)
+        view.apply(layout: layout, send: send)
     }
 
     static func dismantleUIView(_ view: KeyTarget, coordinator: ()) { view.finish() }
 
     final class KeyTarget: UIButton {
-        private var command: PCKeyboard.Command
+        private var layout: PCKeyLayout
         private var keyboard: PCHardwareKeyboard
         private var send: (PCInput) -> Void
         private var captured = Set<Int>()
@@ -30,9 +30,9 @@ struct HardwareKeyboardButton: UIViewRepresentable {
             didSet { if scheme != oldValue { refresh() } }
         }
 
-        init(command: PCKeyboard.Command, send: @escaping (PCInput) -> Void) {
-            self.command = command
-            keyboard = PCHardwareKeyboard(command: command)
+        init(layout: PCKeyLayout, send: @escaping (PCInput) -> Void) {
+            self.layout = layout
+            keyboard = PCHardwareKeyboard(command: .system, layout: layout)
             self.send = send
             super.init(frame: .zero)
             accessibilityIdentifier = "desktop.hardwareKeyboard"
@@ -47,11 +47,11 @@ struct HardwareKeyboardButton: UIViewRepresentable {
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError() }
 
-        func apply(command: PCKeyboard.Command, send: @escaping (PCInput) -> Void) {
-            if command != self.command {
+        func apply(layout: PCKeyLayout, send: @escaping (PCInput) -> Void) {
+            if layout != self.layout {
                 finish()
-                keyboard = PCHardwareKeyboard(command: command)
-                self.command = command
+                keyboard = PCHardwareKeyboard(command: .system, layout: layout)
+                self.layout = layout
             }
             self.send = send
         }
@@ -124,8 +124,20 @@ struct HardwareKeyboardButton: UIViewRepresentable {
             guard isFirstResponder, window?.isKeyWindow == true, window?.windowScene?.activationState == .foregroundActive else {
                 return super.pressesBegan(presses, with: event)
             }
+            if presses.contains(where: { press in
+                guard let key = press.key else { return false }
+                return key.modifierFlags.contains(.command) && key.keyCode == .keyboardPeriod
+            }) {
+                finish()
+                return
+            }
             var local = presses
-            for press in presses {
+            // UIPressesEvent is a set. Process both sides before the base
+            // key to avoid inferring a left modifier for a right-hand chord.
+            let ordered = presses.sorted {
+                ($0.key?.keyCode.rawValue ?? 0) > ($1.key?.keyCode.rawValue ?? 0)
+            }
+            for press in ordered {
                 guard let key = press.key else { continue }
                 let usage = Int(key.keyCode.rawValue)
                 var flags: PCHardwareKeyboard.Modifiers = []
@@ -133,13 +145,12 @@ struct HardwareKeyboardButton: UIViewRepresentable {
                 if key.modifierFlags.contains(.control) { flags.insert(.control) }
                 if key.modifierFlags.contains(.alternate) { flags.insert(.option) }
                 if key.modifierFlags.contains(.shift) { flags.insert(.shift) }
-                if flags.contains(.command), key.keyCode == .keyboardPeriod {
-                    finish()
-                    return
-                }
-                guard keyboard.captures(usage, modifiers: flags) else { continue }
-                captured.insert(usage)
+                // Pass local equivalents through the state machine as well
+                // so they cancel a pending Command tap without sending it.
+                let remote = keyboard.captures(usage, modifiers: flags)
                 keyboard.press(usage, modifiers: flags).forEach(send)
+                guard remote else { continue }
+                captured.insert(usage)
                 local.remove(press)
             }
             if !local.isEmpty { super.pressesBegan(local, with: event) }

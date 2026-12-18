@@ -212,7 +212,7 @@ struct DeviceSetup: View {
                     if let candidate {
                         Label("核对被控电脑", systemImage: "desktopcomputer").font(.headline)
                         Text(verbatim: candidate.host).font(.title3.monospaced()).privacySensitive()
-                        Text("只填入此地址。连接时将核对二维码中的证书。首次配对仍需双方确认安全码。")
+                        Text("只填入此地址。连接时将核对二维码中的证书。首次配对请在被控端核对安全码并允许。")
                         Button("使用此地址") {
                             use(candidate)
                             dismiss()

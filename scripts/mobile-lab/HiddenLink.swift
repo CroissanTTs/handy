@@ -135,18 +135,16 @@ final class HiddenLink {
         try await wait("pairing", 12) { remote.code != nil }
         guard !remote.canInput, !remote.ready, let code = remote.code else { throw LabError.invalid }
         remote.input(.text("blocked before approval"))
-        try proof(code, nonce: nonce).write(to: folder.appendingPathComponent("proof"), options: .atomic)
-        try await wait("approval", 10) { remote.pending != nil }
-        guard remote.pending == leaf, !remote.ready else { throw LabError.invalid }
-        // A pending human decision is not a transport error. Crossing the
-        // scene boundary must neither accept nor lose the pending challenge.
+        // Approval can arrive after leaving the foreground. Keep its binding
+        // pending until it is safe to read Keychain, then continue exactly once.
         remote.sceneChanged(.inactive)
         remote.sceneChanged(.background)
+        try proof(code, nonce: nonce).write(to: folder.appendingPathComponent("proof"), options: .atomic)
+        try await wait("approval", 10) { remote.pending != nil }
         try await Task.sleep(nanoseconds: 100_000_000)
         guard remote.busy, !remote.ready, remote.pending == leaf, remote.code == code,
               MemoryStore.saved == nil else { throw LabError.invalid }
         remote.sceneChanged(.active)
-        remote.confirm()
         if env["LAB_WINDOWS"] == "1", env["LAB_DEFAULT_SCOPE"] == "1" {
             try await wait("Windows default desktop", 20) { remote.ready && remote.frame != nil }
             guard remote.mode == .desktop, remote.features?.input == false, !remote.canInput,
@@ -181,8 +179,26 @@ final class HiddenLink {
             let keyboard = remote.inputGeneration
             guard try remote.sendDirect(.key(.switchApp), generation: keyboard) else { throw LabError.invalid }
             remote.endDirectTyping(generation: keyboard)
-            var pad = PCFullScreenPad(bounds: root.bounds)
+            // Send only synthetic USB usages. The Windows fixture checks the
+            // precise position and lifetime of every key on the input lane.
+            step = "Windows physical key layout"
             let send = remote.routedInput
+            var layout = PCKeyLayout()
+            layout[62] = 54
+            layout[60] = 53
+            layout[8] = 9
+            var hardware = PCHardwareKeyboard(command: .system, layout: layout)
+            hardware.press(0xe0).forEach(send)
+            hardware.press(0xe4).forEach(send)
+            hardware.lift(0xe0).forEach(send)
+            hardware.press(0x06, modifiers: .control).forEach(send)
+            hardware.lift(0x06).forEach(send)
+            hardware.lift(0xe4).forEach(send)
+            hardware.press(0xe1).forEach(send)
+            hardware.press(0xe5).forEach(send)
+            hardware.release().forEach(send)
+            step = "Windows relative mouse"
+            var pad = PCFullScreenPad(bounds: root.bounds)
             pad.sample([CGPoint(x: 110, y: 200)], at: 1).forEach(send)
             pad.sample([CGPoint(x: 124, y: 193)], at: 1.06).forEach(send)
             pad.cancel().forEach(send)
@@ -200,12 +216,10 @@ final class HiddenLink {
         let menu = remote.inputGeneration
         try Data().write(to: folder.appendingPathComponent("interrupt"), options: .atomic)
         try await wait("recovery", 20) { remote.ready && remote.recovery != nil && remote.frame != nil }
-        guard remote.needsResume, !remote.canInput, remote.inputGeneration != menu,
+        guard !remote.needsResume, remote.canInput, remote.inputGeneration != menu,
               remote.desktopZoom == savedView, !remote.showingShortcuts,
               remote.recovery?.interruptions == 1 else { throw LabError.invalid }
-        remote.input(.text("blocked during recovery"))
-        remote.resumeInput()
-        try await wait("resume") { remote.canInput }
+        previous(.text("old gesture after recovery"))
         remote.zoomFromTouch(DesktopZoom(), generation: remote.inputGeneration)
         guard !remote.sendShortcut([9], generation: menu), !remote.beginDirectTyping(generation: menu),
               try !remote.sendDraft("stale draft", generation: menu) else { throw LabError.invalid }

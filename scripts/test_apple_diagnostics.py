@@ -623,6 +623,14 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             assert [(e["code"], e["down"]) for e in events if e["type"] == "key"] == [
                 (17, True), (67, True), (67, False), (17, False),
                 (18, True), (9, True), (9, False), (18, False),
+                # AppKit canvas -> authenticated, split Windows receiver.
+                (0x11e, True), (0x11e, False),
+                (91, True), (0x113, True), (0x113, False), (91, False),
+                (0x19d, True), (0x12e, True), (0x12e, False), (0x19d, False),
+                (0x1b8, True), (0x1cb, True), (0x1cb, False), (0x1b8, False),
+                (0x136, True), (0x11e, True), (0x11e, False), (0x136, False),
+                (92, True), (0x12f, True), (0x12f, False), (92, False),
+                (0x101, True), (0x101, False), (0x11e, True), (0x11e, False),
             ]
             right = events.index(dict(type="button", button=3, down=True))
             assert events[right:right+6] == [

@@ -21,6 +21,10 @@ protocol MacListener: AnyObject {
     var pairings: MacPairings? { get }
     var primaryAllowsInput: Bool { get }
     func remember(_ id: UUID) throws
+    func applyCurrentScope(to peer: MacPairings.Peer) throws
+    var temporaryAccess: MacTemporaryAccess? { get }
+    func allowTemporarily(_ id: UUID, access: MacTemporaryAccess)
+    func endTemporaryAccess()
     func forget(_ key: String) throws
     func start()
     func displayChanged()
@@ -163,6 +167,7 @@ final class MacSharingSession: ObservableObject {
     private(set) var appOwned = false
     @Published var requestsSharing = false
     @Published private(set) var paired: [MacPairings.Peer] = []
+    @Published private(set) var temporaryAccess: MacTemporaryAccess?
     private var savedPairings: MacPairings?
     @Published var pairingNotice: String?
     @Published var automaticReception: Bool {
@@ -236,20 +241,47 @@ final class MacSharingSession: ObservableObject {
         appOwned = true
         menuBar = menu
         if automaticReception { startAutomatically() }
+        else { refreshPermissions(); loadScope() }
+    }
+
+    private func loadScope() {
+        let scope = preferences.dictionary(forKey: Self.scopeKey)
+        display = scope?["display"] as? Bool ?? true
+        control = scope?["input"] as? Bool ?? systemAccess.input
+        folder = nil
+        // No folder URL is ever persisted. A saved narrower preset from a
+        // previous build has no implied file or clipboard grants.
+        deviceFiles = scope?["deviceFiles"] as? Bool ?? (scope == nil)
+        fileWrite = deviceFiles && (scope?["fileWrite"] as? Bool ?? (scope == nil))
+        clipboard = display && control && (scope?["clipboard"] as? Bool ?? (scope == nil))
+    }
+
+    func allowAll() {
+        guard receiver == nil, !opening, !synthetic else { return }
+        display = true
+        control = true
+        deviceFiles = true
+        fileWrite = true
+        clipboard = true
+    }
+
+    private func saveScope() {
+        guard appOwned, !synthetic, display || control else { return }
+        preferences.set(["display": display, "input": control, "deviceFiles": deviceFiles,
+                         "fileWrite": deviceFiles && fileWrite, "clipboard": display && control && clipboard],
+                        forKey: Self.scopeKey)
+    }
+
+    func revokeClipboard() {
+        receiver?.revokeClipboard()
+        clipboard = false
+        saveScope()
     }
 
     private func startAutomatically() {
         guard receiver == nil, !opening, pauses.isEmpty else { return }
         refreshPermissions()
-        let scope = preferences.dictionary(forKey: Self.scopeKey)
-        display = scope?["display"] as? Bool ?? true
-        control = scope?["input"] as? Bool ?? systemAccess.input
-        // A first launch can only listen. Pairing still requires a local
-        // review with the precise screen and input permissions visible.
-        clipboard = false
-        folder = nil
-        deviceFiles = false
-        fileWrite = false
+        loadScope()
         waitingForAccess = blockedBy != nil
         if let blockedBy {
             note = blockedBy.rawValue
@@ -310,7 +342,40 @@ final class MacSharingSession: ObservableObject {
     var canReceiveInput: Bool { synthetic || (control && receiver?.primaryAllowsInput == true) }
 
     var canRemember: Bool {
-        receiver?.pairings != nil && !synthetic && (display || control)
+        receiver?.pairings != nil && !synthetic && (display || control) && review?.1 != PCProof.appleGuestName
+    }
+
+    var temporaryChoices: [MacTemporaryAccess] {
+        guard !synthetic else { return [] }
+        return MacTemporaryAccess.allCases.filter { choice in
+            switch choice {
+            case .view: return display
+            case .control: return display && control
+            case .keyboard: return control
+            case .files: return deviceFiles || folder != nil
+            }
+        }
+    }
+
+    func allowTemporarily(_ request: UUID, access: MacTemporaryAccess) {
+        guard review?.0 == request, temporaryChoices.contains(access) else { return }
+        receiver?.allowTemporarily(request, access: access)
+    }
+
+    var canEditPeer: Bool {
+        canRemember && listening && !streaming && transfers == 0 && review == nil &&
+            temporaryAccess == nil && companion == .closed
+    }
+
+    func applyScope(to peer: MacPairings.Peer) {
+        guard canEditPeer, let receiver, paired.contains(peer) else { return }
+        do {
+            try receiver.applyCurrentScope(to: peer)
+            paired = receiver.pairings?.peers ?? []
+            pairingNotice = "已更新这台设备的权限，下次连接生效。"
+        } catch {
+            pairingNotice = "权限未更改。请先断开使用中的连接，再核对设备后重试。"
+        }
     }
 
     func remember(_ request: UUID) {
@@ -368,9 +433,14 @@ final class MacSharingSession: ObservableObject {
     }
 
     var canShowInvitation: Bool {
-        guard receiver != nil, listening, review == nil, !resizing else { return false }
+        guard receiver != nil, listening, review == nil, !resizing, temporaryAccess == nil else { return false }
         if case .review = companion { return false }
         return !synthetic || !approved || companion == .waiting
+    }
+
+    var durablePermissions: String {
+        MacSharingAccess(display: display, control: control, folder: nil, deviceFiles: deviceFiles,
+                         fileWrite: fileWrite, clipboard: clipboard).permissions
     }
 
     var access: MacSharingAccess {
@@ -421,6 +491,7 @@ final class MacSharingSession: ObservableObject {
         panel.begin { [weak self] result in
             guard result == .OK, self?.receiver == nil else { return }
             self?.folder = panel.url
+            self?.deviceFiles = false
             self?.fileWrite = false
         }
     }
@@ -480,9 +551,7 @@ final class MacSharingSession: ObservableObject {
                 case .listening:
                     guard !self.listening, self.receiver != nil else { return }
                     self.listening = true
-                    if self.appOwned && !synthetic && !automatic && (self.display || self.control) {
-                        self.preferences.set(["display": self.display, "input": self.control], forKey: Self.scopeKey)
-                    }
+                    if !synthetic && !automatic { self.saveScope() }
                     self.note = synthetic ? "正在等待设备连接" : "接收已开启"
                     self.showInvitation = showCode && self.canShowInvitation
                 case .review(let id, let name, let code):
@@ -502,6 +571,7 @@ final class MacSharingSession: ObservableObject {
                     self.resizing = pending
                     if pending { self.showInvitation = false }
                 case .authorized:
+                    self.temporaryAccess = self.receiver?.temporaryAccess
                     self.approved = true
                     self.review = nil
                     self.pairingNotice = nil
@@ -526,6 +596,10 @@ final class MacSharingSession: ObservableObject {
                 case .metrics(let metrics): self.metrics = metrics
                 case .fileSessions(let active): self.transfers = active
                 case .disconnected:
+                    if self.temporaryAccess != nil, self.receiver?.temporaryAccess == nil {
+                        self.temporaryAccess = nil
+                        self.approved = false
+                    }
                     self.streaming = false
                     self.captureSession = nil
                     self.captured = nil
@@ -572,6 +646,7 @@ final class MacSharingSession: ObservableObject {
     func stop() {
         stopLockedListener()
         resetSharing()
+        if appOwned && pauses.isEmpty { loadScope() }
     }
 
     private func resetSharing() {
@@ -594,6 +669,7 @@ final class MacSharingSession: ObservableObject {
         companion = .closed
         resizing = false
         approved = false
+        temporaryAccess = nil
         synthetic = false
         control = false
         clipboard = false
@@ -756,15 +832,15 @@ final class MacSharingSession: ObservableObject {
             let button = buttons.sorted().first
             let kind: CGEventType = button == 1 ? .leftMouseDragged :
                 (button == 3 ? .rightMouseDragged : (button == 2 ? .otherMouseDragged : .mouseMoved))
-            CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point(x, y),
-                    mouseButton: button == 3 ? .right : (button == 2 ? .center : .left))?.post(tap: .cghidEventTap)
+            pointer(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point(x, y),
+                            mouseButton: button == 3 ? .right : (button == 2 ? .center : .left)))
         case .click(let x, let y, let b, let down): mouse(b, down, point(x, y))
         case .button(let b, let down): mouse(b, down, CGEvent(source: nil)?.location ?? .zero)
         case .scroll(let v, let h):
-            MacScroll.event(vertical: v, horizontal: h)?.post(tap: .cghidEventTap)
+            pointer(MacScroll.event(vertical: v, horizontal: h))
         case .scrollAt(let x, let y, let v, let h):
             apply(.move(x, y))
-            MacScroll.event(vertical: v, horizontal: h, at: point(x, y))?.post(tap: .cghidEventTap)
+            pointer(MacScroll.event(vertical: v, horizontal: h, at: point(x, y)))
         case .key(let code, let down):
             if let transition = keys.apply(code: code, down: down) { keyboard(transition) }
         case .text(let text):
@@ -786,13 +862,12 @@ final class MacSharingSession: ObservableObject {
 
     private func keyboard(_ transition: MacKeyState.Transition) {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
-        let keys = transition.modifiers
-        var flags = CGEventFlags()
-        if !keys.isDisjoint(with: [54, 55]) { flags.insert(.maskCommand) }
-        if !keys.isDisjoint(with: [56, 60]) { flags.insert(.maskShift) }
-        if !keys.isDisjoint(with: [58, 61]) { flags.insert(.maskAlternate) }
-        if !keys.isDisjoint(with: [59, 62]) { flags.insert(.maskControl) }
-        event?.flags = flags
+        event?.flags = MacKeyboardButton.remoteFlags(transition.modifiers)
+        event?.post(tap: .cghidEventTap)
+    }
+
+    private func pointer(_ event: CGEvent?) {
+        event?.flags = MacKeyboardButton.remoteFlags(keys.modifiers)
         event?.post(tap: .cghidEventTap)
     }
 
@@ -805,8 +880,8 @@ final class MacSharingSession: ObservableObject {
         case 3: kind = down ? .rightMouseDown : .rightMouseUp
         default: kind = down ? .otherMouseDown : .otherMouseUp
         }
-        CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
-                mouseButton: button == 1 ? .left : (button == 3 ? .right : .center))?.post(tap: .cghidEventTap)
+        pointer(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
+                        mouseButton: button == 1 ? .left : (button == 3 ? .right : .center)))
     }
 }
 
@@ -1121,6 +1196,20 @@ private struct DiscoveryToggle: View {
 private struct MacTrustedDevices: View {
     @ObservedObject var sharing: MacSharingSession
     @State private var removing: MacPairings.Peer?
+    @State private var changing: MacPairings.Peer?
+
+    private func scope(_ peer: MacPairings.Peer) -> String {
+        var items = [peer.display ? (peer.input ? "屏幕与键鼠" : "仅查看屏幕") : "仅键鼠"]
+        if peer.deviceFiles { items.append(peer.fileWrite ? "文件读写" : "文件只读") }
+        if peer.clipboard { items.append("剪贴板") }
+        return items.joined(separator: " · ") + " · " + peer.id.suffix(8).uppercased()
+    }
+
+    private func differs(_ peer: MacPairings.Peer) -> Bool {
+        peer.display != sharing.display || peer.input != sharing.control ||
+            peer.deviceFiles != sharing.deviceFiles || peer.fileWrite != (sharing.fileWrite && sharing.deviceFiles) ||
+            peer.clipboard != sharing.clipboard
+    }
 
     var body: some View {
         if sharing.appOwned, !sharing.synthetic {
@@ -1143,14 +1232,25 @@ private struct MacTrustedDevices: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(peer.name).lineLimit(1)
-                            Text((peer.display ? (peer.input ? "屏幕与键鼠" : "仅查看") : "仅键鼠") +
-                                 " · " + peer.id.suffix(8).uppercased()).font(.caption).foregroundStyle(.secondary)
+                            Text(scope(peer)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if sharing.canEditPeer, differs(peer) {
+                            Button("应用当前权限") { changing = peer }
+                                .accessibilityIdentifier("share.updateScope")
+                        }
                         Button("取消配对", role: .destructive) { removing = peer }
                             .accessibilityIdentifier("share.forget")
                     }
                 }
+            }
+            .confirmationDialog("将当前权限应用到这台设备？", isPresented: Binding(
+                get: { changing != nil }, set: { if !$0 { changing = nil } }
+            ), titleVisibility: .visible, presenting: changing) { peer in
+                Button("更新权限") { sharing.applyScope(to: peer) }
+                Button("取消", role: .cancel) {}
+            } message: { peer in
+                Text("\(peer.name) · \(peer.id.suffix(8).uppercased()) 下次连接可\(sharing.durablePermissions)。")
             }
             .confirmationDialog("取消配对？", isPresented: Binding(
                 get: { removing != nil }, set: { if !$0 { removing = nil } }
@@ -1177,28 +1277,46 @@ private struct ActiveSharing: View {
                     Text(code).font(.title.monospacedDigit()).privacySensitive()
                     Text(sharing.permissions).fixedSize(horizontal: false, vertical: true)
                     if sharing.canRemember {
-                        Text("配对后可直接重连。只记住本次选择的屏幕和键鼠权限，文件与剪贴板仅限本次。")
+                        Text("常用设备以后可按以上权限直接连接。手选传输文件夹仅限本轮接收。")
                             .font(.caption).foregroundStyle(.secondary)
                         if let issue = sharing.pairingNotice { Text(issue).foregroundStyle(.orange) }
-                        Button("安全码一致，配对并记住") { sharing.remember(id) }
+                        Button("安全码一致，允许并记住") { sharing.remember(id) }
                             .accessibilityIdentifier("share.remember")
                             .buttonStyle(.borderedProminent)
                     }
                     HStack {
                         Button("拒绝", role: .cancel) { sharing.receiver?.decide(id, allow: false) }
-                        Button(sharing.canRemember ? "仅允许本次" : "安全码一致，允许本次共享") {
-                            sharing.receiver?.decide(id, allow: true)
+                        if sharing.synthetic {
+                            Button("安全码一致，允许本次测试") { sharing.receiver?.decide(id, allow: true) }
                         }
                     }
                 }
                 .id(id)
+                if !sharing.synthetic {
+                    Section("临时连接") {
+                        Text("不记住设备。最多 15 分钟，桌面断开即结束。仅文件模式可在限时内多次传输。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Menu("核对一致，选择临时权限") {
+                            ForEach(sharing.temporaryChoices, id: \.self) { access in
+                                Button(access.rawValue) { sharing.allowTemporarily(id, access: access) }
+                            }
+                        }.accessibilityIdentifier("share.temporary")
+                    }
+                }
+            }
+            if let scope = sharing.temporaryAccess {
+                Section("临时连接 · " + scope.rawValue) {
+                    Text("最多 15 分钟，不添加配对。").font(.caption)
+                    Button("结束临时连接") { sharing.receiver?.endTemporaryAccess() }
+                        .accessibilityIdentifier("share.endTemporary")
+                }
             }
             Section(sharing.synthetic ? "合成联调 · 仅测试图" : "共享此 Mac") {
                 if requestedSynthetic != sharing.synthetic {
                     Text(sharing.synthetic ? "测试图接收已开启，未切换到真实共享。" : "已有共享正在接收，未切换到合成联调。")
                         .foregroundStyle(.orange)
                 }
-                Text(sharing.permissions).font(.headline)
+                Text(sharing.temporaryAccess?.rawValue ?? sharing.permissions).font(.headline)
                 if !sharing.synthetic {
                     DeviceNameButton(target: .local, title: "本机名称")
                     VisitorNameRows()
@@ -1249,16 +1367,13 @@ private struct ActiveSharing: View {
                     }
                 }
             }
-            if sharing.canReceiveInput, sharing.metrics?.firstAckMS != nil,
+            if sharing.temporaryAccess == nil, sharing.canReceiveInput, sharing.metrics?.firstAckMS != nil,
                !sharing.resizing || sharing.companion != .closed {
                 CompanionControls(sharing: sharing)
             }
             Section {
-                if sharing.clipboard {
-                    Button("立即撤销剪贴板权限") {
-                        sharing.receiver?.revokeClipboard()
-                        sharing.clipboard = false
-                    }
+                if sharing.clipboard && sharing.temporaryAccess == nil {
+                    Button("立即撤销剪贴板权限") { sharing.revokeClipboard() }
                     .accessibilityIdentifier("share.revokeClipboard")
                 }
                 Button(sharing.synthetic ? "停止测试" : "停止接收，保留配对") { sharing.stop() }
@@ -1459,8 +1574,12 @@ struct HostPermissions: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                Button("全部允许") { sharing.allowAll() }
+                    .accessibilityIdentifier("share.allowAll")
+                Text("新设备需由你核对并允许。以下设置限定接收范围，不会自动扩大已配对设备的权限。")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("共享主屏幕", isOn: $sharing.display)
-                    .onChange(of: sharing.display) { _ in sharing.control = false }
+                    .onChange(of: sharing.display) { if !$0 { sharing.clipboard = false } }
                 Toggle("允许已批准的设备使用键鼠和文字输入", isOn: $sharing.control)
                     .accessibilityIdentifier("share.control")
                     .onChange(of: sharing.control) { if !$0 { sharing.clipboard = false } }
@@ -1517,7 +1636,7 @@ struct HostPermissions: View {
                 }
             }
             Section("文件传输") {
-                Text("仅本轮批准的主设备可访问。停止接收后，文件授权随即失效。")
+                Text("本地卷权限可记住。手选传输文件夹仅限本轮接收，停止后需重新选择。")
                     .font(.caption).foregroundStyle(.secondary)
                 Button(sharing.folder == nil ? "选择传输文件夹…" : "更换传输文件夹…") { sharing.chooseFolder() }
                 if let folder = sharing.folder {
@@ -1526,8 +1645,10 @@ struct HostPermissions: View {
                         .lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                     Text("允许浏览所选目录及子目录。旧版仅能访问该目录第一层的普通文件。").font(.caption)
                 }
-                Toggle("允许本轮浏览此 Mac 的本地卷", isOn: $sharing.deviceFiles)
-                    .onChange(of: sharing.deviceFiles) { _ in sharing.fileWrite = false }
+                Toggle("允许浏览此 Mac 的本地卷", isOn: Binding(
+                    get: { sharing.deviceFiles },
+                    set: { sharing.deviceFiles = $0; sharing.fileWrite = false }
+                ))
                 if sharing.deviceFiles {
                     Label("主设备可浏览和下载当前用户能访问的个人文件。隐藏项、链接和网络卷不开放。",
                           systemImage: "exclamationmark.triangle")

@@ -27,6 +27,59 @@ final class PCKeyboardTests: XCTestCase {
         XCTAssertEqual(system.release(), [.key(92, false), .key(91, false)])
     }
 
+    func testIndependentAssignmentsAndCanonicalLocalPreferences() throws {
+        var layout = PCKeyLayout()
+        layout[62] = 54   // right Ctrl -> right Win
+        layout[60] = 53   // right Shift -> Esc
+        layout[8] = 9     // C -> V
+        layout[9] = 8     // V -> C, do not recursively apply mappings
+        layout[.max] = 9
+        XCTAssertEqual(layout.changed, [8, 9, 60, 62])
+        XCTAssertEqual(PCKeyLayout(rawValue: layout.rawValue), layout)
+        for invalid in ["1=2,1=3", "1=999", "1=1", "1=2,", "x", "1="] {
+            XCTAssertNil(PCKeyLayout(rawValue: invalid))
+        }
+        var keyboard = PCKeyboard(layout: layout)
+        for (key, expected) in [(UInt16(59), 0x11d), (62, 92), (56, 0x12a), (60, 0x101),
+                                 (8, 0x12f), (9, 0x12e), (55, 91)] {
+            XCTAssertEqual(keyboard.change(key, down: true) + keyboard.release(), PCKeys.chord([expected]))
+        }
+        layout[60] = 60
+        XCTAssertFalse(layout.changed.contains(60))
+        XCTAssertEqual(PCKeyLayout.commandToControl[54], 62)
+        XCTAssertEqual(PCKeyLayout.commandToControl[55], 59)
+    }
+
+    func testSharedTargetsReleaseOnlyOnceAndNeverRepeatModifiers() {
+        var layout = PCKeyLayout()
+        layout[0] = 62
+        layout[60] = 62
+        var keyboard = PCKeyboard(layout: layout)
+        XCTAssertEqual(keyboard.change(0, down: true), [.key(0x19d, true)])
+        XCTAssertEqual(keyboard.change(0, down: true, isRepeat: true), [])
+        XCTAssertEqual(keyboard.change(60, down: true), [])
+        XCTAssertEqual(keyboard.change(62, down: true), [])
+        XCTAssertEqual(keyboard.change(60, down: false), [])
+        XCTAssertEqual(keyboard.release(), [.key(0x19d, false)])
+        XCTAssertEqual(keyboard.change(0, down: false), [])
+    }
+
+    func testWindowsModifiersRoundTripWithoutShortcutTranslation() {
+        var incoming = MacKeyState()
+        for (key, code, alternate) in [(UInt16(55), 91, 0x1db), (54, 92, 0x1dc),
+                                       (59, 0x11d, 162), (62, 0x19d, 163),
+                                       (58, 0x138, 164), (61, 0x1b8, 165),
+                                       (56, 0x12a, 160), (60, 0x136, 161)] {
+            var outgoing = PCKeyboard(command: .system)
+            XCTAssertEqual(outgoing.change(key, down: true), [.key(code, true)])
+            XCTAssertEqual(outgoing.release(), [.key(code, false)])
+            XCTAssertEqual(incoming.apply(code: alternate, down: true)?.key, key)
+            XCTAssertNil(incoming.apply(code: code, down: true))
+            XCTAssertEqual(incoming.apply(code: code, down: false)?.key, key)
+            XCTAssertTrue(incoming.release().isEmpty)
+        }
+    }
+
     func testPhysicalSidesAndZeroRoundTrip() {
         for (key, expected) in [(UInt16(0), 0x11e), (56, 0x12a), (60, 0x136), (59, 0x11d),
                                  (62, 0x19d), (58, 0x138), (61, 0x1b8), (36, 0x11c), (76, 0x19c)] {
@@ -34,7 +87,7 @@ final class PCKeyboardTests: XCTestCase {
             XCTAssertEqual(PCKeys.macKey(expected), key)
         }
         for code in 0x101...0x1fe {
-            if let key = PCKeys.macKey(code) { XCTAssertEqual(PCKeys.scanCode(key), code) }
+            if let key = PCKeys.macKey(code), ![0x1db, 0x1dc].contains(code) { XCTAssertEqual(PCKeys.scanCode(key), code) }
         }
         var keyboard = PCKeyboard(command: .system)
         XCTAssertTrue(keyboard.change(.max, down: true).isEmpty)

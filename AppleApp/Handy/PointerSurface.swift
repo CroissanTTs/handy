@@ -534,6 +534,9 @@ final class TouchCanvas: UIView {
 struct PointerSurface: NSViewRepresentable {
     let width, height: Int
     let command: PCKeyboard.Command
+    let layout: PCKeyLayout
+    let keyboardRequest: UInt
+    let canFocus: () -> Bool
     let physical, keyboardEnabled, quickRight: Bool
     let oneKeyRequest: UInt
     let inputHint, rightTiming: (String) -> Void
@@ -551,7 +554,8 @@ struct PointerSurface: NSViewRepresentable {
         view.inputHint = inputHint
         view.quickRight = quickRight
         view.rightTiming = rightTiming
-        view.configureKeyboard(command: command, physical: physical, enabled: keyboardEnabled, focus: focus)
+        view.configureKeyboard(command: command, layout: layout, physical: physical, enabled: keyboardEnabled, focus: focus)
+        view.requestKeyboardFocus(keyboardRequest, eligible: canFocus)
         view.configureOneKey(oneKeyRequest)
     }
 
@@ -586,7 +590,7 @@ final class MacPointerCanvas: MacCanvasInput {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(width: Int, height: Int, send: @escaping (PCInput) -> Void) {
-        if self.width != width || self.height != height { cancel() }
+        if self.width != width || self.height != height { cancelPointer(); releaseTyping() }
         self.width = width
         self.height = height
         self.send = send
@@ -595,22 +599,33 @@ final class MacPointerCanvas: MacCanvasInput {
     override func viewWillMove(toWindow next: NSWindow?) {
         cancel()
         let name = NSWindow.didResignKeyNotification
+        let becameKey = NSWindow.didBecomeKeyNotification
         NotificationCenter.default.removeObserver(self, name: name, object: window)
+        NotificationCenter.default.removeObserver(self, name: becameKey, object: window)
         if let next {
             NotificationCenter.default.addObserver(self, selector: #selector(cancel), name: name, object: next)
+            NotificationCenter.default.addObserver(self, selector: #selector(scheduleKeyboardFocus), name: becameKey, object: next)
         }
         super.viewWillMove(toWindow: next)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize != frame.size { cancel() }
+        if newSize != frame.size {
+            cancelPointer()
+            releaseTyping()
+        }
         super.setFrameSize(newSize)
+        scheduleKeyboardFocus()
     }
 
-    @objc func cancel() {
+    private func cancelPointer() {
         rightStart = nil
         lastWheel = nil
         buttons.cancel().forEach(send)
+    }
+
+    @objc func cancel() {
+        cancelPointer()
         endTyping()
     }
 

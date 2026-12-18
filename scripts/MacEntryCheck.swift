@@ -24,6 +24,10 @@ struct MacEntryCheck {
         var pairings: MacPairings?
         var primaryAllowsInput = true
         func remember(_ id: UUID) throws { decisions += 1 }
+        func applyCurrentScope(to peer: MacPairings.Peer) throws { decisions += 1 }
+        var temporaryAccess: MacTemporaryAccess?
+        func allowTemporarily(_ id: UUID, access: MacTemporaryAccess) { temporaryAccess = access; decisions += 1 }
+        func endTemporaryAccess() { temporaryAccess = nil }
         func forget(_ key: String) throws { try pairings?.remove(key) }
         var invites = 0, revocations = 0
         var reportListeningImmediately = true
@@ -69,6 +73,7 @@ struct MacEntryCheck {
         try checkPointer()
         try checkPaintedPointer()
         try checkCanvasKeyboard()
+        try checkKeyboardEditor()
         try checkWindowIsolation()
         try checkActionOwnership()
         try checkFileResults()
@@ -263,8 +268,9 @@ struct MacEntryCheck {
         host.launch(in: tray)
         guard host.automaticReception, host.appOwned, tray.state == .waiting, listener.starts == 1,
               let first = listener.setup, first.automatic, first.allowDisplay, first.allowInput,
-              first.sharedFolder == nil, !first.deviceFiles, !first.fileWrite, first.clipboard == nil else {
-            throw Failure("Application launch did not prepare a single desktop-only receiver")
+              first.sharedFolder == nil, first.deviceFiles, first.fileWrite, first.clipboard != nil,
+              listener.decisions == 0, host.temporaryChoices == [.view, .control, .keyboard, .files] else {
+            throw Failure("Fresh regular setup should offer full access and await host approval")
         }
         listener.primaryAllowsInput = false
         first.event(.authorized)
@@ -313,6 +319,7 @@ struct MacEntryCheck {
         host.stop()
         host.display = true
         host.control = false
+        host.deviceFiles = false
         host.folder = FileManager.default.temporaryDirectory
         host.fileWrite = true
         host.start(synthetic: false)
@@ -327,7 +334,13 @@ struct MacEntryCheck {
         host.stop()
         host = make()
         host.launch(in: tray)
-        guard !host.listening, !host.automaticReception else { throw Failure("Disabled launch began receiving") }
+        guard !host.listening, !host.automaticReception, !host.control, !host.deviceFiles, !host.fileWrite else {
+            throw Failure("Disabled launch changed the chosen scope")
+        }
+        host.allowAll()
+        guard host.control, host.display, host.clipboard, host.deviceFiles, host.fileWrite, !host.listening else {
+            throw Failure("Full preset changed the listener or omitted a permission")
+        }
         host.automaticReception = true
         permission.screen = false
         host = make()
@@ -1374,6 +1387,24 @@ struct MacEntryCheck {
         guard !button.forwarding, inputs.suffix(2) == [.key(17, true), .key(17, false)] else {
             throw Failure("Changed mapping while key held")
         }
+        _ = window.makeFirstResponder(nil)
+        let automatic = MacKeyboardButton(command: .system, layout: .commandToControl, macHost: false) {
+            inputs.append($0)
+        }
+        automatic.focusOnEntry = { true }
+        automatic.frame = button.frame
+        button.removeFromSuperview()
+        parent.addSubview(automatic)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        guard automatic.forwarding, window.firstResponder === automatic else {
+            throw Failure("Keyboard-only link did not acquire its window")
+        }
+        inputs.removeAll()
+        automatic.flagsChanged(with: try key(54, .flagsChanged, .command))
+        guard automatic.performKeyEquivalent(with: copy) else { throw Failure("Control-only custom mapping") }
+        automatic.flagsChanged(with: try key(54, .flagsChanged, []))
+        guard inputs == PCKeys.chord([0x19d, 0x12e]) else { throw Failure("Custom right Cmd lost its side") }
+        automatic.stopForwarding()
         print("Focused keyboard passed deliberate start, shortcut, both shifts, text field, Escape and focus loss")
     }
 
@@ -1459,6 +1490,59 @@ struct MacEntryCheck {
     }
 
     /// A hidden synthetic remote desktop. Events stay in this process and end at an array.
+    private static func checkKeyboardEditor() throws {
+        var state = MacKeyState()
+        for (wire, family, side) in [(91, CGEventFlags.maskCommand, NX_DEVICELCMDKEYMASK),
+                                     (92, .maskCommand, NX_DEVICERCMDKEYMASK),
+                                     (0x19d, .maskControl, NX_DEVICERCTLKEYMASK),
+                                     (0x136, .maskShift, NX_DEVICERSHIFTKEYMASK),
+                                     (0x1b8, .maskAlternate, NX_DEVICERALTKEYMASK)] {
+            _ = state.apply(code: wire, down: true)
+            let flags = MacKeyboardButton.remoteFlags(state.modifiers)
+            guard flags == CGEventFlags(rawValue: family.rawValue | UInt64(side)) else {
+                throw Failure("Quartz lost the side of a Windows modifier")
+            }
+            _ = state.apply(code: wire, down: false)
+            guard MacKeyboardButton.remoteFlags(state.modifiers).isEmpty else { throw Failure("Sticky modifier") }
+        }
+        let keys = PhysicalKeyEditor.groups.flatMap { $0.1 }
+        let supported = (UInt16(0)...127).filter(PCKeyLayout.supports)
+        guard Set(keys) == Set(supported), Set(keys).count == keys.count,
+              PhysicalKeyEditor.name(54, windows: true) == "右 Win", PhysicalKeyEditor.name(59, windows: true) == "左 Ctrl",
+              PhysicalKeyEditor.name(60, windows: false) == "右 Shift" else { throw Failure("Key picker coverage") }
+        let suite = "HandyKeyMapCheck-" + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Keymap preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let setting = AppStorage(wrappedValue: PCKeyLayout(), "windows", store: prefs)
+        var layout = PCKeyLayout()
+        layout[62] = 54
+        layout[60] = 53
+        layout[8] = 9
+        setting.wrappedValue = layout
+        let reopened = AppStorage(wrappedValue: PCKeyLayout(), "windows", store: prefs)
+        let other = AppStorage(wrappedValue: PCKeyLayout(), "mac", store: prefs)
+        guard reopened.wrappedValue == layout, other.wrappedValue.changed.isEmpty else {
+            throw Failure("Per-platform keyboard preferences")
+        }
+        for target in [PhysicalKeyEditor.Destination.windows, .mac] {
+            var writes = 0
+            let editor = PhysicalKeyEditor(destination: target, draft: layout) { _ in writes += 1 }
+            let screen = NSHostingView(rootView: editor)
+            let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 510, height: 520),
+                                    styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = screen
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            guard !window.isVisible, writes == 0, screen.fittingSize.width <= 510,
+                  screen.fittingSize.height <= 520 else { throw Failure("Key picker sheet") }
+            window.contentView = nil
+        }
+        setting.wrappedValue = PCKeyLayout()
+        guard AppStorage(wrappedValue: PCKeyLayout(), "windows", store: prefs).wrappedValue.changed.isEmpty
+        else { throw Failure("Restoring keyboard defaults") }
+        print("Physical key menus, platform isolation, persistence and restore passed")
+    }
+
     private static func checkCanvasKeyboard() throws {
         let bounds = NSRect(x: 0, y: 0, width: 420, height: 320)
         let window = TestWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
@@ -1592,7 +1676,50 @@ struct MacEntryCheck {
         guard canvas.performKeyEquivalent(with: try key(47, .command)) else { throw Failure("Local exit") }
         canvas.insertText("ignored", replacementRange: none)
         try expect(pair, "local exit")
-        print("Canvas first click, direct typing, composition, editing, shortcuts and release passed")
+        canvas.configureKeyboard(command: .system, physical: true, enabled: true, focus: { _ in })
+        guard window.makeFirstResponder(field) else { throw Failure("Missing local field") }
+        canvas.focusKeyboard()
+        guard window.firstResponder !== canvas else { throw Failure("Keyboard stole local text focus") }
+        _ = window.makeFirstResponder(nil)
+        canvas.focusKeyboard()
+        guard window.firstResponder === canvas, canvas.acceptsFirstResponder else {
+            throw Failure("No keyboard after connecting to Windows")
+        }
+        canvas.keyDown(with: try key(0))
+        canvas.keyUp(with: try key(0, [], .keyUp))
+        try expect(PCKeys.chord([0x11e]), "Windows physical A without a click")
+        canvas.flagsChanged(with: try key(55, .command, .flagsChanged))
+        guard canvas.performKeyEquivalent(with: try key(15, .command)) else { throw Failure("No Win+R") }
+        canvas.flagsChanged(with: try key(55, [], .flagsChanged))
+        try expect(PCKeys.chord([91, 0x113]), "Win+R")
+        canvas.flagsChanged(with: try key(54, .command, .flagsChanged))
+        canvas.flagsChanged(with: try key(54, [], .flagsChanged))
+        try expect(PCKeys.chord([92]), "standalone right Win")
+        canvas.flagsChanged(with: try key(55, .command, .flagsChanged))
+        guard !canvas.performKeyEquivalent(with: try key(12, .command)) else { throw Failure("Local quit") }
+        canvas.flagsChanged(with: try key(55, [], .flagsChanged))
+        try expect([], "do not open Start on local shortcuts")
+        canvas.flagsChanged(with: try key(62, .control, .flagsChanged))
+        canvas.keyDown(with: try key(8, .control))
+        canvas.keyUp(with: try key(8, .control, .keyUp))
+        canvas.flagsChanged(with: try key(62, [], .flagsChanged))
+        try expect(PCKeys.chord([0x19d, 0x12e]), "right Control+C")
+        canvas.flagsChanged(with: try key(61, .option, .flagsChanged))
+        canvas.keyDown(with: try key(123, .option))
+        canvas.keyUp(with: try key(123, .option, .keyUp))
+        canvas.flagsChanged(with: try key(61, [], .flagsChanged))
+        try expect(PCKeys.chord([0x1b8, 0x1cb]), "right Alt+Left")
+        canvas.keyDown(with: try key(0))
+        canvas.setFrameSize(NSSize(width: 401, height: 299))
+        try expect(PCKeys.chord([0x11e]), "resize releases held keys")
+        canvas.keyDown(with: try key(0))
+        keyboard(false)
+        canvas.insertText("中文", replacementRange: none)
+        try expect(PCKeys.chord([0x11e]) + [.text("中文")], "preserve focus across resize and keyboard changes")
+        canvas.cancel()
+        canvas.insertText("ignored", replacementRange: none)
+        try expect([], "no input after focus loss")
+        print("Canvas keyboard, Windows modifiers, IME, resize, focus and release passed")
     }
 
     private static func checkScroll() throws {
@@ -1810,7 +1937,7 @@ struct MacEntryCheck {
         let end = ["disconnect", "collapse"]
         let desktopRow = ["picture", "keys", "clipboard", "actions"] + common + ["fullScreen"] + end
         settle(desktop)
-        let button = try visible(desktop, "desktop.keyboard", "转发键盘 · ⌘ 对应 Ctrl")
+        let button = try visible(desktop, "desktop.keyboard", "转发键盘 · ⌘ 对应 Win")
         try checkRow(["keys", "actions"] + common + end)
         guard button.intrinsicContentSize.width <= button.frame.width + 1 else {
             throw Failure("Clipped keyboard button")

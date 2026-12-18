@@ -12,6 +12,10 @@ public enum PCChannel: String, Codable {
 }
 
 public struct PCProof: Codable {
+    /// A signed label can only narrow what is offered. Neither label can
+    /// identify a trusted device or take the place of the owner's decision.
+    public static let appleName = "Handy Apple"
+    public static let appleGuestName = "Handy Apple Guest"
     public let type, key, name, signature: String
     public let codec: PCChannel
     public let session: String?

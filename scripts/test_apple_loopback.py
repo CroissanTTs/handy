@@ -1734,6 +1734,7 @@ def test_windows_split_mac(monkeypatch):
     """The real RC Python client and a loopback-only Mac receiver with artificial I/O."""
     from tempfile import TemporaryDirectory
     from windows.pc_client import Peer, PeerError
+    from windows.pc_controls import Controls
     from windows.pc_desktop import Decoder, ReceiverFeatures, configuration
 
     with TemporaryDirectory(prefix="handy-split-") as directory:
@@ -1869,6 +1870,18 @@ def test_windows_split_mac(monkeypatch):
                         assert browser.browse(sub, roots=root.roots).rows == [(stored, sample.stat().st_size)]
                         saved = browser.download(stored, folder, lambda *_: None, location=sub)
                         assert saved != sample and saved.read_bytes() == sample.read_bytes()
+                        # RC 8 routes Ctrl and Shift by scan/extended bit with
+                        # the Mac-shortcut preset off. Win is still filtered
+                        # by the RC 8 window, so test its transport explicitly.
+                        focused = Controls(keys.send)
+                        for vk, scan, down in [(17, 0x1d, True), (17, 0x11d, True),
+                                               (17, 0x1d, False), (17, 0x11d, False),
+                                               (16, 0x2a, True), (16, 0x36, True),
+                                               (16, 0x36, False), (16, 0x2a, False)]:
+                            focused.key(vk, scan << 16, down)
+                        for code in (91, 92, 0x1db, 0x1dc):
+                            keys.send(dict(type="key", code=code, down=True))
+                            keys.send(dict(type="key", code=code, down=False))
                         keys.send(dict(type="key", code=65, down=True))
                         wait("held")
                         main.send(dict(type="stop"))

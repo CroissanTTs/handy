@@ -116,10 +116,16 @@ def test_ios_15_deployment_agrees_across_app_core_and_fixtures():
 def test_address_scoped_route_control_is_available_on_ipad():
     source = (mobile.ROOT / "AppleApp/Handy/ComputerHome.swift").read_text("utf8")
     assert "destination(width: width, short: compact)" in source
-    before = source.index('            if remote.supportsDirect {', source.index("private func destination("))
-    route = source.index('connection.preferDirect', before)
-    assert '#if os(macOS)' not in source[before:route]
-    assert 'isOn: $remote.preferDirect' in source[before:route]
+    # Both home layouts share this control. Test the actual presentation
+    # sites and binding without depending on the previous inline indentation.
+    for name in ("destination", "tabletHome"):
+        body = source.split("private func " + name + "(", 1)[1].split("\n    }", 1)[0]
+        assert "routeOptions" in (line.strip() for line in body.splitlines())
+    options = source.split("private var routeOptions:", 1)[1].split("\n    }", 1)[0]
+    before, route = options.split("if remote.supportsDirect {", 1)
+    toggle = route.split('connection.preferDirect', 1)
+    assert len(toggle) == 2 and '#if os(macOS)' not in before + toggle[0]
+    assert 'isOn: $remote.preferDirect' in toggle[0]
     remote = (mobile.ROOT / "AppleApp/Handy/Remote.swift").read_text("utf8")
     assert '@Published var preferDirect = false' in remote
     assert 'preferDirect && supportsDirect ? .preferDirect : .system' in remote

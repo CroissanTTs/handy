@@ -77,6 +77,7 @@ final class MacPairingTests: XCTestCase {
         var port: NWEndpoint.Port?
         var pending: (UUID, String)?
         var approvals = 0
+        var fileSessions = 0
         var unlinked = 0
         var captures = 0
         var incoming = [PCInput]()
@@ -86,13 +87,16 @@ final class MacPairingTests: XCTestCase {
             identity = try MacHostIdentity()
         }
 
-        func listen(input: Bool = true, display: Bool = true, files: URL? = nil) async throws {
+        func listen(input: Bool = true, display: Bool = true, files: URL? = nil,
+                    device: Bool = false, writable: Bool = false, clipboard: Bool = false) async throws {
             receiver?.stop()
             port = nil
             pending = nil
             let book = try ledger.open(identity.fingerprint)
+            let board = clipboard ? MacClipboardAccess(read: { "sample" }, write: { _ in }) : nil
             receiver = try MacReceiver(identity: identity, loopback: true, sharedFolder: files,
-                allowDisplay: display, allowInput: input, controllerSize: { (128, 64) },
+                deviceFiles: device, fileWrite: writable, allowDisplay: display, allowInput: input,
+                clipboard: board, controllerSize: { (128, 64) },
                 pairings: book, capture: { [unowned self] in
                     captures += 1
                     return try pattern.capture()
@@ -102,6 +106,7 @@ final class MacPairingTests: XCTestCase {
                     case .listening(let number): self?.port = NWEndpoint.Port(rawValue: number)
                     case .review(let id, _, let code): self?.pending = (id, code)
                     case .authorized: self?.approvals += 1
+                    case .fileSessions(let count): self?.fileSessions = count
                     case .disconnected: self?.unlinked += 1
                     case .failed: XCTFail("Loopback listener failed")
                     default: break
@@ -142,7 +147,8 @@ final class MacPairingTests: XCTestCase {
             return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
 
-        func pair(_ key: Key, persist: Bool = true, failWrite: Bool = false) async throws {
+        func pair(_ key: Key, persist: Bool = true, failWrite: Bool = false,
+                  temporary: MacTemporaryAccess? = nil, lifetime: Duration = .seconds(60)) async throws {
             pending = nil
             let before = unlinked
             let (link, stream, signature) = try await prove(key, .pair)
@@ -156,6 +162,8 @@ final class MacPairingTests: XCTestCase {
                 XCTAssertThrowsError(try receiver.remember(id))
                 ledger.canWrite = true
                 receiver.decide(id, allow: false)
+            } else if let temporary {
+                receiver.allowTemporarily(id, access: temporary, until: .now + lifetime)
             } else if persist {
                 try receiver.remember(id)
             } else {
@@ -163,12 +171,13 @@ final class MacPairingTests: XCTestCase {
             }
             let result = try await read(stream)
             XCTAssertEqual(result["type"] as? String, failWrite ? "denied" : "paired")
+            XCTAssertEqual(result["temporary"] as? Bool, temporary == nil ? nil : true)
             try await waitUntil { self.unlinked > before }
             XCTAssertThrowsError(try receiver.remember(id))
         }
 
         func access(_ key: Key, channel: PCChannel = .desktop, mode: PCMode = .control,
-                    error: Int? = nil, input: Bool = true) async throws {
+                    error: Int? = nil, input: Bool = true, clipboard: Bool = false, files: Bool = false) async throws {
             let before = unlinked
             let (link, stream, _) = try await prove(key, channel)
             defer { link.cancel() }
@@ -183,11 +192,120 @@ final class MacPairingTests: XCTestCase {
             XCTAssertEqual(reply["type"] as? String, "ready")
             let capabilities = try XCTUnwrap(reply["capabilities"] as? [String])
             XCTAssertEqual(capabilities.contains("input"), input)
-            XCTAssertFalse(capabilities.contains("clipboard-v1"))
-            XCTAssertFalse(capabilities.contains("files-v2"))
+            XCTAssertEqual(capabilities.contains("clipboard-v1"), clipboard)
+            XCTAssertEqual(capabilities.contains("files-v2"), files)
             link.cancel()
             try await waitUntil { self.unlinked > before }
         }
+    }
+
+    @MainActor
+    func testSavedPermissionsSurviveRestartAndOnlyNarrowUntilLocalEdit() async throws {
+        let server = try Host(), key = Host.Key(), old = Host.Key()
+        defer { server.receiver?.stop() }
+        try await server.listen(input: false)
+        try await server.pair(old)
+        try await server.listen(device: true, writable: true, clipboard: true)
+        try await server.access(old, mode: .desktop, input: false)
+        let before = try XCTUnwrap(server.receiver.pairings?.peers.first)
+        XCTAssertFalse(before.deviceFiles || before.clipboard || before.fileWrite)
+        try server.receiver.applyCurrentScope(to: before)
+        XCTAssertThrowsError(try server.receiver.applyCurrentScope(to: before))
+        try await server.access(old, mode: .desktop, clipboard: true, files: true)
+        try await server.pair(key)
+        try await server.listen(device: true, writable: true, clipboard: true)
+        try await server.access(key, mode: .desktop, clipboard: true, files: true)
+        try await server.listen(device: true, writable: false)
+        try await server.access(key, mode: .desktop, clipboard: false, files: true)
+        try await server.listen(input: false)
+        try await server.access(key, mode: .desktop, input: false)
+        try await server.access(key, channel: .fileBrowser, error: -2)
+        try await server.listen(device: true, writable: true, clipboard: true)
+        try await server.access(old, mode: .desktop, clipboard: true, files: true)
+        XCTAssertNil(server.pending)
+    }
+
+    @MainActor
+    func testSavedFilesRequireBothGrantsAndNeverExpandReadonly() async throws {
+        let server = try Host(), readOnly = Host.Key(), writer = Host.Key()
+        defer { server.receiver?.stop() }
+        try await server.listen(device: true)
+        try await server.pair(readOnly)
+        try await server.listen(device: true, writable: true)
+        try await server.pair(writer)
+        // Inspect the synthetic greeting only. No real directory listing.
+        for (key, listenerWrites, expected) in [(writer, true, true), (writer, false, false), (readOnly, true, false)] {
+            try await server.listen(device: true, writable: listenerWrites)
+            let (link, stream, _) = try await server.prove(key, .fileBrowser)
+            let greeting = try await server.read(stream)
+            XCTAssertEqual(greeting["type"] as? String, "files")
+            XCTAssertEqual(greeting["scope"] as? String, "device")
+            XCTAssertEqual(greeting["writable"] as? Bool, expected)
+            link.cancel()
+            try await server.access(key, channel: .files, error: -2)
+        }
+        XCTAssertEqual(server.captures, 0)
+        XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testPrimaryApprovalAndTransferCannotChangeEachOthersScope() async throws {
+        let server = try Host(), key = Host.Key()
+        defer { server.receiver?.stop() }
+        try await server.listen(device: true, writable: true)
+        try await server.pair(key)
+        server.pending = nil
+        let (file, stream, _) = try await server.prove(key, .fileBrowser)
+        defer { file.cancel() }
+        let greeting = try await server.read(stream)
+        XCTAssertEqual(greeting["type"] as? String, "files")
+        let (request, reply, _) = try await server.prove(key, .pair)
+        defer { request.cancel() }
+        let denial = try await server.read(reply)
+        XCTAssertEqual(denial["type"] as? String, "denied")
+        XCTAssertNil(server.pending)
+        XCTAssertEqual(server.fileSessions, 1)
+        file.cancel()
+        try await server.waitUntil { server.fileSessions == 0 }
+        let (next, response, _) = try await server.prove(key, .pair)
+        defer { next.cancel() }
+        try await server.waitUntil { server.pending != nil }
+        try await server.access(key, channel: .fileBrowser, error: -2)
+        let approval = try XCTUnwrap(server.pending)
+        server.receiver.allowTemporarily(approval.0, access: .view)
+        let answer = try await server.read(response)
+        XCTAssertEqual(answer["temporary"] as? Bool, true)
+        try await server.access(key, channel: .fileBrowser, error: -2)
+        XCTAssertEqual(server.fileSessions, 0)
+    }
+
+    @MainActor
+    func testTemporaryAccessEndsAtDesktopCloseOrExpiryWithoutExtras() async throws {
+        let server = try Host(), one = Host.Key(), two = Host.Key()
+        defer { server.receiver?.stop() }
+        try await server.listen(device: true, writable: true, clipboard: true)
+        try await server.pair(one, temporary: .view)
+        XCTAssertEqual(server.receiver.temporaryAccess, .view)
+        try await server.access(one, channel: .fileBrowser, error: -2)
+        try await server.access(one, mode: .desktop, input: false)
+        XCTAssertNil(server.receiver.temporaryAccess)
+        try await server.access(one, error: -2)
+        try await server.pair(two, temporary: .control, lifetime: .milliseconds(550))
+        let (link, stream, _) = try await server.prove(two, .desktop)
+        defer { link.cancel() }
+        try await stream.send(PCMode.control.configuration())
+        let reply = try await server.read(stream)
+        XCTAssertEqual(reply["type"] as? String, "ready")
+        let disconnected = server.unlinked
+        try await server.waitUntil { server.unlinked > disconnected }
+        XCTAssertNil(server.receiver.temporaryAccess)
+        try await server.access(two, error: -2)
+        try await server.pair(two, temporary: .files)
+        try await server.access(two, channel: .splitDesktop, mode: .desktop, error: -2)
+        server.receiver.endTemporaryAccess()
+        try await server.access(two, channel: .fileBrowser, error: -2)
+        XCTAssertEqual(server.receiver.pairings?.peers.count, 0)
+        XCTAssertNil(server.ledger.bytes)
     }
 
     @MainActor
@@ -369,7 +487,7 @@ final class MacPairingTests: XCTestCase {
             switch event {
             case .controlsReady: ready = true
             case .closed: closed = true
-            case .check, .paired, .reconnecting: XCTFail("Unexpected reconnection or pairing")
+            case .check, .paired, .temporaryPair, .reconnecting: XCTFail("Unexpected reconnection or pairing")
             default: break
             }
         }
@@ -402,7 +520,7 @@ final class MacPairingTests: XCTestCase {
             case .frame: count += 1
             case .reconnecting: retries += 1
             case .restored(let report): reports.append(report)
-            case .check, .paired, .closed: XCTFail("Should recover a trusted desktop without pairing")
+            case .check, .paired, .temporaryPair, .closed: XCTFail("Should recover a trusted desktop without pairing")
             default: break
             }
         }
@@ -453,7 +571,7 @@ final class MacPairingTests: XCTestCase {
             case .frame: frames += 1
             case .closed(let reason): closed = reason
             case .reconnecting: retries += 1
-            case .paired, .check: XCTFail("Revocation requested a new grant")
+            case .paired, .temporaryPair, .check: XCTFail("Revocation requested a new grant")
             default: break
             }
         }

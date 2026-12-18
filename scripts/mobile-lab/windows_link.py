@@ -18,7 +18,10 @@ from windows_clock import match_pair, Source, temporary_peer
 def validate_events(events):
     expected = [dict(type='key', code=code, down=down)
                 for code, down in [(17, True), (67, True), (67, False), (17, False),
-                                   (18, True), (9, True), (9, False), (18, False)]]
+                                   (18, True), (9, True), (9, False), (18, False),
+                                   (0x11d, True), (92, True), (0x11d, False),
+                                   (0x12f, True), (0x12f, False), (92, False),
+                                   (0x12a, True), (0x101, True), (0x101, False), (0x12a, False)]]
     expected.append(dict(type='move', dx=14, dy=-7))
     for button in (1, 3, 1):
         expected.append(dict(type='text', text='Handy 端侧合成校验'))
@@ -120,7 +123,8 @@ def measure(binary, case, service, source, shape, rtt, kbps):
                 clicks=sum(e['type'] == 'button' and not e['down'] for e in events), incorrect=0)
     check_evidence(shape, host, payload, streams, platform='windows')
     print(f'Hidden Windows PC {shape} {rtt} ms / {kbps} kbps passed, one pair, three desktops, '
-          'three input channels, Ctrl+C, Alt+Tab, movement, three clicks, three texts and no extra input', flush=True)
+          'three input channels, Ctrl+C, Alt+Tab, independent left/right keys, '
+          'movement, three clicks, three texts and no extra input', flush=True)
 
 
 def run_suite(binary, service):

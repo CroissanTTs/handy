@@ -245,10 +245,8 @@ struct MacConnectionCheck {
             throw Failure(reason: "Missing one-time guest review")
         }
         try code.write(to: URL(fileURLWithPath: "synthetic-check"), atomically: true, encoding: .utf8)
-        try await waitFor { !remote.busy || remote.pending != nil }
-        try require(remote.pending != nil && !remote.ready && !remote.canInput, "Guest opened before confirmation")
-        remote.confirm()
         try await waitFor { !remote.busy || remote.ready }
+        try require(remote.pending == nil && remote.code == nil, "Guest required another local approval")
         if role == .files {
             guard let model = remote.fileTarget?.model else { throw Failure(reason: "Missing guest files") }
             try require(!remote.busy && !remote.ready && remote.frame == nil, "Files opened the desktop")
@@ -337,11 +335,9 @@ struct MacConnectionCheck {
         guard let (request, expected) = pending, client.code == expected, !client.ready else {
             throw Failure(reason: "Missing manual check")
         }
+        try require(captures == 0 && commands == 0 && !client.canInput, "Control before host approval")
         try server.remember(request)
-        try await waitFor(seconds: 3) { client.pending == identity.fingerprint }
-        try require(!client.ready && captures == 0 && commands == 0, "Client decision was bypassed")
         pending = nil
-        client.confirm()
         try await waitFor(seconds: 4) { client.ready && client.frame != nil }
         try require(!client.canRequestPairing && client.canInput && MemoryStore.writes == 1, "Renewal failed")
         client.disconnect()
@@ -359,7 +355,33 @@ struct MacConnectionCheck {
         try require(!next.ready && pending == nil && reviews == 1 && server.pairings?.peers.isEmpty == true &&
                     MemoryStore.writes == 1 && MemoryStore.saved == identity.fingerprint,
                     "Revocation replayed approval or rewrote the pinned host")
-        print("Verified explicit migration, restart of both roles, pinned reconnect and host revocation")
+        // An ordinary request may be narrowed by the host. The controller
+        // must use the verified identity once, without writing a new pairing.
+        MemoryStore.saved = nil
+        preferences.removeObject(forKey: "devices")
+        guard let guestPort = port else { throw Failure(reason: "Missing guest port") }
+        for requestGuest in [false, true] {
+            let guest = Remote(store: MemoryStore.self, preferences: preferences, port: guestPort)
+            guest.address = host
+            if requestGuest { guest.connectGuest(.view, savedIdentity: false) } else { guest.connect() }
+            try await waitFor(seconds: 3) { pending != nil && guest.code != nil }
+            guard let (ticket, check) = pending, check == guest.code else { throw Failure(reason: "Guest review") }
+            if requestGuest {
+                do {
+                    try server.remember(ticket)
+                    throw Failure(reason: "Guest persisted")
+                } catch MacPairings.Failure.changed {}
+            }
+            pending = nil
+            server.allowTemporarily(ticket, access: .view)
+            try await waitFor(seconds: 4) { guest.ready && guest.frame != nil }
+            try require(guest.isGuest && !guest.canInput && !guest.savesBinding && guest.pending == nil &&
+                        MemoryStore.saved == nil && MemoryStore.writes == 1 && !guest.isListed &&
+                        server.pairings?.peers.isEmpty == true, "Temporary scope became permanent")
+            guest.disconnect()
+            try await waitFor(seconds: 3) { server.temporaryAccess == nil }
+        }
+        print("Verified host-only approval, reconnect, revocation and temporary requests in both roles")
     }
 
     private static func check() async throws {
@@ -457,15 +479,12 @@ struct MacConnectionCheck {
         if checking { try require(remote.code == nil, "Check attempted to pair") }
         if let code = remote.code {
             let marker = URL(fileURLWithPath: "synthetic-check")
+            try require(!remote.ready && remote.frame == nil && !remote.canInput, "Control before host approval")
+            if test == "address_change" { remote.address = "other.invalid" }
+            if test == "file_identity_changed" { MemoryStore.hasKey = false }
             try code.write(to: marker, atomically: true, encoding: .utf8)
-            try await waitFor { !remote.busy || remote.pending != nil }
-            if remote.pending != nil {
-                try require(!remote.ready && remote.frame == nil && !remote.canInput, "Control before confirmation")
-                if test == "address_change" { remote.address = "other.invalid" }
-                if test == "file_identity_changed" { MemoryStore.hasKey = false }
-                remote.confirm()
-                try await waitFor { !remote.busy || remote.ready }
-            }
+            try await waitFor { !remote.busy || remote.ready }
+            try require(remote.pending == nil, "Unexpected local confirmation")
         }
         let steps = remote.diagnostics.map(\.step)
         let times = remote.diagnostics.map(\.elapsedMS)
@@ -636,6 +655,47 @@ struct MacConnectionCheck {
                 exerciseFullPad(remote.routedInput)
                 remote.chord(RemoteEditingKey.copy.codes(mac: remote.features?.macOS == true))
                 remote.chord(RemoteEditingKey.switchApp.codes(mac: remote.features?.macOS == true))
+                // Exercise AppKit's responder and the live input-v1 link
+                // together, without posting any events to the user's desktop.
+                let canvas = MacPointerCanvas(width: 128, height: 64, send: remote.routedInput)
+                canvas.configureKeyboard(command: .system, physical: true, enabled: true, focus: { _ in })
+                let generation = remote.inputGeneration
+                canvas.requestKeyboardFocus(0) { remote.canFocusDesktop(generation: generation) }
+                window.contentView = canvas
+                try await waitFor { window.firstResponder === canvas }
+                try require(!window.isVisible, "Keyboard probe must be hidden")
+                func key(_ key: UInt16, _ flags: NSEvent.ModifierFlags = [],
+                         _ type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+                    guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                        timestamp: 1, windowNumber: window.windowNumber, context: nil,
+                        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: key)
+                    else { throw Failure(reason: "Keyboard fixture") }
+                    return event
+                }
+                func chord(_ modifier: UInt16, _ flags: NSEvent.ModifierFlags, _ letter: UInt16) throws {
+                    canvas.flagsChanged(with: try key(modifier, flags, .flagsChanged))
+                    canvas.keyDown(with: try key(letter, flags))
+                    canvas.keyUp(with: try key(letter, flags, .keyUp))
+                    canvas.flagsChanged(with: try key(modifier, [], .flagsChanged))
+                }
+                canvas.keyDown(with: try key(0))
+                canvas.keyUp(with: try key(0, [], .keyUp))
+                try chord(55, .command, 15)
+                try chord(62, .control, 8)
+                try chord(61, .option, 123)
+                try chord(60, .shift, 0)
+                var layout = PCKeyLayout()
+                layout[62] = 54
+                layout[60] = 53
+                layout[8] = 9
+                canvas.configureKeyboard(command: .system, layout: layout, physical: true, enabled: true, focus: { _ in })
+                try chord(62, .control, 8)
+                canvas.flagsChanged(with: try key(60, .shift, .flagsChanged))
+                canvas.flagsChanged(with: try key(60, [], .flagsChanged))
+                canvas.keyDown(with: try key(0))
+                _ = window.makeFirstResponder(nil)
+                canvas.keyUp(with: try key(0, [], .keyUp))
+                window.contentView = nil
             }
             if pattern {
                 remote.input(.scrollAt(x: 73, y: 75, vertical: -120, horizontal: 0))

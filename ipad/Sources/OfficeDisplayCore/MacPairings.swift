@@ -11,6 +11,15 @@ public final class MacPairings {
         public let id: String
         public let name: String
         public let display, input: Bool
+        // Version 1 records before build 57 lack this object. Missing
+        // capabilities never inherit later, broader listener defaults.
+        fileprivate struct ExtraAccess: Codable, Equatable {
+            let deviceFiles, fileWrite, clipboard: Bool
+        }
+        fileprivate let access: ExtraAccess?
+        public var deviceFiles: Bool { access?.deviceFiles == true }
+        public var fileWrite: Bool { access?.fileWrite == true }
+        public var clipboard: Bool { access?.clipboard == true }
     }
 
     private struct Record: Codable {
@@ -47,15 +56,19 @@ public final class MacPairings {
 
     private static func valid(_ peer: Peer) -> Bool {
         validKey(peer.id) && PCProof.validName(peer.name) && (peer.display || peer.input)
+            && (!peer.clipboard || (peer.display && peer.input))
+            && (!peer.fileWrite || peer.deviceFiles)
     }
 
     func peer(_ key: String) -> Peer? { peers.first { $0.id == key } }
 
-    // Only MacReceiver's confirmed primary review can add or widen a grant.
-    // A clipboard, directory, upload, or secondary-controller invitation is
-    // never represented in the durable record.
-    func remember(key: String, name: String, display: Bool, input: Bool) throws {
-        let peer = Peer(id: key, name: name, display: display, input: input)
+    // Only a local primary review or explicit edit can widen a grant. A
+    // selected folder, temporary guest or companion is never stored here.
+    func remember(key: String, name: String, display: Bool, input: Bool,
+                  deviceFiles: Bool = false, fileWrite: Bool = false, clipboard: Bool = false) throws {
+        let extras = deviceFiles || fileWrite || clipboard
+            ? Peer.ExtraAccess(deviceFiles: deviceFiles, fileWrite: fileWrite, clipboard: clipboard) : nil
+        let peer = Peer(id: key, name: name, display: display, input: input, access: extras)
         guard Self.valid(peer) else { throw Failure.invalid }
         let remaining = peers.filter { $0.id != key }
         guard remaining.count < 64 else { throw Failure.full }

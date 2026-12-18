@@ -458,7 +458,22 @@ final class MacReceiverTests: XCTestCase {
         XCTAssertEqual(reviews, 1)
         XCTAssertEqual(acknowledgments, [1, 2])
         XCTAssertEqual(seen, hints ? [.tower, .tower] : [])
-        XCTAssertEqual(inputs, [.click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂"), .key(65, true)])
+        XCTAssertEqual(inputs, [
+            .click(37, 12, 1, true), .click(37, 12, 1, false), .text("更新🙂"),
+            .key(0x11d, true), .key(0x19d, true), .key(0x11d, false), .key(0x19d, false),
+            .key(0x12a, true), .key(0x136, true), .key(0x136, false), .key(0x12a, false),
+            .key(91, true), .key(91, false), .key(92, true), .key(92, false),
+            .key(0x1db, true), .key(0x1db, false), .key(0x1dc, true), .key(0x1dc, false), .key(65, true)
+        ])
+        // Exercise the same translation and release state as Quartz, with no system input.
+        var keyboard = MacKeyState()
+        let positions = inputs.compactMap { event -> UInt16? in
+            guard case .key(let code, let down) = event else { return nil }
+            return keyboard.apply(code: code, down: down)?.key
+        }
+        XCTAssertEqual(positions, [59, 62, 59, 62, 56, 60, 60, 56, 55, 55, 54, 54, 55, 55, 54, 54, 0])
+        XCTAssertEqual(keyboard.release().map(\.key), [0])
+        XCTAssertTrue(keyboard.modifiers.isEmpty)
         XCTAssertEqual(reads, 1)
         var expected = [try PCClipboardValue(text: "本机回环🙂")]
         if ProcessInfo.processInfo.environment["HANDY_PC_STYLED_FIXTURE"] == "1" {

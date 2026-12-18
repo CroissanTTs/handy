@@ -5,16 +5,26 @@ public struct PCHardwareKeyboard {
     public typealias Modifiers = PCCanvasKeyboard.Flags
     private var keyboard: PCKeyboard
     private var down = Set<Int>()
-    private var flags: Modifiers = []
-    private static let modifiers: [(Modifiers, UInt16)] = [(.control, 59), (.option, 58), (.shift, 56), (.command, 55)]
+    private var inferred: Modifiers = []
+    private var explicit = Set<UInt16>()
+    private var commandTap: UInt16?
+    private static let modifiers: [(Modifiers, UInt16, UInt16)] = [
+        (.control, 59, 62), (.option, 58, 61), (.shift, 56, 60), (.command, 55, 54)
+    ]
 
-    public init(command: PCKeyboard.Command) {
-        keyboard = PCKeyboard(command: command)
+    public init(command: PCKeyboard.Command, layout: PCKeyLayout = PCKeyLayout()) {
+        keyboard = PCKeyboard(command: command, layout: layout)
+    }
+
+    private static func modifier(_ usage: Int) -> UInt16? {
+        guard (0xe0...0xe7).contains(usage) else { return nil }
+        // Left Ctrl, Shift, Alt, GUI, then their right-hand counterparts.
+        return [59, 56, 58, 55, 62, 60, 61, 54][usage - 0xe0]
     }
 
     public func captures(_ usage: Int, modifiers: Modifiers = []) -> Bool {
         if modifiers.contains(.command), [0x2b, 0x2c, 0x0b, 0x14, 0x1a, 0x37].contains(usage) { return false }
-        return Self.key(usage) != nil
+        return Self.modifier(usage) != nil || Self.key(usage) != nil
     }
 
     /// USB HID keyboard page as exposed by UIKeyboardHIDUsage. Translate
@@ -36,36 +46,73 @@ public struct PCHardwareKeyboard {
         return PCKeys.macKey(code)
     }
 
-    private mutating func update(_ next: Modifiers) -> [PCInput] {
+    /// UIKit can deliver individual modifier usages, family flags, or both.
+    /// Never synthesize a left key when either side was already identified.
+    private mutating func update(_ flags: Modifiers, includeCommand: Bool = true) -> [PCInput] {
+        var wanted = explicit
+        for (flag, left, right) in Self.modifiers
+            where flags.contains(flag) && !explicit.contains(left) && !explicit.contains(right) {
+            wanted.insert(left)
+        }
         var events: [PCInput] = []
-        for (flag, key) in Self.modifiers.reversed() where flags.contains(flag) && !next.contains(flag) {
-            events += keyboard.change(key, down: false)
+        for (_, left, right) in Self.modifiers.reversed() {
+            for key in [right, left] where !wanted.contains(key) && keyboard.holds(key) {
+                events += keyboard.change(key, down: false)
+            }
         }
-        for (flag, key) in Self.modifiers where !flags.contains(flag) && next.contains(flag) {
-            events += keyboard.change(key, down: true)
+        for (flag, left, right) in Self.modifiers where flag != .command || includeCommand {
+            for key in [left, right] where wanted.contains(key) && !keyboard.holds(key) {
+                events += keyboard.change(key, down: true)
+            }
         }
-        flags = next
         return events
     }
 
     public mutating func press(_ usage: Int, modifiers: Modifiers = []) -> [PCInput] {
+        if let key = Self.modifier(usage) {
+            guard explicit.insert(key).inserted else { return [] }
+            // Wait for the next key or an isolated tap. A system shortcut or
+            // blur must not open the Start menu when the user leaves the app.
+            let command = key == 54 || key == 55
+            commandTap = command && down.isEmpty && explicit.count == 1 ? key : nil
+            return update(inferred, includeCommand: false)
+        }
+        commandTap = nil
         guard captures(usage, modifiers: modifiers), let key = Self.key(usage) else { return [] }
-        var events = update(modifiers)
+        inferred = modifiers
+        var events = update(inferred)
         let repeating = !down.insert(usage).inserted
         events += keyboard.change(key, down: true, isRepeat: repeating)
         return events
     }
 
     public mutating func lift(_ usage: Int) -> [PCInput] {
+        if let key = Self.modifier(usage) {
+            guard explicit.remove(key) != nil else { return [] }
+            let tap = commandTap == key
+            commandTap = nil
+            // Flags last seen on a normal key may outlive its modifier.
+            if let family = Self.modifiers.first(where: { $0.1 == key || $0.2 == key }) {
+                inferred.remove(family.0)
+            }
+            var events = tap ? keyboard.change(key, down: true) : []
+            events += keyboard.change(key, down: false)
+            return events
+        }
         guard down.remove(usage) != nil, let key = Self.key(usage) else { return [] }
         var events = keyboard.change(key, down: false)
-        if down.isEmpty { events += update([]) }
+        if down.isEmpty {
+            inferred = []
+            events += update([], includeCommand: false)
+        }
         return events
     }
 
     public mutating func release() -> [PCInput] {
         down.removeAll()
-        flags = []
+        explicit.removeAll()
+        inferred = []
+        commandTap = nil
         return keyboard.release()
     }
 }

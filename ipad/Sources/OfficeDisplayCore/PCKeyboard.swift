@@ -1,21 +1,77 @@
+/// Per-destination physical keyboard preferences. Keys use macOS hardware
+/// positions, including the two sides of each modifier. Map exactly once on
+/// the controller, never reinterpret shortcuts or text sent by the toolbar.
+public struct PCKeyLayout: Equatable, RawRepresentable, Sendable {
+    public static let modifiers: [UInt16] = [59, 62, 56, 60, 58, 61, 55, 54]
+    private var assignments = [UInt16: UInt16]()
+
+    public init() {}
+
+    public static var commandToControl: Self {
+        var value = Self()
+        value[55] = 59
+        value[54] = 62
+        return value
+    }
+
+    public static func supports(_ key: UInt16) -> Bool {
+        key == 55 || key == 54 || PCKeys.scanCode(key) != nil
+    }
+
+    public var changed: [UInt16] { assignments.keys.sorted() }
+
+    public subscript(key: UInt16) -> UInt16 {
+        get { assignments[key] ?? key }
+        set {
+            guard Self.supports(key), Self.supports(newValue) else { return }
+            assignments[key] = key == newValue ? nil : newValue
+        }
+    }
+
+    public var rawValue: String {
+        changed.map { "\($0)=\(self[$0])" }.joined(separator: ",")
+    }
+
+    public init?(rawValue: String) {
+        self.init()
+        if rawValue.isEmpty { return }
+        guard rawValue.utf8.count <= 1024 else { return nil }
+        for entry in rawValue.split(separator: ",", omittingEmptySubsequences: false) {
+            let pair = entry.split(separator: "=", omittingEmptySubsequences: false)
+            guard pair.count == 2, let source = UInt16(pair[0]), let target = UInt16(pair[1]),
+                  source != target, Self.supports(source), Self.supports(target),
+                  assignments[source] == nil else { return nil }
+            self[source] = target
+        }
+    }
+}
+
 /// Translates only explicitly focused Mac key events. The binding chosen on key-down
 /// stays attached to that physical key until key-up, even if modifiers change first.
 public struct PCKeyboard {
     public enum Command: Equatable { case control, system }
 
     public let command: Command
+    public let layout: PCKeyLayout
     private var pressed: [(key: UInt16, code: Int)] = []
 
-    public init(command: Command) { self.command = command }
+    public init(command: Command = .system, layout: PCKeyLayout = PCKeyLayout()) {
+        self.command = command
+        self.layout = layout
+    }
 
     public func holds(_ key: UInt16) -> Bool { pressed.contains { $0.key == key } }
 
-    private func code(_ key: UInt16) -> Int? {
+    private func code(_ source: UInt16) -> Int? {
+        let key = layout[source]
+        // The legacy Command-as-Control shortcut policy applies only when
+        // no per-key layout was chosen.
+        let legacy = command == .control && layout == PCKeyLayout()
         if key == 55 || key == 54 {
-            if command == .control { return 17 }
+            if legacy { return 17 }
             return key == 55 ? 91 : 92
         }
-        if command == .control, holds(55) || holds(54), let letter = PCKeys.letter(key) {
+        if legacy, holds(55) || holds(54), let letter = PCKeys.letter(key) {
             return letter
         }
         return PCKeys.scanCode(key)
@@ -26,7 +82,8 @@ public struct PCKeyboard {
             let code = pressed[index].code
             if down {
                 // Both receivers suppress duplicate downs. Repeat a key without cycling its modifiers.
-                guard isRepeat, !(54...62).contains(key) else { return [] }
+                guard isRepeat, !PCKeyLayout.modifiers.contains(layout[key]),
+                      !pressed.contains(where: { $0.key != key && $0.code == code }) else { return [] }
                 return [.key(code, false), .key(code, true)]
             }
             pressed.remove(at: index)
@@ -57,6 +114,8 @@ public struct MacKeyState {
     private var pressed = [UInt16]()
     public init() {}
 
+    public var modifiers: Set<UInt16> { Set(pressed.filter(PCKeyLayout.modifiers.contains)) }
+
     public mutating func apply(code: Int, down: Bool) -> Transition? {
         guard let key = PCKeys.macKey(code), pressed.contains(key) != down else { return nil }
         if down { pressed.append(key) } else { pressed.removeAll { $0 == key } }
@@ -70,7 +129,7 @@ public struct MacKeyState {
     }
 
     private func transition(_ key: UInt16, _ down: Bool) -> Transition {
-        Transition(key: key, down: down, modifiers: Set(pressed.filter { (54...62).contains($0) }))
+        Transition(key: key, down: down, modifiers: modifiers)
     }
 }
 

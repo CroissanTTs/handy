@@ -313,14 +313,25 @@ final class Remote: ObservableObject {
             }
         case .active where backgrounded:
             backgrounded = false
-            session?.enterForeground()
+            if pending != nil {
+                finishApproval()
+            } else {
+                session?.enterForeground()
+                resumeVerifiedSession()
+            }
         default: break
         }
     }
 
     func sceneActivity(_ active: Bool) {
         foreground = active
-        if active { refreshSavedHosts() } else { releaseInputs() }
+        if active {
+            refreshSavedHosts()
+            if !backgrounded {
+                finishApproval()
+                resumeVerifiedSession()
+            }
+        } else { releaseInputs() }
     }
     #endif
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
@@ -333,6 +344,12 @@ final class Remote: ObservableObject {
     var canInput: Bool { interactive && normalControls }
     private var currentTarget: Bool { foreground && fileTarget == nil && target == address && session != nil }
     private var acceptsInput: Bool { canInput && currentTarget }
+    #if os(macOS)
+    func canFocusDesktop(generation: UUID, mode expected: PCMode = .desktop) -> Bool {
+        generation == inputGeneration && acceptsInput && mode == expected && (mode == .desktop || mode == .control)
+            && actionToken == nil && !isTemporary
+    }
+    #endif
     var needsResume: Bool { supportsInput && inputPaused }
     /// A missing input lane is distinct from local view mode and paused input.
     var hostInputNotice: (title: String, help: String)? {
@@ -385,7 +402,8 @@ final class Remote: ObservableObject {
         return "已保存这台电脑。连接时会再次核验身份。"
     }
     @Published var code: String?
-    @Published var pending: String?
+    @Published private(set) var pending: String?
+    private var pendingAsGuest = false
     @Published var busy = false
     @Published var ready = false
     @Published private(set) var desktopZoom = DesktopZoom()
@@ -863,6 +881,7 @@ final class Remote: ObservableObject {
             }
         }
         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
+                                guestPair: isGuest && pair,
                                 strategy: strategy, rate: displayRate, preference: activePreference,
                                 split: !isTemporary, deviceKind: pair || !savesBinding ? nil : LocalArtwork.kind,
                                 knownV3Hints: pin != nil && pin == knownHintHost,
@@ -902,8 +921,17 @@ final class Remote: ObservableObject {
 
     private func accept(_ event: PCEvent) {
         switch event {
-        case .check(let check): code = check; status = "请在被控电脑核对安全码并点击允许"
-        case .paired(let pin): pending = pin; status = "被控电脑已批准，请确认双方安全码一致"
+        case .check(let check):
+            code = check
+            status = "请在被控电脑核对安全码，允许后自动连接"
+        case .paired(let pin), .temporaryPair(let pin):
+            if case .temporaryPair = event { pendingAsGuest = true }
+            guard pairingKey != nil, code != nil, pending == nil, activePin == nil || activePin == pin else {
+                return disconnect("本次配对已变化，请重新连接")
+            }
+            pending = pin
+            status = "被控电脑已批准，正在核对本机身份"
+            finishApproval()
         case .controlsReady: becameReady()
         case .features(let value):
             if !value.input { releaseInputs() }
@@ -939,6 +967,7 @@ final class Remote: ObservableObject {
             retryNumber = nil
             recovery = report
             status = "连接已恢复"
+            resumeVerifiedSession()
         case .closed(let reason):
             if pending == nil {
                 let change = certificateChange
@@ -950,10 +979,27 @@ final class Remote: ObservableObject {
         }
     }
 
-    func confirm() {
-        guard let pending, let pairingKey, let host = target, code != nil else { return }
+    // A matching paired response belongs to the current request only. On
+    // iOS wait for the active scene before using Keychain or starting a link.
+    private func finishApproval() {
+        #if os(iOS)
+        guard foreground, !backgrounded else { return }
+        #endif
+        guard busy, let pending, let pairingKey, let host = target, code != nil else { return }
+        guard pairingKey.publicKey.rawRepresentation == activePublicKey else {
+            return disconnect("本次身份已变化，请重新连接")
+        }
         guard address == host else { return disconnect("地址已更改，请重新连接") }
         guard activePreference == preference else { return disconnect("连接方式已更改，请重新连接") }
+        if pendingAsGuest && savesBinding {
+            // The host narrowed a regular request to a one-time grant.
+            // Revalidate the initiating key but never replace its saved pin.
+            guard (try? store.read("ed25519")) == pairingKey.rawRepresentation else {
+                return disconnect("本地设备身份已更改，请重新连接")
+            }
+            guestIdentity = pairingKey
+            isGuest = true
+        }
         if isGuest {
             guard guestIdentity?.publicKey.rawRepresentation == pairingKey.publicKey.rawRepresentation else {
                 return disconnect("本次身份已变化，请重新连接")
@@ -980,9 +1026,11 @@ final class Remote: ObservableObject {
                 #endif
             } catch { return disconnect("未保存配对，请核实设备和钥匙串权限") }
         }
+        connectionID = UUID()
         session?.stop()
         session = nil
         self.pending = nil
+        pendingAsGuest = false
         self.pairingKey = nil
         code = nil
         if fileIntent {
@@ -1038,6 +1086,7 @@ final class Remote: ObservableObject {
         session = nil
         code = nil
         pending = nil
+        pendingAsGuest = false
         pairingKey = nil
         isTemporary = false
         isGuest = false
@@ -1332,6 +1381,19 @@ final class Remote: ObservableObject {
     func endActions(token: UUID) {
         guard actionToken == token else { return }
         releaseInputs()
+    }
+
+    // PCConnection emits restored only after validating the saved binding
+    // and receiving fresh controls or a new frame. Old callbacks were retired
+    // by releaseInputs(). Never resume a guest, a lab trial or a stale route.
+    private func resumeVerifiedSession() {
+        guard savesBinding, inputPaused, ready, target == address,
+              activePreference == preference, session != nil else { return }
+        #if os(iOS)
+        guard !backgrounded, foreground else { return }
+        #endif
+        session?.resumeInput()
+        inputPaused = false
     }
 
     func resumeInput() {

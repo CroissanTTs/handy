@@ -1,6 +1,13 @@
 # Windows 与 Mac 双向控制
 
-本轮沿用 PC v3/v4 的键码、身份、授权和错误包。Windows 基线为 RC 8（50259b0），Apple 基线为 56。以下是待对接事项。请在各自分支实现并在协作 JSON 回执中区分代码、回环和现场验证。
+本轮沿用 PC v3/v4 的键码、身份、授权和错误包。Windows 基线为 RC 8（50259b0），Apple 为构建 57。请在各自分支实现并在协作 JSON 回执中区分代码、回环和现场验证。
+
+## 构建 57 的对照结果
+
+- Apple 控制 Windows。AppKit 画布在受控窗口得到焦点后，分别发送了字母、Win+R、右 Ctrl+C、右 Alt+左箭头、右 Shift+A 和自定义映射。Windows RC 8 的本机回环输入目标按顺序收到了每次按下与抬起。iPhone 和 iPad 隐藏窗口也通过 4 ms / 10 Mbps 与 180 ms / 1.6 Mbps 两组回环。测试了机主在后台期间批准、切换横竖屏和重连。仅查看场景没有建立输入通道。
+- Windows 控制 Mac。RC 8 的 `Controls.key` 在关闭 Ctrl 转 ⌘ 时，能把左右 Ctrl、左右 Shift 经 `input-v1` 发到 Mac。原版会过滤 Win。另将 91、92、0x1db、0x1dc 直接交给传输层，Mac 分别解析为左、右、左、右 ⌘。这部分可用 `scripts/check-apple-windows.py --rc15 --rc15-8` 复核。
+- 参考补丁在隔离副本中还跑过一次反向回环。用 `Viewer.key` 按下并松开左 Win，再把右 Ctrl 映射到右 Win。依次按下右 Ctrl、右 Win，松开右 Ctrl、右 Win。Mac 必须只收到一次右 ⌘ 按下和一次抬起，抬起应在两键都松开后发生。另验证原版不会把左右 Shift 合并。
+- 以上均为 Mac 上的合成事件和隔离接收目标。请 Windows 侧在真实窗口覆盖系统拦截、输入法、菜单与失焦。请只回报版本、操作结果和异常类型，不记录用户键入内容。
 
 ## Windows 可选参考补丁
 

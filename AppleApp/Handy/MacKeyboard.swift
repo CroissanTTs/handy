@@ -16,15 +16,19 @@ extension NSView {
 
 struct MacKeyboard: NSViewRepresentable {
     let command: PCKeyboard.Command
+    var layout = PCKeyLayout()
     let macHost: Bool
+    let canFocus: () -> Bool
     let send: (PCInput) -> Void
 
     func makeNSView(context: Context) -> MacKeyboardButton {
-        MacKeyboardButton(command: command, macHost: macHost, send: send)
+        let view = MacKeyboardButton(command: command, layout: layout, macHost: macHost, send: send)
+        view.focusOnEntry = canFocus
+        return view
     }
 
     func updateNSView(_ view: MacKeyboardButton, context: Context) {
-        view.configure(command: command, macHost: macHost, send: send)
+        view.configure(command: command, layout: layout, macHost: macHost, send: send)
     }
 
     static func dismantleNSView(_ view: MacKeyboardButton, coordinator: ()) { view.stopForwarding() }
@@ -37,9 +41,23 @@ final class MacKeyboardButton: NSButton {
     private var send: (PCInput) -> Void
     private var macHost: Bool
     private(set) var forwarding = false
+    var focusOnEntry: (() -> Bool)?
 
-    init(command: PCKeyboard.Command, macHost: Bool, send: @escaping (PCInput) -> Void) {
-        self.keyboard = PCKeyboard(command: command)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, let eligible = focusOnEntry else { return }
+        focusOnEntry = nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.forwarding, let window = self.window,
+                  window.firstResponder == nil || window.firstResponder === window ||
+                  window.firstResponder === window.contentView || window.firstResponder === self,
+                  !self.isHiddenOrHasHiddenAncestor, eligible() else { return }
+            self.toggleForwarding()
+        }
+    }
+
+    init(command: PCKeyboard.Command, layout: PCKeyLayout = PCKeyLayout(), macHost: Bool, send: @escaping (PCInput) -> Void) {
+        self.keyboard = PCKeyboard(command: command, layout: layout)
         self.macHost = macHost
         self.send = send
         super.init(frame: .zero)
@@ -54,10 +72,10 @@ final class MacKeyboardButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(command: PCKeyboard.Command, macHost: Bool, send: @escaping (PCInput) -> Void) {
-        if keyboard.command != command || self.macHost != macHost {
+    func configure(command: PCKeyboard.Command, layout: PCKeyLayout = PCKeyLayout(), macHost: Bool, send: @escaping (PCInput) -> Void) {
+        if keyboard.command != command || keyboard.layout != layout || self.macHost != macHost {
             stopForwarding()
-            keyboard = PCKeyboard(command: command)
+            keyboard = PCKeyboard(command: command, layout: layout)
             self.macHost = macHost
             refreshTitle()
         }
@@ -66,6 +84,7 @@ final class MacKeyboardButton: NSButton {
 
     private func refreshTitle() {
         if forwarding { title = "键盘转发中 · Esc 退出" }
+        else if !keyboard.layout.changed.isEmpty { title = "转发键盘 · 自定义" }
         else if macHost { title = "转发实体键盘" }
         else { title = keyboard.command == .control ? "转发键盘 · ⌘ 对应 Ctrl" : "转发键盘 · ⌘ 对应 Win" }
         bezelColor = forwarding ? .controlAccentColor : nil
@@ -120,6 +139,17 @@ final class MacKeyboardButton: NSButton {
         59: (.control, NX_DEVICELCTLKEYMASK, NX_DEVICERCTLKEYMASK),
         62: (.control, NX_DEVICERCTLKEYMASK, NX_DEVICELCTLKEYMASK)
     ]
+
+    // Quartz uses the same family and device-side masks as NSEvent. Supply
+    // both for keys and pointer chords, independently of the local keyboard.
+    static func remoteFlags(_ pressed: Set<UInt16>) -> CGEventFlags {
+        var raw: UInt64 = 0
+        for key in pressed {
+            guard let (family, side, _) = modifiers[key] else { continue }
+            raw |= UInt64(family.rawValue) | UInt64(side)
+        }
+        return CGEventFlags(rawValue: raw)
+    }
 
     override func flagsChanged(with event: NSEvent) {
         guard belongsHere(event) else { return }
@@ -182,6 +212,12 @@ class MacCanvasInput: NSView, NSTextInputClient {
     private var physical = false
     private var enabled = false
     private var armed = false
+    private var focusRequest: UInt?
+    private var hasFocusRequest = false
+    private var explicitFocus = false
+    private var eligibleForFocus: () -> Bool = { false }
+    private var heldModifiers = Set<UInt16>()
+    private var commandTap: UInt16?
     private var focus: (Bool) -> Void = { _ in }
     private var anchor = CGPoint.zero
     private var marked = ""
@@ -197,15 +233,51 @@ class MacCanvasInput: NSView, NSTextInputClient {
             && window?.attachedSheet == nil && !isHiddenOrHasHiddenAncestor
     }
 
-    func configureKeyboard(command: PCKeyboard.Command, physical: Bool, enabled: Bool,
-                           focus: @escaping (Bool) -> Void) {
-        if keyboard.command != command || self.physical != physical || self.enabled != enabled {
-            endTyping()
-            keyboard = PCKeyboard(command: command)
+    func configureKeyboard(command: PCKeyboard.Command, layout: PCKeyLayout = PCKeyLayout(),
+                           physical: Bool, enabled: Bool, focus: @escaping (Bool) -> Void) {
+        if keyboard.command != command || keyboard.layout != layout ||
+            self.physical != physical || self.enabled != enabled {
+            if enabled && focused { releaseTyping() } else { endTyping() }
+            if !enabled { hasFocusRequest = false }
+            keyboard = PCKeyboard(command: command, layout: layout)
         }
         self.focus = focus
         self.physical = physical
         self.enabled = enabled
+    }
+
+    // Request focus once on entry or from the keyboard menu. A frame update,
+    // an exited canvas or a different window must never acquire local typing.
+    func requestKeyboardFocus(_ request: UInt, eligible: @escaping () -> Bool) {
+        eligibleForFocus = eligible
+        guard enabled, focusRequest != request else { return }
+        explicitFocus = focusRequest != nil
+        focusRequest = request
+        hasFocusRequest = true
+        scheduleKeyboardFocus()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        scheduleKeyboardFocus()
+    }
+
+    @objc func scheduleKeyboardFocus() {
+        guard hasFocusRequest, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.hasFocusRequest, let window = self.window,
+                  window.isKeyWindow, !self.bounds.isEmpty else { return }
+            self.hasFocusRequest = false
+            if self.eligibleForFocus() { self.focusKeyboard(explicit: self.explicitFocus) }
+        }
+    }
+
+    func focusKeyboard(explicit: Bool = false) {
+        guard enabled, let window, !isHiddenOrHasHiddenAncestor, !focused,
+              !(window.firstResponder is NSTextView), !(window.firstResponder is NSTextField),
+              explicit || window.firstResponder == nil || window.firstResponder === window ||
+              window.firstResponder === window.contentView || window.firstResponder === self else { return }
+        beginTyping(at: CGPoint(x: bounds.midX, y: bounds.midY), flags: [])
     }
 
     func beginTyping(at point: CGPoint, flags: NSEvent.ModifierFlags) {
@@ -221,17 +293,26 @@ class MacCanvasInput: NSView, NSTextInputClient {
                 if self?.focused == true { notify(true) }
             }
         }
+        hasFocusRequest = false
+        commandTap = nil
         discardComposition()
         anchor = point
         syncModifiers(flags)
     }
 
-    func endTyping() {
-        guard armed else { return }
-        armed = false
+    func releaseTyping() {
+        heldModifiers.removeAll()
+        commandTap = nil
         routing.reset()
         updateHint()
         keyboard.release().forEach(send)
+        if armed { discardComposition() }
+    }
+
+    func endTyping() {
+        guard armed else { return }
+        armed = false
+        releaseTyping()
         discardComposition()
         let notify = focus
         DispatchQueue.main.async { [weak self] in
@@ -250,8 +331,9 @@ class MacCanvasInput: NSView, NSTextInputClient {
         for key: UInt16 in [55, 54, 59, 62, 58, 61, 56, 60] {
             guard let (family, side, other) = MacKeyboardButton.modifiers[key] else { continue }
             let sides = flags.rawValue & UInt(side | other)
+            let knownSide = heldModifiers.contains { MacKeyboardButton.modifiers[$0]?.0 == family }
             let down = sides != 0 ? sides & UInt(side) != 0 :
-                flags.contains(family) && [55, 59, 58, 56].contains(key)
+                flags.contains(family) && (knownSide ? heldModifiers.contains(key) : [55, 59, 58, 56].contains(key))
             keyboard.change(key, down: down).forEach(send)
         }
     }
@@ -262,17 +344,31 @@ class MacCanvasInput: NSView, NSTextInputClient {
         guard let (family, side, other) = MacKeyboardButton.modifiers[event.keyCode] else { return }
         let flags = event.modifierFlags
         let sides = flags.rawValue & UInt(side | other)
+        if family != .command { commandTap = nil }
         if sides == 0 && !flags.contains(family) {
+            if family == .command {
+                // Delay a lone Win until release. Local ⌘ shortcuts, focus
+                // loss and Escape never leave a Win key pressed on the PC.
+                if let tap = commandTap, tap == event.keyCode, !keyboard.holds(tap) {
+                    keyboard.change(tap, down: true).forEach(send)
+                }
+                commandTap = nil
+            }
             // A device may omit left/right bits on release. Clear the whole
             // family when none remain, even if its down used a fallback side.
             for code in MacKeyboardButton.modifiers.keys.sorted() {
                 if MacKeyboardButton.modifiers[code]?.0 == family {
+                    heldModifiers.remove(code)
                     keyboard.change(code, down: false).forEach(send)
                 }
             }
             return
         }
-        let down = sides != 0 ? sides & UInt(side) != 0 : !keyboard.holds(event.keyCode)
+        let down = sides != 0 ? sides & UInt(side) != 0 : !heldModifiers.contains(event.keyCode)
+        if down { heldModifiers.insert(event.keyCode) } else { heldModifiers.remove(event.keyCode) }
+        if family == .command {
+            commandTap = physical && down && heldModifiers.count == 1 ? event.keyCode : nil
+        }
         if !down || (physical && family != .command) {
             keyboard.change(event.keyCode, down: down).forEach(send)
         }
@@ -325,6 +421,7 @@ class MacCanvasInput: NSView, NSTextInputClient {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard focused, belongsHere(event), event.type == .keyDown,
               event.modifierFlags.contains(.command) else { return false }
+        commandTap = nil
         switch route(event) {
         case .exit:
             endTyping()

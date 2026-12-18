@@ -154,6 +154,12 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
         #if os(iOS)
         .background { DesktopRotationAnchor(target: rotation).frame(width: 0, height: 0) }
+        .sheet(item: $editingLayout) { destination in
+            PhysicalKeyEditor(destination: destination, draft: keyPreferences[destination]) { layout in
+                keyPreferences[destination] = layout
+                physicalVisible = true
+            }
+        }
         .alert("旋转画面", isPresented: $rotationHint) {
             Button("知道了", role: .cancel) {}
         } message: {
@@ -384,8 +390,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
             #endif
             if canSend && !remote.isTemporary && remote.mode != .text {
                 #if os(iOS)
-                HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
-                                       send: remote.routedInput)
+                hardwareButton
                     .id(remote.inputGeneration)
                     .frame(width: 56, height: 44)
                     .handyHelp("点按转发实体键盘，再次点按或按 ⌘. 退出。中文请用文字框")
@@ -449,6 +454,17 @@ struct MobileControls<Stats: View, Sender: View>: View {
     #if os(iOS)
     @State private var legacyInput: UUID?
     @State private var physicalVisible = false
+    @State private var editingLayout: PhysicalKeyEditor.Destination?
+    var keyPreferences = PhysicalKeyPreferences()
+
+    private var keyDestination: PhysicalKeyEditor.Destination {
+        remote.features?.macOS == true ? .mac : .windows
+    }
+
+    private var hardwareButton: some View {
+        HardwareKeyboardButton(layout: keyPreferences[keyDestination], send: remote.routedInput)
+    }
+
     @State private var rotationHint = false
     @StateObject private var rotation = DesktopRotation()
     @Environment(\.sizeCategory) private var textSize
@@ -500,8 +516,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                             .accessibilityLabel("鼠标与触控")
                             .measuredForLayoutCheck("pointingMode")
                         if physicalVisible {
-                            HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
-                                                   send: remote.routedInput)
+                            hardwareButton
                                 .id(generation).frame(width: 64, height: 56)
                                 .measuredForLayoutCheck("physicalInput")
                         } else {
@@ -557,8 +572,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 }
                 tabletHeader(size: size, generation: generation)
                 if physicalVisible {
-                    HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
-                                           send: remote.routedInput)
+                    hardwareButton
                         .id(generation).frame(width: 64, height: 44)
                         .handyPanel(12).measuredForLayoutCheck("physicalInput")
                         .position(x: size.width - 44, y: 80)
@@ -715,8 +729,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                 .position(x: size.width - 32, y: min(size.height / 2, key.minY - 30))
             }
             if physicalVisible {
-                HardwareKeyboardButton(command: remote.features?.macOS == true ? .system : .control,
-                                       send: remote.routedInput)
+                hardwareButton
                     .id(generation)
                     .frame(width: 64, height: 44)
                     .handyPanel(12)
@@ -1057,7 +1070,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
             }
         }
         .accessibilityLabel("输入")
-        .accessibilityHint("虚拟键盘、批量输出或语音输入")
+        .accessibilityHint("虚拟键盘、快捷键、文字和语音输入或实体键位")
         .accessibilityIdentifier("desktop.quickInput")
         .buttonStyle(.plain)
         .onChange(of: generation) { _ in legacyInput = nil }
@@ -1117,6 +1130,18 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
         Button { remote.beginActions(at: .voice, generation: generation) } label: {
             Label("语音输入", systemImage: "mic")
+        }
+        if remote.mode == .desktop || remote.mode == .control {
+            Button {
+                guard generation == remote.inputGeneration, canSend, !remote.isTemporary else { return }
+                // Retire both the physical responder and any held remote keys
+                // before editing. Saving never enables live forwarding.
+                remote.releaseInputs()
+                editingLayout = keyDestination
+            } label: {
+                Label("自定义实体键位", systemImage: "keyboard")
+            }
+            .accessibilityIdentifier("desktop.keyLayout")
         }
     }
 

@@ -345,15 +345,11 @@ struct Home: View {
         if let code = remote.code {
             Text(code).font(.title.monospacedDigit()).textSelection(.enabled).privacySensitive()
             if remote.mode == .desktop && remote.savesBinding && !remote.fileIntent {
-                Text("如需控制 Windows，请在电脑配对窗口勾选「允许键鼠、文字输入与显示适配」。")
+                Text("由被控端选择本次授权范围。使用旧版 Windows 时，请确认已允许键鼠和文字输入。")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
         }
         if remote.busy {
-            if remote.pending != nil {
-                Button(remote.savesBinding ? "安全码一致，保存并连接" : "安全码一致，仅连接本次") { remote.confirm() }
-                    .buttonStyle(.borderedProminent)
-            }
             Button("取消", role: .cancel) { remote.disconnect() }
         }
         ForEach(remote.comparison) { ConnectionComparison(attempt: $0) }
@@ -1250,8 +1246,13 @@ struct Desktop: View {
     @State private var pad = false
     @State private var stretch = false
     #if os(macOS)
-    @State private var commandAsControl = true
-    @State private var physicalKeys = false
+    var keyPreferences = PhysicalKeyPreferences()
+    @State private var physicalOverride: Bool?
+    @State private var editingLayout: PhysicalKeyEditor.Destination?
+    @State private var keyboardRequest: UInt = 0
+    private var macTarget: Bool { remote.features?.macOS == true }
+    private var physicalKeys: Bool { physicalOverride ?? (!macTarget || !keyboardLayout.changed.isEmpty) }
+    private var keyboardLayout: PCKeyLayout { keyPreferences[macTarget ? .mac : .windows] }
     @State private var quickRight = false
     @State private var oneKeyRequest: UInt = 0
     @State private var inputHint = ""
@@ -1356,7 +1357,9 @@ struct Desktop: View {
                     #else
                     let generation = remote.inputGeneration
                     PointerSurface(width: frame.image.width, height: frame.image.height,
-                                   command: remote.features?.macOS == true || !commandAsControl ? .system : .control,
+                                   command: .system, layout: physicalKeys ? keyboardLayout : PCKeyLayout(),
+                                   keyboardRequest: keyboardRequest,
+                                   canFocus: { [weak remote] in remote?.canFocusDesktop(generation: generation) == true },
                                    physical: physicalKeys, keyboardEnabled: !remote.isTemporary && remote.fileTarget == nil,
                                    quickRight: quickRight && !remote.isTemporary, oneKeyRequest: oneKeyRequest,
                                    inputHint: { if generation == remote.inputGeneration { inputHint = $0 } },
@@ -1512,8 +1515,12 @@ struct Desktop: View {
                         let mac = remote.features?.macOS == true
                         if remote.mode == .desktop {
                             VStack(alignment: .trailing, spacing: 3) {
-                                Label(typing ? (physicalKeys ? "按键直通 · ⌘. 退出" : "本地输入 · ⌘. 退出")
-                                             : "点击画面直接打字", systemImage: "keyboard")
+                                if typing {
+                                    Label(physicalKeys ? physicalHint : "本地输入 · ⌘. 退出", systemImage: "keyboard")
+                                } else {
+                                    Button("启用键盘") { keyboardRequest &+= 1 }
+                                        .accessibilityIdentifier("desktop.focusKeyboard")
+                                }
                                 if typing && !physicalKeys {
                                     Text(mac ? "⌘V 发送本机文字" : "⌘V 粘贴 Mac 文字 · ⌃V 粘贴 Windows 内容")
                                 }
@@ -1526,10 +1533,12 @@ struct Desktop: View {
                                 }
                             }
                             .font(.caption)
-                            .allowsHitTesting(false)
                         } else {
-                            MacKeyboard(command: mac || !commandAsControl ? .system : .control,
-                                        macHost: mac, send: remote.routedInput)
+                            let generation = remote.inputGeneration
+                            MacKeyboard(command: .system, layout: keyboardLayout, macHost: mac,
+                                        canFocus: { [weak remote] in
+                                            remote?.canFocusDesktop(generation: generation, mode: .control) == true
+                                        }, send: remote.routedInput)
                                 .id(remote.inputGeneration)
                                 .frame(width: 184, height: 28)
                         }
@@ -1588,6 +1597,12 @@ struct Desktop: View {
                     .onChange(of: labels) { toolLabels = $0 }
             }
         }
+        .sheet(item: $editingLayout, onDismiss: { keyboardRequest &+= 1 }) { destination in
+            PhysicalKeyEditor(destination: destination, draft: keyPreferences[destination]) { layout in
+                keyPreferences[destination] = layout
+                physicalOverride = true
+            }
+        }
         .onChange(of: remote.inputGeneration) { _ in
             typing = false
             inputHint = ""
@@ -1602,6 +1617,11 @@ struct Desktop: View {
         }
         guard toolLabels.wide, let codec = remote.metrics?.codec, !codec.isEmpty else { return accepted }
         return "\(image.width) × \(image.height) · \(codec) · \(accepted)"
+    }
+
+    private var physicalHint: String {
+        if !keyboardLayout.changed.isEmpty { return "自定义键位 · ⌘. 退出" }
+        return macTarget ? "按键直通 · ⌘. 退出" : "⌘ 对应 Win · ⌘. 退出"
     }
 
     private var showsKeyboardMenu: Bool {
@@ -1621,7 +1641,17 @@ struct Desktop: View {
         return Menu {
             if remote.mode == .desktop {
                 Section("键盘与鼠标") {
-                    Toggle("持续按键直通", isOn: current($physicalKeys))
+                    Button("将键盘焦点移到远端") {
+                        guard generation == remote.inputGeneration, showsKeyboardMenu else { return }
+                        keyboardRequest &+= 1
+                    }
+                    Picker("输入方式", selection: current(Binding(get: { physicalKeys }, set: {
+                        physicalOverride = $0
+                        keyboardRequest &+= 1
+                    }))) {
+                        Text("按键直通").tag(true)
+                        Text("使用本机输入法").tag(false)
+                    }.pickerStyle(.inline)
                     Button("切换下一键直通  ⌘⌥K") {
                         guard generation == remote.inputGeneration, showsKeyboardMenu,
                               typing, !physicalKeys else { return }
@@ -1631,8 +1661,17 @@ struct Desktop: View {
                     Toggle("快速右键 · 按下即发，不支持右拖", isOn: current($quickRight))
                 }
             }
-            if remote.features?.macOS != true {
-                Toggle("转发时将 ⌘ 映射为 Ctrl", isOn: current($commandAsControl))
+            Button("自定义键位…") {
+                guard generation == remote.inputGeneration, showsKeyboardMenu else { return }
+                remote.releaseInputs()
+                editingLayout = macTarget ? .mac : .windows
+            }
+            .accessibilityIdentifier("desktop.keyLayout")
+            if !macTarget {
+                Button("发送 Win 键") {
+                    guard generation == remote.inputGeneration, showsKeyboardMenu else { return }
+                    remote.chord([91])
+                }
             }
             Section("快捷键") { RemoteShortcutItems(remote: remote) }
         } label: {

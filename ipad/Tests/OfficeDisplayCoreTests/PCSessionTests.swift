@@ -597,7 +597,7 @@ final class PCSessionTests: XCTestCase {
                     afterClose?.isInverted = true
                 }
                 outcome.fulfill()
-            case .check, .paired: XCTFail("No automatic pairing during reconnect")
+            case .check, .paired, .temporaryPair: XCTFail("No automatic pairing during reconnect")
             case .metrics(let metrics):
                 if !mode.displays {
                     XCTAssertNil(metrics.reportedEncodeMS)
