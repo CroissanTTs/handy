@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 89,
+  "revision": 90,
   "phase": "paused",
   "tested_commit": "6842097221037fbde1800e268535abc5558033c9",
   "completed": [
@@ -362,6 +362,18 @@
       "revision": 1,
       "task": "请按 docs/protocol/apple-pc-v3-interop.md 的 A-023 核对 Windows 对 Apple 控制端的默认只读和修改键鼠权限两条路径。已允许控制但仍无输入时请区分通道绑定、接收和系统执行。Mac 锁定沿用忙碌码 -3，reason=host_locked 可选识别。",
       "acceptance": "回复版本、是否返回 input 与 input-v1、重新连接后的鼠标移动和快捷键结果。没有实机时请区分模拟验证与待测。保留机主授权，不提交实际地址、输入内容、截图或原始日志。"
+    },
+    {
+      "id": "A-024",
+      "revision": 1,
+      "task": "双向键盘按物理键位对齐，见 apple-windows-controls.md。请修 Windows 查看器 Win 键两处过滤，取消左 Ctrl 默认替代 ⌘，修正剪贴板快捷键和锁屏提示。Windows 接收端核对 Mac 送来的键鼠，明确区分未授权与消息未抵达。",
+      "acceptance": "请回报 Windows 版本、Win 和 ⌘ 双向、左右 Ctrl、Alt 和 ⌥、普通键、鼠标、失焦松键、系统保留键替代入口。区分 host_locked 与真实占用。分列合成和实机结果。"
+    },
+    {
+      "id": "A-025",
+      "revision": 1,
+      "task": "日常配对简化。请让 Windows 普通新设备的机主审核页默认勾选查看、控制、文件传输、剪贴板，允许收窄，已有权限不扩张。临时访问独立。被控端核对后仅批准一次，控制端验证后直接接入。详见 apple-windows-controls.md。",
+      "acceptance": "请覆盖实际界面的默认授权、仅查看老记录、主动收窄、拒绝、临时到期、签名或证书不符、断线恢复后无重复确认或旧输入。说明系统权限与应用权限的区别。"
     }
   ],
   "replies": [
