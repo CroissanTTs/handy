@@ -111,6 +111,8 @@ class Devices(Hub):
         t.button(self.location, '连接桌面', lambda: self.start('desktop'), 'Primary.TButton').pack(
             side='left', padx=u(8)
         )
+        self.guest_button = t.button(self.location, '临时访问', self.guest_menu, 'Outline.TButton')
+        self.guest_button.pack(side='left', padx=(0, u(5)))
         t.button(self.location, '收起', self.collapse, 'Ghost.TButton').pack(side='right')
         self.settings = tk.Frame(self.options, bg=v.BASE)
         self.settings.pack(fill='x', pady=(u(7), 0))
@@ -268,6 +270,8 @@ class Devices(Hub):
         if viewer:
             fallback = {'macos': 'mac', 'windows': 'pc'}.get(viewer.desktop.receiver.platform, 'unknown')
             state = '已连接' if viewer.interactive else '仅查看'
+            if getattr(viewer, 'temporary', False) is True:
+                state = '临时控制' if viewer.interactive else '临时查看'
         elif ip in self.retries:
             state = '正在重连'
         elif ip in self.nearby:
@@ -347,6 +351,24 @@ class Devices(Hub):
             return
         self.look_dialog = look_editor.edit(self.window, self.t, self.prefs, pin, detected, self.refresh)
 
+    def guest_menu(self, anchor=None):
+        if self.closed or self.job:
+            return
+        ip = self.selected()
+
+        def request(mode, control):
+            if self.selected() == ip and ip:
+                self.start(mode, temporary=True, control=control)
+            else:
+                self.note.set('请先填写并核对电脑地址')
+
+        menu_at(anchor or self.guest_button, [
+            ('对方需开启临时共享，结束后不保存设备', None),
+            ('临时显示与控制', lambda: request('desktop', True)),
+            ('临时仅显示', lambda: request('desktop', False)),
+            ('临时文件传输', lambda: request('files', False)),
+        ])
+
     def more(self, anchor=None, ip=None):
         if ip:
             self.choose(ip)
@@ -371,6 +393,7 @@ class Devices(Hub):
         options = [
             ('切换到现有桌面' if active else '显示与控制', lambda: self.start('desktop')),
             ('仅显示', None if active else lambda: self.start('desktop', control=False)),
+            ('临时访问…', None if active else lambda: self.guest_menu(anchor or self.more_button)),
             ('连接选项', self.add_address),
             ('修改设备名称', self.rename if verified_key(pin) else None),
             ('本地备注与外观', self.edit_look if verified_key(pin) else None),
@@ -463,9 +486,11 @@ class Devices(Hub):
             self.note.set(self.job.note)
         self.update_selection()
 
-    def files(self, address, listing=None, paths=None, *, expected_pin=None, expected_public_id=None):
+    def files(self, address, listing=None, paths=None, *, expected_pin=None, expected_public_id=None, visit=None):
         if not self.closed:
-            self.home.files.attach(address, listing, paths, expected_pin, expected_public_id)
+            visit = self.file_visit(address, visit)
+            options = {'visit': visit} if visit else {}
+            self.home.files.attach(address, listing, paths, expected_pin, expected_public_id, **options)
 
     def transfer_completed(self, address, report):
         self.home.files.remember(address, report)
@@ -488,6 +513,9 @@ class Devices(Hub):
         super().close()
 
     def open_viewer(self, desktop, job, config):
+        if getattr(job.peer, 'temporary', False) is True:
+            super().open_viewer(desktop, job, config)
+            return
         key = verified_key(job.peer.fingerprint)
         if key:
             try:

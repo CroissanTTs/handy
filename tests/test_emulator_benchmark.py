@@ -403,7 +403,7 @@ def test_android_ring_keeps_every_unique_callback_and_rejects_overruns(tmp_path)
     jar = Path(sdk)/'platforms/android-37.0/android.jar' if sdk else None
     if jar is None or not jar.exists():
         pytest.skip('The lab Android SDK is not installed.')
-    root = Path(__file__).resolve().parent/'android'
+    from tests.build_android_app_probe import PROBE_SOURCES
     source = tmp_path/'ProbeClock.java'
     source.write_text("""
 import java.lang.reflect.*;
@@ -445,10 +445,8 @@ class ProbeClock {
     }
 }
 """, encoding='utf8')
-    probes = ['HandyAppProbe', 'HandyInputProbe', 'HandyMouseLayoutProbe', 'HandyHomeLayoutProbe',
-              'HandyWorkspaceProbe', 'HandyFileProbe', 'HandyFileProvider']
     subprocess.run([java_tool('javac'), '--release', '17', '-encoding', 'UTF-8', '-cp', jar, '-d', tmp_path,
-                    source, *(root/(p+'.java') for p in probes)], check=True, timeout=60)
+                    source, *PROBE_SOURCES], check=True, timeout=60)
     subprocess.run([java_tool('java'), '-cp', str(tmp_path)+os.pathsep+str(jar), 'ProbeClock'], check=True, timeout=30)
 
 

@@ -5,7 +5,7 @@ from tkinter import ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
-from windows import visuals as v
+from windows import bonjour, visuals as v
 from windows.window_caption import native_bar, watch_captions
 from windows.visuals import (
     BASE as INK,
@@ -21,7 +21,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.8'
+BUILD = '0.15.0-rc.9'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -795,6 +795,9 @@ class Home(ReceiverWindow):
         self.regular_tab.pack(side='left')
         self.temporary_tab = t.button(tabs, '临时共享', lambda: self.switch_sharing(True), 'Ghost.TButton')
         self.temporary_tab.pack(side='left', padx=u(8))
+        self.publisher = bonjour.BonjourPublisher()
+        self.discovery_lease = None
+        self.discover_button = t.button(tabs, 'Apple 发现', self.toggle_discovery, 'Quiet.TButton')
         self.temporary = TemporaryShare(self, page, addresses)
         page = self.regular_body = tk.Frame(page, bg=INK)
         page.pack(fill='both', expand=True)
@@ -990,6 +993,78 @@ class Home(ReceiverWindow):
         self.folder = t.button(slot, '打开日志目录', app.open_logs_folder)
         self.folder.pack()
 
+    def discoverable(self):
+        """Only the live, regular Handy PC listener can be advertised."""
+        app, temp = self.app, self.temporary
+        runtime = app.runtime
+        pc = getattr(runtime, 'office', None)
+        process = getattr(runtime, 'process', None)
+        return bool(not app.closing and not app.transition and not self.temporary_selected
+                    and not temp.active and temp.diagnostic is None
+                    and getattr(runtime, 'temporary', None) is None
+                    and process is not None and process.poll() is None and runtime.client is not None
+                    and pc is not None and getattr(pc, 'listening', False) is True
+                    and pc.port == bonjour.PORT and pc.host in (None, '0.0.0.0', '::'))
+
+    def stop_discovery(self):
+        if self.discovery_lease is not None:
+            self.discovery_lease = None
+            self.publisher.stop()
+
+    def toggle_discovery(self):
+        from tkinter import messagebox
+        app = self.app
+        if self.discovery_lease is not None:
+            self.stop_discovery()
+            app.status.set('正在关闭 Apple 局域网发现，已有连接不受影响。')
+        elif not self.discoverable():
+            app.status.set('请先启动常规共享，确认电脑接收端已就绪。')
+        else:
+            address = app.address.get().strip()
+            receiver = app.runtime.office
+            if not bonjour.lan_address(address):
+                app.status.set('请选择本机 Wi-Fi 或有线局域网地址。虚拟局域网请手动添加。')
+                return
+            if not messagebox.askyesno('本次共享允许 Apple 设备发现？',
+                    f'同一局域网的设备将能查到 {address} 和接收端口。\n'
+                    '连接仍需授权。停止接收、更改地址或切换临时共享会关闭发现。',
+                    default='no', parent=self.root):
+                return
+            if not (self.discoverable() and app.runtime.office is receiver
+                    and app.address.get().strip() == address):
+                app.status.set('地址或接收状态已变化，请重新核对后开启。')
+                return
+            self.discovery_lease = receiver, address
+            self.publisher.update(enabled=True, receiving=True, address=address, port=receiver.port)
+            app.status.set('请在同一局域网的 Mac、iPhone 或 iPad 上打开查找。连接仍需核对授权。')
+        self.sync_discovery()
+
+    def sync_discovery(self):
+        app = self.app
+        eligible = self.discoverable()
+        if self.discovery_lease is not None:
+            receiver, address = self.discovery_lease
+            if not eligible or app.runtime.office is not receiver or address != app.address.get().strip():
+                self.stop_discovery()
+            elif not self.publisher.pending and not self.publisher.active:
+                app.status.set('Apple 局域网发现  ·  ' + self.publisher.status)
+                self.stop_discovery()
+        shown = self.discovery_lease is not None
+        if shown:
+            label = '关闭发现' if self.publisher.active else '取消发现'
+        else:
+            label = 'Apple 发现'
+        state = (label, eligible, self.temporary_selected)
+        if getattr(self, '_discovery_state', None) == state:
+            return
+        self._discovery_state = state
+        self.discover_button.configure(text=label, style='Selected.TButton' if shown else 'Quiet.TButton')
+        self.discover_button.state(['!disabled' if eligible or shown else 'disabled'])
+        if self.temporary_selected:
+            self.discover_button.pack_forget()
+        else:
+            self.discover_button.pack(side='right')
+
     def switch_sharing(self, temporary):
         if (temporary == self.temporary_selected or self.temporary.active
                 or self.temporary.diagnostic is not None or self.app.closing):
@@ -1035,6 +1110,7 @@ class Home(ReceiverWindow):
         temporary = self.temporary
         temp_tab = self.temporary_selected
         active = temporary.active
+        self.sync_discovery()
         state = (live, ready, app.transition, app.closing, temp_tab, active, temporary.diagnostic is not None)
         if getattr(self, '_last_state', None) == state:
             return
@@ -1138,8 +1214,18 @@ class Home(ReceiverWindow):
             tk.Label(
                 code, text=item['check'], bg=PANEL, fg=MINT, font=t.font(22, True, 'Consolas'), padx=0, pady=0
             ).pack(side='right')
-            note = '默认仅显示。可在「设备与权限」中更改已授权电脑的权限。'
-            access = AccessForm(body)
+            if 'previous_access' not in item:
+                note = '请先核对身份和授权范围。'
+                access = AccessForm(body)
+            elif item['previous_access'] is not None:
+                previous = item['previous_access']
+                note = '已按原权限勾选。如需新增权限，请到「设备与权限」修改。'
+                access = AccessForm(body, previous, limit=previous)
+            else:
+                from windows.pc_pairing import Access
+
+                note = '首次配对已预选四项。请取消不需要的权限，仅允许可信设备。'
+                access = AccessForm(body, Access(control=True, files=True, clipboard=True))
         else:
             note = (
                 '允许后，对方可以查看和控制这台电脑，并收发传输目录中的文件。'
@@ -1148,9 +1234,15 @@ class Home(ReceiverWindow):
         t.label(body, note, 13, SOFT, INK, wraplength=width).pack(anchor='w', pady=u(12))
         buttons = tk.Frame(body, bg=INK)
         buttons.pack(fill='x')
+        if access is not None and (access.limit is None or access.limit.view):
+            t.button(buttons, '仅显示', access.view_only, 'Ghost.TButton').pack(side='left')
         deny = t.button(buttons, '拒绝', lambda: respond(False), 'Outline.TButton')
         deny.pack(side='right')
-        t.button(buttons, '允许连接', lambda: respond(True), 'Primary.TButton').pack(side='right', padx=u(10))
+        confirm = t.button(buttons, '允许连接', lambda: respond(True), 'Primary.TButton')
+        confirm.pack(side='right', padx=u(10))
+        if access is not None:
+            access.confirm = confirm
+            access.changed()
         deny.focus_set()
         return access
 

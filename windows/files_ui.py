@@ -95,16 +95,17 @@ class FilesPage:
         self.home.select_page('devices')
         self.hub.add_address()
 
-    def attach(self, address, listing, paths, pin, public):
+    def attach(self, address, listing, paths, pin, public, *, visit=None):
         hub = self.hub
         if hub.job and hub.job.peer.address != address:
             hub.note.set('请先结束当前连接请求，再打开目标设备的文件。')
             return
         b = hub.transfers.get(address)
         if b is None:
-            b = InlineTransfers(self, address, listing, paths, pin, public)
+            b = InlineTransfers(self, address, listing, paths, pin, public, visit=visit)
             hub.transfers[address] = b
-        elif (pin and pin != b.expected_pin) or (public and public != b.expected_public_id):
+        elif (getattr(b, 'visit', None) is not visit or (pin and pin != b.expected_pin)
+              or (public and public != b.expected_public_id)):
             b.note.set('设备身份已变化，请关闭文件浏览并重新连接')
         elif paths:
             b.drop(paths)
@@ -202,9 +203,9 @@ class InlineTransfers(pc.Transfers):
 
     native = None
 
-    def __init__(self, owner, address, listing, paths, pin, public):
+    def __init__(self, owner, address, listing, paths, pin, public, *, visit=None):
         self.owner = owner
-        self.initialize(owner.hub, address, pin, public)
+        self.initialize(owner.hub, address, pin, public, visit=visit)
         self.window = owner.home.root
         self.body = tk.Frame(owner.stage, bg=v.BASE)
         self.t = owner.t
@@ -395,7 +396,8 @@ class InlineTransfers(pc.Transfers):
     def indicator(self):
         places = self.page and self.page.is_places
         self.scope.config(
-            text='可上传' if self.writable else '请选择位置' if places else '只读' if self.page else '',
+            text=('临时 · ' if self.visit and self.page else '') + (
+                '可上传' if self.writable else '请选择位置' if places else '只读' if self.page else ''),
             fg=v.GREEN if self.writable else v.MUTED,
         )
         if self.owner.active is self:
@@ -405,6 +407,12 @@ class InlineTransfers(pc.Transfers):
         super().invalidate()
         self.indicator()
 
+    def expire_visit(self):
+        super().expire_visit()
+        if not self.closed and self.visit_expired:
+            self.stop.pack_forget()
+            self.progress.pack_forget()
+
     def run(self, operation, complete):
         def done(job):
             self.stop.pack_forget()
@@ -413,7 +421,7 @@ class InlineTransfers(pc.Transfers):
             self.indicator()
 
         super().run(operation, done)
-        if self.job:
+        if self.job and not self.visit_expired:
             self.stop.pack(before=self.summary, side='right')
             self.progress.pack(before=self.summary, side='right', padx=self.t.u(8))
         self.indicator()
@@ -433,6 +441,8 @@ class InlineTransfers(pc.Transfers):
         self.closed = True
         self.receipt.trace_remove('write', self._receipt_trace)
         self.cancel()
+        if self.visit:
+            self.visit.close_files()
         self.complete = None
         self.detach()
         self.window.after_cancel(self.timer)

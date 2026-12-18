@@ -199,6 +199,10 @@ class Companion:
             self.home.empty_qr(message)
 
     def address_edited(self, *_):
+        if getattr(getattr(self, 'home', None), 'discovery_lease', None) is not None:
+            self.home.stop_discovery()
+            self.home.sync_discovery()
+            self.status.set('电脑地址已更改，Apple 局域网发现已关闭。')
         self.clear_qr('地址已更改，请更新二维码')
 
     def copy_address(self):
@@ -450,33 +454,91 @@ class Companion:
             break
 
     def show_approval_prompt(self, item):
+        from contextlib import ExitStack
+        from windows.access_page import local_review
+
+        office = self.runtime.office
+        if office is not None and office is getattr(self.runtime, 'temporary', None):
+            self.approval_prompt = False
+            self.status.set('请在「共享本机」的临时共享中核对访客请求。')
+            return
+        if self.runtime.file_grants.reviewing.is_set():
+            self.approval_prompt = False
+            self.status.set('请先完成当前授权核对。')
+            return
         self.approval_id = item['id']
         self.approval_expires = item['expires']
+        self.approval_guard = ExitStack()
+        try:
+            # Existing remote controllers must not operate a new visitor's approval.
+            self.approval_guard.enter_context(local_review(self.runtime))
+            pairs = None
+            if item.get('check') and office is not None:
+                pairs = office.pc_pairs
+                previous = pairs.review_access(item['id'])
+                item = dict(item, previous_access=previous)
+            self._build_approval_prompt(item, pairs)
+        except (OSError, ValueError, RecursionError, tk.TclError):
+            self.dismiss_approval_prompt()
+            self.status.set('此次授权核对未完成，请确认设备记录后重新连接。')
+            self.reject_request(item['id'])
+        except Exception:
+            self.dismiss_approval_prompt()
+            raise
+
+    def _build_approval_prompt(self, item, pairs):
         window = self.approval_window = tk.Toplevel(self.root)
         window.title('是否允许设备连接？')
         window.transient(self.root)
         window.resizable(False, False)
         def respond(allow):
             self.respond_to_request(item['id'], allow)
+        def destroyed(event):
+            if event.widget is window and self.approval_window is window:
+                self.approval_window = None
+                respond(False)
+        def watch():
+            if self.approval_window is not window:
+                return
+            # A withdrawn request must not block other controllers until expiry.
+            if pairs is not None and not pairs.waiting(item['id']):
+                self.dismiss_approval_prompt()
+                self.status.set('连接请求已取消或过期。')
+                return
+            remaining = max(1, int((item['expires'] - time.time()) * 1000))
+            if pairs is not None and remaining > 250:
+                self.approval_timer = self.root.after(250, watch)
+            else:
+                self.approval_timer = self.root.after(remaining, lambda: respond(False))
         self.pc_access = self.home.approval(window, item, respond)
         window.protocol('WM_DELETE_WINDOW', lambda: respond(False))
         window.bind('<Escape>', lambda _: respond(False))
+        window.bind('<Destroy>', destroyed, add='+')
         # Local grab keeps the main window from scheduling another operation;
         # no wait_window/mainloop call: tray actions keep being pumped.
         window.grab_set()
-        self.approval_timer = self.root.after(max(1, int((item['expires'] - time.time()) * 1000)), lambda: respond(False))
+        watch()
 
     def dismiss_approval_prompt(self):
+        from contextlib import suppress
+
         self.approval_prompt = False
         timer = getattr(self, 'approval_timer', None)
-        if timer is not None:
-            self.root.after_cancel(timer)
-            self.approval_timer = None
         window = getattr(self, 'approval_window', None)
-        if window is not None:
-            window.grab_release()
-            window.destroy()
-            self.approval_window = None
+        guard = getattr(self, 'approval_guard', None)
+        self.approval_timer = self.approval_window = self.approval_guard = None
+        try:
+            if timer is not None:
+                with suppress(tk.TclError):
+                    self.root.after_cancel(timer)
+            if window is not None:
+                with suppress(tk.TclError):
+                    window.grab_release()
+                with suppress(tk.TclError):
+                    window.destroy()
+        finally:
+            if guard is not None:
+                guard.close()
 
     def respond_to_request(self, pairing_id, allow):
         if not self.approval_prompt or pairing_id != self.approval_id:
@@ -566,6 +628,9 @@ class Companion:
         if self.closing:
             return
         self.closing = True
+        publisher = getattr(getattr(self, 'home', None), 'publisher', None)
+        if publisher is not None:
+            publisher.close()
         if self.temporary is not None:
             self.temporary.close_check()
         if getattr(self, 'pc_hub', None) is not None:

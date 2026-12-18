@@ -141,3 +141,97 @@ def test_pad_caption_distinguishes_window_delivery_and_target_only():
         meter.received(1,down)
     assert '左键  已收到' in meter.pad_result()
     assert '右键  已收到' not in meter.pad_result()
+
+
+@pytest.mark.parametrize('allowed, requested, expected', [
+    (False, True, '未授权键鼠'), (True, False, '控制端选择仅显示')])
+def test_regular_viewer_distinguishes_no_authority_from_view_only(service, allowed, requested, expected):
+    from contextlib import closing
+    from tests.test_office_session_v3 import setup
+    from tests.test_pc_split_host import display
+
+    host = service[0]
+    setup(host)
+    peer = scoped(service, Access(control=allowed))
+    sock, _, features = display(service, peer, control=requested)
+    with closing(sock):
+        state = host.pc_input_status
+        assert expected in state.summary()
+        assert not features.intersection({'input', 'input-v1'})
+        assert state.counts() == (0, 0, 0) and not service[4]
+    wait_for(lambda: state.closed)
+    assert '上次' in state.summary()
+
+
+def test_regular_session_omits_other_inputs_and_drops_counters_on_reconnect(service):
+    from contextlib import closing
+    from tests.test_office_server import send, until
+    from tests.test_office_session_v3 import configured, join, setup
+    from tests.test_pc_split_host import display, connect
+
+    host, phone, authenticate, _, inputs, *_ = service
+    setup(host)
+    peer = scoped(service, Access(control=True))
+    with phone() as other:
+        join(other, authenticate, configured())
+        send(other, dict(type='text', text='mobile'))
+        wait_for(lambda: inputs and inputs[0].events)
+        screen, nonce, _ = display(service, peer)
+        with closing(screen):
+            state = host.pc_input_status
+            assert '等待独立输入通道' in state.summary()
+            with closing(connect(service, peer, session=nonce)[0]) as side:
+                until(side, 'input_ready')
+                wait_for(lambda: '独立输入通道已连接' in state.summary())
+                assert '尚未收到' in state.summary()
+                send(other, dict(type='text', text='second'))
+                wait_for(lambda: len(inputs[0].events) == 2)
+                assert state.counts() == (0, 0, 0)
+                send(side, dict(type='text', text='synthetic-only'))
+                wait_for(lambda: state.counts() == (1, 1, 0))
+                assert '收到 1' in state.summary() and '提交 1' in state.summary()
+                assert 'synthetic-only' not in state.summary()
+                assert '已暂停' in state.summary(paused=True)
+        wait_for(lambda: state.closed and not host._viewer)
+        with closing(display(service, peer, control=False)[0]):
+            assert host.pc_input_status is not state
+            assert host.pc_input_status.counts() == (0, 0, 0)
+
+
+def test_regular_display_recognizes_single_lane_and_native_rejection(service):
+    from tests.test_ipad_windows_session import _present
+    from tests.test_office_session_v3 import setup
+    from windows.pc_desktop import Decoder
+
+    host = service[0]
+    setup(host)
+    peer = scoped(service, Access(control=True))
+    host.input_factory = lambda: OfficeInput(NativeInput(send_input=lambda *_: 0))
+    with peer.connect('adaptive-v3') as channel:
+        channel.send(configuration('office'))
+        channel.receive('ready')
+        channel.receive('state')
+        # A v3 state announcement precedes the first frame and input admission.
+        _present(channel.sock, Decoder(), (0, 0, False))
+        state = host.pc_input_status
+        assert '随画面传输' in state.summary()
+        channel.send(dict(type='key', code=0x136, down=True))
+        wait_for(lambda: state.counts() == (1, 0, 1))
+        assert '失败 1' in state.summary()
+        assert '310' not in state.summary() and '136' not in state.summary()
+    wait_for(lambda: state.closed)
+    assert '失败 1' in state.summary()
+
+
+def test_regular_counters_do_not_keep_button_details():
+    from windows.pc_input_status import DesktopInputStatus
+
+    status = DesktopInputStatus(True, True)
+    target = status.observe(OfficeInput(NativeInput(send_input=lambda n, *_: n, screen_size=lambda: (800, 600))))
+    for down in (True, False):
+        status.received('pointer_button')
+        target.button_at(123, 567, 3, down, lambda: False)
+        assert not target.totals._pressed_at
+    assert status.counts() == (2, 2, 0)
+    assert target.totals.timing() is None
+    assert target.totals.button_forms() == (0, 0)

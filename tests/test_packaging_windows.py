@@ -138,7 +138,7 @@ def test_reused_runtime_skips_stale_assets_and_private_state(tmp_path):
                  '_internal/paired-state.backup-abcd.json', '_internal/state.json',
                  '_internal/device-names.sqlite3', '_internal/device-names.sqlite3-journal',
                  '_internal/device-names.sqlite3-wal', '_internal/device-names.sqlite3-shm',
-                 '_internal/handy-actions.json', '_internal/credentials/test.bin',
+                 '_internal/handy-actions.json', '_internal/handy-keymap.json', '_internal/credentials/test.bin',
                  '_internal/display-leases/display-abc.json', '_internal/client-diagnostics.jsonl.1',
                  '_internal/apps.json', '_internal/sunshine.conf'):
         put(src/name, b'fixture')
@@ -162,7 +162,14 @@ def test_reviewed_source_list_matches_product_inputs():
             'docs/protocol/device-name-v1.md', 'docs/protocol/device-name-v1.json'} <= wanted
     assert {'windows/temporary_ui.py', 'windows/pc_share.py', 'windows/pc_share_rule.py',
             'docs/release-0.15.0-rc.6.md', 'docs/release-0.15.0-rc.7.md', 'docs/release-0.15.0-rc.8.md',
+            'docs/release-0.15.0-rc.9.md',
             'tests/test_temporary_share.py', 'tests/pc_share_window_smoke.py','tests/temporary_roundtrip.py'} <= wanted
+    assert {'windows/bonjour.py', 'windows/pc_keymap.py', 'windows/pc_keymap_ui.py',
+            'windows/pc_input_status.py', 'tests/android/HandyVisitProbe.java',
+            'tests/pc_approval_roundtrip.py', 'tests/pc_guest_emulator.py', 'tests/pc_guest_window_smoke.py',
+            'tests/pc_keymap_smoke.py', 'tests/test_pc_guest_client.py', 'tests/test_pc_guest_approval.py',
+            'docs/collaboration/windows-apple-rc9.md', 'docs/collaboration/apple-temporary-57.patch',
+            'docs/protocol/pc-physical-keys-v1.json'} <= wanted
     assert 'windows/pc_picker.py' not in wanted
     assert 'windows/file_permissions.py' in wanted and 'windows/file_requests.py' not in wanted
     for name in wanted:
@@ -188,10 +195,10 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
-    assert release.BUILD == '0.15.0-rc.8'
-    assert release.ANDROID_BUILD == '0.15.0-rc.4'
-    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.8'
-    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.8'
+    assert release.BUILD == '0.15.0-rc.9'
+    assert release.ANDROID_BUILD == '0.15.0-rc.5'
+    assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.9'
+    assert release.product_name(release.BUILD, False) == 'Handy-Windows-Android-0.15.0-rc.9'
     with pytest.raises(TypeError):
         release.package(pc=True)
     for path in ('windows/start.cmd', 'windows/rtsp-10s-baseline.cmd', 'windows/rtsp-60s-test.cmd',
@@ -228,7 +235,7 @@ def test_hidden_freeze_has_correct_entrypoint_and_helper(tmp_path, monkeypatch):
                          'InternalName': 'Handy', 'OriginalFilename': 'Handy.exe',
                          'ProductVersion': release.BUILD, 'FileVersion': release.BUILD}.items():
         assert f"StringStruct('{field}', '{value}')" in resource
-    assert 'filevers=(0, 15, 0, 8)' in resource and 'prodvers=(0, 15, 0, 8)' in resource
+    assert 'filevers=(0, 15, 0, 9)' in resource and 'prodvers=(0, 15, 0, 9)' in resource
     assert Path(command[command.index('--icon') + 1]).name == 'Handy.ico'
     root=tmp_path/'scratch'/'interface'
     assert (root/'windows/art/icons.png').is_file()
@@ -252,7 +259,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         if not (tmp_path/filename).exists():
             put(tmp_path/filename, b'fixture')
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
-    put(tmp_path/'docs/release-0.15.0-rc.8.md', b'new release')
+    put(tmp_path/'docs/release-0.15.0-rc.9.md', b'new release')
     for private in ('scripts/unreviewed.py', 'windows/user.key', 'docs/personal.md', 'tests/.cache/test.py',
                     'android/local.properties', 'windows/__pycache__/host.pyc', 'voice/injected.dll'):
         put(tmp_path/private, b'private')
@@ -268,7 +275,7 @@ def test_fixture_archive_and_source_scope(tmp_path, voice, windows_only, with_vo
         assert {name for name in entries if name.startswith('voice/')} == (
             {'voice/' + name for name in voice} if with_voice else set())
         assert {name for name in entries if name.startswith('source/')} == {
-            'source/' + name for name in files + ['docs/release-0.15.0-rc.8.md']}
+            'source/' + name for name in files + ['docs/release-0.15.0-rc.9.md']}
         assert {x for x in entries if x.endswith('.exe')} == set()
         assert {'start.cmd', 'firewall.ps1', 'Handy-桌面交互验收.html'} <= entries
         if windows_only:
@@ -297,10 +304,16 @@ def test_packaged_readme_links_reach_bundled_files_without_editing_source(tmp_pa
         text = (text.replace(b'](files-v2', b'](docs/files-v2').replace(b'](../tests/', b'](tests/')
                 .replace(b'](collaboration/', b'](docs/collaboration/'))
     put(tmp_path/note, text)
+    mirror = 'docs/collaboration/apple-local-files.md'
+    links = ('[test](../../tests/android/README.md#demo) [doc](../files-v2.md) '
+             '[net](https://example.org/) [outside](../../../README.md) [missing](unknown.md)\n')
+    put(tmp_path/mirror, links.encode())
     put(tmp_path/'scripts/package-sources.txt', '\n'.join(files).encode())
     stage = tmp_path/'stage'
     release.copy_sources(tmp_path, stage, release.BUILD, windows_only)
     assert (stage/'source'/note).read_bytes() == text
+    assert (stage/'source'/mirror).read_bytes() == links.encode()
+    assert (stage/mirror).read_text('utf8') == links.replace('../../tests/', '../../source/tests/')
     current = (stage/'README.md').read_text('utf8')
     for target in ('source/docs/files-v2.md#roots', 'source/tests/android/README.md',
                    'source/docs/collaboration/apple-local-files.md'):
@@ -348,7 +361,7 @@ def test_unified_android_apk_is_independent_of_windows_voice(tmp_path, include_v
                 release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
             assert not stage.exists()
     standalone = release.copy_apk(tmp_path, stage, release.BUILD, include_voice)
-    assert standalone.name == 'Handy-Android-0.15.0-rc.4.apk'
+    assert standalone.name == 'Handy-Android-0.15.0-rc.5.apk'
     assert 'docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml' in set(
         release.source_paths(release.ROOT, release.BUILD))
     assert (stage/'Android'/standalone.name).read_bytes() == standalone.read_bytes() == apk.read_bytes()

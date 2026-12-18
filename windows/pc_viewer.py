@@ -5,7 +5,7 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
-from windows import pc_clipboard
+from windows import pc_clipboard, pc_keymap
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fit, map_point
@@ -142,12 +142,17 @@ class SessionBar(tk.Frame):
 
 
 class Viewer:
+    @property
+    def temporary(self):
+        return getattr(self.job.peer, 'temporary', False) is True
+
     def __init__(self, hub, desktop, job, config):
         self.hub, self.desktop, self.job = hub, desktop, job
         self.address, self.config = job.peer.address, dict(config)
         self.window = tk.Toplevel(hub.window)
         platform = {'macos':'Mac', 'windows':'Windows'}.get(desktop.receiver.platform, '远程桌面')
-        self.window.title(f'{platform}  ·  {self.address}  ·  Handy')
+        prefix = '临时访问  ·  ' if self.temporary else ''
+        self.window.title(f'{prefix}{platform}  ·  {self.address}  ·  Handy')
         self.window.geometry(f'{min(1280, self.window.winfo_screenwidth()-60)}x{min(820, self.window.winfo_screenheight()-100)}')
         self.window.minsize(480, 270)
         self.window.config(bg=BG)
@@ -164,7 +169,13 @@ class Viewer:
         self.frame_wait = False
         self.engaged = False
         self.keyboard = tk.BooleanVar(self.window, self.interactive and (not resume or resume.keyboard))
-        self.mac_keys = tk.BooleanVar(self.window, resume.mac_keys if resume else features.platform == 'macos')
+        self.layouts = pc_keymap.Layouts(hub.data)
+        target = 'macos' if features.platform == 'macos' else 'windows'
+        self.controls = Controls(desktop.send, platform=target, mapping=self.layouts.read(target))
+        self.key_editor = None
+        if resume and self.interactive and resume.mac_keys != self.controls.mac_shortcuts:
+            self.controls.set_mac_shortcuts(resume.mac_keys)
+        self.mac_keys = tk.BooleanVar(self.window, self.controls.mac_shortcuts)
         self.diagnostics = tk.BooleanVar(self.window, False)
         self.adapt = tk.BooleanVar(self.window, config['adapt'] and features.supports('display-mode'))
         self.mode = tk.StringVar(self.window, config['strategy'])
@@ -178,8 +189,6 @@ class Viewer:
         self.win_next = False
         self.clip_option = tk.BooleanVar(self.window, False)
         self.events = queue.SimpleQueue()
-        self.controls = Controls(desktop.send)
-        self.controls.set_mac_shortcuts(self.mac_keys.get())
         self.last_status = 0
         self.paint_ack = None
         self.active_until = self.last_move = 0
@@ -202,11 +211,16 @@ class Viewer:
             picture.add_command(label=f'已请求 {self.rate.get()} kbps，修改需重新连接', state='disabled')
             picture.add_separator()
         picture.add_checkbutton(label='显示流量与性能详情', variable=self.diagnostics)
-        picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
+        if self.temporary:
+            picture.add_command(label='临时访问，断开后需重新申请', state='disabled')
+        else:
+            picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
         keys = header.menu('键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
-        keys.add_checkbutton(label='控制 Mac 时将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
-                             command=self.change_keys)
+        keys.add_command(label='自定义物理键位…', command=self.edit_keys)
+        if target == 'macos':
+            keys.add_checkbutton(label='本次将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
+                                 command=self.change_keys)
         keys.add_command(label='下一组按键附加 Win / ⌘', command=self.arm_win)
         keys.add_separator()
         for platform, shortcuts in (('Windows 快捷键', SHORTCUTS), ('Mac 快捷键', MAC_SHORTCUTS)):
@@ -215,7 +229,8 @@ class Viewer:
             for title, codes in shortcuts:
                 group.add_command(label=title, command=lambda seq=codes: self.chord(seq))
         clip = header.menu('剪贴板')
-        clip.add_checkbutton(label='跨机 Ctrl+C / Ctrl+V', variable=self.clip_option, command=self.toggle_clipboard)
+        self.clip_keys = '⌘C / ⌘V' if target == 'macos' else 'Ctrl+C / Ctrl+V'
+        clip.add_checkbutton(label='跨机 ' + self.clip_keys, variable=self.clip_option, command=self.toggle_clipboard)
         clip.add_separator()
         clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
         clip.add_command(label='发送并粘贴到远端', command=lambda: self.exchange(True, True))
@@ -230,7 +245,7 @@ class Viewer:
         self.computers.configure(postcommand=self.computer_menu)
         if not self.interactive:
             keys.master.configure(state='disabled')
-            self.note.set('仅查看  ·  远端尚未允许键鼠控制')
+            self.note.set(self.view_only_note())
         if not self.interactive or not features.supports('clipboard-v1'):
             clip.master.configure(state='disabled')
         if not (features.supports('files-v1') or features.supports('files-v2')):
@@ -368,6 +383,11 @@ class Viewer:
         self.release()
         self.focused()
 
+    def view_only_note(self):
+        if not self.config.get('input', True):
+            return '仅查看  ·  本次选择了仅显示，需要控制请重新连接'
+        return '仅查看  ·  远端未授权键鼠，请在对端的设备权限中开启后重连'
+
     def focused(self):
         # A click can deliver ButtonPress before FocusIn. Keep that drag held.
         if self.desktop.waiting_for_frame:
@@ -380,13 +400,13 @@ class Viewer:
             return
         if not self.interactive:
             self.native.enabled = False
-            self.note.set('仅查看  ·  远端尚未允许键鼠控制')
+            self.note.set(self.view_only_note())
             return
         self.native.enabled = (self.engaged and self.keyboard.get() and self.frame is not None
                                and self.window.focus_get() == self.canvas and self.clip_job is None)
         if self.win_next or self.clip_job:
             return
-        mode = '左 Ctrl → ⌘，右 Ctrl → Control' if self.controls.mac_shortcuts else '控制中'
+        mode = '已启用自定义键位' if self.controls.mapping else '控制中'
         self.note.set(mode + '  ·  Ctrl + Alt + Home 释放键盘' if self.native.enabled else
                       ('键盘留在本机  ·  可在“键盘”中切换' if not self.keyboard.get() else '点击画面直接打字'))
 
@@ -427,6 +447,32 @@ class Viewer:
         self.win_next = True
         self.note.set('下一组按键将附加远端 Win / ⌘')
 
+    def edit_keys(self):
+        if not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
+            return
+        if self.clip_job:
+            self.note.set('请在剪贴板传输结束后切换键位')
+            return
+        from windows.pc_keymap_ui import KeyboardEditor
+        self.lost_focus()
+        if self.key_editor is None:
+            self.key_editor = KeyboardEditor(self)
+        else:
+            self.key_editor.window.lift()
+            self.key_editor.window.focus_set()
+
+    def save_layout(self, edits):
+        target = self.controls.platform
+        layout = self.layouts.save(target, edits)
+        for viewer in tuple(self.hub.viewers.values()):
+            if (viewer.closed or viewer.controls.platform != target or not viewer.interactive):
+                continue
+            viewer.release()
+            viewer.controls.set_mapping(layout)
+            viewer.mac_keys.set(viewer.controls.mac_shortcuts)
+            viewer.engaged = False
+            viewer.note.set('键位已保存  ·  点击画面继续控制')
+
     def change_keys(self):
         if self.clip_job:
             self.mac_keys.set(self.controls.mac_shortcuts)
@@ -441,33 +487,29 @@ class Viewer:
         self.cross_keys = self.clip_option.get()
         self.canvas.focus_set()
         self.route()
-        self.note.set('已启用跨机复制粘贴' if self.cross_keys else 'Ctrl+C / Ctrl+V 仅操作远端剪贴板')
+        self.note.set('已启用跨机复制粘贴' if self.cross_keys else self.clip_keys + ' 仅操作远端剪贴板')
 
     def key(self, vk, params, down):
         # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
         if hasattr(self, 'native') and not self.native.enabled:
             return
-        keys = self.controls.keys.values()
-        if down and vk == 0x24 and any(k in keys for k in (17,162,163)) and any(k in keys for k in (18,164,165)):
+        if not self.controls.accepts(vk):
+            return
+        if down and vk == 0x24 and self.controls.exit_held():
             self.release()
             self.events.put(None)
             return
-        if (self.cross_keys and down and vk in (67,86) and keys and
-                (not self.controls.mac_shortcuts or 0x5b in self.controls.keys) and
-                all(k in (17,162,163) for k in keys) and not self.win_next):
-            self.controls.release()
-            self.pending_clipboard = ('clipboard', vk)
-            self.events.put(self.pending_clipboard)
-            return
-        if self.win_next and down:
+        if self.cross_keys and down and not self.win_next:
+            action = self.controls.clipboard_action(vk, params)
+            if action is not None:
+                self.controls.release()
+                self.pending_clipboard = ('clipboard', action)
+                self.events.put(self.pending_clipboard)
+                return
+        attach = self.win_next and down and not params & (1 << 30)
+        if attach:
             self.win_next = False
-            if self.controls.wire_code(vk, params) != 0x5b:
-                self.controls.keys[0x5b] = 0x5b
-                self.desktop.send(dict(type='key', code=0x5b, down=True))
-        self.controls.key(vk, params, down)
-        if not down and self.controls.keys.get(0x5b) == 0x5b and vk not in (16,17,18, *range(160,166)):
-            self.controls.keys.pop(0x5b)
-            self.desktop.send(dict(type='key', code=0x5b, down=False))
+        self.controls.key(vk, params, down, with_system=attach)
 
     def fallback_key(self, event, down):
         if self.native.enabled:
@@ -509,8 +551,9 @@ class Viewer:
         self.paste, self.copy = paste, copy
         desktop = self.desktop
         modifier = self.controls.shortcut_modifier
-        peer = Peer(self.hub.data, self.address)
+        peer = self.job.peer.visit.borrow() if self.temporary else Peer(self.hub.data, self.address)
         peer.expected_pin = self.job.peer.fingerprint
+        peer.expected_public_id = self.job.peer.public_id
 
         def trigger():
             if not peer.cancelled.is_set():
@@ -673,13 +716,13 @@ class Viewer:
         started = time.perf_counter()
         if self.job.done.is_set():
             plan = None
-            if (self.reconnect_option.get() and getattr(self.job, 'retryable', False)
+            if (not self.temporary and self.reconnect_option.get() and getattr(self.job, 'retryable', False)
                     and self.job.peer.fingerprint):
                 prior = self.job.resume
                 attempts = prior.attempts if prior and time.monotonic() - self.connected_at < 60 else 0
                 plan = Reconnect(self.address, self.job.peer.fingerprint, dict(self.config),
                                  self.keyboard.get(), self.mac_keys.get(), attempts,
-                                 '' if self.full else self.window.geometry())
+                                 '' if self.full else self.window.geometry(), self.job.peer.public_id)
             self.close(self.job.error or '连接已结束', plan=plan)
             return
         self.wait_for_display()

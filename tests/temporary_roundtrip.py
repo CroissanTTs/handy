@@ -117,7 +117,8 @@ def run():
         desktop.send({'type':'key','code':65,'down':True})
         until(lambda: inputs and inputs[0].events and temp.test_pad.winfo_ismapped())
         assert captures and inputs[0].events[0]['code'] == 65
-        other = Peer(guest.data, server.host, server.port)
+        assert guest.temporary and not guest.book.exists()
+        other = guest.visit.borrow()
         try:
             other.device_name(guest.fingerprint)
         except PeerError:

@@ -140,6 +140,8 @@ public final class HandyAppProbe extends Instrumentation {
                 output.putString("testPublic",Base64.encodeToString(cert.getEncoded(),Base64.NO_WRAP));
             } else if (scenario.equals("pcIdentity") || scenario.equals("pcForget")) {
                 pcFixture(ctx,scenario.equals("pcIdentity"));
+            } else if (scenario.equals("guest")||scenario.equals("shortVisit")) {
+                new HandyVisitProbe(this,output).run(scenario.equals("guest"));
             } else if (scenario.equals("mouseLayout")) {
                 new HandyMouseLayoutProbe(this,options,output).run();
             } else if (scenario.equals("workspace")) {

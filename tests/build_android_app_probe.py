@@ -16,6 +16,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEBUG = ROOT / 'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.apk'
+# The clock test compiles this same instrument outside the emulator.
+PROBE_SOURCES = tuple(ROOT/'tests/android'/(name+'.java') for name in (
+    'HandyAppProbe', 'HandyInputProbe', 'HandyMouseLayoutProbe', 'HandyHomeLayoutProbe',
+    'HandyWorkspaceProbe', 'HandyFileProbe', 'HandyFileProvider', 'HandyVisitProbe'))
 MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.handy.fixture">
 <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
 <queries><package android:name="net.lanremote.control.debug"/></queries>
@@ -76,10 +80,7 @@ def build(source, out, sdk, java, tools, samples, pack=None):
         manifest = tmp/'AndroidManifest.xml'
         manifest.write_text(MANIFEST, encoding='utf8')
         call(java/'bin/javac', '--release', 17, '-encoding', 'UTF-8', '-cp', jar,
-             '-d', classes, ROOT/'tests/android/HandyAppProbe.java', ROOT/'tests/android/HandyInputProbe.java',
-             ROOT/'tests/android/HandyMouseLayoutProbe.java', ROOT/'tests/android/HandyHomeLayoutProbe.java',
-             ROOT/'tests/android/HandyWorkspaceProbe.java', ROOT/'tests/android/HandyFileProbe.java',
-             ROOT/'tests/android/HandyFileProvider.java')
+             '-d', classes, *PROBE_SOURCES)
         call(java/'bin/java', '-cp', bt/'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', 29,
              '--lib', jar, '--output', tmp, *classes.rglob('*.class'))
         apk = tmp/'unsigned.apk'

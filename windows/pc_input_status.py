@@ -11,8 +11,9 @@ KINDS = {**{name: name for name in GROUPS}, 'move_abs':'move', 'pointer_button':
 
 
 class InputTotals:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, button_details=True):
         self.clock = clock
+        self._button_details = button_details
         self._timing = self._released_at = self._next_picture = None
         self._pressed_at = {}
         self._lock = threading.Lock()
@@ -27,6 +28,8 @@ class InputTotals:
             self._pad = bounds
 
     def targeted(self, x, y, button, down):
+        if not self._button_details:
+            return
         with self._lock:
             if self._pad is not None and button in (1,3):
                 left, top, right, bottom = self._pad
@@ -67,6 +70,8 @@ class InputTotals:
         now = self.clock()
         with self._lock:
             self._sent['button'] += 1
+            if not self._button_details:
+                return
             if positioned:
                 self._positioned += 1
             else:
@@ -169,6 +174,46 @@ class InputTotals:
         if plain and not located:
             return '收到的是原位按键，没有附带坐标。可直接在远程画面里点绿色区域。'
         return '点击按按下和松开分别计数。提交成功不能证明目标应用已响应。'
+
+
+class DesktopInputStatus:
+    """One in-memory PC display session. No peer identifier or input payload."""
+    def __init__(self, granted, split):
+        self.granted, self.split = granted, split
+        self.bound = self.closed = False
+        self._totals = InputTotals(button_details=False)
+
+    def observe(self, target):
+        return ObservedInput(target, self._totals)
+
+    def received(self, kind):
+        self._totals.queued(kind)
+
+    def counts(self):
+        return tuple(map(sum, zip(*self._totals.snapshot())))
+
+    def summary(self, paused=False):
+        title = '上次电脑连接' if self.closed else '当前电脑连接'
+        if not self.granted:
+            return title + '  ·  本机未授权键鼠。可在「设备与权限」修改后重新连接。'
+        if self.split is False:
+            return title + '  ·  已授权键鼠，控制端选择仅显示。'
+        if self.split and not self.bound:
+            return title + '  ·  已授权键鼠，' + ('独立输入通道未连接。' if self.closed else '等待独立输入通道。')
+        route = '键鼠随画面传输'
+        if self.split:
+            route = '曾连接独立输入通道' if self.closed else '独立输入通道已连接'
+        received, sent, failed = self.counts()
+        if paused and not self.closed:
+            hint = '本机正在核对权限，远程输入已暂停。'
+        elif failed:
+            hint = '部分操作未能提交，请核对目标窗口权限。'
+        elif not received:
+            hint = '尚未收到键鼠操作。'
+        else:
+            hint = '操作可能合并或拆分，实际响应请在目标窗口确认。'
+        return (f'{title}  ·  已授权键鼠  ·  {route}\n'
+                f'收到 {received} 条  ·  系统提交 {sent} 次  ·  失败 {failed} 次    {hint}')
 
 
 class ObservedInput:

@@ -16,7 +16,7 @@ public final class PcIdentityTest {
     interface Call { void invoke() throws Exception; }
     static void reject(Call call) throws Exception {
         try {call.invoke();throw new AssertionError("accepted invalid identity");}
-        catch(IOException|GeneralSecurityException|IllegalArgumentException expected) {}
+        catch(IOException|GeneralSecurityException|IllegalArgumentException|IllegalStateException expected) {}
     }
     static void check(boolean value) { if(!value) throw new AssertionError(); }
     static X509Certificate pin(File dir,String name) throws Exception {
@@ -39,6 +39,13 @@ public final class PcIdentityTest {
             channel.setPcPeer((fp,n,codec,session)->PcIdentity.open(context,peer.host,peer.pin,peer.client).auth(fp,n,codec,session));
             channel.setControllerOnly(controller);
             channel.deviceKind("fold");
+        }
+        Desktop(Context context,int port,PcIdentity.Temporary peer) {
+            controller=false;
+            order.enablePcVisuals();
+            channel=new OfficeConnection(context,peer.host,peer.pin,this,
+                    (raw,host,pin,notify)->OfficeChannel.connect(raw,host,pin,notify,port));
+            channel.setPcPeer(peer::auth);
         }
         public void onDeviceKind(String value) {
             check(kind==null);
@@ -83,6 +90,133 @@ public final class PcIdentityTest {
             } finally {channel.close();}
         }
     }
+    /** Real Windows receiver logic with a synthetic capture/input fixture on loopback. */
+    private static final class Once implements OfficeConnection.Listener {
+        final CountDownLatch frame=new CountDownLatch(1),input=new CountDownLatch(1),closed=new CountDownLatch(1);
+        OfficeConnection channel;
+        volatile int error;
+        public void onReady(int w,int h) {check(w>0&&h>0&&!channel.isMacPeer());}
+        public void onInputReady() {input.countDown();}
+        public void onFrame(OfficeFrame value) {channel.acknowledgeFrame(value.sequence);frame.countDown();}
+        public void onError(String stage,int code,String message) {error=code;}
+        public void onClosed() {closed.countDown();}
+        void verify(Context context,int port,PcIdentity.Temporary peer,boolean control) throws Exception {
+            channel=new OfficeConnection(context,peer.host,peer.pin,this,
+                    (raw,host,pin,notify)->OfficeChannel.connect(raw,host,pin,notify,port));
+            channel.setPcPeer(peer::auth);
+            channel.start();
+            try {
+                check(frame.await(5,TimeUnit.SECONDS));
+                if(control)check(input.await(3,TimeUnit.SECONDS));
+                check(error==0&&channel.isVersion4()&&channel.canUseInput()==control&&!channel.canUseFiles());
+                check(!channel.canOutput()&&!channel.canSync());
+            } finally {
+                peer.close();channel.close();
+                check(closed.await(3,TimeUnit.SECONDS));
+            }
+        }
+    }
+    private static void temporary(Context context,File dir,int port,String mode,String nonce,
+                                  X509Certificate cert,X509Certificate other) throws Exception {
+        String host="127.0.0.1",fp=OfficeAuth.fingerprint(cert);
+        boolean guest=mode.startsWith("guest");
+        boolean known=mode.endsWith("Known")||mode.equals("guestChanged")||mode.equals("guestRevoked");
+        PcIdentity.Entry previous=null;
+        File store=new File(dir,"handy-pc-v1");
+        byte[] before=null;
+        if(known) {
+            PcIdentity.beginPair(context,host).remember(context,cert);
+            previous=PcIdentity.saved(context).get(0);
+            before=java.nio.file.Files.readAllBytes(store.toPath());
+        }
+        PcPairing attempt=new PcPairing(context,host,port,guest);
+        PcPairing.ShowCode shown=code->{
+            check(!mode.equals("guestChanged"));
+            System.out.println(code);
+            if(mode.equals("guestCancel"))attempt.cancel();
+            else attempt.approve();
+        };
+        if(mode.startsWith("malformed")||mode.equals("guestChanged")||mode.equals("guestCancel")) {
+            reject(()->attempt.run(shown));
+        } else if(mode.equals("guestDenied")) {
+            try {attempt.run(shown);throw new AssertionError("temporary denied");}
+            catch(IOException error) {check("temporary_required".equals(error.getMessage()));}
+        } else {
+            PcIdentity.Temporary handle=attempt.run(shown);
+            check(handle!=null&&handle.host.equals(host)&&handle.pin.equals(cert));
+            if(known)check(handle.client.equals(previous.client)!=guest);
+            if(!known||guest)reject(()->PcIdentity.open(context,host,cert,handle.client));
+            reject(()->handle.auth(fp,nonce,"adaptive-v4",null));
+            String token=handle.offer();
+            reject(()->PcIdentity.Temporary.claim("wrong token"));
+            check(PcIdentity.Temporary.claim(token)==handle);
+            reject(()->PcIdentity.Temporary.claim(token));
+            reject(handle::offer);
+            PcIdentity.Temporary.discard(token); // Late launch cleanup must not invalidate the claimed session.
+            reject(()->handle.auth(fp,nonce,"files-v2",null));
+            reject(()->handle.auth(fp,nonce,"device-name-v1",null));
+            reject(()->handle.auth(fp,nonce,"clipboard-v1",null));
+            reject(()->handle.auth(fp,nonce,"pair",null));
+            reject(()->handle.auth(OfficeAuth.fingerprint(other),nonce,"adaptive-v4",null));
+            reject(()->handle.auth(fp,nonce,"input-v1","A".repeat(43)));
+            reject(()->handle.auth(fp,nonce+"x","adaptive-v4",null));
+            if(mode.equals("guestControlWin")||mode.equals("hostViewWin")) {
+                new Once().verify(context,port,handle,mode.equals("guestControlWin"));
+            } else if(mode.equals("guestLegacy")||mode.equals("hostSplit")) {
+                new Desktop(context,port,handle).verify(mode.equals("hostSplit"),false);
+            } else if(mode.equals("guestRevoked")) {
+                PcIdentity.forget(context,previous);
+                reject(()->handle.auth(fp,nonce,"adaptive-v4",null));
+                handle.close();check(PcIdentity.saved(context).isEmpty());
+                return;
+            } else {
+                String sideNonce="A".repeat(43);
+                System.out.println(handle.auth(fp,nonce,"adaptive-v4",null));
+                reject(()->handle.auth(fp,sideNonce,"input-v1","B".repeat(42)+"A"));
+                reject(()->handle.auth(fp,nonce,"input-v1",nonce));
+                System.out.println(handle.auth(fp,sideNonce,"input-v1",nonce));
+                reject(()->handle.auth(fp,sideNonce,"input-v1",nonce));
+            }
+            reject(()->handle.auth(fp,nonce,"adaptive-v3",null));
+            reject(()->handle.auth(fp,nonce,"adaptive-v4",null));
+            handle.close();
+        }
+        if(known) {
+            check(java.util.Arrays.equals(before,java.nio.file.Files.readAllBytes(store.toPath())));
+            check(PcIdentity.open(context,host,cert,previous.client)!=null);
+        } else check(PcIdentity.saved(context).isEmpty()&&!store.exists());
+    }
+    private static void temporaryLifecycle(Context context,String host,String nonce,X509Certificate cert,
+                                           X509Certificate other) throws Exception {
+        String fp=OfficeAuth.fingerprint(cert),pairNonce="A".repeat(43),fresh="B".repeat(42)+"A";
+        PcIdentity peer=PcIdentity.beginPair(context,host,true);
+        reject(()->peer.remember(context,cert));
+        PcIdentity.Temporary expired=peer.temporary(cert,pairNonce);
+        String ticket=expired.offer();PcIdentity.Temporary.discard(ticket);
+        reject(()->PcIdentity.Temporary.claim(ticket));reject(expired::offer);
+        PcIdentity.Temporary current=peer.temporary(cert,pairNonce);
+        PcIdentity.Temporary.claim(current.offer());
+        reject(()->current.auth(fp,pairNonce,"adaptive-v4",null));
+        current.auth(fp,nonce,"adaptive-v4",null);
+        current.close();
+        reject(()->current.auth(fp,fresh,"input-v1",nonce));
+        PcIdentity.Temporary legacy=peer.temporary(cert,pairNonce);
+        PcIdentity.Temporary.claim(legacy.offer());
+        legacy.auth(fp,nonce,"adaptive-v3",null);
+        reject(()->legacy.auth(fp,fresh,"input-v1",nonce));
+        legacy.close();
+        PcIdentity.Temporary stale=peer.temporary(cert,pairNonce);
+        PcIdentity.Temporary.claim(stale.offer());
+        PcIdentity.beginPair(context,host).remember(context,other);
+        reject(()->stale.auth(fp,nonce,"adaptive-v4",null));
+        reject(()->peer.temporary(cert,pairNonce));
+        stale.close();
+        PcIdentity known=PcIdentity.beginPair(context,host,true);
+        reject(()->known.pair(cert,pairNonce));
+        reject(()->known.temporary(cert,pairNonce));
+        PcIdentity.forget(context,PcIdentity.saved(context).get(0));
+        reject(()->known.temporary(other,pairNonce));
+    }
     public static void main(String[] args) throws Exception {
         File dir=new File(args[0]);
         Context context=new Context(dir);
@@ -91,6 +225,12 @@ public final class PcIdentityTest {
         String fingerprint=OfficeAuth.fingerprint(cert);
         int port=Integer.parseInt(args[1]);
         String nonce=args[3];
+        if(mode.equals("temporaryLifecycle")) {
+            temporaryLifecycle(context,address,nonce,cert,other);return;
+        }
+        if(mode.startsWith("guest")||mode.startsWith("host")||mode.startsWith("malformed")) {
+            temporary(context,dir,port,mode,nonce,cert,other);return;
+        }
         check("demo.local".equals(PcIdentity.addressOf(" DEMO.local:47993 ")));
         check("demo.local".equals(PcIdentity.addressOf("demo.local.")));
         check("100.88.1.2".equals(PcIdentity.addressOf("１００。８８．１。２：４７９９３")));
@@ -107,7 +247,7 @@ public final class PcIdentityTest {
             if(mode.equals("cancel"))attempt.cancel();
             else attempt.approve();
         });
-        if(!mode.equals("approved")&&!mode.equals("desktop")) {
+        if(!mode.equals("approved")&&!mode.equals("desktop")&&!mode.equals("pairedFalse")) {
             reject(pair);
             check(PcIdentity.saved(context).isEmpty());
             return;

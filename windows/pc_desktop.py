@@ -808,7 +808,7 @@ class Desktop:
                 worker = threading.Thread(target=self._decode, args=(packets, wake),
                                           name='Handy desktop decoder', daemon=True)
                 worker.start()
-                if self.device_hints:
+                if self.device_hints and not getattr(self.peer, 'temporary', False):
                     device_profiles.remember_host(self.peer.data, self.peer.fingerprint, self.receiver.platform,
                                                   ready.get('device_kind') if channel.device_hints else None,
                                                   background=True)

@@ -120,6 +120,7 @@ public final class OfficeChannelsTest {
         final AtomicInteger opened=new AtomicInteger(),errors=new AtomicInteger(),closes=new AtomicInteger();
         final OfficeConnection connection;
         volatile int error;
+        volatile String errorStage,errorDetail;
         volatile String deviceKind;
         volatile int hintCount;
         boolean decoder;
@@ -162,7 +163,7 @@ public final class OfficeChannelsTest {
             }
             connection.acknowledgeFrame(frame.sequence);
         }
-        public void onError(String stage,int code,String message) {error=code;errors.incrementAndGet();}
+        public void onError(String stage,int code,String message) {error=code;errorStage=stage;errorDetail=message;errors.incrementAndGet();}
         public void onClosed(){closes.incrementAndGet();closed.countDown();}
         public void close(){resume.countDown();connection.close();}
     }
@@ -340,6 +341,11 @@ public final class OfficeChannelsTest {
             check(Long.valueOf(0x80a2).equals(win.take("key").get("code")),"Windows PC must retain Moonlight flags");
         }
         for(String response:new String[]{"{\"type\":\"error\",\"code\":-2}",
+                "{\"type\":\"error\",\"code\":-3,\"reason\":\"host_locked\"}",
+                "{\"type\":\"error\",\"code\":-3}",
+                "{\"type\":\"error\",\"code\":-3,\"reason\":\"injected_value\"}",
+                "{\"type\":\"error\",\"code\":-2,\"reason\":\"host_locked\"}",
+                "{\"type\":\"error\",\"code\":-3,\"reason\":\"host_locked\",\"extra\":true}",
                 "{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}",
                 ready+"[\"input\",\"input\"]}",ready+"[[\"input\"]]}",ready+"[true]}"}) {
             Wire media=new Wire(host,108);
@@ -348,7 +354,14 @@ public final class OfficeChannelsTest {
                 s.connection.start();media.take("pc_auth");media.take("config");media.json(response);
                 await(s.closed,"PC rejection not terminal");
                 check(s.errors.get()==1&&s.opened.get()==1,"PC must not fall back to Sunshine or legacy");
-                if(response.contains("-2"))check(s.error==-2,"Mac denials without a message must keep the code");
+                if(response.endsWith("-2}"))check(s.error==-2,"Mac denials without a message must keep the code");
+                if(response.endsWith("-3}"))check(s.error==-3&&!"host_locked".equals(s.errorStage)
+                        &&s.errorDetail.contains("正忙"),"Busy still has its own recovery");
+                if(response.endsWith("-3,\"reason\":\"host_locked\"}"))
+                    check(s.error==-3&&"host_locked".equals(s.errorStage)&&s.errorDetail.contains("解锁"),
+                            "Mac ready lock must not look like a busy viewer or invalid protocol");
+                else check(!"host_locked".equals(s.errorStage)&&!s.errorDetail.contains("injected_value"),
+                        "Ignore unrelated lock reasons and do not surface untrusted remote text");
             }
         }
     }

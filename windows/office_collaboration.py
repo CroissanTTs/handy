@@ -46,21 +46,24 @@ class SharedInputArbiter:
         # native input call. All input decisions still hold the shared lock.
         return self._pointer_owner
 
-    def owner(self, token, *, smooth=False, clock=time.perf_counter, pc=False):
-        return _InputOwner(self, token, smooth, clock, pc)
+    def owner(self, token, *, smooth=False, clock=time.perf_counter, pc=False, observe=None):
+        # Wrap only this owner's calls, never the shared driver used by other devices.
+        target = observe(self.target) if observe is not None else self.target
+        return _InputOwner(self, token, smooth, clock, pc, target)
 
 
 class _InputOwner:
     _POINTER_INTERVAL = 1 / 120
     _MAX_STRIDE = 72  # physical pixels per update, including diagonal motion
 
-    def __init__(self, arbiter, token, smooth, clock, pc=False):
+    def __init__(self, arbiter, token, smooth, clock, pc, target):
         self.arbiter, self.token = arbiter, token
+        self._target = target
         self._pressed = {}  # (kind, source code) -> shared identity, in press order
         self.cancelled = threading.Event()
         self._blocked_by = None
-        self._read_cursor = getattr(arbiter.target, 'cursor_position', None) if smooth else None
-        self._positioned = getattr(arbiter.target, 'button_at', None) if pc else None
+        self._read_cursor = getattr(target, 'cursor_position', None) if smooth else None
+        self._positioned = getattr(target, 'button_at', None) if pc else None
         self._clock = clock
         self._goal = None
         self._position = self._last_pixel = None
@@ -129,7 +132,7 @@ class _InputOwner:
                                    for current, goal in zip(self._position, self._goal))
             point = tuple(round(axis) for axis in self._position)
             if point != self._last_pixel:
-                shared.target.apply(dict(type='move_abs', x=point[0], y=point[1]))
+                self._target.apply(dict(type='move_abs', x=point[0], y=point[1]))
                 self._last_pixel = point
             self._steps -= due
             if self._steps == 0:
@@ -147,13 +150,13 @@ class _InputOwner:
         with self.arbiter._lock:
             if self.arbiter._keys or self.arbiter._buttons or self.cancelled.is_set() or cancelled():
                 return 'busy'
-            return self.arbiter.target.paste(value, lambda: self.cancelled.is_set() or cancelled())
+            return self._target.paste(value, lambda: self.cancelled.is_set() or cancelled())
 
     def output(self, value, authorize, cancelled):
         with self.arbiter._lock:
             if self.arbiter._keys or self.arbiter._buttons or self.cancelled.is_set() or cancelled():
                 return 'busy'
-            return self.arbiter.target.output(value, authorize, lambda: self.cancelled.is_set() or cancelled())
+            return self._target.output(value, authorize, lambda: self.cancelled.is_set() or cancelled())
 
     def _forget(self, press):
         """Remove only this connection's claim, including during failed cleanup."""
@@ -184,7 +187,7 @@ class _InputOwner:
                     return
             else:
                 field = 'code' if kind == 'key' else 'button'
-                shared.target.apply({'type': kind, field: first, 'down': down})
+                self._target.apply({'type': kind, field: first, 'down': down})
         if down:
             if kind == 'button' and not shared._buttons:
                 shared._drag_owner = self
@@ -204,7 +207,7 @@ class _InputOwner:
                 with self.arbiter._lock:
                     if self.cancelled.is_set():
                         break
-                    self.arbiter.target.apply({'type':'text','text':command['text'][offset:offset+64]})
+                    self._target.apply({'type':'text','text':command['text'][offset:offset+64]})
             return
         with self.arbiter._lock:
             if self.cancelled.is_set():
@@ -230,7 +233,7 @@ class _InputOwner:
             if kind == 'pointer_button' and self._positioned is not None:
                 return self._held('button', command['button'], command['down'], (command['x'],command['y']))
             if kind in ('pointer_button','pointer_wheel'):
-                shared.target.apply({'type':'move_abs','x':command['x'],'y':command['y']})
+                self._target.apply({'type':'move_abs','x':command['x'],'y':command['y']})
                 # request_stop() can arrive while the native move is blocked.
                 # Cleanup releases any previously held buttons without moving.
                 if self.cancelled.is_set():
@@ -240,7 +243,7 @@ class _InputOwner:
             if kind in ('key','button'):
                 self._held(kind, key_identity(command['code']) if kind == 'key' else command['button'],command['down'])
             else:
-                shared.target.apply(command)
+                self._target.apply(command)
 
     def release_all(self):
         error = None

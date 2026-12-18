@@ -14,6 +14,7 @@ import struct
 import tempfile
 import threading
 import time
+import weakref
 
 from windows import device_names, device_profiles, file_transfer as files, lan_discovery, pc_pairing
 from windows.office_delta import MAX_FRAME
@@ -137,6 +138,10 @@ class UploadUnconfirmed(PeerError):
         super().__init__('未收到有效保存回执，文件可能已保存。请先刷新远端列表，核对文件名、大小和带编号的副本。')
 
 
+class HostLocked(RemoteRejection):
+    """A paired Mac cannot share until it is unlocked. Do not retry a busy slot."""
+
+
 class SessionBusy(RemoteRejection):
     """A claimed display or controller slot. Not retryable by default."""
 
@@ -222,6 +227,13 @@ def discover(local, timeout=2):
     return sorted(found)
 
 
+def _unique_fields(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise PeerError('远端消息含有重复字段')
+    return value
+
+
 class Channel:
     def __init__(self, sock, *, traffic=None):
         self.sock = sock
@@ -281,7 +293,7 @@ class Channel:
             return kind, raw[1:]
         if kind != b'J' or len(raw) > 32769:
             raise PeerError('未知的远端数据类型')
-        value = json.loads(raw[1:])
+        value = json.loads(raw[1:], object_pairs_hook=_unique_fields)
         if not isinstance(value, dict) or not isinstance(value.get('type'), str):
             raise PeerError('无效的远端消息')
         if value['type'] == 'error':
@@ -293,6 +305,8 @@ class Channel:
             if code == -2:
                 raise AuthorizationRequired(MESSAGES[code])
             if code == -3:
+                if value.get('reason') == 'host_locked':
+                    raise HostLocked('Mac 已锁定，请在 Mac 解锁后重试')
                 raise SessionBusy(MESSAGES[code])
             if code == -4:
                 raise AccessRevoked(MESSAGES[code])
@@ -447,9 +461,78 @@ def size_of(size):
     return size
 
 
+def _local_snapshot(data):
+    """Detect key replacement even for visitors using a fresh session key."""
+    try:
+        return pc_pairing.public_id(pc_pairing.identity(data, create=False))
+    except FileNotFoundError:
+        return None
+
+
+class _Visit:
+    """Window-owned authority. Auxiliary requests never consult a new pairing."""
+    def __init__(self, peer, key, local_id, previous_pin):
+        self.data = peer.data
+        self.endpoint = peer.address, peer.port
+        self.pin, self.public_id = peer.fingerprint, peer.public_id
+        self.previous_pin, self.local_id = previous_pin, local_id
+        self._key = key
+        self._desktop = False
+        self._children = weakref.WeakSet()
+
+    def borrow(self):
+        """Create an independent channel. Cancelling it cannot cancel the owner."""
+        peer = Peer(self.data, *self.endpoint)
+        peer.visit, peer.temporary = self, True
+        peer.expected_pin, peer.expected_public_id = self.pin, self.public_id
+        with pc_pairing.LOCK:
+            if self._key is None:
+                peer.cancelled.set()
+            else:
+                self._children.add(peer)
+        return peer
+
+    def key(self, peer, codec, previous_pin):
+        with pc_pairing.LOCK:
+            self.check(peer, previous_pin, _local_snapshot(self.data))
+            if codec in ('adaptive-v3', 'adaptive-v4'):
+                if not peer._owns_visit or self._desktop:
+                    raise PeerError('临时访问已使用，请重新申请')
+                self._desktop = True
+            elif codec in ('input-v1', 'clipboard-v1'):
+                if not self._desktop or peer._owns_visit:
+                    raise PeerError('请在当前临时桌面中操作')
+            elif codec not in ('files-v1', 'files-v2'):
+                raise PeerError('本次临时访问不支持该操作')
+            return self._key
+
+    def check(self, peer, previous_pin, current):
+        if self._key is None:
+            raise PeerError('本次临时访问已结束')
+        if (peer.data != self.data or (peer.address, peer.port) != self.endpoint
+                or previous_pin != self.previous_pin or current != self.local_id):
+            raise IdentityChanged('临时访问的目标或设备记录已变化，请重新申请')
+
+    def close_files(self):
+        # An auxiliary file browser does not own the connected desktop.
+        if not self._desktop:
+            self.close()
+
+    def close(self):
+        with pc_pairing.LOCK:
+            self._key = None
+            children = list(self._children)
+            self._children.clear()
+        for child in children:
+            child.cancel()
+
+
 class Peer:
     """One operation at a time per instance. Pin is never replaced on failure."""
-    def __init__(self, data, address, port=PORT, *, resume_pin=None):
+    def __init__(self, data, address, port=PORT, *, resume_pin=None, temporary=False):
+        self.temporary = self._explicit_guest = temporary
+        self.visit = None
+        self._owns_visit = False
         self.data, self.address, self.port = Path(data), address, port
         self.resume_pin = resume_pin
         self.expected_pin = None  # Set by the originating desktop or file window, never by the peer.
@@ -461,10 +544,13 @@ class Peer:
         self.sock = None
         self.input_peer = None
         self.expected_public_id = None
+        self._approval = None
         self.cancelled = threading.Event()
 
     def cancel(self):
         self.cancelled.set()
+        if self._owns_visit:
+            self.visit.close()
         if self.input_peer is not None:
             self.input_peer.cancel()
         sock = self.sock
@@ -485,7 +571,8 @@ class Peer:
         if (not self.fingerprint or not self.public_id or self.input_peer is not None
                 or self.cancelled.is_set()):
             raise PeerError('当前桌面无法绑定输入通道')
-        side = self.input_peer = Peer(self.data, self.address, self.port)
+        side = self.input_peer = (self.visit.borrow() if self.visit else
+                                  Peer(self.data, self.address, self.port))
         side.expected_pin = self.fingerprint
         side.expected_public_id = self.public_id
         if self.cancelled.is_set():
@@ -504,10 +591,24 @@ class Peer:
             raise PeerError('仅桌面连接支持设备外观协商')
         if (codec == 'input-v1') != (session is not None):
             raise PeerError('输入通道缺少有效的画面绑定')
+        endpoint = self.address, self.port
+        if self._approval is not None and endpoint != self._approval[0]:
+            raise IdentityChanged('配对目标已变化，请重新连接')
         self.stage('identity')
         pin = pc_pairing.read_map(self.book).get(self.address)
         if pin is not None and (not isinstance(pin, str) or not re.fullmatch('[0-9a-f]{64}', pin)):
             raise PeerError('设备证书记录异常，已停止连接，请核实设备')
+        previous_pin = pin
+        visit = self.visit
+        if visit:
+            if self.renewal or self.resume_pin:
+                raise PeerError('临时访问不支持自动重连')
+            key = visit.key(self, codec, previous_pin)
+            pin = visit.pin
+        elif self.temporary and (codec != 'pair' or self.renewal or self.resume_pin):
+            raise PeerError('请先申请临时访问')
+        if self._approval is not None and pin != self._approval[1]:
+            raise IdentityChanged('配对证书记录已变化，请重新连接')
         if self.expected_pin is not None and (pin != self.expected_pin or codec == 'pair'):
             raise IdentityChanged('目标或证书记录已变化，请重新连接')
         files_channel = codec in ('files-v1', 'files-v2')
@@ -522,16 +623,43 @@ class Peer:
         if codec != 'pair' and not pin:
             raise PeerError('请先完成电脑授权')
         try:
-            key = pc_pairing.identity(self.data, create=codec == 'pair' and self.renewal is None)
+            if visit is not None:
+                local_id = visit.local_id
+            elif self._explicit_guest:
+                # No private key or peer record is written for a guest request.
+                local_id = _local_snapshot(self.data)
+                key = pc_pairing.Ed25519PrivateKey.generate()
+            else:
+                key = pc_pairing.identity(self.data, create=codec == 'pair' and self.renewal is None)
+                local_id = pc_pairing.public_id(key)
         except FileNotFoundError as error:
             raise IdentityChanged('本机设备身份缺失，请核实设备后手动重新授权') from error
         public_id = pc_pairing.public_id(key)
-        if ((self.expected_public_id is not None and public_id != self.expected_public_id)
+        if ((self._approval is not None and public_id != self._approval[2])
+                or (self.expected_public_id is not None and public_id != self.expected_public_id)
                 or (files_channel and self.public_id is not None and public_id != self.public_id)):
             raise IdentityChanged('本机设备身份已变化，请重新连接')
         self.public_id = public_id
         if self.renewal is not None and self.public_id != self.renewal[2]:
             raise PeerError('本机设备身份已变化，请重新连接')
+        def verify_context():
+            # Never continue a request after cancellation, address edits, a
+            # different pairing, or replacement of this controller's key.
+            if self.cancelled.is_set():
+                raise PeerError('已取消')
+            with pc_pairing.LOCK:
+                try:
+                    peers = pc_pairing.read_map(self.book)
+                    current = _local_snapshot(self.data)
+                    if visit:
+                        visit.check(self, peers.get(self.address), current)
+                except (OSError, ValueError) as exc:
+                    raise IdentityChanged('设备记录已变化，请重新连接') from exc
+                if ((self.address, self.port) != endpoint or peers.get(self.address) != previous_pin
+                        or current != local_id or self.visit is not visit):
+                    raise IdentityChanged('配对目标或设备记录已变化，请重新连接')
+                return peers
+
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         offers = [device_names.ALPN] if codec == device_names.CODEC else []
@@ -551,7 +679,9 @@ class Peer:
         # Self-signed receiver. Verify the exact DER pin before signing any session.
         context.verify_mode = ssl.CERT_NONE
         self.stage('tcp')
-        with socket.create_connection((self.address, self.port), timeout=8) as raw:
+        if (self.address, self.port) != endpoint or self.cancelled.is_set():
+            raise IdentityChanged('连接已取消或目标已更改')
+        with socket.create_connection(endpoint, timeout=8) as raw:
             raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock = self.sock = context.wrap_socket(raw, do_handshake_on_connect=False)
         try:
@@ -589,7 +719,13 @@ class Peer:
                 if split and selected not in (None, device_profiles.V3):
                     codec = 'adaptive-v4'
             channel.codec, channel.nonce = codec, hello['nonce']
-            auth = pc_pairing.proof(key, fingerprint, channel.nonce, codec, session=session)
+            verify_context()
+            name = None
+            if self._explicit_guest or visit is not None:
+                name = pc_pairing.WINDOWS_GUEST
+            elif codec == 'pair':
+                name = (pc_pairing.WINDOWS_NAME_PREFIX + pc_pairing.windows_name())[:63].rstrip()
+            auth = pc_pairing.proof(key, fingerprint, channel.nonce, codec, session=session, name=name)
             self.stage('pair' if codec == 'pair' else 'auth')
             if codec == 'pair':
                 progress('请在对方电脑核对 ' + pc_pairing.check_code(auth) + ' 并点击允许')
@@ -601,16 +737,28 @@ class Peer:
                 if channel.receive('input_ready') != {'type': 'input_ready'}:
                     raise PeerError('独立输入通道确认无效')
             elif codec == 'pair':
-                if channel.receive('paired', 'denied')['type'] != 'paired':
+                result = channel.receive('paired', 'denied')
+                if result['type'] != 'paired':
+                    if result.get('reason') == 'temporary_required':
+                        raise PeerError('请让对方在「共享本机」开启临时共享，然后再试')
                     raise PeerError('授权被拒绝、已超时或有重复请求')
+                if (set(result) - {'type', 'temporary'}
+                        or type(result.get('temporary', False)) is not bool):
+                    raise PeerError('临时授权标记无效，请重新核对')
                 with pc_pairing.LOCK:
-                    peers = pc_pairing.read_map(self.book)
-                    if (peers.get(self.address) != pin or self.cancelled.is_set() or
-                            pc_pairing.public_id(pc_pairing.identity(self.data, create=False)) != self.public_id):
-                        raise PeerError('设备状态已变化，请重试')
-                    if pin is None:
+                    peers = verify_context()
+                    if self._explicit_guest or result.get('temporary'):
+                        self.visit = _Visit(self, key, local_id, previous_pin)
+                        self.temporary = self._owns_visit = True
+                        if self.cancelled.is_set():
+                            self.visit.close()
+                            raise PeerError('已取消')
+                        self.renewal = None
+                    elif pin is None:
                         peers[self.address] = fingerprint
                         pc_pairing.write_map(self.book, peers)
+                    # Automatic display/files follow-up uses exactly this approval.
+                    self._approval = (endpoint, fingerprint, public_id)
             elif codec == 'files-v1':
                 channel.receive('files')
             elif codec == 'files-v2':
@@ -666,10 +814,10 @@ class Peer:
                 return result
 
     def prepare(self, progress, renew=False):
-        if renew or self.address not in pc_pairing.read_map(self.book):
+        if self.temporary or renew or self.address not in pc_pairing.read_map(self.book):
             with self.connect('pair', progress):
                 pass
-            progress('已获授权，正在建立加密连接…')
+            progress('已获临时授权，仅本次有效…' if self.temporary else '已获授权，正在建立加密连接…')
 
     def roots(self):
         with self.connect('files-v2') as channel:

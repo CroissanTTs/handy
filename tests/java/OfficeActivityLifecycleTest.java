@@ -134,6 +134,21 @@ public final class OfficeActivityLifecycleTest {
             package com.limelight.control;
             class PcIdentity {
                 static final String EXTRA_CLIENT="com.limelight.control.PcClient";
+                static final String EXTRA_TEMPORARY="com.limelight.control.PcTemporary";
+                static final class Temporary {
+                    static Temporary pending;
+                    final String host="temporary.invalid",client="d".repeat(64);
+                    final java.security.cert.X509Certificate pin;
+                    boolean closed;
+                    Temporary(java.security.cert.X509Certificate pin){this.pin=pin;pending=this;}
+                    static void discard(String token){pending=null;}
+                    static Temporary claim(String token)throws java.io.IOException{
+                        if(pending==null||!"ticket".equals(token))throw new java.io.IOException();
+                        Temporary value=pending;pending=null;return value;
+                    }
+                    String auth(String host,String nonce,String codec,String session){return "one-time";}
+                    void close(){closed=true;}
+                }
                 static PcIdentity open(android.content.Context c,String h,java.security.cert.X509Certificate p,String id){return new PcIdentity();}
                 String auth(String host,String nonce,String codec,String session){return "pc_auth";}
             }
@@ -187,7 +202,8 @@ public final class OfficeActivityLifecycleTest {
                 public boolean isVersion4(){return split&&!controllerOnly;}
                 interface PcProof {String auth(String host,String nonce,String codec,String session) throws java.io.IOException,java.security.GeneralSecurityException;}
                 boolean pc,pcInput=true,pcFiles=true;
-                public void setPcPeer(PcProof proof){pc=true;split=false;}
+                public PcProof boundProof;
+                public void setPcPeer(PcProof proof){pc=true;split=false;boundProof=proof;}
                 public boolean canReconfigure(){return !pc&&version2;}
                 boolean pcWindows;
                 public boolean isMacPeer(){return pc&&!pcWindows;}
@@ -1038,6 +1054,45 @@ public final class OfficeActivityLifecycleTest {
                                     "F reset restores the desktop after an unavailable surface");
                         }
                         win.onPause();
+                    }
+                    for(String exit:new String[]{"pause","failure","destroy"}) {
+                        int before=DeviceNames.started,records=ClientDiagnostics.records.size();
+                        PcIdentity.Temporary handle=new PcIdentity.Temporary(pin);
+                        OfficeActivity once=new OfficeActivity();
+                        once.intent.putExtra(PcIdentity.EXTRA_TEMPORARY,"ticket");once.onCreate(null);once.onResume();
+                        Object attached=get(once,"session");
+                        OfficeConnection peer=(OfficeConnection)get(attached,"connection");
+                        OfficeConnection.Listener eventsOnce=(OfficeConnection.Listener)attached;
+                        check(peer.pc&&peer.deviceType==null&&peer.boundProof.auth(null,null,null,null).equals("one-time"),
+                                "temporary desktop must only bind its single-use proof");
+                        HandyDevices.remembered=null;
+                        eventsOnce.onDeviceKind("pc");
+                        eventsOnce.onCapabilities(true);eventsOnce.onReady(800,400);eventsOnce.onState(800,400,true,false,"disabled");Handler.drain();
+                        reader(()->eventsOnce.onFrame(new OfficeFrame(1,true,true)));Handler.drain();
+                        ((OfficeDesktopView)get(once,"desktop")).paint();
+                        check(HandyDevices.remembered==null&&DeviceNames.started==before,"temporary desktop cannot join discovery");
+                        call(once,"openFiles");
+                        check(once.launched==null&&get(once,"filesButton")==null,"no temporary file activity, even if host offers it");
+                        if(exit.equals("failure")) {
+                            eventsOnce.onError("input",-1,"lost");Handler.drain();
+                            ConnectionScreen error=(ConnectionScreen)get(once,"connectionScreen");
+                            check(!error.retryEnabled,"temporary desktop retry must be hidden");
+                            error.retry.run();
+                        } else if(exit.equals("pause")) {once.onPause();once.onResume();}
+                        else once.onDestroy();
+                        check(handle.closed&&peer.closed&&get(once,"temporary")==null,"temporary proof must be revoked at exit");
+                        if(!exit.equals("destroy"))check(get(once,"session")==null,"no implicit desktop restart");
+                        OfficeActivity replay=new OfficeActivity();replay.intent=once.intent;
+                        replay.onCreate(null);replay.onResume();
+                        check(get(replay,"session")==null&&ClientDiagnostics.records.size()==records,"replayed launch cannot reconnect or persist");
+                    }
+                    for(boolean restored:new boolean[]{true,false}) {
+                        new PcIdentity.Temporary(pin);
+                        OfficeActivity invalid=new OfficeActivity();
+                        invalid.intent.putExtra(PcIdentity.EXTRA_TEMPORARY,"ticket");
+                        if(!restored)invalid.intent.putExtra(PcIdentity.EXTRA_CLIENT,"b".repeat(64));
+                        invalid.onCreate(restored?new android.os.Bundle():null);invalid.onResume();
+                        check(get(invalid,"session")==null&&PcIdentity.Temporary.pending==null,"no restoration or mixed launch credentials");
                     }
                     for(boolean inputAllowed:new boolean[]{true,false}) {
                         OfficeActivity mac=new OfficeActivity();set(mac,"root",new android.widget.FrameLayout(mac));set(mac,"resumed",true);

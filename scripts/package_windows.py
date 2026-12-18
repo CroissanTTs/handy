@@ -20,8 +20,8 @@ if __name__ == '__main__':
 from windows import EXECUTABLE, PRODUCT_NAME, voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.8'
-ANDROID_BUILD = '0.15.0-rc.4'
+BUILD = '0.15.0-rc.9'
+ANDROID_BUILD = '0.15.0-rc.5'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -31,7 +31,7 @@ EXCLUDE = ('numpy', 'matplotlib', 'scipy', 'torch', 'pandas', 'IPython', 'pytest
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
 PRIVATE = {
     '.cache', '.git', '.gradle', '.pytest_cache', '__pycache__', 'config', 'voice',
-    'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'connection.json',
+    'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'handy-keymap.json', 'connection.json',
     'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json', 'file-access.json',
     'network-manual', 'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
     'handy-ui.json', 'device-hints.json', 'device-names.sqlite3',
@@ -141,8 +141,8 @@ def source_paths(root, version):
         yield name
 
 
-def copy_readme(note, stage):
-    """Rebase relative links only in the extra README at the archive root."""
+def copy_markdown(note, stage, mirror=None):
+    """Rebase links in convenience copies only. Keep the source tree byte-exact."""
     source = stage/'source'
     parent = note.parent.relative_to(source).as_posix()
 
@@ -153,18 +153,28 @@ def copy_readme(note, stage):
         path = posixpath.normpath(posixpath.join(parent, name))
         if '..' in Path(path).parts or not (source/path).is_file():
             return match[0]
-        return '](source/' + path + ('#' + fragment if fragment else '') + ')'
+        if mirror and (stage/path).is_file():
+            return match[0]
+        target = posixpath.relpath('source/' + path, parent if mirror else '.')
+        return '](' + target + ('#' + fragment if fragment else '') + ')'
 
     text = note.read_text('utf8')
-    (stage/'README.md').write_text(re.sub(r'\]\(([^()\s]+)\)', link, text), encoding='utf8', newline='\n')
+    destination = stage/(mirror or 'README.md')
+    destination.write_text(re.sub(r'\]\(([^()\s]+)\)', link, text), encoding='utf8', newline='\n')
 
 
 def copy_sources(root, stage, version, windows_only):
     source = stage/'source'
+    doc_copies = []
     for name in source_paths(root, version):
         copy(root/name, source/name)
         if name.startswith('third_party/') or (name.startswith('docs/') and not name.startswith('docs/handy-design/')):
             copy(source/name, stage/name)
+            if name.startswith('docs/') and name.endswith('.md'):
+                doc_copies.append(name)
+    # Wait until even the targets appearing last in the manifest exist.
+    for name in doc_copies:
+        copy_markdown(source/name, stage, name)
     copy(source/'LICENSE', stage/'LICENSE')
     copy(source/'docs/desktop-input-check.html', stage/'Handy-桌面交互验收.html')
     readme = source/'README.md'
@@ -175,7 +185,7 @@ def copy_sources(root, stage, version, windows_only):
                 readme = note
         for filename in ('rtsp-60s-test.cmd', 'rtsp-10s-baseline.cmd'):
             copy(source/'windows'/filename, stage/filename)
-    copy_readme(readme, stage)
+    copy_markdown(readme, stage)
     copy(source/'dependencies.lock.json', stage/'dependencies.lock.json')
     for filename in ('start.cmd', 'firewall.ps1'):
         copy(source/'windows'/filename, stage/filename)

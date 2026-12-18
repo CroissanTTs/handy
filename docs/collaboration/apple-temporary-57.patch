@@ -1,0 +1,338 @@
+diff --git a/AppleApp/Handy/MacSharing.swift b/AppleApp/Handy/MacSharing.swift
+index 7361cafe8a221ff0eb880b5be49df31669f2c400..6086febb5436a4e41e06b6f0635beca4d0bf3a7d 100644
+--- a/AppleApp/Handy/MacSharing.swift
++++ b/AppleApp/Handy/MacSharing.swift
+@@ -342,7 +342,7 @@ final class MacSharingSession: ObservableObject {
+     var canReceiveInput: Bool { synthetic || (control && receiver?.primaryAllowsInput == true) }
+ 
+     var canRemember: Bool {
+-        receiver?.pairings != nil && !synthetic && (display || control) && review?.1 != PCProof.appleGuestName
++        receiver?.pairings != nil && !synthetic && (display || control) && !PCProof.isVisitor(review?.1)
+     }
+ 
+     var temporaryChoices: [MacTemporaryAccess] {
+diff --git a/AppleApp/Handy/Remote.swift b/AppleApp/Handy/Remote.swift
+index 767be6eb80fd86f2d6fe687650ebf36cd1776656..817754c20f698d5d37acc5277d6f9e27a7eb90db 100644
+--- a/AppleApp/Handy/Remote.swift
++++ b/AppleApp/Handy/Remote.swift
+@@ -851,9 +851,10 @@ final class Remote: ObservableObject {
+     }
+ 
+     private func openPairedFiles(host: String, pin: String, identity: Curve25519.Signing.PrivateKey,
+-                                 preference: PCPathPreference, guest: Bool = false) {
++                                 preference: PCPathPreference, guest: Bool = false, visitor: Bool = false) {
+         let client = PCFiles(host: host, pin: pin, identity: identity, port: port, preference: preference,
+-                             reportCertificateChanges: !guest, deviceNames: guest ? nil : deviceNames)
++                             reportCertificateChanges: !guest, deviceNames: guest ? nil : deviceNames,
++                             visitor: visitor)
+         fileTarget = FileTarget(address: host, client: client)
+         status = guest ? "临时邀请 · 仅文件，关闭后不保存新配对" : "文件传输独立连接，无需开启桌面"
+     }
+@@ -881,16 +882,17 @@ final class Remote: ObservableObject {
+             }
+         }
+         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
+-                                guestPair: isGuest && pair,
++                                // Saved-key invitations skip pairing and still need their ordinary signed name.
++                                guestPair: isGuest && guestIdentity != nil,
+                                 strategy: strategy, rate: displayRate, preference: activePreference,
+                                 split: !isTemporary, deviceKind: pair || !savesBinding ? nil : LocalArtwork.kind,
+                                 knownV3Hints: pin != nil && pin == knownHintHost,
+-                                deviceNames: pair ? nil : deviceNames, validateBinding: validate,
+-                                autoReconnect: autoReconnect, limits: limits, progress: { [weak self] step in
++                                deviceNames: pair || !savesBinding ? nil : deviceNames, validateBinding: validate,
++                                autoReconnect: savesBinding && autoReconnect, limits: limits, progress: { [weak self] step in
+             guard let self, self.connectionID == id else { return }
+             if step != .ready { self.record(step) }
+         }, certificateChanged: { [weak self] change in
+-            guard let self, self.connectionID == id, !self.isTemporary, self.selectedHost == host,
++            guard let self, self.connectionID == id, self.savesBinding, self.selectedHost == host,
+                   self.activePin == change.saved else { return }
+             // A QR constraint is not a saved binding. Never present it as a prior device identity.
+             self.recentIllustrations[host] = nil
+@@ -1041,7 +1043,7 @@ final class Remote: ObservableObject {
+             let guest = isGuest
+             guard !isTemporary else { return disconnect() }
+             disconnect()
+-            openPairedFiles(host: host, pin: pending, identity: pairingKey, preference: route, guest: guest)
++            openPairedFiles(host: host, pin: pending, identity: pairingKey, preference: route, guest: guest, visitor: guest)
+         } else {
+             start(host: host, pin: pending, identity: pairingKey, pair: false)
+         }
+@@ -1194,7 +1196,8 @@ final class Remote: ObservableObject {
+         guard let (pin, identity) = try validatedCredentials() else { throw PCClipboardError.identity }
+         let sessionID = connectionID
+         return PCClipboard(host: address, pin: pin, identity: identity, port: port, preference: activePreference,
+-                           allowStyled: features?.styledClipboard == true) { [weak self] in
++                           allowStyled: features?.styledClipboard == true,
++                           visitor: isGuest && guestIdentity != nil) { [weak self] in
+             guard let self else { return false }
+             return self.connectionID == sessionID && self.actionToken == token && self.acceptsInput &&
+                 self.canExchangeClipboard && self.activePin == pin
+@@ -1212,7 +1215,9 @@ final class Remote: ObservableObject {
+                                     client: PCFiles(host: address, pin: pin, identity: identity,
+                                                     port: port, preference: activePreference,
+                                                     browser: features?.fileBrowser ?? false,
+-                                                    reportCertificateChanges: !isGuest, deviceNames: deviceNames))
++                                                    reportCertificateChanges: !isGuest,
++                                                    deviceNames: isGuest ? nil : deviceNames,
++                                                    visitor: isGuest && guestIdentity != nil))
+         } catch { status = "无法访问钥匙串，请检查设备权限" }
+     }
+ 
+diff --git a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+index 2d4c5d8b0c074928c7c154ef669c6e691cc896e7..075312cf94c7c854d070741a22c74e30086206c2 100644
+--- a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
++++ b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+@@ -245,6 +245,12 @@ public final class MacReceiver {
+                 endTemporaryAccess()
+                 throw TransferError.permission
+             }
++            // Do not let a late guest file, clipboard or desktop request
++            // resume a broader saved grant for the same public key.
++            if proof.codec != .pair, PCProof.isVisitor(proof.name),
++               temporaryAccess == nil || allowed != proof.key {
++                return try await channel.message(["type": "error", "code": -4])
++            }
+             if proof.codec == .splitInput {
+                 guard proof.key == allowed, PCTransport.isSplit(link), primaryAllowsInput, let parent = proof.session
+                 else { throw TransferError.permission }
+@@ -261,7 +267,7 @@ public final class MacReceiver {
+                     reviewName = proof.name
+                     primary.begin(link, review: (id, proof.key))
+                     event(.review(id, proof.name, check))
+-                } else if let companion, invited === companion, companion.active == nil,
++                } else if !PCProof.isVisitor(proof.name), let companion, invited === companion, companion.active == nil,
+                           controllerKey == nil, proof.key != allowed, companionSize() != nil {
+                     companion.begin(link, review: (id, proof.key))
+                     event(.companion(.review(id, proof.name, check)))
+@@ -404,7 +410,7 @@ public final class MacReceiver {
+     /// pairing. A failed save leaves the review open and grants nothing.
+     public func remember(_ id: UUID) throws {
+         guard !stopped, let pairings, let pending = primary.review, pending.0 == id,
+-              let reviewName, reviewName != PCProof.appleGuestName, allowDisplay || allowInput else { throw MacPairings.Failure.changed }
++              let reviewName, !PCProof.isVisitor(reviewName), allowDisplay || allowInput else { throw MacPairings.Failure.changed }
+         try saveScope(in: pairings, key: pending.1, name: reviewName)
+         decide(id, allow: true)
+     }
+@@ -434,7 +440,7 @@ public final class MacReceiver {
+         let display = access == .view || access == .control
+         let input = access == .control || access == .keyboard
+         guard !display || allowDisplay, !input || allowInput, access != .files || shared != nil else { return }
+-        let notifyTemporary = reviewName == PCProof.appleName || reviewName == PCProof.appleGuestName
++        let notifyTemporary = PCProof.acceptsTemporaryFlag(reviewName)
+         reviewName = nil
+         clearAdmission()
+         // No durable pairing, name exchange, clipboard or second controller.
+@@ -482,6 +488,8 @@ public final class MacReceiver {
+     public func decide(_ id: UUID, allow: Bool) {
+         guard !stopped else { return }
+         if let pending = primary.review, pending.0 == id {
++            // Real visitor reviews must choose an explicit temporary scope.
++            if allow, pairings != nil, PCProof.isVisitor(reviewName) { return }
+             reviewName = nil
+             if allow {
+                 grant(Admission(key: pending.1, display: allowDisplay, input: allowInput,
+diff --git a/ipad/Sources/OfficeDisplayCore/PCClipboard.swift b/ipad/Sources/OfficeDisplayCore/PCClipboard.swift
+index 024fe6df7026b17a6bf6f591d4f8c05ac102f8c8..e44b9610681b757114ad20638649a1e56c3af2f1 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCClipboard.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCClipboard.swift
+@@ -12,17 +12,19 @@ public final class PCClipboard {
+     private let identity: Curve25519.Signing.PrivateKey
+     private let preference: PCPathPreference
+     private let allowStyled: Bool
++    private let visitor: Bool
+     private let current: @MainActor () -> Bool
+ 
+     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
+                 preference: PCPathPreference = .system, allowStyled: Bool = false,
+-                current: @escaping @MainActor () -> Bool) {
++                visitor: Bool = false, current: @escaping @MainActor () -> Bool) {
+         self.host = host
+         self.pin = pin
+         self.identity = identity
+         self.port = port
+         self.preference = preference
+         self.allowStyled = allowStyled
++        self.visitor = visitor
+         self.current = current
+     }
+ 
+@@ -60,7 +62,8 @@ public final class PCClipboard {
+                 guard trust.verified else { throw PCClipboardError.identity }
+                 let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
+                 try requireCurrent()
+-                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: .clipboard, name: "Handy Apple")
++                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: .clipboard,
++                                        name: visitor ? PCProof.appleGuestName : PCProof.appleName)
+                 try await stream.send(OfficeWire.jsonPacket(proof), timeout: 8)
+                 let grant = try await read(stream)
+                 guard grant["type"] as? String == "clipboard", grant.count == 1 else { throw PCClipboardError.denied }
+diff --git a/ipad/Sources/OfficeDisplayCore/PCFiles.swift b/ipad/Sources/OfficeDisplayCore/PCFiles.swift
+index 795016b221cdfa1ac857e5174b8f478a8c3d8740..8a19848b6132211e947c4660299f44a151e98824 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCFiles.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCFiles.swift
+@@ -149,19 +149,22 @@ public struct PCFiles {
+     private let preference: PCPathPreference
+     public let browser: Bool
+     private let reportCertificateChanges: Bool
++    private let visitor: Bool
+     private let names: DeviceNameClient?
+ 
+     public init(host: String, pin: String, identity: Curve25519.Signing.PrivateKey, port: UInt16 = OfficeWire.port,
+                 preference: PCPathPreference = .system, browser: Bool = true,
+-                reportCertificateChanges: Bool = false, deviceNames: PCDeviceNames? = nil) {
++                reportCertificateChanges: Bool = false, deviceNames: PCDeviceNames? = nil,
++                visitor: Bool = false) {
+         self.host = host
+         self.pin = pin
+         self.identity = identity
+         self.port = port
+         self.preference = preference
+         self.browser = browser
+-        self.reportCertificateChanges = reportCertificateChanges
+-        names = deviceNames.map {
++        self.visitor = visitor
++        self.reportCertificateChanges = !visitor && reportCertificateChanges
++        names = visitor ? nil : deviceNames.map {
+             DeviceNameClient(book: $0, host: host, port: port, pin: pin,
+                              identity: identity, preference: preference, fileOnly: true)
+         }
+@@ -186,7 +189,8 @@ public struct PCFiles {
+             return try await withTaskCancellationHandler {
+                 let hello = try await channel.receive("hello", timeout: 10)
+                 guard trust.verified, hello.host == pin, let nonce = hello.nonce else { throw TransferError.identity }
+-                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: codec, name: "Handy Apple")
++                let proof = try PCProof(identity: identity, host: pin, nonce: nonce, channel: codec,
++                                        name: visitor ? PCProof.appleGuestName : PCProof.appleName)
+                 try await channel.send(OfficeWire.jsonPacket(proof))
+                 let grant = try await channel.receive("files", tree: codec == .fileBrowser)
+                 names?.ready()
+diff --git a/ipad/Sources/OfficeDisplayCore/PCPairing.swift b/ipad/Sources/OfficeDisplayCore/PCPairing.swift
+index dba1658c00815057c52da5fc801950c9b84a85a5..3637967dab62c9dbb1fdf257241f22149855863b 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCPairing.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCPairing.swift
+@@ -16,6 +16,19 @@ public struct PCProof: Codable {
+     /// identify a trusted device or take the place of the owner's decision.
+     public static let appleName = "Handy Apple"
+     public static let appleGuestName = "Handy Apple Guest"
++
++    /// A-027. Only consult these labels after checking the signature. A label
++    /// may request a less privileged visit or a reply format, never a grant.
++    public static func isVisitor(_ name: String?) -> Bool {
++        name == appleGuestName || name == "Handy Windows Guest" || name == "Handy Android Guest"
++    }
++
++    static func acceptsTemporaryFlag(_ name: String?) -> Bool {
++        guard let name else { return false }
++        if isVisitor(name) || name == appleName || name == "Handy Android v2" { return true }
++        let prefix = "Handy Windows - "
++        return name.hasPrefix(prefix) && name.dropFirst(prefix.count).contains { $0 != " " }
++    }
+     public let type, key, name, signature: String
+     public let codec: PCChannel
+     public let session: String?
+diff --git a/ipad/Sources/OfficeDisplayCore/PCSession.swift b/ipad/Sources/OfficeDisplayCore/PCSession.swift
+index 261639f3940403c3820f5e30ca4f8e75797a3e46..5e9729a81709dff40c259e4125a14695bfab1670 100644
+--- a/ipad/Sources/OfficeDisplayCore/PCSession.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCSession.swift
+@@ -270,7 +270,8 @@ public final class PCSession {
+         self.identity = identity
+         self.mode = mode
+         self.pair = pair
+-        self.guestPair = pair && guestPair
++        // Keep the signed guest label on the desktop and its auxiliary lane too.
++        self.guestPair = guestPair
+         self.offerSplit = mode.offersSplit(enabled: split, pair: pair)
+         self.deviceKind = pair ? nil : deviceKind
+         self.strategy = strategy
+@@ -732,7 +733,9 @@ public final class PCSession {
+                     let nonce = try OfficeWire.validatedHello(hello, fingerprint: fingerprint)
+                     guard nonce != desktopNonce else { throw OfficeWire.Failure.invalidHello }
+                     let proof = try PCProof(identity: session.identity, host: fingerprint, nonce: nonce,
+-                                            channel: .splitInput, name: "Handy Apple", session: desktopNonce)
++                                            channel: .splitInput,
++                                            name: session.guestPair ? PCProof.appleGuestName : PCProof.appleName,
++                                            session: desktopNonce)
+                     session.write(try OfficeWire.jsonPacket(proof), lane: .input)
+                     session.readInput { session, data in
+                         guard try JSONDecoder().decode([String: String].self, from: data) == ["type": "input_ready"]
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+index 508dd19566083849d9e532ca5fea8de2e93c7fc2..ae4046f8654960b47fcc4607557bff64161418da 100644
+--- a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+@@ -127,7 +127,7 @@ final class MacPairingTests: XCTestCase {
+         private enum LoopbackFailure: Error { case timeout }
+ 
+         typealias Key = Curve25519.Signing.PrivateKey
+-        func prove(_ key: Key, _ channel: PCChannel) async throws -> (NWConnection, PCStream, String) {
++        func prove(_ key: Key, _ channel: PCChannel, name: String = PCProof.appleName) async throws -> (NWConnection, PCStream, String) {
+             let q = DispatchQueue(label: "test.handypair")
+             let pin = identity.fingerprint
+             let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(port), pin: pin,
+@@ -137,7 +137,7 @@ final class MacPairingTests: XCTestCase {
+             link.start(queue: q)
+             let hello = try await stream.json(timeout: 3)
+             let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
+-            let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: channel, name: "Handy Apple")
++            let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: channel, name: name)
+             try await stream.send(OfficeWire.jsonPacket(proof), timeout: 3)
+             return (link, stream, try proof.checkCode())
+         }
+@@ -279,6 +279,56 @@ final class MacPairingTests: XCTestCase {
+         XCTAssertEqual(server.fileSessions, 0)
+     }
+ 
++    @MainActor
++    func testTemporarySignalsForOtherPlatformsAndOldAndroid() async throws {
++        for (name, marked, guest) in [
++            ("Handy Apple", true, false), ("Handy Android", false, false),
++            ("Handy Android v2", true, false), ("Handy Windows - Desk", true, false),
++            ("Handy Windows - ", false, false), ("Handy Apple Guest", true, true),
++            ("Handy Windows Guest", true, true), ("Handy Android Guest", true, true)
++        ] {
++            let host = try Host(), key = Host.Key()
++            defer { host.receiver?.stop() }
++            try await host.listen()
++            let (link, stream, signature) = try await host.prove(key, .pair, name: name)
++            defer { link.cancel() }
++            try await host.waitUntil { host.pending != nil }
++            let (id, code) = try XCTUnwrap(host.pending)
++            XCTAssertEqual(code, signature)
++            if guest { XCTAssertThrowsError(try host.receiver.remember(id)) }
++            host.receiver.allowTemporarily(id, access: .view)
++            let result = try await host.read(stream)
++            XCTAssertEqual(result["type"] as? String, "paired")
++            XCTAssertEqual(result.count, marked ? 2 : 1)
++            XCTAssertEqual(result["temporary"] as? Bool, marked ? true : nil)
++            XCTAssertTrue(try XCTUnwrap(host.receiver.pairings).peers.isEmpty)
++        }
++    }
++
++    @MainActor
++    func testVisitorProofNeverRestoresAnExistingDeviceAfterTemporaryAccess() async throws {
++        let host = try Host(), key = Host.Key()
++        defer { host.receiver?.stop() }
++        try await host.listen(device: true, writable: true, clipboard: true)
++        try await host.pair(key)
++        try await host.pair(key, temporary: .view)
++        let (link, stream, _) = try await host.prove(key, .desktop, name: PCProof.appleGuestName)
++        defer { link.cancel() }
++        try await stream.send(PCMode.desktop.configuration())
++        let first = try await host.read(stream)
++        XCTAssertEqual(first["type"] as? String, "ready")
++        XCTAssertFalse(try XCTUnwrap(first["capabilities"] as? [String]).contains("input"))
++        link.cancel()
++        try await host.waitUntil { host.receiver.temporaryAccess == nil }
++        for channel in [PCChannel.desktop, .fileBrowser, .clipboard] {
++            let (late, messages, _) = try await host.prove(key, channel, name: PCProof.appleGuestName)
++            defer { late.cancel() }
++            let reply = try await host.read(messages)
++            XCTAssertEqual(reply["code"] as? Int, -4)
++        }
++        try await host.access(key, mode: .desktop, input: true, clipboard: true, files: true)
++    }
++
+     @MainActor
+     func testTemporaryAccessEndsAtDesktopCloseOrExpiryWithoutExtras() async throws {
+         let server = try Host(), one = Host.Key(), two = Host.Key()

@@ -112,6 +112,18 @@ public class ControlCoreTest {
             events.clear();input.tap(name+"+S");
             check(events.equals(List.of("91:true:8","83:true:8","83:false:8","91:false:0")),"Mac Command alias "+name);
         }
+        for (boolean mac : List.of(false, true)) {
+            input.setMacPeer(mac); events.clear();
+            input.tap(PanelInput.switchApplication(mac));
+            int modifier=mac?91:164, flag=mac?8:4;
+            check(events.equals(List.of(modifier+":true:"+flag,"9:true:"+flag,"9:false:"+flag,modifier+":false:0")),
+                    "Switch window on the receiver, not on the phone");
+            events.clear();input.tap(PanelInput.systemAction(mac));
+            int trigger=mac?32:68;
+            check(events.equals(List.of("91:true:8",trigger+":true:8",trigger+":false:8","91:false:0")),
+                    "Apple search or Windows desktop");
+        }
+        check(ChineseUi.stage("host_locked").contains("解锁"),"Apple locked host");
         input.setMacPeer(false);events.clear();input.tap("INSERT");
         check(events.get(0).equals("45:true:0"),"Windows Insert must be retained");
         events.clear();

@@ -82,7 +82,8 @@ def host(directory, name):
     return tls, cert.fingerprint(hashes.SHA256()).hex()
 
 
-def verify_desktop(server, tls, fingerprint, public, controller, split=False, rejected_tls=None, hints=False):
+def verify_desktop(server, tls, fingerprint, public, controller, split=False, rejected_tls=None, hints=False,
+                   expected_name='Handy Android'):
     raw, _ = server.accept()
     raw.settimeout(8)
     with tls.wrap_socket(raw, server_side=True) as peer, ExitStack() as connections:
@@ -94,7 +95,7 @@ def verify_desktop(server, tls, fingerprint, public, controller, split=False, re
         nonce = b64(os.urandom(32))
         send(peer, dict(type='hello', host=fingerprint, nonce=nonce))
         kind, signed = receive(peer)
-        assert kind==b'J' and signed['codec']==codec
+        assert kind==b'J' and signed['codec']==codec and signed['name']==expected_name
         assert pc_pairing.verify(signed, fingerprint, nonce)==public
         assert receive(peer)==(b'J', dict(type='config', width=1920, height=1080, display=not controller,
                                         adapt=False, video=False, strategy='office', rate_kbps=1024,
@@ -134,6 +135,7 @@ def verify_desktop(server, tls, fingerprint, public, controller, split=False, re
             send(controls, dict(type='hello', host=fingerprint, nonce=fresh))
             tag, proof = receive(controls)
             assert tag==b'J' and proof['codec']=='input-v1' and proof['session']==nonce
+            assert proof['name']==expected_name
             assert pc_pairing.verify(proof, fingerprint, fresh)==public
             send(controls, dict(type='input_ready'))
             stamp = '331551AF-3127-4C11-831A-A30C983602AE'
@@ -166,7 +168,7 @@ def verify_desktop(server, tls, fingerprint, public, controller, split=False, re
             assert controls.recv(1) == b''
 
 
-@pytest.mark.parametrize('mode', ['approved','desktop','denied','cancel','mismatch','badNonce'])
+@pytest.mark.parametrize('mode', ['approved','pairedFalse','desktop','denied','cancel','mismatch','badNonce'])
 def test_pair_android_pc(java, tmp_path, mode):
     tls, fingerprint = host(tmp_path, 'host')
     changed, other = host(tmp_path, 'other')
@@ -187,9 +189,11 @@ def test_pair_android_pc(java, tmp_path, mode):
                 assert not peer.recv(1)
             else:
                 kind, auth = receive(peer)
-                assert kind==b'J' and auth['codec']=='pair'
+                assert kind==b'J' and auth['codec']=='pair' and auth['name']=='Handy Android v2'
                 public = pc_pairing.verify(auth, fingerprint, nonce)
-                if mode != 'cancel':
+                if mode == 'pairedFalse':
+                    send(peer, dict(type='paired', temporary=False))
+                elif mode != 'cancel':
                     send(peer, dict(type='paired' if mode in ('approved','desktop') else 'denied'))
         if mode == 'desktop':
             verify_desktop(server,tls,fingerprint,public,False)
@@ -204,7 +208,7 @@ def test_pair_android_pc(java, tmp_path, mode):
             tls.set_alpn_protocols(['handy-pc-hints-v1', 'handy-hints-v1', 'handy-pc-v4'])
             verify_desktop(server, tls, fingerprint, public, False, split=True, hints=True)
             verify_desktop(server, tls, fingerprint, public, True, hints=True)
-        if mode in ('approved','desktop'):
+        if mode in ('approved','pairedFalse','desktop'):
             raw, _ = server.accept()
             raw.settimeout(8)
             with raw, pytest.raises((ssl.SSLError, ConnectionError, EOFError)):
@@ -213,12 +217,120 @@ def test_pair_android_pc(java, tmp_path, mode):
         lines = task.result().stdout.splitlines()
         if mode not in ('mismatch','badNonce'):
             assert lines[0] == pc_pairing.check_code(auth)
-        if mode in ('approved','desktop'):
+        if mode in ('approved','pairedFalse','desktop'):
             assert len(lines)==3
             for line, codec in zip(lines[1:], ['adaptive-v3','files-v2']):
                 proof = json.loads(line)
                 assert proof['codec']==codec
                 assert pc_pairing.verify(proof, fingerprint, data_nonce)==public
+
+
+@pytest.mark.parametrize('mode', [
+    'guestLegacy', 'guestTrue', 'guestFalse', 'guestKnown', 'guestRevoked', 'guestChanged',
+    'guestCancel', 'guestDenied', 'hostKnown', 'hostSplit', 'malformedString', 'malformedInt',
+    'malformedNull', 'malformedUnexpected', 'malformedExtra', 'malformedDuplicate',
+])
+def test_temporary_android_pc(java, tmp_path, mode):
+    tls, fingerprint = host(tmp_path, 'host')
+    changed, _ = host(tmp_path, 'other')
+    nonce, data_nonce = b64(os.urandom(32)), b64(os.urandom(32))
+    guest = mode.startswith('guest')
+    with socket.socket() as server, ThreadPoolExecutor(1) as pool:
+        server.bind(('127.0.0.1', 0))
+        server.listen()
+        server.settimeout(8)
+        task = pool.submit(subprocess.run, [JDK/'java.exe', '-cp', java,
+                          'com.limelight.control.PcIdentityTest', tmp_path, str(server.getsockname()[1]),
+                          mode, data_nonce], stdout=subprocess.PIPE, text=True, check=True, timeout=18)
+        raw, _ = server.accept()
+        raw.settimeout(8)
+        if mode == 'guestChanged':
+            with raw, pytest.raises((ssl.SSLError, ConnectionError, EOFError)):
+                with changed.wrap_socket(raw, server_side=True) as replacement:
+                    receive(replacement)
+            assert not task.result().stdout
+            return
+        with tls.wrap_socket(raw, server_side=True) as peer:
+            send(peer, dict(type='hello', host=fingerprint, nonce=nonce))
+            tag, pair = receive(peer)
+            assert tag == b'J' and pair['codec'] == 'pair'
+            assert pair['name'] == ('Handy Android Guest' if guest else 'Handy Android v2')
+            public = pc_pairing.verify(pair, fingerprint, nonce)
+            responses = {
+                'guestLegacy': dict(type='paired'),
+                'guestFalse': dict(type='paired', temporary=False),
+                'guestDenied': dict(type='denied', reason='temporary_required'),
+                'malformedString': dict(type='paired', temporary='true'),
+                'malformedInt': dict(type='paired', temporary=1),
+                'malformedNull': dict(type='paired', temporary=None),
+                'malformedUnexpected': dict(type='paired', unknown=True),
+                'malformedExtra': dict(type='paired', temporary=True, unknown=True),
+            }
+            if mode == 'malformedDuplicate':
+                body = b'J{"type":"paired","temporary":true,"temporary":false}'
+                peer.sendall(struct.pack('!I', len(body)) + body)
+            elif mode != 'guestCancel':
+                send(peer, responses.get(mode, dict(type='paired', temporary=True)))
+        if mode in ('guestLegacy', 'hostSplit'):
+            if mode == 'hostSplit':
+                tls.set_alpn_protocols(['handy-pc-v4'])
+            verify_desktop(server, tls, fingerprint, public, False, split=mode == 'hostSplit',
+                           expected_name='Handy Android Guest')
+        lines = task.result().stdout.splitlines()
+        assert lines[0] == pc_pairing.check_code(pair)
+        if mode in ('guestTrue', 'guestFalse', 'guestKnown', 'hostKnown'):
+            assert len(lines) == 3
+            for line, codec, challenge in zip(lines[1:], ('adaptive-v4', 'input-v1'), (data_nonce, 'A'*43)):
+                proof = json.loads(line)
+                assert proof['codec'] == codec
+                assert proof['name'] == 'Handy Android Guest'
+                assert proof.get('session') == (data_nonce if codec == 'input-v1' else None)
+                assert pc_pairing.verify(proof, fingerprint, challenge) == public
+        else:
+            assert len(lines) == 1
+
+
+@pytest.mark.parametrize('control', [True, False])
+def test_android_to_temporary_windows(java, service, monkeypatch, control):
+    from tests.test_pc_remote import wait_for
+    from tests.test_pc_split_client import record_requests
+    from tests.test_temporary_share import session
+
+    receiver = session(service, pc_pairing.Access(control=control), selected=False)
+    directory = service[-1]
+    host(directory, 'other')
+    assert receiver.host == '127.0.0.1'
+    requests = record_requests(receiver, monkeypatch)
+    receiver.start()
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            mode = 'guestControlWin' if control else 'hostViewWin'
+            task = pool.submit(subprocess.run, [JDK/'java.exe', '-cp', java,
+                               'com.limelight.control.PcIdentityTest', directory, str(receiver.port),
+                               mode, b64(os.urandom(32))], stdout=subprocess.PIPE, text=True, check=True, timeout=14)
+            wait_for(lambda: task.done() or receiver.pc_pairs.reviews(), seconds=7)
+            if task.done():
+                task.result()
+            row, = receiver.pc_pairs.reviews()
+            assert row['name'] == ('Handy Android Guest' if control else 'Handy Android v2')
+            assert receiver.pc_pairs.decide(row['id'], True)
+            assert task.result().stdout.splitlines() == [row['check']]
+        proofs = [p for _, p in requests if p.get('type') == 'pc_auth']
+        expected = ['pair', 'adaptive-v4'] + (['input-v1'] if control else [])
+        assert [p['codec'] for p in proofs] == expected
+        assert all(p['name'] == 'Handy Android Guest' and p['key'] == proofs[0]['key'] for p in proofs[1:])
+        assert all('device_kind' not in packet for _, packet in requests)
+        assert not receiver.pc_pairs.path.exists() and not (directory/'handy-pc-v1').exists()
+        assert service[3]  # A synthetic frame was captured and acknowledged.
+    finally:
+        receiver.stop()
+
+
+def test_android_temporary_lifecycle(java, tmp_path):
+    host(tmp_path, 'host')
+    host(tmp_path, 'other')
+    subprocess.run([JDK/'java.exe', '-cp', java, 'com.limelight.control.PcIdentityTest',
+                    tmp_path, '0', 'temporaryLifecycle', b64(os.urandom(32))], check=True, timeout=8)
 
 
 @pytest.mark.parametrize('mode', ['desktop', 'viewer', 'controller', 'legacy', 'denied', 'revoked'])

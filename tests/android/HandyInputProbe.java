@@ -626,6 +626,8 @@ final class HandyInputProbe {
                 if(!clickable(b)||!b.getGlobalVisibleRect(visible)||visible.width()!=b.getWidth()
                         ||visible.height()!=b.getHeight())throw new IllegalStateException("Clipped shortcut");
             }
+            if(find(root,"切换窗口 Alt+Tab")==null||find(root,"显示桌面 Win+D")==null)
+                throw new IllegalStateException("Receiver-specific editing keys missing");
             if(!ime.commitText("汉字",1)||!ime.finishComposingText()||!ime.commitText("A🙂",1))
                 throw new IllegalStateException("Cannot commit");
             return true;

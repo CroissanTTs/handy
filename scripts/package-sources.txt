@@ -12,8 +12,13 @@ docs/collaboration/apple-device-names.md
 docs/collaboration/apple-device-names.patch
 docs/collaboration/apple-local-files.md
 docs/collaboration/apple-local-files.patch
+docs/collaboration/apple-physical-keys.md
+docs/collaboration/apple-temporary-57.patch
 docs/collaboration/mac-native-input.md
 docs/collaboration/mac-native-input.patch
+docs/collaboration/windows-apple-rc9.md
+docs/collaboration/windows-bonjour.md
+docs/collaboration/windows-cadence-015.md
 docs/collaboration/windows-status.json
 docs/collaboration/windows-ui-014.md
 docs/collaboration/windows-video-015.md
@@ -81,6 +86,7 @@ docs/release-0.15.0-rc.4.md
 docs/release-0.15.0-rc.5.md
 docs/release-0.15.0-rc.6.md
 docs/release-0.15.0-rc.7.md
+docs/release-0.15.0-rc.8.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -145,6 +151,7 @@ tests/android/HandyHomeLayoutProbe.java
 tests/android/HandyWorkspaceProbe.java
 tests/android/HandyInputProbe.java
 tests/android/HandyMouseLayoutProbe.java
+tests/android/HandyVisitProbe.java
 tests/android/README.md
 tests/android/SyntheticVideoActivity.java
 tests/android_file_probe.py
@@ -221,15 +228,22 @@ tests/office_input_probe.py
 tests/office_jitter_benchmark.py
 tests/office_vbv_benchmark.py
 tests/office_workload_benchmark.py
+tests/pc_approval_roundtrip.py
 tests/pc_button_latency.py
 tests/pc_check_firewall.py
 tests/pc_check_window.py
 tests/pc_click_continuity.py
 tests/pc_continuity_smoke.py
+tests/pc_display_phase.py
+tests/pc_display_phase_probe.py
+tests/pc_guest_emulator.py
+tests/pc_guest_window_smoke.py
 tests/pc_hub_smoke.py
+tests/pc_keymap_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_region_probe.py
 tests/pc_share_window_smoke.py
+tests/pc_source_cadence.py
 tests/pc_synthetic_host.py
 tests/pc_window_smoke.py
 tests/split_latency_smoke.py
@@ -243,7 +257,9 @@ tests/test_android_output_receipts.py
 tests/test_android_pc.py
 tests/test_android_voice_cancel.py
 tests/test_apple15_handoff.py
+tests/test_apple_discovery.py
 tests/test_approval_interop.py
+tests/test_bonjour.py
 tests/test_channels_review.py
 tests/test_chinese_resources.py
 tests/test_click_approval.py
@@ -298,7 +314,9 @@ tests/test_packaging_windows.py
 tests/test_pairing_cancel.py
 tests/test_pairing_state.py
 tests/test_pc_actions.py
+tests/test_pc_apple_connection.py
 tests/test_pc_apple_keys.py
+tests/test_pc_approval.py
 tests/test_pc_avc_recovery.py
 tests/test_pc_browser.py
 tests/test_pc_capabilities.py
@@ -307,6 +325,7 @@ tests/test_pc_check_window.py
 tests/test_pc_clipboard_styled.py
 tests/test_pc_combo.py
 tests/test_pc_desktop_end.py
+tests/test_pc_display_phase.py
 tests/test_pc_display_switch.py
 tests/test_pc_efficiency.py
 tests/test_pc_file_locations.py
@@ -314,6 +333,8 @@ tests/test_pc_file_pause.py
 tests/test_pc_files_resilience.py
 tests/test_pc_first_video.py
 tests/test_pc_frame_comparison.py
+tests/test_pc_guest_approval.py
+tests/test_pc_guest_client.py
 tests/test_pc_hub_ui.py
 tests/test_pc_identity_continuity.py
 tests/test_pc_ime.py
@@ -321,9 +342,11 @@ tests/test_pc_input_status.py
 tests/test_pc_interaction.py
 tests/test_pc_interop_fixture.py
 tests/test_pc_keyboard_contract.py
+tests/test_pc_motion_probe.py
 tests/test_pc_mouse_check.py
 tests/test_pc_multi_windows.py
 tests/test_pc_permissions.py
+tests/test_pc_physical_keys.py
 tests/test_pc_pipeline.py
 tests/test_pc_positioned_buttons.py
 tests/test_pc_reconnect.py
@@ -335,6 +358,7 @@ tests/test_pc_sessions.py
 tests/test_pc_share.py
 tests/test_pc_shared_input.py
 tests/test_pc_slow_repair.py
+tests/test_pc_source_cadence.py
 tests/test_pc_sparse_edits.py
 tests/test_pc_split_client.py
 tests/test_pc_split_host.py
@@ -369,6 +393,7 @@ third_party/Sunshine-GPL-3.0.txt
 windows/HandyNetwork.cs
 windows/__init__.py
 windows/approval.py
+windows/bonjour.py
 windows/codec_check.py
 windows/diagnostics.py
 windows/file_access.py
@@ -412,6 +437,8 @@ windows/pc_desktop.py
 windows/pc_fingerprint.py
 windows/pc_ime.py
 windows/pc_input_status.py
+windows/pc_keymap.py
+windows/pc_keymap_ui.py
 windows/pc_mouse_check.py
 windows/pc_pairing.py
 windows/pc_share.py
@@ -462,3 +489,4 @@ tests/test_name_ui.py
 tests/test_window_caption.py
 docs/protocol/device-name-v1.json
 docs/protocol/device-name-v1.md
+docs/protocol/pc-physical-keys-v1.json

@@ -2,6 +2,7 @@
 import ctypes as c
 import os
 
+from windows import pc_keymap as km
 from windows.pc_clipboard import paths_from_drop
 from windows.pc_ime import (CanvasComposition, CompositionReader, WM_IME_STARTCOMPOSITION,
                             WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION)
@@ -10,8 +11,14 @@ from windows.pc_ime import (CanvasComposition, CompositionReader, WM_IME_STARTCO
 def physical_key(vk, params):
     scan = (params >> 16) & 255
     extended = bool(params & (1 << 24))
-    if vk in (0x13, 0x2c) or not 1 <= scan < 127:
-        return vk  # Pause, PrintScreen, or a virtual-only key
+    if vk in (*km.SYSTEM, 0x13, 0x2c):
+        return vk  # Command is VK 91/92 even when Win32 provides an E0 scan.
+    if not 1 <= scan < 127:
+        if vk in range(160, 166):
+            return km.canonical(vk)
+        if extended and vk in (17, 18):
+            return km.RIGHT_CTRL if vk == 17 else km.RIGHT_ALT
+        return vk
     return 0x100 | (0x80 if extended else 0) | scan
 
 
@@ -34,42 +41,109 @@ def map_point(bounds, size, x, y, clamp=False):
 
 
 class Controls:
-    def __init__(self, send):
+    """Map a source once. More than one physical key can hold the same target."""
+    def __init__(self, send, *, platform=None, mapping=None):
         self.send = send
-        self.keys = {}
+        self.platform = platform
         self.buttons = set()
-        self.mac_shortcuts = False
+        self._pressed = {}  # physical source -> (wire code, original VK)
+        self.mapping = km.validate(platform or 'windows', {} if mapping is None else mapping)
+
+    @property
+    def keys(self):
+        return {code: vk for code, vk in self._pressed.values()}
+
+    @property
+    def mac_shortcuts(self):
+        return self.mapping.get(km.LEFT_CTRL) == km.LEFT_WIN
 
     @property
     def shortcut_modifier(self):
-        return 0x5b if self.mac_shortcuts else 17
+        # Explicit menu actions use the destination's conventions, independent
+        # of the physical layout, including when both Ctrl keys are remapped.
+        return 91 if self.platform == 'macos' or (self.platform is None and self.mac_shortcuts) else 17
+
+    def set_mapping(self, mapping):
+        result = km.validate(self.platform or 'windows', mapping)
+        if result != self.mapping:
+            self.release()
+            self.mapping = result
 
     def set_mac_shortcuts(self, enabled):
-        # Key-up must be sent in the same layout as the corresponding key-down.
-        if bool(enabled) != self.mac_shortcuts:
-            self.release()
-            self.mac_shortcuts = bool(enabled)
+        edits = self.mapping.copy()
+        if enabled:
+            edits[km.LEFT_CTRL] = km.LEFT_WIN
+        else:
+            edits.pop(km.LEFT_CTRL, None)
+        self.set_mapping(edits)
 
     def wire_code(self, vk, params):
-        # Left Ctrl acts as Command. Right Ctrl (E0 1D) stays a genuine Control
-        # key for terminals and Ctrl-click.
-        if self.mac_shortcuts and (vk == 0xa2 or (vk == 17 and not params & (1 << 24))):
-            return 0x5b
-        return physical_key(vk, params)
+        code = physical_key(vk, params)
+        return self.mapping.get(km.canonical(code), code)
 
-    def key(self, vk, params, down):
-        if not 1 <= vk <= 254 or vk in (0x5b, 0x5c, 0xe5, 0xe7):
+    def exit_held(self):
+        # This safety combination is based on the physical keyboard, even
+        # when both modifiers produce one key or a different target key.
+        return (any(k in self._pressed for k in km.CONTROL)
+                and any(k in self._pressed for k in (km.LEFT_ALT, km.RIGHT_ALT)))
+
+    def clipboard_action(self, vk, params):
+        if not self._pressed or 0 in self._pressed:
+            return None
+        target = km.SYSTEM if self.shortcut_modifier == 91 else km.CONTROL
+        if not all(km.canonical(code) in target for code, _ in self._pressed.values()):
+            return None
+        return {0x12e: 67, 0x12f: 86}.get(km.canonical(self.wire_code(vk, params)))
+
+    @staticmethod
+    def accepts(vk):
+        return 1 <= vk <= 254 and vk not in (0xe5, 0xe7)
+
+    def _press(self, source, code, vk):
+        # Keep the exact wire code of the first down even when a second
+        # physical key uses a virtual-key fallback for the same target.
+        target = km.canonical(code)
+        held = next((k for k, _ in self._pressed.values() if km.canonical(k) == target), None)
+        self._pressed[source] = code if held is None else held, vk
+        if held is None:
+            self.send(dict(type='key', code=code, down=True))
+
+    def _lift(self, source):
+        code, _ = self._pressed.pop(source)
+        if code not in self.keys:
+            self.send(dict(type='key', code=code, down=False))
+        return code
+
+    def key(self, vk, params, down, *, with_system=False):
+        if not self.accepts(vk):
+            return
+        source = km.canonical(physical_key(vk, params))
+        if not down:
+            if source not in self._pressed:
+                return
+            code = self._lift(source)
+            # Source zero belongs only to the one-shot menu action. Never
+            # release a physical Win/Command key on another key's 'up'.
+            if 0 in self._pressed and (len(self._pressed) == 1 or (
+                    km.canonical(code) not in km.MODIFIERS and
+                    all(km.canonical(k) in km.MODIFIERS for k in self.keys))):
+                self._lift(0)
+            return
+        if source in self._pressed:
+            code, _ = self._pressed[source]
+            if (source in km.MODIFIERS or km.canonical(code) in km.MODIFIERS
+                    or vk in (20, 144, 145)
+                    or sum(k == code for k, _ in self._pressed.values()) > 1):
+                return
+            self.send(dict(type='key', code=code, down=False))
+            self.send(dict(type='key', code=code, down=True))
+            return
+        if params & (1 << 30):  # An OS repeat after focus loss or a layout change.
             return
         code = self.wire_code(vk, params)
-        if down:
-            if code in self.keys:
-                if vk in (16, 17, 18, 20, 144, 145, *range(160, 166)):
-                    return
-                self.send(dict(type='key', code=code, down=False))
-            self.keys[code] = vk
-        elif self.keys.pop(code, None) is None:
-            return
-        self.send(dict(type='key', code=code, down=down))
+        if with_system and code not in km.SYSTEM and not set(self.keys).intersection(km.SYSTEM):
+            self._press(0, km.LEFT_WIN, 0)
+        self._press(source, code, vk)
 
     def chord(self, *keys):
         self.release()
@@ -89,7 +163,7 @@ class Controls:
     def release(self):
         for code in reversed(self.keys):
             self.send(dict(type='key', code=code, down=False))
-        self.keys.clear()
+        self._pressed.clear()
         for button in self.buttons:
             self.send(dict(type='button', button=button, down=False))
         self.buttons.clear()
@@ -145,12 +219,10 @@ class WindowMessages:
                     if msg in (0x100, 0x104) and self.composition.owner is not None:
                         # The IME owns conversion, selection and navigation. Releases
                         # for existing PC keys must still be allowed through.
-                        if wp not in (0x5b, 0x5c):
-                            return 0
-                if msg in (0x100, 0x101, 0x104, 0x105):
-                    if wp not in (0x5b, 0x5c):
-                        key(wp, lp, msg in (0x100, 0x104))
                         return 0
+                if msg in (0x100, 0x101, 0x104, 0x105):
+                    key(wp, lp, msg in (0x100, 0x104))
+                    return 0
                 if msg in (0x102, 0x103, 0x106, 0x107):
                     return 0
             return common.DefSubclassProc(hwnd, msg, wp, lp)

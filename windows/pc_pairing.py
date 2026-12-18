@@ -22,6 +22,9 @@ LOCK = threading.RLock()
 CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1', 'device-name-v1')
 PC_SPLIT_ALPN = 'handy-pc-v4'
 PC_TILES_ALPN = 'handy-pc-tiles-v1'
+WINDOWS_NAME_PREFIX = 'Handy Windows - '
+WINDOWS_GUEST = 'Handy Windows Guest'
+_GUEST_NAMES = frozenset((WINDOWS_GUEST, 'Handy Apple Guest', 'Handy Android Guest'))
 _SCOPED = 'restricted-v1:'
 _LEASES = weakref.WeakSet()
 
@@ -113,8 +116,13 @@ def public_id(key):
     return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
 
 
-def proof(key, host, nonce, codec, *, session=None):
-    name = re.sub(r'[^\w. -]', '_', socket.gethostname())[:63].strip() or 'Windows'
+def windows_name():
+    return re.sub(r'[^\w. -]', '_', socket.gethostname())[:63].strip() or 'Windows'
+
+
+def proof(key, host, nonce, codec, *, session=None, name=None):
+    if name is None:
+        name = windows_name()
     signature = key.sign(challenge(host, nonce, codec, name, session=session))
     result = dict(type='pc_auth', key=public_id(key), signature=signature.hex(), name=name, codec=codec)
     if session is not None:
@@ -140,12 +148,28 @@ def check_code(auth):
     return digest[:4] + ' ' + digest[4:8] + ' ' + digest[8:12]
 
 
+@dataclass
+class _Review:
+    reader: asyncio.StreamReader
+    opened: bool = False
+    previous: _Lease | None = None
+
+
 class PcPairs:
+    temporary_guest = False
+
     def __init__(self, data):
         self.path = Path(data) / 'pc-authorized.json'
         self.pending = {}
+        self._reviews = {}
+
+    def requires_invitation(self, name):
+        # A signed label may rule out a permanent grant. It can never grant access.
+        return not self.temporary_guest and name in _GUEST_NAMES
 
     async def request(self, auth, address, reader):
+        if self.requires_invitation(auth['name']):
+            return False
         token = 'pc-' + uuid.uuid4().hex
         item = dict(id=token, name=auth['name'], address=address, check=check_code(auth),
                     expires=time.time() + 90)
@@ -154,18 +178,72 @@ class PcPairs:
                 return False
             entry = [item, auth['key'], None]
             self.pending[token] = entry
+            self._reviews[token] = _Review(reader)
         try:
-            while entry[2] is None and time.time() < item['expires'] and not reader.at_eof():
+            while self.waiting(token):
                 await asyncio.sleep(.1)
             return entry[2] is True
         finally:
             with LOCK:
                 self.pending.pop(token, None)
+                self._reviews.pop(token, None)
+
+    def pairing_result(self, name, accepted):
+        """Called only for a verified pair proof. Legacy Android rejects extra fields."""
+        if self.requires_invitation(name):
+            return dict(type='denied', reason='temporary_required')
+        if not accepted:
+            return dict(type='denied')
+        windows = name.startswith(WINDOWS_NAME_PREFIX) and bool(name[len(WINDOWS_NAME_PREFIX):].strip())
+        if self.temporary_guest and (windows or name in _GUEST_NAMES or name in ('Handy Apple', 'Handy Android v2')):
+            return dict(type='paired', temporary=True)
+        return dict(type='paired')
 
     def reviews(self):
         with LOCK:
-            return [dict(item) for item, _, decision in self.pending.values()
-                    if decision is None and item['expires'] > time.time()]
+            return [dict(entry[0]) for token, entry in self.pending.items() if self._waiting(token)]
+
+    def waiting(self, token):
+        with LOCK:
+            return self._waiting(token) is not None
+
+    def _waiting(self, token):
+        entry = self.pending.get(token)
+        review = self._reviews.get(token)
+        if review and (review.reader.at_eof() or review.reader.exception() is not None):
+            return None
+        if entry and entry[2] is None and time.time() < entry[0]['expires']:
+            return entry
+
+    def review_access(self, token):
+        """Snapshot a local approval, only after signature verification. None means new."""
+        if self.temporary_guest:
+            raise PermissionError('请在临时共享中核对访客请求')
+        with LOCK:
+            entry = self._waiting(token)
+            review = self._reviews.get(token)
+            if not entry or not review:
+                raise PermissionError('连接请求已结束')
+            if not review.opened:
+                key, records = entry[1], read_map(self.path)
+                known = key in records or _SCOPED + key in records
+                review.previous = self.lease(bytes.fromhex(key)) if known else None
+                review.opened = True
+            if review.previous is not None:
+                review.previous.check(refresh=True)
+                return review.previous.access
+
+    @staticmethod
+    def _review_matches(previous, key, records, access):
+        if not isinstance(access, Access):
+            return False
+        if previous is None:
+            return key not in records and _SCOPED + key not in records
+        try:
+            previous.check(refresh=True)
+        except PermissionError:
+            return False
+        return all(not enabled or getattr(previous.access, flag) for flag, enabled in vars(access).items())
 
     def _invalidate(self, key=None):
         # Called under LOCK. A local management window can use another PcPairs
@@ -216,14 +294,21 @@ class PcPairs:
 
     def decide(self, token, allow, clipboard=False, *, access=None):
         with LOCK:
-            entry = self.pending.get(token)
-            if not entry or entry[2] is not None or time.time() >= entry[0]['expires']:
+            entry = self._waiting(token)
+            if not entry:
                 return False
             if allow:
+                records = read_map(self.path)
+                review = self._reviews.get(token)
+                if review and review.opened and not self._review_matches(review.previous, entry[1], records, access):
+                    entry[2] = False
+                    return False
                 if access is None:
                     # Explicit legacy approval API used by the test-pattern host.
                     access = Access(control=True, files=True, clipboard=clipboard)
-                self._store(read_map(self.path), entry[1], entry[0]['name'], access)
+                if not self._waiting(token):
+                    return False
+                self._store(records, entry[1], entry[0]['name'], access)
             entry[2] = bool(allow)
             return True
 

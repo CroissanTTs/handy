@@ -793,6 +793,47 @@ class AdaptivePolicy:
             return self.outstanding_bytes < MAX_OUTSTANDING_BYTES and len(pending) < window
 
 
+class _VideoTileChange:
+    """Exact whole-tile queries for an active PC video cost probe only."""
+    scroll = None
+
+    def __init__(self, old, new):
+        self.old, self.new = old, new
+        self.before, self.after = old.load(), new.load()
+        self.box = (0, 0, *old.size)
+
+    @classmethod
+    def detect(cls, old, new):
+        w, h = new.size
+        if (old is new or old.size != new.size or old.mode != 'RGB' or new.mode != 'RGB'
+                or min(w, h) < 360 or w * h > 1920 * 1080):
+            return None
+        delta = cls(old, new)
+        # Two opposite corners prove the exact bounds without a full RGB delta.
+        if delta.before[0, 0] == delta.after[0, 0] or delta.before[w-1, h-1] == delta.after[w-1, h-1]:
+            return None
+        # Any full-width scroll of at least TILE rows includes a complete
+        # aligned TILE/2-row strip. Sample four columns with unchanged row
+        # coordinates. If even one strip might match, defer to FrameChange
+        # for its full search and pixel verification. Never infer a copy.
+        left, right = (im.resize((4, h), Image.Resampling.NEAREST).tobytes() for im in (old, new))
+        stride = (TILE // 2) * 4 * 3
+        if any(right[i:i+stride] in left for i in range(0, len(right)-stride+1, stride)):
+            return None
+        return delta
+
+    def has_changes(self, box):
+        x, y, right, bottom = box
+        before, after = self.before, self.after
+        if before[x, y] != after[x, y]:
+            return True
+        center = (x + right) // 2, (y + bottom) // 2
+        if before[center] != after[center] or before[right-1, bottom-1] != after[right-1, bottom-1]:
+            return True
+        # A matching sample cannot suppress an edit, even one changed bit.
+        return self.old.crop(box).tobytes() != self.new.crop(box).tobytes()
+
+
 class AdaptiveEncoder:
     def __init__(self, policy=None, enable_video=False):
         self.policy = policy or AdaptivePolicy()
@@ -1559,7 +1600,18 @@ class AdaptiveEncoder:
             self._quiet_since = None
         hint = self.tiles.last_scroll if self.mobile_60 and not self.lossy else None
         region = self._window if self.mobile_60 and self.video_encoder is not None else None
-        change = None if resized or motion else FrameChange(self.previous, image, hint=hint, window=region)
+        change = None
+        if not resized and not motion:
+            # The regular 600 ms cost recheck still tests every tile and
+            # compresses the same twelve. Only a lossy PC base uses whole
+            # tiles throughout. Edits on exact canvases require pixel bounds.
+            if (self.pc_cadence and self.pc_tiles and not self.mobile_tiles and self.lossy
+                    and self.limit_kbps == 4096 and self.video_encoder is not None
+                    and not self._force_png and self._repair is None
+                    and self._motion_probe is not None and now - self._motion_probe >= .60):
+                change = _VideoTileChange.detect(self.previous, image)
+            if change is None:
+                change = FrameChange(self.previous, image, hint=hint, window=region)
         changed = resized or motion or change.box is not None
         if changed:
             self.last_change = now

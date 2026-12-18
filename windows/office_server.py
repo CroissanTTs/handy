@@ -4,6 +4,7 @@ import base64
 from collections import Counter, deque
 import concurrent.futures
 from contextvars import ContextVar
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,7 @@ from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
 from windows.office_collaboration import SharedInputArbiter, validate_collaboration_input
 from windows.office_input_queue import LatestInputQueue
+from windows.pc_input_status import DesktopInputStatus
 
 MOBILE_EDIT_ALPN = 'handy-mobile-edit-v1'
 MOBILE_REGIONS_ALPN = 'handy-mobile-regions-v1'
@@ -355,6 +357,7 @@ class _ViewSession:
         self.pc_ready = {}
         self.split_control = self.split = self.round_trip = None
         self.pc_lease = None
+        self.pc_input_status = None
         self.interaction = None
         self.spatial = False
         self.mobile_60 = False
@@ -640,9 +643,10 @@ class _InteractionPacer:
 
 
 class _InputWorker:
-    def __init__(self, factory, *, lease=None, interaction=None):
+    def __init__(self, factory, *, lease=None, interaction=None, reviewing=None):
         self.interaction = interaction
         self.lease = lease
+        self._reviewing = reviewing.is_set if reviewing is not None else lambda: False
         self.queue = LatestInputQueue(maxsize=128)
         # A separate paste upload can take longer than a canvas replacement.
         # Invalidate its destination even if the same viewer reconnects input.
@@ -668,7 +672,7 @@ class _InputWorker:
                 if self.lease is not None and self.lease.cancelled.is_set():
                     break
                 try:
-                    interval = advance_pointer() if advance_pointer is not None else .05
+                    interval = advance_pointer() if advance_pointer is not None and not self._reviewing() else .05
                     event = self.queue.get(timeout=interval)
                 except queue.Empty:
                     continue
@@ -677,6 +681,10 @@ class _InputWorker:
                         break
                     if event.get('type') == '_mobile_paste':
                         self._paste(target, event)
+                    elif event.get('type') != 'stop' and self._reviewing():
+                        # Tk set the gate before our loop could drain the queue.
+                        # Still process stop so previously held inputs release.
+                        continue
                     else:
                         result = target.apply(event)
                         if self.interaction is not None and result is None:
@@ -703,7 +711,7 @@ class _InputWorker:
         try:
             event['authorize']()
             def cancelled():
-                return (self.closed.is_set() or event['cancel'].is_set() or event['retired'].is_set()
+                return (self.closed.is_set() or self._reviewing() or event['cancel'].is_set() or event['retired'].is_set()
                         or event['disconnected']())
             if cancelled():
                 result = 'failed'
@@ -784,6 +792,7 @@ class OfficeReceiver:
         self.capture_factory = capture_factory or (lambda: _default_capture(self._log))
         self.input_factory = input_factory or _default_input
         self.pc_input_totals = None
+        self.pc_input_status = None
         self.display_factory = display_factory or _default_display
         self.readonly_display_factory = readonly_display_factory or (lambda data: _ReadOnlyDisplay())
         self.fps = max(1, min(60, int(fps)))
@@ -851,6 +860,14 @@ class OfficeReceiver:
         except Exception:
             listener.close()
             raise
+
+    @property
+    def listening(self):
+        """Read-only liveness for the optional local discovery announcement."""
+        thread, listener = self._thread, self._listener
+        task = getattr(self, '_accept_task', None)
+        return (thread is not None and thread.is_alive() and listener is not None
+                and listener.fileno() >= 0 and task is not None and not task.done())
 
     def reserve_endpoint(self):
         """Hold the exact endpoint without listening during temporary local approval."""
@@ -1169,6 +1186,8 @@ class OfficeReceiver:
                 return
             if split.view.pc_lease is None:
                 self._mobile_sessions[session] = (cert, split.ready, split.worker)
+            elif split.view.pc_input_status is not None:
+                split.view.pc_input_status.bound = True
             self._log('split_input_bound')
             tasks = [asyncio.create_task(self._inputs(reader, split.worker, split.ready, last_seen,
                                                       view=split.view, side=True)),
@@ -1362,10 +1381,15 @@ class OfficeReceiver:
                 if auth['codec'] == 'pair':
                     address = writer.get_extra_info('peername')[0].removeprefix('::ffff:')
                     accepted = await self.pc_pairs.request(auth, address, reader)
-                    await self._write(writer, lock, b'J', dict(type='paired' if accepted else 'denied'))
+                    result = self.pc_pairs.pairing_result(auth['name'], accepted)
+                    await self._write(writer, lock, b'J', result)
                     writer.close()
                     await _timed(writer.wait_closed(), 2)
                     return
+                # A borrowed channel must not fall back to pre-existing rights
+                # when regular sharing resumes at the same address and port.
+                if self.pc_pairs.requires_invitation(auth['name']):
+                    raise _SessionError(-4, 'Temporary sharing required')
             has_codec = pc or fields == {'type', 'cert', 'signature', 'codec'}
             if name_channel and not has_codec:
                 raise ProtocolError('Invalid name authentication')
@@ -1578,6 +1602,8 @@ class OfficeReceiver:
                     # UI hints apply only to PC clients. Each sensitive operation
                     # still runs its own authorization and revocation checks.
                     view.pc_lease = lease
+                    if not controller and self.pc_input_totals is None:
+                        view.pc_input_status = self.pc_input_status = DesktopInputStatus(access.control, split_control)
                     features = []
                     if access.control and split_control is not False:
                         features.append('input')
@@ -1614,10 +1640,14 @@ class OfficeReceiver:
             else:
                 capture = self.capture_factory()
             if (not pc or access.control) and split_control is not False:
-                factory = (lambda:self._input_owner(claim, smooth=controller, pc=pc)) if version3 else self.input_factory
+                factory = self.input_factory
+                if version3:
+                    factory = partial(self._input_owner, claim, smooth=controller, pc=pc,
+                                      status=view.pc_input_status)
                 if (pc or version4) and version3 and not controller:
                     view.interaction = _InteractionPacer()
-                worker = _InputWorker(factory, lease=lease, interaction=view.interaction if view else None)
+                worker = _InputWorker(factory, lease=lease, interaction=view.interaction if view else None,
+                                      reviewing=self.file_grants.reviewing)
                 self._control_workers.add(worker)
             if split_control:
                 split = view.split = _SplitSession(cert, view, ready, worker)
@@ -1694,6 +1724,8 @@ class OfficeReceiver:
             if self.pc_viewer and self.pc_viewer[1] is claim:
                 self.pc_viewer = None
                 self._pc_clipboard_view = None
+                if view is not None and view.pc_input_status is not None:
+                    view.pc_input_status.closed = True
             if capture is not None:
                 capture.close()
             if encoder is not None:
@@ -1841,17 +1873,20 @@ class OfficeReceiver:
                 raise ProtocolError('Input before initial frame')
             if worker is None or (view is not None and view.split_control is not None and not side):
                 raise _SessionError(-2, 'Input not granted')
+            if view is not None and view.pc_input_status is not None:
+                view.pc_input_status.received(value['type'])
             if self.reviewing_files() or (side and view.split.blocked):
                 continue
             worker.apply(value)
             if self.pc_input_totals is not None and view is not None and view.pc_lease is not None:
                 self.pc_input_totals.queued(value['type'])
 
-    def _input_owner(self, claim, *, smooth=False, pc=False):
+    def _input_owner(self, claim, *, smooth=False, pc=False, status=None):
         with self._claim_lock:
             if self._shared_input is None:
                 self._shared_input = SharedInputArbiter(self.input_factory())
-            return self._shared_input.owner(claim, smooth=smooth, pc=pc)
+            return self._shared_input.owner(claim, smooth=smooth, pc=pc,
+                                            observe=status.observe if status is not None else None)
 
     def _log_config(self, config):
         self._log('view_config role=' + config['role'] + ' strategy=' + config['strategy'] +

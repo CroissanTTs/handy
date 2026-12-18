@@ -188,6 +188,8 @@ class ViewReceiver(OfficeReceiver):
 
 class InvitedPairs(PcPairs):
     """One interactive pairing. Never open, write or expand a stored grant."""
+    temporary_guest = True
+
     def __init__(self, data, scope):
         super().__init__(data)
         self.scope = scope
@@ -202,9 +204,8 @@ class InvitedPairs(PcPairs):
 
     def decide(self, token, allow, clipboard=False, *, access=None):
         with pc_pairing.LOCK:
-            entry = self.pending.get(token)
-            if (self.closed or self.selected is not None or entry is None or
-                    entry[2] is not None or time.time() >= entry[0]['expires']):
+            entry = self._waiting(token)
+            if self.closed or self.selected is not None or entry is None:
                 return False
             if allow:
                 self._approved = bytes.fromhex(entry[1])

@@ -5,6 +5,14 @@ from tkinter import ttk
 from windows import visuals as v
 
 
+def _pc_summary(runtime):
+    receiver = runtime.office
+    status = getattr(receiver, 'pc_input_status', None)
+    if status is None or receiver is getattr(runtime, 'temporary', None):
+        return ''
+    return status.summary(paused=receiver.reviewing_files())
+
+
 def show_logs(parent, runtime):
     from windows.diagnostics import read_diagnostics
 
@@ -19,6 +27,8 @@ def show_logs(parent, runtime):
     summary=ttk.Label(frame,textvariable=state,wraplength=900)
     summary.pack(fill='x', pady=(9,14))
     summary.bind('<Configure>',lambda e:summary.configure(wraplength=max(50,e.width)))
+    pc = ttk.Label(frame, wraplength=900, foreground=v.INK)
+    pc.bind('<Configure>', lambda e: pc.configure(wraplength=max(50, e.width)))
     content = ttk.Frame(frame)
     content.pack(fill='both', expand=True)
     text = tk.Text(content, wrap='word', state='disabled', font=('Consolas',-14),
@@ -61,8 +71,28 @@ def show_logs(parent, runtime):
         window.clipboard_clear()
         window.clipboard_append(text.get('1.0', 'end-1c'))
 
+    # Update only the in-memory status. Log reads and clipboard copies stay manual.
+    timer = None
+
+    def update_pc():
+        nonlocal timer
+        value = _pc_summary(runtime)
+        if value != pc['text']:
+            pc.configure(text=value)
+            if value:
+                pc.pack(before=content, fill='x', pady=(0, 12))
+            else:
+                pc.pack_forget()
+        timer = window.after(750, update_pc)
+
+    def stop(event):
+        if event.widget is window and timer is not None:
+            window.after_cancel(timer)
+
     ttk.Button(buttons, text='刷新', command=refresh).pack(side='left')
     ttk.Button(buttons, text='复制当前日志', command=copy).pack(side='left', padx=8)
     ttk.Label(buttons, text='记录含设备与网络信息，分享前请核对。').pack(side='right')
     refresh()
+    window.bind('<Destroy>', stop, add='+')
+    update_pc()
     return window

@@ -92,7 +92,7 @@ class Actions:
         self.title = ttk.Entry(head, width=8)
         self.title.pack(side='left', fill='x', expand=True, padx=(0, 6))
         button(head, '保存到本机', self.save, style='Outline.TButton')
-        self.shortcut = tk.BooleanVar(parent, bool(self.viewer.controls.mac_shortcuts))
+        self.shortcut = tk.BooleanVar(parent, self.viewer.desktop.receiver.platform == 'macos')
         if self.viewer.desktop.receiver.platform == 'macos':
             tk.Checkbutton(right, text='将 CTRL 映射为 ⌘    CONTROL 和 CMD 保持原键',
                            variable=self.shortcut, selectcolor=BG, bg=BG, fg=TEXT, font=t.font(13),

@@ -382,7 +382,8 @@ def main():
         viewer = hub.viewers[remote.address]
         viewer.paint()
         viewer.focused()
-        assert viewer.controls.mac_shortcuts and not viewer.native.enabled
+        assert not viewer.controls.mac_shortcuts and not viewer.native.enabled
+        assert viewer.controls.shortcut_modifier == 91
         assert viewer.point(SimpleNamespace(x=1, y=1)) is None
         assert '仅查看' in viewer.note.get()
         viewer.configure()

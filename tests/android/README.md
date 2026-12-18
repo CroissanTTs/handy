@@ -89,6 +89,16 @@ python -m tests.office_emulator_benchmark @lab --mode 0 --rate 4096 --scene codi
 - 验证可选 Whisper 时，制作测试副本的步骤需另加 `--samples <英语.wav> <中文.wav> --whisper-pack dist\Handy-Whisper-base-int8.zip`。两段素材均为 16 kHz、单声道、16 位 PCM，每段不超过 25 秒。测试副本中运行 `& $adb @guest shell am instrument -w -e fixture speech org.handy.fixture/.HandyAppProbe`。会导入、识别和移除测试模型，输出包含转写文字。仅使用可公开的测试语句。
 - 一次性签名不能跨批覆盖安装。再次从头生成测试包时使用新的空白模拟器。测试产物、签名、转写和原始记录留在本地。
 
+## 临时桌面
+
+只用上一节的一次性空白模拟器和最新测试副本。名称为 `HandyPure013` 或 `HandyPerf014`，没有保存过配对，专用 ADB 的反向端口当前未使用。使用已经准备好的 `@lab` 参数。不要清空在用的设备来满足测试条件。
+
+```powershell
+python -m tests.pc_guest_emulator @lab
+```
+
+[测试程序](../pc_guest_emulator.py)先从「仅本次」发起临时显示与控制，再从普通申请进入仅本次查看。[仪器](HandyVisitProbe.java)点击临时测试包里的界面并等待合成首帧。前者应建立主画面和独立输入，后者应显示只读原因且没有输入副通道。两次结束后都没有新增常用配对且临时凭据已释放。服务器只用本机回环、临时证书和模拟输入，脚本结束时移除本轮的 ADB 转发。
+
 ## 安卓通过 PC 协议看视频
 
 `pc_delivery.stable.h1_reset_ack_gaps_ms` 记录相邻两张视频中后一张标为重置图时，主机收到这两张图显示确认的间隔。两次确认都要落在稳定窗口中。启动、图块切回视频和缺少确认的那一对不计入。结合 `avc_nominal` 判断是否发生编码帧率切换。客户端的实际绘制间隔见 `pc_delivery.client`。

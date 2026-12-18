@@ -358,10 +358,13 @@ def test_new_guest_uses_only_explicit_temporary_access_then_desktop_close_ends_e
                 assert desk.presented(seq)
                 assert desk.receiver.supports('clipboard-v1')
                 assert not desk.receiver.supports('display-mode')
-                pc_clipboard.exchange(client(server), False, lambda *_: None)
+                assert guest.temporary and not guest.book.exists()
+                with pytest.raises(PeerError):
+                    pc_clipboard.exchange(client(server), False, lambda *_: None)
+                pc_clipboard.exchange(guest.visit.borrow(), False, lambda *_: None)
                 assert contents[True] == '测试'
                 contents[True] = '新文字'
-                pc_clipboard.exchange(client(server), True, lambda *_: None)
+                pc_clipboard.exchange(guest.visit.borrow(), True, lambda *_: None)
                 assert contents[False] == '新文字'
                 lease = server.file_grants.bind(server.pc_pairs.selected.public, 'files-v2')
                 assert lease.writable

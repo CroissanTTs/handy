@@ -216,8 +216,10 @@ def launch(task):
 
 class AccessForm:
     """Local approval only. No field is populated from a remote request."""
-    def __init__(self, parent, access=None):
+    def __init__(self, parent, access=None, *, limit=None):
         access = access or pc_pairing.Access()
+        self.limit = limit
+        self.confirm = None
         self.flags = {}
         self.panel = tk.Frame(parent, bg=CARD, padx=14, pady=10)
         self.panel.pack(fill='x', pady=(10, 0))
@@ -226,7 +228,7 @@ class AccessForm:
         for key, label in (
             ('view', '共享主屏幕'),
             ('control', '允许键鼠、文字输入与显示适配'),
-            ('files', '文件传输（磁盘权限由被控端「文件访问」管理）'),
+            ('files', '文件传输（访问磁盘需单独授权）'),
             ('clipboard', '允许桌面连接期间读写剪贴板（含文件）'),
         ):
             value = self.flags[key] = tk.BooleanVar(parent, getattr(access, key))
@@ -235,16 +237,27 @@ class AccessForm:
                                   disabledforeground=v.MUTED, selectcolor=BG, font=('Microsoft YaHei UI', -14),
                                   anchor='w', padx=0, pady=3, highlightthickness=0)
             item.pack(fill='x')
+            if limit is not None and not getattr(limit, key):
+                item.config(state='disabled')
             if key == 'clipboard':
                 self.clipboard = item
         self.changed()
 
+    def view_only(self):
+        if self.limit is None or self.limit.view:
+            for key, value in self.flags.items():
+                value.set(key == 'view')
+            self.changed()
+
     def changed(self):
         values = self.flags
-        enabled = all(values[key].get() for key in ('view', 'control', 'files'))
+        enabled = ((self.limit is None or self.limit.clipboard)
+                   and all(values[key].get() for key in ('view', 'control', 'files')))
         if not enabled:
             values['clipboard'].set(False)
         self.clipboard.config(state='normal' if enabled else 'disabled')
+        if self.confirm is not None:
+            self.confirm.state(['!disabled' if any(v.get() for v in values.values()) else 'disabled'])
         try:
             self.summary.config(text='授权范围    ' + self.access().summary(), fg=MINT)
         except ValueError:
@@ -382,6 +395,7 @@ class Reconnect:
     mac_keys: bool
     attempts: int = 0
     geometry: str = ''
+    public_id: str = None
     delays = (800, 1800, 4000)
 
 
@@ -471,6 +485,10 @@ class Hub:
         return {}
 
     @cached_property
+    def transfers(self):
+        return {}
+
+    @cached_property
     def retries(self):
         return {}
 
@@ -487,7 +505,6 @@ class Hub:
         self.nearby = []
         self.job = self.desktop = None
         self.renewal = self.changed = None
-        self.transfers = {}
         self.searching = self.closed = self.show_search_note = False
 
     def __init__(self, root, data, local, search=True):
@@ -514,6 +531,7 @@ class Hub:
         self.entry.bind('<Return>', lambda e: self.start('desktop'))
         self.connect_button = button(address, '远程桌面', lambda: self.start('desktop'), True, side='right')
         button(address, '文件传输', lambda: self.start('files'), side='right')
+        button(address, '临时访问', lambda: self.start('desktop', temporary=True), side='right')
         self.entry.pack(side='left', fill='x', expand=True, padx=(0, u(10)))
         picture = row(target)
         self.rate = tk.IntVar(self.window, 4096)
@@ -607,6 +625,12 @@ class Hub:
         if self.viewers.get(address) is not viewer:
             return
         del self.viewers[address]
+        if getattr(viewer, 'temporary', False) is True:
+            plan = None
+            reason = '临时访问已结束  ·  ' + reason
+            for dialog in tuple(self.transfers.values()):
+                if getattr(dialog, 'visit', None) is viewer.job.peer.visit and dialog.visit:
+                    dialog.expire_visit()
         if self.closed:
             return
         if not self.job:
@@ -730,7 +754,7 @@ class Hub:
         except PeerError:
             return
         peer = job.peer
-        if address != peer.address:
+        if address != peer.address or getattr(peer, 'temporary', False) is True:
             return
         if job.changed:
             self.changed = (address, *job.changed)
@@ -820,6 +844,7 @@ class Hub:
                 # The closed desktop owns this retry. Never use the picker's
                 # current address, display settings or pairing state.
                 peer = Peer(self.data, address, resume_pin=plan.fingerprint)
+                peer.expected_public_id = plan.public_id
                 attempt.desktop = Desktop(peer, ack_on_paint=True, device_hints=True)
                 attempt.job = Job(peer, lambda job: attempt.desktop.run(dict(plan.config)))
                 attempt.job.resume = plan
@@ -865,7 +890,8 @@ class Hub:
             return
         self.viewers[address] = Viewer(self, desktop, job, config)
         if not self.job:
-            self.note.set('已连接到 ' + address)
+            self.note.set(('临时访问  ·  断开后失效  ·  ' if getattr(job.peer, 'temporary', False) is True
+                           else '已连接到 ') + address)
         self.refresh()
 
     def _display_controls(self, enabled):
@@ -873,7 +899,7 @@ class Hub:
         self.rate_box.state(state)
         self.adapt_box.state(state)
 
-    def start(self, mode, *, resume=None, renewal=None, control=True):
+    def start(self, mode, *, resume=None, renewal=None, control=True, temporary=False):
         self.show_search_note = False
         if self.closed or self.job:
             return
@@ -885,12 +911,21 @@ class Hub:
             self.note.set(str(exc))
             return
         viewer = self.viewers.get(ip)
+        if temporary and (resume or renewal or mode not in ('desktop', 'files')):
+            self.note.set('临时访问需要重新申请')
+            return
+        if temporary and (viewer or ip in self.transfers):
+            self.note.set('请先关闭这台电脑的桌面和文件窗口，再申请临时访问')
+            return
         if viewer and mode == 'desktop':
             self.switch(viewer)
             return
         if mode == 'files' and (viewer or ip in self.transfers):
             self.files(ip, expected_pin=viewer.job.peer.fingerprint if viewer else None,
                        expected_public_id=viewer.job.peer.public_id if viewer else None)
+            return
+        if getattr(self.transfers.get(ip), 'visit', None) is not None:
+            self.note.set('请先关闭这台电脑的临时文件浏览，再申请常规连接')
             return
         if viewer or ip in self.retries:
             self.note.set('请先取消这台电脑的重连' if not viewer else '请先断开这台电脑的桌面连接')
@@ -903,7 +938,10 @@ class Hub:
             self.note.set('目标已变化，请重新连接')
             return
         self._clear_offer()
-        peer = Peer(self.data, ip, resume_pin=resume.fingerprint if resume else None)
+        peer = (Peer(self.data, ip, temporary=True) if temporary else
+                Peer(self.data, ip, resume_pin=resume.fingerprint if resume else None))
+        if resume:
+            peer.expected_public_id = resume.public_id
         if renewal:
             peer.renewal = (ip, renewal.fingerprint, renewal.public_id)
         self.mode = mode
@@ -915,8 +953,10 @@ class Hub:
             if plan:
                 self.rate.set(config['rate_kbps'])
                 self.adapt.set(config['adapt'])
+            if temporary:
+                config['adapt'] = False
             self.picture_address = ip
-            self.picture_settings[ip] = config['rate_kbps'], config['adapt']
+            self.picture_settings[ip] = config['rate_kbps'], self.adapt.get()
             self._display_controls(False)
         desk = self.desktop = Desktop(peer, ack_on_paint=True, device_hints=True) if mode == 'desktop' else None
         def operation(job):
@@ -924,22 +964,41 @@ class Hub:
             if not resume:
                 peer.prepare(job.report, mode == 'renew' or renewal is not None)
             if mode == 'desktop':
+                if getattr(peer, 'temporary', False) is True:
+                    config['adapt'] = False
                 desk.run(config)
             elif mode == 'files':
                 return peer.places()
+            elif getattr(peer, 'temporary', False) is True:
+                peer.cancel()
+                raise PeerError('机主只允许临时访问，请选择临时桌面或文件传输')
         self.config = config
         self.job = Job(peer, operation)
         self.job.resume = resume
         self.cancel_button.state(['!disabled'])
 
-    def files(self, address, listing=None, paths=None, *, expected_pin=None, expected_public_id=None):
+    def file_visit(self, address, visit):
+        """Only a live desktop or the file-only window can lend its authority."""
+        if visit is not None:
+            return visit
+        viewer = self.viewers.get(address)
+        if getattr(viewer, 'temporary', False) is True:
+            return viewer.job.peer.visit
+        dialog = self.transfers.get(address)
+        return getattr(dialog, 'visit', None)
+
+    def files(self, address, listing=None, paths=None, *, expected_pin=None, expected_public_id=None, visit=None):
         if self.closed:
             return
+        visit = Hub.file_visit(self, address, visit)
         dialog = self.transfers.get(address)
         if dialog is None:
             dialog = self.transfers[address] = Transfers(self, address, listing, paths, expected_pin=expected_pin,
-                                                        expected_public_id=expected_public_id)
+                                                        expected_public_id=expected_public_id, visit=visit)
         else:
+            if getattr(dialog, 'visit', None) is not visit:
+                self.note.set('请关闭已有文件窗口后再切换授权')
+                return
             dialog.window.deiconify()
             dialog.window.lift()
             if ((expected_pin and dialog.expected_pin != expected_pin)
@@ -993,10 +1052,16 @@ class Hub:
                     self.reconnect(job.resume, reason=job.error)
                 elif job.error and (job.authorization_required or job.changed):
                     self._offer(job)
+                guest = getattr(job.peer, 'temporary', False) is True
+                if guest and (job.error or self.mode != 'files'):
+                    job.peer.cancel()
                 if not job.error and self.mode == 'files':
+                    extra = {'visit': job.peer.visit} if guest else {}
                     self.files(job.peer.address, job.result, expected_pin=job.peer.fingerprint,
-                               expected_public_id=job.peer.public_id)
-                    if job.result is not None and hasattr(self, 'names'):
+                               expected_public_id=job.peer.public_id, **extra)
+                    if guest:
+                        self.note.set('临时文件访问  ·  关闭文件浏览后失效')
+                    if not guest and job.result is not None and hasattr(self, 'names'):
                         self.names.connected(job.peer.address, job.peer.fingerprint, job.peer.public_id)
             elif self.desktop and not self.desktop.frames.empty():
                 desktop = self.desktop
@@ -1023,6 +1088,8 @@ class Hub:
 
 
 class Transfers:
+    visit = None
+    visit_expired = False
     expected_pin = None
     expected_public_id = None
     location = None
@@ -1040,8 +1107,9 @@ class Transfers:
         # Keep exact root ids and components for every item, never a display path.
         return {}
 
-    def initialize(self, hub, address, expected_pin, expected_public_id, offset=0, previous_offsets=()):
+    def initialize(self, hub, address, expected_pin, expected_public_id, offset=0, previous_offsets=(), *, visit=None):
         self.hub, self.address = hub, address
+        self.visit = visit
         self.expected_pin = expected_pin
         self.expected_public_id = expected_public_id
         self.registry_key = address
@@ -1054,15 +1122,17 @@ class Transfers:
         self.entries = {}
 
     def __init__(self, hub, address, listing=None, paths=None, *, expected_pin=None,
-                 expected_public_id=None, offset=0, previous_offsets=()):
-        self.initialize(hub,address,expected_pin,expected_public_id,offset,previous_offsets)
-        self.window, body = panel(hub.window, '文件传输  ·  ' + address, 'files')
+                 expected_public_id=None, offset=0, previous_offsets=(), visit=None):
+        self.initialize(hub,address,expected_pin,expected_public_id,offset,previous_offsets,visit=visit)
+        title = '临时文件访问' if visit else '文件传输'
+        self.window, body = panel(hub.window, title + '  ·  ' + address, 'files')
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         t = _theme(self.window)
         u = t.u
         heading = row(body, (0, u(13)))
         _title(heading, '被控端文件', 'folder', major=True)
-        button(heading, '新窗口', self.duplicate, side='right', style='Outline.TButton')
+        if not visit:
+            button(heading, '新窗口', self.duplicate, side='right', style='Outline.TButton')
         button(heading, '刷新位置', self.reload, side='right', style='Outline.TButton')
         t.label(heading, address, 15, MUTED, BG).pack(side='left', padx=u(16), fill='x', expand=True)
         self.note = tk.StringVar(self.window)
@@ -1213,7 +1283,7 @@ class Transfers:
         return name.rstrip('/\\') + '/' + '/'.join(self.location.path)
 
     def duplicate(self):
-        if self.closed or not self.expected_pin or not self.page:
+        if self.closed or self.visit or not self.expected_pin or not self.page:
             return
         other = Transfers(self.hub, self.address, self.page, expected_pin=self.expected_pin,
                           expected_public_id=self.expected_public_id, offset=self.offset,
@@ -1285,6 +1355,9 @@ class Transfers:
     def run(self, operation, complete):
         if self.closed:
             return
+        if self.visit_expired:
+            self.note.set('临时访问已结束，请关闭文件浏览后重新申请')
+            return
         if self.job:
             self.note.set('请等待当前传输结束')
             return
@@ -1292,7 +1365,7 @@ class Transfers:
         self.stop.config(text='取消')
         self.stop.state(['!disabled'])
         self.complete = complete
-        peer = Peer(self.hub.data, self.address)
+        peer = self.visit.borrow() if self.visit else Peer(self.hub.data, self.address)
         peer.expected_pin = self.expected_pin
         peer.expected_public_id = self.expected_public_id
         self.job = Job(peer, operation)
@@ -1592,7 +1665,7 @@ class Transfers:
         if hasattr(self, 'result_btn'):
             self.result_btn.state(['!disabled'])
         remember = getattr(getattr(self,'hub',None),'transfer_completed',None)
-        if remember:
+        if remember and not self.visit:
             remember(self.address,self.report)
 
     def results(self):
@@ -1613,9 +1686,11 @@ class Transfers:
                 complete, self.complete = self.complete, None
                 if job.authorization_required:
                     job.error = FILE_PERMISSION
-                complete(job)
-                if job.access_changed:
-                    self.invalidate()
+                # A late listing must not restore a revoked location.
+                if not self.visit_expired:
+                    complete(job)
+                    if job.access_changed:
+                        self.invalidate()
             elif not job.peer.cancelled.is_set():
                 self.note.set(job.note)
                 if self.stop['text'] != job.stop_text:
@@ -1633,11 +1708,20 @@ class Transfers:
             self.note.set('正在停止…')
             self.stop.state(['disabled'])
 
+    def expire_visit(self):
+        if not self.closed and self.visit:
+            self.visit_expired = True
+            self.cancel()
+            self.invalidate()
+            self.note.set('临时访问已结束，请关闭文件浏览后重新申请')
+
     def close(self):
         if self.closed:
             return
         self.closed = True
         self.cancel()
+        if self.visit:
+            self.visit.close_files()
         self.complete = None
         self.native.close()
         self.window.after_cancel(self.timer)
