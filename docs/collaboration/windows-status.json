@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 62,
+  "revision": 63,
   "phase": "paused",
-  "tested_commit": "985976da91531c642cb6e0802abe1fcfdc59d451",
+  "tested_commit": "3a1c91f9a1e8d08d69e8fb0255a7c10e143fa88f",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -86,7 +86,8 @@
     "Windows 设备标签和安卓会话菜单支持保留连接与单独断开。全局文件入口先选择设备，文件页独立记录目标和返回入口。名称优先，重名带编号，地址、认证与授权各自保留。Windows 的文字增强和专注全屏只改变本机显示。左右修饰键分开编辑并按目标平台保存，临时左 Ctrl 切换保留已存配置。",
     "Windows 0.15.0 RC 13 只在有控制权限的 Mac 画面获得键盘焦点时接管实体 Win、Win + 空格和 Win + Tab。键位仍按左右分别映射。仅查看、菜单和本机文本输入不接管，按 Ctrl + Alt + Home、切走或关闭时释放。支持本次关闭和保留重连偏好，见 docs/release-0.15.0-rc.13.md。",
     "Windows 0.15.0 RC 14 与 Android 0.15.0 RC 7 对齐 Apple 60 (4ad66fb) 的 A-030。认证后首次桌面响应按八种原因分别提示，保留旧主机兼容。关闭桌面同时停止两条通道和该桌面的重连，其他主机和普通文件作业继续。Windows 常规接收端允许同一已验身份等候原显示释放，最长 400 ms，实际释放后重验权限。临时访问不复用授权。见 docs/collaboration/windows-apple-rc14.md 和 docs/release-0.15.0-rc.14.md。",
-    "核对 Apple 63 的 ec0acc2。Control + ← / → 在被控 Mac 的实体键盘可切换空间，Windows 控制时不生效。针对 MacSharing 重写方向键事件标记的路径准备了独立接收端补丁，见 docs/collaboration/windows-apple-spaces.md 和 patches/apple-63-control-arrows.patch。"
+    "核对 Apple 63 的 ec0acc2。Control + ← / → 在被控 Mac 的实体键盘可切换空间，Windows 控制时不生效。针对 MacSharing 重写方向键事件标记的路径准备了独立接收端补丁，见 docs/collaboration/windows-apple-spaces.md 和 patches/apple-63-control-arrows.patch。",
+    "Windows RC 15 和 Android RC 8 已支持点选一组按键并保存为本机快捷按钮，无需绑定实体触发键。Windows 提供 104 键和 82 键布局，Android 分页选择，可切换左右修饰键。编辑不发输入，保留多步组合和旧收藏。Windows 控制 Mac 时，方向键缺扩展位的情况会在按下与松开前归一化，另有左侧桌面、右侧桌面两个菜单动作。见 docs/release-0.15.0-rc.15.md。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -183,11 +184,12 @@
     "本机 Windows 合成主机，同一测试身份立即关闭再拨 80 次。加入接收端释放等待前有 38 次成功、42 次占用。修改后在开发树和交付包源码上分别为 80/80，结束时残留通道、显示占用和新授权均为零。另测释放间隙撤销、不同身份和已在使用的模拟桌面、取消发送与重连。7 项时序相关回环测试独立重跑 4 轮，28 次均通过。同机合成结果不代表真实 Mac 或跨网成功率。",
     "按正常心跳间隔复测 A → B → A。Windows 观看端 16.14 秒、Windows 接收端 15.30 秒、Android Java 观看端 15.22 秒，暂停确认后媒体均为 0 字节。Android 暂停前仍在途的 1 包 564 字节单列。三项均以独立画面恢复。",
     "W-037 交付版源码在隔离的非输入桌面核对 100%、125%、150% 缩放、240 组模拟快捷键，以及移交焦点前已发出和仍在排队的两种情况。模拟点击和回调经真实回环 TLS 至测试输入接收器，同路与独立输入各 52 次按下或松开，含显式菜单回退。对照 Apple 60 的 PCKeys 与修饰键表核对 256 种分批和松开顺序，另有 656 组 Mac 与 824 组 Windows 自定义映射。未编译 Swift，未向真实应用发键。",
-    "补丁基于 Apple 63 的 MacKeyboard.swift、MacSharing.swift、MacEntryCheck.swift，在隔离导出目录通过 git apply --check、实际应用和反向检查。未在 Windows 编译 Swift 或操作真实桌面。"
+    "补丁基于 Apple 63 的 MacKeyboard.swift、MacSharing.swift、MacEntryCheck.swift，在隔离导出目录通过 git apply --check、实际应用和反向检查。未在 Windows 编译 Swift 或操作真实桌面。",
+    "Windows 全量测试 2769 项通过。补齐压缩包启动说明后，基于 3a1c91f 重新导出源码复测 826 项通过，复原 Android 对照 220 个文件。Windows 交付包 640 个源文件、73 个程序模块和 ZIP 内的 2342 个文件逐一匹配。隔离窗口验证左右 Control 与四方向键的 128 条按下和松开消息，100%、125%、150% 缩放布局通过。Android 运行本机 Java、Robolectric 界面及合成通道测试，未做手机实测。Mac 端 W-038 仍需原生测试。"
   ],
   "next": [
-    "Windows RC 15 与 Android RC 8 正在复核 A-031 和点选快捷按钮。W-035、W-036 和 W-037 已收到 Apple 的完成回复。",
-    "请 Apple 先处理 W-038。保持手动 Git 对接，不恢复定时任务。"
+    "优先确认 W-038 的 Mac 原生核验与构建号，再核对实体键盘及快捷按钮能否真正切换空间并刷新。",
+    "继续以 Git 手动同步 W-039，不启用定时任务。"
   ],
   "requests": [
     {
@@ -405,6 +407,12 @@
       "revision": 1,
       "task": "优先修复 Mac 接收端 Control + 左 / 右切换桌面。请从 origin/codex/windows 取 patches/apple-63-control-arrows.patch，在 Apple 当前版本核对后应用或等效实现，见 docs/collaboration/windows-apple-spaces.md。用户已确认同机实体键盘正常。",
       "acceptance": "MacKeyboardButton.remoteFlags 给 123–126 的每次按下与抬起附加 maskNumericPad 和 maskSecondaryFn，保留 Control 族和侧位。指针及其他按键不带这两位。请运行 scripts/check-mac-entry.sh 核对不可投递的合成事件，含 0x11d/0x19d/17 + 0x1cb/0x1cd 或 37/39，复查 Cmd + 空格和切换后刷新。实机切换由机主确认，请在 Apple 状态回复可用构建号。"
+    },
+    {
+      "id": "W-039",
+      "revision": 1,
+      "task": "请在 W-038 之后为 Mac、iPad、iPhone 对齐快捷按钮编辑。参考 docs/release-0.15.0-rc.15.md 和 docs/combo-012.md。在 Windows 或 Mac 布局点选按键，保存为本机按钮，不需要改键映射。",
+      "acceptance": "可切换修饰键的左右侧，重复点同键取消，换普通键保留修饰键。编辑时不投递，不覆盖旧的多步操作。只对当前前台、已就绪并获许可的目标执行，按顺序按下并逆序释放。核对 Control + 方向键和 Command + 空格，关闭、只读及切换目标时避免串发。请提供合成测试结果和构建号。"
     }
   ],
   "replies": [
@@ -587,6 +595,12 @@
       "revision": 1,
       "status": "done",
       "evidence": "Windows RC 14 与 Android RC 7 的 4d6f393 已对齐 Apple 60。见 docs/collaboration/windows-apple-rc14.md。八种原因仅取自认证后的桌面拒绝。未知内容不展示，手动关闭不重试或顶替，只有既有受信任自动恢复可按原预算处理 desktop_transition 或省略原因的旧主机。Windows 双通道关闭后本机合成回环 80/80，撤销与占用边界通过，跨机实测待确认。"
+    },
+    {
+      "id": "A-031",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows RC 15 使用 tests/test_apple_display_pause.py 和真实 Desktop，Android RC 8 使用 tests/java/OfficeChannelsTest.java 和真实 OfficeConnection。双方均验证两轮静态等待、同尺寸完整重置、显示确认、独立通道同值 pong.fence、过早输入不重放、后台暂停和前台恢复、手动关闭以及旧端 host_locked。另在隔离测试副本中将第二轮也延长至 16 秒，两端各两轮均通过。仅测试合成同伴，未接入真实锁屏、登录或系统唤醒。"
     }
   ],
   "blockers": [
