@@ -12,6 +12,10 @@ $guest = @('-H','127.0.0.1','-P','5188','-s','emulator-5670')
 & $adb @guest shell wm size 1920x1080
 ```
 
+## 点选快捷键
+
+在下述工作台测试的命令中加入 `-e shortcutKeys true`，会在同一空白模拟器上构建未连接设备的快捷键编辑器。测试用原生控件依次点选空格与 Cmd、编辑现有 Ctrl + C、跨页选择右侧修饰键和 F12、向多步操作追加一组按键，并核对取消选中后的空值处理。成功时输出 `buttons=true`。添加 `-e render true` 可生成 `synthetic-workspace-picker-mac.png`、`synthetic-workspace-picker-win.png`、`synthetic-workspace-picker-right.png`。
+
 ## 工作台与会话旋转
 
 在下文的空白测试模拟器安装临时签名的应用与测试副本后，可检查独立的工作台页面。只使用内存中的合成证书、保留示例地址和测试身份。动作记录到回调，不向目标建立连接。工作台用测试窗口的密度和字体比例，不需要改动主机分辨率。

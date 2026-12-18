@@ -20,7 +20,7 @@ from windows.pc_client import FilePage, FileRoot, Location
 
 def widgets(parent, skip=None):
     for child in parent.winfo_children():
-        if child is not skip:
+        if child is not skip and not (isinstance(skip, tuple) and child in skip):
             yield child
             yield from widgets(child, skip)
 
@@ -64,7 +64,7 @@ def action_layout(viewer, screen, suffix):
                 action.window.geometry('%dx%d' % action.window.minsize())
             for index, name in enumerate(('combo', 'draft')):
                 action.select_tab(index)
-                validate(action.window, screen, skip=action.pages[1-index])
+                validate(action.window, screen, skip=tuple(page for i, page in enumerate(action.pages) if i != index))
                 field = action.draft if index else editor
                 assert field.winfo_height() >= 68, (screen, field.winfo_geometry())
                 if not minimum and suffix in ('', '-compact'):
@@ -124,7 +124,7 @@ def session_layout(hub, screen, suffix):
                 assert left[0]['text'].startswith('画面') and left[-2:] == [viewer.full_button, controls[0]]
                 assert (str(left[1]['state']) != 'disabled') == control
                 assert (str(left[2]['state']) != 'disabled') == control
-                assert any(c['text'] in ('组合与语音', '操作') for c in left) == control
+                assert any(c['text'] in ('快捷操作', '操作') for c in left) == control
                 file_button, = [c for c in left if c['text'].startswith('文件')]
                 assert file_button.instate(['disabled']) == (not control)
                 for c in left:

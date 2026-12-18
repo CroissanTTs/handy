@@ -2,7 +2,9 @@
 
 ## 在当前设备上运行
 
-Windows 在桌面的「组合与语音」里打开「组合操作」。Android 从 0.13 起在右上角展开「快捷键」，键盘上方也能横向滑到收藏。Mac 和 iPad 在当前连接的操作面板选择「组合」。收藏保存在本机。运行前先核对窗口里的目标电脑、接收权限和输入焦点，避免把密码等敏感信息保存在收藏中。
+Windows 和 Android 的「快捷操作」提供[点选键盘](release-0.15.0-rc.15.md)。例如在 Mac 布局点 Cmd、空格，可以把这组按键存成一个按钮。选中后再次点按可以取消，选另一个普通键会替换主键。快捷按钮保存在当前控制端，不会修改实体键盘设置。
+
+Windows 在桌面的「快捷操作」里打开「组合操作」。Android 从 0.13 起在右上角展开「快捷键」，键盘上方也能横向滑到收藏。Mac 和 iPad 在当前连接的操作面板选择「组合」。收藏保存在本机。运行前先核对窗口里的目标电脑、接收权限和输入焦点，避免把密码等敏感信息保存在收藏中。
 
 每行写一个步骤，也可以在界面里逐步添加。下面的示例会在当前输入框中选中全部内容，稍等片刻，再输入两行文字。示例会替换选中的文字，请在空白测试文档中试用。
 
@@ -26,7 +28,7 @@ Windows 在桌面的「组合与语音」里打开「组合操作」。Android �
 | Mac 或 iPad 控制 Mac | Command | Control | Command | Option |
 | Android 控制 Mac | Control | Control | Command | Option |
 
-Windows 连接 Mac 时默认开启 Ctrl 映射，组合面板可单独取消。Android 的 Mac 常用按钮和独立收藏默认用 Cmd 复制、粘贴和保存。需要明确发送 Mac 的 Command 时写 CMD+C，需要真正的 Control 时写 CONTROL+C，同时使用两者可写 CONTROL+CMD+S。映射之后不能有重复的键。
+手写组合和原有收藏中的 CTRL 仍遵循上表。Windows 连接 Mac 时默认开启 Ctrl 映射，组合面板可单独取消。Windows 点选键盘新建的左 Control 写作 CONTROL，左 Cmd 写作 CMD。两端可以用 RCTRL、RSHIFT、RALT、RWIN 指定右侧，对应的 Mac 名称还有 ROPTION 和 RCMD。Android 的 Mac 常用按钮和独立收藏默认用 Cmd 复制、粘贴和保存。需要明确发送 Mac 的 Command 时写 CMD+C，需要真正的 Control 时写 CONTROL+C，同时使用两者可写 CONTROL+CMD+S。映射之后不能有重复的键。
 
 支持字母 A–Z、数字 0–9、F1–F12、SHIFT、表中修饰键、LEFT、UP、RIGHT、DOWN、ENTER、ESC、TAB、SPACE、BACKSPACE、DELETE、HOME、END、PAGEUP 和 PAGEDOWN。INSERT 只适用于 Windows。Mac 接收端没有对应按键，当前组合会在第一步之前停止。Apple 的「纯文字输入」模式仅接受文字和等待。仅显示模式不能运行组合。
 

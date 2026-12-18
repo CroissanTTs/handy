@@ -263,12 +263,7 @@ def test_handoff_waits_for_actual_release_and_revalidates_the_pair(service, monk
         assert not receiver.pc_pairs.reviews()
 
 
-@pytest.mark.parametrize('split', [False, True])
-def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatch, split):
-    """Exercise the focused viewer, both TLS layouts and a synthetic receiver."""
-    from tests.test_pc_win_shortcuts import setup
-    host, _, _, _, inputs, *_ = service
-    setup_display(host)
+def advertise_mac(host, monkeypatch):
     send = host._write
 
     async def mac_ready(writer, lock, kind, value, *args, **kwargs):
@@ -277,6 +272,15 @@ def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatc
         return await send(writer, lock, kind, value, *args, **kwargs)
 
     monkeypatch.setattr(host, '_write', mac_ready)
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatch, split):
+    """Exercise the focused viewer, both TLS layouts and a synthetic receiver."""
+    from tests.test_pc_win_shortcuts import setup
+    host, _, _, _, inputs, *_ = service
+    setup_display(host)
+    advertise_mac(host, monkeypatch)
     desk = Desktop(approved(service), ack_on_paint=True, split=split)
     view, _, gate, api = setup()
     view.desktop = desk
@@ -294,10 +298,70 @@ def test_spotlight_reaches_the_synthetic_input_sink_in_order(service, monkeypatc
                     gate.dispatch()
                     expected.extend([dict(type='key', code=wire, down=down) for wire, down in
                                      ((win, True), (code, True), (code, False), (win, False))])
+            # Windows' normal key path uses scans. Exercise both E0 variants on
+            # the same two channels as Spotlight without involving a real OS.
+            for vk,scan in ((37,0x4b),(39,0x4d)):
+                for ext in (0,0x100):
+                    view.key(17,0x1d << 16,True)
+                    view.key(vk,(scan|ext)<<16,True)
+                    view.key(vk,((scan|ext)<<16)|(3<<30),False)
+                    view.key(17,(0x1d<<16)|(3<<30),False)
+                    expected.extend(dict(type='key',code=key,down=down) for key,down in
+                                    ((0x11d,True),(scan|0x180,True),(scan|0x180,False),(0x11d,False)))
             wait_for(lambda: inputs and len(inputs[0].events) >= len(expected))
             assert not view.controls.keys and inputs[0].events == expected
             assert not task.done()
         finally:
             gate.stop()
+            desk.cancel()
+        task.result(timeout=4)
+
+
+@pytest.mark.parametrize('split', [False, True])
+def test_favorite_buttons_over_tls_do_not_apply_physical_remapping(service, monkeypatch, split, tmp_path):
+    """Use the actual editor tokens, viewer and TLS send path, with a fake input sink."""
+    from tests.test_pc_multi_windows import pair_of_windows
+    from windows import pc_combo, pc_keymap as km
+    from windows.pc_actions import Actions
+
+    host, _, _, _, inputs, *_ = service
+    setup_display(host)
+    advertise_mac(host, monkeypatch)
+    desk = Desktop(approved(service), ack_on_paint=True, split=split)
+    _, viewer, other = pair_of_windows(tmp_path)
+    panel = Actions.__new__(Actions)
+    panel.viewer, panel.window, panel.note = viewer, Mock(master=viewer.window), Mock()
+    panel.closed, panel.page = False, 2
+    panel.shortcut = Mock()
+    panel.shortcut.get.return_value = True
+    focus = Mock()
+    focus.winfo_toplevel.return_value = panel.window
+    viewer.window.focus_get.return_value = focus
+    viewer.controls.set_mapping({km.LEFT_WIN: km.LEFT_SHIFT})
+    viewer.desktop = desk
+    panel.favorites = pc_combo.Favorites(tmp_path)
+    with ThreadPoolExecutor(1) as pool:
+        task = pool.submit(desk.run, configuration())
+        try:
+            assert desk.presented(desk.frames.get(timeout=5)[0])
+            assert desk.split_input == split and desk.receiver.platform == 'macos'
+            expected = []
+            for label, keys, codes in (
+                ('聚焦搜索', (km.LEFT_WIN,0x139), (91,32)),
+                ('向右切换', (km.RIGHT_WIN,0x10f), (92,9)),
+                ('标点', (km.RIGHT_CTRL,km.RIGHT_SHIFT,0x135), (0x19d,0x136,0x135)),
+                ('保留 Control', (km.LEFT_CTRL,0x11f), (17,83)),
+                ('左侧桌面', (km.LEFT_CTRL,0x1cb), (17,37)),
+                ('右侧桌面', (km.LEFT_CTRL,0x1cd), (17,39)),
+            ):
+                token = pc_combo.key_argument(keys, 'macos')
+                entries = panel.favorites.bind_shortcut(panel.favorites.read(), None, label, token)
+                panel.run_key(label, entries[label])
+                expected.extend(dict(type='key', code=code, down=down) for down in (True,False)
+                                for code in (codes if down else reversed(codes)))
+            wait_for(lambda: inputs and len(inputs[0].events) >= len(expected))
+            assert inputs[0].events == expected and not other.desktop._take_commands()
+            assert not task.done()
+        finally:
             desk.cancel()
         task.result(timeout=4)

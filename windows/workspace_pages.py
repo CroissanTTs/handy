@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from windows import pc_combo, visuals as v
+from windows import pc_combo, pc_keyboard, visuals as v
 from windows.look_editor import tool
 
 
@@ -38,9 +38,10 @@ class ActionsPage:
         self.book = pc_combo.Favorites(home.prefs.path.parent)
         self.items = {}
         header = home._heading(page, '快捷操作')
-        t.button(header, '新建组合', self.edit, 'Primary.TButton', 'plus', v.ON_ACCENT).pack(side='right')
+        t.button(header, '新建快捷键', self.edit_key, 'Primary.TButton', 'plus', v.ON_ACCENT).pack(side='right')
+        t.button(header, '新建组合', self.edit, 'Outline.TButton').pack(side='right', padx=u(8))
         self.hint = t.label(
-            page, '按顺序组合按键、文字和等待。进入远程桌面后，在「组合与语音」里执行。', 14, v.TEXT, v.BASE
+            page, '点选键盘，为一个按钮绑定一组按键。连接后，点击桌面上方的「快捷操作」即可使用。', 14, v.TEXT, v.BASE
         )
         self.hint.pack(fill='x', pady=(0, u(19)))
         self.hint.bind('<Configure>', lambda e: self.hint.configure(wraplength=max(30, e.width)))
@@ -67,7 +68,9 @@ class ActionsPage:
                 side='right', padx=u(8)
             )
             t.label(line, name, 15, v.INK, v.BASE, True, width=1).pack(fill='x')
-            t.label(line, preview(macro), 13, v.MUTED, v.BASE, width=1).pack(fill='x', pady=(u(2), 0))
+            arg = pc_combo.single_key(macro)
+            caption = pc_keyboard.format_key(arg, pc_keyboard.suggested_platform(arg)) if arg else preview(macro)
+            t.label(line, caption, 13, v.MUTED, v.BASE, width=1).pack(fill='x', pady=(u(2), 0))
             tk.Frame(self.list, height=1, bg=v.THIN).pack(fill='x')
 
     def remove(self, name):
@@ -81,7 +84,16 @@ class ActionsPage:
             self.hint.config(text=str(exc))
         self.refresh()
 
+    def edit_key(self, selected=None):
+        def saved(entries, name):
+            self.refresh()
+            self.hint.configure(text=f'已保存「{name}」。在远程桌面上方的「快捷操作」中点击即可发送。')
+
+        return pc_keyboard.edit_button(self.home.root, self.book, self.items.copy(), saved, original=selected)
+
     def edit(self, selected=None):
+        if selected is not None and pc_combo.single_key(self.items[selected]):
+            return self.edit_key(selected)
         t, u = self.home.theme, self.home.theme.u
         original = self.items.copy()
         w = tk.Toplevel(self.home.root)
@@ -94,7 +106,7 @@ class ActionsPage:
         if selected:
             name.insert(0, selected)
             name.configure(state='readonly')
-        t.label(w, '每行一步，例如 key CTRL+S、wait 100 或 text 你好。', 13, v.TEXT, v.BASE).pack(anchor='w')
+        t.label(w, '每行一步。可从键盘添加按键，也可输入「等待 100」或「文字 你好」。', 13, v.TEXT, v.BASE).pack(anchor='w')
         text = tk.Text(
             w,
             width=50,
@@ -131,6 +143,7 @@ class ActionsPage:
 
         bar = tk.Frame(w, bg=v.BASE)
         bar.pack(fill='x')
+        t.button(bar, '从键盘添加', lambda: pc_keyboard.insert_step(w, text), 'Outline.TButton').pack(side='left')
         t.button(bar, '保存', save, 'Primary.TButton').pack(side='right')
         t.button(bar, '取消', w.destroy, 'Outline.TButton').pack(side='right', padx=u(8))
         w.bind('<Escape>', lambda _: w.destroy())

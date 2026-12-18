@@ -428,14 +428,65 @@ final class HandyWorkspaceProbe {
         profileMenu();
         output.putBoolean("complete",true);
     }
+    private void openShortcut(boolean mac,String title,String source) throws Exception {
+        Class<?> type=Class.forName("com.limelight.control.ComboEditor");
+        java.lang.reflect.Constructor<?> ctor=type.getDeclaredConstructor(
+                Context.class,String.class,String.class,boolean.class);
+        ctor.setAccessible(true);
+        root=(ViewGroup)ctor.newInstance(context,title,source,mac);
+        measure();
+    }
+    private void tapKey(String label) throws Exception {
+        View keyboard=(View)HandyAppProbe.get(root,"keyboard");
+        View found=find((View)HandyAppProbe.get(keyboard,"rows"),label);
+        if(found==null)found=find(keyboard,label);
+        check(found!=null&&found.isClickable()&&found.isEnabled(),"key-"+label);
+        check(found.getWidth()>=22*scale-1&&found.getHeight()>=29*scale-1,"cap-"+label);
+        check(found.performClick(),"pick-"+label);
+        measure();
+    }
+    private void shortcuts() throws Exception {
+        openShortcut(true,"聚焦搜索","");
+        tapKey("空格");tapKey("左 Cmd");
+        check(find(root,"Cmd + 空格")!=null&&find(root,"左 Cmd").isSelected(),"preview-mac");
+        render("picker-mac");
+        check("key CMD+SPACE".equals(call(root,"source")),"single-key");
+        openShortcut(false,"","按键 CTRL+C");
+        tapKey("左 Shift");tapKey("S");
+        check(find(root,"Ctrl + Shift + S")!=null,"preview-win");
+        render("picker-win");
+        check("key CTRL+SHIFT+S".equals(call(root,"source"))&&
+                "Ctrl + Shift + S".equals(call(root,"label")),"replace-only");
+        openShortcut(true,"切换桌面","");
+        tapKey("常用");tapKey("Control + ←");
+        check("key CTRL+LEFT".equals(call(root,"source")),"mac-space-left");
+        openShortcut(true,"选中右侧按键","key CMD+S");
+        tapKey("清空");tapKey("切换为右侧修饰键");tapKey("右 Control");
+        tapKey("右 Cmd");tapKey("数字符号");tapKey("/");tapKey("功能键");tapKey("F12");
+        check(find(root,"Ins")==null,"no-mac-insert");
+        render("picker-right");
+        check("key RCTRL+RCMD+F12".equals(call(root,"source")),"side-page");
+        openShortcut(false,"两次操作","key CTRL+A\nwait 150");
+        tapKey("左 Ctrl");tapKey("C");
+        check("key CTRL+A\nwait 150\nkey CTRL+C".equals(call(root,"source")),"preserve-steps");
+        openShortcut(true,"","");
+        tapKey("Q");tapKey("Q");
+        check(call(root,"source")==null,"empty");
+        check(actions.isEmpty(),"no-network-actions");
+        output.putBoolean("buttons",true);
+    }
     void run() throws Exception {
+        boolean picker="true".equals(options.getString("shortcutKeys","false"));
         AtomicReference<Throwable> failure=new AtomicReference<>();
         lab.runOnMainSync(()->{try {create();}catch(Throwable e){failure.set(e);}});
-        if (failure.get()==null) {
+        if(picker&&failure.get()==null) {
+            lab.runOnMainSync(()->{try {shortcuts();}catch(Throwable e){failure.set(e);}});
+        }
+        if (!picker&&failure.get()==null) {
             android.os.SystemClock.sleep(380);
             lab.runOnMainSync(()->{try {fill();}catch(Throwable e){failure.set(e);}});
         }
-        if (failure.get()==null) {
+        if (!picker&&failure.get()==null) {
             // Allow the real asynchronous full illustration to replace its thumbnail.
             android.os.SystemClock.sleep(380);
             lab.runOnMainSync(()->{try {verify();}catch(Throwable e){failure.set(e);}});

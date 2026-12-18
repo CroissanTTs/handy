@@ -17,6 +17,8 @@ docs/collaboration/apple-temporary-57.patch
 docs/collaboration/mac-native-input.md
 docs/collaboration/mac-native-input.patch
 docs/collaboration/windows-apple-rc14.md
+docs/collaboration/windows-apple-spaces.md
+patches/apple-63-control-arrows.patch
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md
@@ -94,6 +96,7 @@ docs/release-0.15.0-rc.10.md
 docs/release-0.15.0-rc.11.md
 docs/release-0.15.0-rc.12.md
 docs/release-0.15.0-rc.13.md
+docs/release-0.15.0-rc.14.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -214,6 +217,7 @@ tests/java/PairingCompletionTest.java
 tests/java/PcIdentityTest.java
 tests/java/QrDecodeTest.java
 tests/java/RemoteCalibrationTest.java
+tests/java/ShortcutKeysTest.java
 tests/java/RtspDiagnosticsTest.java
 tests/java/ScrollJoystickTest.java
 tests/java/SessionTrafficTest.java
@@ -250,6 +254,7 @@ tests/pc_guest_emulator.py
 tests/pc_guest_window_smoke.py
 tests/pc_hub_smoke.py
 tests/pc_keymap_smoke.py
+tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_region_probe.py
 tests/pc_sessions_window_smoke.py
@@ -263,6 +268,7 @@ tests/temporary_roundtrip.py
 tests/test_adaptive_interop.py
 tests/test_android_file_browser.py
 tests/test_android_files.py
+tests/test_android_key_buttons.py
 tests/test_android_mobile_clipboard.py
 tests/test_android_mobile_sync.py
 tests/test_android_output_receipts.py
@@ -344,6 +350,7 @@ tests/test_pc_check_reader.py
 tests/test_pc_check_window.py
 tests/test_pc_clipboard_styled.py
 tests/test_pc_combo.py
+tests/test_pc_key_chords.py
 tests/test_pc_desktop_end.py
 tests/test_pc_display_phase.py
 tests/test_pc_display_switch.py
@@ -457,6 +464,7 @@ windows/pc_desktop.py
 windows/pc_fingerprint.py
 windows/pc_ime.py
 windows/pc_input_status.py
+windows/pc_keyboard.py
 windows/pc_keymap.py
 windows/pc_keymap_ui.py
 windows/pc_mouse_check.py

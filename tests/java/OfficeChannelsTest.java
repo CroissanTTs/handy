@@ -360,8 +360,8 @@ public final class OfficeChannelsTest {
                     media.take("text");c.sendMouseButtonDown((byte)1);
                     Map<String,Object> click=media.take("pointer_button");
                     check((Long)click.get("x")<800&&(Long)click.get("y")<400,"PC click outside actual desktop");
-                    int[] panelKeys={160,161,162,163,164,165,91,92,65,13,112};
-                    int[] macKeys={16,0x136,17,0x19d,18,0x1b8,91,92,65,13,112};
+                    int[] panelKeys={160,161,162,163,164,165,91,92,65,13,112,192,189,187,219,221,220,186,222,188,190,191};
+                    int[] macKeys={16,0x136,17,0x19d,18,0x1b8,91,92,65,13,112,0x129,0x10c,0x10d,0x11a,0x11b,0x12b,0x127,0x128,0x133,0x134,0x135};
                     for(int k=0;k<panelKeys.length;k++)for(int dir:new int[]{3,4}) {
                         c.sendKeyboardInput((short)(0x8000|panelKeys[k]),(byte)dir,(byte)0,(byte)0);
                         Map<String,Object> stroke=media.take("key");
@@ -877,6 +877,56 @@ public final class OfficeChannelsTest {
         side.json("{\"type\":\"ping\",\"fence\":\""+fence+"\"}");
         check(fence.equals(side.take("pong").get("fence")),"Lost input fence");
     }
+    /** Apple 62 sends a normal still frame. The host, not the client, owns the lock. */
+    private static void appleStaticWait(X509Certificate pin,String host) throws Exception {
+        Wire media=new Wire(host,532).splitCapable(),side=new Wire(host,533).splitCapable();
+        try(Session s=new Session(pin,media,side)) {
+            OfficeConnection c=s.connection;
+            openPcSplit(s,host,media,side,false);
+            media.json(splitReady("macos",PAUSE_CAPS));
+            side.take("pc_auth");side.json("{\"type\":\"input_ready\"}");await(s.bound,"No control binding");
+            s.manualPresentation=true;
+            media.state(true,32,16);
+            int n=0;
+            for(int cycle=0;cycle<2;cycle++) {
+                media.visual(++n);s.event("frame:"+n);c.acknowledgeFrame(n);
+                check(Long.valueOf(n).equals(media.take("ack").get("sequence")),"Missing Apple still ACK");
+                // Keep the scripted peer cadence shorter than the client's unsolicited
+                // one-second idle pong, so the two independent queues stay drained.
+                for(int tick=0;tick<32;tick++) {
+                    if(cycle==0&&"1".equals(System.getenv("HANDY_PROTECTED_SOAK")))Thread.sleep(500);
+                    media.ping();side.ping();
+                }
+                check(s.errors.get()==0&&s.opened.get()==2,"Still image lost a socket");
+                if(cycle==0) {
+                    check(c.setDisplayPaused(true),"Pause Apple wait");media.expectPause(true);
+                    media.visual(++n); // Already in flight. The sender must stop before its pause receipt.
+                    media.paused(true);s.event("true:"+c.displayEpoch());
+                    c.sendUtf8Text("background");media.ping();side.ping();
+                    check(c.setDisplayPaused(false),"Resume Apple wait");media.expectPause(false);
+                    resumeFence(side);media.paused(false);s.event("false:"+c.displayEpoch());
+                    media.state(true,32,16);media.visual(++n);s.event("frame:"+n);
+                    c.sendUtf8Text("before paint");side.ping();
+                    c.acknowledgeFrame(n);s.event("shown:"+c.displayEpoch());
+                    check(Long.valueOf(n).equals(media.take("ack").get("sequence")),"Wrong wait resume ACK");
+                }
+                // A still is indistinguishable from real content to the controller. The
+                // synthetic locked peer discards input until its fence and reset ACK.
+                check(c.offerText("discard"),"Unexpected local lock inference");
+                check("discard".equals(side.take("text").get("text")),"Missing pre-fence probe");
+                resumeFence(side);
+                media.state(true,32,16);media.visual(++n);s.event("frame:"+n);
+                c.acknowledgeFrame(n-1);media.ping();side.ping();
+                c.acknowledgeFrame(n);
+                check(Long.valueOf(n).equals(media.take("ack").get("sequence")),"Same-size reset lost");
+                check(c.offerText("after-"+cycle),"No input after reset");
+                check(("after-"+cycle).equals(side.take("text").get("text")),"Pre-reset input replayed");
+                media.ping();side.ping();
+            }
+            c.close();await(s.closed,"Local close ignored while waiting");
+            check(s.opened.get()==2&&s.errors.get()==0,"Manual close caused an error or reconnect");
+        }
+    }
     private static void pauseRoutes(X509Certificate pin,String host) throws Exception {
         for(String protocol:new String[]{"handy-mobile-60-pause-v1","handy-mobile-regions-pause-v1",
                 "handy-mobile-edit-pause-v1","handy-spatial-pause-v1","pc-v3","pc-view","pc-v4"}) {
@@ -1047,7 +1097,7 @@ public final class OfficeChannelsTest {
         split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);pcMedia(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
         mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);
         pauseRoutes(pin,host);pauseSplit(pin,host,true);pauseSplit(pin,host,false);
-        pauseGeometry(pin,host);pauseBoundaries(pin,host);
+        pauseGeometry(pin,host);pauseBoundaries(pin,host);appleStaticWait(pin,host);
         String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
         Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));
         check("files-v2".equals(files.get("codec"))&&files.size()==4,"Invalid file challenge shape");

@@ -1,5 +1,5 @@
 diff --git a/app/build.gradle b/app/build.gradle
-index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..8654877628524b46427024a2d7eebca5c523ec7a 100644
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..7cfe51f9673c8354eafb6c7f3e3cf3d9f8299a66 100644
 --- a/app/build.gradle
 +++ b/app/build.gradle
 @@ -1,9 +1,9 @@
@@ -20,8 +20,8 @@ index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..8654877628524b46427024a2d7eebca5
  
 -        versionName "12.2"
 -        versionCode = 315
-+        versionName "0.15.0-rc.7"
-+        versionCode = 46
++        versionName "0.15.0-rc.8"
++        versionCode = 47
  
          // Generate native debug symbols to allow Google Play to symbolicate our native crashes
          ndk.debugSymbolLevel = 'FULL'
@@ -3627,15 +3627,15 @@ index 0000000000000000000000000000000000000000..e1c5da3f541fddfcba6be4595d18fd6e
 +}
 diff --git a/app/src/main/java/com/limelight/control/ComboEditor.java b/app/src/main/java/com/limelight/control/ComboEditor.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..afcba4d36547046fbf4ee7b6717d215ea7d4cf70
+index 0000000000000000000000000000000000000000..7fbbf9fb1d0383ec4a0f782654dfac135eeb1e92
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ComboEditor.java
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,192 @@
 +package com.limelight.control;
 +
 +import com.limelight.ui.HandyUi;
 +
-+import android.app.Activity;
++import android.content.Context;
 +import android.text.InputType;
 +import android.text.TextUtils;
 +import android.view.Gravity;
@@ -3650,12 +3650,14 @@ index 0000000000000000000000000000000000000000..afcba4d36547046fbf4ee7b6717d215e
 +
 +/** Builds a local favorite. This view has no reference to an input sink. */
 +final class ComboEditor extends ScrollView {
-+    private final Activity activity;
++    private final Context activity;
 +    private final boolean macPeer;
 +    private final Macro.Draft draft;
 +    private final EditText name,value;
 +    private final TextView summary;
-+    private final LinearLayout fields,steps,presets;
++    private final ShortcutKeyboard keyboard;
++    private final LinearLayout fields,steps,presets,board,form,tools;
++    private boolean wide;
 +    private final Button add,discard;
 +    private final Button[] tabs=new Button[3];
 +    private int editing=-1;
@@ -3663,12 +3665,15 @@ index 0000000000000000000000000000000000000000..afcba4d36547046fbf4ee7b6717d215e
 +    private static final String[] TYPES={"key","text","wait"};
 +    private static final String[] LABELS={"按键","文字","等待"};
 +
-+    ComboEditor(Activity activity,String label,String source,boolean macPeer) {
++    ComboEditor(Context activity,String label,String source,boolean macPeer) {
 +        super(activity);setBackgroundColor(HandyUi.of(activity).menu);this.activity=activity;this.macPeer=macPeer;draft=new Macro.Draft(source);
-+        fields=column();fields.setPadding(dp(16),dp(4),dp(16),dp(8));
++        fields=column();fields.setPadding(dp(10),dp(4),dp(10),dp(8));
 +        setFillViewport(true);addView(fields);
-+        name=field("给组合起名，例如「复制并切换窗口」");name.setText(label);fields.addView(name);
-+        LinearLayout kinds=new LinearLayout(activity);fields.addView(kinds);
++        fields.setFocusableInTouchMode(true);fields.requestFocus();
++        board=column();fields.addView(board);
++        form=column();board.addView(form);
++        name=field("按钮名称（选填）");name.setText(label);form.addView(name);
++        LinearLayout kinds=new LinearLayout(activity);form.addView(kinds);
 +        for(int i=0;i<tabs.length;i++) {
 +            int type=i;
 +            tabs[i]=button(LABELS[i],()->{
@@ -3676,18 +3681,45 @@ index 0000000000000000000000000000000000000000..afcba4d36547046fbf4ee7b6717d215e
 +            });
 +            kinds.addView(tabs[i],new LinearLayout.LayoutParams(0,dp(48),1));
 +        }
++        value=field("");form.addView(value);
++        keyboard=new ShortcutKeyboard(activity,macPeer,value);board.addView(keyboard);
++        tools=column();fields.addView(tools);
 +        HorizontalScrollView choices=new HorizontalScrollView(activity);
-+        presets=new LinearLayout(activity);choices.addView(presets);fields.addView(choices);
-+        value=field("");fields.addView(value);
-+        LinearLayout operations=new LinearLayout(activity);fields.addView(operations);
++        presets=new LinearLayout(activity);choices.addView(presets);tools.addView(choices);
++        LinearLayout operations=new LinearLayout(activity);tools.addView(operations);
 +        add=button("添加步骤",()->{if(commit())post(()->fullScroll(FOCUS_DOWN));});
-+        discard=button("清空",this::reset);
++        discard=button("清空",()->{
++            if(editing==0&&draft.steps().size()==1)editStep(0);
++            else reset();
++        });
 +        operations.addView(add,new LinearLayout.LayoutParams(0,dp(48),2));
 +        operations.addView(discard,new LinearLayout.LayoutParams(0,dp(48),1));
 +        summary=new TextView(activity);summary.setTextSize(13);summary.setTextColor(HandyUi.of(activity).second);
 +        summary.setPadding(0,dp(10),0,dp(6));fields.addView(summary);
 +        steps=column();fields.addView(steps);
 +        reset();
++        if(draft.steps().size()==1&&"key".equals(draft.steps().get(0).command))editStep(0);
++        fields.requestFocus();
++    }
++    @Override protected void onMeasure(int widthSpec,int heightSpec) {
++        // Use the width actually offered by the dialog, including in multi-window.
++        int width=MeasureSpec.getSize(widthSpec);
++        boolean split="key".equals(command)&&width>=dp(500)&&
++                (width>=dp(680)||getResources().getConfiguration().screenHeightDp<480);
++        if(split!=wide) {
++            wide=split;
++            board.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
++            ((LinearLayout)tools.getParent()).removeView(tools);
++            if(wide)form.addView(tools);
++            else fields.addView(tools,1);
++        }
++        int side=wide?Math.min(dp(246),width/3):-1;
++        if(form.getLayoutParams().width!=side) {
++            form.setLayoutParams(new LinearLayout.LayoutParams(side,-2));
++            keyboard.setLayoutParams(new LinearLayout.LayoutParams(wide?0:-1,-2,wide?1:0));
++            form.setPadding(0,0,wide?dp(8):0,0);
++        }
++        super.onMeasure(widthSpec,heightSpec);
 +    }
 +    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
 +    private LinearLayout column(){LinearLayout c=new LinearLayout(activity);c.setOrientation(LinearLayout.VERTICAL);return c;}
@@ -3711,28 +3743,38 @@ index 0000000000000000000000000000000000000000..afcba4d36547046fbf4ee7b6717d215e
 +            tabs[i].setTextColor(selected?HandyUi.of(activity).accent:HandyUi.of(activity).muted);
 +            tabs[i].setText((selected?"✓ ":"")+LABELS[i]);
 +        }
++        boolean key="key".equals(type);
++        discard.setVisibility(key&&editing<0?GONE:VISIBLE);
++        name.setHint(key&&draft.steps().size()<=1?"按钮名称（选填）":"按钮名称");
++        keyboard.show(key);
 +        value.setError(null);value.setInputType("wait".equals(type)?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT);
 +        value.setHint("wait".equals(type)?"等待毫秒数":"text".equals(type)?"要输入的一行文字":
 +                macPeer?"Cmd 为指令键，例如 Cmd+Shift+S":"按键或组合键，例如 Ctrl+Shift+S");
 +        value.setText(content);value.setSelection(content.length());
 +        presets.removeAllViews();
-+        String[] options="key".equals(type)?new String[]{"CTRL+C","ALT+TAB","CTRL+V","CTRL+A","CTRL+S","CTRL+Z",
-+                "CTRL+SHIFT+S","WIN+D","ENTER","ESC","TAB","BACKSPACE","DELETE","SPACE","LEFT","RIGHT","UP","DOWN"}:
-+                "wait".equals(type)?new String[]{"100","200","500","1000","2000"}:new String[0];
-+        if(macPeer&&"key".equals(type))options=new String[]{"CMD+C","CMD+TAB","CMD+V","CMD+A","CMD+S","CMD+Z",
-+                "CMD+SHIFT+S","CMD+SPACE","CTRL+C","ENTER","ESC","TAB","BACKSPACE","DELETE","SPACE","LEFT","RIGHT","UP","DOWN"};
-+        ((View)presets.getParent()).setVisibility(options.length==0?GONE:VISIBLE);
-+        for(String option:options) {
-+            String label="wait".equals(type)?option+" 毫秒":macPeer&&option.equals("CTRL+C")?"Control+C":ChineseUi.keyLabel(option);
-+            presets.addView(button(label,()->{value.setText(option);value.setSelection(option.length());}));
++        ((View)presets.getParent()).setVisibility("wait".equals(type)?VISIBLE:GONE);
++        if("wait".equals(type))for(String option:new String[]{"100","200","500","1000","2000"}) {
++            presets.addView(button(option+" 毫秒",()->{value.setText(option);value.setSelection(option.length());}));
 +        }
 +    }
 +    private void reset() {
 +        editing=-1;select(command,"");add.setText("添加步骤");discard.setText("清空");render();
 +    }
 +    private boolean commit() {
-+        try {draft.put(editing,command,value.getText().toString());reset();return true;}
-+        catch(IllegalArgumentException error) {value.setError(error.getMessage());value.requestFocus();return false;}
++        try {
++            String arg=value.getText().toString();
++            if("key".equals(command)) {
++                if(arg.trim().isEmpty())throw new IllegalArgumentException("请先点选按键");
++                ShortcutKeys.validate(arg,macPeer);
++            }
++            draft.put(editing,command,arg);reset();return true;
++        } catch(IllegalArgumentException error) {showError(error.getMessage());return false;}
++    }
++    private void editStep(int index) {
++        Macro.Step item=draft.steps().get(index);
++        editing=index;select(item.command,item.value);
++        add.setText(draft.steps().size()==1?"添加后续步骤":"更新第 "+(index+1)+" 步");
++        discard.setText(draft.steps().size()==1?"还原":"取消");
 +    }
 +    private void render() {
 +        steps.removeAllViews();
@@ -3740,13 +3782,10 @@ index 0000000000000000000000000000000000000000..afcba4d36547046fbf4ee7b6717d215e
 +        for(int i=0;i<count;i++) {
 +            int index=i;Macro.Step item=draft.steps().get(i);String title;
 +            if("wait".equals(item.command)) {delay+=Long.parseLong(item.value);title="等待 "+item.value+" 毫秒";}
-+            else if("key".equals(item.command))title="按键 "+item.value;
++            else if("key".equals(item.command))title=ShortcutKeys.label(item.value,macPeer);
 +            else title="输入 "+item.value;
 +            LinearLayout row=new LinearLayout(activity);row.setGravity(Gravity.CENTER_VERTICAL);
-+            Button label=button((i+1)+". "+title,()->{
-+                editing=index;select(item.command,item.value);add.setText("更新第 "+(index+1)+" 步");
-+                discard.setText("取消编辑");post(()->fullScroll(FOCUS_UP));
-+            });
++            Button label=button((i+1)+". "+title,()->{editStep(index);post(()->fullScroll(FOCUS_UP));});
 +            label.setMaxLines(2);label.setEllipsize(TextUtils.TruncateAt.END);
 +            label.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
 +            row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
@@ -3759,20 +3798,30 @@ index 0000000000000000000000000000000000000000..afcba4d36547046fbf4ee7b6717d215e
 +            for(Button b:new Button[]{up,down,remove})row.addView(b,new LinearLayout.LayoutParams(dp(48),dp(48)));
 +            steps.addView(row);
 +        }
-+        summary.setText(count==0?"添加按键、文字或等待。保存后可在控制面板一键执行。":
++        summary.setText(count==0?"直接保存即可。名称留空时，使用所选按键命名。":
++                count==1?"当前步骤 · 保存后生效":
 +                count+" / 100 步 · 累计等待 "+delay+" 毫秒\n点步骤可修改，箭头调整顺序。");
 +    }
 +    void addActions(LinearLayout row){fields.addView(row);}
 +    String label(){return name.getText().toString().trim();}
 +    String source() {
-+        if(label().isEmpty()||label().length()>40) {
-+            name.setError("组合名称须为 1–40 个字符");name.requestFocus();return null;
-+        }
 +        if((editing>=0||value.length()>0)&&!commit())return null;
-+        if(draft.steps().isEmpty()) {value.setError("请先添加步骤");value.requestFocus();return null;}
++        if(draft.steps().isEmpty()) {showError("请先点选按键或添加步骤");return null;}
++        if(label().isEmpty()&&draft.steps().size()==1&&"key".equals(draft.steps().get(0).command)) {
++            name.setText(ShortcutKeys.label(draft.steps().get(0).value,macPeer));
++        }
++        if(label().isEmpty()||label().length()>40) {
++            name.setError("按钮名称须为 1–40 个字符");name.requestFocus();return null;
++        }
++        try {
++            for(Macro.Step step:draft.steps())if("key".equals(step.command))ShortcutKeys.validate(step.value,macPeer);
++        } catch(IllegalArgumentException invalid) {showError(invalid.getMessage());return null;}
 +        return draft.source();
 +    }
-+    void showError(String message){value.setError(message);value.requestFocus();}
++    void showError(String message){
++        if("key".equals(command)) {keyboard.error(message);post(()->fullScroll(FOCUS_UP));}
++        else {value.setError(message);value.requestFocus();}
++    }
 +}
 diff --git a/app/src/main/java/com/limelight/control/ComboLibrary.java b/app/src/main/java/com/limelight/control/ComboLibrary.java
 new file mode 100644
@@ -4063,7 +4112,7 @@ index 0000000000000000000000000000000000000000..f643edbb0403dd39965ad3d31cff4f2d
 +}
 diff --git a/app/src/main/java/com/limelight/control/ControlPanel.java b/app/src/main/java/com/limelight/control/ControlPanel.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..f35cf13595704e0c48154d01ac66893c56d1251e
+index 0000000000000000000000000000000000000000..d78f2a6f29bad1e5f414c6a3990894f2d407891a
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/ControlPanel.java
 @@ -0,0 +1,984 @@
@@ -4253,7 +4302,7 @@ index 0000000000000000000000000000000000000000..f35cf13595704e0c48154d01ac66893c
 +        }
 +        customRow=row(2);
 +        LinearLayout extras=row(2);
-+        createCombo=add(extras,"组合操作",()->edit(-1),false);
++        createCombo=add(extras,"新建快捷键",()->edit(-1),false);
 +        createCombo.setTextColor(HandyUi.of(activity).accent);
 +        add(extras,"编辑收藏",this::chooseFavorite,false);
 +        add(extras,"编辑配置",this::jsonDialog,false);
@@ -4983,7 +5032,7 @@ index 0000000000000000000000000000000000000000..f35cf13595704e0c48154d01ac66893c
 +        customRow.removeAllViews();dock.clearFavorites();
 +        TextView heading=new TextView(activity);heading.setText("收藏");heading.setTextColor(HandyUi.of(activity).accent);
 +        heading.setPadding(dp(8),0,dp(8),0);customRow.setGravity(Gravity.CENTER_VERTICAL);customRow.addView(heading);
-+        if(actions.length()==0)add(customRow,"新建组合",()->edit(-1),false);
++        if(actions.length()==0)add(customRow,"新建快捷键",()->edit(-1),false);
 +        for (int i = 0; i < actions.length(); i++) {
 +            final int index = i; JSONObject item = actions.optJSONObject(i); if (item == null) continue;
 +            Button b = add(customRow, item.optString("label"), () -> {
@@ -5000,7 +5049,7 @@ index 0000000000000000000000000000000000000000..f35cf13595704e0c48154d01ac66893c
 +    private void chooseFavorite() {
 +        cancel();
 +        if(actions.length()==0){edit(-1);return;}
-+        String[] labels=new String[actions.length()+1];labels[0]="＋ 新建组合";
++        String[] labels=new String[actions.length()+1];labels[0]="＋ 新建快捷键";
 +        for(int i=0;i<actions.length();i++)labels[i+1]=actions.optJSONObject(i).optString("label");
 +        dialog=new AlertDialog.Builder(activity).setTitle("组合操作").setItems(labels,(d,i)->{
 +            d.dismiss();edit(i-1);
@@ -5022,7 +5071,7 @@ index 0000000000000000000000000000000000000000..f35cf13595704e0c48154d01ac66893c
 +            });
 +            operations.addView(remove);editor.addActions(operations);
 +        }
-+        AlertDialog own=new AlertDialog.Builder(activity).setTitle("组合操作").setView(editor)
++        AlertDialog own=new AlertDialog.Builder(activity).setTitle(index<0?"新建快捷键":"编辑快捷操作").setView(editor)
 +                .setNegativeButton("取消",null).setPositiveButton(index<0?"保存到收藏":"保存修改",null).create();
 +        dialog=own;
 +        own.setOnShowListener(ignored->own.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -15851,10 +15900,10 @@ index 0000000000000000000000000000000000000000..160644b8d2f7247b4a7c274db23715b7
 +}
 diff --git a/app/src/main/java/com/limelight/control/OfficeConnection.java b/app/src/main/java/com/limelight/control/OfficeConnection.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..ba235df14673049416ee30ebee481ede4895e15e
+index 0000000000000000000000000000000000000000..828b38117701d83396f8b70a01571c81d5c93614
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/OfficeConnection.java
-@@ -0,0 +1,1131 @@
+@@ -0,0 +1,1136 @@
 +package com.limelight.control;
 +
 +import android.content.Context;
@@ -16874,6 +16923,11 @@ index 0000000000000000000000000000000000000000..ba235df14673049416ee30ebee481ede
 +            case 163:return 0x19d; // right Control
 +            case 164:return 18;    // Option
 +            case 165:return 0x1b8; // right Option
++            // Windows OEM punctuation has no layout-independent plain VK on Mac.
++            case 192:return 0x129; case 189:return 0x10c; case 187:return 0x10d;
++            case 219:return 0x11a; case 221:return 0x11b; case 220:return 0x12b;
++            case 186:return 0x127; case 222:return 0x128; case 188:return 0x133;
++            case 190:return 0x134; case 191:return 0x135;
 +            case 45:throw new IllegalArgumentException("Mac 不支持 Insert，请先修改组合操作");
 +            default:return vk;
 +        }
@@ -20140,10 +20194,10 @@ index 0000000000000000000000000000000000000000..f55b765a51ad7baa4cd22d34faf0904c
 +}
 diff --git a/app/src/main/java/com/limelight/control/PanelInput.java b/app/src/main/java/com/limelight/control/PanelInput.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..d728b6bd3f6e225191016826dc7a56c39512a380
+index 0000000000000000000000000000000000000000..389b62180e8d03df5e0bd43fbc588e5da34fb9e6
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/PanelInput.java
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,138 @@
 +package com.limelight.control;
 +import java.util.*;
 +import java.util.concurrent.*;
@@ -20164,13 +20218,27 @@ index 0000000000000000000000000000000000000000..d728b6bd3f6e225191016826dc7a56c3
 +    public synchronized void setReady(boolean ready) { if (!ready) cancel(); this.ready = ready && !closed; }
 +    public static String switchApplication(boolean mac){return mac?"CMD+TAB":"ALT+TAB";}
 +    public static String systemAction(boolean mac){return mac?"CMD+SPACE":"WIN+D";}
-+    private static int modifier(int key) { return key == 160 ? 1 : key == 162 ? 2 : key == 164 ? 4 : key == 91 ? 8 : 0; }
++    static int modifier(int key) {
++        switch(key) {
++            case 160: case 161: return 1;
++            case 162: case 163: return 2;
++            case 164: case 165: return 4;
++            case 91: case 92: return 8;
++            default: return 0;
++        }
++    }
 +    private int modifiers() { int value = 0; for (int key : held) value |= modifier(key); return value; }
 +    static int key(String name) {
 +        switch (name) {
 +            case "SHIFT": return 160; case "CTRL": case "CONTROL": return 162;
 +            case "ALT": case "OPTION": return 164;
 +            case "WIN": case "META": case "CMD": case "COMMAND": return 91;
++            case "RSHIFT": return 161; case "RCTRL": return 163;
++            case "RALT": case "ROPTION": return 165; case "RWIN": case "RCMD": return 92;
++            case "GRAVE": return 192; case "MINUS": return 189; case "EQUAL": return 187;
++            case "LBRACKET": return 219; case "RBRACKET": return 221; case "BACKSLASH": return 220;
++            case "SEMICOLON": return 186; case "QUOTE": return 222; case "COMMA": return 188;
++            case "DOT": return 190; case "SLASH": return 191;
 +            case "LEFT": return 37; case "UP": return 38; case "RIGHT": return 39; case "DOWN": return 40;
 +            case "ENTER": return 13; case "ESC": return 27; case "TAB": return 9; case "SPACE": return 32;
 +            case "BACKSPACE": return 8; case "DELETE": return 46; case "HOME": return 36; case "END": return 35;
@@ -20194,7 +20262,8 @@ index 0000000000000000000000000000000000000000..d728b6bd3f6e225191016826dc7a56c3
 +    }
 +    private void down(int code) { if (held.add(code)) sink.key(code, true, modifiers()); }
 +    private void up(int code) { if (held.remove(code)) sink.key(code, false, modifiers()); }
-+    private int[] checkedKeys(String value) {
++    private int[] checkedKeys(String value) {return checkedKeys(value,macPeer);}
++    static int[] checkedKeys(String value,boolean macPeer) {
 +        int[] keys=combo(value);
 +        if(macPeer)for(int code:keys)if(code==45)
 +            throw new IllegalArgumentException("Mac 不支持 Insert，请先修改组合操作");
@@ -20227,6 +20296,12 @@ index 0000000000000000000000000000000000000000..d728b6bd3f6e225191016826dc7a56c3
 +    }
 +    public synchronized void run(final Macro macro) {
 +        cancel(); if (!ready || closed) return;
++        // Like the built-in buttons, a single chord completes in this call. Two quick
++        // clicks cannot cancel each other while waiting for the macro worker.
++        if(macro.steps.size()==1&&"key".equals(macro.steps.get(0).command)) {
++            tapKeys(checkedKeys(macro.steps.get(0).value));
++            return;
++        }
 +        if(macPeer)for(Macro.Step step:macro.steps)if(step.command.equals("key"))checkedKeys(step.value);
 +        final long token = generation;
 +        running = runner.submit(() -> {
@@ -21893,6 +21968,304 @@ index 0000000000000000000000000000000000000000..34be95e4399024dd9d80d672593533a1
 +        String[] units={"B","KB","MB","GB","TB","PB"}; int unit=0;
 +        while (value>=1000 && unit<units.length-1) { value/=1000; unit++; }
 +        return String.format(Locale.ROOT,unit==0?"%.0f %s":"%.1f %s",value,units[unit]);
++    }
++}
+diff --git a/app/src/main/java/com/limelight/control/ShortcutKeyboard.java b/app/src/main/java/com/limelight/control/ShortcutKeyboard.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..c97c4e8f69bc44d0953089e782f07f18ed319a92
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/ShortcutKeyboard.java
+@@ -0,0 +1,177 @@
++package com.limelight.control;
++
++import android.content.Context;
++import android.text.Editable;
++import android.text.TextWatcher;
++import android.view.Gravity;
++import android.view.inputmethod.InputMethodManager;
++import android.widget.Button;
++import android.widget.EditText;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import com.limelight.ui.HandyUi;
++
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++/** Keyboard for authoring one favorite, with no input connection to the peer. */
++final class ShortcutKeyboard extends LinearLayout {
++    private final HandyUi ui;
++    private final boolean mac;
++    private final EditText field;
++    private final TextView preview;
++    private final Button type;
++    private final LinearLayout rows;
++    private final Map<String,Button> keys=new LinkedHashMap<>();
++    private final Map<String,Button> shortcuts=new LinkedHashMap<>();
++    private final int height;
++    private boolean right;
++    private int page;
++
++    ShortcutKeyboard(Context activity,boolean mac,EditText field) {
++        super(activity);
++        this.mac=mac;
++        this.field=field;
++        ui=HandyUi.of(activity);
++        setOrientation(VERTICAL);
++        setFocusableInTouchMode(true);
++        height=dp(getResources().getConfiguration().screenHeightDp<480?34:43);
++        LinearLayout top=row(this);
++        preview=new TextView(activity);
++        preview.setGravity(Gravity.CENTER_VERTICAL);
++        preview.setTextSize(14);
++        preview.setPadding(dp(4),0,0,0);
++        top.addView(preview,new LayoutParams(0,-2,1));
++        type=button(top,"手输",0,()->{
++            boolean manual=field.getVisibility()!=VISIBLE;
++            manual(manual);
++            if(manual){field.requestFocus();field.setSelection(field.length());}
++            else focusKeyboard();
++        });
++        button(top,"清空",0,()->setChord(""));
++        rows=new LinearLayout(activity);
++        rows.setOrientation(VERTICAL);
++        addView(rows);
++        field.addTextChangedListener(new TextWatcher() {
++            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
++            public void onTextChanged(CharSequence s,int start,int before,int count){}
++            public void afterTextChanged(Editable s){if(getVisibility()==VISIBLE)refresh();}
++        });
++        build();
++    }
++
++    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
++    private LinearLayout row(LinearLayout parent) {
++        LinearLayout line=new LinearLayout(getContext());
++        line.setGravity(Gravity.CENTER);
++        parent.addView(line,new LayoutParams(-1,-2));
++        return line;
++    }
++    private void paint(Button b,boolean chosen,boolean key) {
++        ui.paint(b,chosen?HandyUi.CHOSEN:key?HandyUi.NORMAL:HandyUi.QUIET);
++        b.setSelected(chosen);
++        b.setTextSize(key&&b.getText().length()<=1?15:12);
++        b.setPadding(0,0,0,0);
++    }
++    private Button button(LinearLayout line,String label,float weight,Runnable action) {
++        Button b=new Button(getContext());
++        b.setText(label);
++        paint(b,false,false);
++        b.setOnClickListener(v->action.run());
++        LayoutParams params=new LayoutParams(weight==0?dp(46):0,height-dp(4),weight);
++        params.setMargins(dp(1),dp(2),dp(1),dp(2));
++        line.addView(b,params);
++        return b;
++    }
++
++    private void build() {
++        rows.removeAllViews();
++        keys.clear();shortcuts.clear();
++        LinearLayout sections=row(rows);
++        for(int i=0;i<=ShortcutKeys.PAGES.length;i++) {
++            int index=i;
++            String title=i==ShortcutKeys.PAGES.length?"常用":ShortcutKeys.PAGES[i];
++            Button b=button(sections,title,1,()->{focusKeyboard();page=index;build();});
++            paint(b,page==i,false);
++        }
++        LinearLayout mods=row(rows);
++        Button side=button(mods,right?"右侧 ⇄":"左侧 ⇄",1,()->{focusKeyboard();right=!right;build();});
++        side.setContentDescription(right?"切换为左侧修饰键":"切换为右侧修饰键");
++        side.setTextColor(ui.accent);
++        for(String token:ShortcutKeys.modifiers(mac,right))cap(mods,token);
++        boolean common=page==ShortcutKeys.PAGES.length;
++        for(String[] names:common?ShortcutKeys.common(mac):ShortcutKeys.rows(page,mac)) {
++            LinearLayout line=row(rows);
++            for(String token:names) {
++                if(common) {
++                    Button b=button(line,ShortcutKeys.label(token,mac),1,()->setChord(token));
++                    paint(b,false,true);
++                    shortcuts.put(token,b);
++                } else cap(line,token);
++            }
++        }
++        refresh();
++    }
++    private void cap(LinearLayout line,String token) {
++        int code=PanelInput.key(token);
++        float weight=code==32?2.2f:code==8?1.65f:mac&&PanelInput.modifier(code)!=0&&code>=162?1.3f:1;
++        Button b=button(line,ShortcutKeys.cap(token,mac),weight,()->{
++            try {setChord(ShortcutKeys.pick(field.getText().toString(),token));}
++            catch(IllegalArgumentException invalid) {error(invalid.getMessage());}
++        });
++        paint(b,false,true);
++        b.setContentDescription((PanelInput.modifier(code)!=0?(right?"右 ":"左 "):"")+b.getText());
++        keys.put(token,b);
++    }
++    private void focusKeyboard() {
++        requestFocus();
++        InputMethodManager ime=(InputMethodManager)getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
++        if(ime!=null&&getWindowToken()!=null)ime.hideSoftInputFromWindow(getWindowToken(),0);
++    }
++    private void manual(boolean on) {
++        field.setVisibility(on?VISIBLE:GONE);
++        type.setText(on?"收起":"手输");
++    }
++    void show(boolean on) {
++        setVisibility(on?VISIBLE:GONE);
++        manual(false);
++        if(on)refresh();
++        else field.setVisibility(VISIBLE);
++    }
++    void setChord(String chord) {
++        focusKeyboard();
++        field.setError(null);
++        field.setText(chord);
++        field.setSelection(chord.length());
++    }
++    void error(String message) {
++        preview.setTextColor(ui.red);
++        preview.setText(message);
++        preview.announceForAccessibility(message);
++    }
++    private void refresh() {
++        String value=field.getText().toString().trim();
++        int[] selected={};
++        try {
++            if(!value.isEmpty())selected=ShortcutKeys.validate(value,mac);
++            preview.setTextColor(value.isEmpty()?ui.second:ui.accent);
++            preview.setText(value.isEmpty()?"点选按键，再点取消":ShortcutKeys.label(value,mac));
++        } catch(IllegalArgumentException invalid) {
++            preview.setTextColor(ui.red);
++            preview.setText(invalid.getMessage());
++        }
++        for(Map.Entry<String,Button> shortcut:shortcuts.entrySet()) {
++            boolean active=java.util.Arrays.equals(selected,PanelInput.combo(shortcut.getKey()));
++            Button b=shortcut.getValue();
++            if(b.isSelected()!=active)paint(b,active,true);
++        }
++        for(Map.Entry<String,Button> key:keys.entrySet()) {
++            int vk=PanelInput.key(key.getKey());
++            boolean active=false;
++            for(int code:selected)if(code==vk){active=true;break;}
++            Button b=key.getValue();
++            if(b.isSelected()!=active)paint(b,active,true);
++        }
++    }
++}
+diff --git a/app/src/main/java/com/limelight/control/ShortcutKeys.java b/app/src/main/java/com/limelight/control/ShortcutKeys.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d267d24332e3a4dc1696079415835e002a5f0ca
+--- /dev/null
++++ b/app/src/main/java/com/limelight/control/ShortcutKeys.java
+@@ -0,0 +1,109 @@
++package com.limelight.control;
++
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++/** Literal outgoing keys. Nothing in the picker observes or modifies the local keyboard. */
++final class ShortcutKeys {
++    private ShortcutKeys() {}
++    static final String[] PAGES={"字母","数字符号","功能键"};
++    static String[][] common(boolean mac) {
++        return mac?new String[][]{
++                {"CMD+C","CMD+V","CMD+A"},{"CMD+S","CMD+Z","CMD+TAB"},
++                {"CMD+SPACE"},{"CTRL+LEFT","CTRL+RIGHT"}}:
++                new String[][]{{"CTRL+C","CTRL+V","CTRL+A"},{"CTRL+S","CTRL+Z","ALT+TAB"},
++                        {"WIN+D","WIN+E"},{"WIN+SHIFT+S","CTRL+SHIFT+ESC"}};
++    }
++    static String[][] rows(int page,boolean mac) {
++        switch(page) {
++            case 0:return new String[][]{
++                {"Q","W","E","R","T","Y","U","I","O","P"},
++                {"A","S","D","F","G","H","J","K","L"},
++                {"Z","X","C","V","B","N","M","BACKSPACE"},
++                {"ESC","TAB","SPACE","ENTER"}};
++            case 1:return new String[][]{
++                {"1","2","3","4","5","6","7","8","9","0"},
++                {"GRAVE","MINUS","EQUAL","LBRACKET","RBRACKET","BACKSLASH"},
++                {"SEMICOLON","QUOTE","COMMA","DOT","SLASH"},
++                {"ESC","TAB","SPACE","ENTER"}};
++            case 2:return new String[][]{
++                {"F1","F2","F3","F4","F5","F6"},
++                {"F7","F8","F9","F10","F11","F12"},
++                {"HOME","END","PAGEUP","PAGEDOWN","DELETE"},
++                mac?new String[]{"LEFT","UP","DOWN","RIGHT"}:
++                        new String[]{"INSERT","LEFT","UP","DOWN","RIGHT"}};
++            default:throw new IllegalArgumentException("键盘页不存在");
++        }
++    }
++    static String[] modifiers(boolean mac,boolean right) {
++        if(mac)return right?new String[]{"RCTRL","ROPTION","RSHIFT","RCMD"}:
++                new String[]{"CTRL","OPTION","SHIFT","CMD"};
++        return right?new String[]{"RCTRL","RSHIFT","RALT","RWIN"}:
++                new String[]{"CTRL","SHIFT","ALT","WIN"};
++    }
++
++    static int[] validate(String chord,boolean mac) {return PanelInput.checkedKeys(chord,mac);}
++
++    static String pick(String raw,String key) {
++        String chord=raw.trim().toUpperCase(Locale.ROOT);
++        int target=PanelInput.key(key);
++        List<String> mods=new ArrayList<>();
++        String main=null;
++        boolean removed=false;
++        if(!chord.isEmpty()) {
++            int[] codes=PanelInput.combo(chord);
++            String[] names=chord.split("\\+");
++            for(int i=0;i<codes.length;i++) {
++                if(codes[i]==target)removed=true;
++                else if(PanelInput.modifier(codes[i])!=0)mods.add(names[i]);
++                else main=names[i];
++            }
++        }
++        if(!removed) {
++            if(PanelInput.modifier(target)!=0)mods.add(key);
++            else main=key;
++        }
++        if(main!=null)mods.add(main);
++        StringBuilder result=new StringBuilder();
++        for(String part:mods) {
++            if(result.length()>0)result.append('+');
++            result.append(part);
++        }
++        if(result.length()!=0)PanelInput.combo(result.toString());
++        return result.toString();
++    }
++
++    static String cap(String key,boolean mac) {
++        switch(PanelInput.key(key)) {
++            case 91:case 92:return mac?"Cmd":"Win";
++            case 160:case 161:return "Shift";
++            case 162:case 163:return mac?"Control":"Ctrl";
++            case 164:case 165:return mac?"Option":"Alt";
++            case 8:return "退格"; case 9:return "Tab"; case 13:return "回车";
++            case 27:return "Esc"; case 32:return "空格"; case 45:return "Ins";
++            case 33:return "上页"; case 34:return "下页"; case 35:return "End";
++            case 36:return "Home"; case 46:return "删除";
++            case 37:return "←"; case 38:return "↑"; case 39:return "→"; case 40:return "↓";
++            case 192:return "`"; case 189:return "-"; case 187:return "=";
++            case 219:return "["; case 221:return "]"; case 220:return "\\";
++            case 186:return ";"; case 222:return "'"; case 188:return ",";
++            case 190:return "."; case 191:return "/";
++            default:return key;
++        }
++    }
++
++    static String label(String chord,boolean mac) {
++        if(chord.trim().isEmpty())return "";
++        int[] codes=PanelInput.combo(chord);
++        String[] names=chord.trim().toUpperCase(Locale.ROOT).split("\\+");
++        StringBuilder result=new StringBuilder();
++        for(int i=0;i<codes.length;i++) {
++            if(i>0)result.append(" + ");
++            int code=codes[i];
++            if(code==92||code==161||code==163||code==165)result.append("右 ");
++            result.append(cap(names[i],mac));
++        }
++        return result.toString();
 +    }
 +}
 diff --git a/app/src/main/java/com/limelight/control/SpatialVideoLayer.java b/app/src/main/java/com/limelight/control/SpatialVideoLayer.java
@@ -26514,10 +26887,10 @@ index 0000000000000000000000000000000000000000..42cfb79cbe1fefe7b9852082cf28b33b
 +}
 diff --git a/app/src/main/java/com/limelight/control/WorkspaceTools.java b/app/src/main/java/com/limelight/control/WorkspaceTools.java
 new file mode 100644
-index 0000000000000000000000000000000000000000..a1fc7d784fba3d3206023dfc5f7c1906a3f92707
+index 0000000000000000000000000000000000000000..2d63aefa62dcf937b2a998a02c4e44315070ac52
 --- /dev/null
 +++ b/app/src/main/java/com/limelight/control/WorkspaceTools.java
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,282 @@
 +package com.limelight.control;
 +
 +import android.app.Activity;
@@ -26722,18 +27095,20 @@ index 0000000000000000000000000000000000000000..a1fc7d784fba3d3206023dfc5f7c1906
 +        }
 +        page.addView(platform,ui.box(tablet?360:FILL,WRAP));
 +        note("在这里编辑，连接后从「快捷键」执行。两种系统的收藏分别保存。");
-+        title("我的组合");
++        title("我的快捷操作");
 +        try {
 +            JSONArray items=ComboLibrary.read(context,mac);
 +            for (int i=0;i<items.length();i++) {
 +                int index=i;
 +                JSONObject item=items.getJSONObject(i);
-+                String[] lines=item.getString("macro").split("\n");
-+                option("command",item.getString("label"),lines.length+" 个步骤",
++                Macro macro=Macro.parse(item.getString("macro"));
++                String detail=macro.steps.size()==1&&"key".equals(macro.steps.get(0).command)
++                        ?ShortcutKeys.label(macro.steps.get(0).value,mac):macro.steps.size()+" 个步骤";
++                option("command",item.getString("label"),detail,
 +                        ()->edit(items,index));
 +            }
 +            ui.gap(page,10);
-+            page.addView(ui.action("plus","新建组合",PRIMARY,()->edit(items,-1)),
++            page.addView(ui.action("plus","新建快捷键",PRIMARY,()->edit(items,-1)),
 +                    ui.box(tablet?172:FILL,48));
 +        } catch (JSONException | IllegalArgumentException invalid) {
 +            note("收藏格式无法读取，请在连接后的控制面板中检查导入配置。");
@@ -26766,7 +27141,7 @@ index 0000000000000000000000000000000000000000..a1fc7d784fba3d3206023dfc5f7c1906
 +        JSONObject value=items.optJSONObject(index);
 +        ComboEditor editor=new ComboEditor((Activity)context,value==null?"":value.optString("label"),
 +                value==null?"":value.optString("macro"),mac);
-+        AlertDialog.Builder b=ui.dialog().setTitle(value==null?"新建组合":"编辑组合")
++        AlertDialog.Builder b=ui.dialog().setTitle(value==null?"新建快捷键":"编辑快捷操作")
 +                .setView(editor).setNegativeButton("取消",null).setPositiveButton("保存",null);
 +        if(value!=null)b.setNeutralButton("删除",null);
 +        AlertDialog dialog=b.show();

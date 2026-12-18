@@ -98,8 +98,20 @@ class Controls:
             self.release()
             self.mapping = result
 
-    def wire_code(self, vk, params):
+    def _source_key(self, vk, params):
         code = physical_key(vk, params)
+        if self.platform == 'macos' and 37 <= vk <= 40 and code not in self.mapping:
+            # Some Windows input sources omit E0 on navigation keys. Sending the
+            # bare scan would turn Left/Right into unmapped keypad 4/6 on Mac.
+            # Normalize both edges before tracking holds. Leave real VK_NUMPADn
+            # and deliberately assigned keypad positions alone.
+            arrow = km.canonical(vk)
+            if code == (arrow & ~0x80):
+                return arrow
+        return code
+
+    def wire_code(self, vk, params):
+        code = self._source_key(vk, params)
         return self.mapping.get(km.canonical(code), code)
 
     def exit_held(self):
@@ -138,7 +150,7 @@ class Controls:
     def key(self, vk, params, down, *, with_system=False):
         if not self.accepts(vk):
             return
-        source = km.canonical(physical_key(vk, params))
+        source = km.canonical(self._source_key(vk, params))
         if not down:
             if source not in self._pressed:
                 return

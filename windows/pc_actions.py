@@ -3,9 +3,11 @@ import queue
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from windows import pc_combo, voice_input
+from windows import pc_combo, pc_keyboard, voice_input, visuals as v
+from windows.look_editor import tool
 from windows.host_ui import DARK, LINE, TINT
-from windows.pc_ui import BG, CARD, MINT, MUTED, TEXT, _section, _theme, button, panel, row, scroll_when_needed
+from windows.pc_ui import (BG, CARD, MINT, MUTED, TEXT, _section, _theme, button,
+                           dialog_geometry, panel, row, scroll_when_needed)
 
 
 def open_actions(viewer):
@@ -41,18 +43,21 @@ class Actions:
         self.closed = False
         self._timers = {}
         self.recorder = None
-        self.window, box = panel(viewer.window, '组合与语音  ·  ' + viewer.display_name, layout='actions')
+        self.window, box = panel(viewer.window, '快捷操作  ·  ' + viewer.display_name, layout='actions')
         theme = self.theme = _theme(self.window)
+        self.full_size = dialog_geometry(self.window.winfo_screenwidth(), self.window.winfo_screenheight(),
+                                         theme.scale)
         self.window.transient(viewer.window)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         self.window.bind('<Escape>', self.escape)
         self.window.bind('<Destroy>', self.destroyed, add='+')
         self.window.bind('<FocusOut>', self.focus_out, add='+')
         header = row(box)
-        self.tabs = [button(header, label, lambda n=i: self.select_tab(n)) for i, label in
-                     enumerate(('组合操作', '批量输出与语音'))]
+        self.tabs = [None]*3
+        for i, label in ((2, '快捷键'), (0, '组合操作'), (1, '文字与语音')):
+            self.tabs[i] = button(header, label, lambda n=i: self.select_tab(n))
         self.target = theme.label(header, '当前电脑   ' + viewer.display_name, 13, MINT, BG,
-                                  wraplength=theme.u(350))
+                                  wraplength=theme.u(288))
         self.target.pack(side='right')
         self.note = tk.StringVar(self.window)
         status = row(box, (theme.u(12), 0))
@@ -66,8 +71,9 @@ class Actions:
         self.player = pc_combo.Player(self.schedule_step, self.ready, self.send, self.note.set)
         self.combo_page(self.pages[0])
         self.voice_page(self.pages[1])
-        self.select_tab(0)
+        self.quick_page(self.pages[2])
         self.reload()
+        self.select_tab(2)
         self.window.focus_set()
         self._timers['poll'] = self.window.after(80, self.poll)
 
@@ -82,8 +88,127 @@ class Actions:
 
     def refresh_title(self):
         name = self.viewer.display_name
-        self.window.title(f'组合与语音  ·  {name}  ·  Handy')
+        self.window.title(f'快捷操作  ·  {name}  ·  Handy')
         self.target.configure(text='当前电脑   ' + name)
+
+    @property
+    def key_platform(self):
+        return 'macos' if self.viewer.desktop.receiver.platform == 'macos' else 'windows'
+
+    def quick_page(self, parent):
+        t, u = self.theme, self.theme.u
+        head = row(parent)
+        t.label(head, '我的快捷键', 18, TEXT, BG, True).pack(side='left')
+        button(head, '新建快捷键', self.edit_key, side='right', style='Primary.TButton')
+        button(head, '刷新', self.reload_keys, side='right', style='Outline.TButton')
+        self.tiles = tk.Frame(parent, bg=BG)
+        self.tiles.pack(fill='both', expand=True, pady=(u(10), 0))
+        self.buttons, self.key_presets, self.start = {}, {}, 0
+        for column in range(3):
+            self.tiles.grid_columnconfigure(column, weight=1, uniform='key')
+        self.paging = tk.Frame(parent, bg=BG)
+        self.page_number = t.label(self.paging, '', 13, MUTED, BG)
+        self.page_number.pack(side='left')
+        self.next_group = button(self.paging, '下一页', lambda: self.group(9), side='right')
+        self.prev_group = button(self.paging, '上一页', lambda: self.group(-9), side='right')
+
+    def group(self, offset):
+        self.start = max(0, self.start+offset)
+        self.render_keys()
+
+    def reload_keys(self):
+        try:
+            self.key_presets = self.favorites.read()
+        except (ValueError, OSError, RecursionError):
+            self.note.set('无法读取本机快捷键，未更改收藏')
+            self.key_presets = {}
+        else:
+            self.refresh_recipes(self.key_presets)
+        self.render_keys()
+
+    def refresh_recipes(self, entries):
+        """Show edits in both tabs without overwriting an unsaved multi-step draft."""
+        if entries == self.presets:
+            return
+        selected = self.saved.curselection()
+        name = self.saved.get(selected[0]) if selected else None
+        title, source = self.title.get(), self.source.get('1.0','end-1c')
+        if name is not None and title == name and self.presets.get(name) == source:
+            self.list_presets(entries, name)
+        elif not title and not source and not self.presets:
+            self.list_presets(entries)
+
+    def render_keys(self):
+        t, u = self.theme, self.theme.u
+        for child in self.tiles.winfo_children():
+            child.destroy()
+        self.buttons.clear()
+        self.paging.pack_forget()
+        platform = self.key_platform
+        rows = [(name, src) for name, src in self.key_presets.items() if pc_combo.single_key(src)]
+        self.start = min(self.start, max(0, (len(rows)-1)//9 * 9))
+        if self.page == 2:
+            # Give a short keypad just enough room, keeping the remote
+            # desktop visible. The multi-step editor still has its full size.
+            count = min(3, max(1, (len(rows)+2)//3))
+            width = min(self.full_size[0], u(799))
+            height = min(self.full_size[1], u(218 + 82*count + 48*(len(rows) > 9)))
+            self.window.minsize(min(width, u(684)), height)
+            self.window.geometry(f'{width}x{height}')
+        if not rows:
+            t.label(self.tiles, '还没有快捷键，点击右上角添加。', 14, MUTED, BG).grid(
+                row=0, column=0, columnspan=3, pady=u(30))
+        if len(rows) > 9:
+            self.paging.pack(fill='x')
+            self.page_number.configure(text=f'第 {self.start//9+1} / {(len(rows)+8)//9} 页')
+            self.prev_group.state(['!disabled' if self.start else 'disabled'])
+            self.next_group.state(['!disabled' if self.start+9 < len(rows) else 'disabled'])
+        for i, (name, source) in enumerate(rows[self.start:self.start+9]):
+            try:
+                shortcut = pc_keyboard.format_key(pc_combo.single_key(source), platform, self.shortcut.get())
+            except ValueError:
+                shortcut = None
+            card = ttk.Frame(self.tiles, style='Panel.TFrame', padding=(u(8), u(6)))
+            card.grid(row=i//3, column=i%3, sticky='ew', padx=u(4), pady=u(4))
+            body = tk.Frame(card, bg=CARD)
+            body.pack(fill='both', expand=True)
+            edit = tool(body, t, 'pencil-line', '编辑快捷键', lambda n=name: self.edit_key(n), panel=True)
+            edit.pack(side='right')
+            title = name if len(name) <= 11 else name[:10]+'…'
+            cap = tk.Button(body, text=title+'\n'+(shortcut or '当前布局不支持'), bg=CARD, fg=TEXT,
+                            font=t.font(14), cursor='hand2', relief='flat', anchor='w', justify='left',
+                            activeforeground=MINT, activebackground=v.HOVER, disabledforeground=v.MUTED,
+                            width=1, padx=u(8), pady=u(5), bd=0, highlightthickness=1,
+                            highlightbackground=CARD, highlightcolor=MINT,
+                            command=lambda n=name, s=source: self.run_key(n, s))
+            cap.pack(side='left', fill='both', expand=True)
+            if not shortcut:
+                cap.configure(state='disabled', cursor='')
+            details = name+'   ·   '+(shortcut or '当前布局不支持')
+            cap.bind('<Enter>', lambda _, hint=details: self.note.set(hint))
+            cap.bind('<FocusIn>', lambda _, hint=details: self.note.set(hint))
+            self.buttons[name] = cap
+
+    def edit_key(self, name=None):
+        self.stop()
+        def saved(entries, label):
+            self.key_presets = entries
+            self.refresh_recipes(entries)
+            buttons = [n for n, s in entries.items() if pc_combo.single_key(s)]
+            self.start = buttons.index(label)//9*9
+            self.render_keys()
+            self.note.set('已保存到本机，点击按钮可发送')
+        try:
+            return pc_keyboard.edit_button(
+                self.window, self.favorites, self.key_presets.copy(), saved, original=name,
+                platform=self.key_platform, map_ctrl=self.shortcut.get())
+        except ValueError as exc:
+            self.note.set(str(exc)+'，可在首页「快捷操作」编辑')
+
+    def choose_step(self):
+        self.stop()
+        return pc_keyboard.insert_step(self.window, self.source, platform=self.key_platform,
+                                       preflight=self.compile_recipe)
 
     def combo_page(self, parent):
         t = self.theme
@@ -113,8 +238,9 @@ class Actions:
             tk.Checkbutton(right, text='将 CTRL 映射为 ⌘    CONTROL 和 CMD 保持原键',
                            variable=self.shortcut, selectcolor=BG, bg=BG, fg=TEXT, font=t.font(13),
                            activebackground=BG, activeforeground=MINT).pack(anchor='w', pady=(t.u(8), 0))
-        t.label(right, '每行一步。可直接编辑，也可在下方添加按键、文字和等待。',
-                13, MUTED, BG).pack(fill='x', pady=(t.u(8), 0))
+        embed = row(right, (t.u(8), 0))
+        button(embed, '从键盘添加', self.choose_step, style='Outline.TButton')
+        t.label(embed, '每行一步，也可添加文字和等待。', 13, MUTED, BG).pack(side='left')
         self.source = editor(right)
         tools = row(right)
         self.kind = ttk.Combobox(tools, values=['按键', '文字', '等待'], state='readonly', width=6)
@@ -159,11 +285,20 @@ class Actions:
 
     def select_tab(self,index):
         self.stop()
+        if getattr(self, 'page', None) == 2 and index != 2:
+            width, height, min_w, min_h = self.full_size
+            self.window.minsize(min_w, min_h)
+            self.window.geometry(f'{width}x{height}')
+        self.page = index
         for i,page in enumerate(self.pages):
             page.pack_forget()
             self.tabs[i].configure(style='Selected.TButton' if i==index else 'Tab.TButton')
         self.pages[index].pack(fill='both',expand=True,pady=(18,0))
-        self.note.set('双击收藏可运行。请勿保存密码等敏感文字。' if index==0 else '离开本窗口将取消尚未完成的录音及识别。')
+        self.note.set(('双击收藏可运行。请勿保存密码等敏感文字。',
+                       '离开本窗口将取消尚未完成的录音及识别。',
+                       '单击按钮发送一次，铅笔图标用于编辑。')[index])
+        if index == 2:
+            self.reload_keys()
 
     def reload(self):
         try:
@@ -246,6 +381,28 @@ class Actions:
             return
         self.source.insert('end',addition)
         self.source.see('end')
+
+    def run_key(self, name, source):
+        # A displayed button is bound to that exact recipe and that viewer.
+        # Recheck after another editor could have replaced its contents.
+        if self.page != 2 or not self.ready():
+            self.note.set('请先确认当前画面已就绪，并开启远端键盘')
+            return
+        try:
+            if not pc_combo.single_key(source) or self.favorites.read().get(name) != source:
+                self.note.set('快捷键已更改，请刷新后再试')
+                return
+            (step,) = self.compile_recipe(source)
+        except ValueError as exc:
+            self.note.set(str(exc))
+            return
+        except (OSError, RecursionError):
+            self.note.set('无法读取快捷键，未发送')
+            return
+        if self.send(step.events):
+            self.note.set('已发送「' + name + '」')
+        else:
+            self.note.set('目标电脑暂时无法接收，未发送')
 
     def run_selected(self, event):
         index = self.saved.nearest(event.y)

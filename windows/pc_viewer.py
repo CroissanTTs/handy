@@ -30,6 +30,7 @@ MAC_SHORTCUTS = (
     ('粘贴    ⌘ V', (91, 86)), ('撤销    ⌘ Z', (91, 90)),
     ('保存    ⌘ S', (91, 83)), ('切换应用    ⌘ Tab', (91, 9)),
     ('聚焦搜索    ⌘ 空格', (91, 32)), ('切换输入法    Control 空格', (17, 32)),
+    ('左侧桌面    Control + ←', (17, 37)), ('右侧桌面    Control + →', (17, 39)),
     ('关闭窗口    ⌘ W', (91, 87)), ('切换全屏    Control ⌘ F', (17, 91, 70)),
 )
 
@@ -282,7 +283,7 @@ class Viewer:
         clip.add_separator()
         clip.add_command(label='取消传输', command=self.cancel_clip)
         if self.interactive:
-            header.button('组合与语音', self.open_actions, short='操作')
+            header.button('快捷操作', self.open_actions, short='操作')
         file_button = header.button('文件传输', self.open_files, short='文件')
         self.computers = header.menu('电脑')
         self.computers.configure(postcommand=self.computer_menu)

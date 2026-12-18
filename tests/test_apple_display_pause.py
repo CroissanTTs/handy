@@ -151,3 +151,93 @@ def test_apple_59_input_round_trip_happens_before_desktop_confirmation(tmp_path)
 
     main.duplex, side.duplex = desktop, independent
     desk.run(configuration('office'))
+
+
+def test_apple_still_and_two_same_size_resets_do_not_replay_controls(tmp_path):
+    """Apple 62 lock wait is a normal picture. Only the receiver knows it is locked."""
+    import os
+    import queue
+    import time
+
+    peer = Peer(tmp_path, 'synthetic.invalid')
+    desk = Desktop(peer, ack_on_paint=True)
+    main, side = Channel(nullcontext()), Channel(MagicMock())
+    main.codec, main.nonce, side.codec = 'adaptive-v4', 'test', 'input-v1'
+    main.send = lambda config: None
+    main.receive = lambda *_: dict(type='ready', codec=main.codec, platform='macos', tile=64,
+                                   capabilities=['input', 'input-v1', 'display-pause-v1'])
+    peer.connect = MagicMock(return_value=main)
+    peer.connect_input = MagicMock(return_value=side)
+    pending, replies = queue.Queue(), queue.Queue()
+
+    def independent(take, cancelled, *args, **kwargs):
+        while not cancelled.is_set():
+            try:
+                packet = pending.get(timeout=.1)
+            except queue.Empty:
+                continue
+            yield b'J', packet
+            replies.put(take())
+
+    def echo(*prior, fence=None):
+        token = {'fence': fence} if fence else {}
+        pending.put(dict(type='ping', **token))
+        assert replies.get(timeout=3) == [*prior, dict(type='pong', **token)]
+
+    def paint(take, seq):
+        assert desk.frames.get(timeout=3)[0] == seq
+        assert not desk.presented(seq-1) and desk.presented(seq)
+        assert take() == [dict(type='ack', sequence=seq)]
+
+    def desktop(take, *args, **kwargs):
+        seq = 80
+        yield b'J', STATE
+        for cycle in range(2):
+            seq += 1
+            yield b'F', tiles(seq, 'gray')
+            paint(take, seq)
+            for _ in range(16):
+                if not cycle and os.environ.get('HANDY_PROTECTED_SOAK') == '1':
+                    time.sleep(1)
+                yield b'J', dict(type='ping')
+                assert take() == [dict(type='pong')]
+                echo()
+                assert not peer.cancelled.is_set()
+            if not cycle:
+                desk.set_foreground(False)
+                assert take() == [PAUSE]
+                seq += 1
+                yield b'F', tiles(seq, 'gray')  # frame already in flight
+                yield b'J', PAUSED
+                desk.send(KEY)
+                echo()
+                assert desk.frames.empty() and not take()
+                desk.set_foreground(True)
+                assert take() == [RESUME]
+                echo(fence='81C0876C-836F-4C20-AC21-31FE704BB0B1')
+                yield b'J', RESUMED
+                yield b'J', STATE
+                seq += 1
+                yield b'F', tiles(seq, 'gray')
+                desk.send(KEY)
+                echo()
+                paint(take, seq)
+            # The receiving Mac drops this probe before accepting the fresh base.
+            # Check that it is before the fence and never appears afterwards.
+            discarded = dict(type='text', text='discard')
+            desk.send(discarded)
+            echo(discarded, fence=f'81C0876C-836F-4C20-AC21-31FE704BB0C{cycle}')
+            yield b'J', STATE
+            seq += 1
+            yield b'F', tiles(seq, 'navy')
+            paint(take, seq)
+            after = dict(type='text', text=f'after-{cycle}')
+            desk.send(after)
+            echo(after)
+        desk.cancel()
+
+    main.duplex, side.duplex = desktop, independent
+    desk.run(configuration('office'))
+    peer.connect.assert_called_once()
+    peer.connect_input.assert_called_once()
+    assert peer.cancelled.is_set()

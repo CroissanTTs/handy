@@ -9,7 +9,7 @@ import zlib
 
 from PIL import Image
 
-from windows import device_profiles
+from windows import device_profiles, pc_keymap
 from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
@@ -610,10 +610,13 @@ class Desktop:
                     return False
             elif event['type'] == 'key':
                 code = event['code']
-                if not 1 <= code <= 254:
+                # The visual keyboard also offers physical positions (e.g.
+                # right Ctrl, punctuation and keypad Enter). They must be
+                # named keys supported by this particular destination.
+                if not 1 <= code <= 254 and code not in pc_keymap.key_names(self.receiver.platform):
                     return False
                 if event['down']:
-                    if code in held:
+                    if any(pc_keymap.canonical(code) == pc_keymap.canonical(k) for k in held):
                         return False
                     held.append(code)
                 elif not held or held.pop() != code:

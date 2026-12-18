@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import re
 import threading
 
+from windows import pc_keymap as km
 from windows.office_input import validate_input
 from windows.pc_client import Channel, PeerError
 from windows.pc_pairing import read_map, write_map
@@ -16,6 +17,54 @@ KEYS = {
     'TAB':9, 'SPACE':32, 'BACKSPACE':8, 'DELETE':46, 'HOME':36, 'END':35,
     'PAGEUP':33, 'PAGEDOWN':34, 'INSERT':45,
 }
+# Existing recipes retain virtual codes. New names use the same physical
+# positions as the keyboard editor where the old syntax lacked precision.
+KEYS.update({
+    'RCTRL': km.RIGHT_CTRL, 'RSHIFT': km.RIGHT_SHIFT, 'RALT': km.RIGHT_ALT,
+    'ROPTION': km.RIGHT_ALT, 'RWIN': km.RIGHT_WIN, 'RCMD': km.RIGHT_WIN,
+    'GRAVE': 0x129, 'MINUS': 0x10c, 'EQUAL': 0x10d, 'LBRACKET': 0x11a, 'RBRACKET': 0x11b,
+    'BACKSLASH': 0x12b, 'SEMICOLON': 0x127, 'QUOTE': 0x128, 'COMMA': 0x133,
+    'DOT': 0x134, 'SLASH': 0x135, 'CAPSLOCK': 0x13a, 'MENU': 0x1dd, 'SCROLLLOCK': 0x146,
+    'PAUSE': 0x13, 'PRINTSCREEN': 0x2c, 'NUMLOCK': 0x1c5, 'NUMENTER': 0x19c, 'NUMDIV': 0x1b5,
+    'NUMMUL': 0x137, 'NUMMINUS': 0x14a, 'NUMPLUS': 0x14e, 'NUMDOT': 0x153,
+    **{'NUM'+label[-1]: code for code, label in km.key_names('windows').items()
+       if label.startswith('数字键盘 ') and label[-1].isdigit()},
+})
+_POSITION_NAMES = {km.canonical(code): name for name, code in KEYS.items()}
+_POSITION_NAMES.update({km.LEFT_CTRL: 'CONTROL', km.LEFT_ALT: 'ALT', km.RIGHT_ALT: 'RALT',
+                        km.LEFT_WIN: 'WIN', km.RIGHT_WIN: 'RWIN'})
+_MAC_NAMES = {**_POSITION_NAMES, km.LEFT_CTRL: 'CONTROL', km.LEFT_WIN: 'CMD', km.RIGHT_WIN: 'RCMD',
+              km.LEFT_ALT: 'OPTION', km.RIGHT_ALT: 'ROPTION'}
+
+
+def key_argument(selected, platform):
+    """Serialize a visual selection without changing the legacy CTRL preference."""
+    if platform not in km.PLATFORMS or not selected or len(selected) > 5:
+        raise ValueError('请选择 1 到 5 个按键')
+    names = _MAC_NAMES if platform == 'macos' else _POSITION_NAMES
+    try:
+        value = '+'.join(names[k] for k in selected)
+    except (KeyError, TypeError):
+        raise ValueError('键盘上没有此键') from None
+    chord(value, mac=platform == 'macos')
+    return value
+
+
+def single_key(source):
+    """Only a lone key step can be shown as a one-click shortcut."""
+    lines = [line for line in source.replace('\r\n', '\n').split('\n') if line.strip()]
+    if len(lines) == 1:
+        name, _, keys = lines[0].partition(' ')
+        if name.lower() in ('key', '按键') and keys.strip():
+            return keys.strip()
+    return None
+
+
+def key_positions(value, platform, map_ctrl=True):
+    events = chord(value, mac=platform == 'macos', map_ctrl=map_ctrl)
+    return tuple(km.canonical(e['code']) for e in events if e['down'])
+
+
 PRESETS = (
     ('保存','key CTRL+S'),
     ('撤销','key CTRL+Z'),
@@ -45,12 +94,17 @@ def chord(value, *, mac=False, map_ctrl=True):
         codes = [keys[key] for key in value.strip().upper().split('+')]
     except KeyError:
         raise ValueError('无法识别按键，请使用 CTRL+S 等格式') from None
-    if len(codes) != len(set(codes)):
+    positions = [km.canonical(code) for code in codes]
+    if len(positions) != len(set(positions)):
         raise _DuplicateKey('映射后的按键不能重复，请检查目标设备的修饰键设置')
-    if not 1 <= len(codes) <= 5 or any(code not in (16,17,18,91) for code in codes[:-1]):
+    if not 1 <= len(codes) <= 5 or any(code not in km.MODIFIERS for code in positions[:-1]):
         raise ValueError('组合键最多 5 个，修饰键在前，不能重复')
-    if mac and 45 in codes:
-        raise ValueError('Mac 不支持 Insert 键')
+    if mac:
+        supported = km.key_names('macos')
+        for code in positions:
+            if code not in supported:
+                name = km.key_names('windows')[code]
+                raise ValueError(f'Mac 不支持 {name} 键')
     return tuple(dict(type='key',code=code,down=down) for down in (True,False)
                  for code in (codes if down else reversed(codes)))
 
@@ -139,16 +193,30 @@ class Favorites:
                 self.check(key,value)
             return entries
 
-    def change(self, previous, name, macro):
+    def bind_shortcut(self, previous, original, name, argument):
+        """Save one button in the existing book. No text, wait or script expansion."""
+        if not isinstance(argument, str) or not argument.strip() or '\n' in argument or '\r' in argument:
+            raise ValueError('请选择一组按键')
+        if original is not None and not single_key(previous.get(original, '')):
+            raise ValueError('请从组合操作编辑多步内容')
+        name = name.strip()
+        if name != original and name in previous:
+            raise ValueError('已有同名快捷操作，请更换名称')
+        return self.change(previous, name, '按键 ' + argument.strip(), original=original)
+
+    def change(self, previous, name, macro, *, original=None):
         name = name.strip()
         with _LOCK:
             entries = self.read()
-            if entries.get(name) != previous.get(name):
+            if (entries.get(name) != previous.get(name) or
+                    (original is not None and entries.get(original) != previous.get(original))):
                 raise ValueError('另一窗口已更改这个组合，请刷新收藏后重试')
             if macro is None:
                 entries.pop(name,None)
             else:
                 self.check(name,macro)
+                if original is not None and original != name:
+                    entries = {name if k == original else k: v for k, v in entries.items()}
                 entries[name] = macro
                 if len(entries)>48:
                     raise ValueError('最多保存 48 组操作')

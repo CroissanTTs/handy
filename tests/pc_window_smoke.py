@@ -403,7 +403,7 @@ def main():
         assert 'Mac' in viewer.window.title() and peer.address in first.window.title()
         def action_buttons(session):
             return [item for item in session.toolbar.winfo_children()
-                    if isinstance(item, ttk.Button) and item['text'] in ('组合与语音', '操作')]
+                    if isinstance(item, ttk.Button) and item['text'] in ('快捷操作', '操作')]
 
         action_button, = action_buttons(first)
         assert action_button.instate(['!disabled'])

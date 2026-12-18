@@ -21,7 +21,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.14'
+BUILD = '0.15.0-rc.15'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -234,6 +234,8 @@ class Theme:
                                 options[key] = replacement[old]
                 if options:
                     widget.configure(**options)
+                if isinstance(widget, tk.Canvas):
+                    widget.event_generate('<<HandyPaletteChanged>>', when='tail')
             for child in widget.winfo_children():
                 recolor(child)
 

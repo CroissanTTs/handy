@@ -221,3 +221,40 @@ def test_keymap_does_not_cascade_and_ignores_bad_other_platform(tmp_path):
     assert db.read('macos') == {0x19d: 92} and not db.read('windows')
     db.path.write_text(json.dumps(dict(version=True, macos=[[0x19d, 92]])), 'utf8')
     assert not db.read('macos')
+
+
+@pytest.mark.parametrize('vk,scan', [(37,0x4b),(39,0x4d),(38,0x48),(40,0x50)])
+@pytest.mark.parametrize('extended,release_extended', [(False,False),(True,True),(False,True),(True,False)])
+def test_mac_navigation_with_control_is_not_an_unknown_keypad_key(vk, scan, extended, release_extended):
+    v, seen = canvas()
+    v.cross_keys = True
+    v.key(17,0x1d << 16,True)
+    v.key(vk,(scan << 16) | (extended << 24),True)
+    v.key(vk,(scan << 16) | (release_extended << 24) | (3 << 30),False)
+    v.key(17,(0x1d << 16) | (3 << 30),False)
+    assert seen == [(0x11d,True),(0x180|scan,True),(0x180|scan,False),(0x11d,False)]
+    assert not v.controls.keys and not v.events.qsize()
+
+
+def test_control_arrow_normalization_respects_explicit_keys_and_windows_numpad():
+    for target,vk,mapping,expected in (
+        ('macos',37,{0x1cb:0x1cd},0x1cd),
+        ('macos',37,{0x14b:0x10f},0x10f),
+        ('macos',100,{},0x14b),  # actual digit on the keypad
+        ('windows',37,{},0x14b),
+        ('windows',100,{},0x14b),
+    ):
+        v, seen = canvas(target, mapping)
+        v.key(vk, 0x4b << 16, True)
+        v.key(vk, 0x4b << 16, False)
+        assert seen == [(expected,True),(expected,False)]
+
+
+def test_mac_spaces_menu_uses_literal_control_even_when_physical_ctrl_maps_to_command():
+    from windows.pc_viewer import MAC_SHORTCUTS
+    from windows import pc_combo
+    for suffix,arrow in (('LEFT',37),('RIGHT',39)):
+        assert (17,arrow) in dict(MAC_SHORTCUTS).values()
+        assert pc_combo.chord('CONTROL+'+suffix,mac=True) == (
+            dict(type='key',code=17,down=True),dict(type='key',code=arrow,down=True),
+            dict(type='key',code=arrow,down=False),dict(type='key',code=17,down=False))

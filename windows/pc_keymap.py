@@ -36,7 +36,7 @@ _NORMAL = {
 }
 # Additional Windows keys can be used as sources on any keyboard. Offer only
 # keys understood by the Mac receiver as destinations when controlling a Mac.
-_WINDOWS = {0x1d2: 'Insert', 0x13a: 'Caps Lock', 0x146: 'Scroll Lock',
+_WINDOWS = {0x1d2: 'Insert', 0x13a: 'Caps Lock', 0x146: 'Scroll Lock', 0x1c5: 'Num Lock',
             0x1dd: '菜单键', 0x2c: 'Print Screen', 0x13: 'Pause',
             0x147: '数字键盘 7', 0x148: '数字键盘 8', 0x149: '数字键盘 9',
             0x14b: '数字键盘 4', 0x14c: '数字键盘 5', 0x14d: '数字键盘 6',
@@ -50,7 +50,7 @@ _VIRTUAL = {
     162: LEFT_CTRL, 163: RIGHT_CTRL, 164: LEFT_ALT, 165: RIGHT_ALT,
     8: 0x10e, 9: 0x10f, 13: 0x11c, 27: 0x101, 32: 0x139, 33: 0x1c9, 34: 0x1d1,
     35: 0x1cf, 36: 0x1c7, 37: 0x1cb, 38: 0x1c8, 39: 0x1cd, 40: 0x1d0,
-    45: 0x1d2, 46: 0x1d3,
+    45: 0x1d2, 46: 0x1d3, 144: 0x1c5,
 }
 _LOCK = threading.RLock()
 
