@@ -152,7 +152,7 @@ function platform(windows){
   $(family+'Left').firstElementChild.textContent='左 '+name
   $(family+'Right').firstElementChild.textContent='右 '+name
  }
- $('hint').textContent=(windows?'Windows 可能会拦截 Win 键。':'Windows RC 8 原版控制 Mac 时会过滤 Win 键。')+'这里只显示浏览器收到的事件，未收到的键请另用系统工具核对。'
+ $('hint').textContent=(windows?'Windows 可能会拦截 Win 键。':'Windows RC 9 控制 Mac 默认将 Win 传为 ⌘，RC 8 会过滤 Win 键。')+'这里只显示浏览器收到的事件，未收到的键请另用系统工具核对。'
 }
 $('mac').onclick=()=>platform(false)
 $('windows').onclick=()=>platform(true)

@@ -2,6 +2,14 @@
 
 W-002 revision 1 的离线入口是 [四段 Mac 合成会话](apple-pc-v3-sessions.json) 和 [Windows 回放测试](../../tests/test_apple_interop_fixture.py)。样例由真实的 Swift MacReceiver 和 Windows Python Peer 在 Mac 回环网络中生成，使用一次性测试身份、合成画面和模拟输入。仅供协议验证。
 
+## 构建 58 和 Windows RC 9
+
+- 常用设备按物理位置映射，保留左右 Ctrl、Shift、Alt / ⌥ 和 Win / ⌘。自定义映射只在控制端应用一次。[双向检查](../collaboration/apple-windows-controls.md)列出具体键码、验证范围和实机步骤。RC 9 已识别 `reason=host_locked`。未收到该字段时，沿用原有忙碌提示。
+- 仅在验签通过后识别 `Handy Apple Guest`、`Handy Windows Guest`、`Handy Android Guest`。这三类主动访客不提供长期批准。标签仅用于收窄范围和选择兼容的回包格式。机主决定、设备签名、通道与时限校验始终有效。
+- 临时批准对以上三类访客、`Handy Apple`、`Handy Android v2` 和带非空设备后缀的 `Handy Windows - …` 返回 `{"type":"paired","temporary":true}`。旧版 `Handy Android` 和未识别的名称仍只收到 `{"type":"paired"}`。Apple 查看器接受省略该字段的旧回包，拒绝空值和非布尔值。
+- Apple 主动访客与被机主改为临时的会话使用访客名签署后续桌面、输入、文件和剪贴板通道。传递访客名不代表这些通道都已获准。Mac 端临时访问到期或被撤销后，迟到的访客请求不能使用同钥匙的常用权限。机主直接指定已配对公钥时仍按常用身份连接。Windows 常规服务拒绝主动访客时返回 `temporary_required`，引导机主开启临时共享。
+- W-033 与 W-034 的对照版本为 Windows `08b897e`。真实局域网发现、系统级快捷键和远程输入尚待实机检查。下文构建 57 与 RC 8 均为历史行为。
+
 ## 构建 57 的兼容性
 
 - [A-024 至 A-027](../collaboration/apple-windows-controls.md) 覆盖物理左右键、常用设备授权、临时授权、锁屏与真占用的区分。接收端使用控制端传来的最终键位。Mac 也接受左右 Win 的 E0 5B / E0 5C 和左右 Ctrl、Alt、Shift 的独立 VK，发送方向仍沿用既有键码。

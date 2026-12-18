@@ -103,9 +103,10 @@ footer{padding:20px 2px}
 </header>
 <div class="title"><h1>真机功能验收</h1>
 <div class="selectors">
- <select id="build" aria-label="Apple 构建"><option value="57">Apple 57</option><option value="55mac57">移动 55 · Mac 57</option><option value="57mac56">移动 57 · Mac 56</option><option value="56">Apple 56</option><option value="55mac56">移动 55 · Mac 56</option><option value="55">Apple 55</option><option value="53mac55">移动 53 · Mac 55</option><option value="47mac55">移动 47 · Mac 55</option><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
+ <select id="build" aria-label="Apple 构建"><option value="58">Apple 58</option><option value="55mac58">移动 55 · Mac 58</option><option value="57mac58">移动 57 · Mac 58</option><option value="58mac57">移动 58 · Mac 57</option><option value="58mac56">移动 58 · Mac 56</option><option value="57">Apple 57</option><option value="55mac57">移动 55 · Mac 57</option><option value="57mac56">移动 57 · Mac 56</option><option value="56">Apple 56</option><option value="55mac56">移动 55 · Mac 56</option><option value="55">Apple 55</option><option value="53mac55">移动 53 · Mac 55</option><option value="47mac55">移动 47 · Mac 55</option><option value="54">Apple 54</option><option value="53mac54">移动 53 · Mac 54</option><option value="52mac54">移动 52 · Mac 54</option><option value="47mac54">移动 47 · Mac 54</option><option value="53">Apple 53</option><option value="52mac53">移动 52 · Mac 53</option><option value="47mac53">移动 47 · Mac 53</option><option value="52">Apple 52</option><option value="51mac52">移动 51 · Mac 52</option><option value="47mac52">移动 47 · Mac 52</option><option value="51">Apple 51</option><option value="50mac51">移动 50 · Mac 51</option><option value="49mac51">移动 49 · Mac 51</option><option value="47mac51">移动 47 · Mac 51</option><option value="50">Apple 50</option><option value="49mac50">移动 49 · Mac 50</option><option value="47mac50">移动 47 · Mac 50</option><option value="49">Apple 49</option><option value="47mac49">移动 47 · Mac 49</option><option value="48">Apple 48</option><option value="47mac48">移动 47 · Mac 48</option><option value="47">Apple 47</option><option value="46">Apple 46</option><option value="45">Apple 45</option><option value="44">Apple 44</option><option value="43">Apple 43</option><option value="42">Apple 42</option></select>
  <select id="route" aria-label="连接方向"></select>
  <select id="suite" aria-label="Windows 和 Android 对照版本">
+  <option value="rc9">Windows 0.15 RC 9 · Android 0.15 RC 5</option>
   <option value="rc8">Windows 0.15 RC 8 · Android 0.15 RC 4</option>
   <option value="rc7">Windows 0.15 RC 7 · Android 0.15 RC 4</option>
   <option value="rc6">Windows 0.15 RC 6 · Android 0.15 RC 4</option>
@@ -172,7 +173,7 @@ footer{padding:20px 2px}
 <label>屏幕实显（帧/秒）<input type="number" min="0" max="1000" step="0.01" id="videoPaint"></label>
 <label>操作回显 P95（ms）<input type="number" min="0" max="600000" step="0.01" id="videoResponse"></label>
 </div>
-<p>Apple 49 至 57 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
+<p>Apple 49 至 58 可从移动端统计页读取连续视频的图层数据。每次按一个观察时段填写，图层更新不能代替实显。实显只计屏幕实际显示的不同画面。回显从物理输入到可见变化。界面接收率和 TCP 往返单列。下载峰值取任意连续一秒。</p>
 <p id="motionHint" aria-live="polite"></p>
 </details>
 <details id="reference" hidden>
@@ -219,11 +220,13 @@ function buildKey(id,selection=$('build').value){
  return mobileRoute(id)?selection.slice(0,2):selection.slice(-2)
 }
 const release51=()=>$('build').value.endsWith('51')
-const supportsRC8=()=>/5[2-7]$/.test($('build').value)
+const supportsRC8=()=>/5[2-8]$/.test($('build').value)
 const currentBuilds=()=>release51()||supportsRC8()
+const defaultPC=()=>$('build').value.includes('58')?'rc9':'rc8'
+const suite9=()=>supportsRC8()&&$('suite').value==='rc9'
 const suite8=()=>supportsRC8()&&$('suite').value==='rc8'
-const suite7=()=>supportsRC8()&&['rc7','rc8'].includes($('suite').value)
-const suite6=()=>supportsRC8()&&['rc6','rc7','rc8'].includes($('suite').value)
+const suite7=()=>supportsRC8()&&['rc7','rc8','rc9'].includes($('suite').value)
+const suite6=()=>supportsRC8()&&['rc6','rc7','rc8','rc9'].includes($('suite').value)
 const windows5=id=>currentBuilds()&&$('suite').value==='rc5'&&id.includes('pc')
 function currentSuite(id){
  const build=buildKey(id)
@@ -234,7 +237,7 @@ function storeKey(id){
  if(currentSuite(id)&&!['phone','pad'].includes(id)){
   // Share measurements only where the actual endpoints stay the same.
   // Android to Mac has no Windows peer. Android to Windows has no Apple peer.
-  const suite=suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
+  const suite=suite9()?'w9a5':suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
   return 'handy-check-'+suite+'-'+(build!=='49'&&id!=='androidpc'?build+'-':'')+id
  }
  if(id==='androidmac')return 'handy-check-android-mac-'+build
@@ -243,8 +246,8 @@ function storeKey(id){
 }
 function version(id){
  const build=buildKey(id)
- const windows=suite8()?'Windows 0.15 RC 8':suite7()?'Windows 0.15 RC 7':suite6()?'Windows 0.15 RC 6':windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
- const android=suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
+ const windows=suite9()?'Windows 0.15 RC 9':suite8()?'Windows 0.15 RC 8':suite7()?'Windows 0.15 RC 7':suite6()?'Windows 0.15 RC 6':windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
+ const android=suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
  if(id==='androidpc')return android+' · '+windows
  if(id==='androidmac')return android+' · Mac '+build
  if(mixedBuild(build))return (id==='pad'?'iPad':'iPhone')+' '+build.slice(0,2)+' · Mac '+build.slice(-2)
@@ -252,7 +255,7 @@ function version(id){
 }
 const mobileRoute=id=>!['macpc','pcmac'].includes(id)
 for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
-function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7()) {
+function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7(),rc9=suite9()) {
  const mobile=mobileRoute(id),android=id.startsWith('android')
  const macHost=['phone','pad','pcmac','androidmac'].includes(id)
  const pair=buildKey(id,selection)
@@ -267,6 +270,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  const physical57=mobile?'在「输入 → 自定义实体键位」修改并保存，点「实体键」。':'在远程画布的「键盘 → 自定义键位」修改并保存，点回画布。'
  const checkSides='先用默认布局分别按住左右 Ctrl 和左右 Shift，依次松开。'+physical57+
   '试把右 Ctrl 改为右 '+(macHost?'⌘':'Win')+'，右 Shift 改为 Esc。核对左侧不变，切走即松键。检查取消、保存、重启和恢复默认，切换目标平台应使用独立配置。'
+ const overlapping='将右 Ctrl 映射为右 '+(macHost?'⌘':'Win')+'，实体右 ⌘ 保持默认。按住两键，松开右 Ctrl，目标键应仍保持按下。最后松开右 ⌘ 时，目标键才应松开。交换按下、松开顺序再试。切换布局或失焦也应松键。'
  const required=[
   ...(mac57?[
    ['receiver57','打开 Mac 后直接接收','确认「打开 Handy 时自动接收」已开启。新设备先核对安全码，机主点「安全码一致，允许并记住」。关闭窗口、重新开始接收、重启 Handy 后，已配对设备应能直接接入。手动停止后切换页面不能重启接收。',true],
@@ -276,7 +280,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
    ['revoke55','一次授权与撤销','检查「仅允许本次」不会新增已配对设备。取消已配对设备后，其活动连接要结束，再连时应被拒绝。旧版未保存的授权，需由双方重新核对一次。桌面配对不能自动授予剪贴板和文件权限。',true]
   ]:[]),
   ...(macHost&&hostBuild>=56?[
-   ['lock56','锁屏与占用','保持 Mac 清醒，开启自动接收，锁屏后旧会话应断开。用已配对设备重试，应提示锁定。解锁后重新连接，无需重配。睡眠时先唤醒。'+(id==='pcmac'?'Windows RC 8 可能把锁定报成占用，请单独记录。解锁后另有会话时再查是否确实占用。':''),true]
+   ['lock56','锁屏与占用','保持 Mac 清醒，开启自动接收，锁屏后旧会话应断开。用已配对设备重试，应提示锁定。解锁后重新连接，无需重配。睡眠时先唤醒。'+(id==='pcmac'&&rc9?'Windows 应显示「Mac 已锁定」。解锁后保持一个桌面在线，用另一会话连接时再核对占用提示。':id==='pcmac'?'Windows RC 8 可能把锁定报成占用，请单独记录。解锁后另有会话时再查是否确实占用。':''),true]
   ]:[]),
   ...(appleMobile?[
    controller57?['background57','回到原桌面','分别在发起连接、等待机主批准和进入桌面后切到后台。后台暂停刷图，返回时保留会话或自动恢复同一已验证目标，不能重复要求确认或补发按键。撤销后不得恢复。',true]:
@@ -301,7 +305,7 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ]:[]),
   ['approve','确认两端身份',controller57?'控制端发起连接，双方核对目标和安全码。机主允许后，控制端自动进入，无需二次确认。拒绝、取消和身份变化时不得接入。':mac57?'机主核对目标和安全码后批准。若控制端仍显示确认步骤，请按其版本完成并单独记录。未经机主授权不能获取画面、键鼠或文件。':'核对目标电脑与安全码后，双方再批准。确认前不能读到桌面、操作键鼠或传文件。',true],
   ...(controller57&&!macHost?[
-   ['windowsInput57','核对 Windows 控制权限','主动选择「显示与控制」。Windows RC 8 给新设备默认仅查看。由机主在「设备与权限」允许键鼠、文字输入与显示适配后重新连接，再试点击和按键。仅查看时不得转发任何输入。',true]
+   ['windowsInput57','核对 Windows 控制权限',rc9?'主动选择「显示与控制」。新常用设备默认预选画面、键鼠、文件和剪贴板。机主可收窄或拒绝。旧的仅查看设备需在「设备与权限」中允许控制，重连后测试鼠标和键盘。仅查看时不得转发任何输入。':'主动选择「显示与控制」。Windows RC 8 给新设备默认仅查看。由机主在「设备与权限」允许键鼠、文字输入与显示适配后重新连接，再试点击和按键。仅查看时不得转发任何输入。',true]
   ]:[]),
   ['frame','首帧与目标','确认显示的是所选电脑，画面比例正常。记下首帧耗时和实际发送尺寸。'+(macHost?'检查 Mac 本机的授权窗口未出现在远端。':android?'长按「桌面」选择「仅显示」，返回后再进入「桌面」。':'先用「仅显示」检查首帧，再切换到「显示与控制」。')],
   ['point','光标、点击与滚动','点击文档两侧，检查落点。试右键、滚动与拖拽。'+(android?'开启鼠标后单击、双指右击、双指滚动。关闭鼠标后平移画面。':mobile?(build>=49?'「鼠标 · 开」时单指移动，按稳后拖拽，双指右击、滚动或捏合。「鼠标 · 关」时平移不能输入。在「更多 → 光标与体感」切回直接触摸，确认切换会松键。':'试直接触摸、浮动触控板和全屏触控板。'):'进入和退出全屏后，检查指针位置与按键释放。')],
@@ -321,8 +325,10 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
   ...(id==='macpc'&&controller57?[
    ['sides57','左右键与失焦',checkSides+'默认左右 ⌘ 分别发左右 Win，Ctrl 保持 Ctrl。按 ⌘. 退出转发。',true]
   ]:id==='pcmac'&&mac57?[
-   ['sides57','左右键与失焦','Windows RC 8 先关闭 Ctrl 转 ⌘，分别测试左右 Ctrl、Shift 和 Alt。失焦应松键。原版过滤 Win，按实际结果记录。Windows 更新后再测左右 Win 对应左右 ⌘ 和自定义映射。',true]
+   ['sides57','左右键与失焦',rc9?'点回远端画面，检查「键盘 → 将按键发送到远端」。左右 Win 分别对应左右 ⌘。左右 Ctrl、Alt 和 Shift 保留各自位置。用「自定义物理键位」单独改右 Shift 为 Esc。检查保存、恢复默认、失焦松键与 Ctrl+Alt+Home 退出。':'Windows RC 8 先关闭 Ctrl 转 ⌘，分别测试左右 Ctrl、Shift 和 Alt。失焦应松键。原版过滤 Win，按实际结果记录。Windows 更新后再测左右 Win 对应左右 ⌘ 和自定义映射。',true]
   ]:[]),
+  ...(id==='macpc'&&build>=58?[['overlap58','两键映射到同一位置',overlapping,true]]:[]),
+  ...(id==='pcmac'&&rc9&&mac57?[['overlapRC9','两键映射到同一位置','将右 Ctrl 映射到右 ⌘。按住右 Ctrl 和右 Win，松开其中一个，右 ⌘ 应保持按下。松开另一个后确认仅松开一次，交换顺序再试。',true]]:[]),
   ['rejoin','同次共享重连','仅断开控制端，保持接收。重选刚才的设备，不用重填地址。在原授权有效时可重连。'],
   ['restore','短时掉线与恢复',controller57?'短时断网后，旧按键和拖动应释放。同一目标重新验证后恢复，无需二次确认。身份变化、权限撤销或临时连接不得自动恢复。':android?'短时断网，确认没有卡键。重新连接后核对目标和当前权限，旧输入不应补发。':'短时断网后恢复，按键和拖动已释放。暂停期间不发送文字或指令。确认目标后再继续控制。',true],
   ['view','仅显示','只查看时不能转发键鼠、执行组合或发送草稿。切换回控制前重新核对权限。',true],
@@ -330,14 +336,18 @@ function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=s
  ]
  const extra=[
   ...(mac57?[
-   ['temporary57','独立的临时连接','用未配对设备另开测试，机主选择「临时连接」中的一项权限。检查仅查看无法输入、临时桌面断开即结束、提前结束和 15 分钟上限。Mac 不新增配对。'+(controller57?'Apple 57 控制端也不新增配对，不自动重连。':'旧控制端可能仍保存身份，不能据此取得新的会话。'),true]
+   ['temporary57','独立的临时连接','用未配对设备另开测试，机主选择「临时连接」中的一项权限。检查仅查看无法输入、临时桌面断开即结束、提前结束和 15 分钟上限。Mac 不新增配对。'+(hostBuild>=58&&rc9&&(id==='pcmac'||android)?'从 Windows 或 Android 主动申请临时访问，不能批准为常用设备。普通请求由机主改成临时批准时，控制端也不新增配对。到期后不得自动重连。':controller57?'本版 Apple 控制端也不新增配对，不自动重连。':'旧控制端可能仍保存身份，不能据此取得新的会话。'),true]
   ]:[]),
   ...(controller57&&mobile?[
    ['sides57','外接键盘的左右键',checkSides+'系统仅提供组合键标志时会按左键处理，请记录机型和差异。未接外设时保留未测。',true]
   ]:[]),
+  ...(controller57&&mobile&&build>=58?[['overlap58','外接键盘的重叠映射',overlapping,true]]:[]),
   ...((['phone','pad'].includes(id)?build>=52&&hostBuild>=52:rc6&&(id==='androidpc'||build>=52))?[
    ['name52','离线改名与本机代号','双方先在 Handy 设置过测试名。断开后只修改已配对设备的名称和本机代号。打开列表或扫描时，对方名称不变。成功连接后，确认新版两端接受有效的较新名称。本机代号只在编辑的设备可见。撤销原编辑者的控制权限后，转交旧提议不能再次改名。',true],
    ['discover52','共享发现与独立授权','使用测试设备。先单边开启共享发现，确认没有新条目。双方都开启且成功连接后，第三台参与设备应列为未配对。核对地址后仍需单独配对。仅控制端没有连接入口。关闭共享后来自该来源的线索应消失。',true]
+  ]:[]),
+  ...(rc9&&id.includes('pc')&&id!=='androidpc'?[
+   ['discoveryRC9','普通局域网发现','仅在两端机主都主动开启发现，且同处一张普通局域网时，核对列表中的匿名条目与手动添加。不能因发现设备而跳过首次授权。未开启或仅有虚拟组网时留作未测。']
   ]:[]),
   ...(rc7&&['macpc','padpc','phonepc','androidpc'].includes(id)?[
    ['guest52','Windows 限时邀请','在 Windows 的「共享本机 → 临时共享」指定这台设备地址，按默认 7 分钟、仅显示开始。'+(build>=52&&!android?'在 Apple 端使用「临时邀请」，按机主选择核对安全码或使用已保存身份。':'连接指定的临时共享地址，使用仅显示。')+(controller57?'双方核对，机主允许后自动进入。':'双方核对后确认。')+'检查无法输入、不交换设备名称和共享列表。断开桌面后应结束接收，常规共享需手动重新开启。',true],
@@ -409,7 +419,7 @@ function saved(key) {
  try{raw=JSON.parse(localStorage.getItem(key)||'{}')}catch{raw={}}
  const clean={}
  for(const id of Object.keys(routes)){
-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4)-(?:(47|5[0-7])-)?([a-z]+)$/)
+  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5)-(?:(47|5[0-8])-)?([a-z]+)$/)
   if(current){
    if(current[2]!==id)continue
   }else{
@@ -419,7 +429,7 @@ function saved(key) {
   // The selected build may differ when a cross-version comparison opens a
   // cached Windows direction. Decode every row using its own saved schema.
   const schema=current?.[1]??(current||key.endsWith('windows015')?'49':key.replace(/^handy-check-(windows015-|android-mac-)?/,''))
-  const {required,extra}=steps(id,schema,key.startsWith('handy-check-w5a3-'),/^handy-check-w[678]a4-/.test(key),/^handy-check-w[78]a4-/.test(key))
+  const {required,extra}=steps(id,schema,key.startsWith('handy-check-w5a3-'),/^handy-check-(?:w[678]a4|w9a5)-/.test(key),/^handy-check-(?:w[78]a4|w9a5)-/.test(key),key.startsWith('handy-check-w9a5-'))
   const row={}
   for(const [step] of [...required,...extra]){
    const val=raw?.[id]?.[step]
@@ -555,7 +565,7 @@ function render(previousPeer=null){
  const legacyChoice=['49','47mac49'].includes($('build').value)
  $('suite').hidden=!legacyChoice&&!currentBuilds()
  for(const choice of $('suite').options){
-  choice.disabled=choice.hidden=['rc6','rc7','rc8'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
+  choice.disabled=choice.hidden=['rc6','rc7','rc8','rc9'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
  }
  refreshPeers(id,previousPeer)
  const trial=macTrials[id],mobilePC=id==='phonepc'||id==='padpc'
@@ -584,12 +594,12 @@ function render(previousPeer=null){
  $('keyboardCheck').href='handy-keyboard-check.html#'+target
  const latest=Number(currentBuild.slice(0,2))>=49
  const newMac=Number(currentBuild.slice(-2))>=49
- const rc=suite8()?'0.15 RC 8':suite7()?'0.15 RC 7':suite6()?'0.15 RC 6':windows5(id)?'0.15 RC 5':currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
+ const rc=suite9()?'0.15 RC 9':suite8()?'0.15 RC 8':suite7()?'0.15 RC 7':suite6()?'0.15 RC 6':windows5(id)?'0.15 RC 5':currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
  const windows=latest||currentSuite(id)?'在 Windows '+rc+' 完整版的「共享本机」核对接收地址，按需点「扫码配对」。':
   '在 Windows 0.14 RC 1 完整版点「开始接收」。'
  const autoReceive=Number(currentBuild.slice(-2))>=55
  const mac=autoReceive?'在 Mac 的「共享本机」确认自动接收与系统权限。若已手动停止，请重新开始接收。':'在 Mac 的「'+(newMac?'共享本机':'共享此 Mac')+'」中按需开启主屏幕与键鼠。'
- const androidSteps='在 Android '+(suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。'
+ const androidSteps='在 Android '+(suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。'
  if(android){
   $('guide').textContent=(id==='androidpc'?windows:autoReceive?mac:mac+'点「开始接收」。')+androidSteps
  }else if(id.endsWith('pc')){
@@ -659,13 +669,15 @@ $('videoMode').onchange=()=>{
  report()
 }
 function openBuild(){
- const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8)?$/)
+ const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8|-rc9)?$/)
  const requested=match&&availableBuilds.has(match[1])?match:null
  if(requested)$('build').value=requested[1]
  else if(!location.hash)$('build').selectedIndex=0
  $('suite').value=supportsRC8()&&requested?.[3]==='-rc6'?'rc6':
   supportsRC8()&&requested?.[3]==='-rc7'?'rc7':
-  supportsRC8()&&!['-rc4','-rc5'].includes(requested?.[3])?'rc8':
+  supportsRC8()&&requested?.[3]==='-rc9'?'rc9':
+  supportsRC8()&&requested?.[3]==='-rc8'?'rc8':
+  supportsRC8()&&!['-rc4','-rc5'].includes(requested?.[3])?defaultPC():
   currentBuilds()&&requested?.[3]!=='-rc4'?'rc5':
   requested?.[3]==='-previous'&&['49','47mac49'].includes(requested[1])?'previous':'current'
  if(requested&&requested[2])$('route').value=requested[2]
@@ -675,16 +687,16 @@ window.addEventListener('hashchange',openBuild)
 function selectGroup(previous=null){
  // Keep the tested pair in the local link. Measurements never go in the URL.
  const prior=['49','47mac49'].includes($('build').value)&&$('suite').value==='previous'
- const suffix=prior?'-previous':supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
+ const suffix=prior?'-previous':(suite9()||suite8())&&$('suite').value!==defaultPC()?'-'+$('suite').value:supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
  const link='#apple'+$('build').value+'-'+$('route').value+suffix
  try{history.replaceState(null,'',link)}catch{}
  render(previous)
 }
 $('suite').onchange=()=>selectGroup($('peer').value)
 $('build').onchange=()=>{
- if(supportsRC8())$('suite').value='rc8'
+ if(supportsRC8())$('suite').value=defaultPC()
  else if(release51())$('suite').value='rc5'
- else if(['rc5','rc6','rc7','rc8'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
+ else if(['rc5','rc6','rc7','rc8','rc9'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
  selectGroup($('peer').value)
 }
 $('swap').onclick=()=>{

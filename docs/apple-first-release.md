@@ -1,6 +1,12 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Windows 主对照版本为 0.15 RC 8，Android 为 0.15 RC 4。保留 Android 0.15 RC 2 至 RC 3 和 Windows 0.15 RC 1 至 RC 7、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 58，Windows 为 0.15 RC 9，Android 为 0.15 RC 5。保留 Android 0.15 RC 2 至 RC 4 和 Windows 0.15 RC 1 至 RC 8、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## 构建 58 复测入口
+
+用[真机验收页](collaboration/handy-device-check.html)选择实际构建与连接方向。测试键盘时，在被控端打开[左右键检查](collaboration/handy-keyboard-check.html)。核对 8 个修饰键各自的目标，先测默认键位，再测重叠映射和失焦释放。普通设备首次由机主批准，历史仅查看设备须由机主改权限。两类临时邀请分别走核对安全码和已配对身份。
+
+Mac 上的 [Windows RC 9 双向回环](collaboration/apple-windows-controls.md)覆盖了真实协议、按键处理和合成接收目标。Apple 端没有操作 Windows 真机，也没有开启局域网发现。表中早期真机证据保留原版本，不计入构建 58 的现场通过数。
 
 ## 双向连接
 
