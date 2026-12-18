@@ -510,6 +510,77 @@ def test_resume_after_interrupted_dictionary_batch_counts_only_wire_sequences(se
         pong(side, fence(side))
 
 
+@pytest.mark.parametrize('phase', ['bind', 'resume'])
+def test_input_shutdown_wins_over_a_simultaneous_confirmation(phase):
+    """Cancel in the exact loop tick when bind or a resumed picture is confirmed."""
+    async def exercise():
+        split = office_server._SplitSession(None, None, None, None)
+
+        class FinalReply(asyncio.Event):
+            async def wait(self):
+                await super().wait()
+                if self.armed:
+                    self.armed = False
+                    # The channel closes in the turn that provides the last
+                    # reply. Python 3.10 wait_for can lose this cancellation.
+                    owner.cancel()
+                return True
+
+        signal = FinalReply()
+        signal.armed = phase == 'bind'
+        if phase == 'bind':
+            split.bound = signal
+            split.announced.set()
+            signal.set()
+            owner = asyncio.create_task(split.lifecycle())
+        else:
+            async def reply(msg):
+                split.confirm(msg['fence'])
+                signal.armed = True
+
+            split.fence_due = signal
+            split._request_fence()
+            owner = asyncio.create_task(split.resize_confirmations(reply))
+        try:
+            done, _ = await asyncio.wait({owner}, timeout=.5)
+            assert owner in done, 'shutdown was swallowed by a final input reply'
+            assert owner.cancelled()
+        finally:
+            owner.cancel()
+            await asyncio.gather(owner, return_exceptions=True)
+    asyncio.run(exercise())
+
+
+def test_shutdown_deadline_still_stops_receiver_and_cancels_waiter(tmp_path, monkeypatch):
+    # On our Windows 3.10 runtime the Future deadline exception has its
+    # own type. A late cleanup must not escape the tray / handover path.
+    import concurrent.futures
+
+    class Deadline(concurrent.futures.Future):
+        def result(self, timeout=None):
+            assert 0 < timeout <= 1.5
+            raise concurrent.futures.TimeoutError()
+
+    pending = Deadline()
+    events = []
+    loop = SimpleNamespace(is_running=lambda: True, call_soon_threadsafe=lambda f: f(),
+                           stop=lambda: events.append('stopped'))
+
+    def schedule(coro, target):
+        coro.close()
+        assert target is loop
+        return pending
+
+    host = office_server.OfficeReceiver(tmp_path)
+    host._loop = loop
+    host._thread = SimpleNamespace(join=lambda **kwargs: events.append('joined'))
+    monkeypatch.setattr(asyncio, 'run_coroutine_threadsafe', schedule)
+    host.stop()
+    assert events == ['stopped', 'joined']
+    assert pending.cancelled()
+    assert host._thread is None and host._loop is None
+
+
 def test_encoder_reset_drops_motion_sample_and_tile_references():
     encoder = office_adaptive.AdaptiveEncoder(policy=office_adaptive.AdaptivePolicy(pc_cadence=True))
     encoder.pc_tiles = encoder.dict_tiles = encoder.pc_cadence = True

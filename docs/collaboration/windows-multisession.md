@@ -1,4 +1,4 @@
-# Windows RC 10、Android RC 6 与 Apple 的多会话对接
+# Windows RC 11、Android RC 6 与 Apple 的多会话对接
 
 本轮以 Apple `cf0709da` 的 [A-028、A-029 提案](https://github.com/CroissanTTs/handy/blob/cf0709da19b7a54a0771a2b41d4d5e2cc617df29/docs/collaboration/apple-multisession.md) 为基线。Apple 58 已回执 W-033、W-034。两个分支继续手动同步，不需要开启定时任务。请在自己的分支取相应实现，保留各端平台差异。
 
@@ -9,6 +9,8 @@
 3. 切回时同样的主通道请求和应答都使用 `false`。重置图块字典、视频依赖和旧光标。第一幅完整的独立画面由上次**已发送**的帧号加一，按 uint32 回绕。确认以实际显示为准，不能使用被丢弃的帧代替。短时间多次切换只保留最后的意图，按顺序等待上一次确认。
 4. Windows 接收端的独立输入通道在收到新首帧 ACK 后，沿用已有的 `{"type":"ping","fence":"…"}`。控制端应在同一个 input-v1 通道回复 `{"type":"pong","fence":"…"}`，值不变。此前到达的旧输入均丢弃。Windows 控制端只在 Windows 目标协商该独立通道时等待此确认，Mac 不需仿造 Windows 专属行为。仅显示不启动输入通道。旧绑定未自动扩大，切换不重放按键、不主动后台重拨。
 5. 既有安卓普通桌面严格校验 ready 字段，因此只对协商成功的 `handy-mobile-60-pause-v1`、`handy-mobile-regions-pause-v1`、`handy-mobile-edit-pause-v1`、`handy-spatial-pause-v1` 增加能力列表。各档保留自己原本的设备提示与显示能力。Apple 继续使用原 PC 协商，无需采用这四个移动端标识。
+
+Windows RC 11 另修复了退出与最后一个独立输入回执同时到达的情况。绑定、恢复确认与画面更新等候都可被关闭操作取消。没有新的消息、权限、传输参数或 Android 包。
 
 ## A-029 · 导航与本机设置
 

@@ -325,7 +325,9 @@ class _SplitSession:
             if stamp is not None:
                 await send({'type':'ping','fence':stamp})
                 try:
-                    await asyncio.wait_for(self.fence_due.wait(), timeout=RESIZE_CONFIRM_TIMEOUT)
+                    # A final pong can arrive in the same turn as shutdown.
+                    # Never consume cancellation and re-enter the unbounded wait.
+                    await _timed(self.fence_due.wait(), RESIZE_CONFIRM_TIMEOUT)
                 except asyncio.TimeoutError:
                     if self.fence == stamp:
                         raise _SessionError(-7, 'Input geometry confirmation timed out') from None
@@ -344,7 +346,7 @@ class _SplitSession:
 
     async def lifecycle(self):
         await self.announced.wait()
-        await asyncio.wait_for(self.bound.wait(), timeout=SPLIT_JOIN_TIMEOUT)
+        await _timed(self.bound.wait(), SPLIT_JOIN_TIMEOUT)
         await self.finished.wait()
 
 
@@ -632,7 +634,7 @@ async def _wait_preview_ack(event, policy, started, fps):
     remaining = started + 1 / fps - time.perf_counter()
     if remaining > 0:
         try:
-            await asyncio.wait_for(event.wait(), timeout=remaining)
+            await _timed(event.wait(), remaining)
         except asyncio.TimeoutError:
             return
         # Re-read the rate. A stale wake, slow route or configured ceiling
@@ -695,7 +697,7 @@ class _InteractionPacer:
                 await asyncio.sleep(0)
                 break
             try:
-                await asyncio.wait_for(self._wake.wait(), timeout=delay)
+                await _timed(self._wake.wait(), delay)
             except asyncio.TimeoutError:
                 break
         # Early sampling is for an idle link. Never use it to stack another
@@ -992,7 +994,10 @@ class OfficeReceiver:
                 future = asyncio.run_coroutine_threadsafe(self._shutdown(), loop)
                 try:
                     future.result(timeout=1.5)
-                except (TimeoutError, concurrent.futures.CancelledError):
+                except concurrent.futures.TimeoutError:
+                    # Distinct from builtins.TimeoutError on Python 3.10.
+                    future.cancel()
+                except concurrent.futures.CancelledError:
                     pass
                 loop.call_soon_threadsafe(loop.stop)
             thread.join(timeout=.3)
@@ -2255,7 +2260,7 @@ class OfficeReceiver:
                 if view.version3:
                     await self._status(writer,lock,view)
                 try:
-                    await asyncio.wait_for(view.delivery_changed.wait(), timeout=.05)
+                    await _timed(view.delivery_changed.wait(), .05)
                 except asyncio.TimeoutError:
                     pass  # Recheck the feedback timeout even without an ACK.
                 continue
