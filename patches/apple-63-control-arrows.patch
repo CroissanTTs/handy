@@ -1,0 +1,82 @@
+diff --git a/AppleApp/Handy/MacKeyboard.swift b/AppleApp/Handy/MacKeyboard.swift
+--- a/AppleApp/Handy/MacKeyboard.swift
++++ b/AppleApp/Handy/MacKeyboard.swift
+@@ -146,11 +146,16 @@
+ 
+     // Quartz uses the same family and device-side masks as NSEvent. Supply
+     // both for keys and pointer chords, independently of the local keyboard.
+-    static func remoteFlags(_ pressed: Set<UInt16>) -> CGEventFlags {
++    static func remoteFlags(_ pressed: Set<UInt16>, key: UInt16? = nil) -> CGEventFlags {
+         var raw: UInt64 = 0
+         for key in pressed {
+             guard let (family, side, _) = modifiers[key] else { continue }
+             raw |= UInt64(family.rawValue) | UInt64(side)
++        }
++        // macOS classifies an arrow by its own flags as well as its key code.
++        // They belong to this edge only, never to held modifiers or the pointer.
++        if let key, (123...126).contains(key) {
++            raw |= CGEventFlags.maskNumericPad.rawValue | CGEventFlags.maskSecondaryFn.rawValue
+         }
+         return CGEventFlags(rawValue: raw)
+     }
+diff --git a/AppleApp/Handy/MacSharing.swift b/AppleApp/Handy/MacSharing.swift
+--- a/AppleApp/Handy/MacSharing.swift
++++ b/AppleApp/Handy/MacSharing.swift
+@@ -1220,7 +1220,7 @@
+ 
+     private func keyboard(_ transition: MacKeyState.Transition) {
+         let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
+-        event?.flags = MacKeyboardButton.remoteFlags(transition.modifiers)
++        event?.flags = MacKeyboardButton.remoteFlags(transition.modifiers, key: transition.key)
+         event?.post(tap: .cghidEventTap)
+     }
+ 
+diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
+--- a/scripts/MacEntryCheck.swift
++++ b/scripts/MacEntryCheck.swift
+@@ -1940,6 +1940,36 @@
+             _ = state.apply(code: wire, down: false)
+             guard MacKeyboardButton.remoteFlags(state.modifiers).isEmpty else { throw Failure("Sticky modifier") }
+         }
++        // Physical Set 1 arrows and the on-screen keyboard's VK fallback must
++        // have identical flags, including key-up. Never post these test events.
++        let arrowFlags: CGEventFlags = [.maskNumericPad, .maskSecondaryFn]
++        let directions: [(Int, Int, UInt16)] = [(0x1cb, 37, 123), (0x1cd, 39, 124),
++                                                (0x1d0, 40, 125), (0x1c8, 38, 126)]
++        for (ctrl, side) in [(0x11d, NX_DEVICELCTLKEYMASK), (17, NX_DEVICELCTLKEYMASK),
++                             (0x19d, NX_DEVICERCTLKEYMASK)] {
++            let held = CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | UInt64(side))
++            guard let press = state.apply(code: ctrl, down: true),
++                  MacKeyboardButton.remoteFlags(press.modifiers, key: press.key) == held
++            else { throw Failure("Control state changed before desktop navigation") }
++            for (scan, vk, key) in directions {
++                for code in [scan, vk] {
++                    for down in [true, false] {
++                        guard let change = state.apply(code: code, down: down), change.key == key,
++                              let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)
++                        else { throw Failure("Missing remote arrow transition") }
++                        event.flags = MacKeyboardButton.remoteFlags(change.modifiers, key: change.key)
++                        guard event.flags == held.union(arrowFlags),
++                              event.getIntegerValueField(.keyboardEventKeycode) == Int64(key),
++                              MacKeyboardButton.remoteFlags(state.modifiers) == held else {
++                            throw Failure("Desktop navigation lost arrow flags or changed pointer flags")
++                        }
++                    }
++                }
++            }
++            guard let lift = state.apply(code: ctrl, down: false),
++                  MacKeyboardButton.remoteFlags(lift.modifiers, key: lift.key).isEmpty,
++                  state.release().isEmpty else { throw Failure("Control remained held after desktop navigation") }
++        }
+         // Windows RC 13 sends physical Win+Space and Win+Tab. Inspect disposable
+         // Quartz events only. This check must never send a shortcut to the OS.
+         for (win, command, side) in [(91, UInt16(55), NX_DEVICELCMDKEYMASK), (92, 54, NX_DEVICERCMDKEYMASK)] {
+@@ -1950,7 +1980,7 @@
+                     guard let change = state.apply(code: code, down: down),
+                           let event = CGEvent(keyboardEventSource: nil, virtualKey: change.key, keyDown: change.down)
+                     else { throw Failure("Missing Windows shortcut transition") }
+-                    event.flags = MacKeyboardButton.remoteFlags(change.modifiers)
++                    event.flags = MacKeyboardButton.remoteFlags(change.modifiers, key: change.key)
+                     guard change.down == down, event.flags == flags,
+                           event.getIntegerValueField(.keyboardEventKeycode) == Int64(virtualKey) else {
+                         throw Failure("Windows shortcut position or side changed")
