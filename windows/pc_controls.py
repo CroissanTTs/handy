@@ -8,14 +8,29 @@ from windows.pc_ime import (CanvasComposition, CompositionReader, WM_IME_STARTCO
                             WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION)
 
 
+_TK_SIDES = {
+    (16, 'Shift_L'): 160, (16, 'Shift_R'): 161,
+    (17, 'Control_L'): 162, (17, 'Control_R'): 163,
+    (18, 'Alt_L'): 164, (18, 'Alt_R'): 165,
+    (18, 'AltGr'): 165, (18, 'ISO_Level3_Shift'): 165,
+}
+
+
+def fallback_vk(event):
+    """Tk events lack scan codes, but can name a side for generic modifiers."""
+    return _TK_SIDES.get((event.keycode, getattr(event, 'keysym', None)), event.keycode)
+
+
 def physical_key(vk, params):
     scan = (params >> 16) & 255
     extended = bool(params & (1 << 24))
     if vk in (*km.SYSTEM, 0x13, 0x2c):
         return vk  # Command is VK 91/92 even when Win32 provides an E0 scan.
+    if vk in range(160, 166):
+        return km.canonical(vk)  # Explicit sides also work without an E0 bit.
+    if vk == 16 and scan in (0x2a, 0x36):
+        return 0x100 | scan  # Shift distinguishes sides by scan alone.
     if not 1 <= scan < 127:
-        if vk in range(160, 166):
-            return km.canonical(vk)
         if extended and vk in (17, 18):
             return km.RIGHT_CTRL if vk == 17 else km.RIGHT_ALT
         return vk
@@ -47,7 +62,8 @@ class Controls:
         self.platform = platform
         self.buttons = set()
         self._pressed = {}  # physical source -> (wire code, original VK)
-        self.mapping = km.validate(platform or 'windows', {} if mapping is None else mapping)
+        self._layout = km.validate(platform or 'windows', {} if mapping is None else mapping)
+        self.mapping = self._layout.copy()
 
     @property
     def keys(self):
@@ -64,18 +80,23 @@ class Controls:
         return 91 if self.platform == 'macos' or (self.platform is None and self.mac_shortcuts) else 17
 
     def set_mapping(self, mapping):
-        result = km.validate(self.platform or 'windows', mapping)
+        layout = km.validate(self.platform or 'windows', mapping)
+        # An edit to another key leaves this window's temporary Ctrl choice
+        # alone. An explicit change to left Ctrl takes precedence.
+        unchanged = layout.get(km.LEFT_CTRL) == self._layout.get(km.LEFT_CTRL)
+        enabled = self.mac_shortcuts if unchanged else layout.get(km.LEFT_CTRL) == km.LEFT_WIN
+        self._layout = layout
+        self.set_mac_shortcuts(enabled)
+
+    def set_mac_shortcuts(self, enabled):
+        result = self._layout.copy()
+        if enabled:
+            result[km.LEFT_CTRL] = km.LEFT_WIN
+        elif result.get(km.LEFT_CTRL) == km.LEFT_WIN:
+            result.pop(km.LEFT_CTRL)
         if result != self.mapping:
             self.release()
             self.mapping = result
-
-    def set_mac_shortcuts(self, enabled):
-        edits = self.mapping.copy()
-        if enabled:
-            edits[km.LEFT_CTRL] = km.LEFT_WIN
-        else:
-            edits.pop(km.LEFT_CTRL, None)
-        self.set_mapping(edits)
 
     def wire_code(self, vk, params):
         code = physical_key(vk, params)

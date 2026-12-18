@@ -39,7 +39,7 @@ public final class OfficeChannelsTest {
         final BlockingQueue<Map<String,Object>> sent=new LinkedBlockingQueue<>(64);
         final CountDownLatch closed=new CountDownLatch(1),blocked=new CountDownLatch(1),unblock=new CountDownLatch(1);
         final String challenge;
-        volatile boolean blockAck;
+        volatile boolean blockAck,blockRelease;
         boolean supportsPcSplit,pcOffered;
         String selected;
         String[] offered;
@@ -74,6 +74,34 @@ public final class OfficeChannelsTest {
                     .putShort((short)width).putShort((short)height).putShort((short)0).putShort((short)0)
                     .put((byte)1).putInt(0).array());
         }
+        void paused(boolean value) {json("{\"type\":\"display_paused\",\"paused\":"+value+"}");}
+        void ping() throws InterruptedException {json("{\"type\":\"ping\"}");take("pong");}
+        void expectPause(boolean value) throws InterruptedException {
+            check(take("display_pause").equals(Map.of("type","display_pause","paused",value)),"Pause changed shape");
+        }
+        private static byte[] image(String type,int w,int h) throws IOException {
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(w,h,java.awt.image.BufferedImage.TYPE_INT_RGB),type,out);
+            return out.toByteArray();
+        }
+        void visual(int number) throws IOException {
+            byte[] jpeg=image("JPEG",32,16);
+            packet('V',ByteBuffer.allocate(19+jpeg.length).put((byte)1).put((byte)3).putInt(number)
+                    .putShort((short)32).putShort((short)16).putInt(0).put((byte)0).putInt(jpeg.length).put(jpeg).array());
+        }
+        void keyframe(int number) {
+            // Synthetic baseline 32x16 progressive SPS, PPS and IDR envelope.
+            byte[] au=java.util.HexFormat.of().parseHex("000000016742c01eda2ff400000168010000016501");
+            packet('H',ByteBuffer.allocate(19+au.length).put((byte)1).put((byte)3).putInt(number)
+                    .putShort((short)32).putShort((short)16).putInt(0).put((byte)0).putInt(au.length).put(au).array());
+        }
+        void tile(int number,int flags,int x,boolean cached) throws IOException {
+            byte[] png=cached?new byte[0]:image("PNG",16,16);
+            packet('F',ByteBuffer.allocate(35+png.length).put((byte)1).put((byte)flags).putInt(number)
+                    .putShort((short)32).putShort((short)16).putInt(0).put((byte)0).putInt(1)
+                    .putShort((short)x).putShort((short)0).putShort((short)16).putShort((short)16)
+                    .putInt(1).putInt(png.length).put(png).array());
+        }
         @Override public int read() {throw new AssertionError("Unexpected single-byte read");}
         @Override public int read(byte[] data,int offset,int length) throws IOException {
             try {
@@ -94,7 +122,7 @@ public final class OfficeChannelsTest {
                 ByteBuffer header=ByteBuffer.wrap(data);
                 check(header.getInt()==data.length-4&&header.get()=='J',"Only framed JSON may be sent");
                 Map<String,Object> value=OfficeAuth.parseMessage(Arrays.copyOfRange(data,5,data.length));
-                if(blockAck&&"ack".equals(value.get("type"))) {
+                if(blockAck&&"ack".equals(value.get("type"))||blockRelease&&Boolean.FALSE.equals(value.get("down"))) {
                     blocked.countDown();
                     try {await(unblock,"Blocked feedback write was never cancelled");}
                     catch(InterruptedException e){throw new IOException(e);}
@@ -118,6 +146,8 @@ public final class OfficeChannelsTest {
         final CountDownLatch bound=new CountDownLatch(1),ready=new CountDownLatch(1),state=new CountDownLatch(1),
                 rendering=new CountDownLatch(1),resume=new CountDownLatch(1),closed=new CountDownLatch(1),resized=new CountDownLatch(1);
         final AtomicInteger opened=new AtomicInteger(),errors=new AtomicInteger(),closes=new AtomicInteger();
+        final BlockingQueue<String> displayEvents=new LinkedBlockingQueue<>();
+        volatile boolean manualPresentation;
         final OfficeConnection connection;
         volatile int error;
         volatile String errorStage,errorDetail;
@@ -148,6 +178,12 @@ public final class OfficeChannelsTest {
         }
         public void onReady(int w,int h){check(hintCount==1,"Missing device callback");ready.countDown();}
         public void onInputReady(){bound.countDown();}
+        public void onDisplayPaused(boolean paused,long epoch) {displayEvents.add(paused+":"+epoch);}
+        public void onDisplayResumed(long epoch) {displayEvents.add("shown:"+epoch);}
+        void event(String expected) throws InterruptedException {
+            String value=displayEvents.poll(2,TimeUnit.SECONDS);
+            check(expected.equals(value),"Expected "+expected+", got "+value+", error="+errorDetail);
+        }
         public void onUnsupportedVideo(long seq,int w,int h,boolean reset){
             check(seq==3 && w==800 && h==400 && reset,"unsupported video must retain validated envelope metadata");
             connection.reportVideoError();
@@ -156,6 +192,10 @@ public final class OfficeChannelsTest {
             state.countDown();if(w==320&&h==200)resized.countDown();
         }
         public void onFrame(OfficeFrame frame) {
+            if(manualPresentation) {
+                displayEvents.add((frame.last?"frame:":"partial:")+frame.sequence);
+                return;
+            }
             if(frame.sequence==2) {
                 rendering.countDown();
                 try {await(resume,"Media callback never released");}
@@ -163,6 +203,7 @@ public final class OfficeChannelsTest {
             }
             connection.acknowledgeFrame(frame.sequence);
         }
+        public void onVideo(OfficeVideoFrame frame) {displayEvents.add("video:"+frame.sequence);}
         public void onError(String stage,int code,String message) {error=code;errorStage=stage;errorDetail=message;errors.incrementAndGet();}
         public void onClosed(){closes.incrementAndGet();closed.countDown();}
         public void close(){resume.countDown();connection.close();}
@@ -306,8 +347,10 @@ public final class OfficeChannelsTest {
                         &&"office".equals(initial.get("strategy"))&&Boolean.FALSE.equals(initial.get("video"))
                         &&Boolean.FALSE.equals(initial.get("adapt"))&&Boolean.valueOf(!controller).equals(initial.get("display")),
                         "PC v3 must start with compatible JPEG/PNG and fixed role");
-                media.json(ready+(locked?"[\"files-v2\"]}":"[\"input\",\"files-v2\"]}"));
+                media.json(ready+(locked?"[\"files-v2\"]}":controller?
+                        "[\"input\",\"files-v2\",\"display-pause-v1\"]}":"[\"input\",\"files-v2\"]}"));
                 media.state(!controller);await(s.state,"PC state rejected");
+                check(!c.supportsDisplayPause()&&!c.setDisplayPaused(true),"PC controller or legacy session paused");
                 if(!controller) {media.frame(1);media.take("ack");}
                 check(c.isInputChannelReady()==(!locked&&!viewOnly),"unexpected PC input permission");
                 check(!c.canReconfigure()&&c.canUseFiles()==(!viewOnly&&!controller),"wrong PC capabilities");
@@ -486,13 +529,14 @@ public final class OfficeChannelsTest {
                 c.deviceKind("droidpad");c.setDisplayOnly(viewer);c.configurePolicy("auto",1024,true);c.start();
                 check(first.take("auth").size()==4&&!first.take("config").containsKey("device_kind"),"Legacy v4 wire changed");
                 check(Arrays.equals(first.offered,viewer?
-                        new String[]{"handy-mobile-regions-hints-v1","handy-mobile-regions-v1","handy-spatial-v1"}:
-                        new String[]{"handy-mobile-regions-hints-v1","handy-mobile-regions-v1","handy-mobile-edit-v1","handy-spatial-v1"}),
+                        new String[]{"handy-mobile-regions-pause-v1","handy-mobile-regions-hints-v1","handy-mobile-regions-v1","handy-spatial-v1"}:
+                        new String[]{"handy-mobile-regions-pause-v1","handy-mobile-regions-hints-v1","handy-mobile-regions-v1","handy-mobile-edit-v1","handy-spatial-v1"}),
                         "Only v4 hints may be offered with v4 auth");
                 first.json("{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}");
                 check("adaptive-v3".equals(display.take("auth").get("codec")),"Expected v3 after exact legacy refusal");
-                check(Arrays.equals(display.offered,viewer?new String[]{protocol,"handy-spatial-v1"}:
-                        new String[]{protocol,"handy-mobile-edit-v1","handy-spatial-v1"}),"v3 mobile ALPN order");
+                String pause=protocol.replace("-hints-","-pause-");
+                check(Arrays.equals(display.offered,viewer?new String[]{pause,protocol,"handy-spatial-v1"}:
+                        new String[]{pause,protocol,"handy-mobile-edit-v1","handy-spatial-v1"}),"v3 mobile ALPN order");
                 Map<String,Object> cfg=display.take("config");
                 check("compact".equals(cfg.get("video_scale"))&&"droidpad".equals(cfg.get("device_kind"))&&
                         !cfg.containsKey("input")&&!cfg.containsKey("tile_codec"),"v3 compact main offer");
@@ -524,7 +568,7 @@ public final class OfficeChannelsTest {
             OfficeConnection c=s.connection;c.deviceKind("android");c.setScreenRefreshRate(120);c.start();
             check(media.take("auth").size()==4,"Unexpected mobile auth field");
             Map<String,Object> cfg=media.take("config");
-            check(Arrays.equals(media.offered,new String[]{"handy-mobile-60-hints-v1","handy-mobile-60-v1",
+            check(Arrays.equals(media.offered,new String[]{"handy-mobile-60-pause-v1","handy-mobile-60-hints-v1","handy-mobile-60-v1",
                     "handy-mobile-regions-v1","handy-mobile-edit-v1","handy-spatial-v1"}),"v4 high refresh ordering");
             check("android".equals(cfg.get("device_kind"))&&"dict-v1".equals(cfg.get("tile_codec"))
                     &&"ping-v1".equals(cfg.get("timing")),"Mobile v4 capabilities");
@@ -752,6 +796,199 @@ public final class OfficeChannelsTest {
             }
         }
     }
+    private static final String PAUSE_CAPS="[\"input\",\"input-v1\",\"display-pause-v1\",\"future-option\"]";
+    private static void pauseSplit(X509Certificate pin,String host) throws Exception {
+        Wire media=new Wire(host,510).splitCapable(),side=new Wire(host,511).splitCapable();
+        try(Session s=new Session(pin,media,side)) {
+            OfficeConnection c=s.connection;
+            openPcSplit(s,host,media,side,false);
+            media.json(splitReady("macos",PAUSE_CAPS));
+            side.take("pc_auth");side.json("{\"type\":\"input_ready\"}");await(s.bound,"PC split unavailable");
+            check(!c.supportsDisplayPause()&&!c.setDisplayPaused(true),"Cannot pause before state");
+            media.state(true);media.frame(1);media.take("ack");
+            check(c.supportsDisplayPause()&&c.acceptsDisplayFrames()&&c.isInputChannelReady(),"Missing PC pause");
+            c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);side.take("key");
+            c.sendMouseButtonDown((byte)1);side.take("pointer_button");
+            media.frame(2);await(s.rendering,"Pre-pause frame did not reach the renderer");
+            long previous=c.displayEpoch();
+            side.blockRelease=true;
+            check(c.setDisplayPaused(true)&&!c.acceptsDisplayFrames()&&!c.isInputChannelReady(),"Pause failed to gate input");
+            await(side.blocked,"Release write missing");
+            s.resume.countDown();media.ping(); // No pause or delayed ACK can overtake the release.
+            side.unblock.countDown();
+            media.expectPause(true);
+            check(Boolean.FALSE.equals(side.take("button").get("down"))&&
+                    side.take("key").equals(Map.of("type","key","code",17L,"down",false)),"Lost held controls");
+            c.setDisplayPaused(false);c.setDisplayPaused(true);c.setDisplayPaused(true);c.setDisplayPaused(false);
+            long epoch=c.displayEpoch();
+            check(epoch>previous&&!c.acceptsDisplayFrames(),"Re-entry raced the pause confirmation");
+            c.sendUtf8Text("before ack");c.sendMouseButtonUp((byte)1);c.reportVideoError();
+            media.frame(3);media.ping();side.ping();
+            media.paused(true);s.event("true:"+epoch);media.expectPause(false);
+            c.sendUtf8Text("before resume");media.ping();side.ping();
+            s.manualPresentation=true;media.paused(false);s.event("false:"+epoch);
+            check(c.acceptsDisplayFrames()&&!c.isInputChannelReady(),"Input before fresh image");
+            media.state(true,32,16);media.visual(4);s.event("frame:4");
+            c.acknowledgeFrame(2);c.acknowledgeFrame(3);c.acknowledgeFrame(4,false);
+            c.sendUtf8Text("not yet shown");side.ping();media.ping();
+            check(!c.isInputChannelReady(),"Dropped or batched feedback unlocked input");
+            c.acknowledgeFrame(4);s.event("shown:"+epoch);
+            check(Long.valueOf(4).equals(media.take("ack").get("sequence")),"Incorrect resume ACK");
+            String fence="331551AF-3127-4C11-831A-A30C983602AE";
+            side.json("{\"type\":\"ping\",\"fence\":\""+fence+"\"}");
+            check(fence.equals(side.take("pong").get("fence")),"Lost post-resume input fence");
+            c.acknowledgeFrame(2);c.acknowledgeFrame(4);media.ping();
+            check(c.isInputChannelReady()&&c.offerText("new"),"Fresh presentation did not enable input");
+            check("new".equals(side.take("text").get("text")),"Old controls arrived after the fence");
+            check(c.setDisplayPaused(true),"Second pause");media.expectPause(true);media.paused(true);
+            s.event("true:"+c.displayEpoch());side.ping();media.ping();
+            media.json("{\"type\":\"error\",\"code\":-6}");await(s.closed,"Revocation lost during pause");
+            check(s.error==-6&&s.opened.get()==2&&!c.supportsDisplayPause()&&!c.setDisplayPaused(false),
+                    "Pause masked revocation or redialed");
+        }
+    }
+    private static void pauseRoutes(X509Certificate pin,String host) throws Exception {
+        for(String protocol:new String[]{"handy-mobile-60-pause-v1","handy-mobile-regions-pause-v1",
+                "handy-mobile-edit-pause-v1","handy-spatial-pause-v1","pc-v3","pc-view","pc-v4"}) {
+            boolean pc=protocol.startsWith("pc"),v3=protocol.contains("edit")||protocol.contains("spatial")||protocol.equals("pc-v3");
+            boolean viewer=!protocol.equals("pc-v3")&&!protocol.contains("edit");
+            boolean high=protocol.contains("-60-");
+            Wire old=new Wire(host,520),media=new Wire(host,521).select(pc?null:protocol);
+            if(pc&&!v3)media.splitCapable();
+            try(Session s=new Session(pin,v3&&!pc?new Wire[]{old,media}:new Wire[]{media})) {
+                OfficeConnection c=s.connection;
+                if(pc)c.setPcPeer((fp,n,codec,session)->"{\"type\":\"pc_auth\"}");
+                c.setDisplayOnly(viewer&&!protocol.equals("pc-view"));c.deviceKind("fold");c.setScreenRefreshRate(high?120:50);c.start();
+                if(v3&&!pc) {
+                    old.take("auth");old.take("config");
+                    old.json("{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}");
+                }
+                media.take(pc?"pc_auth":"auth");
+                Map<String,Object> cfg=media.take("config");
+                if(pc)media.json(splitReady("windows",protocol.equals("pc-view")?"[\"display-pause-v1\"]":PAUSE_CAPS)
+                        .replace("v4",v3?"v3":"v4"));
+                else {
+                    check("fold".equals(cfg.get("device_kind"))&&protocol.equals(media.offered[0]),"Lost negotiated hint");
+                    media.ready(v3?3:4,",\"device_kind\":\"tower\",\"capabilities\":"+PAUSE_CAPS);
+                }
+                media.state(true);await(s.state,"Pause display state missing: "+protocol);
+                check(c.supportsDisplayPause()&&c.highRefreshEnabled()==high&&c.canUseInput()!=viewer&&
+                        c.supportsCompact()!=pc&&c.canOutput()==(!pc&&!viewer),"Role drift: "+protocol);
+                media.frame(-2,32,16,true);media.take("ack");
+                c.setDisplayPaused(true);media.expectPause(true);
+                media.frame(-1,32,16,false);media.paused(true);s.event("true:"+c.displayEpoch());
+                c.sendUtf8Text("paused");media.ping();
+                c.setDisplayPaused(false);media.expectPause(false);
+                c.setDisplayPaused(true);media.paused(false);s.event("false:"+c.displayEpoch());media.expectPause(true);
+                check(!c.acceptsDisplayFrames(),"Intermediate resume must stay hidden");
+                media.paused(true);s.event("true:"+c.displayEpoch());
+                c.setDisplayPaused(false);media.expectPause(false);s.manualPresentation=true;
+                media.paused(false);s.event("false:"+c.displayEpoch());
+                media.tile(0,1,0,false);s.event("partial:0");
+                c.acknowledgeFrame(0);c.sendUtf8Text("partial");media.ping();
+                media.tile(0,2,16,true);s.event("frame:0");
+                c.acknowledgeFrame(0);s.event("shown:"+c.displayEpoch());
+                check(Long.valueOf(0).equals(media.take("ack").get("sequence"))&&c.isInputChannelReady()!=viewer,
+                        "Resume requires one complete new sequence, including unsigned wrap");
+                check(c.offerText("fresh")!=viewer,"Permission changed across pause");
+                if(!viewer)media.take("text");
+                media.ping();
+                check(s.errors.get()==0&&s.opened.get()==(v3&&!pc?2:1),"Unnecessary authentication: "+protocol);
+            }
+        }
+    }
+    private static void pauseGeometry(X509Certificate pin,String host) throws Exception {
+        Wire old=new Wire(host,525),media=new Wire(host,526).select("handy-mobile-edit-pause-v1");
+        try(Session s=new Session(pin,old,media)) {
+            OfficeConnection c=s.connection;
+            c.start();old.take("auth");old.take("config");
+            old.json("{\"type\":\"error\",\"code\":-1,\"message\":\"Invalid office request\"}");
+            media.take("auth");media.take("config");media.ready(3,",\"capabilities\":"+PAUSE_CAPS);
+            media.state(true);media.frame(1);media.take("ack");s.manualPresentation=true;
+            c.suspendInput(true);c.setDisplayPaused(true);media.expectPause(true);
+            media.paused(true);s.event("true:1");c.configurePolicy("auto",512);media.ping();
+            c.setDisplayPaused(false);media.expectPause(false);media.paused(false);s.event("false:1");
+            media.keyframe(2);s.event("video:2");
+            // Display fallback can issue another state even at the same size.
+            media.state(true,32,16);media.ping();
+            c.acknowledgeFrame(2);media.ping();
+            check(!c.isInputChannelReady(),"Old geometry unlocked controls");
+            media.keyframe(3);s.event("video:3");c.acknowledgeFrame(3);s.event("shown:1");
+            check(Long.valueOf(3).equals(media.take("ack").get("sequence")),"Wrong keyframe ACK");
+            check(Long.valueOf(512).equals(media.take("config").get("rate_kbps")),"Deferred policy lost");
+            check(!c.offerText("still suspended"),"Pause lifted activity suspension");
+            c.suspendInput(false);check(c.offerText("live"),"No input after full H reset");media.take("text");
+            c.configureDesktop(32,16,false,false,false);media.take("config");media.state(false);media.ping();
+            check(!c.supportsDisplayPause()&&!c.setDisplayPaused(true),"Pause leaked to text role");
+            media.ping();
+        }
+    }
+    private static void pauseBoundaries(X509Certificate pin,String host) throws Exception {
+        Wire text=new Wire(host,529).select("handy-mobile-regions-hints-v1");
+        try(Session s=new Session(pin,text)) {
+            OfficeConnection c=s.connection;
+            c.configureDesktop(80,80,false,false,false);c.start();text.take("auth");
+            check(Boolean.FALSE.equals(text.take("config").get("display"))&&
+                    Arrays.stream(text.offered).noneMatch(v->v.contains("-pause-")),"Text mode offered pause");
+        }
+        for(String fault:new String[]{"legacy","wrong-alpn","undeclared","unknown","unsolicited","mismatch","number",
+                "string","extra","duplicate","paused-media","old-sequence","replayed-flight","missing-reset","reused-cache","partial","predictive"}) {
+            boolean legacy=fault.equals("legacy")||fault.equals("wrong-alpn");
+            Wire media=new Wire(host,530).select(legacy?"handy-mobile-regions-hints-v1":"handy-mobile-regions-pause-v1");
+            try(Session s=new Session(pin,media)) {
+                OfficeConnection c=s.connection;c.setDisplayOnly(true);c.start();
+                media.take("auth");media.take("config");
+                boolean absent=fault.equals("legacy")||fault.equals("undeclared");
+                media.ready(4,absent?"":",\"capabilities\":"+(fault.equals("unknown")?"[\"other\"]":PAUSE_CAPS));
+                if(!fault.equals("wrong-alpn")) {
+                    media.state(true);media.frame(1);media.take("ack");
+                    if(absent||fault.equals("unknown")) {
+                        check(!c.supportsDisplayPause()&&!c.setDisplayPaused(true),"No declaration: "+fault);
+                        media.ping();media.paused(true);
+                    } else if(fault.equals("unsolicited"))media.paused(true);
+                    else {
+                        c.setDisplayPaused(true);media.expectPause(true);
+                        switch(fault) {
+                            case "replayed-flight":media.frame(1);break;
+                            case "mismatch":media.paused(false);break;
+                            case "number":media.json("{\"type\":\"display_paused\",\"paused\":1}");break;
+                            case "string":media.json("{\"type\":\"display_paused\",\"paused\":\"true\"}");break;
+                            case "extra":media.json("{\"type\":\"display_paused\",\"paused\":true,\"extra\":false}");break;
+                            default:
+                                media.paused(true);s.event("true:"+c.displayEpoch());
+                                if(fault.equals("duplicate"))media.paused(true);
+                                else if(fault.equals("paused-media"))media.frame(2);
+                                else {
+                                    c.setDisplayPaused(false);media.expectPause(false);media.paused(false);
+                                    s.event("false:"+c.displayEpoch());s.manualPresentation=true;
+                                    switch(fault) {
+                                        case "old-sequence":media.visual(1);break;
+                                        case "missing-reset":media.frame(2);break;
+                                        case "reused-cache":media.tile(2,1,0,true);break;
+                                        case "partial":media.tile(2,3,0,false);break;
+                                        case "predictive":
+                                            media.packet('H',ByteBuffer.allocate(24).put((byte)1).put((byte)2).putInt(2)
+                                                    .putShort((short)32).putShort((short)16).putInt(0).put((byte)0)
+                                                    .putInt(5).put(new byte[]{0,0,1,0x41,1}).array());break;
+                                    }
+                                }
+                        }
+                    }
+                }
+                await(s.closed,"Bad pause accepted: "+fault);
+                check(s.errors.get()==1&&s.opened.get()==1&&s.displayEvents.isEmpty()&&media.sent.isEmpty(),
+                        "Invalid pause emitted callbacks, feedback or redial: "+fault);
+            }
+        }
+        Wire media=new Wire(host,531).splitCapable(),side=new Wire(host,532).splitCapable();
+        try(Session s=new Session(pin,media,side)) {
+            openPcSplit(s,host,media,side,false);media.json(splitReady("windows",PAUSE_CAPS));media.state(true);
+            side.take("pc_auth");side.json("{\"type\":\"input_ready\"}");await(s.bound,"Side not bound");
+            await(s.state,"Display not ready");s.connection.setDisplayPaused(true);media.expectPause(true);
+            side.paused(true);await(s.closed,"Independent input accepted a display ack");
+            check(s.displayEvents.isEmpty()&&s.errors.get()==1,"Wrong channel changed pause state");
+        }
+    }
     public static void verify(X509Certificate pin) throws Exception {
         KeyPairGenerator rsa=KeyPairGenerator.getInstance("RSA");rsa.initialize(2048);KeyPair pair=rsa.generateKeyPair();
         PlatformBinding.identity=new LimelightCryptoProvider(){
@@ -779,12 +1016,13 @@ public final class OfficeChannelsTest {
                 &&!OfficeConnection.supportsHighRefresh(Float.NaN)&&!OfficeConnection.supportsHighRefresh(Float.POSITIVE_INFINITY),"real screen cadence eligibility");
         split(pin,host,pair);roles(pin,host);failureAndFallback(pin,host);pc(pin,host);pcMedia(pin,host);heldDuringRecovery(pin,host);pcSplit(pin,host);
         mobileHints(pin,host);pcHints(pin,host);hintBoundaries(pin,host);
+        pauseRoutes(pin,host);pauseSplit(pin,host);pauseGeometry(pin,host);pauseBoundaries(pin,host);
         String signed=OfficeAuth.filesAuthJson(pin,host,nonce(90),pin,pair.getPrivate());
         Map<String,Object> files=OfficeAuth.parseMessage(signed.getBytes(StandardCharsets.UTF_8));
         check("files-v2".equals(files.get("codec"))&&files.size()==4,"Invalid file challenge shape");
         Signature verify=Signature.getInstance("SHA256withRSA");verify.initVerify(pair.getPublic());
         verify.update(("LRO1\n"+host+"\n"+nonce(90)+"\nfiles-v2").getBytes(StandardCharsets.UTF_8));
         check(verify.verify(Base64.getUrlDecoder().decode((String)files.get("signature"))),"File authentication reused desktop signature");
-        System.out.println("OfficeChannelsTest passed: authenticated binding, blocked rendering and ACK, immutable roles, cancellation and bounded fallback");
+        System.out.println("OfficeChannelsTest passed: authenticated binding, pause/resume ordering, fresh presentation, role isolation and bounded fallback");
     }
 }

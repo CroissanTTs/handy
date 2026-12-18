@@ -589,6 +589,12 @@ class Hub:
         else:
             self.close()
 
+    def device_label(self, address):
+        return address
+
+    def progress_text(self, job):
+        return job.note
+
     def release_others(self, keep=None):
         for view in tuple(self.viewers.values()):
             if view is not keep and (view.engaged or view.native.enabled or view.clip_job):
@@ -634,7 +640,7 @@ class Hub:
         if self.closed:
             return
         if not self.job:
-            self.note.set(address + '  ·  ' + reason)
+            self.note.set(self.device_label(address) + '  ·  ' + reason)
         if plan:
             self.reconnect(plan, detached=True)
         else:
@@ -824,13 +830,13 @@ class Hub:
             return
         if plan.attempts >= len(plan.delays):
             if not self.job:
-                self.note.set(address + ' 自动重连未成功，' + (reason or '请检查网络后手动连接'))
+                self.note.set(self.device_label(address) + ' 自动重连未成功，' + (reason or '请检查网络后手动连接'))
             return
         delay = plan.delays[plan.attempts]
         plan = replace(plan, attempts=plan.attempts+1)
         attempt = self.retries[address] = Retry(plan)
         if not self.job:
-            self.note.set(f'连接中断，将在 {delay/1000:g} 秒后重连 {address}  ·  {plan.attempts}/{len(plan.delays)}')
+            self.note.set(f'连接中断，将在 {delay/1000:g} 秒后重连 {self.device_label(address)}  ·  {plan.attempts}/{len(plan.delays)}')
         if detached:
             self.refresh()
         else:
@@ -876,7 +882,7 @@ class Hub:
                 if job.retryable:
                     self.reconnect(attempt.plan, reason=job.error, detached=True)
                 elif not self.job:
-                    self.note.set(address + '  ·  ' + (job.error or '自动重连已停止'))
+                    self.note.set(self.device_label(address) + '  ·  ' + (job.error or '自动重连已停止'))
                 self.refresh()
             elif not attempt.desktop.frames.empty():
                 del self.retries[address]
@@ -891,7 +897,7 @@ class Hub:
         self.viewers[address] = Viewer(self, desktop, job, config)
         if not self.job:
             self.note.set(('临时访问  ·  断开后失效  ·  ' if getattr(job.peer, 'temporary', False) is True
-                           else '已连接到 ') + address)
+                           else '已连接到 ') + self.device_label(address))
         self.refresh()
 
     def _display_controls(self, enabled):
@@ -899,12 +905,14 @@ class Hub:
         self.rate_box.state(state)
         self.adapt_box.state(state)
 
-    def start(self, mode, *, resume=None, renewal=None, control=True, temporary=False):
+    def start(self, mode, *, resume=None, renewal=None, control=True, temporary=False, file_address=None):
         self.show_search_note = False
         if self.closed or self.job:
             return
         try:
-            ip = address_of(self.address.get())
+            if file_address is not None and mode != 'files':
+                raise PeerError('请选择对应的文件目标')
+            ip = address_of(file_address if file_address is not None else self.address.get())
             if ip in self.local:
                 raise PeerError('请选择另一台电脑')
         except PeerError as exc:
@@ -1023,7 +1031,7 @@ class Hub:
         elif self.retries and self.selected() in self.retries:
             address = self.selected()
             self.cancel_retry(address)
-            self.note.set('已取消自动重连  ·  ' + address)
+            self.note.set('已取消自动重连  ·  ' + self.device_label(address))
             self.cancel_button.state(['disabled'])
             if not self.closed and hasattr(self, 'devices'):
                 self.refresh()
@@ -1041,7 +1049,7 @@ class Hub:
                 self.note.set(f'发现 {len(self.nearby)} 台电脑' if self.nearby else '未收到广播响应，可以直接输入 IP 连接。')
         job = self.job
         if job:
-            self.note.set(job.note)
+            self.note.set(self.progress_text(job))
             if job.done.is_set():
                 self.job = self.desktop = None
                 self._display_controls(True)
@@ -1125,7 +1133,7 @@ class Transfers:
                  expected_public_id=None, offset=0, previous_offsets=(), visit=None):
         self.initialize(hub,address,expected_pin,expected_public_id,offset,previous_offsets,visit=visit)
         title = '临时文件访问' if visit else '文件传输'
-        self.window, body = panel(hub.window, title + '  ·  ' + address, 'files')
+        self.window, body = panel(hub.window, title + '  ·  ' + hub.device_label(address), 'files')
         self.window.protocol('WM_DELETE_WINDOW', self.close)
         t = _theme(self.window)
         u = t.u
@@ -1134,7 +1142,7 @@ class Transfers:
         if not visit:
             button(heading, '新窗口', self.duplicate, side='right', style='Outline.TButton')
         button(heading, '刷新位置', self.reload, side='right', style='Outline.TButton')
-        t.label(heading, address, 15, MUTED, BG).pack(side='left', padx=u(16), fill='x', expand=True)
+        t.label(heading, hub.device_label(address), 15, MUTED, BG).pack(side='left', padx=u(16), fill='x', expand=True)
         self.note = tk.StringVar(self.window)
         _note(body, self.note)
         # Keep the original or confirmed name visible during a read-only refresh.
@@ -1407,10 +1415,18 @@ class Transfers:
             self.tip.set('文件权限或设备身份已变化。请刷新位置，未完成的文件不会自动重传。')
         self.selection_changed()
 
+    def file_caption(self):
+        label = getattr(self.hub, 'device_label', None)
+        name = label(self.address) if label else None
+        return name if isinstance(name, str) and name else self.address
+
+    def binding_active(self):
+        return not self.closed
+
     def pick(self):
-        if not self.job and not self.closed:
+        if not self.job and self.binding_active():
             paths = filedialog.askopenfilenames(parent=self.window, title='选择要上传的本地文件（可多选）')
-            if paths and not self.closed:
+            if paths and self.binding_active():
                 self.drop(paths)
 
     def drop(self, paths):
@@ -1447,10 +1463,10 @@ class Transfers:
         preview = '\n'.join(str(path) for path in paths[:4])
         if len(paths) > 4:
             preview += f'\n另有 {len(paths) - 4} 个文件'
-        message = (f'将 {len(paths)} 个本地文件上传到以下目录？\n\n被控端    {self.address}\n'
+        message = (f'将 {len(paths)} 个本地文件上传到以下目录？\n\n被控端    {self.file_caption()}\n'
                    f'目标目录    {where}\n\n{preview}\n\n同名文件会自动编号，已有文件将保留。')
         if (messagebox.askyesno('确认上传目录', message, parent=self.window, default='no')
-                and not self.closed and not self.job and self.page is page and self.pending is paths):
+                and self.binding_active() and not self.job and self.page is page and self.pending is paths):
             self.stage_upload(())
             self.upload(paths)
 
@@ -1462,7 +1478,7 @@ class Transfers:
             return
         location, roots = self.location, self.roots
         paths = tuple(paths)
-        destination = self.address + '    ' + self.where()
+        destination = self.file_caption() + '    ' + self.where()
         self.receipt.set('')
         saved = []
         unconfirmed = None
@@ -1558,7 +1574,7 @@ class Transfers:
         box, body = panel(self.window, '下载清单')
         box.transient(self.window)
         line(body, '下载清单', 16, TEXT).pack(fill='x')
-        line(body, self.address + '    ·    所有文件将保存到同一个本地目录，重名时自动编号。').pack(
+        line(body, self.file_caption() + '    ·    所有文件将保存到同一个本地目录，重名时自动编号。').pack(
             fill='x', pady=(6, 12))
         controls = tk.Frame(body, bg=BG)
         controls.pack(side='bottom', fill='x')
@@ -1577,7 +1593,8 @@ class Transfers:
 
         def save():
             box.destroy()
-            self.download_files(dict(self.queued))
+            if self.binding_active():
+                self.download_files(dict(self.queued))
 
         button(controls, '移除所选', remove)
         button(controls, '下载清单全部文件…', save, True, side='right')
@@ -1621,7 +1638,7 @@ class Transfers:
             return
         total = len(choices)
         folder = filedialog.askdirectory(parent=self.window, title=f'选择本地保存目录（{total} 个文件）', mustexist=True)
-        if not folder or self.closed or self.job:
+        if not folder or not self.binding_active() or self.job:
             return
         saved = []
 

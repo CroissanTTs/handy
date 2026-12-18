@@ -4,7 +4,7 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import ttk
 
-from windows import device_names, device_profiles, look_editor, name_ui, pc_pairing, visuals as v
+from windows import device_names, device_profiles, look_editor, name_ui, pc_pairing, session_tabs, visuals as v
 from windows.look_editor import artwork, tool
 from windows.name_ui import verified_key
 from windows.pc_ui import Hub, ALLOWED_RATES, message
@@ -53,7 +53,7 @@ def menu_at(widget, actions):
         menu.destroy()
 
 
-class Devices(Hub):
+class Devices(session_tabs.SessionNavigation, Hub):
     """The root owns this hub. Closing a viewer never destroys or reopens the root."""
 
     embedded = True
@@ -75,6 +75,7 @@ class Devices(Hub):
         self.compact = None
         self.look_dialog = None
         self._header(page)
+        self.tab_row = session_tabs.SessionTabs(page, self)
         self._hero(page)
         self._list(page)
         self._address_trace = self.address.trace_add('write', self._target_changed)
@@ -98,7 +99,6 @@ class Devices(Hub):
         self.add.pack(side='right')
         self.discovered = t.button(row, '共享发现', self.discovery, 'Ghost.TButton', 'network')
         self.discovered.pack(side='right', padx=u(6))
-        self.tile_button = t.button(row, '并排显示', self.tile, 'Ghost.TButton', 'columns-2')
         self.options = tk.Frame(page, bg=v.BASE)
         self.location = tk.Frame(self.options, bg=v.BASE)
         self.location.pack(fill='x')
@@ -249,7 +249,7 @@ class Devices(Hub):
         self.add.focus_set()
 
     def show(self):
-        self.release_others()
+        self.leave_canvas()
         self.home.select_page('devices')
         self.window.deiconify()
         self.window.lift()
@@ -272,6 +272,8 @@ class Devices(Hub):
             state = '已连接' if viewer.interactive else '仅查看'
             if getattr(viewer, 'temporary', False) is True:
                 state = '临时控制' if viewer.interactive else '临时查看'
+            if getattr(viewer, 'foreground', True) is False:
+                state = '后台会话' if viewer.pause_supported else '兼容模式'
         elif ip in self.retries:
             state = '正在重连'
         elif ip in self.nearby:
@@ -391,6 +393,8 @@ class Devices(Hub):
             return invoke if action else None
 
         options = [
+            ('地址    ' + ip, None),
+            ('文件传输', lambda: self.start('files')),
             ('切换到现有桌面' if active else '显示与控制', lambda: self.start('desktop')),
             ('仅显示', None if active else lambda: self.start('desktop', control=False)),
             ('临时访问…', None if active else lambda: self.guest_menu(anchor or self.more_button)),
@@ -433,7 +437,7 @@ class Devices(Hub):
             text=('●  ' + state + ('   ·   局域网' if found else '')) if has else '从这里开始',
             fg=v.GREEN if found or ip in self.viewers else v.MUTED,
         )
-        self.title.config(text=caption if has else '连接另一台电脑')
+        self.title.config(text=self.device_label(ip) if has else '连接另一台电脑')
         if key:
             self.rename_button.pack(side='right')
             self.rename_button.state(['disabled' if self.job else '!disabled'])
@@ -441,7 +445,7 @@ class Devices(Hub):
             self.rename_button.pack_forget()
         model = v.model_name(self.selected_look[0])
         note = self.prefs.label(key)
-        details = dict.fromkeys(s for s in (model, ip, note) if s and s != caption)
+        details = dict.fromkeys(s for s in (model, note) if s and s != caption)
         self.subtitle.config(text='    ·    '.join(details) if has else '搜索局域网，或输入电脑的 IP 地址。')
         self.connect_button.config(
             text='  ' + ('切换到桌面' if ip in self.viewers else '连接桌面' if has else '输入地址'),
@@ -474,16 +478,23 @@ class Devices(Hub):
                     child.configure(bg=bg)
                 elif isinstance(child, ttk.Button):
                     child.configure(style='Quiet.TButton' if ip == address else 'Ghost.TButton')
-        self.home.update_target(ip, caption, model)
 
     def start(self, mode, **kw):
-        if not self.selected() and not self.address.get().strip():
+        if not kw.get('file_address') and not self.selected() and not self.address.get().strip():
             self.add_address()
             return
+        if self.closed or self.job:
+            return
+        if mode == 'files':
+            self.home.files.requested_from = 'files' if kw.get('file_address') else 'devices'
         super().start(mode, **kw)
         if self.job:
             self.collapse()
-            self.note.set(self.job.note)
+            self.note.set(self.progress_text(self.job))
+            if mode == 'files':
+                self.home.files.wait_for(self.job)
+        elif mode == 'files':
+            self.home.files.requested_from = None
         self.update_selection()
 
     def files(self, address, listing=None, paths=None, *, expected_pin=None, expected_public_id=None, visit=None):
@@ -513,8 +524,13 @@ class Devices(Hub):
         super().close()
 
     def open_viewer(self, desktop, job, config):
+        if self.tab_row is not None and self.current_viewer is not None:
+            # A different session was selected while this handshake finished.
+            job.peer.cancel()
+            return
         if getattr(job.peer, 'temporary', False) is True:
             super().open_viewer(desktop, job, config)
+            self._present(job)
             return
         key = verified_key(job.peer.fingerprint)
         if key:
@@ -523,12 +539,21 @@ class Devices(Hub):
             except OSError:
                 pass
         super().open_viewer(desktop, job, config)
+        self._present(job)
         viewer = self.viewers.get(job.peer.address)
         if viewer and viewer.job is job:
             self.names.connected(job.peer.address, job.peer.fingerprint, job.peer.public_id, viewer=viewer)
         # Profile persistence runs asynchronously. Pick it up without
         # interrupting either the first frame or an in-progress connection.
         self.window.after(700, self._refresh_profiles)
+
+    def _present(self, job):
+        viewer = self.viewers.get(job.peer.address)
+        if self.tab_row is not None and viewer and viewer.job is job:
+            self.switch(viewer)
+
+    def progress_text(self, job):
+        return self.device_label(job.peer.address) + '  ·  ' + job.note
 
     def _refresh_profiles(self):
         if not self.closed and not self.job:
@@ -541,11 +566,11 @@ class Devices(Hub):
             self.known = {}
             self.note.set(message(exc))
         self.labels = device_names.labels(self.data, {verified_key(pin) for pin in self.known.values()})
-        if len(self.viewers) > 1:
-            self.tile_button.pack(side='right', padx=self.t.u(10))
-        else:
-            self.tile_button.pack_forget()
         items = self.addresses()
+        self._captions = session_tabs.labels({ip: self.details(ip)[3] for ip in items})
+        self.refresh_tabs()
+        if self.home.current == 'files' and hasattr(self.home, 'hub'):
+            self.home.files.update_labels()
         if not self.address.get().strip() and items and not self.options.winfo_manager():
             self.address.set(items[0])
         self.render_list()
@@ -582,7 +607,7 @@ class Devices(Hub):
                 head = tk.Frame(self.listing, bg=v.BASE)
                 head.pack(fill='x', pady=(0, u(6)))
                 self._columns(head, narrow)
-                for j, label in [(0, '电脑名称'), (2, 'IP 地址'), (3, '状态'), (4, '上次连接')]:
+                for j, label in [(0, '电脑名称'), (2, '设备类型'), (3, '状态'), (4, '上次连接')]:
                     if narrow and j in (2, 4):
                         continue
                     t.label(head, label, 12, v.MUTED, v.BASE).grid(
@@ -600,17 +625,17 @@ class Devices(Hub):
             art.configure(anchor='center')
             artwork(art, look, u(51), u(38), small=True)
             art.grid(row=0, column=0, rowspan=2, sticky='nsew', pady=u(7))
-            t.label(frame, name, 14, v.INK, bg, True, width=1).grid(
+            t.label(frame, self.device_label(address), 14, v.INK, bg, True, width=1).grid(
                 row=0, column=1, sticky='ew', pady=(u(9), 0)
             )
-            subtitle = address if narrow else model
+            subtitle = model if narrow else ('已配对' if pin else '待配对')
             if note and note != name:
-                subtitle += '   ·   ' + note
+                subtitle = (subtitle + '   ·   ' if narrow else '') + note
             t.label(frame, subtitle, 12, v.MUTED, bg, width=1).grid(
                 row=1, column=1, sticky='ew', pady=(u(2), u(10))
             )
             if not narrow:
-                t.label(frame, address, 13, v.TEXT, bg, width=1).grid(row=0, column=2, rowspan=2, sticky='ew')
+                t.label(frame, model, 13, v.TEXT, bg, width=1).grid(row=0, column=2, rowspan=2, sticky='ew')
                 seen = self.prefs.devices.get(pin, {}).get('seen', '') or '—'
                 t.label(frame, seen, 12, v.MUTED, bg).grid(row=0, column=4, rowspan=2, sticky='w')
             online = address in self.viewers or address in self.nearby

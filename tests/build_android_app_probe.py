@@ -19,7 +19,7 @@ DEBUG = ROOT / 'android/app/build/outputs/apk/nonRoot/debug/app-nonRoot-debug.ap
 # The clock test compiles this same instrument outside the emulator.
 PROBE_SOURCES = tuple(ROOT/'tests/android'/(name+'.java') for name in (
     'HandyAppProbe', 'HandyInputProbe', 'HandyMouseLayoutProbe', 'HandyHomeLayoutProbe',
-    'HandyWorkspaceProbe', 'HandyFileProbe', 'HandyFileProvider', 'HandyVisitProbe'))
+    'HandyWorkspaceProbe', 'HandyFileProbe', 'HandyFileProvider', 'HandyVisitProbe', 'HandySessionsProbe'))
 MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.handy.fixture">
 <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36"/>
 <queries><package android:name="net.lanremote.control.debug"/></queries>

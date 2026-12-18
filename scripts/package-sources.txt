@@ -19,6 +19,7 @@ docs/collaboration/mac-native-input.patch
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md
+docs/collaboration/windows-multisession.md
 docs/collaboration/windows-status.json
 docs/collaboration/windows-ui-014.md
 docs/collaboration/windows-video-015.md
@@ -87,6 +88,7 @@ docs/release-0.15.0-rc.5.md
 docs/release-0.15.0-rc.6.md
 docs/release-0.15.0-rc.7.md
 docs/release-0.15.0-rc.8.md
+docs/release-0.15.0-rc.9.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -151,6 +153,7 @@ tests/android/HandyHomeLayoutProbe.java
 tests/android/HandyWorkspaceProbe.java
 tests/android/HandyInputProbe.java
 tests/android/HandyMouseLayoutProbe.java
+tests/android/HandySessionsProbe.java
 tests/android/HandyVisitProbe.java
 tests/android/README.md
 tests/android/SyntheticVideoActivity.java
@@ -196,6 +199,7 @@ tests/java/OfficeFrameTest.java
 tests/java/OfficeInputQueueTest.java
 tests/java/OfficePacketReaderTest.java
 tests/java/OfficeStatusTest.java
+tests/java/OfficeTitlesTest.java
 tests/java/OfficeVideoFrameTest.java
 tests/java/OfficeVideoLifecycleTest.java
 tests/java/OfficeVideoSurfaceTest.java
@@ -226,6 +230,7 @@ tests/native/capture.c
 tests/office_emulator_benchmark.py
 tests/office_input_probe.py
 tests/office_jitter_benchmark.py
+tests/office_sessions_emulator.py
 tests/office_vbv_benchmark.py
 tests/office_workload_benchmark.py
 tests/pc_approval_roundtrip.py
@@ -242,9 +247,11 @@ tests/pc_hub_smoke.py
 tests/pc_keymap_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_region_probe.py
+tests/pc_sessions_window_smoke.py
 tests/pc_share_window_smoke.py
 tests/pc_source_cadence.py
 tests/pc_synthetic_host.py
+tests/pc_viewer_detail_probe.py
 tests/pc_window_smoke.py
 tests/split_latency_smoke.py
 tests/temporary_roundtrip.py
@@ -267,6 +274,7 @@ tests/test_connection_settings.py
 tests/test_connection_timeout.py
 tests/test_diagnostics.py
 tests/test_diagnostics_runtime.py
+tests/test_display_pause_host.py
 tests/test_emulator_benchmark.py
 tests/test_file_browser.py
 tests/test_file_requests.py
@@ -297,6 +305,10 @@ tests/test_office_dxgi.py
 tests/test_office_first_preview.py
 tests/test_office_hfr.py
 tests/test_pc_video_hfr.py
+tests/test_pc_viewer_detail.py
+tests/test_pc_viewer_pause.py
+tests/test_pc_viewer_pause_tls.py
+tests/test_pc_viewer_tabs.py
 tests/test_office_input.py
 tests/test_office_input_queue.py
 tests/test_office_media_heartbeat.py
@@ -447,6 +459,7 @@ windows/pc_ui.py
 windows/pc_viewer.py
 windows/rtsp-10s-baseline.cmd
 windows/rtsp-60s-test.cmd
+windows/session_tabs.py
 windows/start.cmd
 windows/stream_policy.py
 windows/temporary_ui.py
@@ -455,6 +468,7 @@ windows/voice_engine.py
 windows/voice_input.py
 scripts/export_ui_icons.py
 tests/test_workbench.py
+tests/test_workspace_sessions.py
 tests/test_device_profiles.py
 tests/workbench_smoke.py
 windows/access_page.py

@@ -33,7 +33,17 @@ MOBILE_EDIT_ALPN = 'handy-mobile-edit-v1'
 MOBILE_REGIONS_ALPN = 'handy-mobile-regions-v1'
 MOBILE_60_ALPN = 'handy-mobile-60-v1'
 SPATIAL_ALPN = 'handy-spatial-v1'
+DISPLAY_PAUSE = 'display-pause-v1'
+# Legacy mobile ready objects have an exact schema. Only these explicit
+# offers extend the corresponding device-hint route with a capability list.
+_MOBILE_PAUSE_PROTOCOLS = {
+    'handy-mobile-60-pause-v1': MOBILE_60_ALPN,
+    'handy-mobile-regions-pause-v1': MOBILE_REGIONS_ALPN,
+    'handy-mobile-edit-pause-v1': MOBILE_EDIT_ALPN,
+    'handy-spatial-pause-v1': SPATIAL_ALPN,
+}
 _HINT_PROTOCOLS = {
+    **_MOBILE_PAUSE_PROTOCOLS,
     device_profiles.PC_TILES: pc_pairing.PC_TILES_ALPN,
     device_profiles.PC_SPLIT: pc_pairing.PC_SPLIT_ALPN,
     device_profiles.MOBILE_60: MOBILE_60_ALPN,
@@ -56,6 +66,8 @@ SLOW_WRITE_LOG_INTERVAL = 10.0
 WRITE_CHUNK = 16384
 HEARTBEAT_INTERVAL = 1.0
 PEER_TIMEOUT = 10.0
+PAUSED_HEARTBEAT_INTERVAL = 3.0
+PAUSED_PEER_TIMEOUT = 15.0
 DISPLAY_REASONS = {'adapted','unchanged','disabled','no_matching_mode','display_unavailable',
                    'display_failed','user_changed','closed','exact_mode','nearest_mode','exact_rejected'}
 STATUS_REASONS = {'office','first_frame','motion_cost','sparse_motion','video_encode_failed',
@@ -279,11 +291,12 @@ class _SplitSession:
         # system. Discard the pending UI queue, then release this owner's
         # held keys and pointer before accepting anything for the new mode.
         self.blocked = True
-        self.worker.invalidate_input()
+        released = self.worker.invalidate_input()
         self.replacement = self.fence = None
         self.fence_due.clear()
         if not displaying:
             self.request_paused_confirmation()
+        return released
 
     def request_paused_confirmation(self):
         # A controller-only interval has no replacement image to acknowledge.
@@ -347,6 +360,45 @@ def _split_config(value, permitted=None):
     return value, control
 
 
+class _DisplayPause:
+    """The reader blocks input immediately. The media writer confirms each change.
+
+    paused tracks the last reply. blocked lasts through presentation of the
+    resumed baseline, followed on split sessions by the existing input fence.
+    """
+    def __init__(self, authorize):
+        self.authorize = authorize
+        self.displaying = self.paused = self.blocked = False
+        self.pending = self.released = self.replacement = None
+        self.last_sequence = 0
+
+    def request(self, view, paused):
+        if not self.displaying or not view.config['display'] or self.pending is not None:
+            raise ProtocolError('Unexpected display pause')
+        self.pending = paused
+        if paused and not self.paused:
+            # Block both lanes synchronously, before the media task can yield.
+            self.blocked = True
+            self.replacement = None
+            if view.split is not None:
+                self.released = view.split.retire_geometry()
+            elif view.worker is not None:
+                self.released = view.worker.invalidate_input()
+        view.delivery_changed.set()
+
+    def picture(self, sequence):
+        if self.blocked and self.pending is not True and not self.paused and self.replacement is None:
+            self.replacement = sequence
+
+    def presented(self, sequence):
+        if self.blocked:
+            if sequence != self.replacement:
+                return False
+            self.replacement = None
+            self.blocked = False
+        return True
+
+
 class _ViewSession:
     def __init__(self, config, display):
         self.config, self.display = config, display
@@ -355,6 +407,7 @@ class _ViewSession:
         self.capture = None
         self.version3 = 'role' in config
         self.pc_ready = {}
+        self.pause = None
         self.split_control = self.split = self.round_trip = None
         self.pc_lease = None
         self.pc_input_status = None
@@ -387,10 +440,17 @@ class _ViewSession:
             # still needs a final state and a complete replacement frame.
             if any(config.get(key) != self.config.get(key)
                    for key in (config.keys() | self.config.keys()) - {'strategy', 'rate_kbps'}):
-                self.last_stream_change = self.generation
+                self.retire_canvas()
             self.config = config
             self.status_dirty = True
             self.delivery_changed.set()
+
+    def retire_canvas(self):
+        self.last_stream_change = self.generation
+        if self.pause is not None:
+            # A resize or decoder fallback may replace the freshly resumed
+            # canvas before its ACK. Only the new baseline can open input.
+            self.pause.replacement = None
 
     async def close(self):
         if self.capture is not None:
@@ -468,6 +528,9 @@ class _EncoderWorker:
                             encoder.configure_strategy(*argument)
                         elif operation == 'reset':
                             encoder.request_reset()
+                            if argument is not None:
+                                # The last encode may not have reached the socket.
+                                encoder.sequence = argument
                         elif operation == 'pace':
                             # Borrow the idle encoder worker. Its private one-shot
                             # timer never blocks TLS input or changes system timers.
@@ -527,8 +590,8 @@ class _EncoderWorker:
     async def configure_strategy(self, strategy, rate_kbps, compact_video=False):
         return await self._submit('strategy',(strategy,rate_kbps,compact_video))
 
-    async def refresh(self):
-        return await self._submit('reset',None)
+    async def refresh(self, last_sequence=None):
+        return await self._submit('reset', last_sequence)
 
     def close(self):
         self.closed.set()
@@ -651,6 +714,7 @@ class _InputWorker:
         # A separate paste upload can take longer than a canvas replacement.
         # Invalidate its destination even if the same viewer reconnects input.
         self.retired = threading.Event()
+        self.display_pause = None
         self.closed = threading.Event()
         self.failed = threading.Event()
         self.ready = threading.Event()
@@ -686,7 +750,10 @@ class _InputWorker:
                         # Still process stop so previously held inputs release.
                         continue
                     else:
+                        released = event.pop('_released', None)
                         result = target.apply(event)
+                        if released is not None and released.set_running_or_notify_cancel():
+                            released.set_result(None)
                         if self.interaction is not None and result is None:
                             self.interaction.submitted(event)
         except Exception:
@@ -749,6 +816,7 @@ class _InputWorker:
     def invalidate_input(self):
         self.retired.set()
         self.retired = threading.Event()
+        released = concurrent.futures.Future()
         # This worker has a single queue producer (the event loop). Never
         # race a condition wait or leave a paste coroutine orphaned.
         while True:
@@ -758,7 +826,12 @@ class _InputWorker:
                 break
             if item.get('type') == '_mobile_paste' and not item['done'].done():
                 item['done'].set_result('failed')
-        self.apply({'type':'stop'})
+            # A concurrent file review may supersede an enqueued stop. Its
+            # replacement must fulfill the same outstanding release barrier.
+            if '_released' in item:
+                released = item['_released']
+        self.apply({'type':'stop', '_released':released})
+        return released
 
     def close(self, on_closed=None):
         self.on_closed = on_closed
@@ -1191,7 +1264,8 @@ class OfficeReceiver:
             self._log('split_input_bound')
             tasks = [asyncio.create_task(self._inputs(reader, split.worker, split.ready, last_seen,
                                                       view=split.view, side=True)),
-                     asyncio.create_task(self._heartbeat(writer, lock, split.bound, last_seen, split.view.round_trip)),
+                     asyncio.create_task(self._heartbeat(writer, lock, split.bound, last_seen,
+                                                         split.view.round_trip, split.view.pause)),
                      asyncio.create_task(split.resize_confirmations(
                          lambda msg: self._write(writer, lock, b'J', msg))),
                      asyncio.create_task(split.finished.wait())]
@@ -1253,6 +1327,7 @@ class OfficeReceiver:
         active = self._mobile_sessions.get(session) if isinstance(session, str) else None
         split = self._split_sessions.get(session) if active else None
         if (self.reviewing_files() or not active or active[0] != cert or not active[1].is_set() or active[2].closed.is_set()
+                or (active[2].display_pause is not None and active[2].display_pause.blocked)
                 or (split is not None and split.blocked)):
             raise _SessionError(-4, 'Inactive input session')
         worker = active[2]
@@ -1360,6 +1435,7 @@ class OfficeReceiver:
             name_channel = alpn == device_names.ALPN
             if name_channel != (auth.get('codec') == device_names.CODEC):
                 raise _SessionError(-2, 'Invalid device name protocol')
+            mobile_pause = alpn in _MOBILE_PAUSE_PROTOCOLS
             hints = alpn in _HINT_PROTOCOLS
             if hints:
                 # Only the primary display/controller proof can select an extension.
@@ -1514,6 +1590,7 @@ class OfficeReceiver:
                                 or self._pc_clipboard_view is not source or source.claim is not viewer[1]
                                 or source.pc_lease.cancelled.is_set() or not source.first_packet
                                 or not source.config['display'] or owner is None or not owner.ready.is_set()
+                                or (source.pause is not None and source.pause.blocked)
                                 or owner.closed.is_set() or owner.failed.is_set() or retired.is_set()
                                 or reader.at_eof() or reader.exception() is not None or writer.is_closing()):
                             raise _SessionError(-8, 'Clipboard session no longer active')
@@ -1622,6 +1699,10 @@ class OfficeReceiver:
                                 features.append('clipboard-runs-v1')
                                 self._pc_clipboard_view = view
                     view.pc_ready = dict(platform='windows', capabilities=features)
+                if (pc or mobile_pause) and version3 and not controller and configuration['display']:
+                    view.pc_ready.setdefault('capabilities', []).append(DISPLAY_PAUSE)
+                    view.pause = _DisplayPause(partial(lease.check, refresh=True) if pc
+                                               else partial(self._authorize, cert))
                 if hints:
                     view.pc_ready['device_kind'] = device_profiles.local_kind()
                     if self.remember_device_hints and isinstance(client_kind, str):
@@ -1648,6 +1729,7 @@ class OfficeReceiver:
                     view.interaction = _InteractionPacer()
                 worker = _InputWorker(factory, lease=lease, interaction=view.interaction if view else None,
                                       reviewing=self.file_grants.reviewing)
+                worker.display_pause = view.pause if view else None
                 self._control_workers.add(worker)
             if split_control:
                 split = view.split = _SplitSession(cert, view, ready, worker)
@@ -1672,7 +1754,7 @@ class OfficeReceiver:
                      loop.create_task(_at('frame', media)),
                      loop.create_task(_at('authorization', self._revocation(cert, worker, lease=lease))),
                      loop.create_task(_at('heartbeat', self._heartbeat(writer, lock, ready, last_seen,
-                         view.round_trip if view and not split_control else None)))]
+                         view.round_trip if view and not split_control else None, view.pause if view else None)))]
             if split is not None:
                 tasks.append(loop.create_task(_at('split_input', split.lifecycle())))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -1785,9 +1867,15 @@ class OfficeReceiver:
             ack = value.get('type') == 'ack'
             config = value.get('type') == 'config'
             video_error = value.get('type') == 'video_error'
+            pause = value.get('type') == 'display_pause'
+            display_pause = view.pause if view is not None else None
             if side and (config or ack or video_error):
                 raise ProtocolError('Unexpected media event on input channel')
-            if pong:
+            if pause:
+                if (side or display_pause is None or set(value) != {'type', 'paused'}
+                        or type(value['paused']) is not bool):
+                    raise ProtocolError('Invalid display pause')
+            elif pong:
                 if (view and view.round_trip is not None and side == view.split_control
                         and set(value) == {'type','probe'}):
                     view.round_trip.received(value['probe'])
@@ -1826,7 +1914,13 @@ class OfficeReceiver:
             if len(times) >= 500:
                 raise _SessionError(-1, 'Input rate exceeded')
             times.append(now)
+            if pause:
+                display_pause.request(view, value['paused'])
+                last_seen[0] = now
+                continue
             if config:
+                if display_pause is not None and display_pause.blocked and not value['display']:
+                    raise ProtocolError('Inactive desktop cannot switch to controller')
                 old = view.config
                 if worker is not None and any(old.get(k) != value.get(k) for k in ('width','height','display','adapt','display_target')):
                     worker.apply({'type':'stop'})
@@ -1838,11 +1932,15 @@ class OfficeReceiver:
                 last_seen[0] = now
                 continue
             if video_error:
+                if display_pause is not None and display_pause.blocked and display_pause.replacement is None:
+                    continue
                 if view.version3 and encoder is not None:
                     # Keep pong/input reads independent of CPU encoder work.
                     # The media owner applies this command on its next pass.
                     view.video_error = True
                     view.generation += 1
+                    if display_pause is not None and display_pause.blocked:
+                        view.retire_canvas()
                 fallback = dict(view.config,video=False)
                 fallback.pop('video_scale', None)
                 view.update(fallback)
@@ -1853,6 +1951,8 @@ class OfficeReceiver:
             if ack:
                 if not ready.is_set() or not encoder.policy.ack(value['sequence']):
                     raise _StageFailure('ack', ProtocolError('Unknown acknowledgment'))
+                if display_pause is not None and not display_pause.presented(value['sequence']):
+                    continue
                 if view is not None:
                     view.delivery_changed.set()
                     if view.split is not None:
@@ -1864,8 +1964,8 @@ class OfficeReceiver:
                     self._log('startup_first_render first_render_ack_ms='+str(max(0,int((now-view.started)*1000))))
                 last_seen[0] = now
                 continue
-            last_seen[0] = now
             if pong:
+                last_seen[0] = now
                 continue
             if value['type'] == 'stop':
                 return
@@ -1873,6 +1973,9 @@ class OfficeReceiver:
                 raise ProtocolError('Input before initial frame')
             if worker is None or (view is not None and view.split_control is not None and not side):
                 raise _SessionError(-2, 'Input not granted')
+            if display_pause is not None and display_pause.blocked:
+                continue
+            last_seen[0] = now
             if view is not None and view.pc_input_status is not None:
                 view.pc_input_status.received(value['type'])
             if self.reviewing_files() or (side and view.split.blocked):
@@ -1895,7 +1998,7 @@ class OfficeReceiver:
                   ' adapt=' + str(int(config['adapt'])) + ' video=' + str(int(config['video'])) +
                   ' video_scale=' + config.get('video_scale', 'native'))
 
-    async def _heartbeat(self, writer, lock, ready, last_seen, timing=None):
+    async def _heartbeat(self, writer, lock, ready, last_seen, timing=None, pause=None):
         await ready.wait()
         last_seen[0] = time.monotonic()
         pending = None
@@ -1904,13 +2007,16 @@ class OfficeReceiver:
         initial = 2 if timing is not None else 0
         try:
             while True:
-                await asyncio.sleep(min(.125, HEARTBEAT_INTERVAL) if initial else HEARTBEAT_INTERVAL)
+                paused = pause is not None and pause.paused
+                interval = PAUSED_HEARTBEAT_INTERVAL if paused else HEARTBEAT_INTERVAL
+                await asyncio.sleep(min(.125, interval) if initial else interval)
                 if initial:
                     initial -= 1
                 if pending is not None and pending.done():
                     await pending
                     pending = None
-                if time.monotonic()-last_seen[0] >= PEER_TIMEOUT:
+                timeout = PAUSED_PEER_TIMEOUT if paused else PEER_TIMEOUT
+                if time.monotonic()-last_seen[0] >= timeout:
                     raise _SessionError(-7, 'Office peer heartbeat timed out')
                 if pending is None:
                     # Queue one ping at the next packet boundary. Skipping every
@@ -1977,13 +2083,55 @@ class OfficeReceiver:
             fps = policy.settings()[0] if policy is not None else self.fps
             await asyncio.sleep(max(0, 1 / fps - (time.monotonic() - start)))
 
+    async def _display_pause(self, writer, lock, encoder, ready, view):
+        pause = view.pause
+        if pause.pending is None:
+            # Heartbeat, authorization and the optional input channel have
+            # independent tasks. Do no media work until the reader wakes us.
+            view.delivery_changed.clear()
+            await view.delivery_changed.wait()
+            return
+        if pause.pending and not pause.paused:
+            if view.capture is not None:
+                view.capture.close()
+                view.capture = None
+            encoder.policy.reset_delivery()
+            await encoder.refresh(pause.last_sequence)
+            if pause.released is not None:
+                await _timed(asyncio.wrap_future(pause.released), IO_TIMEOUT)
+                pause.released = None
+            view.frame_times.clear()
+            view.status_dirty = True
+        # A grant can disappear during the previous send or worker release,
+        # before the periodic watchdog's next check.
+        try:
+            pause.authorize()
+        except PermissionError as exc:
+            raise _StageFailure('authorization', _SessionError(-4, 'Authorization revoked')) from exc
+
+        def confirmed():
+            # The reader may get the next request before drain() completes.
+            pause.paused, pause.pending = pause.pending, None
+            if pause.paused:
+                ready.set()  # A pause may have arrived before the initial picture.
+
+        await self._write(writer, lock, b'J', dict(type='display_paused', paused=pause.pending),
+                          queued=confirmed)
+
     async def _frames_v2(self, writer, lock, encoder, closing, ready, view):
         announced = False
         applied_stream = None
         cadence = _FrameCadence() if view.mobile_60 or encoder.pc_cadence else None
         view.feedback = encoder.policy
+        pause = view.pause
         last_sent = time.monotonic()
         while not closing.is_set():
+            if pause is not None and (pause.paused or pause.pending is not None):
+                # This task alone owns the capture, encoder and media stream.
+                # The acknowledgement therefore follows all earlier packets.
+                image = cursor = frames = body = None
+                await self._display_pause(writer, lock, encoder, ready, view)
+                continue
             started = time.perf_counter()
             view.sampling_fps=encoder.policy.settings()[0]
             config = dict(view.config)
@@ -2061,16 +2209,22 @@ class OfficeReceiver:
                     self._viewer_mode = dict(view.mode)
                     self._log('display_result width=' + str(width) + ' height=' + str(height) +
                               ' reason=' + view.mode['reason'])
+                def state_queued():
+                    if pause is not None:
+                        pause.displaying = config['display']
+                    if not config['display']:
+                        ready.set()
+
                 await self._write(writer, lock, b'J', {'type':'state','width':width,'height':height,
                     'display':config['display'],'adapted':bool(mode.get('adapted')),
                     'reason':view.mode['reason']},
-                    queued=ready.set if not config['display'] else None)
+                    queued=state_queued)
                 if view.split is not None and not config['display'] and not view.config['display']:
                     view.split.request_paused_confirmation()
                 view.applied = generation
                 applied_stream = stream
                 last_sent = time.monotonic()
-                if view.generation != generation:
+                if view.generation != generation or (pause is not None and pause.pending is not None):
                     continue
             if not config['display']:
                 if view.version3:
@@ -2092,6 +2246,11 @@ class OfficeReceiver:
                     allowed = encoder.policy.can_capture(video=True) if video else encoder.policy.can_capture()
             except TimeoutError as exc:
                 raise _StageFailure('ack',exc) from None
+            # Resume has exactly one independently decodable picture in
+            # flight. A cursor receipt must never substitute for its ACK.
+            # Keep checking the normal render deadline even in this state.
+            if pause is not None and pause.replacement is not None:
+                allowed = False
             if not allowed:
                 if view.version3:
                     await self._status(writer,lock,view)
@@ -2105,6 +2264,8 @@ class OfficeReceiver:
             capture_started=time.monotonic()
             capture_clock=time.perf_counter()
             image, cursor = await _at('capture', _timed(view.capture.read(), IO_TIMEOUT))
+            if pause is not None and pause.pending is True:
+                continue
             capture_ms=max(0,int((time.perf_counter()-capture_clock)*1000))
             if (image.width,image.height) != (view.mode['width'],view.mode['height']):
                 if (not 1 <= image.width <= 4096 or not 1 <= image.height <= 4096 or
@@ -2115,6 +2276,8 @@ class OfficeReceiver:
                 # restore a lease here and override that manual choice.
                 if view.split is not None and view.first_packet:
                     view.split.retire_geometry()
+                if pause is not None and pause.blocked:
+                    view.retire_canvas()
                 view.mode = dict(width=image.width,height=image.height,adapted=False,reason='user_changed')
                 if view.version3:
                     self._viewer_mode = dict(view.mode)
@@ -2124,6 +2287,8 @@ class OfficeReceiver:
                 await self._write(writer,lock,b'J',dict(type='state',display=True,**view.mode))
             encoding = time.perf_counter()
             frames = await _at('encode', encoder.encode(image, cursor))
+            if pause is not None and pause.pending is True:
+                continue
             view.encode_ms = max(0,int((time.perf_counter()-encoding)*1000))
             total = sum(len(body)+5 for _,body in frames)
             sending = time.perf_counter()
@@ -2137,7 +2302,9 @@ class OfficeReceiver:
                     def callback():
                         encoder.policy.sent(sequence,total,preview=preview,
                                             video=kind==b'H' and view.split_control is not None)
-                        if view.split is not None:
+                        if pause is not None and view.last_stream_change <= generation:
+                            pause.picture(sequence)
+                        if view.split is not None and (pause is None or pause.pending is not True):
                             view.split.picture(sequence)
                         if (view.pc_lease is not None and self.pc_input_totals is not None and
                                 any(k != b'F' or len(payload) > TILE_HEADER.size for k,payload in frames)):
@@ -2149,6 +2316,15 @@ class OfficeReceiver:
                 if view.version3:
                     view.media_bytes += len(body)
                     view.codec = {b'F':'png',b'V':'jpeg',b'H':'h264'}[kind]
+                if pause is not None:
+                    # A tile batch can cost minutes at low bit rates. End at
+                    # a complete packet, retaining its wire sequence even if
+                    # the last tile never went out and no ACK can be expected.
+                    pause.last_sequence = struct.unpack_from('!I', body, 2)[0]
+                    if pause.pending is True:
+                        break
+            if pause is not None and pause.pending is True:
+                continue
             if frames:
                 # Deliberate rate-budget sleep is not network congestion.
                 encoder.policy.drained(total, send_timing['drain'], budget_wait=send_timing['budget_wait'])

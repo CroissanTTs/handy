@@ -226,6 +226,25 @@ public final class OfficeFrameOrderTest {
         check(mac.accept(frame(8,3,64,64,false),true)&&mac.exact());
         try { mac.enablePcVideoPatches(true); throw new AssertionError("Cannot change a live canvas"); }
         catch(IllegalStateException expected) { }
+        // The connection verifies wire continuity, including dropped sequences.
+        // The decoder must forget references while retaining its PC policy.
+        mac.acceptVideo(9,64,64,true);
+        mac.resetForResume();
+        check(!mac.needsVideoBase(patchFrame(10,2)));
+        try {mac.enablePcVisuals();throw new AssertionError("Resume allowed changing PC source policy");}
+        catch(IllegalStateException expected) {}
+        try {mac.acceptVideo(10,64,64,false);throw new AssertionError("Pre-pause GOP survived");}
+        catch(IOException expected) {}
+        reject(mac,frame(10,2,64,64,true));
+        check(mac.accept(visual(13))&&mac.accept(patchFrame(14,2),true));
+        mac.acceptVideo(15,64,64,true);
+        check(mac.needsVideoBase(patchFrame(16,2)));
+        jpeg.resetForResume();
+        reject(jpeg,region(13));
+        check(jpeg.accept(frame(15,1,257,129,false)));
+        jpeg.resetForResume();
+        reject(jpeg,frame(15,2,257,129,false));
+        check(jpeg.accept(frame(16,3,257,129,false))&&jpeg.exact());
         System.out.println("OfficeFrameOrderTest passed: mixed F/V resets, regional H/V baselines and tile recovery, PC JPEG patches, cursor-only batches, sequence boundaries and uint32 wrap");
     }
 }

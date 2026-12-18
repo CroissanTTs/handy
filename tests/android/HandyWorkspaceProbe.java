@@ -90,6 +90,13 @@ final class HandyWorkspaceProbe {
         }
         return null;
     }
+    private void noAddresses(View view) {
+        check(!String.valueOf(view.getContentDescription()).contains("192.0.2."),"address-description");
+        if (view instanceof TextView)
+            check(!((TextView)view).getText().toString().contains("192.0.2."),"address-text");
+        if (view instanceof ViewGroup group)
+            for(int i=0;i<group.getChildCount();i++) noAddresses(group.getChildAt(i));
+    }
     private void click(String label) {
         View found=find(root,label);
         while(found!=null&&!found.isClickable()) found=(View)found.getParent();
@@ -177,7 +184,49 @@ final class HandyWorkspaceProbe {
         measure();
     }
 
+    private void verifyFileTargets() throws Exception {
+        int before=actions.size();
+        click("浏览 工作室主机 的文件");
+        check("files".equals(actions.get(before)) && "station-0".equals(destinations.get(before)),"row-files");
+        var query=root.getClass().getDeclaredField("query");
+        query.setAccessible(true);
+        query.set(root,"192.0.2.17");
+        call(root,"renderTargets");
+        measure();
+        check(find(root,"选择 工作室主机，在线")==null && find(root,"选择 MacBook Pro，在线")!=null,
+                "address-search");
+        noAddresses(root);
+        click("文件传输");
+        check(find(root,"连接桌面")==null && find(root,"鼠标")==null &&
+                HandyAppProbe.get(root,"hero")==null,"no-file-hero");
+        check(find(root,"选择设备  5")!=null && find(root,"离线")!=null,"file-devices");
+        check(actions.size()==before+1,"no-default-files");
+        noAddresses(root);
+        render("files");
+        View stale=find(root,"浏览 工作室主机 的文件");
+        check(stale!=null && !stale.isSelected(),"file-row");
+        Object first=items.get(0);
+        var cert=first.getClass().getField("serverCert");
+        Object pin=cert.get(first);
+        cert.set(first,new Token(93));
+        call(root,"submit",new Class<?>[]{List.class},items);
+        check(stale.performClick() && actions.size()==before+1,"replaced-certificate");
+        cert.set(first,pin);
+        call(root,"submit",new Class<?>[]{List.class},items);
+        measure();
+        click("浏览 随身笔记本 的文件");
+        check(actions.size()==before+2 && "files".equals(actions.get(before+1)) &&
+                "station-2".equals(destinations.get(before+1)),"file-device");
+        check(find(root,"选择设备  5")!=null,"return-to-files");
+        click("我的电脑");
+        check(find(root,"选择 MacBook Pro，在线").isSelected(),"desktop-selection-retained");
+        check("192.0.2.17".equals(query.get(root)),"desktop-search-retained");
+        click("清除筛选");
+        output.putInt("fileActions",actions.size()-before);
+    }
+
     private void verifyUpdates() throws Exception {
+        int before=actions.size();
         Class<?> pc=Class.forName("com.limelight.PcView");
         Class<?> details=items.get(0).getClass();
         Object copy=details.getConstructor(details).newInstance(items.get(0));
@@ -204,10 +253,15 @@ final class HandyWorkspaceProbe {
         details.getField("serverCert").set(copy,null);
         items.add(copy);
         call(root,"submit",new Class<?>[]{List.class},items);
-        check(find(page,"MacBook Pro · 192.0.2.16")!=null,"new-peer");
+        List<?> targets=(List<?>)HandyAppProbe.get(root,"targets");
+        String nearby=(String)HandyAppProbe.get(targets.get(targets.size()-1),"title");
+        check(nearby.startsWith("MacBook Pro · ") && find(page,nearby)!=null &&
+                !nearby.equals(HandyAppProbe.get(targets.get(1),"title")),"new-peer");
+        noAddresses(root);
+        noAddresses(page);
         items.remove(copy);
         call(root,"submit",new Class<?>[]{List.class},items);
-        check(find(page,"MacBook Pro · 192.0.2.16")==null,"removed-peer");
+        check(find(page,nearby)==null,"removed-peer");
         call(root,"searching",new Class<?>[]{boolean.class},false);
         check(find(page,"附近的电脑")!=null,"sheet-done");
         Object chosen=items.get(1);
@@ -218,7 +272,8 @@ final class HandyWorkspaceProbe {
         Class<?> ident=Class.forName("com.limelight.control.PcIdentity");
         Class<?> entry=Class.forName(ident.getName()+"$Entry");
         // Construct a throwaway PC identity in memory only. No keystore, addresses or real credentials.
-        var ctor=ident.getDeclaredConstructors()[0];
+        var ctor=ident.getDeclaredConstructor(Context.class,String.class,X509Certificate.class,
+                Class.forName("org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters"));
         ctor.setAccessible(true);
         var keyType=ctor.getParameterTypes()[3];
         Object key=keyType.getConstructor(byte[].class,int.class).newInstance(new byte[32],0);
@@ -230,9 +285,14 @@ final class HandyWorkspaceProbe {
         peers.set(root,java.util.Collections.singletonList(constructor.newInstance(fake)));
         call(root,"submit",new Class<?>[]{List.class},items);
         measure();
-        click("选择 192.0.2.233，已配对");
-        check(find(root,"连接桌面")!=null&&find(root,"浏览 192.0.2.233 的文件")!=null,"saved-peer");
-        check(actions.size()==3,"no-auto-connect");
+        String label=(String)call(Class.forName("com.limelight.control.OfficeTitles"),"name",
+                new Class<?>[]{Context.class,X509Certificate.class,String.class,String.class},
+                context,new Token(35),"192.0.2.233","192.0.2.233");
+        check(label.startsWith("电脑 · "),"saved-peer-safe-name");
+        click("选择 "+label+"，已配对");
+        check(find(root,"连接桌面")!=null&&find(root,"浏览 "+label+" 的文件")!=null,"saved-peer");
+        noAddresses(root);
+        check(actions.size()==before,"no-auto-connect");
     }
 
     private void profiles() throws Exception {
@@ -359,12 +419,13 @@ final class HandyWorkspaceProbe {
         click("连接桌面");click("鼠标");click("浏览 MacBook Pro 的文件");
         check(actions.equals(java.util.Arrays.asList("desktop","mouse","files")),"destinations");
         check(destinations.equals(java.util.Collections.nCopies(3,"station-1")),"selected-uuid");
+        output.putInt("actions",actions.size());
+        verifyFileTargets();
         verifyUpdates();
         click("快捷操作");render("shortcuts");
         click("设置");render("settings");
         profiles();
         profileMenu();
-        output.putInt("actions",actions.size());
         output.putBoolean("complete",true);
     }
     void run() throws Exception {

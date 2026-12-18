@@ -193,6 +193,8 @@ public final class OfficeActivityLifecycleTest {
                     default void onUnsupportedVideo(long seq,int width,int height,boolean reset,boolean regional){onUnsupportedVideo(seq,width,height,reset);}
                     default void onSecuring(){}
                     default void onInputReady(){}
+                    default void onDisplayPaused(boolean paused,long epoch){}
+                    default void onDisplayResumed(long epoch){}
                     void onState(int w,int h,boolean d,boolean a,String r);void onCapabilities(boolean v);
                     void onError(String s,int c,String m);void onClosed();default void onStatus(OfficeStatus s){}
                 }
@@ -213,6 +215,17 @@ public final class OfficeActivityLifecycleTest {
                 public boolean canUseFiles(){return pcFiles&&!displayOnly&&!controllerOnly;}
                 String deliverySummary(){return "更新 30 次/秒 · 操作往返 4 ms";}
                 public boolean isInputChannelReady(){return canUseInput()&&(!isVersion4()||inputBound);}
+                boolean pauseCapable, paused;long epoch;
+                public final java.util.List<Boolean> pauseRequests=new java.util.ArrayList<>();
+                public boolean supportsDisplayPause(){return pauseCapable;}
+                public boolean setDisplayPaused(boolean desired){
+                    if(!pauseCapable)return false;
+                    pauseRequests.add(desired);
+                    if(desired)epoch++;
+                    paused=desired;return true;
+                }
+                public boolean acceptsDisplayFrames(){return !paused&&!closed;}
+                public long displayEpoch(){return epoch;}
                 boolean suspended; public void suspendInput(boolean value){suspended=value;}
                 public final java.util.List<Long> acks=new java.util.ArrayList<>();
                 public final java.util.List<String> configs=new java.util.ArrayList<>(),inputs=new java.util.ArrayList<>();
@@ -276,6 +289,8 @@ public final class OfficeActivityLifecycleTest {
                 void afterDraw(Runnable r){completions.add(r);}void cancelDraw(){completions.clear();}public void paint(){if(content&&visibility==VISIBLE){var ready=new java.util.ArrayList<>(completions);completions.clear();for(Runnable r:ready)r.run();}}
                 public void close(){cancelDraw();}
                 static class Decoder {
+                    int resets;
+                    void resetForResume(){resets++;}
                     boolean mixed,macVideo,pcPatches;
                     void enablePcVisuals(){mixed=true;}
                     void enablePcVideoPatches(boolean mac){pcPatches=true;macVideo=mac;}
@@ -330,6 +345,27 @@ public final class OfficeActivityLifecycleTest {
         Path scratch=Files.createTempDirectory("office-activity-jvm-");
         Path classes=Files.createDirectory(scratch.resolve("classes"));
         Map<String,String> sources=baseSources();
+        sources.put("com/limelight/control/OfficeSessionMenu.java","""
+            package com.limelight.control;
+            import android.app.Activity;
+            final class OfficeSessionMenu {
+                static boolean warning;
+                static void watch(Activity a){}
+                static void show(Activity a,OfficeActivity.Session s){}
+                static void missing(Activity a){}
+                static void home(Activity a){}
+                static void mismatch(Activity a,OfficeActivity.Session s){warning=true;}
+                static void confirmLeave(Activity a,Runnable r){warning=true;}
+            }
+            """);
+        sources.put("com/limelight/control/OfficeTitles.java","""
+            package com.limelight.control;
+            class OfficeTitles {
+                static String name(android.content.Context c,java.security.cert.X509Certificate p,String h,String title){
+                    return title==null?"设备":title;
+                }
+            }
+            """);
         sources.put("com/limelight/control/FileTransferActivity.java","package com.limelight.control;public class FileTransferActivity extends android.app.Activity{}");
         sources.put("com/limelight/control/OfflineVoice.java","""
             package com.limelight.control;
@@ -1154,6 +1190,59 @@ public final class OfficeActivityLifecycleTest {
                         mac.onPause();
                         check(peer.closed&&!controls.ready,"Mac desktop must release keys and close on background");
                     }
+                    {
+                        OfficeActivity a1=new OfficeActivity();
+                        set(a1,"root",new android.widget.FrameLayout(a1));set(a1,"resumed",true);
+                        set(a1,"host","alpha.invalid");set(a1,"pcName","书房");
+                        OfficeActivity.Session session=new OfficeActivity.Session(a1,"alpha.invalid",pin);
+                        set(a1,"session",session);build.invoke(a1,session);
+                        OfficeConnection wire=session.connection;wire.pauseCapable=true;
+                        session.onCapabilities(true);session.onReady(800,400);session.onState(800,400,true,false,"disabled");
+                        Handler.drain();
+                        OfficeDesktopView old=(OfficeDesktopView)get(a1,"desktop");
+                        reader(()->session.onFrame(new OfficeFrame(1,true,true)));Handler.drain();old.paint();
+                        reader(()->session.onFrame(new OfficeFrame(2,false,true)));Handler.drain();
+                        LocalPointer held=(LocalPointer)get(a1,"pointer");held.button(1,true);
+                        a1.switchSession("");
+                        check(!held.isHeld()&&wire.suspended&&wire.pauseRequests.equals(java.util.List.of(true)),
+                            "release before request and do not detach prematurely");
+                        check(OfficeSessions.count()==0,"no tab before pause receipt");
+                        session.onDisplayPaused(true,wire.epoch);Handler.drain();
+                        check(OfficeSessions.count()==1&&session.owner.get()==null&&session.video==null&&!wire.closed,
+                            "confirmed pause parks only the transport without its surface");
+                        a1.onPause();a1.onDestroy();old.paint();
+                        check(wire.acks.equals(java.util.List.of(1L)),"a late previous draw must not be acknowledged");
+                        check(OfficeSessions.held(pin,null)&&!OfficeSessions.held(pin,"xyz"),"route by pin and family");
+                        check(OfficeSessions.reopen(a1,pin,null,true)&&OfficeSessionMenu.warning&&a1.launched==null,
+                            "never reopen a controller as read-only or the inverse");
+                        check(OfficeSessions.reopen(a1,pin,null,false)&&a1.launched!=null,"reopen specific session");
+                        check(!a1.launched.hasExtra("ServerCert")&&!a1.launched.hasExtra("Host"),"switch intent has no credentials");
+                        OfficeActivity a2=new OfficeActivity();a2.intent=a1.launched;a2.onCreate(null);a2.onResume();Handler.drain();
+                        check(OfficeSessions.count()==0&&get(a2,"session")==session&&!wire.closed&&wire.configs.size()==1,
+                            "resume original connection, never dial or renegotiate");
+                        check(wire.pauseRequests.equals(java.util.List.of(true,false)),"resume once");
+                        session.onDisplayPaused(false,wire.epoch);Handler.drain();
+                        ControlPanel restored=(ControlPanel)get(a2,"panel");
+                        check(!restored.ready&&session.decoder.resets>0,"resume receipt resets decoder without input");
+                        reader(()->session.onFrame(new OfficeFrame(3,true,true)));Handler.drain();
+                        check(!restored.ready,"fresh delivery must be painted before input");
+                        ((OfficeDesktopView)get(a2,"desktop")).paint();Handler.drain();
+                        check(restored.ready&&!wire.suspended&&wire.acks.equals(java.util.List.of(1L,3L)),"new owner displays fresh picture");
+                        OfficeActivity stale=new OfficeActivity();stale.intent=a1.launched;stale.onCreate(null);stale.onResume();
+                        check(get(stale,"session")==null,"spent continuation must never initiate a dial");
+                        call(a2,"openFiles");
+                        check(a2.launched==null&&wire.paused&&wire.configs.size()==1,"use display pause instead of changing resolution");
+                        session.onDisplayPaused(true,wire.epoch);Handler.drain();
+                        check(a2.launched!=null&&a2.launched.target==FileTransferActivity.class,"open files after pause");
+                        a2.onPause();a2.onResume();session.onDisplayPaused(false,wire.epoch);Handler.drain();
+                        check(!restored.ready&&wire.suspended,"file return waits for an independent frame");
+                        reader(()->session.onFrame(new OfficeFrame(4,true,true)));Handler.drain();
+                        ((OfficeDesktopView)get(a2,"desktop")).paint();Handler.drain();
+                        check(restored.ready&&wire.configs.size()==1,"no stream reconfiguration on file navigation");
+                        a2.switchSession("");session.onDisplayPaused(true,wire.epoch);Handler.drain();
+                        OfficeSessions.invalidate(pin,null);
+                        check(OfficeSessions.count()==0&&wire.closed,"forget must close a matching paused transport");
+                    }
                     for(String exit:new String[]{"back","home","failure"}) {
                         OfficeActivity app=new OfficeActivity();set(app,"root",new android.widget.FrameLayout(app));set(app,"resumed",true);
                         set(app,"host","unrelated");app.intent.putExtra("ServerCert",new byte[]{9,9,9});
@@ -1291,7 +1380,7 @@ public final class OfficeActivityLifecycleTest {
         ArrayList<String> arguments=new ArrayList<>();
         arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
         Path source=Path.of("android/app/src/main/java/com/limelight/control");
-        for(String name:new String[]{"OfficeActivity.java","SpatialVideoLayer.java","LearnedVideoShader.java","LocalPointer.java","RemoteInput.java","TiltPointer.java","TiltSensor.java",
+        for(String name:new String[]{"OfficeActivity.java","OfficeSessions.java","SpatialVideoLayer.java","LearnedVideoShader.java","LocalPointer.java","RemoteInput.java","TiltPointer.java","TiltSensor.java",
                 "VoiceInput.java","PanelInput.java","Macro.java"}) arguments.add(source.resolve(name).toString());
         arguments.add("tests/java/OfficeVoiceTest.java");
         for(Map.Entry<String,String> entry:sources.entrySet()) {

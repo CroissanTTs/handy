@@ -199,7 +199,10 @@ def file_workspace(home, hub, snapshot):
         assert len(panel.queued) == 2 and panel.upload_btn.instate(['!disabled'])
         home.select_page('devices')
         home.select_page('files')
-        assert home.files.active is panel
+        assert home.files.active is None and home.files.address is None
+        assert home.files.visible is home.files.picker
+        home.files.browse_device(addr)
+        assert home.files.active is panel and len(panel.queued) == 2
         panel.record(Mock(), '上传', '示例电脑 / 工作目录', ['本地示例.md'], ['本地示例.md'])
         home.root.update()
         assert panel.tip_label.winfo_ismapped()

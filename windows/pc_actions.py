@@ -39,8 +39,9 @@ class Actions:
     def __init__(self, viewer):
         self.viewer = viewer
         self.closed = False
+        self._timers = {}
         self.recorder = None
-        self.window, box = panel(viewer.window, '组合与语音  ·  ' + viewer.address, layout='actions')
+        self.window, box = panel(viewer.window, '组合与语音  ·  ' + viewer.display_name, layout='actions')
         theme = self.theme = _theme(self.window)
         self.window.transient(viewer.window)
         self.window.protocol('WM_DELETE_WINDOW', self.close)
@@ -50,8 +51,9 @@ class Actions:
         header = row(box)
         self.tabs = [button(header, label, lambda n=i: self.select_tab(n)) for i, label in
                      enumerate(('组合操作', '批量输出与语音'))]
-        theme.label(header, '当前电脑   ' + viewer.address, 13, MINT, BG,
-                    wraplength=theme.u(350)).pack(side='right')
+        self.target = theme.label(header, '当前电脑   ' + viewer.display_name, 13, MINT, BG,
+                                  wraplength=theme.u(350))
+        self.target.pack(side='right')
         self.note = tk.StringVar(self.window)
         status = row(box, (theme.u(12), 0))
         status.pack_configure(side='bottom')
@@ -61,13 +63,27 @@ class Actions:
         self.pages = [tk.Frame(box, bg=BG) for _ in self.tabs]
         self.favorites = pc_combo.Favorites(viewer.hub.data)
         self.presets = {}
-        self.player = pc_combo.Player(self.window.after, self.ready, self.send, self.note.set)
+        self.player = pc_combo.Player(self.schedule_step, self.ready, self.send, self.note.set)
         self.combo_page(self.pages[0])
         self.voice_page(self.pages[1])
         self.select_tab(0)
         self.reload()
         self.window.focus_set()
-        self.window.after(80, self.poll)
+        self._timers['poll'] = self.window.after(80, self.poll)
+
+    def cancel_timers(self, *names):
+        for name in names or tuple(self._timers):
+            timer = self._timers.pop(name, None)
+            if timer is not None:
+                self.window.after_cancel(timer)
+
+    def schedule_step(self, delay, step):
+        self._timers['step'] = self.window.after(delay, step)
+
+    def refresh_title(self):
+        name = self.viewer.display_name
+        self.window.title(f'组合与语音  ·  {name}  ·  Handy')
+        self.target.configure(text='当前电脑   ' + name)
 
     def combo_page(self, parent):
         t = self.theme
@@ -273,6 +289,7 @@ class Actions:
             self.finish_button.state(['disabled'])
 
     def stop(self):
+        self.cancel_timers('step')
         self.player.cancel()
         if self.recorder:
             self.recorder.cancel()
@@ -282,6 +299,7 @@ class Actions:
             self.finish_button.state(['disabled'])
 
     def poll(self):
+        self._timers.pop('poll', None)
         if self.closed:
             return
         if not self.viewer.current():
@@ -309,7 +327,7 @@ class Actions:
                         self.note.set('请校对文字，再确认发送')
                     else:
                         self.note.set(value)
-        self.window.after(80,self.poll)
+        self._timers['poll'] = self.window.after(80, self.poll)
 
     def discard(self):
         self.stop()
@@ -328,15 +346,17 @@ class Actions:
             return
         if self.send([command]):
             self.discard()
-            self.note.set('文字已发送到 ' + self.viewer.address)
+            self.note.set('文字已发送到 ' + getattr(self.viewer, 'display_name', '当前设备'))
         else:
             self.note.set('当前设备暂时不能接收文字，草稿已保留')
 
     def focus_out(self, _):
         if not self.closed:
-            self.window.after_idle(self.check_focus)
+            self.cancel_timers('focus')
+            self._timers['focus'] = self.window.after_idle(self.check_focus)
 
     def check_focus(self):
+        self._timers.pop('focus', None)
         if not self.closed and not self.ready():
             self.stop()
 
@@ -348,6 +368,7 @@ class Actions:
 
     def destroyed(self,event):
         if event.widget is self.window and not self.closed:
+            self.cancel_timers()
             if self.recorder:
                 self.recorder.cancel()
             self.closed = True
@@ -359,5 +380,6 @@ class Actions:
         if not self.closed:
             self.stop()
             self.closed = True
+            self.cancel_timers()
             self.viewer.actions_panel = None
             self.window.destroy()

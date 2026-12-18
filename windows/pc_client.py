@@ -322,7 +322,10 @@ class Channel:
                 if isinstance(reason, str) and reason in FILE_ERRORS:
                     raise RemoteRejection(FILE_ERRORS[reason])
             raise RemoteRejection(MESSAGES.get(code, '远端操作失败'))
-        if desktop_stream:
+        if value['type'] == 'display_paused':
+            if not desktop_stream or set(value) != {'type', 'paused'} or type(value['paused']) is not bool:
+                raise PeerError('无效的画面暂停确认')
+        elif desktop_stream:
             if value['type'] in ('stop', 'disconnect'):
                 raise PeerError('对方已结束远程桌面')
             if value['type'] not in ('ping', 'status', 'state', 'keepalive'):
@@ -334,6 +337,7 @@ class Channel:
         """One TLS owner. Pause reads under decoder pressure, never input writes."""
         received = bytearray()
         outgoing = b''
+        writing_pause = False
         traffic = self.traffic
         counted = 0
         media_started = None
@@ -389,14 +393,25 @@ class Channel:
                     del received[:4+length]
                     counted = 0
             complete = packet is not None
-            if complete and desktop_stream and packet[0] == b'J' and packet[1]['type'] == 'state':
-                # Retire the previous coordinate space before taking more input.
-                if traffic is not None:
+            if (complete and desktop_stream and packet[0] == b'J'
+                    and packet[1]['type'] in ('state', 'display_paused')):
+                # Apply display transitions before taking another command. A
+                # buffered receipt cannot acknowledge a request still queued.
+                if packet[1]['type'] == 'display_paused':
+                    if self.codec not in ('adaptive-v3', 'adaptive-v4'):
+                        raise PeerError('错误的画面暂停确认通道')
+                    if outgoing and writing_pause:
+                        raise PeerError('画面暂停请求尚未发出')
+                if traffic is not None and packet[1]['type'] == 'state':
                     traffic.begin(buffered=len(received))
                 yield packet
                 continue
             if not outgoing:
-                outgoing = b''.join(self.encode(event) for event in take_commands())
+                commands = take_commands()
+                # Desktop ends a write batch at the pause request. A reply
+                # before the final byte cannot be for that transition.
+                writing_pause = bool(commands and commands[-1]['type'] == 'display_pause')
+                outgoing = b''.join(self.encode(event) for event in commands)
                 if traffic is not None and outgoing:
                     traffic.record(pending=len(outgoing))
             signal = wake.reader if wake is not None else None

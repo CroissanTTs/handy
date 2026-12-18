@@ -12,9 +12,10 @@ from windows.pc_actions import Actions
 def test_duplicate_transfer_retains_page_and_pin_without_sharing_jobs(tmp_path, monkeypatch, legacy):
     for name in ('tk', 'ttk', 'WindowMessages', 'line', 'row', 'table'):
         monkeypatch.setattr(pc_ui, name, MagicMock())
-    monkeypatch.setattr(pc_ui, 'panel', lambda *args: (MagicMock(), MagicMock()))
+    panel = Mock(side_effect=lambda *args: (MagicMock(), MagicMock()))
+    monkeypatch.setattr(pc_ui, 'panel', panel)
     monkeypatch.setattr(pc_ui, 'button', lambda parent, label, invoke, *a, **kw: Mock(invoke=invoke))
-    hub = SimpleNamespace(data=tmp_path, window=Mock(), transfers={})
+    hub = SimpleNamespace(data=tmp_path, window=Mock(), transfers={}, device_label=lambda address: '资料电脑')
     location = None if legacy else pc_client.Location('V', ('资料',))
     roots = () if legacy else (pc_client.FileRoot('V', '模拟卷', False),)
     first = pc_client.FilePage(location, roots, [('first', 1)], True, legacy)
@@ -27,6 +28,7 @@ def test_duplicate_transfer_retains_page_and_pin_without_sharing_jobs(tmp_path, 
     win.job = Mock()
     win.duplicate()
     clone, = (item for item in hub.transfers.values() if item is not win)
+    assert [call.args[1] for call in panel.call_args_list] == ['文件传输  ·  资料电脑'] * 2
     assert clone.page.rows == second and clone.offset == step
     assert clone.location == location and clone.writable == legacy
     assert clone.expected_pin == win.expected_pin and clone.address == win.address

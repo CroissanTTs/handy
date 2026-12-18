@@ -1,16 +1,18 @@
 # Handy · 顺手
 
-用手机操作电脑，在平板上看桌面，或在另一台电脑上并排打开不同主机。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
+用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.9 · Android 0.15.0-rc.5**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
+**Windows 0.15.0-rc.10 · Android 0.15.0-rc.6**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
+
+**多会话**　Windows 用顶栏标签，安卓用桌面工具栏的「会话」。双方支持暂停时，切走的设备停止发送画面，保留连接心跳。全局「文件传输」单独选择设备。[多会话、专注全屏和键位设置](docs/release-0.15.0-rc.10.md)
 
 **设备名称**　可以给本机和已配对的设备改名。离线修改保存在当前设备，双方成功连接后再交换名称。要发现对方认识的设备，请在两端为这对设备开启「共享发现」。只从列表发现的设备可以设置本机代号，首次连接仍须单独授权。[改名与共享步骤](docs/release-0.15.0-rc.6.md) · [同步规则](docs/protocol/device-name-v1.md)
 
 **Windows**　再次打开当前版本可唤回窗口。启动新版时会请求可识别的旧版正常退出，切换会断开现有会话。标题栏跟随石墨和暖白主题。[设计稿](https://github.com/CroissanTTs/handy/blob/codex/windows/docs/handy-design/README.md) · [设备外观](docs/protocol/device-hints.md) · [动态画面刷新](docs/release-0.15.0-rc.5.md) · [视频对照](docs/collaboration/windows-video-015.md)
 
-**手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0，Apple 端尚需接入新名称协议。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
+**手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[本版说明](docs/release-0.15.0-rc.9.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.15.0-rc.10.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -21,7 +23,7 @@
 | 手机看桌面、改文档、看视频 | 打开 Windows 完整版的 `Handy.exe`，Android 选择「桌面」 | 全屏鼠标、实时打字、批量输出、语音、可选双向剪贴板和动态画质 |
 | 只用手机当鼠标 | 从电脑菜单选择「鼠标」 | 触控、倾斜摇杆、桌面平移和指向遥控，全程不下载桌面 |
 | 平板看、手机指 | 平板选「仅显示」，另一台设备以控制器身份加入 | Windows 可接收一路画面和最多三路独立控制器 |
-| 在一台电脑上并排看不同主机 | Windows 选择「我的电脑」，Mac 打开新连接窗口 | 每个窗口独立认证、控制、传输和断开 |
+| 在不同主机之间切换 | Windows 选择桌面标签或「设备」，安卓选择「会话」 | 分别认证、传输和断开，仅当前桌面接受操作 |
 | 连接 Mac 或按设备核对安全码 | Android 选「添加 Mac / Handy PC」，电脑或 Apple 移动端使用电脑连接入口 | Ed25519 配对，安卓按协商使用 H.264 和压缩图块，旧连接保留 JPEG/PNG |
 | 只上传或下载 | 直接打开「文件传输」 | 每次传输独立建立加密连接，接收端决定可见范围和能否上传 |
 
@@ -43,7 +45,7 @@
 
 **Windows**　在第二台电脑运行同一款程序，在「我的电脑」选择搜索结果或点「添加电脑」输入地址。选择「连接桌面」、旁边的「仅显示」或「文件传输」，核对两边显示的安全码，在被控端点「允许连接」。交换控制方向时需单独授权。
 
-Windows 控制 Mac 时，左右 Ctrl 保持 Control，Win 对应 ⌘，Alt 对应 Option。可在「键盘 → 自定义物理键位」分左右调整并保存。安卓虚拟键盘上方横滑可见切换窗口或应用、显示桌面或聚焦搜索。Windows 开始常规共享后还可开启[局域网 Apple 发现](docs/collaboration/windows-bonjour.md)。[跨端进展和实机待验项](docs/collaboration/windows-apple-rc9.md)
+Windows 控制 Mac 时，左右 Ctrl 保持 Control，Win 对应 ⌘，Alt 对应 Option。可在「键盘 → 自定义物理键位（左 / 右）…」分左右调整并保存。安卓虚拟键盘上方横滑可见切换窗口或应用、显示桌面或聚焦搜索。Windows 开始常规共享后还可开启[局域网 Apple 发现](docs/collaboration/windows-bonjour.md)。[跨端进展和实机待验项](docs/collaboration/windows-multisession.md)
 
 ### 3. 操作与退出
 
@@ -161,7 +163,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.9.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.10.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

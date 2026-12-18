@@ -1002,6 +1002,8 @@ class AdaptiveEncoder:
     def request_reset(self):
         """Forget delivered pixels after a display/config transition, not sequence."""
         self._pc_prime = False
+        self._prime_sample = None
+        self._video_region = False
         self._close_video()
         self._repair = None
         self.previous = None
@@ -1011,6 +1013,7 @@ class AdaptiveEncoder:
         self.motion_since = self.last_large = None
         self.tiles.previous = None
         self.tiles.cursor = None
+        self.tiles.last_scroll = None
         self.tiles.clear()
         self.image_cost_ewma = self.image_rate_ewma = 0.0
         self.image_cost_time = None

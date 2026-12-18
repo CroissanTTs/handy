@@ -4,13 +4,14 @@ from collections import deque
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from windows import pc_ui as pc, visuals as v
+from windows import pc_ui as pc, session_tabs, visuals as v
 from windows.devices_ui import menu_at
 from windows.look_editor import artwork, tool
 
 
 class FilesPage:
-    active = None
+    active = pending = requested_from = None
+    address = origin = None
 
     def __init__(self, home, page):
         self.home, self.page, self.t = home, page, home.theme
@@ -20,6 +21,7 @@ class FilesPage:
             tool(head, t, 'folder-open', '打开本机传输目录', home.app.open_transfers).pack(side='right')
         self.choose = t.button(head, '选择电脑', self.select, 'Ghost.TButton', 'chevron-down')
         self.choose.pack(side='right', padx=u(6))
+        self.return_to = t.button(head, '返回列表', self.back, 'Outline.TButton')
         strip = tk.Frame(page, bg=v.BASE)
         strip.pack(fill='x', pady=(0, u(14)))
         self.remote = t.button(strip, '远程文件', self.refresh, 'Selected.TButton')
@@ -28,7 +30,7 @@ class FilesPage:
         self.log.pack(side='left', padx=u(5))
         self.tools = tk.Frame(strip, bg=v.BASE)
         self.upload = t.button(
-            self.tools, '上传', lambda: self.active.pick(), 'Primary.TButton', 'upload', v.ON_ACCENT
+            self.tools, '上传', self.pick, 'Primary.TButton', 'upload', v.ON_ACCENT
         )
         self.upload.pack(side='right')
         tool(self.tools, t, 'ellipsis', '文件操作', self.more).pack(side='right', padx=u(6))
@@ -46,6 +48,7 @@ class FilesPage:
         t.label(
             self.intro, '仅访问对方已授权的位置。文件传输可独立于远程桌面运行。', 13, v.MUTED, v.BASE
         ).pack(pady=u(21))
+        self.picker = tk.Frame(self.stage, bg=v.BASE)
         self.reports = tk.Frame(self.stage, bg=v.BASE)
         self.visible = None
         self.history_rows = deque(maxlen=40)
@@ -54,29 +57,109 @@ class FilesPage:
     def hub(self):
         return self.home.hub
 
-    def target(self, ip, name, model):
-        self.choose.config(text='  ' + (name[:18] if ip else '选择电脑'))
-        self.name.config(text=name[:28] if ip else '选择要访问的电脑')
-        self.detail.config(text=model + '    ·    ' + ip if ip else '先添加一台电脑，再浏览已授权的文件。')
-        self.open.config(text='  浏览文件' if ip else '  添加电脑')
+    def _addresses(self):
+        # A temporary file-only connection has no saved desktop entry.
+        extras = [b.address for b in self.hub.transfers.values() if isinstance(b, InlineTransfers) and not b.closed]
+        return list(dict.fromkeys([*self.hub.addresses(), *extras]))
+
+    def abandon(self):
+        pending = self.pending
+        self.requested_from = self.pending = None
+        if pending is not None and self.hub.job is pending:
+            self.hub.cancel()
+
+    def landing(self):
+        self.abandon()
+        self.address = self.origin = None
+        self.refresh()
+
+    def back(self):
+        origin = self.origin
+        self.landing()
+        if origin == 'devices':
+            self.home.select_page('devices')
+        elif origin and origin != 'files' and self.hub.viewers.get(origin.address) is origin and not origin.closed:
+            self.hub.switch(origin)
+
+    def pick(self):
+        panel = self.active
+        if panel and self.hub.transfers.get(self.address) is panel and not panel.closed:
+            panel.pick()
 
     def browse(self):
-        if self.hub.selected():
-            self.hub.start('files')
-            if self.hub.job or (self.hub.note.get() and not self.active):
-                self.home.select_page('devices')
+        if self.pending is not None:
+            self.landing()
+        elif self.address:
+            self.browse_device(self.address)
         else:
             self.add()
 
-    def select(self):
-        def pick(ip):
-            self.hub.choose(ip)
+    def browse_device(self, ip):
+        if self.hub.job:
+            self.hub.note.set('请先结束当前连接请求。')
+            return
+        self.hub.start('files', file_address=ip)
+        if not self.pending and self.address != ip and self.hub.note.get():
+            self.detail.config(text=self.hub.note.get())
+
+    def wait_for(self, job):
+        self.pending = job
+        if self.requested_from == 'files':
+            self.address, self.origin = job.peer.address, 'files'
             self.refresh()
 
-        items = [
-            (self.hub.details(ip)[3] + '   ·   ' + ip, lambda a=ip: pick(a)) for ip in self.hub.addresses()
-        ]
+        def check():
+            if self.pending is not job or self.hub.closed:
+                return
+            if self.hub.job is not job:
+                # The successful path consumes the request in attach().
+                failed = self.requested_from == 'files'
+                self.pending = self.requested_from = None
+                if failed and self.home.current == 'files':
+                    self.refresh()
+                    self.detail.config(text=self.hub.note.get())
+                return
+            if self.requested_from == 'files':
+                self.detail.config(text=job.note)
+            self.home.root.after(100, check)
+
+        check()
+
+    def select(self):
+        items = [(self.hub.device_label(ip), lambda a=ip: self.browse_device(a)) for ip in self._addresses()]
         menu_at(self.choose, items + [('添加电脑…', self.add)])
+
+    def _picker(self):
+        t, u = self.t, self.t.u
+        for child in self.picker.winfo_children():
+            child.destroy()
+        t.label(self.picker, '选择文件所在的电脑', 17, v.INK, v.BASE, True).pack(anchor='w', pady=(u(6), u(4)))
+        t.label(self.picker, '仅访问已授权的位置，文件传输独立于桌面会话。', 13,
+                v.MUTED, v.BASE).pack(anchor='w', pady=(0, u(18)))
+        for ip in self._addresses():
+            _, _, look, _, state = self.hub.details(ip)
+            panel = self.hub.transfers.get(ip)
+            if panel and not panel.closed:
+                if panel.visit_expired:
+                    state = '临时访问已结束'
+                elif panel.job:
+                    state = '任务进行中'
+                elif panel.page:
+                    state = '可上传和下载' if panel.writable else '只读'
+            tk.Frame(self.picker, height=1, bg=v.THIN).pack(fill='x')
+            line = tk.Frame(self.picker, bg=v.BASE, pady=u(11))
+            line.pack(fill='x')
+            art = t.label(line, bg=v.BASE)
+            art.pack(side='left', padx=(0, u(16)))
+            artwork(art, look, u(74), u(46))
+            t.button(line, '继续浏览' if panel else '浏览文件', lambda a=ip: self.browse_device(a),
+                     'Outline.TButton').pack(side='right')
+            t.label(line, self.hub.device_label(ip), 15, v.INK, v.BASE, True,
+                    width=1).pack(fill='x')
+            model = v.model_name(look[0])
+            subtitle = state if model == self.hub.device_label(ip) else model + '    ·    ' + state
+            t.label(line, subtitle, 13, v.MUTED, v.BASE,
+                    width=1).pack(fill='x')
 
     def more(self):
         b = self.active
@@ -100,25 +183,31 @@ class FilesPage:
         if hub.job and hub.job.peer.address != address:
             hub.note.set('请先结束当前连接请求，再打开目标设备的文件。')
             return
+        origin = self.requested_from
+        if origin is None:
+            viewer = hub.current_viewer
+            origin = viewer if viewer and viewer.address == address else (
+                'files' if self.home.current == 'files' else 'devices')
+        self.pending = self.requested_from = None
         b = hub.transfers.get(address)
         if b is None:
             b = InlineTransfers(self, address, listing, paths, pin, public, visit=visit)
             hub.transfers[address] = b
-        elif (getattr(b, 'visit', None) is not visit or (pin and pin != b.expected_pin)
+        elif (b.closed or getattr(b, 'visit', None) is not visit or (pin and pin != b.expected_pin)
               or (public and public != b.expected_public_id)):
-            b.note.set('设备身份已变化，请关闭文件浏览并重新连接')
+            error = '设备身份已变化，请关闭文件浏览并重新连接'
+            b.note.set(error)
+            hub.note.set(error)
+            return
         elif paths:
             b.drop(paths)
         elif not b.job and not b.page:
             b.reload()
-        hub.choose(address)
         if self.home.current in ('devices', 'files') or listing is None:
-            if self.home.current == 'files':
-                self.refresh()
-            else:
-                self.home.select_page('files')
+            self.home.select_page('files')
+            self.address, self.origin = address, origin
+            self.refresh()
             if listing is None:
-                # User action in a viewer, including a deliberate file drop.
                 hub.window.deiconify()
                 hub.window.lift()
 
@@ -136,17 +225,39 @@ class FilesPage:
         self.log.config(style='Selected.TButton' if log else 'Ghost.TButton')
         self.tools.pack_forget()
 
+    def update_labels(self):
+        ip = self.address
+        self.choose.config(text='  ' + (session_tabs.fit(self.hub.device_label(ip), 20) if ip else '选择电脑'))
+        if self.visible is self.picker:
+            self._picker()
+        if self.visible is self.intro and ip:
+            self.name.config(text=session_tabs.fit(self.hub.device_label(ip), 28))
+
     def refresh(self):
         self.detach()
-        ip = self.hub.selected()
-        _, _, look, caption, _ = self.hub.details(ip)
-        self.target(ip, caption, v.model_name(look[0]))
+        ip = self.address
+        self.return_to.pack_forget()
+        self.choose.state(['disabled'] if self.pending else ['!disabled'])
+        if ip:
+            caption = {'devices': '返回设备', 'files': '返回文件列表'}.get(self.origin, '返回桌面')
+            self.return_to.config(text=caption)
+            self.return_to.pack(side='right')
+        elif self._addresses():
+            self._show(self.picker, False)
+            self.update_labels()
+            return
         panel = self.hub.transfers.get(ip)
         if not panel or panel.closed:
             self._show(self.intro, False)
+            self.update_labels()
             u = self.t.u
+            _, _, look, _, state = self.hub.details(ip)
+            self.name.config(text=session_tabs.fit(self.hub.device_label(ip), 28) if ip else '选择要访问的电脑')
+            self.detail.config(text=state if ip else '先添加一台电脑，再浏览已授权的文件。')
+            self.open.config(text='  取消连接' if self.pending else ('  浏览文件' if ip else '  添加电脑'))
             artwork(self.art, look, u(232), u(133))
             return
+        self.update_labels()
         self.active = panel
         self._show(panel.body, False)
         self.tools.pack(side='right')
@@ -158,6 +269,7 @@ class FilesPage:
             self.history()
 
     def history(self):
+        self.abandon()
         self.detach()
         self._show(self.reports, True)
         t, u = self.t, self.t.u
@@ -175,14 +287,15 @@ class FilesPage:
                 if item.closed:
                     self.history()
                 elif isinstance(item, InlineTransfers):
-                    self.hub.choose(item.address)
-                    self.refresh()
+                    if self.hub.transfers.get(item.address) is item:
+                        self.address, self.origin = item.address, 'files'
+                        self.refresh()
                 else:
                     item.window.deiconify()
                     item.window.lift()
 
             t.button(line, '打开', focus, 'Outline.TButton').pack(side='right')
-            t.label(line, b.address, 14, v.INK, v.BASE, True).pack(anchor='w')
+            t.label(line, self.hub.device_label(b.address), 14, v.INK, v.BASE, True).pack(anchor='w')
             t.label(line, '', 13, v.MUTED, v.BASE, textvariable=b.note, width=1).pack(fill='x')
         if not self.history_rows:
             t.label(self.reports, '还没有传输记录', 14, v.MUTED, v.BASE).pack(pady=u(28))
@@ -194,7 +307,7 @@ class FilesPage:
             t.button(
                 line, '查看结果', lambda r=report: pc.show_report(self.home.root, r), 'Ghost.TButton'
             ).pack(side='right')
-            t.label(line, summary + '    ·    ' + addr, 14, v.INK, v.BASE, True).pack(anchor='w')
+            t.label(line, summary + '    ·    ' + self.hub.device_label(addr), 14, v.INK, v.BASE, True).pack(anchor='w')
             t.label(line, destination, 13, v.MUTED, v.BASE, width=1).pack(fill='x')
 
 
@@ -318,7 +431,10 @@ class InlineTransfers(pc.Transfers):
         menu_at(self.extra, options)
 
     def _fit(self, event):
-        small = event.width < self.t.u(635)
+        # A taller list can make the parent's scrollbar appear. Only expand
+        # when the full controls still fit after that scrollbar takes its space.
+        gutter = max(self.t.u(16), self.owner.home.scroll.winfo_reqwidth())
+        small = event.width < self.t.u(635) + (gutter if self.small is not False else 0)
         if self.small == small:
             return
         self.small = small
@@ -335,6 +451,10 @@ class InlineTransfers(pc.Transfers):
                 b.pack(side='left')
             for b in (self.next, self.prev):
                 b.pack(side='right')
+
+    def binding_active(self):
+        return (not self.closed and self.owner.active is self and self.owner.address == self.address
+                and self.hub.transfers.get(self.address) is self and self.owner.home.current == 'files')
 
     def activate(self):
         if self.owner.active is self and not self.closed:
@@ -449,4 +569,7 @@ class InlineTransfers(pc.Transfers):
         self.hub.transfers.pop(self.registry_key, None)
         self.body.destroy()
         if not self.hub.closed and self.owner.home.current == 'files':
-            self.owner.refresh()
+            if self.owner.address == self.address:
+                self.owner.back()
+            else:
+                self.owner.update_labels()

@@ -8,11 +8,13 @@ from PIL import Image, ImageDraw, ImageTk
 from windows import pc_clipboard, pc_keymap
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
-from windows.pc_controls import Controls, WindowMessages, fit, map_point
-from windows.pc_desktop import update_box
+from windows.pc_controls import Controls, WindowMessages, fallback_vk, fit, map_point
+from windows.pc_desktop import scale_canvas, update_box
 from windows.host_ui import FONT, LINE, SOFT, TINT
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
 from windows import visuals as v
+
+EXIT_IMMERSIVE = object()
 
 SHORTCUTS = (
     ('开始菜单', (0x5b,)), ('切换窗口    Alt + Tab', (0x12, 9)),
@@ -45,6 +47,9 @@ def performance_text(status, stats, rate):
     received, sent = stats['received_bytes'], stats['sent_bytes']
     totals = (f'本次合计 {traffic_size(received + sent)}    收 {traffic_size(received)}    '
               f'发 {traffic_size(sent)}    画面 {traffic_size(stats["media_bytes"])}')
+    if stats.get('pause_inflight_bytes'):
+        totals += (f'\n暂停确认前丢弃 {stats["pause_inflight_frames"]} 帧'
+                   f'    {traffic_size(stats["pause_inflight_bytes"])}')
     fps = status.get('fps')
     if type(fps) is not int or not 0 <= fps <= 240:
         fps = '—'
@@ -142,6 +147,31 @@ class SessionBar(tk.Frame):
 
 
 class Viewer:
+    foreground = True
+    tab_bar = legacy_prompt = None
+    immersive = chrome_visible = False
+    chrome_height = 0
+    focus_tip = focus_timer = None
+    _minimized = False
+    _epoch = 0
+
+    @property
+    def pause_supported(self):
+        return self.desktop.pause_supported
+
+    @property
+    def display_name(self):
+        label = getattr(self.hub, 'device_label', None)
+        return label(self.address) if callable(label) else self.address
+
+    def refresh_title(self):
+        platform = {'macos': 'Mac', 'windows': 'Windows'}.get(self.desktop.receiver.platform, '远程桌面')
+        prefix = '临时访问  ·  ' if self.temporary else ''
+        self.window.title(f'{prefix}{self.display_name}  ·  {platform}  ·  Handy')
+        panel = getattr(self, 'actions_panel', None)
+        if panel is not None and not panel.closed:
+            panel.refresh_title()
+
     @property
     def temporary(self):
         return getattr(self.job.peer, 'temporary', False) is True
@@ -150,9 +180,7 @@ class Viewer:
         self.hub, self.desktop, self.job = hub, desktop, job
         self.address, self.config = job.peer.address, dict(config)
         self.window = tk.Toplevel(hub.window)
-        platform = {'macos':'Mac', 'windows':'Windows'}.get(desktop.receiver.platform, '远程桌面')
-        prefix = '临时访问  ·  ' if self.temporary else ''
-        self.window.title(f'{prefix}{platform}  ·  {self.address}  ·  Handy')
+        self.refresh_title()
         self.window.geometry(f'{min(1280, self.window.winfo_screenwidth()-60)}x{min(820, self.window.winfo_screenheight()-100)}')
         self.window.minsize(480, 270)
         self.window.config(bg=BG)
@@ -177,6 +205,8 @@ class Viewer:
             self.controls.set_mac_shortcuts(resume.mac_keys)
         self.mac_keys = tk.BooleanVar(self.window, self.controls.mac_shortcuts)
         self.diagnostics = tk.BooleanVar(self.window, False)
+        self.text_detail = tk.BooleanVar(self.window, features.platform == 'macos')
+        self.desktop.set_text_detail(self.text_detail.get())
         self.adapt = tk.BooleanVar(self.window, config['adapt'] and features.supports('display-mode'))
         self.mode = tk.StringVar(self.window, config['strategy'])
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
@@ -193,10 +223,17 @@ class Viewer:
         self.paint_ack = None
         self.active_until = self.last_move = 0
         self.frame = self.photo = self.rendered = self.pending_move = None
+        make_tabs = getattr(hub, 'viewer_tabs', None)
+        if callable(make_tabs):
+            self.tab_bar = make_tabs(self.window, self)
+            self.tab_bar.pack(fill='x')
         self.toolbar = header = SessionBar(self.window, self.close, self.fullscreen)
         header.pack(fill='x')
         self.full_button = header.full
         picture = header.menu('画面')
+        picture.add_checkbutton(label='文字增强（仅本机缩小时）', variable=self.text_detail, command=self.change_detail)
+        picture.add_command(label='专注全屏（移到顶部显示标签）', command=lambda: self.fullscreen(immersive=True))
+        picture.add_separator()
         if features.supports('reconfigure'):
             for title, value in (('自动平衡', 'auto'), ('办公清晰', 'office'), ('视频优先', 'video')):
                 if value != 'video' or features.supports('h264'):
@@ -217,7 +254,7 @@ class Viewer:
             picture.add_checkbutton(label='短暂断线时自动重连（最多 3 次）', variable=self.reconnect_option)
         keys = header.menu('键盘')
         keys.add_checkbutton(label='将按键发送到远端', variable=self.keyboard, command=self.route)
-        keys.add_command(label='自定义物理键位…', command=self.edit_keys)
+        keys.add_command(label='自定义物理键位（左 / 右）…', command=self.edit_keys)
         if target == 'macos':
             keys.add_checkbutton(label='本次将左 Ctrl 映射为 ⌘', variable=self.mac_keys,
                                  command=self.change_keys)
@@ -250,7 +287,7 @@ class Viewer:
             clip.master.configure(state='disabled')
         if not (features.supports('files-v1') or features.supports('files-v2')):
             file_button.configure(state='disabled')
-        footer = tk.Frame(self.window, bg=CARD, padx=10, pady=5)
+        self.footer = footer = tk.Frame(self.window, bg=CARD, padx=10, pady=5)
         footer.pack(side='bottom', fill='x')
         summary = tk.Checkbutton(footer, textvariable=self.info, variable=self.diagnostics, indicatoron=False,
                                  highlightcolor=MINT, highlightbackground=CARD, highlightthickness=1,
@@ -261,6 +298,13 @@ class Viewer:
         notice.pack(side='left', fill='x', expand=True)
         self.canvas = tk.Canvas(self.window, bg='#101113', highlightthickness=0, takefocus=True)
         self.canvas.pack(fill='both', expand=True)
+        if self.tab_bar is not None and not self.pause_supported:
+            self.legacy_prompt = prompt = tk.Frame(self.canvas, bg=CARD, padx=16, pady=12)
+            header.theme.label(prompt, '兼容模式  ·  这台设备不支持暂停画面', 14, TEXT).pack()
+            if self.temporary or not self.job.peer.fingerprint:
+                header.theme.label(prompt, '请断开后重新申请访问', 13, SOFT).pack(pady=(8, 0))
+            else:
+                header.theme.button(prompt, '重新连接', self.reconnect_legacy, 'Primary.TButton').pack(pady=(8, 0))
         # Details sit over the picture. Text reflow must not resize the desktop
         # or change the mapping between local and remote pointer coordinates.
         self.metrics = tk.Label(self.canvas, bg=CARD, fg=TEXT, justify='left', anchor='w', padx=12, pady=8,
@@ -281,7 +325,11 @@ class Viewer:
         self.pointer = ImageTk.PhotoImage(pointer, master=self.canvas)
         self.marker = self.canvas.create_image(0, 0, image=self.pointer, anchor='nw', state='hidden')
         self.window.update_idletasks()
-        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit)
+        self.install_native()
+        self.window.bind('<Escape>', self.escape_immersive, add='+')
+        if self.tab_bar is not None:
+            self.window.bind('<Unmap>', self.unmapped, add='+')
+            self.window.bind('<Map>', self.mapped, add='+')
         self.canvas.bind('<FocusIn>', lambda e: self.focused())
         self.canvas.bind('<FocusOut>', lambda e: self.lost_focus())
         self.canvas.bind('<KeyPress>', lambda e: self.fallback_key(e, True))
@@ -297,6 +345,94 @@ class Viewer:
             self.canvas.focus_set()
         self.timer = self.window.after(1, self.poll)
 
+    def install_native(self):
+        # A queued callback from a withdrawn HWND must stay invalid even if
+        # the same viewer is already back and accepting new input.
+        token = self._native_token = object()
+
+        def current(callback):
+            def dispatch(*args):
+                if self.foreground and not self.closed and self._native_token is token:
+                    return callback(*args)
+            return dispatch
+
+        self.native = WindowMessages(self.window, current(self.events.put), self.canvas,
+                                     current(self.key), current(self.commit))
+
+    def unmapped(self, event):
+        if (event.widget is not self.window or self.closed or not self.foreground
+                or self._minimized or self.window.state() != 'iconic'):
+            return
+        hidden = getattr(self.hub, 'viewer_hidden', None)
+        if callable(hidden) and self.hub.viewers.get(self.address) is self:
+            self._minimized = True
+            hidden(self)
+
+    def mapped(self, event):
+        if event.widget is self.window and self._minimized and not self.closed:
+            self._minimized = False
+            if self.hub.viewers.get(self.address) is self:
+                self.hub.switch(self)
+
+    def set_foreground(self, active):
+        if self.closed or self.foreground == active:
+            return
+        if active and (self.job.done.is_set() or self.job.peer.cancelled.is_set()):
+            # poll() still owns teardown. Selecting a dead tab in the meantime
+            # must not turn a failure in the background into a reconnect.
+            return
+        self.foreground = active
+        if not active:
+            self._epoch += 1
+            self.lost_focus()
+            self.hide_focus_tip()
+            self.hide_chrome()
+            if hasattr(self, '_native_token'):
+                self._native_token = None
+                self.native.close()
+            self.canvas.grab_release()
+            panel = getattr(self, 'actions_panel', None)
+            if panel is not None:
+                panel.stop()
+                panel.window.withdraw()
+            while not self.events.empty():
+                self.events.get()
+            if self.paint_ack is not None:
+                self.window.after_cancel(self.paint_ack)
+                self.paint_ack = None
+            self.frame_wait = True
+            self.canvas.itemconfigure(self.marker, state='hidden')
+            self.canvas.itemconfigure(self.background, image='')
+            self.frame = self.rendered = self.photo = None
+            self.desktop.set_foreground(False)
+            return
+        self._minimized = False
+        self.desktop.set_foreground(True)
+        if hasattr(self, '_native_token'):
+            self.install_native()
+        self.last_status = 0
+        self.info.set('')
+        self.window.after_cancel(self.timer)
+        self.timer = self.window.after(1, self.poll)
+        self.focused()
+        if self.immersive:
+            self.show_focus_tip()
+        if self.desktop.legacy_wait and self.legacy_prompt is not None:
+            self.legacy_prompt.place(relx=.5, rely=.5, anchor='center')
+
+    def reconnect_plan(self, attempts=0):
+        config = dict(self.config)
+        if not self.interactive:
+            config.update(input=False, adapt=False)
+        return Reconnect(self.address, self.job.peer.fingerprint, config,
+                         self.keyboard.get(), self.mac_keys.get(), attempts,
+                         '' if self.full else self.window.geometry(), self.job.peer.public_id)
+
+    def reconnect_legacy(self):
+        if (self.foreground and self.current() and self.desktop.legacy_wait
+                and not self.temporary and self.job.peer.fingerprint):
+            self.close('兼容模式，正在重新连接', plan=self.reconnect_plan())
+
     def show_metrics(self, *_):
         if not self.diagnostics.get():
             self.metrics.place_forget()
@@ -308,12 +444,13 @@ class Viewer:
         menu = self.computers
         menu.delete(0, 'end')
         menu.add_command(label='连接其他电脑…', command=self.hub.show)
-        menu.add_command(label='并排显示', command=self.hub.tile,
-                         state='normal' if len(self.hub.viewers) > 1 else 'disabled')
+        if self.tab_bar is None:
+            menu.add_command(label='并排显示', command=self.hub.tile,
+                             state='normal' if len(self.hub.viewers) > 1 else 'disabled')
         menu.add_separator()
         for address, viewer in self.hub.viewers.items():
             here = viewer is self
-            menu.add_command(label=address + ('  ·  当前' if here else ''),
+            menu.add_command(label=viewer.display_name + ('  ·  当前' if here else ''),
                              command=lambda v=viewer: self.hub.switch(v),
                              state='disabled' if here else 'normal')
 
@@ -322,13 +459,14 @@ class Viewer:
                 and not self.job.done.is_set() and not self.job.peer.cancelled.is_set())
 
     def open_files(self, paths=None):
-        if self.current() and (self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2')):
+        if (self.foreground and self.current()
+                and (self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2'))):
             self.lost_focus()
             self.hub.files(self.address, paths=paths, expected_pin=self.job.peer.fingerprint,
                            expected_public_id=self.job.peer.public_id)
 
     def open_actions(self):
-        if not self.current() or not self.interactive:
+        if not self.foreground or not self.current() or not self.interactive or self.desktop.waiting_for_frame:
             return
         from windows.pc_actions import open_actions
         self.hub.release_others()
@@ -336,7 +474,7 @@ class Viewer:
 
     def action_ready(self, dialog):
         """Only the focused local tool of this exact live window may submit."""
-        if (not self.current() or not self.interactive or self.engaged or self.native.enabled
+        if (not self.foreground or not self.current() or not self.interactive or self.engaged or self.native.enabled
                 or self.resume_wait or not self.keyboard.get() or self.clip_job is not None
                 or not self.frame or self.desktop.waiting_for_frame or self.frame_wait
                 or getattr(dialog, 'master', None) is not self.window):
@@ -350,19 +488,102 @@ class Viewer:
     def send_actions(self, dialog, events):
         return self.action_ready(dialog) and self.desktop.send_actions(events)
 
-    def fullscreen(self):
-        self.release()
+    def change_detail(self):
+        if self.closed or not self.foreground:
+            return
+        self.desktop.set_text_detail(self.text_detail.get())
+        self.rendered = None
+        self.paint()  # Redrawing the current source does not generate a new ACK.
+
+    def show_focus_tip(self):
+        self.hide_focus_tip()
+        if self.focus_tip is None:
+            self.focus_tip = self.toolbar.theme.label(
+                self.canvas, '移到顶部显示标签和工具栏  ·  按 Esc 退出专注全屏',
+                14, TEXT, CARD)
+            self.focus_tip.configure(padx=14, pady=8)
+        self.focus_tip.place(relx=.5, y=14, anchor='n')
+        self.focus_timer = self.window.after(3000, self.hide_focus_tip)
+
+    def hide_focus_tip(self):
+        if self.focus_timer is not None:
+            self.window.after_cancel(self.focus_timer)
+            self.focus_timer = None
+        if self.focus_tip is not None:
+            self.focus_tip.place_forget()
+
+    def show_chrome(self):
+        if not self.immersive or self.chrome_visible or self.controls.buttons:
+            return
+        # Temporarily cover the picture. Never resize or remap the desktop
+        # as the mouse enters or leaves this local control strip.
+        self.lost_focus()
+        self.hide_focus_tip()
+        self.chrome_height = 0
+        for bar in (self.tab_bar, self.toolbar):
+            if bar is not None:
+                bar.place(x=0, y=self.chrome_height, relwidth=1)
+                bar.lift()
+                self.chrome_height += bar.winfo_reqheight()
+        self.chrome_visible = True
+
+    def hide_chrome(self):
+        if self.chrome_visible:
+            for bar in (self.tab_bar, self.toolbar):
+                if bar is not None:
+                    bar.place_forget()
+            self.chrome_visible = False
+
+    def over_chrome(self, event):
+        if not self.immersive or not self.foreground or self.controls.buttons:
+            return False
+        if event.y <= 2:
+            self.show_chrome()
+            return True
+        if self.chrome_visible:
+            if event.y < self.chrome_height:
+                return True
+            self.hide_chrome()
+        return False
+
+    def escape_immersive(self, event=None):
+        if self.immersive and self.foreground and not self.closed:
+            self.fullscreen()
+            return 'break'
+
+    def fullscreen(self, *, immersive=False):
+        if not self.foreground or self.closed:
+            return
+        if self.immersive or immersive:
+            self.lost_focus()
+        else:
+            self.release()
         self.native.close()
-        self.full = not self.full
+        if self.immersive:
+            self.hide_focus_tip()
+            self.hide_chrome()
+        if immersive:
+            for bar in (self.tab_bar, self.toolbar, self.footer):
+                if bar is not None:
+                    bar.pack_forget()
+        elif self.immersive:
+            for bar in (self.tab_bar, self.toolbar):
+                if bar is not None:
+                    bar.pack(fill='x', before=self.canvas)
+            self.footer.pack(side='bottom', fill='x', before=self.canvas)
+        self.immersive = immersive
+        self.full = immersive or not self.full
         self.window.attributes('-fullscreen', self.full)
         self.window.update_idletasks()
-        self.native = WindowMessages(self.window, self.events.put, self.canvas, self.key, self.commit)
+        self.install_native()
         self.full_button.config(text='退出全屏' if self.full else '全屏')
         self.canvas.focus_set()
         self.route()
+        if self.immersive:
+            self.show_focus_tip()
 
     def configure(self):
-        if not self.current():
+        if not self.foreground or not self.current() or self.desktop.waiting_for_frame:
             return
         if not self.desktop.receiver.supports('reconfigure'):
             self.note.set('对端不支持在连接中修改画面上限，请在下次连接前选择')
@@ -390,9 +611,17 @@ class Viewer:
 
     def focused(self):
         # A click can deliver ButtonPress before FocusIn. Keep that drag held.
+        if not self.foreground:
+            self.native.enabled = False
+            return
+        if self.desktop.legacy_wait:
+            self.native.enabled = False
+            self.note.set('兼容模式  ·  画面已停止，请重连' if not self.temporary else '兼容模式  ·  重连需重新申请')
+            return
         if self.desktop.waiting_for_frame:
             self.native.enabled = False
-            self.note.set('正在更新画面，显示新画面后恢复控制')
+            self.note.set('画面已恢复  ·  正在确认输入通道' if self.desktop.waiting_for_fence
+                          else '正在更新画面，显示新画面后恢复控制')
             return
         if self.resume_wait:
             self.native.enabled = False
@@ -433,11 +662,11 @@ class Viewer:
         self.release()
         if self.clip_job:
             self.cancel_clip()
-        elif not self.closed and not keep_canvas and self.interactive:
+        elif self.foreground and not self.closed and not keep_canvas and self.interactive and not self.desktop.legacy_wait:
             self.note.set('点击画面继续控制')
 
     def arm_win(self):
-        if not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
+        if not self.foreground or not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
             return
         self.hub.release_others(self)
         self.keyboard.set(True)
@@ -448,7 +677,7 @@ class Viewer:
         self.note.set('下一组按键将附加远端 Win / ⌘')
 
     def edit_keys(self):
-        if not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
+        if not self.foreground or not self.current() or not self.interactive or self.resume_wait or self.desktop.waiting_for_frame:
             return
         if self.clip_job:
             self.note.set('请在剪贴板传输结束后切换键位')
@@ -491,7 +720,13 @@ class Viewer:
 
     def key(self, vk, params, down):
         # Invoked inside a Windows message dispatch. Defer Tk operations until poll().
-        if hasattr(self, 'native') and not self.native.enabled:
+        if not self.foreground or (hasattr(self, 'native') and not self.native.enabled):
+            return
+        if self.immersive and vk == 27:
+            if down and not params & (1 << 30):
+                self.release()
+                self.engaged = False
+                self.events.put(EXIT_IMMERSIVE)
             return
         if not self.controls.accepts(vk):
             return
@@ -513,11 +748,11 @@ class Viewer:
 
     def fallback_key(self, event, down):
         if self.native.enabled:
-            self.key(event.keycode, 0, down)
+            self.key(fallback_vk(event), 0, down)
             return 'break'
 
     def chord(self, codes):
-        if (not self.current() or not self.interactive or self.clip_job
+        if (not self.foreground or not self.current() or not self.interactive or self.clip_job
                 or self.resume_wait or self.desktop.waiting_for_frame):
             return
         self.hub.release_others(self)
@@ -528,14 +763,14 @@ class Viewer:
     def commit(self, event):
         # A Windows IME callback can re-enter the window procedure. Recheck
         # session boundaries without making nested calls into Tk.
-        if (self.closed or not self.engaged or not self.interactive or not self.native.enabled
+        if (not self.foreground or self.closed or not self.engaged or not self.interactive or not self.native.enabled
                 or not self.frame or self.resume_wait or self.desktop.waiting_for_frame
                 or self.clip_job is not None):
             return
         self.desktop.send(event)
 
     def exchange(self, push, paste=False, copy=False):
-        if (not self.current() or not self.interactive or not self.job.peer.fingerprint
+        if (not self.foreground or not self.current() or not self.interactive or not self.job.peer.fingerprint
                 or not self.desktop.receiver.supports('clipboard-v1')
                 or self.resume_wait or self.desktop.waiting_for_frame):
             return
@@ -550,6 +785,7 @@ class Viewer:
         self.release()
         self.paste, self.copy = paste, copy
         desktop = self.desktop
+        generation = desktop.input_generation
         modifier = self.controls.shortcut_modifier
         peer = self.job.peer.visit.borrow() if self.temporary else Peer(self.hub.data, self.address)
         peer.expected_pin = self.job.peer.fingerprint
@@ -559,7 +795,7 @@ class Viewer:
             if not peer.cancelled.is_set():
                 events = []
                 Controls(events.append).chord(modifier, 67)
-                desktop.send_actions(events)
+                desktop.send_actions(events, generation=generation)
 
         def exchange(job):
             try:
@@ -585,10 +821,12 @@ class Viewer:
         return self.canvas.winfo_width(), self.canvas.winfo_height()
 
     def point(self, event):
-        if self.interactive and self.frame and not self.desktop.waiting_for_frame:
+        if self.foreground and self.interactive and self.frame and not self.desktop.waiting_for_frame:
             return map_point(self.bounds(), self.frame[1].size, event.x, event.y, bool(self.controls.buttons))
 
     def move(self, event):
+        if self.over_chrome(event):
+            return
         if self.engaged and not self.clip_job and not self.resume_wait and self.window.focus_get() == self.canvas:
             self.pending_move = self.point(event)
             now = time.perf_counter()
@@ -604,7 +842,7 @@ class Viewer:
             self.desktop.send(dict(type='move_abs', x=x, y=y))
 
     def click(self, event, number, down):
-        if not self.current():
+        if not self.foreground or not self.current() or self.over_chrome(event):
             return
         point = self.point(event)
         if point is not None:
@@ -630,6 +868,8 @@ class Viewer:
             self.controls.button(number, down, point)
 
     def wheel(self, event):
+        if self.over_chrome(event):
+            return
         point = self.point(event)
         if (point is not None and self.engaged and not self.clip_job and not self.resume_wait
                 and self.window.focus_get() == self.canvas):
@@ -655,6 +895,8 @@ class Viewer:
         self.canvas.itemconfigure(self.marker, state='normal')
 
     def paint(self):
+        if not self.foreground:
+            return
         new = False
         try:
             self.frame = self.desktop.frames.get_nowait()
@@ -675,7 +917,7 @@ class Viewer:
                 scaled = image
             elif source is not image or scaled.size != (width, height):
                 # First paint or a resize that crossed an in-flight decode.
-                scaled = image.resize((width, height), Image.Resampling.BILINEAR)
+                scaled = scale_canvas(image, (width, height), self.desktop.text_detail)
             if self.photo and (self.photo.width(), self.photo.height()) == scaled.size:
                 patch = update_box(image, self.rendered, scaled.size) if bounds == self.render_bounds else None
                 if patch is None:
@@ -701,12 +943,14 @@ class Viewer:
             # confirmed sequence is then visible; its ACK covers older ones.
             if self.paint_ack is not None:
                 self.window.after_cancel(self.paint_ack)
-            self.paint_ack = self.window.after_idle(self.confirm_paint, sequence)
+            self.paint_ack = self.window.after_idle(self.confirm_paint, sequence, self._epoch)
 
-    def confirm_paint(self, sequence):
+    def confirm_paint(self, sequence, epoch=None):
+        if not self.foreground or (epoch is not None and epoch != self._epoch):
+            return
         self.paint_ack = None
         if not self.closed and self.desktop.presented(sequence) and self.frame_wait:
-            self.frame_wait = False
+            self.frame_wait = self.desktop.waiting_for_frame
             self.focused()
             self.cursor()
 
@@ -716,19 +960,30 @@ class Viewer:
         started = time.perf_counter()
         if self.job.done.is_set():
             plan = None
-            if (not self.temporary and self.reconnect_option.get() and getattr(self.job, 'retryable', False)
+            if (self.foreground and not self.desktop.legacy_wait and not self.temporary
+                    and self.reconnect_option.get() and getattr(self.job, 'retryable', False)
                     and self.job.peer.fingerprint):
                 prior = self.job.resume
                 attempts = prior.attempts if prior and time.monotonic() - self.connected_at < 60 else 0
-                plan = Reconnect(self.address, self.job.peer.fingerprint, dict(self.config),
-                                 self.keyboard.get(), self.mac_keys.get(), attempts,
-                                 '' if self.full else self.window.geometry(), self.job.peer.public_id)
-            self.close(self.job.error or '连接已结束', plan=plan)
+                plan = self.reconnect_plan(attempts)
+            reason = self.job.error or '连接已结束'
+            if self.desktop.legacy_wait:
+                reason = '兼容模式  ·  ' + reason + '，请手动重连'
+            self.close(reason, plan=plan)
             return
+        if not self.foreground:
+            self.timer = self.window.after(150, self.poll)
+            return
+        if self.frame_wait and not self.desktop.waiting_for_frame and self.frame:
+            self.frame_wait = False
+            self.focused()
+            self.cursor()
         self.wait_for_display()
         while not self.events.empty():
             item = self.events.get()
-            if item is None:
+            if item is EXIT_IMMERSIVE:
+                self.escape_immersive()
+            elif item is None:
                 self.keyboard.set(False)
                 self.route()
             elif isinstance(item, tuple):
@@ -758,6 +1013,10 @@ class Viewer:
             status = self.desktop.status
             width, height = self.frame[1].size
             detail = '  ·  未切到 1080p' if self.adapt.get() and (width,height) != (1920,1080) else ''
+            if self.desktop.receiver.platform == 'macos' and time.monotonic() - self.connected_at < 8:
+                detail += '  ·  画面 › 专注全屏'
+            if self.tab_bar is not None and not self.pause_supported:
+                detail += '  ·  兼容模式，切换后需重连'
             limit = self.desktop.receiver.fps_limit
             if limit and limit < 30:
                 detail += f'  ·  对端上限 {limit} fps'
@@ -775,6 +1034,7 @@ class Viewer:
         if self.closed:
             return
         self.closed = True
+        self.hide_focus_tip()
         self.window.after_cancel(self.timer)
         if self.paint_ack is not None:
             self.window.after_cancel(self.paint_ack)

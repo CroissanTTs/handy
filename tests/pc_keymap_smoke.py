@@ -56,6 +56,12 @@ def run(scale=1.0, compact=False):
                     send(mac.canvas.winfo_id(), msg, code, (code | 0x100) << 16)
             assert [(e['code'], e['down']) for e in mac.desktop._take_commands()] == [
                 (91, True), (92, True), (91, False), (92, False)]
+            for down in (True, False):
+                mac.fallback_key(SimpleNamespace(keycode=17, keysym='Control_R'), down)
+                mac.fallback_key(SimpleNamespace(keycode=18, keysym='ISO_Level3_Shift'), down)
+                send(mac.canvas.winfo_id(), 0x104 if down else 0x105, 164, 0x380000)
+            assert [(e['code'], e['down']) for e in mac.desktop._take_commands()] == [
+                (code, down) for down in (True, False) for code in (km.RIGHT_CTRL, km.RIGHT_ALT, km.LEFT_ALT)]
             mac.key(17, 0x1d0000, True)
             mac.edit_keys()
             dialog = mac.key_editor
@@ -65,6 +71,11 @@ def run(scale=1.0, compact=False):
             assert not mac.native.enabled
             assert [(e['code'], e['down']) for e in mac.desktop._take_commands()] == [(0x11d, True), (0x11d, False)]
             assert set(dialog.modifiers) == set(km.MODIFIERS)
+            assert all(dialog.modifiers[src].get() == km.key_names('macos')[src] for src in km.MODIFIERS)
+            assert all(part in dialog.note.get() for part in ('Win → ⌘ Command', 'Ctrl → Control', 'Alt → ⌥ Option'))
+            assert '左右' in dialog.side_hint.cget('text') and 'Ctrl + Alt + Home' in dialog.escape_hint.cget('text')
+            for label in [dialog.hint, dialog.side_hint, dialog.escape_hint]:
+                assert label.winfo_ismapped() and label.winfo_width() >= label.winfo_reqwidth(), label
             for item in [*dialog.modifiers.values(), dialog.source, dialog.target, dialog.save_button,
                          dialog.reset_button, dialog.cancel_button, dialog.add_button, dialog.table]:
                 x = item.winfo_rootx()-dialog.window.winfo_rootx()
@@ -95,6 +106,52 @@ def run(scale=1.0, compact=False):
             again.key_editor.reset_button.invoke()
             again.key_editor.save_button.invoke()
             assert mac.controls.mapping == again.controls.mapping == km.Layouts(hub.data).read('macos') == {}
+            # Save distinct destinations for all four pairs. Opening the editor
+            # during a temporary override must still show the saved left Ctrl.
+            positions = [0x11e, 0x130, 0x12e, 0x120, 0x112, 0x121, 0x122, 0x123]
+            want = dict(zip(km.MODIFIERS, positions))
+            mac.edit_keys()
+            for source, target in want.items():
+                mac.key_editor.modifiers[source].set(km.key_names('macos')[target])
+            mac.key_editor.save_button.invoke()
+            assert mac.controls.mapping == again.controls.mapping == want
+            mac.mac_keys.set(True)
+            mac.change_keys()
+            mac.edit_keys()
+            assert mac.key_editor.modifiers[km.LEFT_CTRL].get() == 'A'
+            assert '本次' in mac.key_editor.note.get()
+            mac.key_editor.modifiers[km.RIGHT_ALT].set('右 ⌘ Command')
+            mac.key_editor.save_button.invoke()
+            want[km.RIGHT_ALT] = km.RIGHT_WIN
+            assert km.Layouts(hub.data).read('macos') == again.controls.mapping == want
+            assert mac.controls.mapping == {**want, km.LEFT_CTRL: km.LEFT_WIN}
+            mac.mac_keys.set(False)
+            mac.change_keys()
+            assert mac.controls.mapping == want and win.controls.mapping == {}
+            mac.engaged = mac.native.enabled = True
+            for vk, scan, source in [(162, 0x1d, km.LEFT_CTRL), (163, 0x1d, km.RIGHT_CTRL),
+                                     (160, 0x2a, km.LEFT_SHIFT), (161, 0x136, km.RIGHT_SHIFT),
+                                     (164, 0x38, km.LEFT_ALT), (165, 0x38, km.RIGHT_ALT),
+                                     (91, 0x15b, km.LEFT_WIN), (92, 0x15c, km.RIGHT_WIN)]:
+                for msg in ((0x104, 0x105) if vk in (164, 165) else (0x100, 0x101)):
+                    send(mac.canvas.winfo_id(), msg, vk, scan << 16)
+                assert [(e['code'], e['down']) for e in mac.desktop._take_commands()] == [
+                    (want[source], True), (want[source], False)]
+            # Explicit restore also removes a temporary left Ctrl override,
+            # even when the saved layout already uses the default left Ctrl.
+            mac.edit_keys()
+            mac.key_editor.reset_button.invoke()
+            mac.key_editor.save_button.invoke()
+            mac.mac_keys.set(True)
+            mac.change_keys()
+            mac.edit_keys()
+            mac.key_editor.reset_button.invoke()
+            mac.key_editor.cancel_button.invoke()
+            assert mac.mac_keys.get() and mac.controls.mac_shortcuts
+            mac.edit_keys()
+            mac.key_editor.reset_button.invoke()
+            mac.key_editor.save_button.invoke()
+            assert not mac.mac_keys.get() and not mac.controls.mapping
             blocked, view = open_view(control=False), open_view(local_only=True)
             for v in (blocked, view):
                 v.edit_keys()

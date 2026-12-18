@@ -21,7 +21,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.9'
+BUILD = '0.15.0-rc.10'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -457,10 +457,27 @@ class ReceiverWindow:
         self.content = tk.Frame(self.canvas, bg=INK)
         self.content.columnconfigure(0, weight=1)
         self.window = self.canvas.create_window(0, 0, anchor='nw', window=self.content)
+        self.resize_timer = None
+        self.canvas.bind('<Destroy>', self._cancel_resize)
         self.canvas.bind('<Configure>', self._resize)
         self.content.bind('<Configure>', self._resize)
         root.bind('<MouseWheel>', self._wheel, add='+')
         root.bind('<FocusIn>', self._reveal, add='+')
+
+    def _cancel_resize(self, _event=None):
+        if self.resize_timer:
+            self.canvas.after_cancel(self.resize_timer)
+            self.resize_timer = None
+
+    def _resize_soon(self):
+        if self.resize_timer:
+            return
+
+        def resize():
+            self.resize_timer = None
+            self._resize()
+
+        self.resize_timer = self.canvas.after_idle(resize)
 
     def _resize(self, _event=None):
         canvas = self.canvas
@@ -470,7 +487,7 @@ class ReceiverWindow:
         compact = self.root.winfo_width() < self.theme.u(760) or height < self.theme.u(510)
         if self.compact != compact:
             self._density(compact)
-            self.canvas.after_idle(self._resize)
+            self._resize_soon()
         # A minimum row height fills spare space while letting Tk propagate
         # new natural heights (wrapped text, pending requests) to the canvas.
         self.content.rowconfigure(0, minsize=height)
@@ -539,6 +556,10 @@ class Home(ReceiverWindow):
         self.combos = ActionsPage(self, self.pages[5])
         self.hub = app.pc_hub = Devices(self, self.pages[3], addresses)
         self.select(3)
+        # A click in the main window returns control to this workspace.
+        # This bind tag is local to the root and excludes the viewer windows.
+        self.root.bind('<ButtonPress-1>', lambda _: self.hub.leave_canvas()
+                       if self.hub.current_viewer is not None else None, add='+')
         self.sync()
         self.refresh_art()
         self.art_timers = (self.root.after(350, self.refresh_art), self.root.after(3000, self.refresh_art))
@@ -632,9 +653,6 @@ class Home(ReceiverWindow):
         self.app.pc_hub.refresh()
         self.access.refresh()
         self.refresh_art()
-
-    def update_target(self, ip, caption, model):
-        self.files.target(ip, caption, model)
 
     def empty_qr(self, message):
         self.app.qr_label.configure(image=self.theme.icon('shield', MUTED, 38), bg=DARK, text='\n' + message)
@@ -739,9 +757,15 @@ class Home(ReceiverWindow):
         self.select(self.names.index(name))
 
     def select(self, index):
+        if hasattr(self, 'hub'):
+            self.hub.leave_canvas()
         if index == self.tab:
+            if index == 4:
+                self.files.landing()
             return
         if self.tab >= 0:
+            if self.tab in (3, 4) and hasattr(self, 'files'):
+                self.files.abandon()
             self.pages[self.tab].grid_remove()
             if self.tab == 4:
                 self.files.detach()
@@ -758,11 +782,11 @@ class Home(ReceiverWindow):
         elif index == 3:
             self.app.pc_hub.refresh()
         elif index == 4:
-            self.files.refresh()
+            self.files.landing()
         elif index == 5:
             self.combos.refresh()
         self.canvas.yview_moveto(0)
-        self.canvas.after_idle(self._resize)
+        self._resize_soon()
 
     def _heading(self, page, title):
         t = self.theme
@@ -1080,7 +1104,7 @@ class Home(ReceiverWindow):
             self.regular_body.pack(fill='both', expand=True)
         self.canvas.yview_moveto(0)
         self.sync()
-        self.canvas.after_idle(self._resize)
+        self._resize_soon()
 
     def _toggle(self):
         if self.temporary_selected:

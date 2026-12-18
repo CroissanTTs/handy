@@ -29,6 +29,34 @@ def _stubs(tmp_path, classes):
     return sources
 
 
+TITLE_STUBS = {
+    'com.limelight.control.HandyDevices': '''class HandyDevices {
+        HandyDevices(android.content.Context c){}
+        static String key(java.security.cert.X509Certificate pin){return "host:ab12cd34";}
+        String detected(String key){return "unknown";}
+        String name(String id){throw new AssertionError();}
+    }''',
+    'com.limelight.control.DeviceNameBook': '''class DeviceNameBook {
+        static String name(android.content.SharedPreferences prefs,String key){return "";}
+        static String alias(android.content.SharedPreferences prefs,String key){return "";}
+    }''',
+}
+
+
+def test_office_titles(tmp_path):
+    stubs = _stubs(tmp_path, {
+        **TITLE_STUBS,
+        'android.content.Context': 'public class Context {}',
+        'android.content.SharedPreferences': 'public interface SharedPreferences {}',
+        'com.limelight.ui.HandyUi': '''public class HandyUi {
+            public static android.content.SharedPreferences preferences(android.content.Context c){return null;}
+        }''',
+    })
+    compile_java(tmp_path, [*stubs, CONTROL / 'OfficeTitles.java', ROOT / 'tests/java/OfficeTitlesTest.java'])
+    subprocess.run([java_tool('java'), '-ea', '-cp', tmp_path, 'com.limelight.control.OfficeTitlesTest'],
+                   cwd=ROOT, check=True, timeout=20)
+
+
 def test_android_file_activity_sdk(tmp_path):
     home = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
     if not home:
@@ -41,6 +69,7 @@ def test_android_file_activity_sdk(tmp_path):
     if not sdk or not bc:
         pytest.skip('Need Android SDK and Bouncy Castle')
     stubs = _stubs(tmp_path, {
+        **TITLE_STUBS,
         'com.limelight.control.MouseActivity': '''class MouseActivity {
             static final String EXTRA_HOST="h", EXTRA_PC_NAME="n", EXTRA_SERVER_CERT="c";
         }''',
@@ -220,7 +249,7 @@ def test_android_file_activity_sdk(tmp_path):
             }
         }''',
     })
-    compile_java(tmp_path, [*CORE, *stubs, CONTROL / 'FileTransferActivity.java',
+    compile_java(tmp_path, [*CORE, *stubs, CONTROL / 'FileTransferActivity.java', CONTROL / 'OfficeTitles.java',
                             CONTROL.parent / 'ui/HandyUi.java',
                             CONTROL / 'FileDocuments.java', CONTROL / 'HostAddress.java', CONTROL / 'PcIdentity.java',
                             CONTROL.parent / 'nvstream/http/LimelightCryptoProvider.java'],

@@ -1,6 +1,8 @@
 """Real Windows guest controls against an isolated synthetic host on loopback."""
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+import gc
 import socket
 import tempfile
 import time
@@ -14,10 +16,12 @@ from windows import device_profiles, devices_ui, host, host_ui, network_access, 
 from windows.pc_client import Peer
 
 
-def run(files_only=False, *, capture=None):
+@contextmanager
+def workspace():
+    """An isolated Handy window, real Tk widgets and loopback-only sockets."""
     if not __debug__:
         raise RuntimeError('Run with assertions enabled')
-    local, remote = '10.0.0.1', '192.0.2.17'
+    local = '10.0.0.1'
     bind, connect = socket.socket.bind, socket.socket.connect
 
     def loopback(current, endpoint):
@@ -34,10 +38,11 @@ def run(files_only=False, *, capture=None):
         blocked.append(True)
         raise AssertionError('Unexpected access in the isolated test')
 
+    # Finalize previously destroyed Tcl interpreters on the UI thread before
+    # synthetic socket workers have a chance to trigger cyclic GC.
+    gc.collect()
     with ExitStack() as guards:
         data = Path(guards.enter_context(tempfile.TemporaryDirectory()))
-        server_data = data/'host'
-        server_data.mkdir()
         fixture_menu = {}
         publisher = Mock(pending=True, active=False)
         for obj, key, callback in (
@@ -52,11 +57,6 @@ def run(files_only=False, *, capture=None):
             (devices_ui, 'menu_at', lambda widget, rows: fixture_menu.update(rows)),
         ):
             guards.enter_context(patch.object(obj, key, callback))
-        fixture = guards.enter_context(contextmanager(service.__wrapped__)(server_data))
-        access = pc_pairing.Access(view=not files_only, control=not files_only, files=True)
-        service_window = session(fixture, access, selected=False, files='folder-read')
-        service_window.start()
-        guards.callback(service_window.stop)
         controller_data = data/'client'
         controller_data.mkdir()
         runtime = host.HostRuntime(controller_data/'not-used.exe', controller_data)
@@ -70,6 +70,37 @@ def run(files_only=False, *, capture=None):
         app.network = network_access.NetworkAccess(controller_data, command=forbidden)
         app.network.pause()  # Synthetic controller only. Never request a firewall check.
 
+        def until(test):
+            end = time.monotonic()+10
+            while not test():
+                root.update()
+                assert not errors, errors
+                assert time.monotonic()<end, 'No progress on synthetic guest'
+                time.sleep(.01)
+
+        root.geometry('1040x720+30000+30000')
+        root.deiconify()
+        yield SimpleNamespace(root=root, app=app, data=data, guards=guards, local=local, fixture_menu=fixture_menu,
+                              publisher=publisher, controller_data=controller_data, runtime=runtime, until=until)
+        app.on_tray_action('exit')
+        until(lambda: app.closed)
+        assert not blocked and not errors, errors
+
+
+def run(files_only=False, *, capture=None):
+    remote = '192.0.2.17'
+    with workspace() as lab:
+        app, root, until, guards = lab.app, lab.root, lab.until, lab.guards
+        controller_data, runtime, local = lab.controller_data, lab.runtime, lab.local
+        publisher, fixture_menu = lab.publisher, lab.fixture_menu
+        server_data = lab.data / 'host'
+        server_data.mkdir()
+        fixture = guards.enter_context(contextmanager(service.__wrapped__)(server_data))
+        access = pc_pairing.Access(view=not files_only, control=not files_only, files=True)
+        service_window = session(fixture, access, selected=False, files='folder-read')
+        service_window.start()
+        guards.callback(service_window.stop)
+
         def local_peer(directory, address, **options):
             assert directory == controller_data and address == remote
             return Peer(directory, address, service_window.port, **options)
@@ -82,16 +113,6 @@ def run(files_only=False, *, capture=None):
         guards.enter_context(patch.object(pc_ui, 'Peer', local_peer))
         guards.enter_context(patch.object(socket, 'create_connection', target))
 
-        def until(test):
-            end = time.monotonic()+10
-            while not test():
-                root.update()
-                assert not errors, errors
-                assert time.monotonic()<end, 'No progress on synthetic guest'
-                time.sleep(.01)
-
-        root.geometry('1040x720+30000+30000')
-        root.deiconify()
         home, hub = app.home, app.pc_hub
         home.select_page('share')
         app.address.set(local)
@@ -152,9 +173,6 @@ def run(files_only=False, *, capture=None):
         assert not hub.transfers and not hub.known and not hub.book.exists()
         assert not (controller_data/'credentials'/'pc-client.key').exists()
         assert not service_window.pc_pairs.path.exists()
-        app.on_tray_action('exit')
-        until(lambda: app.closed)
-        assert not blocked and not errors, errors
         print('In-memory only guest and UI discovery OK', 'file-only' if files_only else 'desktop + files')
 
 

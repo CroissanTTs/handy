@@ -99,6 +99,16 @@ python -m tests.pc_guest_emulator @lab
 
 [测试程序](../pc_guest_emulator.py)先从「仅本次」发起临时显示与控制，再从普通申请进入仅本次查看。[仪器](HandyVisitProbe.java)点击临时测试包里的界面并等待合成首帧。前者应建立主画面和独立输入，后者应显示只读原因且没有输入副通道。两次结束后都没有新增常用配对且临时凭据已释放。服务器只用本机回环、临时证书和模拟输入，脚本结束时移除本轮的 ADB 转发。
 
+## 切换两台电脑
+
+在相同的空白测试模拟器中运行，保持 `tcp:47993` 未占用。先用 `workspace` 检查「文件」的设备列表，`actions=3`、`fileActions=2`、`complete=true` 分别确认首页动作、文件页选机和返回流程。
+
+```powershell
+python -m tests.office_sessions_emulator @lab
+```
+
+[会话测试](../office_sessions_emulator.py)通过专用 ADB 和临时回环服务建立两台同名、证书不同的模拟电脑。[测试界面](HandySessionsProbe.java)打开 A 的显示与控制，返回设备列表，打开 B 的仅显示，再切回 A，最后单独关闭 B。A 在暂停确认后至少 15 秒不收媒体包，两个通道都有心跳。恢复时第一张完整画面应延续上一次发出的帧号并得到呈现确认。A 只验证一次画面连接与一次独立输入，B 只验证一次画面连接。不得通过断线重拨来满足条件。测试使用模拟身份和合成画面，会清理本轮的转发。
+
 ## 安卓通过 PC 协议看视频
 
 `pc_delivery.stable.h1_reset_ack_gaps_ms` 记录相邻两张视频中后一张标为重置图时，主机收到这两张图显示确认的间隔。两次确认都要落在稳定窗口中。启动、图块切回视频和缺少确认的那一对不计入。结合 `avc_nominal` 判断是否发生编码帧率切换。客户端的实际绘制间隔见 `pc_delivery.client`。

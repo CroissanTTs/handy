@@ -12,8 +12,10 @@ class KeyboardEditor:
         self.platform = viewer.controls.platform
         self.sources = km.key_names('windows')
         self.targets = km.key_names(self.platform)
-        self.draft = viewer.controls.mapping.copy()
         self.initial = viewer.layouts.read(self.platform)
+        # Never turn the viewer's session-only Ctrl shortcut into a saved key.
+        self.draft = self.initial.copy()
+        self.restoring = False
         self.modifiers = {}
         self.window, body = panel(viewer.window, '自定义物理键位', 'keyboard')
         win = self.window
@@ -29,8 +31,16 @@ class KeyboardEditor:
         win.geometry(f'{width}x{height}')
         head = row(body)
         t.label(head, '物理键位', 21, TEXT, BG, True).pack(side='left')
+        self.side_hint = t.label(head, '左右键可分别设置', 13, MUTED, BG)
+        self.side_hint.pack(side='left', padx=u(14))
         t.label(head, '控制 ' + name + '  ·  仅保存在本机', 13, MINT, BG).pack(side='right')
-        self.note = tk.StringVar(win, '按键只在远端画面获得焦点时生效。Ctrl + Alt + Home 始终释放键盘。')
+        note = '默认按原键发送。键位只在远端画面获得焦点时生效。'
+        if self.platform == 'macos':
+            note = '默认　Win → ⌘ Command　 Ctrl → Control　 Alt → ⌥ Option　 Shift → Shift'
+            if viewer.controls.mapping.get(km.LEFT_CTRL) != self.initial.get(km.LEFT_CTRL):
+                target = '左 ⌘ Command' if viewer.controls.mac_shortcuts else '左 Control'
+                note = f'本次左 Ctrl 临时发送{target}。下方显示已保存的键位。'
+        self.note = tk.StringVar(win, note)
         self.hint = t.label(body, '', 13, MUTED, BG, textvariable=self.note)
         self.hint.pack(fill='x', pady=(u(5), u(14)))
         self.hint.bind('<Configure>', lambda e: self.hint.configure(wraplength=max(e.width, 1)))
@@ -42,6 +52,8 @@ class KeyboardEditor:
         self.save_button.pack(side='right')
         self.cancel_button = t.button(foot, '取消', self.cancel, 'Outline.TButton')
         self.cancel_button.pack(side='right', padx=u(8))
+        self.escape_hint = t.label(foot, 'Ctrl + Alt + Home 释放键盘', 13, MUTED, BG)
+        self.escape_hint.pack(side='left', padx=u(14))
 
         card = _section(body, padding=(16, 10))
         card.grid_columnconfigure(1, weight=1, uniform='key')
@@ -138,6 +150,7 @@ class KeyboardEditor:
             self._source_changed()
 
     def reset(self):
+        self.restoring = True
         self.draft = {}
         self._load()
         self.note.set('已选默认布局。点击「保存键位」生效，取消可保留当前设置。')
@@ -161,4 +174,9 @@ class KeyboardEditor:
         except (OSError, ValueError):
             self.note.set('键位未保存，请检查本机设置目录是否可写。')
             return
+        if self.restoring and self.platform == 'macos':
+            # Clear this window's temporary override only after a saved reset.
+            enabled = edits[km.LEFT_CTRL] == km.LEFT_WIN
+            self.viewer.controls.set_mac_shortcuts(enabled)
+            self.viewer.mac_keys.set(enabled)
         self.cancel()

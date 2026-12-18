@@ -4,12 +4,13 @@ import os
 import io
 import struct
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import socket
 import ssl
 import subprocess
+import time
 
 from cryptography.hazmat.primitives import serialization, hashes
 import pytest
@@ -377,3 +378,134 @@ def test_android_mobile_device_hint(java, service, monkeypatch, mode):
     else:
         assert auth == (['adaptive-v4', 'input-v1'] if mode == 'desktop' else ['adaptive-v4'])
         assert captures
+
+
+def test_mobile_pause_two_tls_desktops(java, tmp_path, monkeypatch):
+    """One synthetic Android identity, two independent Windows receivers, real TLS on both lanes."""
+    import asyncio
+    from threading import Event
+    from tests.test_office_server import FakeCapture
+    from tests.test_office_session_v3 import setup
+    from tests.test_pc_remote import wait_for
+    from windows import device_profiles
+
+    monkeypatch.setattr(device_profiles, '_local', 'tower')
+    stalled = Event()
+
+    def instrument(receiver, hold_second=False):
+        incoming, outgoing = [], []
+        read, write = receiver._read, receiver._write
+        requested = asyncio.Event()
+
+        async def observe(reader, *args, **kwargs):
+            event = await read(reader, *args, **kwargs)
+            incoming.append((time.perf_counter(), reader, dict(event)))
+            if event['type'] == 'display_pause':
+                requested.set()
+            return event
+
+        async def record(writer, lock, kind, value, queued=None, **kwargs):
+            # Hold one encoded update until the independent reader sees the
+            # pause. This packet must precede the receipt and get no ACK.
+            if hold_second and kind != b'J' and not stalled.is_set() and any(
+                    'size' in item and item['sequence'] != struct.unpack_from('!I', value, 2)[0]
+                    for _, _, item in outgoing):
+                stalled.set()
+                await asyncio.wait_for(requested.wait(), 6)
+
+            def sent():
+                event = dict(value) if kind == b'J' else dict(
+                    type=kind.decode(), size=len(value) + 5, reset=bool(value[1] & 1),
+                    sequence=struct.unpack_from('!I', value, 2)[0])
+                outgoing.append((time.perf_counter(), writer, event))
+                if queued is not None:
+                    queued()
+
+            return await write(writer, lock, kind, value, queued=sent, **kwargs)
+
+        monkeypatch.setattr(receiver, '_read', observe)
+        monkeypatch.setattr(receiver, '_write', record)
+        return incoming, outgoing
+
+    def pressed(host, code, down):
+        return host[4] and dict(type='key', code=code, down=down) in host[4][0].events
+
+    with ExitStack() as stack:
+        def endpoint(name):
+            directory = tmp_path / name
+            directory.mkdir()
+            fixture = stack.enter_context(contextmanager(service.__wrapped__)(directory))
+            setup(fixture[0])
+            return fixture
+
+        a, b = endpoint('a'), endpoint('b')
+        (b[-1] / 'paired-state.json').write_bytes((a[-1] / 'paired-state.json').read_bytes())
+        assert (a[-1] / 'host.der').read_bytes() != (b[-1] / 'host.der').read_bytes()
+
+        class ChangingCapture(FakeCapture):
+            async def read(self):
+                image, cursor = await super().read()
+                if self.reads > 1 or len(a[3]) > 1:
+                    image = Image.new('RGB', image.size, '#dd9944')
+                return image, cursor
+
+        def capture():
+            a[3].append(ChangingCapture())
+            return a[3][-1]
+
+        a[0].capture_factory = capture
+        a_in, a_out = instrument(a[0], hold_second=True)
+        b_in, b_out = instrument(b[0])
+        cmd = [JDK/'java.exe', '-cp', java, 'com.limelight.control.OfficeMobileHintsTest',
+               a[-1], str(a[0].port), 'switch', b[-1], str(b[0].port)]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as client:
+            def advance(observed, seconds=10):
+                wait_for(lambda: client.poll() is not None or observed(), seconds=seconds)
+                assert client.poll() is None
+                client.stdin.write(b'+')
+                client.stdin.flush()
+
+            try:
+                advance(lambda: pressed(a, 65, True) and stalled.is_set())
+                advance(lambda: pressed(b, 66, True) and pressed(a, 65, False) and
+                        any(event.get('paused') is True and time.perf_counter() - when > 15.2
+                            for when, _, event in a_out), seconds=25)
+                assert len(a[3]) == 1 and a[3][0].closed
+                advance(lambda: pressed(b, 66, False) and not b[0]._split_sessions and
+                        any('fence' in event for _, _, event in a_in))
+                advance(lambda: pressed(a, 67, False))
+                assert client.wait(timeout=5) == 0
+            finally:
+                if client.poll() is None:
+                    client.kill()
+        for requests, replies, targets in [(a_in, a_out, [True, False]), (b_in, b_out, [True])]:
+            auth = [(lane, v['codec']) for _, lane, v in requests if v['type'] == 'auth']
+            assert [codec for _, codec in auth] == ['adaptive-v4', 'input-v1']
+            assert [v['paused'] for _, lane, v in requests if lane is auth[0][0] and
+                    v['type'] == 'display_pause'] == targets
+            assert [v['paused'] for _, _, v in replies if v['type'] == 'display_paused'] == targets
+            ready, = [v for _, _, v in replies if v['type'] == 'ready']
+            assert 'display-pause-v1' in ready['capabilities']
+            assert not [v for _, lane, v in requests if lane is auth[1][0] and v['type'] == 'display_pause']
+            assert not [v for _, _, v in requests if v['type'] == 'text']
+        start, end = [t for t, _, v in a_out if v['type'] == 'display_paused']
+        assert end - start > 15
+        media = [(t, v) for t, _, v in a_out if 'size' in v]
+        during = [v for t, v in media if start < t < end]
+        assert not during and sum(v['size'] for v in during) == 0
+        assert not [v for t, _, v in a_in if start < t < end and v['type'] in ('key', 'ack')]
+        pings = [lane for t, lane, v in a_out if start < t < end and v['type'] == 'ping']
+        pongs = [lane for t, lane, v in a_in if start < t < end and v['type'] == 'pong']
+        assert len(set(pings)) == len(set(pongs)) == 2
+        last = [v for t, v in media if t < start][-1]
+        first = next(v for t, v in media if t > end)
+        assert first['reset'] and first['sequence'] == (last['sequence'] + 1) % 2**32
+        assert any(v.get('sequence') == first['sequence'] for t, _, v in a_in if t > end and v['type'] == 'ack')
+        assert len(a[3]) == 2 and len(b[3]) == 1
+        requested = next(t for t, _, v in a_in if v['type'] == 'display_pause')
+        flight = [v for t, v in media if requested < t < start]
+        assert flight and not any(v['type'] == 'ack' and v['sequence'] in {f['sequence'] for f in flight}
+                                  for _, _, v in a_in)
+        print(f'A-B-A TLS | pause {end-start:.2f}s | in flight {len(flight)} packets '
+              f'{sum(v["size"] for v in flight)} bytes | paused 0 packets 0 bytes | '
+              f'{len(pings)} pings {len(pongs)} pongs | resume {first["type"]} seq={first["sequence"]}')

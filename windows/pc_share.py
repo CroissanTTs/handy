@@ -153,7 +153,8 @@ class ViewReceiver(OfficeReceiver):
             reader._handy_channel = 'names'
             return value
         if not hasattr(reader, '_handy_channel'):
-            reader._handy_channel = 'ordinary'
+            desktop = value.get('type') == 'pc_auth' and value.get('codec') in ('adaptive-v3', 'adaptive-v4')
+            reader._handy_channel = 'display' if desktop else 'ordinary'
         if reader._handy_channel == 'names':
             if value.get('type') not in ('name_hello', 'name_sync', 'name_confirm'):
                 raise ProtocolError('Outside device name exchange')
@@ -168,6 +169,10 @@ class ViewReceiver(OfficeReceiver):
             return value.get('codec') in ('pair','adaptive-v3','adaptive-v4')
         if kind == 'config':
             return value.get('role') == 'display' and value.get('display') is True
+        if kind == 'display_pause':
+            # The base receiver also checks the grant, current display phase
+            # and exact command schema. No file or controller grant is needed.
+            return getattr(reader, '_handy_channel', '') == 'display'
         return kind in ('ack','pong','stop','video_error')
 
     async def _write(self, writer, lock, typ, value, *args, **kwargs):
