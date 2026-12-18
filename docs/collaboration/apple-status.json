@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 90,
+  "revision": 91,
   "phase": "paused",
   "tested_commit": "6842097221037fbde1800e268535abc5558033c9",
   "completed": [
@@ -374,6 +374,12 @@
       "revision": 1,
       "task": "日常配对简化。请让 Windows 普通新设备的机主审核页默认勾选查看、控制、文件传输、剪贴板，允许收窄，已有权限不扩张。临时访问独立。被控端核对后仅批准一次，控制端验证后直接接入。详见 apple-windows-controls.md。",
       "acceptance": "请覆盖实际界面的默认授权、仅查看老记录、主动收窄、拒绝、临时到期、签名或证书不符、断线恢复后无重复确认或旧输入。说明系统权限与应用权限的区别。"
+    },
+    {
+      "id": "A-026",
+      "revision": 1,
+      "task": "请在 Windows 控制 Mac 的键盘菜单增加自定义物理键位。左右 Ctrl、Shift、Alt、Win 各自独立，支持普通键、默认布局、一键还原与本机保存。由控制端映射一次，详见 apple-windows-controls.md。",
+      "acceptance": "验证左 Ctrl 保持 Control、右 Ctrl 配成右 ⌘，右 Shift 单独改为另一键，左右同时按放，多对一松键和失焦，普通键改映射，重启保留及恢复默认。说明系统截获的限制。"
     }
   ],
   "replies": [
