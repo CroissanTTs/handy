@@ -2,13 +2,15 @@
 
 ### 构建 57 的配对与恢复
 
+按实际版本选择 [iPad 连接 Mac](collaboration/handy-device-check.html#apple57-pad)、[iPhone 连接 Mac](collaboration/handy-device-check.html#apple57-phone)、[iPad 连接 Windows](collaboration/handy-device-check.html#apple57-padpc) 或 [iPhone 连接 Windows](collaboration/handy-device-check.html#apple57-phonepc)。移动端仍为 55 可记录 [Mac 56](collaboration/handy-device-check.html#apple55mac56-pad) 或 [Mac 57](collaboration/handy-device-check.html#apple55mac57-pad)。请在被控电脑本地打开 [左右键检查](collaboration/handy-keyboard-check.html)，选择平台，进入检查后再从移动端按键。系统拦截、未接外设或左右键无法区分时，保留未测并说明原因。
+
 以下步骤取代旧版中的二次确认。测试设备使用 iOS 或 iPadOS 15.0 及以上，记录机型、系统版本和双方构建号。全部操作由本机机主在场进行。
 
 1. 首次申请查看与控制。机主尚未允许时，画面、键鼠和文件均不可用。核对安全码后在接收端允许并记住，控制端自动进入。重启两边的 Handy，再次连接不需要重新批准。
 2. 发起后先回主屏幕，机主批准再回前台。检查同一申请只完成一次。恢复期间旧的键盘、快捷键和手势不得补发。确认画面更新后可直接操作。身份变化、地址变化与机主撤销必须阻止恢复。
 3. 用仅查看的旧设备测试，不能因安装新版获得输入、文件或剪贴板。机主在 Mac 空闲时应用当前权限，重连后只出现新范围允许的功能。
 4. 分别验证控制端主动选择临时和机主只批准临时。仅查看不能发送键鼠。断开或提前结束后不能再次用原授权接入。核对两边都没有新增常用设备。Windows 旧版沿用独立临时邀请。
-5. 连接后在「输入 → 自定义实体键位」设置右 Ctrl 对应右 Win、右 Shift 对应 Esc。左 Ctrl 和左 Shift 保持原状。保存后点「实体键」，核对左右键同时按住、分别抬起和切后台松键。复测取消、恢复默认、切换目标平台与重启。若外接键盘或系统只提供组合键标志，按左键处理，单独记录该情况。
+5. 连接后在「输入 → 自定义实体键位」设置右 Ctrl 对应右 ⌘（Windows 目标为右 Win）、右 Shift 对应 Esc。左 Ctrl 和左 Shift 保持原状。保存后点「实体键」，核对左右键同时按住、分别抬起和切后台松键。复测取消、恢复默认、切换目标平台与重启。若外接键盘或系统只提供组合键标志，按左键处理，单独记录该情况。
 6. 仍需分别验证 iPhone、iPad 的真机系统挂起、横竖屏、实体键盘和输入法。回环结果与安装在设备上的结果分开记录。
 
 ### 构建 56 的增量检查

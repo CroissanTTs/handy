@@ -2,6 +2,15 @@
 
 本轮沿用 PC v3/v4 的键码、身份、授权和错误包。Windows 基线为 RC 8（50259b0），Apple 为构建 57。请在各自分支实现并在协作 JSON 回执中区分代码、回环和现场验证。
 
+## 实机检查入口
+
+在被控电脑下载并用浏览器打开单文件 [左右键检查](handy-keyboard-check.html)。选择被控平台，点「开始检查」，再从 Handy 控制画布操作。页面无需联网，仅在测试区有焦点时显示八个修饰键和 Esc 的状态。它不会采集文本、上传结果或修改按键映射。
+
+1. 分别确认左右 Ctrl、Shift、Alt / Option 和 Win / ⌘。同时按左右 Ctrl，先松开左侧，右侧应仍显示「按下中」。交换顺序再试。
+2. 试将右 Shift 映射到 Esc，核对左 Shift 保持原样。再将右 Ctrl 映射到右 Win / ⌘，同时按住两个源键，松开最后一个时目标才应松开。
+3. 按住 Shift，控制端切走，确认被控端收到松开。如被控端测试区也失焦，页面会显示「需重测」，不会推断松键成功。系统和浏览器可能拦截 Win 等按键，请结合系统键盘查看器复核。
+4. 按实际版本手工记录 [Mac 控制 Windows](handy-device-check.html#apple57-macpc) 和 [Windows 控制 Mac](handy-device-check.html#apple57-pcmac) 的结果。Windows RC 8 原版仍过滤 Win，补丁请另列版本。左右键检查无法确认系统快捷键已执行，也不代表真机验收通过。
+
 ## 构建 57 的对照结果
 
 - Apple 控制 Windows。AppKit 画布在受控窗口得到焦点后，分别发送了字母、Win+R、右 Ctrl+C、右 Alt+左箭头、右 Shift+A 和自定义映射。Windows RC 8 的本机回环输入目标按顺序收到了每次按下与抬起。iPhone 和 iPad 隐藏窗口也通过 4 ms / 10 Mbps 与 180 ms / 1.6 Mbps 两组回环。测试了机主在后台期间批准、切换横竖屏和重连。仅查看场景没有建立输入通道。
