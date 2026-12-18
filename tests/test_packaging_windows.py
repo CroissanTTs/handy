@@ -205,6 +205,11 @@ def test_verified_sunshine_omits_runtime_state(tmp_path):
 
 
 def test_names_and_transport_compatibility():
+    # The current Windows-only release note is also the standalone ZIP's README.
+    intro = (release.ROOT/'docs'/f'release-{release.BUILD}.md').read_text('utf8').split('## ', 1)[0]
+    assert release.EXECUTABLE in intro
+    assert release.product_name(release.BUILD, True)+'.zip' in intro
+    assert release.android_filename(release.BUILD) in intro
     assert release.BUILD == '0.15.0-rc.15'
     assert release.ANDROID_BUILD == '0.15.0-rc.8'
     assert release.product_name(release.BUILD, True) == 'Handy-Windows-0.15.0-rc.15'
