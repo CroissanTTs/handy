@@ -194,6 +194,42 @@ def test_latest_only_does_not_follow_unknown_releases_or_evict_single_export(tmp
     assert not cleanup.plan(root, latest_only=True)
 
 
+def test_preview_is_a_separate_mobile_only_installation(tmp_path):
+    root = tmp_path.resolve()
+
+    def preview(version):
+        path = root / f"build/Apple-{version:03d}-Preview"
+        path.mkdir(parents=True)
+        mobile(path, version)
+        plist = path / "HandyMobile.app/Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info.update(CFBundleIdentifier="org.lanremote.handy.mobile.preview",
+                    UIDeviceFamily=[1, 2], CFBundleSupportedPlatforms=["iPhoneOS"])
+        plist.write_bytes(plistlib.dumps(info))
+        return path
+
+    first, second, third = (preview(v) for v in (51, 52, 53))
+    (preview(54) / "HandyMobile.app/HandyMobile").write_bytes(b"")
+    (preview(55) / "extra.txt").write_text("keep")
+    standard = root / "build/Apple-056"
+    bundle(standard, 56)
+    mobile(standard, 56)
+    unrelated = root / "build/Apple-057-Preview"
+    unrelated.mkdir()
+    mobile(unrelated, 57)
+    phone = preview(58) / "HandyMobile.app/Info.plist"
+    phone.write_bytes(plistlib.dumps(dict(plistlib.loads(phone.read_bytes()), UIDeviceFamily=[1])))
+    wrong_version = preview(59) / "HandyMobile.app/Info.plist"
+    wrong_version.write_bytes(plistlib.dumps(dict(plistlib.loads(wrong_version.read_bytes()), CFBundleVersion="58")))
+    assert cleanup.plan(root) == {first: "release"}
+    assert cleanup.plan(root, latest_only=True) == {first: "release", second: "release"}
+    assert not cleanup.plan(root, preserve=[52], processes=[str(first / "HandyMobile.app/HandyMobile")],
+                            latest_only=True)
+    # A newer usable preview may displace a preview, never a standard package.
+    preview(60)
+    assert cleanup.plan(root, latest_only=True) == {first: "release", second: "release", third: "release"}
+
+
 def test_staging_requires_a_matching_copy_of_every_app_and_its_contents(tmp_path):
     root = tmp_path.resolve()
     exported = root / "build/Apple-006-Voice"

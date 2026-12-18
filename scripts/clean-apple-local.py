@@ -38,14 +38,20 @@ def plist(path):
     return {}
 
 
-def release(path, version):
+def release(path, version, *, preview=False):
     names = {p.name for p in path.iterdir()}
-    if "HandyMac.app" not in names or not names <= {"HandyMac.app", "HandyMobile.app"}:
+    if preview:
+        if names != {"HandyMobile.app"}:
+            return False
+    elif "HandyMac.app" not in names or not names <= {"HandyMac.app", "HandyMobile.app"}:
         return False
     for name in names:
         mac = name == "HandyMac.app"
         info = plist(path / name / ("Contents/Info.plist" if mac else "Info.plist"))
-        if info.get("CFBundleIdentifier") != "org.lanremote.handy." + ("mac" if mac else "mobile"):
+        target = "mobile.preview" if preview else ("mac" if mac else "mobile")
+        if info.get("CFBundleIdentifier") != "org.lanremote.handy." + target:
+            return False
+        if preview and (info.get("UIDeviceFamily") != [1, 2] or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"]):
             return False
         if info.get("CFBundleVersion") != str(version) or info.get("CFBundleExecutable") != Path(name).stem:
             return False
@@ -114,11 +120,11 @@ def plan(root, preserve=(), processes=(), current=False, latest_only=False):
     # Track Mac and mobile independently. A new Mac alone must not evict the
     # only mobile package, even when the owner wants just the latest exports.
     generations = 1 if latest_only else 2
-    for suffix in ("", "-Voice"):
+    for suffix in ("", "-Voice", "-Preview"):
         variants = {}
         for path in builds:
             match = re.fullmatch(r"Apple-(\d{3,})" + suffix, path.name)
-            if match and release(path, int(match[1])):
+            if match and release(path, int(match[1]), preview=suffix == "-Preview"):
                 variants[int(match[1])] = path
         recent = sorted(variants, reverse=True)
         mobile = [v for v in recent if (variants[v] / "HandyMobile.app").is_dir()]
