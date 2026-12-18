@@ -282,6 +282,7 @@ final class Remote: ObservableObject {
     // handshake into v3 hints. Never infer support from an address or an icon.
     private var knownHintHost: String?
     @Published private var inputPaused = false
+    @Published private var waitingForInput = false
     @Published private var routing = RemoteInputContext()
     var inputGeneration: UUID { routing.generation }
     var actionToken: UUID? { routing.actionToken }
@@ -364,7 +365,9 @@ final class Remote: ObservableObject {
     }
     #endif
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
-    private var supportsInput: Bool { ready && !waitingForDisplay && mode != .view && features?.input == true }
+    private var supportsInput: Bool {
+        ready && !waitingForDisplay && !waitingForInput && mode != .view && features?.input == true
+    }
     var typingDirectly: Bool { routing.directMode != nil }
     private var interactive: Bool { !backgrounded && supportsInput && !inputPaused && !adjustingZoom }
     var usingFullPad: Bool { routing.fullPad }
@@ -981,6 +984,7 @@ final class Remote: ObservableObject {
             status = "被控电脑已批准，正在核对本机身份"
             finishApproval()
         case .controlsReady: becameReady()
+        case .waitingForInput(let waiting): waitingForInput = waiting
         case .features(let value):
             if !value.input { releaseInputs() }
             features = value
@@ -1008,6 +1012,7 @@ final class Remote: ObservableObject {
             releaseInputs()
             ready = false
             frame = nil
+            waitingForInput = false
             features = nil
             sessionDevice = nil
             metrics = nil
@@ -1164,6 +1169,7 @@ final class Remote: ObservableObject {
         recoveryViewport = nil
         parkedViewport = nil
         inputPaused = false
+        waitingForInput = false
         features = nil
         sessionDevice = nil
         if let previous = modeToRestore {

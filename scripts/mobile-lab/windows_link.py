@@ -113,11 +113,24 @@ async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False):
 def measure(binary, case, service, source, shape, rtt, kbps):
     with temporary_peer(case, service) as endpoint:
         auth, settings, acks = observe(endpoint, source)
+        trace = None
+        if os.environ.get('HANDY_PC_RC12_FIXTURE') == '1':
+            from scripts.apple_pause_trace import PauseTrace
+            trace = PauseTrace(endpoint[0], endpoint[3], delay=.12)
         payload, streams = asyncio.run(connect(binary, endpoint, shape, rtt, kbps))
     _, _, _, captures, inputs, _, _ = endpoint
+    pauses = 0
+    if trace:
+        if payload.get('displayPause') is not True:
+            raise ValueError('Windows did not negotiate display pause')
+        pauses = len(trace.intervals)
+        # Reopening in the background may reach the host before activation.
+        if pauses not in (1, 2):
+            raise ValueError('No tab pause or unexpected extra interruption')
+        trace.check_return(pauses)
     if (auth != ['pair'] + ['adaptive-v4', 'input-v1']*3 or set(acks) != {1, 2, 3}
             or settings != [['display', 'auto', 4096, 'dict-v1']]*3
-            or len(captures) != 3 or not all(c.closed for c in captures)):
+            or len(captures) != 3+pauses or not all(c.closed for c in captures)):
         raise ValueError('Missing pinned sessions, split input, capture or acknowledgment evidence')
     events = [value for target in inputs for value in target.events]
     validate_events(events)
@@ -127,7 +140,7 @@ def measure(binary, case, service, source, shape, rtt, kbps):
     check_evidence(shape, host, payload, streams, platform='windows')
     print(f'Hidden Windows PC {shape} {rtt} ms / {kbps} kbps passed, one pair, three desktops, '
           'three input channels, Ctrl+C, Alt+Tab, independent left/right keys, '
-          'movement, three clicks, three texts and no extra input', flush=True)
+          f'movement, three clicks, three texts and no extra input, {pauses} negotiated pauses', flush=True)
 
 
 def run_suite(binary, service):

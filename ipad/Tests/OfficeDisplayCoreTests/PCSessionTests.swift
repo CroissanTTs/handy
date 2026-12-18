@@ -568,6 +568,7 @@ final class PCSessionTests: XCTestCase {
             case .features(let features):
                 if self.expectsHints { XCTAssertEqual(features.hostKind, .laptop) }
                 sawReady = false
+            case .waitingForInput: XCTFail("Reconnect requires a new input link, not a resume marker")
             case .displayPending: sawReady = false
             case .frame, .controlsReady:
                 if sawReady { return }

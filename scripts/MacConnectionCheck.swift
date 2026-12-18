@@ -697,6 +697,9 @@ struct MacConnectionCheck {
                                 "Windows v2 transfer directory unavailable")
                 }
                 remote.fileTarget = nil
+                if remote.features?.canPauseDisplay == true {
+                    try await waitFor { remote.canInput && remote.frame != nil }
+                }
             }
             remote.input(.click(73, 75, 1, true))
             remote.input(.click(73, 75, 1, false))

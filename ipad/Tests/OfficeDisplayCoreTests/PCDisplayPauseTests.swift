@@ -65,6 +65,43 @@ final class PCDisplayPauseTests: XCTestCase {
         }
     }
 
+    func testOnlySplitWindowsInputWaitsForAPostPresentationFence() throws {
+        let full = [PCDisplayPause.capability, "input", "input-v1"]
+        for (platform, caps, mode) in [
+            ("windows", full, PCMode.view as PCMode?), ("windows", full, nil),
+            ("windows", [PCDisplayPause.capability], .desktop),
+            ("macos", full, .desktop), ("windows", ["input", "input-v1"], .desktop)
+        ] {
+            let features = try PCFeatures(platform: platform, capabilities: caps, splitMode: mode)
+            var resume = PCInputResume(features)
+            XCTAssertFalse(resume.pause())
+            XCTAssertFalse(resume.waiting)
+            XCTAssertFalse(resume.presented())
+            XCTAssertFalse(resume.fence())
+        }
+
+        let windows = try PCFeatures(platform: "windows", capabilities: full, splitMode: .desktop)
+        var resume = PCInputResume(windows)
+        XCTAssertFalse(resume.waiting)
+        XCTAssertFalse(resume.presented())  // Initial desktop.
+        XCTAssertTrue(resume.pause())
+        XCTAssertTrue(resume.waiting)
+        XCTAssertFalse(resume.fence())      // A marker from old geometry.
+        XCTAssertFalse(resume.pause())      // Switched away again before any image.
+        XCTAssertTrue(resume.presented())
+        XCTAssertTrue(resume.waitingForFence)
+        XCTAssertFalse(resume.presented())  // Extra pictures never extend the deadline.
+        XCTAssertFalse(resume.pause())
+        XCTAssertTrue(resume.waitingForFence)
+        XCTAssertTrue(resume.fence())
+        XCTAssertFalse(resume.waiting)
+        XCTAssertFalse(resume.fence())
+        XCTAssertTrue(resume.pause())
+        XCTAssertFalse(resume.fence())
+        XCTAssertTrue(resume.presented())
+        XCTAssertTrue(resume.fence())
+    }
+
     func testOnlyExplicitDisplayCapabilityChangesTheWire() throws {
         let name = PCDisplayPause.capability
         for platform in ["macos", "windows"] {

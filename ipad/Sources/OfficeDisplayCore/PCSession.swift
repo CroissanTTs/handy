@@ -197,6 +197,8 @@ public enum PCEvent {
     case check(String), paired(String), temporaryPair(String), controlsReady, frame(PCFrame), metrics(PCMetrics)
     /// The previous canvas is no longer valid. Wait for a fresh full frame before enabling input.
     case displayPending
+    /// A fresh picture is visible before Windows accepts split input.
+    case waitingForInput(Bool)
     case features(PCFeatures)
     case reconnecting(attempt: Int, limit: Int, reason: String), restored(PCRecoveryReport)
     case closed(String)
@@ -232,6 +234,8 @@ public final class PCSession {
     private var parkedRead = false
     private var supportsDisplayPause = false
     private var displayPause = PCDisplayPause()
+    private var inputResume = PCInputResume()
+    private var fenceDeadline: DispatchTime?
     private var pauseDeadline: DispatchTime?
     private var requireBase = false
     private var connection: NWConnection?
@@ -391,7 +395,8 @@ public final class PCSession {
     public func input(_ value: PCInput) {
         let submitted = ProcessInfo.processInfo.systemUptime
         queue.async {
-            guard !self.inBackground, !self.displayPause.blocksMedia, self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
+            guard !self.inBackground, !self.displayPause.blocksMedia, !self.inputResume.waiting,
+                  self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
             do {
                 let data = try value.packet(self.mode)
                 guard self.held.record(value) else { return }
@@ -460,6 +465,11 @@ public final class PCSession {
                 self.write(try OfficeWire.displayAck(sequence, refreshUS: self.reportsDisplayPhase ? refreshUS : nil),
                            firstAck: !self.firstAckSent && self.names != nil)
                 self.firstAckSent = true
+                if self.inputResume.presented() {
+                    let limit = DispatchTime.now() + .seconds(15)
+                    self.fenceDeadline = limit
+                    self.inputDeadline?.schedule(deadline: limit)
+                }
                 self.interactive = true
                 if publish { self.report() }
             } catch { self.finish("无法确认画面") }
@@ -656,9 +666,12 @@ public final class PCSession {
     }
 
     private func updateDisplayPause() throws {
-        guard supportsDisplayPause, stage == .streaming,
+        // A second pause can retire a Windows marker already in flight on
+        // the other TLS stream. Finish that round trip before the next cycle.
+        guard supportsDisplayPause, stage == .streaming, !inputResume.waitingForFence,
               let desired = displayPause.request(inBackground) else { return }
         if desired {
+            if inputResume.pause() { event(.waitingForInput(true)) }
             try invalidateDisplay()
             mediaStream.discardDisplay()
             firstFrameDeadline = nil
@@ -718,7 +731,7 @@ public final class PCSession {
 
     private struct Control: Decodable {
         let type: String
-        let host, nonce, codec, role, platform, strategy: String?
+        let host, nonce, codec, role, platform, strategy, fence: String?
         let status_codec, reason: Diagnostic<String>?
         let fps: Diagnostic<Int>?
         let device_kind: PCDeviceHint?
@@ -729,6 +742,7 @@ public final class PCSession {
 
     private func accept(_ features: PCFeatures) {
         inputAvailable = features.input
+        inputResume = PCInputResume(features)
         supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
         supportsStrategyChanges = supportsRateChanges && features.canChangeStrategy
         reportsDisplayPhase = features.displayPhase
@@ -806,7 +820,7 @@ public final class PCSession {
 
     private func receiveInput() {
         guard stage == .state || stage == .streaming else { return }
-        inputDeadline?.schedule(deadline: .now() + 35)
+        inputDeadline?.schedule(deadline: fenceDeadline ?? (.now() + 35))
         readInput { session, data in
             let message = try JSONDecoder().decode(Control.self, from: data)
             switch message.type {
@@ -814,6 +828,14 @@ public final class PCSession {
                 // The same serial queue submits all input. A resize response must follow the
                 // last old-canvas command already submitted on this TLS connection.
                 session.write(try OfficeWire.inputPong(data), lane: .input)
+                // Pong is now ahead of every subsequent input on this lane.
+                if message.fence != nil, session.inputResume.fence() {
+                    session.fenceDeadline = nil
+                    try session.updateDisplayPause()
+                    if !session.inputResume.waiting {
+                        session.event(.waitingForInput(false))
+                    }
+                }
             case "keepalive": break
             case "stop", "disconnect", "error": return session.finish("主机已关闭独立输入通道")
             default: throw OfficeWire.Failure.invalidConfiguration

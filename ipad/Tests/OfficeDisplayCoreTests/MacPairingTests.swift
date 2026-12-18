@@ -788,6 +788,74 @@ final class MacPairingTests: XCTestCase {
     }
 
     @MainActor
+    func testWindowsViewerSwitchesMacHosts() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_RC12_FIXTURE"] == "1", let path = env["HANDY_TABS_HOST"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-12 --sessions-only")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let a = try Host(), b = try Host()
+        try await a.listen()
+        defer { a.receiver.stop() }
+        try await b.listen(input: false)
+        defer { b.receiver.stop() }
+
+        func mark(_ name: String, _ text: String = "") throws {
+            try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        for (index, host) in [a, b].enumerated() {
+            try mark("port-\(index)", String(try XCTUnwrap(host.port).rawValue))
+            let file = folder.appendingPathComponent("check-\(index)")
+            try await host.waitUntil(seconds: 10) { host.pending != nil && FileManager.default.fileExists(atPath: file.path) }
+            let (id, check) = try XCTUnwrap(host.pending)
+            host.pending = nil
+            guard try String(contentsOf: file, encoding: .utf8) == check else {
+                return XCTFail("Synthetic device mismatch")
+            }
+            try host.receiver.remember(id)
+        }
+        try await a.waitUntil(seconds: 8) { a.incoming == [.key(0x19d, true), .button(1, true)] }
+        try mark("held")
+        try await a.waitUntil { a.pauseChanges == [true] }
+        let baseline = a.captures
+        let sessions = (a.unlinked, b.unlinked)
+        XCTAssertEqual(a.incoming.count, 4)
+        XCTAssertTrue(a.incoming.contains(.key(0x19d, false)))
+        XCTAssertTrue(a.incoming.contains(.button(1, false)))
+        a.pattern.requestMotion()
+        try await b.waitUntil(seconds: 8) { b.captures > 0 }
+        try await b.waitUntil(seconds: 24) { b.pauseChanges == [true] }
+        XCTAssertEqual(a.captures, baseline)
+        XCTAssertEqual(a.unlinked, sessions.0)
+        let parked = b.captures
+        try mark("idle")
+        try await a.waitUntil(seconds: 8) { a.incoming.last == .text("first") }
+        XCTAssertEqual(a.pauseChanges, [true, false])
+        XCTAssertGreaterThan(a.captures, baseline)
+        try mark("returned")
+        try await b.waitUntil(seconds: 8) { b.unlinked > sessions.1 }
+        XCTAssertEqual(a.unlinked, sessions.0)
+        XCTAssertEqual(b.captures, parked)
+        XCTAssertEqual(a.pauseChanges, [true, false, true, false])
+        XCTAssertTrue(b.incoming.isEmpty)
+        try mark("closed")
+        try await a.waitUntil { a.incoming.last == .key(0x12a, true) }
+        try mark("finish")
+        try await a.waitUntil { a.unlinked > sessions.0 }
+        XCTAssertEqual(Array(a.incoming.dropFirst(4)), [
+            .click(12, 14, 1, true), .click(12, 14, 1, false), .text("first"), .text("last"),
+            .key(0x12a, true), .key(0x12a, false)
+        ])
+        for host in [a, b] {
+            XCTAssertEqual(host.approvals, 1)
+            XCTAssertNil(host.pending)
+            XCTAssertEqual(host.receiver.pairings?.peers.count, 1)
+            XCTAssertTrue(host.conflicts.isEmpty)
+        }
+        try mark("done")
+    }
+
+    @MainActor
     func testTwoDesktopsKeepTheirOwnBindingsAndStopInactiveCapturePastWatchdog() async throws {
         let a = try Host(), b = try Host()
         try await a.listen()

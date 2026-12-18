@@ -472,7 +472,8 @@ final class MacReceiverTests: XCTestCase {
             expectedKeys += [.key(92, true), .key(0x101, true), .key(0x101, false), .key(92, false),
                              .key(91, true), .key(91, false)]
         }
-        expectedKeys += [.key(0x1db, true), .key(0x1db, false), .key(0x1dc, true), .key(0x1dc, false), .key(65, true)]
+        expectedKeys += [.key(0x1db, true), .key(0x1db, false), .key(0x1dc, true), .key(0x1dc, false),
+                         .key(65, true), .key(65, false)]
         XCTAssertEqual(inputs, expectedKeys)
         // Exercise the same translation and release state as Quartz, with no system input.
         var keyboard = MacKeyState()
@@ -484,8 +485,8 @@ final class MacReceiverTests: XCTestCase {
         if rc9 { expectedPositions += [58, 61, 58, 61] }
         expectedPositions += [55, 55, 54, 54]
         if rc9 { expectedPositions += [54, 53, 53, 54, 55, 55] }
-        XCTAssertEqual(positions, expectedPositions + [55, 55, 54, 54, 0])
-        XCTAssertEqual(keyboard.release().map(\.key), [0])
+        XCTAssertEqual(positions, expectedPositions + [55, 55, 54, 54, 0, 0])
+        XCTAssertTrue(keyboard.release().isEmpty)
         XCTAssertTrue(keyboard.modifiers.isEmpty)
         XCTAssertEqual(reads, 1)
         var expected = [try PCClipboardValue(text: "本机回环🙂")]

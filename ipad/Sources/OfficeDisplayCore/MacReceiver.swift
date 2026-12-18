@@ -638,7 +638,9 @@ public final class MacReceiver {
             clipboardLink?.cancel()
             clipboardLink = nil
             revokeController()
-            ownership = MacInputOwnership()
+            // Deliver the same ordered releases as a pause even if the peer
+            // closes its input socket without sending the final key-ups.
+            for up in ownership.release() { input(up) }
             input(nil)
         } else {
             for up in ownership.release(.companion) { input(up) }
@@ -747,6 +749,7 @@ private final class MacPeer {
     private var awaitingPausePong = false
     private var resumeFence: String?
     private var needsResumeAck = false
+    private var inputReadParked = false
     private var windowStart: TimeInterval = 0
     private var messageCount = 0
 
@@ -844,6 +847,7 @@ private final class MacPeer {
                 do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
                 guard let self, let main, let link, self.active === main, self.inputLink === link,
                       self.stage == .stream else { return }
+                if self.inputReadParked { continue }  // The desktop has a bounded ACK timeout.
                 if self.awaitingInputPong { self.close(); return }
                 self.awaitingInputPong = true
                 self.sideMessage("ping", to: link)
@@ -924,6 +928,7 @@ private final class MacPeer {
         pauseWatch = nil
         displayPaused = false
         needsResumeAck = false
+        inputReadParked = false
         resumeFence = nil
         awaitingPausePong = false
         pending = nil
@@ -965,8 +970,22 @@ private final class MacPeer {
         })
     }
 
+    private func continueInputRead() {
+        guard inputReadParked, let inputLink else { return }
+        inputReadParked = false
+        read(inputLink, isInput: true)
+    }
+
     private func read(_ link: NWConnection, isInput: Bool) {
         guard owns(link), stage != .closing else { return }
+        // The matching pong has drained the entire previous canvas. Newly
+        // presented input can beat its ACK on the other socket. Leave the
+        // next read pending until the display ACK, or drain it as obsolete
+        // on another pause. Never queue application input for replay.
+        if isInput, needsResumeAck, !displayPaused {
+            inputReadParked = true
+            return
+        }
         link.receive(minimumIncompleteLength: 5, maximumLength: 5) { [weak self, weak link] data, _, _, _ in
             MainActor.assumeIsolated {
                 guard let self, let link, self.owns(link), self.stage != .closing else { return }
@@ -1144,6 +1163,7 @@ private final class MacPeer {
                 let hint = offersDisplayPhase ? r.refresh_us?.value : nil
                 guard let sent = try frames.acknowledge(r.sequence, at: now, refreshUS: hint) else { return }
                 needsResumeAck = false
+                continueInputRead()
                 if nameSession == nil { nameSession = DeviceNameLease() }
                 if case .awaiting(let sequence) = resize, r.sequence == sequence {
                     if let inputLink {
@@ -1287,6 +1307,7 @@ private final class MacPeer {
         }
         displayPaused = true
         needsResumeAck = true
+        continueInputRead()
         idleTimer?.cancel()
         pacingTimer?.cancel()
         work?.cancel()

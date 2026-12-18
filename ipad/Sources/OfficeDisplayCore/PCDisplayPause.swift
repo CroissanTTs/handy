@@ -33,3 +33,39 @@ struct PCDisplayPause {
         return message.paused
     }
 }
+
+/// Windows RC 12 confirms split input after the replacement display ACK.
+/// macOS currently exchanges its fence before display_paused(false). The
+/// ordered single-stream path and read-only viewers need no extra round trip.
+enum PCInputResume {
+    case unused, ready, picture, marker
+
+    init(_ features: PCFeatures? = nil) {
+        if let features, features.splitInput && features.canPauseDisplay && !features.macOS {
+            self = .ready
+        } else {
+            self = .unused
+        }
+    }
+
+    var waiting: Bool { self == .picture || self == .marker }
+    var waitingForFence: Bool { self == .marker }
+
+    mutating func pause() -> Bool {
+        guard self == .ready else { return false }
+        self = .picture
+        return true
+    }
+
+    mutating func presented() -> Bool {
+        guard self == .picture else { return false }
+        self = .marker
+        return true
+    }
+
+    mutating func fence() -> Bool {
+        guard self == .marker else { return false }
+        self = .ready
+        return true
+    }
+}

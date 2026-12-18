@@ -1,0 +1,273 @@
+"""Two independent TLS desktops in each direction. Synthetic capture and input only."""
+from contextlib import ExitStack, contextmanager
+import os
+from queue import Empty
+import subprocess
+import time
+
+import pytest
+
+from scripts.apple_pause_trace import PauseTrace
+from scripts.test_apple_loopback import ROOT, mac_test_command
+from tests.test_office_server import service
+from tests.test_office_session_v3 import setup
+
+pytestmark = pytest.mark.skipif(os.environ.get("HANDY_PC_RC12_FIXTURE") != "1",
+                                reason="Requires the reviewed Windows RC 12 peer")
+
+
+@contextmanager
+def endpoint(path):
+    path.mkdir()
+    fixture = service.__wrapped__(path)
+    receiver, _, _, captures, inputs, _, _ = next(fixture)
+    try:
+        assert receiver.host == "127.0.0.1" and receiver.pc_split
+        setup(receiver)
+        (path / "port").write_text(str(receiver.port))
+        yield receiver, captures, inputs, PauseTrace(receiver, captures, delay=.25)
+    finally:
+        next(fixture, None)
+
+
+@contextmanager
+def verified_child(case, **environment):
+    command = mac_test_command(case)
+    with subprocess.Popen(command, cwd=ROOT, env=dict(os.environ, **environment)) as child:
+        def wait(label, predicate, timeout=8):
+            deadline = time.monotonic() + timeout
+            while not predicate():
+                if child.poll() is not None or time.monotonic() >= deadline:
+                    pytest.fail(f"Loopback stopped at {label}")
+                time.sleep(.02)
+        try:
+            yield wait
+            assert child.wait(timeout=10) == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+
+
+def test_swift_switches_windows(tmp_path):
+    from windows.pc_pairing import Access
+
+    with ExitStack() as stack:
+        links = [stack.enter_context(endpoint(tmp_path / str(i))) for i in range(2)]
+        (a, sources, targets, trace), (b, other, unused, readonly) = links
+        wait = stack.enter_context(verified_child("WindowsDesktopTests.testSwiftViewerSwitchesWindowsHosts",
+                                                  HANDY_TABS_VIEWER=str(tmp_path)))
+
+        def approve(index):
+            service, captures, inputs, _ = links[index]
+            proof = tmp_path / str(index) / "synthetic-check"
+            wait("approval", lambda: service.pc_pairs.reviews() and proof.exists())
+            item, = service.pc_pairs.reviews()
+            assert not captures and not inputs and not proof.is_symlink()
+            assert item["address"] == "127.0.0.1" and item["check"] == proof.read_text()
+            assert service.pc_pairs.decide(item["id"], True, access=Access(control=index == 0))
+            proof.unlink()
+
+        def emit(name):
+            (tmp_path / name).touch(exist_ok=False)
+
+        approve(0)
+        wait("held inputs", lambda: targets and len(targets[0].events) >= 3)
+        emit("held")
+        wait("pause A", lambda: trace.replies == [True])
+        assert len(sources) == 1 and sources[0].closed
+        reads, total = sources[0].reads, trace.media
+        emit("idle")
+        approve(1)
+        wait("pause B", lambda: readonly.replies == [True], timeout=25)
+        assert len(sources) == 1 and sources[0].reads == reads and trace.media == total
+        assert len(other) == 1 and other[0].closed
+        saved = readonly.media
+        assert trace.pongs["adaptive-v4"] and trace.pongs["input-v1"]
+        emit("parked")
+        wait("first resumed input", lambda: any(e.get("text") == "first" for e in targets[0].events))
+        emit("returned")
+        wait("closing B", lambda: not b._collaborators and b._viewer is None)
+        assert not unused and len(other) == 1 and readonly.media == saved
+        emit("closed")
+        wait("input after closing B", lambda: any(e.get("text") == "last" for e in targets[0].events))
+        emit("done")
+        # The shared Windows input sink lives until the receiver stops. Only
+        # the current owner's keys, capture, claim and TLS streams must close.
+        wait("closing A", lambda: not a._collaborators and a._viewer is None and
+             not a._split_sessions and sources[-1].closed)
+        emit("released")
+        assert not a.pc_pairs.reviews() and not b.pc_pairs.reviews()
+        assert len(a.pc_pairs.devices()) == len(b.pc_pairs.devices()) == 1
+        assert trace.auth == ["pair", "adaptive-v4", "input-v1"]
+        assert readonly.auth == ["pair", "adaptive-v4"]
+        assert readonly.requests == readonly.replies == [True]
+        assert len(targets) == 1
+        events = targets[0].events
+        assert [e.get("text") for e in events if e["type"] == "text"] == ["first", "last"]
+        for kind, field, value in [("key", "code", 0x19d), ("key", "code", 0x12a), ("button", "button", 1)]:
+            assert [e["down"] for e in events if e["type"] == kind and e[field] == value] == [True, False]
+        assert [e["type"] for e in events].count("key") == 4
+        trace.check_return(2)
+        elapsed = trace.intervals[0][0]
+        assert elapsed > 15 and len(sources) == 3 and all(c.closed for c in sources)
+        print(f"Swift viewer: pause {elapsed:.2f}s, 0 bytes, "
+              f"pongs {trace.pongs['adaptive-v4']}/{trace.pongs['input-v1']}, "
+              "two independent replacements and matching post-ACK input replies")
+
+
+class MacStream:
+    """Inspect decoded TLS packet boundaries, retaining only counts and per-pause order."""
+    def __init__(self):
+        self.lanes, self.receipts, self.media = [], [], []
+        self.fences, self.replies, self.pongs = [], [], []
+        self.paused = False
+        self.delay_next_ack = False
+
+    def record(self, codec, original, channel, take, *args, **kwargs):
+        self.lanes.append(codec)
+
+        def outgoing():
+            commands = take()
+            for value in commands:
+                if value["type"] == "ack" and self.delay_next_ack:
+                    # Delay the desktop socket only. A newly clicked button
+                    # can reach the input socket before this frame's ACK.
+                    self.delay_next_ack = False
+                    time.sleep(.12)
+                if value["type"] == "pong":
+                    if "fence" in value:
+                        assert codec == "input-v1" and self.paused
+                        self.replies.append(value["fence"])
+                    elif self.paused:
+                        self.pongs.append(codec)
+            return commands
+
+        for kind, value in original(channel, outgoing, *args, **kwargs):
+            if kind == b"J":
+                if value["type"] == "display_paused":
+                    self.paused = value["paused"]
+                    self.delay_next_ack = not self.paused
+                    self.receipts.append((self.paused, len(self.media), len(self.replies)))
+                elif "fence" in value:
+                    assert codec == "input-v1" and self.paused
+                    self.fences.append(value["fence"])
+            elif kind in (b"V", b"F", b"H"):
+                assert not self.paused
+                sequence = int.from_bytes(value[2:6], "big")
+                independent = value[0] == 1 and (kind == b"V" or bool(value[1] & 1))
+                self.media.append((sequence, independent))
+            yield kind, value
+
+
+def test_windows_switches_mac(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from windows import pc_pairing
+    from windows.pc_client import Channel, Peer
+    from windows.pc_desktop import Desktop, configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    traces = {}
+    original = Channel.duplex
+
+    def monitor(channel, take, *args, **kwargs):
+        port = channel.sock.getpeername()[1]
+        yield from traces[port].record(channel.codec, original, channel, take, *args, **kwargs)
+
+    monkeypatch.setattr(Channel, "duplex", monitor)
+    with ExitStack() as stack:
+        wait = stack.enter_context(verified_child("MacPairingTests.testWindowsViewerSwitchesMacHosts",
+                                                  HANDY_TABS_HOST=str(tmp_path)))
+
+        def expect(name):
+            wait(name, lambda: (tmp_path / name).is_file())
+
+        def desktop(index):
+            def approve(note):
+                if note.startswith("请在对方电脑核对 "):
+                    (tmp_path / f"check-{index}").write_text(note.split("核对 ")[1][:14])
+
+            expect(f"port-{index}")
+            port = int((tmp_path / f"port-{index}").read_text())
+            assert 0 < port < 65536 and port not in traces
+            traces[port] = MacStream()
+            peer = Peer(tmp_path / f"viewer-{index}", "127.0.0.1", port)
+            peer.prepare(approve)
+            assert not peer.temporary
+            return Desktop(peer, ack_on_paint=True), traces[port]
+
+        (a, main), (b, other) = desktop(0), desktop(1)
+        # Two connections in this single case, with at most one screen sampling.
+        clients = stack.enter_context(ThreadPoolExecutor(max_workers=2))
+        stack.callback(a.peer.cancel)
+        stack.callback(b.peer.cancel)
+        one = clients.submit(a.run, configuration("office"))
+        assert a.presented(a.frames.get(timeout=5)[0])
+        assert a.pause_supported and a.split_input
+        a.send(dict(type="key", code=0x19d, down=True))
+        a.send(dict(type="button", button=1, down=True))
+        expect("held")
+        a.set_foreground(False)
+        wait("paused A", lambda: a.paused)
+        start = time.monotonic()
+        baseline = len(main.media)
+        total = a.metrics()["media_bytes"]
+        two = clients.submit(b.run, dict(configuration("office"), input=False))
+        assert b.presented(b.frames.get(timeout=5)[0])
+        assert b.pause_supported and not b.split_input and not b.receiver.supports("input")
+        b.send(dict(type="text", text="read-only"))
+        a.send(dict(type="text", text="background"))
+        while time.monotonic() - start < 16:
+            for task in (one, two):
+                if task.done():
+                    task.result()
+                    pytest.fail("Ended before tab return")
+            # Paint foreground updates as well as the first frame. Never
+            # acknowledge a picture that belongs to a background desktop.
+            try:
+                picture = b.frames.get(timeout=.1)
+            except Empty:
+                continue
+            assert b.presented(picture[0])
+        elapsed = time.monotonic() - start
+        assert a.frames.empty() and len(main.media) == baseline and a.metrics()["media_bytes"] == total
+        primary, side = (main.pongs.count(lane) for lane in ("adaptive-v4", "input-v1"))
+        assert primary and side
+        b.set_foreground(False)
+        wait("paused B", lambda: b.paused)
+        expect("idle")
+        saved = len(other.media)
+        a.set_foreground(True)
+        fresh = a.frames.get(timeout=5)[0]
+        assert a.waiting_for_frame and not a.send_actions([dict(type="text", text="too early")])
+        assert a.presented(fresh) and not a.waiting_for_fence
+        # The first input action is allowed immediately after presenting the replacement.
+        for down in (True, False):
+            a.send(dict(type="pointer_button", x=12, y=14, button=1, down=down))
+        a.send(dict(type="text", text="first"))
+        expect("returned")
+        for _ in range(6):
+            a.set_foreground(False)
+            a.set_foreground(True)
+        assert a.presented(a.frames.get(timeout=5)[0])
+        assert not one.done() and not two.done() and not a.waiting_for_frame
+        assert len(other.media) == saved and other.receipts == [(True, saved, 0)]
+        b.peer.cancel()
+        wait("closing B", two.done)
+        expect("closed")
+        assert not one.done()
+        a.send(dict(type="text", text="last"))
+        a.send(dict(type="key", code=0x12a, down=True))
+        expect("finish")
+        a.peer.cancel()
+        wait("closing A", one.done)
+        expect("done")
+        assert sorted(main.lanes) == ["adaptive-v4", "input-v1"] and other.lanes == ["adaptive-v4"]
+        assert len(main.fences) == 2 and main.fences == main.replies
+        assert [entry[0] for entry in main.receipts] == [True, False, True, False]
+        assert main.media[baseline][0] == fresh
+        for index in range(2):
+            (_, count, before), (_, resumed, after) = main.receipts[index*2:index*2+2]
+            assert count == resumed and (before, after) == (index, index + 1)
+            assert main.media[count] == ((main.media[count-1][0]+1) & 0xffffffff, True)
+        print(f"Windows viewer: pause {elapsed:.2f}s, 0 bytes, pongs {primary}/{side}, "
+              "two independent replacements and matching pre-resume input replies")

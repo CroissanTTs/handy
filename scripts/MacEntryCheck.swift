@@ -1662,6 +1662,26 @@ struct MacEntryCheck {
             _ = state.apply(code: wire, down: false)
             guard MacKeyboardButton.remoteFlags(state.modifiers).isEmpty else { throw Failure("Sticky modifier") }
         }
+        // Windows RC 13 sends physical Win+Space and Win+Tab. Inspect disposable
+        // Quartz events only. This check must never send a shortcut to the OS.
+        for (win, command, side) in [(91, UInt16(55), NX_DEVICELCMDKEYMASK), (92, 54, NX_DEVICERCMDKEYMASK)] {
+            let held = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | UInt64(side))
+            for (wire, key) in [(0x139, UInt16(49)), (0x10f, 48)] {
+                for (code, down, virtualKey, flags) in [(win, true, command, held), (wire, true, key, held),
+                                                        (wire, false, key, held), (win, false, command, [])] {
+                    guard let change = state.apply(code: code, down: down),
+                          let event = CGEvent(keyboardEventSource: nil, virtualKey: change.key, keyDown: change.down)
+                    else { throw Failure("Missing Windows shortcut transition") }
+                    event.flags = MacKeyboardButton.remoteFlags(change.modifiers)
+                    guard change.down == down, event.flags == flags,
+                          event.getIntegerValueField(.keyboardEventKeycode) == Int64(virtualKey) else {
+                        throw Failure("Windows shortcut position or side changed")
+                    }
+                }
+                guard state.release().isEmpty else { throw Failure("Windows shortcut retained a key") }
+            }
+        }
+        print("Windows RC 13 left/right Win with physical Space and Tab passed, no Quartz posting")
         let keys = PhysicalKeyEditor.groups.flatMap { $0.1 }
         let supported = (UInt16(0)...127).filter(PCKeyLayout.supports)
         guard Set(keys) == Set(supported), Set(keys).count == keys.count,

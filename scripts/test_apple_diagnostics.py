@@ -598,6 +598,11 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
     monkeypatch.setattr(receiver, "_write", send)
     if case == "first_frame":
         monkeypatch.setattr(receiver, "_frames_v2", keepalive_without_picture)
+    trace = None
+    if case == "permanent" and os.environ.get("HANDY_PC_RC12_FIXTURE") == "1":
+        from scripts.apple_pause_trace import PauseTrace
+        trace = PauseTrace(receiver, captures, delay=.12)
+
     def first_session_closed():
         return captures and captures[0].closed and not receiver._collaborators
 
@@ -621,7 +626,9 @@ def test_stages_and_temporary_identity(app_probe, service, monkeypatch, case):
             assert style_attempts == ([True, True] if styled else [])
             assert synthetic_clipboard == ["LOOPBACK", "SYNTHETIC-CLIP"] + (["A中🙂<&>\n混排Z"] if styled else [])
         expected.extend(session)
-        assert len(captures) == 2 and not receiver.pc_pairs.reviews()
+        if trace:
+            trace.check_return()
+        assert len(captures) == (3 if trace else 2) and not receiver.pc_pairs.reviews()
     assert [p["codec"] for p in proofs] == expected
     if check_pc_media:
         assert len(viewers) == 2 and {entry[0] for entry in wire} == set(viewers)
