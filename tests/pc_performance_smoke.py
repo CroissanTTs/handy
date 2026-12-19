@@ -1,6 +1,7 @@
 """Opt-in hidden Tk/TLS benchmark. Uses only generated pixels and fake input.
 
-Run with the repo on PYTHONPATH. This measures submission to Tk's idle queue,
+Run with the repo on PYTHONPATH. Use --refresh 0, 30 or 60 to test the
+controller-local display setting. This measures submission to Tk's idle queue,
 not physical display scanout, a remote network or the OS screen capture API.
 """
 import argparse
@@ -13,7 +14,7 @@ import threading
 import time
 import tkinter as tk
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -21,6 +22,7 @@ from tests.pc_window_smoke import Hidden
 from tests.test_office_server import FakeCapture, FakeInput, service
 from tests.test_office_session_v2 import FakeDisplay
 from tests.test_pc_remote import approved, wait_for
+from windows import device_profiles, pc_pairing, pc_picture, pc_viewer
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_viewer import Viewer
 from windows.office_budget import ALLOWED_RATES
@@ -72,7 +74,13 @@ class Scene(FakeCapture):
         return image, self.cursor
 
 
-def run(strategy, seconds, viewport, rate=4096):
+@patch.object(tk.Tk, 'readprofile', lambda *_: None)
+@patch.object(device_profiles, 'warm_up', lambda: None)
+@patch.object(device_profiles, 'local_kind', lambda: 'laptop')
+@patch.object(pc_viewer, 'WindowMessages', lambda *a, **kw: Mock(enabled=False, shortcut_gate=None, win_shortcuts=False))
+def run(strategy, seconds, viewport, rate=4096, refresh=0):
+    if refresh not in pc_picture.LIMITS:
+        raise ValueError('Unknown local display rate')
     scene = Scene()
     issued, applied, echoed = {}, {}, {}
     records, errors = [], []
@@ -96,10 +104,15 @@ def run(strategy, seconds, viewport, rate=4096):
         receiver.readonly_display_factory = lambda _: Display()
         try:
             peer = approved((receiver, Path(folder)))
-            desk = Desktop(peer, ack_on_paint=True)
+            assert peer.address == '127.0.0.1'
+            pin = pc_pairing.read_map(peer.data/'pc-peers.json')[peer.address]
+            selection = pc_picture.select(peer.data, peer.address, pin)
+            if not selection or not pc_picture.save(peer.data, selection, pc_picture.Preference(refresh=refresh)):
+                raise RuntimeError('Could not store the test display profile')
+            desk = Desktop(peer, ack_on_paint=True, device_hints=True)
             config = configuration(strategy, rate=rate)
             job = SimpleNamespace(peer=peer, done=threading.Event(), error=None)
-            hub = SimpleNamespace(window=root, closed=True)
+            hub = SimpleNamespace(window=root, data=peer.data, viewers={}, closed=True)
             with ThreadPoolExecutor(1) as pool:
                 started = clock()
                 task = pool.submit(desk.run, config)
@@ -110,6 +123,9 @@ def run(strategy, seconds, viewport, rate=4096):
                         task.result()
                         raise RuntimeError('Missing first frame')
                     viewer = Viewer(hub, desk, job, config)
+                    hub.viewers[peer.address] = viewer
+                    assert viewer.paint_clock.period == (1 / refresh if refresh else 0)
+                    assert 'refresh' not in viewer.config and viewer.config['strategy'] == strategy
                     viewer.bounds = lambda: viewport
                     viewer.canvas.winfo_pointerxy = lambda: (-1, -1)
                     presented = desk.presented
@@ -146,7 +162,7 @@ def run(strategy, seconds, viewport, rate=4096):
                         gaps = sorted(round((b-a)*1000, 1) for a,b in zip(points,points[1:]))
                         moving = SCENES[index] != 'static'
                         print(json.dumps(dict(scene=SCENES[index], codec=desk.status.get('status_codec'),
-                                              rate=rate, strategy=strategy, span_s=round(elapsed,3),
+                                              rate=rate, strategy=strategy, refresh=refresh, span_s=round(elapsed,3),
                                               frames=len(records)-offset,
                                               max_gap_ms=gaps[-1] if moving else None,
                                               p95_gap_ms=gaps[int(.95*(len(gaps)-1))] if moving else None,
@@ -188,7 +204,9 @@ if __name__ == '__main__':
     parser.add_argument('--seconds', type=float, default=3)
     parser.add_argument('--native', action='store_true')
     parser.add_argument('--rate', type=int, choices=ALLOWED_RATES, default=4096)
+    parser.add_argument('--refresh', type=int, choices=pc_picture.LIMITS, default=0,
+                        help='Local presentation limit in frames/s. 0 selects automatic.')
     args = parser.parse_args()
     if not 1 <= args.seconds <= 20:
         parser.error('Choose a duration from 1 to 20 seconds per scene')
-    run(args.strategy, args.seconds, SIZE if args.native else (1280, 720), args.rate)
+    run(args.strategy, args.seconds, SIZE if args.native else (1280, 720), args.rate, args.refresh)
