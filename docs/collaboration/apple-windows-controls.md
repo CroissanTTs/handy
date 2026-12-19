@@ -8,6 +8,10 @@ Apple 沿用 Android 的本地指针思路，移动累计为绝对像素，延�
 
 **A-034**　Windows 被控端、控制端和 Android 控制端请核对[桌面占用与断开协议](../protocol/desktop-release-v1.md)。首轮在主动连接时检查，设备发现不申请桌面。保留原有授权、键鼠副通道和文件权限边界。请先回报协议分歧，再对照双控制端和旧版主机的结果。
 
+**A-035**　Apple 控制端沿用 `clipboard-v1`。点「粘贴本机」或按 ⌘V 时，当前桌面单独写入本次选择的纯文字，等 `done` 后经已有输入通道只发一次 Ctrl+V 或 ⌘V。「远端粘贴」保留直接发送组合键。拒绝、迟到和未确认的响应不能触发按键。合成本机回环入口为 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-link --rc15-19 --paste-only` 和 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-mobile-layout.py --link --paste-only`。分别单独执行。仅测试进程使用内存剪贴板与模拟输入，仍需双方同意后单独检查真机。
+
+**A-036**　请 Android 平板核对横屏左列电脑、右侧详情，竖屏从列表进入详情。文件只作用于已选设备，连接桌面、仅键鼠和文件按使用场景并列。隐藏独立文件首页、体感和浮动触控板。点输入直接打开虚拟键盘，点键盘条调常用键、语音或完整按键。键盘打开时画面和鼠标应共用可见范围。信号和切换电脑为一组可拖动控件，右侧收起的箭头可以移动，断开放在另一端。码率归设置。请 Windows 核对已有的 `reconfigure`、`display-mode`、`viewport`，报告实际分辨率、就近匹配或电脑本地调整，断开恢复时尊重本地变动。无需为平板旋转改主机分辨率。对照[设备入口](../apple-prototype.md)和[真机表](handy-device-check.html#apple69-padpc)。
+
 ## Apple 68 与 Windows 0.15 RC 19
 
 **W-043**　Apple 已合入 [104 键位置表](../protocol/pc-physical-keys-v2.json)，前 82 个位置沿用原含义。对照了 Windows 的 `570f081` 补丁修订，保留 Mac 66 的 `ime-caret-v1`。按实际模式判断，只有桌面已获键鼠权限时在 `ready` 声明 `keyboard-104-v1`。同一握手通道的「仅控制」仍走兼容键位。仅查看、分离显示通道和文件连接不会获得控制权限。兼容旧 Mac 时，15 个数字区字符可回退，数字区回车保持独立。其余 7 个新位置不支持时，按钮禁用，组合在第一次操作前整体拒绝。

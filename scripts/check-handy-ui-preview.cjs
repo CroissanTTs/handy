@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"68")
+  assert.equal(await page.inputValue("#build"),"69")
   assert.equal(await page.inputValue("#suite"),"rc19")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
@@ -540,7 +540,16 @@ async function run(){
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
+    await pair('69',route)
+    const mobile69=['phone','phonepc','pad','padpc'].includes(route)
+    assert.equal(await row57('paste69').count(),Number(mobile69))
+    assert.equal(await row57('files69').count(),Number(mobile69))
+    assert.equal(await row57('picture69').count(),Number(route.startsWith('pad')))
+    assert.equal(await row57('occupancy69').count(),Number(route==='pad'||route==='phone'))
+    if(mobile69)assert.equal(await row57('files59').count(),0)
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 69 overflow '+route)
     await pair('68',route)
+    assert.equal(await row57('paste69').count(),0)
     assert.equal(await page.inputValue('#suite'),'rc19')
     assert.equal(await row57('physical68').count(),Number(!route.startsWith('android')))
     assert.equal(await row57('chord68').count(),Number(!route.startsWith('android')))
@@ -629,6 +638,11 @@ async function run(){
     assert.equal(await row57('overlap58').count(),Number(appleViewer))
     if(appleViewer)assert((await row57('overlap58').innerText()).includes(route.endsWith('pc')?'右 Win':'右 ⌘'))
   }
+  await pair('69mac65','pad')
+  assert.equal(await row57('paste69').count(),1)
+  assert.equal(await row57('occupancy69').count(),0)
+  await pair('64mac69','pad')
+  assert.equal(await row57('paste69').count(),0)
   await pair('68mac65','pad')
   assert.equal(await row57('legacyKeys68').count(),1)
   assert.equal(await row57('physical68').count(),0)
