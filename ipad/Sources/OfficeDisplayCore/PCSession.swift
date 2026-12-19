@@ -848,7 +848,10 @@ public final class PCSession {
         let value = try JSONDecoder().decode(Control.self, from: data)
         if value.type == "error" {
             if value.code == -3 && value.reason?.value == "host_locked" && stage == .ready {
-                return finish("Mac 已锁定，请在 Mac 解锁后连接", .busy)
+                // An older or control-only host can decline before ready.
+                // Report the failed attempt without a lock-screen instruction
+                // or implying that a paired session now requires approval.
+                return finish("暂时无法接入这台 Mac", .busy)
             }
             if value.code == -3, stage == .ready, let raw = value.reason?.value,
                let conflict = PCDesktopConflict(rawValue: raw) {

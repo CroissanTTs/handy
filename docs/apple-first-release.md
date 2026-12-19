@@ -1,6 +1,10 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 66 和移动 64，Windows 为 0.15 RC 18，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 67，Windows 为 0.15 RC 18，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## Apple 67 的接入提示
+
+从[移动 67 连接 Mac 65](collaboration/handy-device-check.html#apple67mac65-pad)、[移动 64 连接 Mac 67](collaboration/handy-device-check.html#apple64mac67-pad)或[两端均使用 67](collaboration/handy-device-check.html#apple67-pad)分别记录，避免把不同版本的实测结果合并。在仅键鼠或旧主机拒绝接入时，Apple 67 的连接入口只显示「暂时无法接入这台 Mac」，不弹出解锁指令或重新配对。主桌面已建立时继续按 Mac 65 的方式保护和恢复。检查[Windows 控制 Mac 67](collaboration/handy-device-check.html#apple67-pcmac)时，须分别记录 Windows 本地提示和 Mac 传送的画面。
 
 ## Mac 66 的输入法与启动
 

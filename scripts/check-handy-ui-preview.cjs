@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"64mac66")
+  assert.equal(await page.inputValue("#build"),"67")
   assert.equal(await page.inputValue("#suite"),"rc18")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
@@ -540,7 +540,13 @@ async function run(){
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
+    await pair('67',route)
+    assert.equal(await page.inputValue('#suite'),'rc18')
+    assert.equal(await row57('decline67').count(),Number(route==='phone'||route==='pad'))
+    assert.equal(await row57('caret66').count(),Number(route==='pcmac'))
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 67 overflow '+route)
     await pair('64mac66',route)
+    assert.equal(await row57('decline67').count(),0)
     assert.equal(await page.inputValue('#suite'),'rc18')
     assert.equal(await row57('caret66').count(),Number(route==='pcmac'))
     assert.equal(await row57('switch66').count(),Number(host62||route==='macpc'))
@@ -611,6 +617,18 @@ async function run(){
     assert.equal(await row57('overlap58').count(),Number(appleViewer))
     if(appleViewer)assert((await row57('overlap58').innerText()).includes(route.endsWith('pc')?'右 Win':'右 ⌘'))
   }
+  await pair('67mac65','pad')
+  await choose('decline67','pass')
+  assert.equal(await row57('switch66').count(),0)
+  await pair('64mac67','pad')
+  assert.equal(await row57('decline67').count(),0)
+  assert.equal(await row57('switch66').count(),1)
+  await pair('67','pad')
+  assert.equal(await selectedStep('decline67'),'pending')
+  await page.reload()
+  await pair('67mac65','pad')
+  assert.equal(await selectedStep('decline67'),'pass')
+  await choose('decline67','pending')
   await pair('64mac66','pcmac')
   await choose('caret66','pass')
   await page.selectOption('#suite','rc16')

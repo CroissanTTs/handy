@@ -13,11 +13,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = "org.lanremote.handy.mobile"
+PREVIEW = APP + ".preview"
 
 
-def match(profile, team, leaf, now):
+def match(profile, team, leaf, now, identifier=APP):
     """Accept only an unexpired iOS development profile for this Mac signing certificate."""
-    if not isinstance(profile, dict):
+    if identifier not in (APP, PREVIEW) or not isinstance(profile, dict):
         return 0
     ent = profile.get("Entitlements")
     expires = profile.get("ExpirationDate")
@@ -31,19 +32,19 @@ def match(profile, team, leaf, now):
             or not isinstance(profile.get("Platform"), list) or "iOS" not in profile["Platform"]
             or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", str(profile.get("UUID")))):
         return 0
-    identifier = ent.get("application-identifier")
-    if not isinstance(identifier, str) or not identifier.startswith(team + "."):
+    item = ent.get("application-identifier")
+    if not isinstance(item, str) or not item.startswith(team + "."):
         return 0
-    pattern = identifier[len(team) + 1:]
-    if pattern == APP:
-        return len(APP) + 1
-    if (pattern == "*" or pattern.endswith(".*")) and APP.startswith(pattern[:-1]):
+    pattern = item[len(team) + 1:]
+    if pattern == identifier:
+        return len(identifier) + 1
+    if (pattern == "*" or pattern.endswith(".*")) and identifier.startswith(pattern[:-1]):
         return len(pattern)
     return 0
 
 
-def select(profiles, team, leaf, now):
-    matches = [(match(p, team, leaf, now), p) for p in profiles]
+def select(profiles, team, leaf, now, identifier=APP):
+    matches = [(match(p, team, leaf, now, identifier), p) for p in profiles]
     best = max((score for score, _ in matches), default=0)
     if not best:
         raise ValueError("没有与本机 HandyMac 开发签名匹配的可用 iOS 描述文件，请在 Xcode 中选择开发团队。")
@@ -89,9 +90,11 @@ def require_empty(target):
         raise ValueError("此版本已有移动包，未覆盖。")
 
 
-def check_info(app, version):
+def check_info(app, version, identifier=APP):
     info = plistlib.loads((app / "Info.plist").read_bytes())
-    if (info.get("CFBundleIdentifier") != APP or info.get("CFBundleVersion") != version
+    if (identifier not in (APP, PREVIEW) or info.get("CFBundleIdentifier") != identifier
+            or info.get("CFBundleVersion") != version
+            or (identifier == PREVIEW and info.get("CFBundleDisplayName") != f"Handy {version}")
             or info.get("UIDeviceFamily") != [1, 2] or info.get("CFBundleExecutable") != "HandyMobile"
             or info.get("CFBundleSupportedPlatforms") != ["iPhoneOS"] or info.get("MinimumOSVersion") != "15.0"):
         raise ValueError("应用标识、构建号、系统版本或设备族不符。")
@@ -154,7 +157,7 @@ def check_target(version):
         check_info(Path(directory) / "Build/Products/Release-iphoneos/HandyMobile.app", version)
 
 
-def build_args(team, profile, derived):
+def build_args(team, profile, derived, *, preview_version=None):
     # Xcode rejects an Xcode-managed profile forced into Manual signing.
     # Do not enable account updates or device registration. Verify the
     # resulting embedded profile and leaf before exporting in either mode.
@@ -162,6 +165,11 @@ def build_args(team, profile, derived):
         signing = ["CODE_SIGN_STYLE=Automatic"]
     else:
         signing = ["CODE_SIGN_STYLE=Manual", "PROVISIONING_PROFILE_SPECIFIER=" + profile["UUID"]]
+    if preview_version is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", preview_version):
+            raise ValueError("无法读取构建号。")
+        signing += ["PRODUCT_BUNDLE_IDENTIFIER=" + PREVIEW,
+                    "INFOPLIST_KEY_CFBundleDisplayName=Handy " + preview_version]
     return ["/usr/bin/xcodebuild", "-quiet", "-project", "AppleApp/Handy.xcodeproj", "-scheme", "HandyMobile",
             "-configuration", "Release", "-sdk", "iphoneos", "-destination", "generic/platform=iOS",
             "-derivedDataPath", str(derived), "-jobs", "1", "-parallel-testing-enabled", "NO",
@@ -171,18 +179,18 @@ def build_args(team, profile, derived):
             "SWIFT_COMPILATION_MODE=wholemodule", "OTHER_SWIFT_FLAGS=$(inherited) -j1 -num-threads 1", "build"]
 
 
-def verify_export(app, version, identity, approved):
-    check_info(app, version)
+def verify_export(app, version, identity, approved, identifier=APP):
+    check_info(app, version, identifier)
     if signer(app) != identity:
         raise ValueError("移动包开发签名与此版本 Mac 包不一致。")
     team, leaf = identity
     embedded = read_profile(app / "embedded.mobileprovision")
-    if embedded != approved or not match(embedded, team, leaf, utc_now()):
+    if embedded != approved or not match(embedded, team, leaf, utc_now(), identifier):
         raise ValueError("内嵌描述文件与所选开发授权不一致或已过期。")
     raw = subprocess.check_output(["/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", app],
                                   stderr=subprocess.DEVNULL)
     ent = plistlib.loads(raw)
-    if (ent.get("application-identifier") != team + "." + APP
+    if (ent.get("application-identifier") != team + "." + identifier
             or ent.get("com.apple.developer.team-identifier") != team):
         raise ValueError("移动包签名中的应用标识或团队不匹配。")
 
@@ -225,12 +233,12 @@ def device_coverage(devices, enrolled):
     return {name: {s: list(found.values()).count(s) for s in states} for name, found in records.items()}
 
 
-def check_devices(app, version, identity):
+def check_devices(app, version, identity, identifier=APP):
     """Read the signed export and Xcode inventory. Never register, pair or install."""
     if app.resolve() != app or not app.is_dir():
         raise ValueError("缺少此版本的移动开发包。")
     embedded = read_profile(app / "embedded.mobileprovision")
-    verify_export(app, version, identity, embedded)
+    verify_export(app, version, identity, embedded, identifier)
     raw = subprocess.check_output(["xcrun", "xcdevice", "list", "--timeout", "4"],
                                   stderr=subprocess.DEVNULL, timeout=18)
     try:
@@ -251,7 +259,9 @@ def main():
     checks.add_argument("--check", action="store_true", help="verify existing Mac signature and local profiles only")
     checks.add_argument("--check-target", action="store_true",
                         help="build and check the unsigned iOS 15.0 device target without a Mac app or profiles")
-    checks.add_argument("--check-devices", choices=("standard", "voice"),
+    checks.add_argument("--preview", action="store_true",
+                        help="export for an existing Handy preview installation without changing its app identifier")
+    checks.add_argument("--check-devices", choices=("standard", "voice", "preview"),
                         help="compare a signed export to visible Xcode devices, reporting counts only")
     args = parser.parse_args()
     if sys.platform != "darwin":
@@ -273,6 +283,14 @@ def main():
     suffix = "-Voice" if args.check_devices == "voice" else ""
     directory = ROOT / "build" / f"Apple-{int(version):03d}{suffix}"
     mac = directory / "HandyMac.app"
+    preview = args.preview or args.check_devices == "preview"
+    identifier = PREVIEW if preview else APP
+    if preview:
+        directory = directory.with_name(directory.name + "-Preview")
+        if directory.resolve() != directory or directory.is_symlink():
+            raise ValueError("预览包导出目录不能指向其他位置。")
+        if args.preview and (runtime.is_dir() or directory.exists()):
+            raise ValueError("请使用标准工程及新的预览包目录。")
     target = directory / "HandyMobile.app"
     if mac.resolve() != mac or not mac.is_dir():
         raise ValueError("请先用 scripts/build-mac-local.sh 构建同版本 Mac 应用。")
@@ -281,9 +299,9 @@ def main():
         raise ValueError("同目录的 HandyMac 版本或应用标识不符。")
     identity = signer(mac)
     if args.check_devices:
-        check_devices(target, version, identity)
+        check_devices(target, version, identity, identifier)
         return
-    profile = select(local_profiles(), *identity, utc_now())
+    profile = select(local_profiles(), *identity, utc_now(), identifier)
     print("已匹配本机 iOS 开发描述文件，有效期至", profile["ExpirationDate"].strftime("%Y-%m-%d %H:%M UTC"))
     if args.check:
         return
@@ -292,14 +310,16 @@ def main():
     derived = ROOT / ".tmp" / ("MobileVoice" if voice else "AppleMobileShared")
     if derived.resolve() != derived:
         raise ValueError("构建缓存目录不能指向其他位置。")
-    subprocess.run(build_args(identity[0], profile, derived), check=True)
+    subprocess.run(build_args(identity[0], profile, derived, preview_version=version if preview else None), check=True)
     product = derived / "Build/Products/Release-iphoneos/HandyMobile.app"
     if product.resolve() != product or not product.is_dir():
         raise ValueError("未找到移动包。")
-    with tempfile.TemporaryDirectory(dir=directory, prefix=".mobile-") as stage:
+    with tempfile.TemporaryDirectory(dir=directory.parent if preview else directory, prefix=".mobile-") as stage:
         bundle = Path(stage) / target.name
         subprocess.run(["/usr/bin/ditto", product, bundle], check=True)
-        verify_export(bundle, version, identity, profile)
+        verify_export(bundle, version, identity, profile, identifier)
+        if preview:
+            directory.mkdir()
         require_empty(target)
         bundle.rename(target)
     print(target.relative_to(ROOT), "已验证开发签名及 iPhone、iPad 设备族。")

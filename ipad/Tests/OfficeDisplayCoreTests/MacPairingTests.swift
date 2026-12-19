@@ -728,7 +728,9 @@ final class MacPairingTests: XCTestCase {
         defer { client.stop() }
         client.start()
         try await server.waitUntil { ended != nil }
-        XCTAssertTrue(ended?.contains("锁定") == true, ended ?? "")
+        XCTAssertEqual(ended, "暂时无法接入这台 Mac")
+        XCTAssertEqual(server.approvals, approvals)
+        XCTAssertNil(server.pending)
         try await server.listen()
         try await server.access(viewer)
         XCTAssertNil(server.pending)

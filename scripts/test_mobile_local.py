@@ -82,6 +82,23 @@ def test_managed_profile_uses_local_xcode_selection_and_no_enrollment():
     assert not any("PROVISIONING_PROFILE" in arg or "allowProvisioning" in arg for arg in args)
 
 
+def test_preview_build_uses_only_the_existing_preview_identifier():
+    preview = APP + ".preview"
+    standard_profile, preview_profile = fixture(APP), fixture(preview)
+    candidates = [standard_profile, preview_profile, fixture("*")]
+    assert mobile.select(candidates, TEAM, LEAF, NOW) is standard_profile
+    assert mobile.select(candidates, TEAM, LEAF, NOW, preview) is preview_profile
+    with pytest.raises(ValueError):
+        mobile.select([standard_profile], TEAM, LEAF, NOW, preview)
+    args = mobile.build_args(TEAM, preview_profile, "derived", preview_version="67")
+    assert "PRODUCT_BUNDLE_IDENTIFIER=" + preview in args
+    assert "INFOPLIST_KEY_CFBundleDisplayName=Handy 67" in args
+    assert not any("allowProvisioning" in a or "install" in a or "DEPLOYMENT_TARGET" in a for a in args)
+    assert args[args.index("-jobs") + 1] == "1"
+    assert args[args.index("-parallel-testing-enabled") + 1] == "NO"
+    assert not any("PRODUCT_BUNDLE_IDENTIFIER" in a for a in mobile.build_args(TEAM, standard_profile, "derived"))
+
+
 def test_existing_destination_is_never_published(tmp_path):
     target = tmp_path / "HandyMobile.app"
     mobile.require_empty(target)
@@ -170,6 +187,16 @@ def test_ios15_universal_info_and_binary_must_agree(tmp_path, monkeypatch):
     monkeypatch.setattr(mobile.subprocess, "check_output", check_binary)
     plist.write_bytes(plistlib.dumps(info))
     mobile.check_info(app, "39")
+    with pytest.raises(ValueError):
+        mobile.check_info(app, "39", APP + ".preview")
+    preview = dict(info, CFBundleIdentifier=APP + ".preview", CFBundleDisplayName="Handy 39")
+    plist.write_bytes(plistlib.dumps(preview))
+    mobile.check_info(app, "39", APP + ".preview")
+    with pytest.raises(ValueError):
+        mobile.check_info(app, "39")
+    plist.write_bytes(plistlib.dumps(dict(preview, CFBundleDisplayName="Handy 38")))
+    with pytest.raises(ValueError):
+        mobile.check_info(app, "39", APP + ".preview")
     for key, value in [("CFBundleVersion", "38"), ("UIDeviceFamily", [1]), ("MinimumOSVersion", "16.0"),
                        ("MinimumOSVersion", "15.1"), ("CFBundleSupportedPlatforms", ["iPhoneSimulator"]),
                        ("CFBundleIdentifier", "wrong")]:
@@ -209,6 +236,12 @@ def test_export_checks_machine_readable_entitlements_and_exact_embedded_profile(
 
     monkeypatch.setattr(mobile.subprocess, "check_output", codesign)
     mobile.verify_export(tmp_path, "38", (TEAM, LEAF), approved)
+    with pytest.raises(ValueError):
+        mobile.verify_export(tmp_path, "38", (TEAM, LEAF), approved, APP + ".preview")
+    entitlements["application-identifier"] = TEAM + "." + APP + ".preview"
+    mobile.verify_export(tmp_path, "38", (TEAM, LEAF), approved, APP + ".preview")
+    with pytest.raises(ValueError):
+        mobile.verify_export(tmp_path, "38", (TEAM, LEAF), approved)
     entitlements["application-identifier"] = TEAM + ".*"
     with pytest.raises(ValueError):
         mobile.verify_export(tmp_path, "38", (TEAM, LEAF), approved)
@@ -258,7 +291,7 @@ def test_device_check_reads_only_verified_embedded_profile_and_local_listing(tmp
     monkeypatch.setattr(mobile, "local_profiles", lambda: pytest.fail("do not substitute a local profile"))
 
     def listing(cmd, **kwargs):
-        assert verified == [(bundle, "41", (TEAM, LEAF), report)]
+        assert verified == [(bundle, "41", (TEAM, LEAF), report, APP)]
         assert cmd[:3] == ["xcrun", "xcdevice", "list"] and "install" not in cmd
         assert kwargs["timeout"] <= 20 and kwargs["stderr"] == mobile.subprocess.DEVNULL
         return json.dumps([dict(modelCode="iPad14,2", platform="com.apple.platform.iphoneos",
@@ -287,12 +320,12 @@ def test_invalid_export_or_failed_discovery_never_reports_ready(tmp_path, monkey
     assert "Private" not in str(error.value) and not capsys.readouterr().out
 
 
-@pytest.mark.parametrize(("variant", "suffix"), [("standard", ""), ("voice", "-Voice")])
+@pytest.mark.parametrize(("variant", "suffix"), [("standard", ""), ("voice", "-Voice"), ("preview", "-Preview")])
 def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, variant, suffix):
     (tmp_path / "AppleApp").mkdir()
     (tmp_path / "AppleApp/project.yml").write_text("  CURRENT_PROJECT_VERSION: 41\n")
     folder = tmp_path / "build" / ("Apple-041" + suffix)
-    mac = folder / "HandyMac.app/Contents"
+    mac = (folder.with_name("Apple-041") if variant == "preview" else folder) / "HandyMac.app/Contents"
     mac.mkdir(parents=True)
     (mac / "Info.plist").write_bytes(plistlib.dumps(
         dict(CFBundleIdentifier="org.lanremote.handy.mac", CFBundleVersion="41")))
@@ -307,5 +340,6 @@ def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, varia
     monkeypatch.setattr(mobile, "local_profiles", lambda: pytest.fail("no account or signing change"))
     monkeypatch.setattr(mobile.subprocess, "run", lambda *a, **k: pytest.fail("no build or registration"))
     mobile.main()
-    assert seen == [(folder / "HandyMobile.app", "41", (TEAM, LEAF))]
+    identifier = APP + ".preview" if variant == "preview" else APP
+    assert seen == [(folder / "HandyMobile.app", "41", (TEAM, LEAF), identifier)]
     assert not (tmp_path / ".tmp").exists()

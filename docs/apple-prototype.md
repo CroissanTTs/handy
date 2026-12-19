@@ -2,6 +2,10 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 67 的连接提示
+
+已配对、已建立的主桌面遇到系统锁屏时保持静默保护。仅键鼠或部分旧主机在桌面建立前可能拒绝接入，Apple 端在连接入口显示「暂时无法接入这台 Mac」。不需要删除配对。Windows 客户端使用自己的连接提示。
+
 ## Mac 66 的中文输入位置
 
 Windows RC 17 起可以使用 Mac 提供的插入点。已配对的 Windows 获准控制主桌面后，Mac 仅在编辑动作后的短时间内尝试定位。坐标来自已有辅助功能授权下的[文字范围边界](https://developer.apple.com/documentation/applicationservices/kaxboundsforrangeparameterizedattribute)，按实际编码画面缩放。不请求新权限，不读取文字、标题、选区正文或剪贴板。输入焦点不明确、安全输入、选中一段文字、切到后台、撤权、屏幕休眠或锁屏时不提供坐标。部分网页和自绘编辑器无法返回插入点，Windows 可继续按点击位置定位。
@@ -157,6 +161,10 @@ python3 scripts/build-mobile-local.py
 - 移动端脚本只使用本机已安装且未过期的 iOS 开发描述文件。要求对应 Mac 包的开发证书、团队和 HandyMobile 标识均匹配。优先使用精确匹配，通配符按匹配范围由窄到宽选择。同等匹配有歧义时停止。
 - Xcode 管理的描述文件由 Xcode 本机选择。脚本不启用账户更新和设备注册。导出前检查内嵌描述文件、应用标识、签名团队、证书、构建号和设备族，已有同名包时停止。两种构建都不自动安装。
 - 同目录的 `HandyMobile.app` 是 iPhone 和 iPad 通用开发包，只能用于其描述文件覆盖的设备。可在 Xcode 的设备窗口安装，或直接用 HandyMobile 目标在本机选择团队和设备运行。请勿公开含设备描述文件的包。
+
+### 更新已有移动预览版
+
+标准包与预览包的应用标识不同。如果设备上已经是预览版，在标准工程中使用 `nice -n 19 python3 -I -B scripts/build-mobile-local.py --preview`。它核对同版本 Mac 开发签名、预览版专用标识或可匹配的通配描述文件、iOS 15.0 最低版本、设备族和图标下的构建号，再导出到独立的 `build/Apple-版本号-Preview/HandyMobile.app`。运行 `--check-devices preview` 可只读核对设备覆盖。更新同一设备时选与原应用标识匹配的包，不必同时安装两个版本。现有签名验证不替代升级后的配对复测。
 
 ### 现场安装前核对
 
