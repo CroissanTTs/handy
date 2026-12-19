@@ -150,6 +150,9 @@ def test_manual_downgrade_terminates_existing_input_and_releases_keys(service):
             with pytest.raises(PeerError, match='撤销|权限'):
                 task.result(4)
             wait_for(lambda: not service[0].pc_viewer)
+            # Clipboard access is revoked before the input worker drains its
+            # held keys. The display claim only clears after release_all().
+            wait_for(lambda: service[0]._viewer is None)
             assert service[4][0].events[-1] == dict(type='key', code=65, down=False)
         finally:
             peer.cancel()
