@@ -1,6 +1,7 @@
 """Build HandyMobile for already registered devices. No account or device changes."""
 import argparse
 import datetime as dt
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -132,6 +133,18 @@ def check_voice_objects(lines):
         raise ValueError("无法核对离线语音库的最低系统版本。")
 
 
+def verify_voice_preview(source, bundle):
+    exported = bundle / "OfficeDisplayCore_OfficeDisplayCore.bundle/VoiceAssets"
+    required = {"base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt", "base-tokens-utf8.txt",
+                "ONNXRuntime-LICENSE.txt", "ONNXRuntime-ThirdPartyNotices.txt",
+                "Whisper-LICENSE.txt", "sherpa-onnx-LICENSE.txt"}
+    for name in required:
+        a, b = source / name, exported / name
+        if (not a.is_file() or not b.is_file() or a.resolve() != a or b.resolve() != b
+                or a.stat().st_size == 0 or not filecmp.cmp(a, b, shallow=False)):
+            raise ValueError("语音预览包的离线模型、词表或许可文件缺失或不匹配。")
+
+
 def check_voice_runtime(runtime):
     # Inspect only the optional device library, leaving the Mac and simulator versions independent.
     library = runtime / "ios-arm64/libHandyWhisperRuntime.a"
@@ -261,7 +274,9 @@ def main():
                         help="build and check the unsigned iOS 15.0 device target without a Mac app or profiles")
     checks.add_argument("--preview", action="store_true",
                         help="export for an existing Handy preview installation without changing its app identifier")
-    checks.add_argument("--check-devices", choices=("standard", "voice", "preview"),
+    checks.add_argument("--voice-preview", action="store_true",
+                        help="export the prepared offline voice build for an existing Handy preview installation")
+    checks.add_argument("--check-devices", choices=("standard", "voice", "preview", "voice-preview"),
                         help="compare a signed export to visible Xcode devices, reporting counts only")
     args = parser.parse_args()
     if sys.platform != "darwin":
@@ -274,23 +289,30 @@ def main():
         raise ValueError("无法读取构建号。")
     version = version[1]
     runtime = ROOT / "ipad/Vendor/HandyWhisperRuntime.xcframework"
+    assets = ROOT / "ipad/Sources/OfficeDisplayCore/VoiceAssets"
+    if args.voice_preview and not (runtime.is_dir() and assets.is_dir()):
+        raise ValueError("请先准备离线语音运行库和模型。")
     if not args.check and not args.check_devices and runtime.is_dir():
         check_voice_runtime(runtime)
     if args.check_target:
         check_target(version)
         print("HandyMobile 未签名设备构建通过，已核对 iOS 15.0 和两个设备族。")
         return
-    suffix = "-Voice" if args.check_devices == "voice" else ""
+    # A prepared source tree has the same standard Mac export path. After
+    # validation the voice pair is stored separately beside the light build.
+    suffix = "-Voice" if args.check_devices in ("voice", "voice-preview") else ""
     directory = ROOT / "build" / f"Apple-{int(version):03d}{suffix}"
     mac = directory / "HandyMac.app"
-    preview = args.preview or args.check_devices == "preview"
+    preview = args.preview or args.voice_preview or args.check_devices in ("preview", "voice-preview")
     identifier = PREVIEW if preview else APP
     if preview:
-        directory = directory.with_name(directory.name + "-Preview")
+        directory = directory.with_name(directory.name + ("-Voice-Preview" if args.voice_preview else "-Preview"))
         if directory.resolve() != directory or directory.is_symlink():
             raise ValueError("预览包导出目录不能指向其他位置。")
-        if args.preview and (runtime.is_dir() or directory.exists()):
-            raise ValueError("请使用标准工程及新的预览包目录。")
+        if args.preview and runtime.is_dir():
+            raise ValueError("请使用标准工程，或指定 --voice-preview 构建语音预览版。")
+        if not args.check_devices and directory.exists():
+            raise ValueError("请使用新的预览包目录。")
     target = directory / "HandyMobile.app"
     if mac.resolve() != mac or not mac.is_dir():
         raise ValueError("请先用 scripts/build-mac-local.sh 构建同版本 Mac 应用。")
@@ -318,6 +340,8 @@ def main():
         bundle = Path(stage) / target.name
         subprocess.run(["/usr/bin/ditto", product, bundle], check=True)
         verify_export(bundle, version, identity, profile, identifier)
+        if args.voice_preview:
+            verify_voice_preview(assets, bundle)
         if preview:
             directory.mkdir()
         require_empty(target)

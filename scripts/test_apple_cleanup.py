@@ -194,11 +194,12 @@ def test_latest_only_does_not_follow_unknown_releases_or_evict_single_export(tmp
     assert not cleanup.plan(root, latest_only=True)
 
 
-def test_preview_is_a_separate_mobile_only_installation(tmp_path):
+@pytest.mark.parametrize("suffix", ["-Preview", "-Voice-Preview"])
+def test_preview_is_a_separate_mobile_only_installation(tmp_path, suffix):
     root = tmp_path.resolve()
 
     def preview(version):
-        path = root / f"build/Apple-{version:03d}-Preview"
+        path = root / f"build/Apple-{version:03d}{suffix}"
         path.mkdir(parents=True)
         mobile(path, version)
         plist = path / "HandyMobile.app/Info.plist"
@@ -214,7 +215,7 @@ def test_preview_is_a_separate_mobile_only_installation(tmp_path):
     standard = root / "build/Apple-056"
     bundle(standard, 56)
     mobile(standard, 56)
-    unrelated = root / "build/Apple-057-Preview"
+    unrelated = root / f"build/Apple-057{suffix}"
     unrelated.mkdir()
     mobile(unrelated, 57)
     phone = preview(58) / "HandyMobile.app/Info.plist"

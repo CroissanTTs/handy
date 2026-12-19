@@ -120,11 +120,11 @@ def plan(root, preserve=(), processes=(), current=False, latest_only=False):
     # Track Mac and mobile independently. A new Mac alone must not evict the
     # only mobile package, even when the owner wants just the latest exports.
     generations = 1 if latest_only else 2
-    for suffix in ("", "-Voice", "-Preview"):
+    for suffix in ("", "-Voice", "-Preview", "-Voice-Preview"):
         variants = {}
         for path in builds:
             match = re.fullmatch(r"Apple-(\d{3,})" + suffix, path.name)
-            if match and release(path, int(match[1]), preview=suffix == "-Preview"):
+            if match and release(path, int(match[1]), preview=suffix.endswith("-Preview")):
                 variants[int(match[1])] = path
         recent = sorted(variants, reverse=True)
         mobile = [v for v in recent if (variants[v] / "HandyMobile.app").is_dir()]

@@ -133,11 +133,18 @@ def test_ios_15_deployment_agrees_across_app_core_and_fixtures():
 def test_address_scoped_route_control_is_available_on_ipad():
     source = (mobile.ROOT / "AppleApp/Handy/ComputerHome.swift").read_text("utf8")
     assert "destination(width: width, short: compact)" in source
-    # Both home layouts share this control. Test the actual presentation
-    # sites and binding without depending on the previous inline indentation.
-    for name in ("destination", "tabletHome"):
-        body = source.split("private func " + name + "(", 1)[1].split("\n    }", 1)[0]
-        assert "routeOptions" in (line.strip() for line in body.splitlines())
+    # The compact form hides unsupported paths. Tablet detail keeps the same
+    # preference visible but disabled while explaining system routing.
+    compact = source.split("private func destination(", 1)[1].split("\n    }", 1)[0]
+    assert "routeOptions" in (line.strip() for line in compact.splitlines())
+    wide = source.split("private func tabletHome(", 1)[1].split("\n    }", 1)[0]
+    assert "TabletDestination(" in wide and "remote: remote, item: item" in wide
+    tablet = (mobile.ROOT / "AppleApp/Handy/TabletHome.swift").read_text("utf8")
+    detail = tablet.split("struct TabletDestination", 1)[1]
+    assert "direct" in (line.strip() for line in detail.splitlines())
+    direct = detail.split("private var direct:", 1)[1].split("\n    }", 1)[0]
+    assert "isOn: $remote.preferDirect" in direct and ".disabled(!remote.supportsDirect)" in direct
+    assert "connection.preferDirect" in direct and "tabletDirect" in direct
     options = source.split("private var routeOptions:", 1)[1].split("\n    }", 1)[0]
     before, route = options.split("if remote.supportsDirect {", 1)
     toggle = route.split('connection.preferDirect', 1)
@@ -320,12 +327,14 @@ def test_invalid_export_or_failed_discovery_never_reports_ready(tmp_path, monkey
     assert "Private" not in str(error.value) and not capsys.readouterr().out
 
 
-@pytest.mark.parametrize(("variant", "suffix"), [("standard", ""), ("voice", "-Voice"), ("preview", "-Preview")])
+@pytest.mark.parametrize(("variant", "suffix"), [
+    ("standard", ""), ("voice", "-Voice"), ("preview", "-Preview"), ("voice-preview", "-Voice-Preview"),
+])
 def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, variant, suffix):
     (tmp_path / "AppleApp").mkdir()
     (tmp_path / "AppleApp/project.yml").write_text("  CURRENT_PROJECT_VERSION: 41\n")
     folder = tmp_path / "build" / ("Apple-041" + suffix)
-    mac = (folder.with_name("Apple-041") if variant == "preview" else folder) / "HandyMac.app/Contents"
+    mac = folder.with_name(folder.name.removesuffix("-Preview")) / "HandyMac.app/Contents"
     mac.mkdir(parents=True)
     (mac / "Info.plist").write_bytes(plistlib.dumps(
         dict(CFBundleIdentifier="org.lanremote.handy.mac", CFBundleVersion="41")))
@@ -340,6 +349,62 @@ def test_device_preflight_never_builds_or_registers(tmp_path, monkeypatch, varia
     monkeypatch.setattr(mobile, "local_profiles", lambda: pytest.fail("no account or signing change"))
     monkeypatch.setattr(mobile.subprocess, "run", lambda *a, **k: pytest.fail("no build or registration"))
     mobile.main()
-    identifier = APP + ".preview" if variant == "preview" else APP
+    identifier = APP + ".preview" if variant.endswith("preview") else APP
     assert seen == [(folder / "HandyMobile.app", "41", (TEAM, LEAF), identifier)]
     assert not (tmp_path / ".tmp").exists()
+
+
+@pytest.mark.parametrize(("flag", "runtime", "assets", "exists", "message"), [
+    ("--voice-preview", False, False, False, "离线语音"),
+    ("--voice-preview", True, False, False, "离线语音"),
+    ("--preview", True, True, False, "标准工程"),
+    ("--voice-preview", True, True, True, "新的预览包目录"),
+    ("--voice-preview", True, True, False, "同版本 Mac"),
+])
+def test_preview_requires_the_requested_runtime_and_a_fresh_destination(
+        tmp_path, monkeypatch, flag, runtime, assets, exists, message):
+    (tmp_path / "AppleApp").mkdir()
+    (tmp_path / "AppleApp/project.yml").write_text("  CURRENT_PROJECT_VERSION: 41\n")
+    if runtime:
+        (tmp_path / "ipad/Vendor/HandyWhisperRuntime.xcframework").mkdir(parents=True)
+    if assets:
+        (tmp_path / "ipad/Sources/OfficeDisplayCore/VoiceAssets").mkdir(parents=True)
+    if exists:
+        (tmp_path / "build/Apple-041-Voice-Preview").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mobile, "ROOT", tmp_path)
+    monkeypatch.setattr(mobile.sys, "argv", ["build-mobile-local.py", flag])
+    monkeypatch.setattr(mobile.sys, "platform", "darwin")
+    monkeypatch.setattr(mobile.os, "nice", lambda n: None, raising=False)
+    monkeypatch.setattr(mobile, "check_voice_runtime", lambda path: None)
+    monkeypatch.setattr(mobile, "local_profiles", lambda: pytest.fail("must fail before signing"))
+    monkeypatch.setattr(mobile.subprocess, "run", lambda *a, **k: pytest.fail("must not build"))
+    with pytest.raises(ValueError, match=message):
+        mobile.main()
+
+
+def test_voice_preview_checks_model_and_attribution_against_prepared_inputs(tmp_path):
+    source = tmp_path / "prepared"
+    bundle = tmp_path / "HandyMobile.app"
+    assets = bundle / "OfficeDisplayCore_OfficeDisplayCore.bundle/VoiceAssets"
+    source.mkdir()
+    assets.mkdir(parents=True)
+    for name in ("base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt",
+                 "base-tokens-utf8.txt", "ONNXRuntime-LICENSE.txt", "ONNXRuntime-ThirdPartyNotices.txt",
+                 "Whisper-LICENSE.txt", "sherpa-onnx-LICENSE.txt"):
+        for folder in source, assets:
+            (folder / name).write_bytes(b"synthetic")
+    mobile.verify_voice_preview(source, bundle)
+    for name in ("base-encoder.int8.onnx", "base-tokens-utf8.txt", "Whisper-LICENSE.txt"):
+        path = assets / name
+        path.write_bytes(b"different")
+        with pytest.raises(ValueError):
+            mobile.verify_voice_preview(source, bundle)
+        path.unlink()
+        with pytest.raises(ValueError):
+            mobile.verify_voice_preview(source, bundle)
+        path.symlink_to(source / name)
+        with pytest.raises(ValueError):
+            mobile.verify_voice_preview(source, bundle)
+        path.unlink()
+        path.write_bytes(b"synthetic")
