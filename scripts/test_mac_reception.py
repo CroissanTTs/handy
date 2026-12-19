@@ -76,3 +76,59 @@ def test_unknown_shapes_and_multiple_copies_cannot_be_called_disconnected():
     calls = iter([PROC, PROC.replace("117", "120")])
     with pytest.raises(ValueError):
         check.observe(Path("/Example Project"), lambda k: next(calls) if k == "process" else TABLE, lambda: False)
+
+
+def compare(first=TABLE, second=TABLE, **changes):
+    # Use the numeric formatting of netstat -n with documentation-only networks.
+    def numeric(table):
+        return (table.replace("tcp6 0 0 host.", "tcp6 0 0 2001:db8::1.")
+                .replace("host.", "192.0.2.5.").replace("other.", "198.51.100.2.")
+                .replace("private.", "2001:db8::2."))
+
+    values = dict(process=PROC, tcp=numeric(first), power=POWER, idle='"HIDIdleTime" = 655000000000',
+                  supply="Now drawing from 'AC Power'", settings="AC Power:\n displaysleep 10")
+    waits = []
+
+    def after(seconds):
+        waits.append(seconds)
+        values.update(tcp=numeric(second), idle='"HIDIdleTime" = 661000000000')
+        values.update(changes)
+
+    result = check.confirm(Path("/Example Project"), values.__getitem__, lambda: False, after)
+    assert waits == [6]
+    return result
+
+
+def test_confirm_requires_deltas_in_both_directions_on_one_matched_incoming_socket():
+    traffic = TABLE.replace("9 9 9 9 HandyMac:117", "18 23 9 9 HandyMac:117")
+    stats = compare(second=traffic)
+    assert stats["same_incoming"] and stats["two_way_traffic"] and stats["idle_both"]
+    assert all(s not in repr(stats) for s in ("117", "192.0.", "198.51.", "2001:", "Example", "HandyMac"))
+    assert not compare()["two_way_traffic"]
+    assert not compare(second=TABLE.replace("other.47993 ESTABLISHED 0 0", "other.47993 ESTABLISHED 8 8"))["two_way_traffic"]
+    cross = TABLE.replace("9 9 9 9 HandyMac:117", "18 9 9 9 HandyMac:117")
+    cross = cross.replace("private.2 ESTABLISHED 0 0", "private.2 ESTABLISHED 0 23")
+    assert not compare(second=cross)["two_way_traffic"]
+    assert not compare(second=traffic, idle='"HIDIdleTime" = 1000000000')["idle_both"]
+    assert not compare(second=traffic, settings="AC Power:\n displaysleep 2")["idle_both"]
+
+
+def test_confirm_distinguishes_same_counts_from_same_endpoints_and_monotone_counters():
+    changed = TABLE.replace("other.1234", "other.1235")
+    for table in (changed, TABLE.replace("9 9 9 9 HandyMac:117", "8 11 9 9 HandyMac:117"),
+                  TABLE.split("tcp4 ")[0]):
+        result = compare(second=table)
+        assert result["same_incoming"] is False
+        assert result["two_way_traffic"] is None
+    switched = compare(second=TABLE.replace("HandyMac:117", "HandyMac:118"),
+                       process=PROC.replace("117", "118"), power=POWER.replace("117(", "118("))
+    assert not switched["same_incoming"] and not switched["idle_both"]
+
+
+def test_confirm_rejects_unusable_socket_identifiers_and_ambiguous_counters():
+    for table in (TABLE.replace("rxbytes", "unknown"), TABLE.replace("other.1234", "*.*"),
+                  TABLE.replace("other.1234", "hidden.1234"), TABLE.replace("private.2", "::.2"),
+                  TABLE.replace("9 9 9 9 HandyMac:117", "? 9 9 9 HandyMac:117"),
+                  TABLE + TABLE.splitlines()[2] + "\n"):
+        with pytest.raises(ValueError):
+            compare(second=table)
