@@ -164,6 +164,7 @@ extension View {
 /// Follow the owning scene, including iPad multitasking. A sheet disappearing
 /// or a short interruption of focus does not mean the user ended the session.
 struct MobileSessionLifecycle: ViewModifier {
+    @AppStorage("mobile.macClipboard") private var syncMacText = true
     let remote: Remote
     var workspace: ControllerWorkspace? = nil
     @Environment(\.scenePhase) private var phase
@@ -181,6 +182,14 @@ struct MobileSessionLifecycle: ViewModifier {
             }
             .onAppear { changed(phase) }
             .onChange(of: phase, perform: changed)
+            .onChange(of: syncMacText) { _ in remote.clipboardPreferenceChanged() }
+            .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+                if phase == .active { remote.clipboardChanged() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                workspace?.tabs.forEach { $0.remote.discardPicture() }
+                remote.discardPicture()
+            }
             .onDisappear { remote.sceneActivity(false) }
     }
 
@@ -238,7 +247,7 @@ private struct WorkspacePage: View {
             if controllerOnly {
                 client
             } else if #available(macOS 14, *) {
-                MacHome(connected: remote.ready, session: receiverMenu?.sharing, tools: remote.busy ? nil : ComputerTools(
+                MacHome(connected: presentsDesktop, session: receiverMenu?.sharing, tools: remote.busy ? nil : ComputerTools(
                     files: workspace.showFiles, shortcuts: { workspace.panel = .shortcuts },
                     settings: { workspace.panel = .settings }, browsingFiles: workspace.showingFiles,
                     devices: workspace.showDevices
@@ -332,7 +341,7 @@ private struct WorkspacePage: View {
                 SessionStrip(workspace: workspace).disabled(!workspace.canSwitch)
             }
             #else
-            if !remote.ready && !workspace.tabs.isEmpty && !workspace.showingFiles {
+            if !remote.busy && !remote.ready && !workspace.tabs.isEmpty && !workspace.showingFiles {
                 SessionStrip(workspace: workspace).disabled(!workspace.canSwitch)
             }
             #endif
@@ -340,10 +349,15 @@ private struct WorkspacePage: View {
         }
     }
 
+    private var presentsDesktop: Bool { remote.ready || remote.pausedPicture != nil }
+
     @ViewBuilder private var clientPage: some View {
-        if remote.ready {
+        if presentsDesktop {
             Desktop(remote: remote)
         } else if remote.busy {
+            #if os(iOS)
+            MobileConnectionTransition(remote: remote)
+            #else
             HandyNavigation {
                 Form {
                     Section("正在连接") {
@@ -360,6 +374,7 @@ private struct WorkspacePage: View {
                 .tint(palette.accent)
                 .navigationTitle("Handy · \(remote.deviceLabel())")
             }
+            #endif
         } else {
             ComputerHome(remote: remote, panel: $workspace.panel, forget: $forget, browsingFiles: workspace.showingFiles,
                          add: workspace.newTab, open: openDesktop) {
@@ -1350,6 +1365,44 @@ private struct LiveDesktop: View {
     }
 }
 
+/// Keep the previous viewport in the same Desktop view. The still has
+/// no touch canvas, keyboard responder, video acknowledgement or frame timer.
+struct PausedDesktop: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State var revealing = false
+    let picture: Remote.PausedPicture
+    let stretch: Bool
+    let cancel: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            OfficeDisplaySurface(width: picture.image.width, height: picture.image.height,
+                                 cursor: nil, stretch: stretch, zoom: picture.zoom, pointerSize: .standard) {
+                Image(decorative: picture.image, scale: 1).resizable()
+            }
+            .privacySensitive().allowsHitTesting(false).accessibilityHidden(true)
+            Color.black.opacity(revealing ? 0.14 : 0).allowsHitTesting(false)
+            HStack(spacing: 10) {
+                ProgressView().tint(.white)
+                Text("正在恢复桌面").font(.subheadline.weight(.medium))
+                Divider().frame(height: 16)
+                Button("取消", action: cancel).frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("取消恢复并断开")
+            }
+            .padding(.horizontal, 16).background(Color.black.opacity(0.8), in: Capsule())
+            .foregroundStyle(.white).buttonStyle(.plain)
+            .measuredForLayoutCheck("resumeWaiting")
+            .padding(.top, 12).opacity(revealing ? 1 : 0).allowsHitTesting(revealing)
+        }
+        .task {
+            // A quick foreground refresh can finish before any HUD is necessary.
+            do { try await Task.sleep(nanoseconds: 140_000_000) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { revealing = true }
+        }
+        .accessibilityIdentifier("desktop.resuming")
+    }
+}
+
 struct Desktop: View {
     @Environment(\.handySessions) private var workspace
     #if os(iOS)
@@ -1364,6 +1417,7 @@ struct Desktop: View {
     #if os(iOS)
     @State var floatingExpanded = false
     @State private var railSelection: TabletRailPage?
+    @State var signalOpen = false
     @State private var showDraft = false
     @Environment(\.sizeCategory) private var textSize
     @State private var draftRequest: UUID?
@@ -1422,7 +1476,8 @@ struct Desktop: View {
                              expanded: floating ? floatingExpanded : expanded,
                              allowPortrait: !stretch && remote.mobilePointing == .mouse,
                              floating: floating, interactive: interactive,
-                             placement: floatingPlacement, physical: physicalVisible)
+                             placement: floatingPlacement, physical: physicalVisible,
+                             shortcutCollapsed: remote.keyboardDock == .collapsed)
     }
     #endif
 
@@ -1473,11 +1528,16 @@ struct Desktop: View {
         #endif
     }
 
+    private var waitingMessage: some View {
+        Text(remote.waitingForDisplay ? "正在等待新画面…" : remote.mode.rawValue)
+            .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func desktop(stage: PCMobileStage?, shortcutHandle: CGRect? = nil) -> some View {
         #if os(iOS)
         // A SwiftUI tap gesture alone cannot exclude the underlying UIKit
         // view from hit testing. Temporarily reserve the whole desktop.
-        let panelOpen = stage?.floating == true && floatingExpanded && railSelection != nil
+        let panelOpen = stage?.floating == true && (signalOpen || (floatingExpanded && railSelection != nil))
         let reserved = panelOpen ? CGRect.infinite : stage?.reservedTouches
         #endif
         let portrait = stage?.portrait
@@ -1545,18 +1605,24 @@ struct Desktop: View {
                 }
             } else {
                 Color.black.ignoresSafeArea()
-                Text(remote.waitingForDisplay ? "正在等待新画面…" : remote.mode.rawValue)
-                    .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                if let picture = remote.pausedPicture {
+                    PausedDesktop(picture: picture, stretch: stretch) { remote.disconnect() }
+                } else {
+                    waitingMessage
+                }
             }
             #if os(iOS)
-            if showTools && remote.keyboardDock != .computer && remote.keyboardDock != .editing {
+            if remote.pausedPicture != nil {
+                // The restored scene owns no input until a fresh frame arrives.
+                EmptyView()
+            } else if showTools && remote.keyboardDock != .computer && remote.keyboardDock != .editing {
                 MobileControls(remote: remote, stretch: $stretch, statistics: { statistics }, textSender: { textSender },
                                focusDraft: { draftRequest = $0 }, editingDraft: draftFocused,
                                expanded: stage?.floating == true ? $floatingExpanded : $expanded,
                                showStatistics: $stats, showPad: $pad,
                                showDraft: $showDraft, placement: $floatingPlacement, physicalVisible: $physicalVisible,
                                portrait: portrait, tabletBar: stage?.tablet == true,
-                               floating: stage?.floating == true, railSelection: $railSelection)
+                               floating: stage?.floating == true, railSelection: $railSelection, signalPanel: $signalOpen)
             } else if !showTools {
                 Color.clear.allowsHitTesting(false)
                     .task {
@@ -1667,10 +1733,10 @@ struct Desktop: View {
                 if remote.needsResume {
                     Button(remote.isTemporary ? "确认是测试图，启用操作" : "已重连，继续控制") { remote.resumeInput() }
                         .buttonStyle(.borderedProminent)
-                } else if expanded && remote.waitingForDisplay {
+                } else if expanded && remote.waitingForDisplay && remote.pausedPicture == nil {
                     Label("等待新画面", systemImage: "clock").font(.caption)
                         .accessibilityIdentifier("desktop.waitingForDisplay")
-                } else if expanded && remote.mode.displays && !remote.canInput {
+                } else if expanded && remote.mode.displays && !remote.canInput && remote.pausedPicture == nil {
                     Label("仅查看", systemImage: "eye").font(.caption)
                 }
                 if expanded && stats {
@@ -1887,6 +1953,8 @@ struct Desktop: View {
             Toggle("显示流量与性能详情", isOn: $stats)
             Divider()
             SessionPictureOptions(remote: remote, generation: remote.inputGeneration)
+            Divider()
+            SessionResolutionOptions(remote: remote, generation: remote.inputGeneration)
         } label: {
             Label("画面", systemImage: "display")
         }
@@ -1982,8 +2050,13 @@ struct Desktop: View {
         }.frame(maxWidth: 310)
     }
 
-    private var statistics: some View {
-        VStack(alignment: .trailing, spacing: 5) {
+    var statistics: some View {
+        #if os(iOS)
+        let alignment: HorizontalAlignment = .leading
+        #else
+        let alignment: HorizontalAlignment = .trailing
+        #endif
+        return VStack(alignment: alignment, spacing: 7) {
             #if os(macOS)
             if remote.ready, remote.savesBinding, let host = remote.selectedHost, remote.isListed {
                 DeviceNameButton(target: .host(host), title: "修改设备名称")
@@ -2065,6 +2138,7 @@ struct Desktop: View {
                             .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             .accessibilityIdentifier("desktop.reportedRate")
                     }
+                    #if os(macOS)
                     if remote.canChangeDisplayRate {
                         Menu {
                             displayRateOptions
@@ -2079,6 +2153,7 @@ struct Desktop: View {
                         Text("本次连接不支持在线调整，请在连接前更改。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    #endif
                 }
                 if !m.codec.isEmpty {
                     Text("本机收到 " + m.codec + (m.hardwareVideo.map { $0 ? " · 硬件解码" : " · 软件解码" } ?? ""))

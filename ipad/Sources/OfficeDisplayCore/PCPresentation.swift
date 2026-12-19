@@ -56,6 +56,7 @@ final class PCDisplayBuffer: @unchecked Sendable {
     private var pending: Update?
     private var closed = false
     private var suspended = false
+    private var deferred = false
 
     /// The main actor closes this gate immediately. Only the session queue
     /// may reopen it, after it has stopped publishing the previous picture.
@@ -63,7 +64,7 @@ final class PCDisplayBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         suspended = value
-        if value { pending = nil }
+        if value { pending = nil; deferred = false }
     }
 
     /// True only for the producer responsible for scheduling the next UI callback.
@@ -73,7 +74,11 @@ final class PCDisplayBuffer: @unchecked Sendable {
         guard !closed, !suspended else { return false }
         let schedule = pending == nil
         switch event {
-        case .displayPending: pending = Update(invalidated: true)
+        case .displayPending:
+            pending = Update(invalidated: true)
+            // Only wake an extra consumer if the original one is asleep.
+            defer { deferred = false }
+            return schedule || deferred
         case .frame(let frame):
             if schedule { pending = Update() }
             pending?.frame = frame
@@ -85,10 +90,19 @@ final class PCDisplayBuffer: @unchecked Sendable {
         return schedule
     }
 
+    /// Invalidations, the first fresh frame and standalone diagnostics
+    /// never wait behind a local refresh limit.
+    func deferPicture() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        deferred = pending?.invalidated == false && pending?.frame != nil
+        return deferred
+    }
+
     func take() -> Update? {
         lock.lock()
         defer { lock.unlock() }
-        defer { pending = nil }
+        defer { pending = nil; deferred = false }
         return pending
     }
 
@@ -96,6 +110,7 @@ final class PCDisplayBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         closed = true
+        deferred = false
         pending = nil
     }
 }

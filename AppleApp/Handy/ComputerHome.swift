@@ -91,6 +91,8 @@ struct ComputerPanelContent: View {
 
     #if os(iOS)
     @State private var keyEditor: PhysicalKeyEditor.Destination?
+    @AppStorage("mobile.macClipboard") private var syncMacText = true
+    @State private var editingKeys = false
     @AppStorage("handy.mobile.showHardware") private var physicalVisible = false
     var keyPreferences = PhysicalKeyPreferences()
 
@@ -119,7 +121,20 @@ struct ComputerPanelContent: View {
                     }
                 }
             }
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Section("共享剪贴板") {
+                    Toggle("将新复制的文字同步到 Mac", isOn: $syncMacText)
+                        .accessibilityIdentifier("settings.macClipboard")
+                    Text("只同步到当前已配对且允许共享剪贴板的 Mac，会替换其剪贴板。Handy 在后台时，回到桌面再同步。")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                }
+            }
             Section("输入与操作") {
+                Button { editingKeys = true } label: {
+                    Label("快捷键设置", systemImage: "keyboard")
+                }
+                .accessibilityIdentifier("settings.shortcutList")
+                .sheet(isPresented: $editingKeys) { ShortcutButtonEditor() }
                 NavigationLink { shortcutEditor } label: { Label("快捷操作", systemImage: "command") }
                     .accessibilityIdentifier("settings.shortcuts")
                 NavigationLink { keyboardSettings } label: {
@@ -201,6 +216,7 @@ struct ComputerPanelContent: View {
     private var settingsForm: some View {
         Form {
             Section("设备与连接") {
+                MacLoginToggle()
                 DeviceNameButton(target: .local, title: "本机名称")
                 MacAction(title: "快捷操作", symbol: "command", id: "settings.shortcuts") {
                     editingShortcuts = true
@@ -363,6 +379,14 @@ struct ComputerHome<Status: View>: View {
     @State private var editingAddress = false
     @FocusState private var addressFocused: Bool
     @State private var details: ComputerRow?
+    @State private var picture: Remote.PictureSelection?
+    @State private var pictureUnavailable = false
+
+    private func showPicture(_ row: ComputerRow) {
+        picture = remote.pictureSelection(for: row.host)
+        pictureUnavailable = picture == nil
+    }
+
     var add: () -> Void
     var open: () -> Void
     @ViewBuilder var status: () -> Status
@@ -465,6 +489,12 @@ struct ComputerHome<Status: View>: View {
         .task { await book.refresh() }
         #endif
         .sheet(item: $nameEditor) { DeviceNameEditor(selection: $0, service: book.service) }
+        .sheet(item: $picture) { DevicePictureSettings(remote: remote, selection: $0) }
+        .alert("暂时无法读取配对", isPresented: $pictureUnavailable) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("请在本机解锁后重试，或先连接这台电脑确认配对。")
+        }
         #if os(macOS)
         .alert("暂时无法并排显示", isPresented: $tileHelp) {
             Button("知道了", role: .cancel) {}
@@ -862,21 +892,18 @@ struct ComputerHome<Status: View>: View {
         .frame(width: layout.window.width, height: layout.window.height)
     }
 
-    @ViewBuilder private func tabletOptions(_ item: TabletComputer) -> some View {
-        Button { details = item.row } label: { Label("查看设备地址", systemImage: "network") }
-            .accessibilityIdentifier("connection.host")
+    @ViewBuilder func tabletOptions(_ item: TabletComputer) -> some View {
         if item.row.saved {
-            Button { nameEditor = .init(.host(item.id), item.profile, look: item.look) } label: {
-                Label("修改设备名称", systemImage: "pencil")
+            TabletDeviceAction(title: "画面", icon: "display", id: "connection.picture") { showPicture(item.row) }
+            TabletDeviceAction(title: "修改名称", icon: "pencil", id: "names.rename") {
+                nameEditor = .init(.host(item.id), item.profile, look: item.look)
             }
-            Button { nameEditor = .init(.host(item.id), item.profile, look: item.look, alias: true) } label: {
-                Label("本机备注", systemImage: "tag")
+            TabletDeviceAction(title: "本机备注", icon: "tag", id: "names.alias") {
+                nameEditor = .init(.host(item.id), item.profile, look: item.look, alias: true)
             }
-            Button { nameEditor = .init(.host(item.id), item.profile, look: item.look, sharing: true) } label: {
-                Label("共享发现", systemImage: "person.2")
+            TabletDeviceAction(title: "共享发现", icon: "person.2", id: "names.share") {
+                nameEditor = .init(.host(item.id), item.profile, look: item.look, sharing: true)
             }
-            Button("重新请求授权") { if remote.selectedHost == item.id { remote.connect(renew: true) } }
-            Button("移除本地配对", role: .destructive) { forget = true }
         }
     }
 
@@ -1008,6 +1035,8 @@ struct ComputerHome<Status: View>: View {
         let profile = row.saved ? book.profile(.host(row.host)) : .empty
         if row.saved {
             Menu {
+                Button { showPicture(row) } label: { Label("画面", systemImage: "display") }
+                    .accessibilityIdentifier("connection.picture")
                 Button("查看设备地址") { details = row }
                 if let workspace {
                     Button("浏览这台电脑的文件") { workspace.openFiles(row.host) }

@@ -190,9 +190,18 @@ final class TouchUITests: XCTestCase {
         if tablet {
             if !connect.waitForExistence(timeout: 1) { second.tap() }
             app.buttons["names.more"].firstMatch.tap()
-            XCTAssertTrue(field.waitForExistence(timeout: 3))
-            field.tap()
-            XCTAssertTrue(app.alerts.staticTexts["studio.invalid"].firstMatch.waitForExistence(timeout: 4))
+            let network = app.buttons["connection.network"].firstMatch
+            XCTAssertTrue(network.waitForExistence(timeout: 3))
+            let profile = app.buttons["connection.picture"].firstMatch
+            XCTAssertTrue(profile.isHittable)
+            XCTAssertLessThan(profile.frame.maxY, network.frame.minY)
+            XCTAssertFalse(field.exists)
+            network.tap()
+            let address = app.staticTexts["connection.host"].firstMatch
+            XCTAssertTrue(address.waitForExistence(timeout: 4))
+            XCTAssertEqual(address.label, "studio.invalid")
+            XCTAssertTrue(app.switches["connection.preferDirect"].firstMatch.exists)
+            XCTAssertFalse(app.alerts.firstMatch.exists)
             return
         }
         XCTAssertTrue(field.waitForExistence(timeout: 3))
@@ -220,9 +229,14 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 4))
         recordDirectory(app, "Handy-operations")
         edit.tap()
-        let mac = app.segmentedControls.buttons["Mac"].firstMatch
+        let mac = app.buttons["Mac"].firstMatch
         XCTAssertTrue(mac.waitForExistence(timeout: 4))
         mac.tap()
+        let add = app.buttons["chord.add"].firstMatch
+        let commit = app.buttons["chord.save"].firstMatch
+        XCTAssertTrue(add.isHittable && commit.isHittable)
+        XCTAssertFalse(app.buttons["chord.side"].exists)
+        add.tap()
         let side = app.buttons["chord.side"].firstMatch
         side.tap()
         let ctrl = app.buttons["chord.key.62"].firstMatch
@@ -230,7 +244,7 @@ final class TouchUITests: XCTestCase {
         ctrl.tap()
         let summary = app.staticTexts["chord.keys"].firstMatch
         XCTAssertEqual(summary.label, "右 Ctrl")
-        let save = app.buttons["chord.save"].firstMatch
+        let save = app.buttons["chord.done"].firstMatch
         ctrl.tap()
         XCTAssertFalse(save.isEnabled)
         ctrl.tap()
@@ -246,9 +260,27 @@ final class TouchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["执行"].firstMatch.exists)
         recordDirectory(app, "Handy-buttons")
         save.tap()
+        let stored = app.buttons["chord.item"].firstMatch
+        XCTAssertTrue(stored.waitForExistence(timeout: 3))
+        XCTAssertTrue(stored.label.contains("右 Ctrl + ←"))
+        XCTAssertTrue(add.isHittable && commit.isHittable)
+        add.tap()
+        app.buttons["chord.key.124"].firstMatch.tap()
+        save.tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "chord.item").count, 2)
+        let right = app.buttons.matching(identifier: "chord.item").element(boundBy: 1)
+        right.swipeLeft(velocity: .slow)
+        let remove = app.buttons["chord.swipeDelete"].firstMatch
+        if remove.waitForExistence(timeout: 1) { remove.tap() }
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            app.buttons.matching(identifier: "chord.item").count == 1
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 3), .completed,
+                       "Rows after swiping: \(app.buttons.allElementsBoundByIndex.map { $0.label }.joined(separator: " / "))")
+        XCTAssertTrue(stored.label.contains("右 Ctrl + ←"))
+        commit.tap()
         XCTAssertTrue(edit.waitForExistence(timeout: 4))
         edit.tap()
-        let stored = app.buttons["右 Ctrl + ←"].firstMatch
         XCTAssertTrue(mac.waitForExistence(timeout: 4))
         XCTAssertFalse(stored.exists)
         mac.tap()
@@ -259,6 +291,9 @@ final class TouchUITests: XCTestCase {
         app.buttons["chord.key.124"].firstMatch.tap()
         XCTAssertEqual(summary.label, "右 Ctrl + →")
         save.tap()
+        XCTAssertTrue(stored.waitForExistence(timeout: 3))
+        XCTAssertTrue(stored.label.contains("右 Ctrl + →"))
+        commit.tap()
         XCTAssertTrue(edit.waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["保存"].firstMatch.exists)
         XCTAssertFalse(app.buttons["执行"].firstMatch.exists)
@@ -378,8 +413,11 @@ final class TouchUITests: XCTestCase {
         let host = app.staticTexts["connection.host"].firstMatch
         XCTAssertTrue(host.waitForExistence(timeout: 4))
         XCTAssertEqual(host.label, "office-pc")
-        XCTAssertTrue(app.switches["connection.preferDirect"].firstMatch.isEnabled)
+        XCTAssertFalse(app.switches["connection.preferDirect"].exists)
         XCTAssertTrue(app.buttons["connection.connect"].firstMatch.isHittable)
+        app.buttons["names.more"].firstMatch.tap()
+        app.buttons["connection.network"].firstMatch.tap()
+        XCTAssertTrue(app.switches["connection.preferDirect"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["取消"].exists)
     }
 
@@ -408,7 +446,11 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(returns.waitForExistence(timeout: 6))
         XCTAssertEqual(returns.label, "1")
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
-        XCTAssertFalse(finish.exists || app.staticTexts["fixture.events"].exists)
+        XCTAssertTrue(finish.waitForExistence(timeout: 3))
+        XCTAssertEqual(finish.label, "弹出键盘")
+        XCTAssertTrue(app.buttons["desktop.foldKeys"].firstMatch.isHittable)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
         XCTAssertFalse(app.staticTexts["fixture.directAccepted"].exists)
     }
 
@@ -451,6 +493,28 @@ final class TouchUITests: XCTestCase {
         above.press(forDuration: 0.05, thenDragTo: above.withOffset(CGVector(dx: 50, dy: 35)))
         XCTAssertTrue(app.staticTexts["fixture.events"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(finish.isHittable)
+    }
+
+    @MainActor
+    func testTabletDesktopDragCueOncePerGesture() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--ios15-layout", "--tablet-keys"]
+        app.launch()
+        XCTAssertTrue(app.buttons["工具栏"].firstMatch.waitForExistence(timeout: 8))
+        let badge = app.staticTexts["fixture.dragBadge"].firstMatch
+        let finger = app.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: 0.5))
+        finger.press(forDuration: 0.50)
+        XCTAssertFalse(badge.exists)
+        let destination = finger.withOffset(CGVector(dx: 148, dy: 36))
+        finger.press(forDuration: 0.45, thenDragTo: destination)
+        XCTAssertTrue(badge.waitForExistence(timeout: 2))
+        XCTAssertEqual(badge.label, "1/1")
+        destination.press(forDuration: 0.45, thenDragTo: finger)
+        XCTAssertEqual(badge.label, "2/2")
+        finger.tap()
+        XCTAssertEqual(badge.label, "2/2")
     }
 
     @MainActor
@@ -529,9 +593,12 @@ final class TouchUITests: XCTestCase {
         editor.tap()
         XCTAssertTrue(app.buttons["chord.save"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["Windows"].firstMatch.isSelected)
+        app.buttons["chord.add"].firstMatch.tap()
         app.buttons["chord.key.59"].firstMatch.tap()
         app.buttons["字母"].firstMatch.tap()
         app.buttons["chord.key.8"].firstMatch.tap()
+        app.buttons["chord.done"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["chord.item"].firstMatch.waitForExistence(timeout: 4))
         app.buttons["chord.save"].firstMatch.tap()
         let copy = app.buttons["desktop.savedKey"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 4))
@@ -567,26 +634,38 @@ final class TouchUITests: XCTestCase {
         XCTAssertFalse(app.buttons["desktop.disconnect"].exists)
         let start = signal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 120, dy: 155)))
-        XCTAssertGreaterThan(signal.frame.minX, 80)
+        // The nearest edge is the left edge. A vertical displacement remains.
+        XCTAssertLessThan(signal.frame.minX, 34)
         XCTAssertGreaterThan(signal.frame.minY, 90)
         let sessions = app.buttons["desktop.sessions"].firstMatch
         XCTAssertTrue(sessions.isHittable)
         let second = sessions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        second.press(forDuration: 0.15, thenDragTo: second.withOffset(CGVector(dx: 112, dy: 60)))
+        second.press(forDuration: 0.15, thenDragTo: second.withOffset(CGVector(dx: 226, dy: -86)))
         XCTAssertGreaterThan(signal.frame.minX, 180)
+        XCTAssertLessThan(signal.frame.minY, 55)
         XCTAssertEqual(sessions.frame.minX, signal.frame.maxX, accuracy: 1)
+        let top = signal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        top.press(forDuration: 0.16, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.90)))
+        XCTAssertGreaterThan(signal.frame.minY, app.frame.height - 125)
+        XCTAssertLessThan(sessions.frame.maxX, bar.frame.minX)
+        XCTAssertFalse(app.staticTexts["fixture.dragBadge"].exists)
         XCTAssertFalse(app.buttons["sessions.add"].exists || app.staticTexts["TCP 往返"].exists)
         let center = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.press(forDuration: 0.15, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -168)))
         XCTAssertLessThan(bar.frame.midY, app.frame.midY - 80)
         XCTAssertFalse(pointer.exists || quick.exists)
         signal.tap()
-        let done = app.buttons["完成"].firstMatch
+        let done = app.buttons["关闭连接状态"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["TCP 往返"].exists)
         XCTAssertTrue(app.staticTexts["下载"].exists)
         XCTAssertTrue(app.staticTexts["接收帧率"].exists)
         XCTAssertFalse(app.buttons["desktop.signalPicture"].exists)
+        let diagnostics = app.buttons["desktop.toggleDiagnostics"].firstMatch
+        XCTAssertTrue(diagnostics.isHittable)
+        diagnostics.tap()
+        XCTAssertTrue(diagnostics.label.contains("收起诊断"))
+        XCTAssertFalse(app.buttons["调整画面上限"].exists)
         XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
         done.tap()
         bar.tap()
@@ -596,9 +675,8 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(quick.isHittable && mouse.isHittable && picture.isHittable)
         XCTAssertLessThanOrEqual(picture.frame.maxY, mouse.frame.minY + 1)
         XCTAssertLessThanOrEqual(mouse.frame.maxY, quick.frame.minY + 1)
-        let rotate = app.buttons["desktop.rotate"].firstMatch
-        XCTAssertLessThanOrEqual(quick.frame.maxY, rotate.frame.minY + 1)
-        XCTAssertLessThanOrEqual(rotate.frame.maxY, bar.frame.minY)
+        XCTAssertFalse(app.buttons["desktop.rotate"].exists)
+        XCTAssertLessThanOrEqual(quick.frame.maxY, bar.frame.minY + 1)
         let exit = app.buttons["desktop.disconnect"].firstMatch
         XCTAssertTrue(exit.isHittable)
         XCTAssertGreaterThanOrEqual(picture.frame.minY - exit.frame.maxY, 16)
@@ -752,6 +830,9 @@ final class TouchUITests: XCTestCase {
         }
         checkTarget(add)
         add.tap()
+        let invitation = app.buttons["setup.invitation"].firstMatch
+        checkTarget(invitation)
+        invitation.tap()
         let link = app.secureTextFields["setup.link"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["setup.scan"].firstMatch.exists)
@@ -773,9 +854,25 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["取消二维码"].firstMatch.exists)
         let route = app.switches["connection.preferDirect"].firstMatch
         let pin = app.buttons["connection.pinHost"].firstMatch
+        func openOptions() {
+            if tablet {
+                app.buttons["names.more"].firstMatch.tap()
+                app.buttons["connection.network"].firstMatch.tap()
+            }
+            XCTAssertTrue(route.waitForExistence(timeout: 3))
+        }
+        func closeOptions() {
+            if tablet {
+                let back = app.buttons["connection.back"].firstMatch
+                back.tap()
+                back.tap()
+            }
+        }
+        openOptions()
         XCTAssertEqual(route.value as? String, "0")
         route.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         XCTAssertEqual(route.value as? String, "1")
+        closeOptions()
         checkTarget(pin)
         if add.exists { XCTAssertFalse(pin.frame.insetBy(dx: 1, dy: 1).intersects(add.frame)) }
         if pin.label != "取消固定" { pin.tap() }
@@ -798,7 +895,9 @@ final class TouchUITests: XCTestCase {
         }
         XCTAssertTrue(host.waitForExistence(timeout: 8))
         XCTAssertEqual(tablet ? host.label : host.value as? String, "127.0.0.1")
+        openOptions()
         XCTAssertEqual(route.value as? String, "0")
+        closeOptions()
         XCTAssertFalse(app.buttons["取消二维码"].firstMatch.exists)
         XCTAssertEqual(pin.label, "取消固定")
         pin.tap()
@@ -1324,8 +1423,12 @@ final class TouchUITests: XCTestCase {
         let show = app.switches["settings.showHardware"].firstMatch
         XCTAssertTrue(show.waitForExistence(timeout: 4))
         XCTAssertEqual(show.value as? String, "0")
-        show.tap()
-        XCTAssertEqual(show.value as? String, "1")
+        // Form exposes the whole row as a switch. Hit the trailing switch itself.
+        show.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -26, dy: 0)).tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            show.value as? String == "1"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 3), .completed)
         app.terminate()
         app.launchArguments = ["--rates", "--tablet-keys"]
         app.launch()
@@ -1364,6 +1467,8 @@ final class TouchUITests: XCTestCase {
         app.buttons["desktop.zoom"].firstMatch.tap()
         area.tap()
         area.press(forDuration: 0.30, thenDragTo: area.withOffset(CGVector(dx: 69, dy: 24)))
+        let badge = app.staticTexts["fixture.dragBadge"].firstMatch
+        XCTAssertFalse(badge.exists)
         XCTAssertFalse(events.exists)
         app.buttons["desktop.zoomReset"].firstMatch.tap()
         XCTAssertTrue(mode.waitForExistence(timeout: 3))
@@ -1375,6 +1480,8 @@ final class TouchUITests: XCTestCase {
         XCTAssertEqual(events.label, "2")
         area.press(forDuration: 0.30, thenDragTo: area.withOffset(CGVector(dx: 68, dy: 27)))
         XCTAssertGreaterThanOrEqual(Int(events.label) ?? 0, 5)
+        XCTAssertTrue(badge.waitForExistence(timeout: 3))
+        XCTAssertEqual(badge.label, "1/1")
     }
 
     @MainActor
@@ -1416,8 +1523,12 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(cues.waitForExistence(timeout: 2))
         XCTAssertEqual(cues.label, "1")
         XCTAssertEqual(events.label, "2")
+        let badge = app.staticTexts["fixture.dragBadge"].firstMatch
+        XCTAssertFalse(badge.exists)
         finger.press(forDuration: 0.32, thenDragTo: finger.withOffset(CGVector(dx: 90, dy: 0)))
         XCTAssertEqual(cues.label, "2")
+        XCTAssertTrue(badge.waitForExistence(timeout: 3))
+        XCTAssertEqual(badge.label, "1/1")
         XCTAssertGreaterThanOrEqual(Int(events.label) ?? 0, 5)
         exit.tap()
         XCTAssertTrue(mode.waitForExistence(timeout: 3))
@@ -1443,6 +1554,11 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(cues.waitForExistence(timeout: 2))
         XCTAssertEqual(cues.label, "1")
         XCTAssertFalse(app.staticTexts["fixture.events"].exists)
+        let badge = app.staticTexts["fixture.dragBadge"].firstMatch
+        XCTAssertFalse(badge.exists)
+        finger.press(forDuration: 0.70, thenDragTo: finger.withOffset(CGVector(dx: 90, dy: 0)))
+        XCTAssertTrue(badge.waitForExistence(timeout: 2))
+        XCTAssertEqual(badge.label, "1/1")
         close.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 3))
     }
@@ -1546,6 +1662,9 @@ final class TouchUITests: XCTestCase {
         point(0.2, 0.5).press(forDuration: 0.12, thenDragTo: point(0.8, 0.5),
                               withVelocity: .slow, thenHoldForDuration: 0.1)
         waitFor { contacts.label == "D3 U2 C1 M0" }
+        let badge = app.staticTexts["fixture.dragBadge"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 3))
+        XCTAssertEqual(badge.label, "1/1")
         surface.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
         XCTAssertEqual(contacts.label, "D3 U2 C1 M0")
         point(0.5, 0.5, portrait: true).tap()
@@ -1572,11 +1691,15 @@ final class TouchUITests: XCTestCase {
         XCTAssertEqual(summary.label, "D1 U1 W0 drag0 move0")
         desktop.twoFingerTap()
         XCTAssertEqual(summary.label, "D1 U1 W0 drag0 move0")
+        let badge = app.staticTexts["fixture.dragBadge"].firstMatch
+        XCTAssertFalse(badge.exists)
         for surface in [desktop, pad] {
             let left = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.5))
             let right = surface.coordinate(withNormalizedOffset: CGVector(dx: 0.76, dy: 0.5))
             left.press(forDuration: 0.12, thenDragTo: right)
         }
         XCTAssertEqual(summary.label, "D2 U2 W0 drag1 move1")
+        XCTAssertTrue(badge.waitForExistence(timeout: 2))
+        XCTAssertEqual(badge.label, "1/1")
     }
 }

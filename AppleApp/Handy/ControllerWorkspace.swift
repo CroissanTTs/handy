@@ -151,6 +151,11 @@ final class ControllerWorkspace: ObservableObject {
     private func activate(_ page: Page) {
         guard page.id != current.id else { return }
         let old = current
+        // Bound retained desktop pixels to the returning page and the page
+        // being parked. Other tabs keep only the session and local viewport.
+        for tab in tabs where tab.id != page.id && tab.id != old.id {
+            tab.remote.discardPicture()
+        }
         old.remote.selectPage(false)
         if !old.remote.busy {
             if let previous = detachedForm, previous.id != old.id {

@@ -203,6 +203,7 @@ final class Remote: ObservableObject {
         didSet {
             if PCDestination.validated(oldValue) != PCDestination.validated(address) {
                 preferDirect = false
+                retirePresentation()
                 retryPairing = nil
                 clearOccupancy()
                 invitation = nil
@@ -384,11 +385,17 @@ final class Remote: ObservableObject {
     var canKeepTab: Bool { busy && session != nil && !fileIntent && check == nil }
 
     func selectPage(_ selected: Bool) {
+        #if os(iOS)
+        if !selected { rememberDock(); stopMirroring() }
+        #endif
         selectedPage = selected
         updateDisplayActivity()
     }
 
     func setObscured(_ value: Bool) {
+        #if os(iOS)
+        if value { stopMirroring() }
+        #endif
         obscured = value
         updateDisplayActivity()
     }
@@ -407,6 +414,9 @@ final class Remote: ObservableObject {
         } else {
             session?.enterForeground()
             resumeVerifiedSession()
+            #if os(iOS)
+            restorePresentation()
+            #endif
         }
     }
 
@@ -422,8 +432,56 @@ final class Remote: ObservableObject {
         updateDisplayActivity()
         if active { refreshSavedHosts() }
     }
-    #else
+    #endif
+
+    /// One reference to the last decoded picture of this paired
+    /// desktop. It is never a live frame, an input target, or saved to disk.
+    struct PausedPicture {
+        let image: CGImage
+        let zoom: DesktopZoom
+    }
+    @Published private(set) var pausedPicture: PausedPicture?
+
+    private func retainPicture() {
+        guard pausedPicture == nil, let frame, ready, busy,
+              savesBinding, activePin != nil, mode.displays, target == address,
+              fileTarget == nil, certificateChange == nil else { return }
+        pausedPicture = PausedPicture(image: frame.image, zoom: desktopZoom)
+    }
+
+    func discardPicture() {
+        if pausedPicture != nil { pausedPicture = nil }
+    }
+
+    private func retirePresentation() {
+        discardPicture()
+        #if os(iOS)
+        pendingDock = nil
+        stopMirroring()
+        #endif
+    }
+
+    #if os(iOS)
     private var foreground = false
+    private var pendingDock: KeyboardDock?
+
+    private func rememberDock() {
+        guard foreground, selectedPage, savesBinding, mode == .desktop, ready else { return }
+        switch keyboardDock {
+        case .computer, .bar, .collapsed: pendingDock = keyboardDock
+        case .editing: pendingDock = .bar
+        case .hidden: if typingDirectly { pendingDock = .bar }
+        }
+    }
+
+    private func restorePresentation() {
+        guard foreground, currentTarget, ready, !waitingForDisplay else { return }
+        if let dock = pendingDock, canInput {
+            pendingDock = nil
+            if keyboardDock == .hidden, mode == .desktop, savesBinding { keyboardDock = dock }
+        }
+        reconcileClipboard()
+    }
 
     func sceneChanged(_ phase: ScenePhase) {
         sceneActivity(phase == .active)
@@ -443,14 +501,18 @@ final class Remote: ObservableObject {
     }
 
     func sceneActivity(_ active: Bool) {
+        if !active { rememberDock() }
         foreground = active
         if active {
             refreshSavedHosts()
             if !backgrounded {
                 finishApproval()
                 resumeVerifiedSession()
+                restorePresentation()
             }
-        } else { releaseInputs() }
+        } else {
+            releaseInputs()
+        }
     }
     #endif
     var waitingForDisplay: Bool { ready && mode.displays && frame == nil }
@@ -745,16 +807,20 @@ final class Remote: ObservableObject {
         #endif
     }
 
-    #if os(iOS)
-    /// A numeric destination exercises the paired-device fallback used on
-    /// tablet rows. Never look up an identity or open a connection in a fixture.
+    /// Use only a synthetic numeric address and an isolated preference domain.
+    /// Never look up an identity or open a connection in a fixture.
     func attachPairedFixture(_ sink: any DesktopInputLink, host: String, pin: String) {
         precondition(preferences !== UserDefaults.standard && host.hasPrefix("192.0.2."))
         address = host
         target = address
         session = sink
         activePin = pin
+        busy = true
+        beginTimeline()
+        preparePicture(pin: pin)
+        #if os(iOS)
         sceneActivity(true)
+        #endif
     }
 
     func fixtureEvent(_ event: PCEvent) {
@@ -763,20 +829,23 @@ final class Remote: ObservableObject {
         accept(event)
     }
     #endif
-    #endif
     private var check: PCHelloCheck?
     private var pairingKey: Curve25519.Signing.PrivateKey?
     private var target: String?
     private var activePin: String?
+    private var baseStrategy: PCStrategy?
+    private var pendingResolution: PCDisplayResolution?
+    private var hostAdjustedResolution = false
+    @Published private(set) var savedResolution = PCDisplayResolution.original
+    private(set) var refreshLimit = PCRefreshLimit.automatic
     private var activePublicKey: Data?
     private var connectionID = UUID()
     private var began: TimeInterval = 0
     private var retryNumber: String?
-    // Only the current recovery interval may keep local zoom. Do not hold a
-    // bitmap while disconnected or transfer the crop to another host or size.
+    // Restore the local crop only for the same target and source geometry.
+    // The optional still is isolated from the live frame and input path.
     private var recoveryViewport: (width: Int, height: Int, zoom: DesktopZoom)?
-    // Do not retain a bitmap for a paused display. Restore the local crop
-    // only for the same connection and an unchanged source geometry.
+    // Memory pressure may release the still independently of the crop.
     private var parkedViewport: (width: Int, height: Int, zoom: DesktopZoom)?
     private let store: ClientDeviceStore.Type
     #if HANDY_ENTRY_CHECK && targetEnvironment(simulator)
@@ -830,7 +899,7 @@ final class Remote: ObservableObject {
         let page = Remote(store: store, preferences: preferences, port: port, limits: limits)
         page.mode = mode
         #if os(macOS)
-        page.strategy = strategy
+        page.strategy = baseStrategy ?? strategy
         page.displayRate = displayRate
         page.autoReconnect = autoReconnect
         #endif
@@ -1184,6 +1253,7 @@ final class Remote: ObservableObject {
         pairingKey = pair ? identity : nil
         var validate: (() -> Bool)?
         if savesBinding, !pair, !fileIntent, let pin {
+            preparePicture(pin: pin)
             validate = { [weak self, store] in
                 guard let self, self.connectionID == id, self.selectedHost == host,
                       self.target == host, self.savesBinding, self.activePin == pin else { return false }
@@ -1197,7 +1267,7 @@ final class Remote: ObservableObject {
         let link = PCConnection(host: host, port: port, pin: pin, identity: identity, mode: mode, pair: pair,
                                 guestPair: usesVisitorName,
                                 strategy: strategy, rate: displayRate, preference: activePreference,
-                                split: !isTemporary, deviceKind: pair || !savesBinding ? nil : LocalArtwork.kind,
+                                split: !isTemporary, refresh: refreshLimit, deviceKind: pair || !savesBinding ? nil : LocalArtwork.kind,
                                 knownV3Hints: pin != nil && pin == knownHintHost,
                                 deviceNames: pair || !savesBinding ? nil : deviceNames, validateBinding: validate,
                                 autoReconnect: savesBinding && autoReconnect, limits: limits, progress: { [weak self] step in
@@ -1208,6 +1278,7 @@ final class Remote: ObservableObject {
                   self.activePin == change.saved else { return }
             // A QR constraint is not a saved binding. Never present it as a prior device identity.
             if !qrOnly {
+                self.discardPicture()
                 self.refreshIllustrations(updating: (host, nil))
                 self.certificateChange = change
             }
@@ -1252,10 +1323,19 @@ final class Remote: ObservableObject {
             status = "被控电脑已批准，正在核对本机身份"
             finishApproval()
         case .controlsReady: becameReady()
-        case .waitingForInput(let waiting): waitingForInput = waiting
+        case .waitingForInput(let waiting):
+            waitingForInput = waiting
+            if !waiting {
+                applySavedResolution()
+                #if os(iOS)
+                restorePresentation()
+                #endif
+            }
         case .features(let value):
             #if os(iOS)
+            if !value.clipboard || !value.macOS { stopMirroring() }
             if !value.clipboard { cancelPaste() }
+            if !value.input { pendingDock = nil }
             #endif
             if !value.input {
                 releaseInputs()
@@ -1264,8 +1344,19 @@ final class Remote: ObservableObject {
                 #endif
             }
             features = value
-        case .metrics(let value): metrics = value
+            if value.macOS { pendingResolution = nil }
+            applySavedResolution()
+            #if os(iOS)
+            if ready { restorePresentation() }
+            #endif
+        case .metrics(let value):
+            metrics = value
+            if value.reportedResolution?.reason == .local {
+                hostAdjustedResolution = true
+                pendingResolution = nil
+            }
         case .displayPending:
+            if backgrounded { retainPicture() }
             if backgrounded, let frame, desktopZoom.scale > 1, !adjustingZoom {
                 parkedViewport = (frame.image.width, frame.image.height, desktopZoom)
             }
@@ -1273,6 +1364,10 @@ final class Remote: ObservableObject {
             releaseInputs()
             frame = nil
         case .frame(let picture):
+            #if os(iOS)
+            let first = frame == nil || !ready
+            #endif
+            discardPicture()
             frame = picture
             if let view = parkedViewport {
                 parkedViewport = nil
@@ -1281,7 +1376,16 @@ final class Remote: ObservableObject {
                 }
             }
             becameReady()
+            if pendingResolution != nil { applySavedResolution() }
+            #if os(iOS)
+            if first && retryNumber == nil { restorePresentation() }
+            #endif
         case .reconnecting(let attempt, let limit, let reason):
+            #if os(iOS)
+            rememberDock()
+            #endif
+            retainPicture()
+            if !hostAdjustedResolution, savedResolution != .original { pendingResolution = savedResolution }
             if let frame, desktopZoom.scale > 1, mode.displays, !adjustingZoom {
                 recoveryViewport = (frame.image.width, frame.image.height, desktopZoom)
             }
@@ -1306,6 +1410,9 @@ final class Remote: ObservableObject {
             recovery = report
             status = "连接已恢复"
             resumeVerifiedSession()
+            #if os(iOS)
+            restorePresentation()
+            #endif
         case .closed(let reason):
             if pending == nil {
                 let change = certificateChange
@@ -1395,7 +1502,11 @@ final class Remote: ObservableObject {
         refreshSavedHosts()
         do {
             invitation = nil
+            let previous = picturePin(host)
             try store.forget(host)
+            if let previous, !devices.contains(where: { $0 != host && picturePin($0) == previous }) {
+                PCPicturePreference().save(previous, in: preferences)
+            }
             retryPairing = nil
             if let deviceNames { Task { try? await deviceNames.forgot(host) } }
             refreshIllustrations(updating: (host, nil))
@@ -1417,6 +1528,13 @@ final class Remote: ObservableObject {
 
     func disconnect(_ reason: String = "已断开") {
         clearOccupancy()
+        retirePresentation()
+        if let baseStrategy { strategy = baseStrategy }
+        baseStrategy = nil
+        refreshLimit = .automatic
+        savedResolution = .original
+        pendingResolution = nil
+        hostAdjustedResolution = false
         #if os(iOS)
         cancelPaste()
         if busy { restoreDisplayDefaults() }
@@ -1521,9 +1639,64 @@ final class Remote: ObservableObject {
         canChangeDisplayRate && features?.canChangeStrategy == true && metrics?.videoFallback != true
     }
 
+    struct PictureSelection: Identifiable {
+        let host: String
+        fileprivate let pin: String
+        let windows: Bool
+        let value: PCPicturePreference
+        var id: String { host }
+    }
+
+    // Consult Keychain on explicit open/save only. A name or reused IP
+    // cannot select another computer's saved preferences.
+    private func picturePin(_ host: String) -> String? {
+        guard devices.contains(host), certificateChange == nil else { return nil }
+        if store == Devices.self {
+            guard preferences === UserDefaults.standard else { return nil }
+            return try? Devices.quietPin(host)
+        }
+        return try? store.pin(host)
+    }
+
+    func pictureSelection(for host: String) -> PictureSelection? {
+        guard let pin = picturePin(host) else { return nil }
+        return PictureSelection(host: host, pin: pin,
+                                windows: lastIllustration(host)?.kind.isWindowsComputer == true,
+                                value: PCPicturePreference.load(pin, from: preferences))
+    }
+
+    func savePicture(_ value: PCPicturePreference, for selection: PictureSelection) -> Bool {
+        guard picturePin(selection.host) == selection.pin,
+              PCPicturePreference.load(selection.pin, from: preferences) == selection.value,
+              value.resolution == selection.value.resolution || value.resolution == .original || selection.windows else { return false }
+        return value.save(selection.pin, in: preferences)
+    }
+
+    private func preparePicture(pin: String) {
+        guard savesBinding, mode.displays else { return }
+        let picture = PCPicturePreference.load(pin, from: preferences)
+        refreshLimit = picture.refresh
+        if let override = picture.strategy {
+            baseStrategy = strategy
+            strategy = override
+        }
+        guard mode == .desktop else { return }
+        savedResolution = picture.resolution
+        pendingResolution = picture.resolution == .original ? nil : picture.resolution
+    }
+
+    private func applySavedResolution() {
+        guard let value = pendingResolution, activePin != nil, retryNumber == nil,
+              !hostAdjustedResolution, canChangeDisplayResolution else { return }
+        // At most once per authenticated desktop, never on each foreground
+        // transition. An unsupported choice or a local override wins.
+        pendingResolution = nil
+        if metrics?.requestedResolution != value { _ = session?.requestDisplayResolution(value) }
+    }
+
     var canChangeDisplayResolution: Bool {
         canChangeDisplayRate && savesBinding && mode == .desktop && acceptsInput &&
-            features?.canChangeResolution == true && metrics?.reportedResolution?.reason != .local
+            features?.canChangeResolution == true && !hostAdjustedResolution && metrics?.reportedResolution?.reason != .local
     }
 
     @discardableResult
@@ -1531,7 +1704,17 @@ final class Remote: ObservableObject {
         guard generation == inputGeneration, canChangeDisplayResolution,
               (metrics?.requestedResolution ?? .original) != value else { return false }
         releaseInputs()
-        return session?.requestDisplayResolution(value) == true
+        guard session?.requestDisplayResolution(value) == true else { return false }
+        pendingResolution = nil
+        if savedResolution != .original { rememberResolution(value) }
+        return true
+    }
+
+    private func rememberResolution(_ value: PCDisplayResolution) {
+        guard savesBinding, let pin = activePin, target == address else { return }
+        var picture = PCPicturePreference.load(pin, from: preferences)
+        picture.resolution = value
+        if picture.save(pin, in: preferences) { savedResolution = value }
     }
 
     @discardableResult
@@ -1577,10 +1760,84 @@ final class Remote: ObservableObject {
     private var pasteTask: Task<Void, Never>?
     private var pasteDismissal: Task<Void, Never>?
     private var pasteID = UUID()
+    private static weak var mirroringDesktop: Remote?
+    private var clipboardRevision: Int?
+    private var queuedChange: Task<Void, Never>?
+    private var writingRevision: Int?
+    private var pasteAfterSync = false
     #if HANDY_ENTRY_CHECK
+    var testSyncPending: Bool { writingRevision != nil }
+    var testClipboardRevision: (() -> Int)?
     var testClipboardRead: (() -> String?)?
     var testClipboardWrite: ((PCClipboardValue) async throws -> Void)?
     #endif
+
+    private var clipboardEnabled: Bool {
+        preferences.object(forKey: "mobile.macClipboard") as? Bool ?? true
+    }
+
+    private var localRevision: Int? {
+        #if HANDY_ENTRY_CHECK
+        // A test must supply its own board. Never consult the developer's.
+        return testClipboardRevision?()
+        #else
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+        return UIPasteboard.general.changeCount
+        #endif
+    }
+
+    private var mayMirror: Bool {
+        busy && savesBinding && activePin != nil && features?.macOS == true &&
+            features?.clipboard == true && clipboardEnabled && pasteAllowed(inputGeneration)
+    }
+
+    private func stopMirroring() {
+        if Self.mirroringDesktop === self { Self.mirroringDesktop = nil }
+        clipboardRevision = nil
+        queuedChange?.cancel()
+        queuedChange = nil
+        if writingRevision != nil { cancelPaste() }
+    }
+
+    /// Track only changes after the first usable frame. Switching computers
+    /// establishes a new baseline. Inactive scenes keep the counter, never text.
+    private func reconcileClipboard() {
+        guard mayMirror else { return }
+        if Self.mirroringDesktop !== self {
+            Self.mirroringDesktop?.stopMirroring()
+            Self.mirroringDesktop = self
+            clipboardRevision = localRevision
+        } else {
+            clipboardChanged()
+        }
+    }
+
+    func clipboardPreferenceChanged() {
+        stopMirroring()
+        if clipboardEnabled { reconcileClipboard() }
+    }
+
+    func clipboardChanged() {
+        guard Self.mirroringDesktop === self, mayMirror, let revision = localRevision,
+              let prior = clipboardRevision, revision != prior, pasteTask == nil else { return }
+        queuedChange?.cancel()
+        queuedChange = Task { [weak self] in
+            // UIPasteboard may batch changes at the end of the current run loop.
+            do { try await Task.sleep(nanoseconds: 90_000_000) } catch { return }
+            guard let self, Self.mirroringDesktop === self, self.mayMirror,
+                  self.pasteTask == nil, self.clipboardRevision == prior,
+                  self.localRevision == revision else { return }
+            self.clipboardRevision = revision
+            #if HANDY_ENTRY_CHECK
+            let text = self.testClipboardRead?()
+            #else
+            let text = DeviceClipboard.newText(at: revision)
+            #endif
+            guard let text, !text.isEmpty, let value = try? PCClipboardValue(text: text),
+                  self.mayMirror, self.localRevision == revision else { return }
+            self.submitPaste(value, generation: self.inputGeneration, revision: revision)
+        }
+    }
 
     private func pasteStatus(_ message: String?) {
         pasteDismissal?.cancel()
@@ -1593,6 +1850,10 @@ final class Remote: ObservableObject {
     }
 
     private func cancelPaste() {
+        queuedChange?.cancel()
+        queuedChange = nil
+        writingRevision = nil
+        pasteAfterSync = false
         pasteID = UUID()
         pasteTask?.cancel()
         pasteTask = nil
@@ -1604,12 +1865,16 @@ final class Remote: ObservableObject {
             actionToken == nil && (normalControls || typingDirectly)
     }
 
-    /// Only called for an explicit Paste action. Never read on connect, copy,
-    /// activation, polling or a stale callback. No clipboard text goes in UI state.
+    /// Explicit paste can join a pending write of the same clipboard revision.
+    /// An automatic foreground sync never generates a keystroke by itself.
     @discardableResult
     func pasteLocal(generation: UUID, read: (() -> String?)? = nil) -> Bool {
         guard pasteAllowed(generation) else { return false }
         guard pasteTask == nil else {
+            if read == nil, let writingRevision, writingRevision == localRevision, mayMirror, !pasteAfterSync {
+                pasteAfterSync = true
+                return true
+            }
             pasteStatus("上一条粘贴还在等待确认")
             return false
         }
@@ -1634,11 +1899,22 @@ final class Remote: ObservableObject {
         let value: PCClipboardValue
         do { value = try PCClipboardValue(text: text) }
         catch { pasteStatus(PCClipboardError.content.localizedDescription); return false }
+        if Self.mirroringDesktop === self && read == nil { clipboardRevision = localRevision }
+        submitPaste(value, generation: generation, revision: nil)
+        return true
+    }
+
+    private func submitPaste(_ value: PCClipboardValue, generation: UUID, revision: Int?) {
         let operation = UUID(), connection = connectionID
+        writingRevision = revision
+        pasteAfterSync = revision == nil
         let mac = features?.macOS == true
         pasteID = operation
         let current: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
+            if let revision {
+                guard Self.mirroringDesktop === self, self.mayMirror, self.localRevision == revision else { return false }
+            }
             return self.connectionID == connection && self.pasteID == operation &&
                 self.pasteAllowed(generation) && self.savesBinding &&
                 self.features?.clipboard == true && self.features?.macOS == mac
@@ -1646,7 +1922,14 @@ final class Remote: ObservableObject {
         pasteStatus(nil)
         pasteTask = Task { [weak self] in
             guard let self else { return }
-            defer { if self.pasteID == operation { self.pasteTask = nil } }
+            defer {
+                if self.pasteID == operation {
+                    self.pasteTask = nil
+                    self.writingRevision = nil
+                    self.pasteAfterSync = false
+                    self.clipboardChanged()
+                }
+            }
             guard !Task.isCancelled, current() else { return }
             do {
                 #if HANDY_ENTRY_CHECK
@@ -1657,13 +1940,14 @@ final class Remote: ObservableObject {
                 #endif
                 guard !Task.isCancelled, current(), let session = self.session else { return }
                 self.pasteStatus(nil)
-                PCKeys.chord(RemoteEditingKey.paste.codes(mac: mac)).forEach(session.input)
+                if self.pasteAfterSync {
+                    PCKeys.chord(RemoteEditingKey.paste.codes(mac: mac)).forEach(session.input)
+                }
             } catch {
                 guard !Task.isCancelled, current() else { return }
                 self.pasteStatus((error as? PCClipboardError)?.localizedDescription ?? "未确认剪贴板写入，已停止粘贴")
             }
         }
-        return true
     }
 
     private func writePaste(_ value: PCClipboardValue, current: @escaping @MainActor () -> Bool) async throws {
@@ -1990,6 +2274,7 @@ final class Remote: ObservableObject {
     // and receiving fresh controls or a new frame. Old callbacks were retired
     // by releaseInputs(). Never resume a guest, a lab trial or a stale route.
     private func resumeVerifiedSession() {
+        defer { applySavedResolution() }
         guard !backgrounded, savesBinding, inputPaused, ready, target == address,
               activePreference == preference, session != nil else { return }
         #if os(iOS)
@@ -2003,6 +2288,7 @@ final class Remote: ObservableObject {
         guard needsResume, foreground, fileTarget == nil else { return }
         session?.resumeInput()
         inputPaused = false
+        applySavedResolution()
     }
 
     func chord(_ keys: [Int]) {

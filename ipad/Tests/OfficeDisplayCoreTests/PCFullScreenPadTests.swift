@@ -6,6 +6,28 @@ final class PCFullScreenPadTests: XCTestCase {
     private let a = CGPoint(x: 7, y: 9), b = CGPoint(x: 109, y: 9)
     private let moved = CGPoint(x: 27, y: 8)
 
+    func testDragFeedbackOnlyTracksAPressedDragUntilReleaseOrCancellation() {
+        for cancel in [false, true] {
+            var pad = PCFullScreenPad(bounds: bounds)
+            _ = pad.sample([a], at: 0)
+            XCTAssertTrue(pad.takeHoldFeedback(at: 0.6))
+            XCTAssertFalse(pad.isDragging)
+            XCTAssertTrue(pad.sample([moved], at: 0.7).contains(.button(1, true)))
+            XCTAssertTrue(pad.isDragging)
+            let events = cancel ? pad.cancel() : pad.sample([moved], at: 0.8, ending: true)
+            XCTAssertEqual(events.last, .button(1, false))
+            XCTAssertFalse(pad.isDragging)
+            XCTAssertTrue(pad.cancel().isEmpty)
+        }
+        var direct = PCTouchGesture(surface: .desktop(width: 390, height: 550, stretch: false), bounds: bounds)
+        _ = direct.sample([a])
+        XCTAssertFalse(direct.isDragging)
+        _ = direct.sample([moved])
+        XCTAssertTrue(direct.isDragging)
+        _ = direct.sample([moved, b])
+        XCTAssertFalse(direct.isDragging)
+    }
+
     func testSlowContinuousTravelIsNotAStationaryHoldInEitherDirection() {
         for direction in [-1, 1] {
             for rate in [60, 120] {

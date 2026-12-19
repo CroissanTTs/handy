@@ -166,7 +166,7 @@ struct DeviceNameEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.headline)
             TextField(placeholder, text: value)
-                .textFieldStyle(.roundedBorder).privacySensitive().accessibilityLabel(title)
+                .handyEntryField(colors).privacySensitive().accessibilityLabel(title)
                 .accessibilityIdentifier(identifier)
         }
     }

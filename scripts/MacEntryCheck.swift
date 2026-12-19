@@ -125,11 +125,50 @@ struct MacEntryCheck {
         return dir
     }
 
+    private static func checkLoginItem() throws {
+        var status = MacLoginItem.Status.notRegistered
+        var mutations = [Bool]()
+        var opens = 0
+        var shouldFail = false
+        let item = MacLoginItem(read: { status }, change: { value in
+            mutations.append(value)
+            if shouldFail { throw Failure("simulated denial") }
+            status = value ? .requiresApproval : .notRegistered
+        }, settings: { opens += 1 })
+        item.refresh()
+        item.setEnabled(false)
+        guard mutations.isEmpty && opens == 0 else { throw Failure("Login item changed on its own") }
+        item.setEnabled(true)
+        guard mutations == [true], item.status == .requiresApproval else { throw Failure("Approval not shown") }
+        item.setEnabled(true)
+        guard opens == 1, mutations == [true] else { throw Failure("Repeated login registration") }
+        item.setEnabled(false)
+        guard item.status == .notRegistered else { throw Failure("Could not withdraw login item") }
+        status = .enabled
+        item.refresh()
+        item.setEnabled(true)
+        guard item.status == .enabled, mutations == [true, false] else { throw Failure("Ignored system status") }
+        shouldFail = true
+        item.setEnabled(false)
+        guard item.failed && item.status == .enabled else { throw Failure("False login success") }
+        shouldFail = false
+        item.setEnabled(false)
+        guard !item.failed && item.status == .notRegistered else { throw Failure("Could not clear item") }
+        status = .notFound
+        item.setEnabled(true)
+        guard item.status == .notFound, mutations == [true, false, false, false] else {
+            throw Failure("Unrecognized application registered")
+        }
+        print("Login item state, approval, cancellation, denial and external changes passed (isolated)")
+    }
+
     private static func run() throws {
         guard #available(macOS 14, *) else { throw Failure("Requires macOS 14 or later") }
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        try checkLoginItem()
+        try checkPausedDesktop()
         try checkMobileControls()
         try checkClipboardItem()
         try checkInvitationCode()
@@ -1865,13 +1904,72 @@ struct MacEntryCheck {
         func enterForeground() { changes.append(false) }
         func requestDisplayRate(_ value: PCDisplayRate) -> Bool { false }
         func requestDisplayStrategy(_ value: PCStrategy) -> Bool { false }
-        func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool { false }
+        var sizes: [PCDisplayResolution] = []
+        func requestDisplayResolution(_ value: PCDisplayResolution) -> Bool {
+            sizes.append(value)
+            return true
+        }
         func resumeInput() {}
         func stop() { stops += 1 }
         func input(_ value: PCInput) {
             precondition(inputs != nil, "Unexpected remote input")
             inputs?.append(value)
         }
+    }
+
+    private static func checkPausedDesktop() throws {
+        let suite = "HandyMacRecovery." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite),
+              let image = CGContext(data: nil, width: 120, height: 90, bitsPerComponent: 8, bytesPerRow: 480,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
+        else { throw Failure("Mac recovery fixture") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let frame = PCFrame(sequence: 1, image: image, x: 4, y: 8, visible: true)
+        let caps = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
+        let features = try PCFeatures(platform: "windows", capabilities: caps, splitMode: .desktop)
+        let window = TestWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        let peer = Remote(preferences: defaults), link = WorkspaceLink()
+        peer.controllerWindow = window
+        let pin = String(repeating: "d", count: 64)
+        PCPicturePreference(strategy: .video, resolution: .hd, refresh: .sixty).save(pin, in: defaults)
+        peer.strategy = .office
+        peer.attachPairedFixture(link, host: "192.0.2.42", pin: pin)
+        peer.fixtureEvent(.features(features))
+        guard link.sizes.isEmpty, peer.strategy == .video, peer.newPage().strategy == .office else {
+            throw Failure("Mac profile crossed page or initial display")
+        }
+        peer.fixtureEvent(.frame(frame))
+        guard link.sizes == [.hd], peer.canChangeDisplayResolution else { throw Failure("No Mac resize") }
+        peer.windowActivity(false)
+        peer.fixtureEvent(.displayPending)
+        peer.windowActivity(true)
+        guard peer.pausedPicture?.image === image, peer.waitingForDisplay, peer.frame == nil, !peer.canInput,
+              !peer.changeDisplayResolution(.tablet, generation: peer.inputGeneration) else {
+            throw Failure("Mac still allowed input or disappeared")
+        }
+        peer.fixtureEvent(.frame(frame))
+        guard peer.pausedPicture == nil, peer.canInput, link.sizes == [.hd] else {
+            throw Failure("Mac foreground requested resolution again")
+        }
+        var local = PCMetrics()
+        local.reportedResolution = PCDisplayResult(width: 1580, height: 840, adapted: false, reason: "user_changed")
+        peer.fixtureEvent(.metrics(local))
+        peer.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "测试中断"))
+        guard !peer.ready, !peer.canInput, peer.pausedPicture != nil else { throw Failure("No Mac retry still") }
+        peer.fixtureEvent(.features(features))
+        peer.fixtureEvent(.frame(frame))
+        peer.fixtureEvent(.restored(.init(interruptions: 1, attempts: 1, elapsedMS: 120)))
+        guard peer.pausedPicture == nil, peer.canInput, link.sizes == [.hd] else {
+            throw Failure("Mac changed locally selected size on reconnect")
+        }
+        peer.windowActivity(false)
+        peer.fixtureEvent(.displayPending)
+        peer.disconnect()
+        guard peer.pausedPicture == nil, peer.strategy == .office, peer.refreshLimit == .automatic else {
+            throw Failure("Mac retained picture or profile after disconnect")
+        }
+        print("Mac controller: last frame, resume, resize and local priority passed")
     }
 
     private static func checkSavedShortcuts() throws {

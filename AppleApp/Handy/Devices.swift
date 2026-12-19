@@ -101,6 +101,10 @@ enum Devices {
     }
     #endif
 
+    static func quietPin(_ address: String) throws -> String? {
+        try read("peer-" + address, quiet: true).map { String(decoding: $0, as: UTF8.self) }
+    }
+
     static func pin(_ address: String) throws -> String? {
         try read("peer-" + address).map { String(decoding: $0, as: UTF8.self) }
     }

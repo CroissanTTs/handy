@@ -40,6 +40,8 @@ public enum PCDeviceKind: String, CaseIterable, Sendable {
         }
     }
 
+    public var isWindowsComputer: Bool { platform == "windows" }
+
     var platform: String? {
         switch self {
         case .pc, .tower, .laptop, .aio, .convertible, .winpad, .winmini, .server: return "windows"

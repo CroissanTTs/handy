@@ -33,6 +33,69 @@ extension EnvironmentValues {
 }
 #endif
 
+/// Keep the initial connection separate from both settings and the live
+/// desktop. Only a pairing challenge needs a visible address and code.
+struct MobileConnectionTransition: View {
+    @ObservedObject var remote: Remote
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 20) {
+                    if geo.size.height > 360 {
+                        HandyMark(side: 52).padding(20)
+                            .background(palette.tint, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+                    }
+                    Text(remote.code != nil ? "核对安全码" : remote.fileIntent ? "正在连接文件" :
+                            remote.mode.displays ? "正在连接桌面" : "正在连接电脑")
+                        .font(.title2.bold()).multilineTextAlignment(.center)
+                    if remote.isTemporary || remote.isGuest {
+                        Label("临时连接 · 不保存配对", systemImage: "hourglass").font(.subheadline)
+                    }
+                    if let code = remote.code {
+                        VStack(spacing: 12) {
+                            Text(verbatim: remote.deviceLabel()).font(.headline)
+                            Text(verbatim: remote.address).font(.subheadline.monospaced())
+                                .foregroundStyle(palette.muted)
+                            Text(verbatim: code).font(.largeTitle.monospacedDigit().bold())
+                                .textSelection(.enabled).foregroundStyle(palette.accent)
+                                .accessibilityIdentifier("connection.code")
+                            if remote.mode == .desktop && remote.savesBinding && !remote.fileIntent {
+                                Text("请在被控电脑核对设备和安全码，并确认允许键鼠和文字输入。")
+                                    .font(.callout).foregroundStyle(palette.muted)
+                            }
+                        }
+                        .padding(20).frame(maxWidth: .infinity)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
+                        .privacySensitive().measuredForLayoutCheck("transitionChallenge")
+                    }
+                    HStack(spacing: 10) {
+                        if remote.code == nil { ProgressView().tint(palette.accent) }
+                        Text(remote.connectionNotice).foregroundStyle(palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .font(.callout)
+                    Button { remote.disconnect() } label: {
+                        Text("取消").font(.body.weight(.medium))
+                            .frame(minWidth: 124, minHeight: 48)
+                            .background(palette.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.border)).contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("connection.cancel")
+                    .measuredForLayoutCheck("transitionCancel")
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 440).padding(24)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+        }
+        .foregroundStyle(palette.ink).background(palette.canvas.ignoresSafeArea())
+        .accessibilityIdentifier("connection.progress")
+    }
+}
+
 /// Fit the actual window, including Slide Over and a live keyboard resize.
 struct TabletHomeLayout {
     let window: CGSize
@@ -332,6 +395,41 @@ struct TabletDirectory<Shared: View>: View {
     }
 }
 
+enum TabletDevicePage {
+    case detail, options, network, advanced, remove
+}
+
+struct TabletDeviceAction: View {
+    let title: String
+    let icon: String
+    let id: String
+    var danger = false
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let palette = HandyPalette(scheme: scheme)
+        let color = danger ? palette.warning : palette.accent
+        Button(action: action) {
+            VStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(color).frame(width: 44, height: 44)
+                    .background(danger ? color.opacity(0.10) : palette.tint,
+                                in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                Text(verbatim: title).font(.subheadline.weight(.medium))
+                    .foregroundStyle(danger ? color : palette.ink).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 112)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 17).strokeBorder(palette.border))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier(id).measuredForLayoutCheck(id)
+    }
+}
+
 /// All three actions address the same selected computer. There is no second
 /// device chooser in Files and no mode picker changing the primary action.
 struct TabletDestination<More: View, Status: View>: View {
@@ -344,7 +442,7 @@ struct TabletDestination<More: View, Status: View>: View {
     let control: () -> Void
     @ViewBuilder let more: () -> More
     @ViewBuilder let status: () -> Status
-    @State private var options = false
+    @State var page = TabletDevicePage.detail
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -352,8 +450,14 @@ struct TabletDestination<More: View, Status: View>: View {
             heading
             ScrollView {
                 VStack(spacing: 20) {
-                    if options || remote.certificateChange != nil {
+                    if remote.certificateChange != nil || page == .advanced {
                         status()
+                    } else if page == .options {
+                        deviceOptions
+                    } else if page == .remove {
+                        removePairing
+                    } else if page == .network {
+                        direct
                     } else {
                         identity
                         if !item.row.saved || remote.invitation != nil {
@@ -377,15 +481,15 @@ struct TabletDestination<More: View, Status: View>: View {
                             Button("重新请求授权") { remote.requestPairingAgain() }
                                 .accessibilityIdentifier("connection.renew").frame(minHeight: 44)
                         }
-                        direct
                     }
                 }
-                .frame(maxWidth: 520)
+                .frame(maxWidth: page == .options ? 620 : 520)
                 .padding(.horizontal, layout.margin)
                 .padding(.top, layout.window.height > 740 ? 32 : 8)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)
             }
+            .id(page)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(palette.canvas)
@@ -394,11 +498,15 @@ struct TabletDestination<More: View, Status: View>: View {
 
     private var heading: some View {
         HStack(spacing: 6) {
-            if layout.portrait || options {
+            if layout.portrait || page != .detail {
                 Button {
-                    if options { options = false } else { remote.tabletDetailVisible = false }
+                    switch page {
+                    case .detail: remote.tabletDetailVisible = false
+                    case .options: page = .detail
+                    case .advanced, .network, .remove: page = .options
+                    }
                 } label: {
-                    Label(options ? "返回" : "我的电脑", systemImage: "chevron.left")
+                    Label(page == .detail ? "我的电脑" : "返回", systemImage: "chevron.left")
                         .lineLimit(1).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("connection.back")
@@ -407,29 +515,77 @@ struct TabletDestination<More: View, Status: View>: View {
                 Text("设备详情").font(.headline).foregroundStyle(palette.muted)
             }
             Spacer(minLength: 0)
-            if !options {
+            if page == .detail {
                 Button { remote.togglePreferredHost() } label: {
                     Image(systemName: remote.isPreferred ? "pin.fill" : "pin")
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel(remote.isPreferred ? "取消固定" : "固定这台电脑")
                 .accessibilityIdentifier("connection.pinHost").measuredForLayoutCheck("homePin")
-                Menu {
-                    more()
-                    Button { options = true } label: {
-                        Label("临时邀请与诊断", systemImage: "person.badge.clock")
-                    }
-                    .accessibilityIdentifier("connection.advanced")
-                } label: {
+                Button { page = .options } label: {
                     Image(systemName: "ellipsis.circle").font(.title3)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("names.more").accessibilityLabel("设备选项")
                 .measuredForLayoutCheck("tabletOptions")
+            } else {
+                Text(verbatim: item.title).font(.subheadline.weight(.medium))
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(palette.muted).privacySensitive()
             }
         }
         .buttonStyle(.plain).foregroundStyle(palette.accent)
         .padding(.horizontal, max(12, layout.margin - 6)).padding(.vertical, 12)
+    }
+
+    private var deviceOptions: some View {
+        let available = layout.window.width - (layout.portrait ? 0 : layout.directoryWidth) - 2 * layout.margin
+        let count = type.isAccessibilitySize ? (available < 340 ? 1 : 2) :
+            (available >= 452 ? 4 : available >= 342 ? 3 : 2)
+        return VStack(alignment: .leading, spacing: 22) {
+            Text("设备选项").font(.title2.bold())
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: count), spacing: 12) {
+                more()
+                TabletDeviceAction(title: "连接方式", icon: "network",
+                                   id: "connection.network") { page = .network }
+                TabletDeviceAction(title: "邀请与诊断", icon: "stethoscope", id: "connection.advanced") {
+                    page = .advanced
+                }
+                if item.row.saved {
+                    TabletDeviceAction(title: "重新授权", icon: "checkmark.shield", id: "connection.reauthorize") {
+                        if remote.selectedHost == item.id { remote.connect(renew: true) }
+                    }
+                    TabletDeviceAction(title: "移除配对", icon: "trash", id: "connection.remove", danger: true) {
+                        page = .remove
+                    }
+                }
+            }
+            .measuredForLayoutCheck("tabletOptionsGrid")
+        }
+    }
+
+    private var removePairing: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "trash").font(.title).foregroundStyle(palette.warning)
+                .frame(width: 66, height: 66).background(palette.warning.opacity(0.11), in: Circle())
+            Text("移除这台电脑的配对？").font(.title2.bold())
+            Text(verbatim: item.title).font(.headline).privacySensitive()
+            Text("这会移除本机保存的配对记录。下次连接需要在电脑上重新授权。")
+                .foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+            Button(role: .destructive) {
+                guard remote.selectedHost == item.id, remote.isListed, !remote.busy else { return }
+                page = .detail
+                remote.forget()
+            } label: {
+                Text("确认移除").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(palette.warning)
+                    .background(palette.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+            }
+            .accessibilityIdentifier("connection.confirmRemove").measuredForLayoutCheck("tabletConfirmRemove")
+            Button("取消") { page = .options }.frame(minHeight: 44).foregroundStyle(palette.accent)
+        }
+        .buttonStyle(.plain).multilineTextAlignment(.center)
+        .padding(24).frame(maxWidth: 410)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     private var identity: some View {
@@ -516,7 +672,10 @@ struct TabletDestination<More: View, Status: View>: View {
     }
 
     private var direct: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("连接方式", systemImage: "network").font(.title2.bold())
+            Text(verbatim: item.id).font(.callout.monospacedDigit())
+                .foregroundStyle(palette.muted).privacySensitive().accessibilityIdentifier("connection.host")
             Divider()
             Toggle("优先直连", isOn: $remote.preferDirect)
                 .disabled(!remote.supportsDirect)
@@ -528,9 +687,13 @@ struct TabletDestination<More: View, Status: View>: View {
             } else if remote.preferDirect {
                 Text("仅用于当前电脑，换地址或退出后恢复系统默认。")
                     .font(.caption).foregroundStyle(palette.muted)
+            } else {
+                Text("使用系统网络设置。连接内网电脑时，可优先尝试直连。")
+                    .font(.callout).foregroundStyle(palette.muted)
             }
         }
-        .frame(maxWidth: 440, alignment: .leading)
+        .padding(20).frame(maxWidth: 440, alignment: .leading)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
         .measuredForLayoutCheck("tabletDirect")
     }
 }

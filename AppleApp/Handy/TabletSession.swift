@@ -121,9 +121,9 @@ enum TabletRailPage: String, CaseIterable {
         case .mouse: return 298
         case .picture:
             let choices: CGFloat = remote.canChangeDisplayStrategy && remote.displayRate.rawValue >= 1024 ? 156 : 54
-            let resolution: CGFloat = remote.canChangeDisplayResolution ? 68 : 44
+            let resolution: CGFloat = remote.metrics?.reportedResolution?.reason == .local ? 68 : 44
             return 94 + choices + resolution + (remote.desktopZoom.scale > 1 ? 52 : 0)
-        case .resolution: return 404
+        case .resolution: return 434
         }
     }
 }
@@ -282,13 +282,26 @@ struct TabletRailOptions: View {
                  remote.displayRate.rawValue < 1024 ? "当前使用办公优先" : "在连接前设置画面策略")
                 .foregroundStyle(quiet).frame(minHeight: 44)
         }
-        if remote.canChangeDisplayResolution {
-            row("分辨率", icon: "display", note: resolutionStatus) { select(.resolution) }
-                .accessibilityIdentifier("desktop.resolution").measuredForLayoutCheck("railResolution")
-        } else if let frame = remote.frame {
-            Text(remote.metrics?.reportedResolution?.reason == .local ? "电脑已在本地调整分辨率" :
-                 "接收画面  \(frame.image.width) × \(frame.image.height)")
-                .font(.footnote).foregroundStyle(quiet).frame(minHeight: 34)
+        if let frame = remote.frame {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("接收画面").font(.caption).foregroundStyle(quiet)
+                    Text(verbatim: "\(frame.image.width) × \(frame.image.height)").font(.footnote.monospacedDigit())
+                }
+                Spacer(minLength: 0)
+                if remote.canChangeDisplayResolution {
+                    Button { select(.resolution) } label: {
+                        HStack(spacing: 4) {
+                            Text("调整分辨率").font(.subheadline.weight(.medium))
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.foregroundStyle(accent).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("desktop.resolution").measuredForLayoutCheck("railResolution")
+                }
+            }.frame(minHeight: 44)
+            if remote.metrics?.reportedResolution?.reason == .local {
+                Text("电脑已在本地调整分辨率").font(.caption).foregroundStyle(quiet)
+            }
         }
         if remote.desktopZoom.scale > 1 {
             row("还原画面", icon: "arrow.down.right.and.arrow.up.left") {
@@ -305,7 +318,7 @@ struct TabletRailOptions: View {
                     remote.changeDisplayResolution(value, generation: generation)
                 }.accessibilityIdentifier("desktop.resolution." + String(value.pixels?.width ?? 0))
             }
-            Text("仅调整本次连接，断开后由电脑恢复。").font(.caption).foregroundStyle(quiet)
+            Text(verbatim: remote.resolutionScope).font(.caption).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true)
         }
         Text(resolutionStatus).font(.footnote).foregroundStyle(accent).measuredForLayoutCheck("railResult")
     }
@@ -315,9 +328,14 @@ struct TabletRailOptions: View {
 /// or credentials need to be visible on the remote desktop.
 struct TabletSignalDetails<Diagnostics: View>: View {
     @ObservedObject var remote: Remote
+    let size: CGSize
+    let anchor: CGRect
     let close: () -> Void
     @ViewBuilder let diagnostics: () -> Diagnostics
-    @State private var revealing = false
+    @State var revealing = false
+    @State private var contentHeight: CGFloat = 0
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
 
     private var rtt: String {
         guard remote.ready, !remote.isParked,
@@ -327,36 +345,72 @@ struct TabletSignalDetails<Diagnostics: View>: View {
 
     private func metric(_ title: String, _ value: String, icon: String) -> some View {
         HStack {
-            Label(title, systemImage: icon).foregroundStyle(.secondary)
+            Label(title, systemImage: icon).foregroundStyle(palette.muted)
             Spacer()
             Text(verbatim: value).monospacedDigit()
         }
+        .frame(minHeight: 32)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(revealing ? "连接诊断" : "连接状态").font(.headline)
-                Spacer()
-                Button("完成", action: close).frame(minWidth: 44, minHeight: 44)
+        let width = min(revealing ? 536 : 340, size.width - 106)
+        let estimate: CGFloat = revealing ? 310 : 142
+        let height = min(size.height - 24, 58 + (contentHeight > 0 ? contentHeight : estimate))
+        let x = min(size.width - 94 - width, max(12, anchor.minX))
+        let proposed = anchor.midY < size.height / 2 ? anchor.maxY + 8 : anchor.minY - 8 - height
+        let y = min(size.height - 12 - height, max(12, proposed))
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("连接状态").font(.headline)
+                Button { contentHeight = 0; revealing.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Text(revealing ? "收起诊断" : "详细诊断")
+                        Image(systemName: revealing ? "chevron.up" : "chevron.down").font(.caption.bold())
+                    }
+                    .font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(palette.accent).accessibilityIdentifier("desktop.toggleDiagnostics")
+                .measuredForLayoutCheck("signalToggle")
+                Spacer(minLength: 2)
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.body.weight(.medium))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel("关闭连接状态")
             }
-            if revealing {
-                ScrollView { diagnostics().frame(maxWidth: .infinity, alignment: .leading) }
-            } else {
-                metric("TCP 往返", rtt, icon: "arrow.left.arrow.right")
-                metric("下载", remote.activeRateLabels?.download ?? "—", icon: "arrow.down")
-                metric("接收帧率", remote.activeRateLabels?.pictureRate ?? "—", icon: "rectangle.stack")
-                Divider()
-            }
-            HStack {
-                Spacer()
-                Button(revealing ? "返回简要信息" : "详细诊断") { revealing.toggle() }
-                    .frame(minHeight: 44)
+            .padding(.leading, 18).padding(.trailing, 6).frame(height: 56)
+            .measuredForLayoutCheck("signalHeader")
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    metric("TCP 往返", rtt, icon: "arrow.left.arrow.right")
+                    metric("下载", remote.activeRateLabels?.download ?? "—", icon: "arrow.down")
+                    metric("接收帧率", remote.activeRateLabels?.pictureRate ?? "—", icon: "rectangle.stack")
+                    if revealing {
+                        Divider().padding(.vertical, 8)
+                        diagnostics().frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .measuredForLayoutCheck("signalDiagnostics")
+                    }
+                }
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                .background(GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { contentHeight = ceil(proxy.size.height) }
+                        .onChange(of: proxy.size.height) { contentHeight = ceil($0) }
+                })
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 8)
-        .frame(width: revealing ? 380 : 304, height: revealing ? 410 : nil)
+        .buttonStyle(.plain).foregroundStyle(palette.ink)
+        .frame(width: width, height: height)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(palette.border).allowsHitTesting(false))
+        .shadow(color: .black.opacity(0.22), radius: 16, y: 5)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
         .accessibilityIdentifier("desktop.signalSummary")
+        .measuredForLayoutCheck("signalSummary")
+        .position(x: x + width / 2, y: y + height / 2)
     }
 }
 

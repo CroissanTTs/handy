@@ -73,10 +73,17 @@ private final class HostProbe {
     #endif
     var receiver: MacReceiver?
     private var testingPaste = false
-    private var writes = 0, keyEvents = 0
+    private var writes = 0, keyEvents = 0, mirrored = 0
 
     private var testClipboard: MacClipboardAccess {
         MacClipboardAccess(read: { throw PCClipboardError.denied }, write: { [unowned self] value in
+            if value.text == "从 iPad 复制的本机测试文字", value.runs.isEmpty,
+               self.writes == 0, self.keyEvents == 0, self.mirrored == 0 {
+                self.mirrored += 1
+                let marker = self.path.appendingPathComponent(self.nonce).appendingPathComponent("mirrored")
+                try Data().write(to: marker, options: .atomic)
+                return
+            }
             let samples = ["Handy 中🙂\nsecond line", "virtual 键盘", "not committed"]
             guard self.writes < samples.count, value.text == samples[self.writes], value.runs.isEmpty,
                   self.keyEvents == self.writes * 4 else {
@@ -221,6 +228,7 @@ private final class HostProbe {
             "incorrect": incorrect, "peak": peak, "skipped": skipped, "repairs": repairs, "fallback": fallback]
         if testingPaste {
             data["writes"] = writes
+            data["mirrored"] = mirrored
             data["keys"] = keyEvents
         }
         if let digest = pictures.preparedDigest { data["source_rgb_sha256"] = digest }

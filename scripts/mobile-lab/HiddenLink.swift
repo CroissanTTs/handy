@@ -88,7 +88,7 @@ final class HiddenLink {
         colors.append(channel)
     }
 
-    private func paste(_ remote: Remote, folder: URL) async throws {
+    private func paste(_ remote: Remote, folder: URL, copyOutside: () -> Void) async throws {
         step = "clipboard grant"
         guard remote.canExchangeClipboard, remote.testClipboardWrite == nil else { throw LabError.invalid }
         var reads = 0
@@ -96,6 +96,9 @@ final class HiddenLink {
             reads += 1
             return reads == 1 ? "Handy 中🙂\nsecond line" : "not committed"
         }
+        let explicitRead = remote.testClipboardRead
+        var mirrored = 0
+        remote.testClipboardRead = { mirrored += 1; return "从 iPad 复制的本机测试文字" }
         // Simulate copying in another app. Wait for the host to park the
         // existing desktop rather than assuming it paused after a fixed delay.
         step = "switch away to copy"
@@ -108,14 +111,25 @@ final class HiddenLink {
         try await wait("clipboard desktop parked") {
             FileManager.default.fileExists(atPath: folder.appendingPathComponent("parked").path)
         }
+        copyOutside()
+        remote.clipboardChanged()
         remote.routedPaste()
-        guard remote.isParked, remote.ready, reads == 0, !remote.canExchangeClipboard else { throw LabError.invalid }
+        guard remote.isParked, remote.ready, reads == 0, mirrored == 0,
+              remote.frame == nil, remote.pausedPicture != nil, !remote.canExchangeClipboard else { throw LabError.invalid }
         remote.sceneChanged(.active)
         try await wait("clipboard desktop resumed", 12) {
             remote.canExchangeClipboard && remote.frame != nil && remote.frame?.sequence != before
         }
         oldPaste()
-        guard reads == 0, remote.pasteNotice == nil else { throw LabError.invalid }
+        guard reads == 0, remote.pasteNotice == nil, remote.pausedPicture == nil else { throw LabError.invalid }
+        if remote.testClipboardRevision != nil {
+            try await wait("automatic text without key injection") {
+                mirrored == 1 && !remote.testSyncPending &&
+                    FileManager.default.fileExists(atPath: folder.appendingPathComponent("mirrored").path)
+            }
+            guard remote.pasteNotice == nil else { throw LabError.invalid }
+        }
+        remote.testClipboardRead = explicitRead
         // Use the production shortcut closure, field and peer. Only the text
         // sources and the host's output sinks are synthetic.
         let first = folder.appendingPathComponent("first")
@@ -179,6 +193,10 @@ final class HiddenLink {
             return client
         }
         let remote = model()
+        var revision = 10
+        if env["LAB_PASTE"] == "1", env["LAB_WINDOWS"] != "1", name == "pad" {
+            remote.testClipboardRevision = { revision }
+        }
         defer { clear(); remote.disconnect() }
         step = "preparation"
         guard !remote.ready, !remote.canInput, remote.address.isEmpty, MemoryStore.saved == nil else { throw LabError.invalid }
@@ -223,7 +241,7 @@ final class HiddenLink {
         let root = try show(remote, size: portrait)
         try await marker(2, in: root)
         if env["LAB_PASTE"] == "1" {
-            try await paste(remote, folder: folder)
+            try await paste(remote, folder: folder) { revision += 1 }
             return
         }
         if windows {

@@ -192,7 +192,19 @@ private struct CameraInvitationScanner: UIViewRepresentable {
 }
 #endif
 
+extension View {
+    func handyEntryField(_ palette: HandyPalette) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return textFieldStyle(.plain).padding(.horizontal, 14).frame(minHeight: 46)
+            .background(palette.rail, in: shape)
+            .overlay(shape.stroke(palette.border, lineWidth: 1))
+    }
+}
+
 struct DeviceSetup: View {
+    @Environment(\.colorScheme) private var scheme
+    @State private var showingLink = false
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var link = ""
@@ -209,61 +221,57 @@ struct DeviceSetup: View {
     var manualHost: ((String) -> Void)? = nil
 
     var body: some View {
-        HandyNavigation {
+        VStack(spacing: 0) {
+            HStack {
+                Button("取消") { dismiss() }
+                    .buttonStyle(.plain).foregroundStyle(palette.accent).frame(minWidth: 44, minHeight: 44)
+                Spacer()
+                Text("添加电脑").font(.headline)
+                Spacer()
+                Color.clear.frame(width: 44, height: 1)
+            }.padding(.horizontal, 16).padding(.vertical, 6)
+            Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if let candidate {
-                        Label("核对被控电脑", systemImage: "desktopcomputer").font(.headline)
-                        Text(verbatim: candidate.host).font(.title3.monospaced()).privacySensitive()
-                        Text("只填入此地址。连接时将核对二维码中的证书。首次配对请在被控端核对安全码并允许。")
-                        Button("使用此地址") {
-                            use(candidate)
-                            dismiss()
+                        card {
+                            iconTitle("核对被控电脑", icon: "checkmark.shield")
+                            Text(verbatim: candidate.host).font(.title3.monospaced()).privacySensitive()
+                            Text("连接时会核对二维码中的证书。首次配对请在电脑上核对安全码并允许。")
+                                .font(.callout).foregroundStyle(palette.muted)
+                            Button {
+                                use(candidate)
+                                dismiss()
+                            } label: { primary("使用此地址") }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("setup.use")
+                            Button("重新选择") { self.candidate = nil }.frame(minHeight: 44)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("setup.use")
-                        Button("重新选择") { self.candidate = nil }
                     } else {
                         #if os(iOS) && !targetEnvironment(macCatalyst)
-                        if scanID == nil { addressEntry; nearby }
                         if let id = scanID {
-                            Text("对准 Handy 接收端的加设备二维码").font(.headline)
-                            scanner(id)
-                                .id(id)
-                                .frame(height: 275).clipShape(RoundedRectangle(cornerRadius: 18))
-                            Button("停止扫描") { scanID = nil }
-                        } else {
-                            Button { start() } label: {
-                                Label("扫描电脑上的二维码", systemImage: "qrcode.viewfinder")
+                            card {
+                                iconTitle("对准电脑上的 Handy 二维码", icon: "qrcode.viewfinder")
+                                scanner(id).id(id).frame(height: 275).clipShape(RoundedRectangle(cornerRadius: 18))
+                                Button("停止扫描") { scanID = nil }.frame(minHeight: 44)
                             }
-                            .buttonStyle(.bordered)
-                            .accessibilityIdentifier("setup.scan")
-                            .disabled(requesting != nil)
-                        }
-                        if scanID == nil { manual }
+                        } else { choices }
                         #else
-                        addressEntry
-                        nearby
-                        manual
+                        choices
                         #endif
                         if !message.isEmpty {
-                            Text(message).font(.callout).foregroundStyle(.secondary)
+                            Label(message, systemImage: "exclamationmark.circle")
+                                .font(.callout).foregroundStyle(palette.warning)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-            }
-            .navigationTitle("添加电脑")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                .frame(maxWidth: 500, alignment: .leading).padding(20)
+                .frame(maxWidth: .infinity)
             }
         }
+        .foregroundStyle(palette.ink).tint(palette.accent).background(palette.canvas)
         #if os(macOS)
-        .frame(minWidth: 410, minHeight: 360)
+        .frame(width: 480, height: 500)
         #elseif os(iOS) && !targetEnvironment(macCatalyst)
         .onChange(of: phase) { phase in
             if phase == .background { scanID = nil; requesting = nil; link = ""; address = ""; candidate = nil }
@@ -272,12 +280,62 @@ struct DeviceSetup: View {
         #endif
     }
 
+    @ViewBuilder private var choices: some View {
+        addressEntry
+        card {
+            #if os(iOS) && !targetEnvironment(macCatalyst)
+            Button { start() } label: {
+                iconTitle("扫描电脑上的二维码", icon: "qrcode.viewfinder", arrow: "chevron.right")
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("setup.scan").disabled(requesting != nil)
+            Divider()
+            #endif
+            NearbyPicker { host in
+                select(host)
+                dismiss()
+            }
+            Divider()
+            Button {
+                showingLink.toggle()
+                if !showingLink { link = ""; message = "" }
+            } label: {
+                iconTitle("使用邀请链接", icon: "link", arrow: showingLink ? "chevron.up" : "chevron.down")
+            }.buttonStyle(.plain).accessibilityIdentifier("setup.invitation")
+            if showingLink { manual }
+        }
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(alignment: .leading, spacing: 12, content: content)
+            .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.surface, in: shape).overlay(shape.stroke(palette.border))
+    }
+
+    private func iconTitle(_ title: String, icon: String, arrow: String? = nil) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.body.weight(.semibold)).foregroundStyle(palette.accent)
+                .frame(width: 36, height: 36).background(palette.tint, in: RoundedRectangle(cornerRadius: 11))
+            Text(verbatim: title).font(.body.weight(.medium))
+            Spacer(minLength: 2)
+            if let arrow { Image(systemName: arrow).font(.caption.weight(.medium)).foregroundStyle(palette.muted) }
+        }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private func primary(_ title: String, enabled: Bool = true) -> some View {
+        Text(verbatim: title).font(.body.weight(.semibold)).foregroundStyle(palette.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
+            .opacity(enabled ? 1 : 0.52).contentShape(Rectangle())
+    }
+
     @ViewBuilder private var addressEntry: some View {
         if let manualHost {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("手动添加", systemImage: "desktopcomputer").font(.headline)
+            let valid = !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            card {
+                iconTitle("输入电脑地址", icon: "desktopcomputer")
                 TextField("电脑名称或 IP 地址", text: $address)
-                    .textFieldStyle(.roundedBorder).privacySensitive()
+                    .handyEntryField(palette).privacySensitive()
                     .accessibilityIdentifier("setup.address")
                     .autocorrectionDisabled()
                     #if os(iOS)
@@ -288,15 +346,12 @@ struct DeviceSetup: View {
                     .onSubmit { selectManual(manualHost) }
                     .onChange(of: address) { _ in addressError = nil }
                 if let addressError {
-                    Text(addressError).font(.footnote).foregroundStyle(.secondary)
+                    Text(addressError).font(.footnote).foregroundStyle(palette.warning)
                         .accessibilityIdentifier("setup.addressError")
                 }
-                Button("继续") { selectManual(manualHost) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("setup.continue")
+                Button { selectManual(manualHost) } label: { primary("继续", enabled: valid) }
+                    .buttonStyle(.plain).disabled(!valid).accessibilityIdentifier("setup.continue").measuredForLayoutCheck("addressContinue")
             }
-            Divider()
         }
     }
 
@@ -309,25 +364,10 @@ struct DeviceSetup: View {
         }
     }
 
-    private var nearby: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                HandyMark(side: 30)
-                Text("附近设备").font(.headline)
-            }
-            NearbyPicker { host in
-                select(host)
-                dismiss()
-            }
-            Divider().padding(.vertical, 4)
-        }
-    }
-
     private var manual: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("添加链接").font(.headline)
             SecureField("粘贴 Handy 二维码中的链接", text: $link)
-                .textFieldStyle(.roundedBorder).privacySensitive()
+                .handyEntryField(palette).privacySensitive()
                 .accessibilityIdentifier("setup.link")
                 .autocorrectionDisabled()
                 #if os(iOS)
@@ -336,7 +376,8 @@ struct DeviceSetup: View {
                 .submitLabel(.done)
                 #endif
                 .onSubmit(parse)
-            Button("核对链接", action: parse).disabled(link.isEmpty)
+            Button(action: parse) { primary("核对链接", enabled: !link.isEmpty) }
+                .buttonStyle(.plain).disabled(link.isEmpty)
             Text("可从 Windows 或 Mac 的共享窗口获取 Handy 链接。")
                 .font(.callout).foregroundStyle(.secondary)
         }

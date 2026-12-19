@@ -36,6 +36,31 @@ final class PCHardwarePointerTests: XCTestCase {
         }
     }
 
+    func testDragFeedbackIgnoresStationaryClicksOtherButtonsAndOutsideMotion() throws {
+        for mask in [1, 2, 4] {
+            var mouse = try make()
+            _ = mouse.press(mask: mask, at: point)
+            XCTAssertFalse(mouse.isDragging)
+            _ = mouse.drag(to: point)
+            XCTAssertFalse(mouse.isDragging)
+            let next = CGPoint(x: 117, y: 121)
+            _ = mouse.drag(to: next)
+            XCTAssertEqual(mouse.isDragging, mask == 1)
+            _ = mouse.drag(to: next)
+            XCTAssertEqual(mouse.isDragging, mask == 1)
+            _ = mouse.release(at: next)
+            XCTAssertFalse(mouse.isDragging)
+            _ = mouse.press(mask: mask, at: next)
+            _ = mouse.drag(to: point)
+            _ = mouse.drag(to: outside)
+            XCTAssertFalse(mouse.isDragging)
+            _ = mouse.press(mask: mask, at: next)
+            _ = mouse.drag(to: point)
+            _ = mouse.cancel()
+            XCTAssertFalse(mouse.isDragging)
+        }
+    }
+
     func testContinuousScrollLocksToFirstPixelAndClearsFractionsBetweenGestures() throws {
         var mouse = try make()
         mouse.beginScroll(at: point, continuous: true)

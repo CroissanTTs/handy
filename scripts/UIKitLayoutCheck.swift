@@ -1,4 +1,5 @@
 import Combine
+import CryptoKit
 import SwiftUI
 import UIKit
 @testable import OfficeDisplayCore
@@ -17,6 +18,15 @@ struct MobileLayoutMarker: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+private enum PictureStore: ClientDeviceStore {
+    static var binding: String?
+    static func read(_ account: String) -> Data? { nil }
+    static func identity() throws -> Curve25519.Signing.PrivateKey { throw OfficeWire.Failure.invalidIdentity }
+    static func pin(_ address: String) -> String? { binding }
+    static func remember(_ address: String, fingerprint: String) { fatalError("No pairing in layout tests") }
+    static func forget(_ address: String) { binding = nil }
 }
 
 @MainActor
@@ -130,6 +140,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try checkSlowPointer()
             try checkDesktopPaste()
             try checkWindowsResolution()
+            try checkPictureRecovery()
             try checkTabletSessionModes()
         }
         if CommandLine.arguments.contains("--tablet-only") {
@@ -144,6 +155,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try checkRefreshTiming()
         try checkInvitationAndRouting()
         try checkPointingAndZoom()
+        try checkShortcutEdits()
         try checkTabletRows()
         try checkTabletSelection()
         try checkPageSwitching()
@@ -553,6 +565,183 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("Resolution menu, stale input, local changes and restore passed")
     }
 
+    private static func checkPictureRecovery() throws {
+        let suite = "HandyPictureCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No isolated profile") }
+        defer { defaults.removePersistentDomain(forName: suite); PictureStore.binding = nil }
+        let pin = String(repeating: "47", count: 32), host = "192.0.2.9"
+        let peer = Remote(store: PictureStore.self, preferences: defaults)
+        let sink = LayoutInput()
+        let profile = PCPicturePreference(strategy: .video, resolution: .tablet, refresh: .thirty)
+        PictureStore.binding = pin
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        guard profile.save(pin, in: defaults),
+              let cg = UIGraphicsImageRenderer(size: CGSize(width: 1920, height: 1080), format: format)
+                .image(actions: sampleSlate).cgImage else { throw Failure(detail: "Missing picture test inputs") }
+        let frame = PCFrame(sequence: 1, image: cg, x: 32, y: 40, visible: true)
+        let caps = ["input", "input-v1", "reconfigure", "display-mode", "viewport"]
+        let windows = try PCFeatures(platform: "windows", capabilities: caps, splitMode: .desktop)
+        peer.attachPairedFixture(sink, host: host, pin: pin)
+        peer.fixtureEvent(.features(windows))
+        peer.fixtureEvent(.waitingForInput(true))
+        peer.fixtureEvent(.frame(frame))
+        guard sink.resolutions.isEmpty, !peer.canInput, peer.refreshLimit == .thirty,
+              peer.strategy == .video else { throw Failure(detail: "Resize ran before receiving input grant") }
+        peer.fixtureEvent(.waitingForInput(false))
+        peer.fixtureEvent(.frame(frame))
+        guard sink.resolutions == [.tablet], let selection = peer.pictureSelection(for: host),
+              selection.windows, selection.value == profile, peer.beginDirectTyping(generation: peer.inputGeneration),
+              peer.setKeyboardDock(.bar, generation: peer.inputGeneration),
+              peer.setKeyboardDock(.collapsed, generation: peer.inputGeneration) else {
+            throw Failure(detail: "Saved size, grant or dock state was lost \(sink.resolutions)")
+        }
+        let zoom = DesktopZoom(scale: 1.45, center: CGPoint(x: 0.4, y: 0.45))
+        peer.zoomFromTouch(zoom, generation: peer.inputGeneration)
+        peer.sceneChanged(.inactive)
+        peer.sceneChanged(.background)
+        peer.fixtureEvent(.displayPending)
+        peer.sceneChanged(.active)
+        guard let frozen = peer.pausedPicture, frozen.image === cg, frozen.zoom == zoom,
+              !peer.canInput, !peer.canChangeDisplayResolution, peer.frame == nil,
+              !peer.beginDirectTyping(generation: peer.inputGeneration) else {
+            throw Failure(detail: "Paused desktop was interactive or lost its last frame")
+        }
+        peer.fixtureEvent(.waitingForInput(true))
+        peer.fixtureEvent(.frame(frame))
+        guard peer.keyboardDock == .hidden && !peer.canInput else { throw Failure(detail: "Controls before grant") }
+        peer.fixtureEvent(.waitingForInput(false))
+        var stats = PCMetrics()
+        stats.requestedRate = .kbps4096
+        stats.reportedRate = .kbps4096
+        stats.requestedStrategy = .video
+        stats.reportedStrategy = .video
+        stats.received = 612000
+        stats.sent = 150
+        stats.rates = PCSessionRates(interval: 1.25, receivedBytes: 612000, sentBytes: 150,
+                                     mediaBytes: 580000, decodedFrames: 36, acceptedFrames: 35)
+        stats.transport.record(seconds: 0.021, input: false)
+        peer.fixtureEvent(.metrics(stats))
+        try pictureSamples(defaults, peer, selection, frozen)
+        guard peer.pausedPicture == nil, peer.canInput, peer.keyboardDock == .collapsed,
+              peer.desktopZoom == zoom, sink.resolutions == [.tablet] else {
+            throw Failure(detail: "Foreground replaced dock, viewport or host mode \(peer.keyboardDock)")
+        }
+        peer.fixtureEvent(.reconnecting(attempt: 1, limit: 3, reason: "测试中断"))
+        guard peer.pausedPicture != nil, !peer.canInput, !peer.ready else { throw Failure(detail: "No retry still") }
+        peer.fixtureEvent(.features(windows))
+        peer.fixtureEvent(.frame(frame))
+        peer.fixtureEvent(.restored(.init(interruptions: 1, attempts: 1, elapsedMS: 125)))
+        guard sink.resolutions == [.tablet, .tablet], peer.pausedPicture == nil, peer.keyboardDock == .collapsed,
+              peer.changeDisplayResolution(.laptop, generation: peer.inputGeneration),
+              PCPicturePreference.load(pin, from: defaults) ==
+                 PCPicturePreference(strategy: .video, resolution: .laptop, refresh: .thirty) else {
+            throw Failure(detail: "Reconnect or changed remembered mode failed \(sink.resolutions)")
+        }
+        peer.sceneChanged(.background)
+        peer.fixtureEvent(.displayPending)
+        peer.disconnect()
+        guard peer.pausedPicture == nil, peer.refreshLimit == .automatic, peer.strategy == .auto else {
+            throw Failure(detail: "Explicit stop carried a picture or override to the next user")
+        }
+        guard !peer.savePicture(.init(), for: selection), let current = peer.pictureSelection(for: host) else {
+            throw Failure(detail: "Overwrote concurrent resolution edit")
+        }
+        PictureStore.binding = String(repeating: "5", count: 64)
+        guard !peer.savePicture(.init(), for: current) else { throw Failure(detail: "Saved a stale picture sheet") }
+        PictureStore.binding = pin
+        peer.sceneChanged(.active)
+        let other = LayoutInput()
+        peer.attachPairedFixture(other, host: host, pin: pin)
+        peer.fixtureEvent(.features(try PCFeatures(platform: "macos", capabilities: caps, splitMode: .desktop)))
+        peer.fixtureEvent(.frame(frame))
+        guard other.resolutions.isEmpty, !peer.canChangeDisplayResolution else {
+            throw Failure(detail: "Saved preferences tried to resize a Mac")
+        }
+        peer.disconnect()
+        peer.forget()
+        guard PCPicturePreference.load(pin, from: defaults) == .init() else {
+            throw Failure(detail: "Forgotten computer left its picture profile behind")
+        }
+        print("Remembered resolution, input grant, last frame, dock, zoom, reconnect and forgetting passed")
+    }
+
+    private static func pictureSamples(_ defaults: UserDefaults, _ peer: Remote,
+                                       _ selection: Remote.PictureSelection, _ picture: Remote.PausedPicture) throws {
+        let size = CGSize(width: 820, height: 650)
+        let form = CGSize(width: 520, height: 610)
+        let phone = CGSize(width: 320, height: 568)
+        @discardableResult
+        func sample<V: View>(_ name: String, _ size: CGSize, _ view: V) throws -> [String: CGRect] {
+            let bounds = CGRect(origin: .zero, size: size)
+            let container = UIWindow(frame: bounds)
+            let host = UIHostingController(rootView: view.defaultAppStorage(defaults)
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.colorScheme, .light).frame(width: size.width, height: size.height).ignoresSafeArea())
+            container.rootViewController = host
+            guard let root = host.view else { throw Failure(detail: "No sample root") }
+            if root.superview == nil { container.addSubview(root) }
+            root.frame = bounds
+            host.beginAppearanceTransition(true, animated: false)
+            host.endAppearanceTransition()
+            defer { root.removeFromSuperview(); container.rootViewController = nil }
+            let markers = controlFrames("", in: root)
+            try saveSample(name, size: size, root: root, container: container)
+            return markers
+        }
+        try sample("recovering", size, PausedDesktop(revealing: true, picture: picture, stretch: false, cancel: {}).background(Color.black))
+        let profile = DevicePictureSettings(remote: peer, selection: selection, showMore: true)
+        for area in [form, phone] {
+            let settings = try sample("device", area, profile)
+            let add = try sample("add", area, DeviceSetup(use: { _ in }, select: { _ in }, manualHost: { _ in }))
+            guard settings["deviceResolution"] != nil, settings["deviceRefresh"] != nil,
+                  add["addressContinue"]?.height ?? 0 >= 44 else { throw Failure(detail: "Missing picture or add controls") }
+        }
+        var items = Data()
+        for (title, key) in [("复制", 8), ("粘贴", 9), ("新建窗口", 45)] {
+            items = try SavedShortcut.updating(items, original: nil, with: SavedShortcut(target: .windows, name: title, keys: [59, UInt16(key)]))
+        }
+        defaults.set(items, forKey: "handy.shortcutButtons.v1")
+        for area in [form, phone] {
+            let rows = try sample("editor", area, ShortcutButtonEditor())
+            guard let list = rows["chord.list"], let save = rows["chord.save"], let add = rows["chord.add"],
+                  save.maxY <= list.minY, list.maxY <= add.minY, add.maxY <= area.height else {
+                throw Failure(detail: "Shortcut list or fixed actions misplaced \(rows)")
+            }
+        }
+        for open in [false, true] {
+            let signal = TabletSignalDetails(remote: peer, size: size, anchor: PCMobileStage.signal, close: {},
+                                            diagnostics: { Desktop(remote: peer).statistics }, revealing: open)
+            let metrics = try sample(open ? "diagnostics" : "signal", size,
+                                     ZStack(alignment: .topLeading) {
+                                         Image(decorative: picture.image, scale: 1).resizable().scaledToFit()
+                                             .frame(width: size.width, height: size.height).background(Color.black)
+                                         signal
+                                     })
+            guard let title = metrics["signalHeader"], let toggle = metrics["signalToggle"],
+                  title.insetBy(dx: -1, dy: -1).contains(toggle),
+                  let panel = metrics["signalSummary"], panel.maxY <= size.height,
+                  (metrics["signalDiagnostics"] != nil) == open,
+                  open ? panel.height > 230 : panel.height < 230 else {
+                throw Failure(detail: "Diagnosis toggle or height \(metrics)")
+            }
+        }
+        let idle = Remote(preferences: defaults)
+        let transition = try sample("opening", size, MobileConnectionTransition(remote: idle))
+        guard transition["transitionCancel"] != nil else { throw Failure(detail: "No way out of the transition") }
+        let home = ComputerHome(remote: idle, panel: .constant(nil), forget: .constant(false),
+                                add: {}, open: {}) { EmptyView() }
+        let item = sampleComputers(Date())[0]
+        guard let layout = TabletHomeLayout(size, largeType: false, bottomInset: 0) else {
+            throw Failure(detail: "No tablet layout")
+        }
+        let options = TabletDestination(layout: layout, palette: HandyPalette(scheme: .light), remote: idle,
+                                        item: item, desktopOpen: false, open: {}, control: {},
+                                        more: { home.tabletOptions(item) }, status: { EmptyView() }, page: .options)
+        let panels = try sample("options", size, options)
+        guard panels["tabletOptionsGrid"] != nil else { throw Failure(detail: "Device options grid missing") }
+    }
+
     private static func checkPointingAndZoom() throws {
         let suite = "HandyPointingCheck." + UUID().uuidString
         guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
@@ -949,7 +1138,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.selectComputer(samples[1].id)
         let details = render(portrait)
         guard details["tabletRail"] == nil, details["tabletBack"] != nil, details["tabletDetail"] == portrait,
-              ["homeConnect", "homeFiles", "homeMouse", "homePin", "tabletDirect"].allSatisfy({
+              details["tabletDirect"] == nil, ["homeConnect", "homeFiles", "homeMouse", "homePin", "tabletOptions"].allSatisfy({
                   details[$0].map(portrait.contains) == true
               }) else { throw Failure(detail: "Portrait device view \(details)") }
         try saveSample("detail", size: portrait.size, root: root, container: window)
@@ -1108,10 +1297,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                       let hero = tablet["tabletHero"], let picture = tablet["tabletPicture"],
                       let title = tablet["tabletTitle"], let submit = frames["homeConnect"],
                       let mouse = frames["homeMouse"], let files = frames["homeFiles"],
-                      let direct = tablet["tabletDirect"], hero.contains(picture), hero.contains(title),
+                      tablet["tabletDirect"] == nil, hero.contains(picture), hero.contains(title),
                       picture.maxY <= title.minY, abs(picture.midX - detail.midX) <= 1,
                       abs(submit.midX - detail.midX) <= 1, submit.minY >= hero.maxY,
-                      mouse.minY > submit.maxY, files.minX > mouse.maxX, direct.minY > mouse.maxY,
+                      mouse.minY > submit.maxY, files.minX > mouse.maxX,
                       [submit, mouse, files].allSatisfy({ detail.contains($0) && $0.height >= 44 && $0.width >= 100 })
                 else { throw Failure(detail: "Tablet task overlap \(size): \(tablet), \(frames)") }
             } else if tablet["tabletEmpty"] == nil {
@@ -1169,9 +1358,11 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
     }
 
-    private static func saveSample(_ name: String, size: CGSize, root: UIView, container: UIWindow) throws {
+    private static func saveSample(_ name: String, size: CGSize, root: UIView, container: UIWindow,
+                                   dragging: UILabel? = nil) throws {
         guard let flag = CommandLine.arguments.firstIndex(of: "--home-samples") else { return }
-        guard container.isHidden, !container.isKeyWindow, root.window === container else {
+        guard container.isHidden, !container.isKeyWindow, root.window === container,
+              dragging == nil || (dragging?.window === container && dragging?.text == "拖拽中") else {
             throw Failure(detail: "Expected only the hidden layout fixture")
         }
         let folder = URL(fileURLWithPath: CommandLine.arguments[flag + 1], isDirectory: true)
@@ -1180,8 +1371,50 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         format.scale = 1
         let bytes = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
             root.layer.render(in: context.cgContext)
+            if let dragging {
+                let rect = dragging.convert(dragging.bounds, to: root)
+                context.cgContext.translateBy(x: rect.minX, y: rect.minY)
+                dragging.layer.displayIfNeeded()
+                dragging.layer.render(in: context.cgContext)
+            }
         }
         try bytes.write(to: file, options: .withoutOverwriting)
+    }
+
+    private static func checkShortcutEdits() throws {
+        let original = SavedShortcut(target: .mac, name: "旧名称", keys: [55, 8])
+        let storage = try SavedShortcut.updating(Data(), original: nil, with: original)
+        var batch = try ShortcutEdits(storage)
+        var updated = original
+        updated.name = "复制"
+        updated.keys = [54, 8]
+        let first = SavedShortcut(target: .windows, name: "复制", keys: [59, 8])
+        let second = SavedShortcut(target: .windows, name: "新窗口", keys: [62, 45])
+        try batch.apply(first, replacing: nil)
+        try batch.apply(updated, replacing: original)
+        try batch.apply(second, replacing: nil)
+        var duplicate = second
+        duplicate.name = first.name
+        guard batch.hasChanges, batch.items == [updated, first, second],
+              (try? batch.apply(duplicate, replacing: second)) == nil, batch.items.last == second,
+              try SavedShortcut.decode(storage) == [original] else {
+            throw Failure(detail: "Staging shortcuts changed storage, order or name checks")
+        }
+        try batch.apply(nil, replacing: first)
+        let committed = try batch.commit(over: storage)
+        guard try SavedShortcut.decode(committed) == [updated, second],
+              (try? batch.commit(over: Data())) == nil,
+              (try? batch.apply(nil, replacing: first)) == nil,
+              (try? batch.apply(first, replacing: second)) == nil,
+              (try? ShortcutEdits(Data([1]))) == nil else {
+            throw Failure(detail: "A stale or corrupt shortcut list could be overwritten")
+        }
+        var cancelled = try ShortcutEdits(committed)
+        try cancelled.apply(nil, replacing: updated)
+        guard try ShortcutEdits(committed).items == [updated, second] else {
+            throw Failure(detail: "Cancelled deletion persisted")
+        }
+        print("Batch shortcut add, rename, delete, platform isolation, cancel and stale window passed")
     }
 
     private static func checkWorkspaces() throws {
@@ -1206,7 +1439,8 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         defer { defaults.removePersistentDomain(forName: suite) }
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
-        let editor = ShortcutButtonEditor().defaultAppStorage(defaults)
+        let editor = ShortcutComposer(value: SavedShortcut(target: .windows), existing: false,
+                                      back: {}, apply: { _ in }).defaultAppStorage(defaults)
             .environment(\.locale, Locale(identifier: "zh-Hans"))
             .environment(\.sizeCategory, size.width == 390 ? .accessibilityMedium : .large)
             .environment(\.colorScheme, size.width > 400 ? .dark : .light)
@@ -1835,6 +2069,31 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         print("Virtual keyboard 104 positions for Windows and Mac, collapse, restore, stale hide and hit tests passed")
     }
 
+    private static func checkDragBadge(_ canvas: TouchCanvas, container: UIWindow, root: UIView, size: CGSize) throws {
+        func badges() -> [UIView] { container.subviews.filter { $0.accessibilityIdentifier == "desktop.dragging" } }
+        guard badges().isEmpty else { throw Failure(detail: "Drag badge before drag") }
+        canvas.testDragFeedback(true)
+        canvas.testDragFeedback(true)
+        guard let badge = badges().first as? UILabel, badges().count == 1, badge.text == "拖拽中",
+              !badge.isUserInteractionEnabled, abs(badge.center.x - size.width / 2) < 1,
+              badge.frame.minY >= 52, badge.frame.maxY < size.height * 0.4,
+              root.hitTest(badge.center, with: nil) is TouchCanvas else {
+            throw Failure(detail: "Drag badge hidden, duplicated or blocking input \(size)")
+        }
+        if let media = canvas.media, size == CGSize(width: 402, height: 778) {
+            let picture = canvas.convert(media, to: container)
+            guard badge.frame.maxY < picture.midY, badge.frame.minY >= picture.minY else {
+                throw Failure(detail: "Phone drag badge covered centre of picture")
+            }
+        }
+        try saveSample("drag", size: size, root: root, container: container, dragging: badge)
+        canvas.testDragFeedback(false)
+        guard badges().isEmpty else { throw Failure(detail: "Release left a drag indicator") }
+        canvas.testDragFeedback(true)
+        NotificationCenter.default.post(name: UIWindow.didResignKeyNotification, object: container)
+        guard badges().isEmpty else { throw Failure(detail: "Deactivation left a drag indicator") }
+    }
+
     private static func checkTabletSessionModes() throws {
         try checkTabletKeyboardViewport()
         for mac in [true, false] {
@@ -1975,7 +2234,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                 UIColor.darkGray.setFill()
                 context.fill(CGRect(origin: .zero, size: frameSize))
                 if expectedToolbar != nil {
-                    if CommandLine.arguments.contains("--home-samples"), size.width >= 736, size.height >= 520 {
+                    if CommandLine.arguments.contains("--home-samples"), (size.width >= 736 && size.height >= 520) || size == CGSize(width: 750, height: 382) || size == CGSize(width: 402, height: 778) {
                         sampleSlate(context)
                     }
                     UIColor.blue.setFill()
@@ -2079,13 +2338,14 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             let rail = placement.rail(in: size, expanded: !collapsed, interactive: mode == .desktop)
             let exit = PCMobileStage.disconnect(in: size)
             let tools = ["picture"] + (mode == .desktop ? ["pointingMode", "quickInput"] : []) +
-                ["rotate", "collapse"]
+                ["collapse"]
             let expected = collapsed ? ["collapse"] : tools
             let hits = expected.compactMap { frames[$0] }
             guard frames["toolbar"] == nil, frames["tabletName"] == nil,
                   frames["portraitPad"] == nil, frames["statusButton"] == signal,
                   frames["sessionSwitcher"] == sessions, frames["motion"] == nil,
-                  frames["connectionGroup"] == group, frames["moveGroup"] == nil, group == signal.union(sessions),
+                  frames["connectionGroup"] == group, frames["moveGroup"] == nil, frames["rotate"] == nil,
+                  group == signal.union(sessions),
                   frames["more"] == nil, frames["physicalInput"] == nil,
                   frames["disconnect"] == (collapsed ? nil : exit),
                   collapsed || (bounds.contains(exit) && rail.minY - exit.maxY >= 16 && !exit.intersects(group)),
@@ -2126,6 +2386,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                     }
                 } else if size.width != 736 {
                     try saveSample(collapsed ? "immersive" : "floating", size: size, root: root, container: container)
+                    if !collapsed {
+                        try checkDragBadge(canvas, container: container, root: root, size: size)
+                    }
                 }
             } else if !canvases.isEmpty || frames["motion"] != nil || frames["pointingMode"] != nil {
                 throw Failure(detail: "View-only tablet revealed remote input")
@@ -2249,6 +2512,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                     throw Failure(detail: "Missing tablet relative input")
                 }
                 return
+            }
+            if let canvas = canvases.first, size == CGSize(width: 750, height: 382) || size == CGSize(width: 402, height: 778) {
+                try checkDragBadge(canvas, container: container, root: root, size: size)
             }
             let failure = Failure(detail: "Desktop controls \(size) \(frames)")
             let limit = bounds.insetBy(dx: -1, dy: -1)
@@ -2428,7 +2694,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
               (frames["more"] != nil) == mode.displays,
               (frames["pointingMode"] != nil) == (mode == .desktop),
               (frames["directStart"] != nil) == (mode != .view),
-              (frames["rate"] != nil) == mode.displays,
+              frames["rate"] == nil,
               (frames["zoom"] != nil) == mode.displays,
               (frames["pad"] != nil) == wantsPad, (frames["keyboard"] != nil) == permitsKeys,
               frames["ambiguousKeyboard"] == nil, frames["unexpectedFocus"] == nil else { throw error }

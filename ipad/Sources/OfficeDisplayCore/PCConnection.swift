@@ -38,6 +38,8 @@ public final class PCConnection {
     private var session: PCSession?
     private var generation = UUID()
     private var display: PCDisplayBuffer?
+    private var presentation: PCPictureClock
+    private var nextPicture: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var backgroundSince: TimeInterval?
@@ -57,7 +59,7 @@ public final class PCConnection {
     public init(host: String, port: UInt16 = OfficeWire.port, pin: String?,
                 identity: Curve25519.Signing.PrivateKey, mode: PCMode, pair: Bool, guestPair: Bool = false,
                 strategy: PCStrategy = .office, rate: PCDisplayRate = .kbps4096,
-                preference: PCPathPreference = .system, split: Bool = true,
+                preference: PCPathPreference = .system, split: Bool = true, refresh: PCRefreshLimit = .automatic,
                 deviceKind: PCDeviceKind? = nil, knownV3Hints: Bool = false, deviceNames: PCDeviceNames? = nil,
                 validateBinding: (() -> Bool)? = nil, autoReconnect: Bool = true,
                 limits: PCStartLimits = PCStartLimits(), progress: @escaping (PCStep) -> Void = { _ in },
@@ -71,6 +73,7 @@ public final class PCConnection {
         self.pair = pair
         self.guestPair = guestPair
         self.strategy = strategy
+        presentation = PCPictureClock(refresh)
         self.rate = rate
         self.preference = preference
         self.split = split
@@ -145,6 +148,7 @@ public final class PCConnection {
     public func enterBackground() {
         guard started, !stopped, backgroundSince == nil else { return }
         backgroundSince = now
+        cancelPicture()
         if !ready && plan.expires == nil { interruptedOpening = true }
         session?.releaseInputs()
         if supportsDisplayPause {
@@ -197,13 +201,21 @@ public final class PCConnection {
     }
 
     deinit {
+        nextPicture?.cancel()
         display?.close()
         retryTask?.cancel()
         expiryTask?.cancel()
         session?.stop()
     }
 
+    private func cancelPicture() {
+        nextPicture?.cancel()
+        nextPicture = nil
+        presentation.reset()
+    }
+
     private func clearAttempt() {
+        cancelPicture()
         generation = UUID()
         pendingControls = false
         ready = false
@@ -260,9 +272,30 @@ public final class PCConnection {
     }
 
     private func drain(_ token: UUID) {
-        guard generation == token, backgroundSince == nil, let update = display?.take() else { return }
-        if update.invalidated { accept(.displayPending, token: token) }
-        if let frame = update.frame { accept(.frame(frame), token: token) }
+        guard generation == token, backgroundSince == nil, let display else { return }
+        let delay = presentation.wait(at: now)
+        if delay > 0, ready, display.deferPicture() {
+            guard nextPicture == nil else { return }
+            // The buffer owns just the newest complete picture. There is no
+            // extra decode queue, repeating timer or change to the wire format.
+            nextPicture = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: UInt64(ceil(delay * 1_000_000_000))) }
+                catch { return }
+                guard !Task.isCancelled, let self, self.generation == token else { return }
+                self.nextPicture = nil
+                self.drain(token)
+            }
+            return
+        }
+        guard let update = display.take() else { return }
+        if update.invalidated {
+            cancelPicture()
+            accept(.displayPending, token: token)
+        }
+        if let frame = update.frame {
+            presentation.delivered(at: now)
+            accept(.frame(frame), token: token)
+        }
         if let metrics = update.metrics { accept(.metrics(metrics), token: token) }
     }
 

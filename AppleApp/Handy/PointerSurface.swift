@@ -265,6 +265,58 @@ final class TouchCanvas: UIView {
     private var pad: PCFullScreenPad?
     private var holdTimer: Task<Void, Never>?
     private var holdCue: CALayer?
+    private var dragBadge: UILabel?
+
+    /// Attach to this scene's window. The control surface may be only a
+    /// small trackpad, but the feedback belongs above the full desktop.
+    private func showDrag(_ dragging: Bool) {
+        guard dragging else {
+            guard let badge = dragBadge else { return }
+            badge.removeFromSuperview()
+            dragBadge = nil
+            #if HANDY_ENTRY_CHECK
+            NotificationCenter.default.post(name: Notification.Name("HandyTestDragEnd"), object: badge)
+            #endif
+            return
+        }
+        guard dragBadge == nil, let window else { return }
+        let badge = UILabel()
+        badge.text = "拖拽中"
+        badge.accessibilityIdentifier = "desktop.dragging"
+        badge.font = .systemFont(ofSize: 16, weight: .semibold)
+        badge.textColor = .white
+        badge.backgroundColor = UIColor(white: 0.08, alpha: 0.9)
+        badge.textAlignment = .center
+        badge.isUserInteractionEnabled = false
+        badge.isAccessibilityElement = false
+        badge.layer.cornerRadius = 21
+        badge.layer.masksToBounds = true
+        badge.layer.borderWidth = 1
+        badge.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
+        let area = window.safeAreaLayoutGuide.layoutFrame
+        var top = area.minY + max(62, area.height * 0.18)
+        if let media {
+            // On a portrait phone the desktop sits above a large touch pad.
+            // Keep the centre of that smaller image free for the drop target.
+            let picture = convert(media, to: window).intersection(area)
+            if !picture.isNull, picture.height > 100, picture.height < area.height * 0.6 {
+                top = picture.minY + min(28, 0.1 * picture.height)
+            }
+        }
+        top = min(max(area.minY, top), max(area.minY, area.maxY - 44))
+        badge.frame = CGRect(x: area.midX - 54, y: top, width: 108, height: 42).integral
+        window.addSubview(badge)
+        dragBadge = badge
+        #if HANDY_ENTRY_CHECK
+        NotificationCenter.default.post(name: Notification.Name("HandyTestDragImpact"), object: badge)
+        #elseif !targetEnvironment(macCatalyst)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+    }
+
+    #if HANDY_ENTRY_CHECK
+    func testDragFeedback(_ dragging: Bool) { showDrag(dragging) }
+    #endif
     private var initialBounds = CGRect.zero
     private var contacts = Set<UITouch>()
     private var mouse: PCHardwarePointer?
@@ -439,9 +491,6 @@ final class TouchCanvas: UIView {
         holdCue?.position = finger.location(in: self)
         CATransaction.commit()
         if trigger {
-            #if !targetEnvironment(macCatalyst)
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            #endif
             #if HANDY_ENTRY_CHECK
             NotificationCenter.default.post(name: Notification.Name("HandyTestHold"), object: self)
             #endif
@@ -449,6 +498,7 @@ final class TouchCanvas: UIView {
     }
 
     func cancel() {
+        showDrag(false)
         clearHold()
         let events = (gesture?.cancel() ?? []) + (mouse?.cancel() ?? []) + (pad?.cancel() ?? [])
         pad = nil
@@ -478,6 +528,7 @@ final class TouchCanvas: UIView {
             events = gesture?.sample(points, ending: ending) ?? []
         }
         if ending { gesture = nil; pad = nil }
+        showDrag(pad?.isDragging == true || gesture?.isDragging == true)
         events.forEach(send)
     }
 
@@ -517,6 +568,7 @@ final class TouchCanvas: UIView {
         if let indirect {
             guard pointerActive, initialBounds == bounds else { return cancel() }
             let events = mouse?.drag(to: indirect.location(in: self)) ?? []
+            showDrag(mouse?.isDragging == true)
             events.forEach(send)
         } else { sample() }
     }
@@ -527,6 +579,7 @@ final class TouchCanvas: UIView {
         if let indirect {
             guard pointerActive, initialBounds == bounds else { return cancel() }
             self.indirect = nil
+            showDrag(false)
             let events = mouse?.release(at: indirect.location(in: self)) ?? []
             events.forEach(send)
             return

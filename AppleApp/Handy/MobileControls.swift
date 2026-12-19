@@ -499,6 +499,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
         expanded.toggle()
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var groupStart: PCFloatingPlacement?
     @State private var handleStart: PCFloatingPlacement?
     @GestureState private var moving = false
@@ -520,8 +521,22 @@ struct MobileControls<Stats: View, Sender: View>: View {
             }
     }
 
+    private func settleGroup(in size: CGSize) {
+        guard groupStart != nil else { return }
+        groupStart = nil
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            placement = placement.snapped(in: size)
+        }
+    }
+
     @State private var switchingComputer = false
     var railSelection: Binding<TabletRailPage?> = .constant(nil)
+    var signalPanel: Binding<Bool> = .constant(false)
+    private func showSignal() {
+        remote.releaseTouchesKeepingBar()
+        toolPanel = nil
+        signalPanel.wrappedValue = true
+    }
     private var toolPanel: TabletRailPage? {
         get { railSelection.wrappedValue }
         nonmutating set { railSelection.wrappedValue = newValue }
@@ -534,6 +549,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
     /// here would let UIKit consume the initial touch before the drag starts.
     private func floatingAction(in size: CGSize, tap: @escaping () -> Void) -> some Gesture {
         reposition(in: size, group: true)
+            .onEnded { _ in settleGroup(in: size) }
             .exclusively(before: TapGesture().onEnded { tap() })
     }
 
@@ -543,21 +559,18 @@ struct MobileControls<Stats: View, Sender: View>: View {
     }
 
     private func connectionGroup(in size: CGSize) -> some View {
-        let rect = placement.groupRect(in: size)
+        let rect = placement.groupRect(in: size, shortcutCollapsed: remote.keyboardDock == .collapsed)
         let timing = remote.isParked || !remote.ready ? nil : remote.metrics?.transport
         return HStack(spacing: 0) {
             TabletSignalBars(timing: timing)
                 .frame(width: workspace == nil ? rect.width : PCMobileStage.signal.width, height: rect.height)
                 .contentShape(Rectangle())
-                .gesture(floatingAction(in: size) { tabletStatistics.toggle() })
+                .gesture(floatingAction(in: size, tap: showSignal))
                 .accessibilityIdentifier("desktop.signal")
                 .accessibilityHint("点按查看，拖动可移动整个工具组")
-                .accessibilityAction { tabletStatistics.toggle() }
+                .accessibilityAction { showSignal() }
                 .accessibilityAdjustableAction { adjustGroup($0, in: size) }
                 .measuredForLayoutCheck("statusButton")
-                .popover(isPresented: $tabletStatistics) {
-                    TabletSignalDetails(remote: remote, close: { tabletStatistics = false }) { statistics() }
-                }
             if let workspace {
                 HStack(spacing: 4) {
                     Image(systemName: "rectangle.on.rectangle")
@@ -623,13 +636,6 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     .measuredForLayoutCheck("physicalInput")
             }
         }
-        railButton("旋转", "rotate.right") {
-            guard generation == remote.inputGeneration, remote.mode.displays else { return }
-            toolPanel = nil
-            remote.releaseTouchesKeepingBar()
-            rotation.rotate { rotationHint = true }
-        }
-        .accessibilityIdentifier("desktop.rotate").measuredForLayoutCheck("rotate")
         Rectangle().fill(.white.opacity(0.22)).frame(width: 34, height: 1)
             .padding(.vertical, 7).accessibilityHidden(true)
     }
@@ -646,7 +652,7 @@ struct MobileControls<Stats: View, Sender: View>: View {
                     .onTapGesture { toolPanel = nil }.accessibilityHidden(true)
                 let panel = placement.flyout(in: size, rail: rail, height: page.height(for: remote))
                 TabletRailOptions(remote: remote, page: page, generation: generation,
-                                  resolutionStatus: resolutionStatus, resolutionLabel: resolutionLabel,
+                                  resolutionStatus: remote.resolutionStatus, resolutionLabel: { $0.title },
                                   select: { toolPanel = $0 })
                     .frame(width: panel.width, height: panel.height)
                     .measuredForLayoutCheck("railOptions")
@@ -700,17 +706,24 @@ struct MobileControls<Stats: View, Sender: View>: View {
             .shadow(color: .black.opacity(0.23), radius: 9, y: 4)
             .measuredForLayoutCheck("floatingRail")
             .position(x: rail.midX, y: rail.midY)
+            if signalPanel.wrappedValue {
+                Color.black.opacity(0.12).contentShape(Rectangle())
+                    .onTapGesture { signalPanel.wrappedValue = false }.accessibilityHidden(true)
+                TabletSignalDetails(remote: remote, size: size,
+                                    anchor: placement.groupRect(in: size, shortcutCollapsed: remote.keyboardDock == .collapsed),
+                                    close: { signalPanel.wrappedValue = false }, diagnostics: statistics)
+            }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         #if HANDY_ENTRY_CHECK
         .onAppear { if let railSample { toolPanel = railSample } }
         #endif
         .onChange(of: moving) { active in
-            if !active { groupStart = nil; handleStart = nil }
+            if !active { settleGroup(in: size); handleStart = nil }
         }
         .onChange(of: expanded) { if !$0 { toolPanel = nil } }
         .onChange(of: canSend) { if !$0 && toolPanel == .mouse { toolPanel = nil } }
-        .onDisappear { groupStart = nil; handleStart = nil; toolPanel = nil }
+        .onDisappear { settleGroup(in: size); handleStart = nil; toolPanel = nil; signalPanel.wrappedValue = false }
         .buttonStyle(.plain)
     }
 
@@ -1062,27 +1075,8 @@ struct MobileControls<Stats: View, Sender: View>: View {
 
     @ViewBuilder private func pictureItems(_ generation: UUID) -> some View {
         SessionPictureOptions(remote: remote, generation: generation, showRate: !quickKeyboard)
-        if remote.canChangeDisplayResolution {
-            Divider()
-            Menu {
-                Text("临时调整 Windows 桌面，断开后由电脑恢复")
-                ForEach(PCDisplayResolution.allCases, id: \.self) { value in
-                    Button { remote.changeDisplayResolution(value, generation: generation) } label: {
-                        let title = resolutionLabel(value)
-                        if value == (remote.metrics?.requestedResolution ?? .original) {
-                            Label(title, systemImage: "checkmark")
-                        } else { Text(verbatim: title) }
-                    }
-                    .accessibilityIdentifier("desktop.resolution." + String(value.pixels?.width ?? 0))
-                }
-            } label: {
-                Label("分辨率", systemImage: "display")
-            }
-            .accessibilityIdentifier("desktop.resolution")
-            Text(verbatim: resolutionStatus)
-        } else if remote.metrics?.reportedResolution?.reason == .local {
-            Text("电脑已在本地调整分辨率")
-        }
+        Divider()
+        SessionResolutionOptions(remote: remote, generation: generation)
         if !quickKeyboard {
             Divider()
             Button(stretch ? "保持比例" : "铺满画面") {
@@ -1097,26 +1091,6 @@ struct MobileControls<Stats: View, Sender: View>: View {
         }
         if remote.desktopZoom.scale > 1 {
             Button("还原画面") { remote.zoomFromTouch(DesktopZoom(), generation: generation) }
-        }
-    }
-
-    private func resolutionLabel(_ value: PCDisplayResolution) -> String {
-        guard let target = value.pixels else { return "电脑原始分辨率" }
-        return "\(target.width) × \(target.height)" + (value == .tablet ? " · 4∶3" : "")
-    }
-
-    private var resolutionStatus: String {
-        guard let result = remote.metrics?.reportedResolution else { return "等待电脑确认分辨率" }
-        let dimensions = "\(result.width) × \(result.height)"
-        let target = remote.metrics?.requestedResolution.pixels
-        switch result.reason {
-        case .failed, .unavailable, .noMatch, .rejected: return "未能切换 · 当前 \(dimensions)"
-        case .nearest: return "就近匹配 · 实际 \(dimensions)"
-        default:
-            if let target, target.width != result.width || target.height != result.height {
-                return "请求 \(target.width) × \(target.height) · 实际 \(dimensions)"
-            }
-            return "当前 \(dimensions)"
         }
     }
 
@@ -1209,12 +1183,14 @@ struct MobileControls<Stats: View, Sender: View>: View {
             if !quickKeyboard && remote.mode == .desktop && canSend {
                 Menu("触控板与体感") { pointerExtras(generation) }
             }
-            Button("旋转画面") {
-                guard generation == remote.inputGeneration, remote.mode.displays else { return }
-                remote.releaseInputs()
-                rotation.rotate { rotationHint = true }
+            if !quickKeyboard, #available(iOS 16, *) {
+                Button("旋转画面") {
+                    guard generation == remote.inputGeneration, remote.mode.displays else { return }
+                    remote.releaseInputs()
+                    rotation.rotate { rotationHint = true }
+                }
+                .accessibilityIdentifier("desktop.rotate")
             }
-            .accessibilityIdentifier("desktop.rotate")
             if canSend && !quickKeyboard {
                 Button("组合与语音") { remote.beginActions(at: .recipes, generation: generation) }
                     .accessibilityIdentifier("desktop.actions")

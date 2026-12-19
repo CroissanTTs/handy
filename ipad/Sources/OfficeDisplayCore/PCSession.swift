@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 
-public enum PCStrategy: String, CaseIterable, Sendable {
+public enum PCStrategy: String, CaseIterable, Codable, Sendable {
     case office, auto, video
 }
 
@@ -13,7 +13,7 @@ public enum PCDisplayRate: Int, CaseIterable, Sendable {
 
 /// Explicit desktop-size requests for a Windows host offering both display
 /// mode control and viewport matching. Never derived from a window resize.
-public enum PCDisplayResolution: CaseIterable, Equatable, Sendable {
+public enum PCDisplayResolution: String, CaseIterable, Codable, Sendable {
     case original, hd, laptop, tablet, fullHD
 
     public var pixels: (width: Int, height: Int)? {

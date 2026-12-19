@@ -5,6 +5,8 @@ import Foundation
 public struct PCHardwarePointer {
     private let viewport: DesktopViewport
     private var button: Int?
+    /// Only primary-button motion sent to a real pixel counts as a drag.
+    public private(set) var isDragging = false
     private var last: (x: Int, y: Int)?
     private var anchor: (x: Int, y: Int)?
     private var motion: PCScrollMotion?
@@ -42,7 +44,9 @@ public struct PCHardwarePointer {
 
     public mutating func drag(to point: CGPoint) -> [PCInput] {
         guard button != nil else { return [] }
-        return move(to: point)
+        let events = move(to: point)
+        if button == 1 && !events.isEmpty { isDragging = true }
+        return events
     }
 
     private mutating func move(to point: CGPoint) -> [PCInput] {
@@ -56,6 +60,7 @@ public struct PCHardwarePointer {
         guard let button else { return [] }
         guard let p = viewport.pixel(at: point) else { return cancel() }
         self.button = nil
+        isDragging = false
         last = p
         return [.click(p.x, p.y, button, false)]
     }
@@ -96,7 +101,7 @@ public struct PCHardwarePointer {
 
     public mutating func cancel() -> [PCInput] {
         endScroll()
-        defer { last = nil; button = nil }
+        defer { last = nil; button = nil; isDragging = false }
         return button.map { [.button($0, false)] } ?? []
     }
 }

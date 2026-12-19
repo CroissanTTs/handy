@@ -12,11 +12,16 @@ public struct PCFloatingPlacement: Equatable {
         value.isFinite ? min(1, max(0, value)) : fallback
     }
 
-    public func groupRect(in size: CGSize) -> CGRect {
+    public func groupRect(in size: CGSize, shortcutCollapsed: Bool = false) -> CGRect {
         let width = PCMobileStage.signal.width + PCMobileStage.sessions.width
         let height = PCMobileStage.signal.height
-        let x = 12 + group.x * max(0, size.width - 12 - 94 - width)
-        let y = 10 + group.y * max(0, size.height - 20 - height)
+        var x = 12 + group.x * max(0, size.width - 12 - 94 - width)
+        var y = 10 + group.y * max(0, size.height - 20 - height)
+        // The bottom-left shortcut handle stays usable without changing the saved edge.
+        if shortcutCollapsed && x < 58 && y + height > size.height - 58 {
+            if group.x == 0 { y = size.height - 58 - height }
+            else { x = 58 }
+        }
         return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
     }
 
@@ -25,6 +30,19 @@ public struct PCFloatingPlacement: Equatable {
         let rect = groupRect(in: size)
         next.group.x = fraction(group.x + delta.width / max(1, size.width - 12 - 94 - rect.width), fallback: group.x)
         next.group.y = fraction(group.y + delta.height / max(1, size.height - 20 - rect.height), fallback: group.y)
+        return next
+    }
+
+    /// While dragged the group follows the finger. At rest only the top,
+    /// left and bottom are valid. Compare distances in points, not fractions.
+    public func snapped(in size: CGSize) -> Self {
+        let rect = groupRect(in: size)
+        let left = rect.minX - 12
+        let top = rect.minY - 10
+        let bottom = size.height - 10 - rect.maxY
+        var next = self
+        if left <= min(top, bottom) { next.group.x = 0 }
+        else { next.group.y = top < bottom ? 0 : 1 }
         return next
     }
 
@@ -38,14 +56,19 @@ public struct PCFloatingPlacement: Equatable {
     /// Content scrolls internally on shorter screens.
     public func flyout(in size: CGSize, rail: CGRect, height: CGFloat) -> CGRect {
         let width = min(316, max(0, rail.minX - 20))
-        let h = min(max(0, height), max(0, size.height - 24))
-        let y = min(size.height - 12 - h, max(12, rail.midY - h / 2))
-        return CGRect(x: rail.minX - 8 - width, y: y, width: width, height: h)
+        let x = rail.minX - 8 - width
+        let group = groupRect(in: size)
+        let nearPanel = group.maxX + 8 > x
+        let top = nearPanel && group.midY < size.height / 2 ? group.maxY + 8 : 12
+        let bottom = nearPanel && group.midY >= size.height / 2 ? group.minY - 8 : size.height - 12
+        let h = min(max(0, height), max(0, bottom - top))
+        let y = min(bottom - h, max(top, rail.midY - h / 2))
+        return CGRect(x: x, y: y, width: width, height: h)
     }
 
     public func rail(in size: CGSize, expanded: Bool, interactive: Bool, physical: Bool = false) -> CGRect {
         // The separate upper-right Disconnect target is visible only when expanded.
-        let count = interactive ? (physical ? 6 : 5) : 3
+        let count = interactive ? (physical ? 5 : 4) : 2
         let h: CGFloat = expanded ? CGFloat(count) * 56 + 27 : 60
         let centre = 40 + railY * max(0, size.height - 80)
         let top = expanded ? PCMobileStage.disconnect(in: size).maxY + 16 : 10
@@ -100,12 +123,13 @@ public struct PCMobileStage: Equatable {
 
     public init(size: CGSize, width: Int, height: Int, expanded: Bool = true, allowPortrait: Bool = true,
                 floating: Bool = false, interactive: Bool = true,
-                placement: PCFloatingPlacement = PCFloatingPlacement(), physical: Bool = false) {
+                placement: PCFloatingPlacement = PCFloatingPlacement(), physical: Bool = false,
+                shortcutCollapsed: Bool = false) {
         tablet = Self.isTablet(size)
         self.floating = tablet && floating
         floatingRail = self.floating ? placement.rail(in: size, expanded: expanded, interactive: interactive,
                                                         physical: physical) : nil
-        floatingGroup = self.floating ? placement.groupRect(in: size) : nil
+        floatingGroup = self.floating ? placement.groupRect(in: size, shortcutCollapsed: shortcutCollapsed) : nil
         floatingDisconnect = self.floating && expanded ? Self.disconnect(in: size) : nil
         let top: CGFloat = expanded && tablet && !self.floating ? Self.headerHeight : 0
         portrait = expanded && !self.floating && allowPortrait ?

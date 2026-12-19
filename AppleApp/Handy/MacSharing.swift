@@ -1712,6 +1712,7 @@ private struct MacTrustedDevices: View {
     var body: some View {
         if sharing.appOwned, !sharing.synthetic {
             Section("自动接收与配对") {
+                MacLoginToggle()
                 Toggle("打开 Handy 时自动接收", isOn: $sharing.automaticReception)
                     .accessibilityIdentifier("share.onLaunch")
                 Text("已配对设备可以直接连接。新设备必须先核对安全码。关闭窗口或切换页面不影响接收。")

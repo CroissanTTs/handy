@@ -44,6 +44,7 @@ public struct PCTouchGesture {
     private let viewport: DesktopViewport?
     private let area: CGRect
     private var state: State = .idle
+    public var isDragging: Bool { state == .dragging }
     private var origin = CGPoint.zero
     private var last = CGPoint.zero
     private var motion = PCScrollMotion()

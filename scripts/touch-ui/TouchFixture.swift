@@ -35,11 +35,38 @@ struct TouchFixture: App {
                 let mode: PCMode = CommandLine.arguments.contains("--controller") ? .control : .desktop
                 let display = CommandLine.arguments.contains("--view") ? PCMode.view : mode
                 RateFixture(mode: CommandLine.arguments.contains("--text") ? .text : display)
+                    .modifier(DragObserver())
             } else if CommandLine.arguments.contains("--rotation") {
-                RotationFixture()
+                RotationFixture().modifier(DragObserver())
             } else {
-                TouchCounters()
+                TouchCounters().modifier(DragObserver())
             }
+        }
+    }
+}
+
+/// Count requests at the haptic call site, after attachment and after removal.
+/// Expose only synthetic state. No haptics or remote connection in this app.
+private struct DragObserver: ViewModifier {
+    @State private var starts = 0
+    @State private var ends = 0
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottom) {
+            if starts > 0 {
+                Text(verbatim: "\(starts)/\(ends)").accessibilityIdentifier("fixture.dragBadge")
+                    .allowsHitTesting(false)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("HandyTestDragImpact"))) { note in
+            guard let badge = note.object as? UILabel, let window = badge.window, badge.superview === window,
+                  badge.text == "拖拽中", badge.center.y < window.bounds.midY,
+                  abs(badge.center.x - window.bounds.midX) <= 1, !badge.isUserInteractionEnabled else { return }
+            starts += 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("HandyTestDragEnd"))) { note in
+            guard let badge = note.object as? UILabel, badge.superview == nil else { return }
+            ends += 1
         }
     }
 }

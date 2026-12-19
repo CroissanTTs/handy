@@ -39,6 +39,9 @@ public struct PCFullScreenPad {
         phase == .pending && !signalled ? start + holdDelay : nil
     }
 
+    /// A stationary hold arms the gesture but has not pressed the host button.
+    public var isDragging: Bool { phase == .dragging }
+
     public var showingHold: Bool {
         signalled && (phase == .pending || phase == .dragging)
     }

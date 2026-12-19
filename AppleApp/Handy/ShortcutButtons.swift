@@ -74,7 +74,11 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
     }
 
     static func updating(_ data: Data, original: Self?, with value: Self?) throws -> Data {
-        var items = try decode(data)
+        try JSONEncoder().encode(updating(decode(data), original: original, with: value))
+    }
+
+    static func updating(_ values: [Self], original: Self?, with value: Self?) throws -> [Self] {
+        var items = values
         var index = items.endIndex
         if let original {
             guard let match = items.firstIndex(of: original) else { throw Failure.changed }
@@ -90,7 +94,7 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
             guard !same.contains(where: { $0.title == value.title }) else { throw Failure.duplicate }
             items.insert(value, at: index)
         }
-        return try JSONEncoder().encode(items)
+        return items
     }
 }
 
@@ -138,54 +142,265 @@ enum ShortcutKeyPage: String, CaseIterable {
     }
 }
 
-/// There is deliberately no session or input callback in the editor.
+/// One editor owns a snapshot of both keyboard groups. A row edit only
+/// changes this copy. Compare against storage again at the outer Save so an
+/// editor in a second window cannot silently discard the first one's work.
+struct ShortcutEdits {
+    private let original: Data
+    private(set) var items: [SavedShortcut]
+    private let initial: [SavedShortcut]
+    var hasChanges: Bool { items != initial }
+
+    init(_ data: Data) throws {
+        original = data
+        initial = try SavedShortcut.decode(data)
+        items = initial
+    }
+
+    mutating func apply(_ value: SavedShortcut?, replacing old: SavedShortcut?) throws {
+        guard old != nil || value != nil else { throw SavedShortcut.Failure.invalid }
+        if let old, let value, old.id != value.id || old.target != value.target {
+            throw SavedShortcut.Failure.changed
+        }
+        items = try SavedShortcut.updating(items, original: old, with: value)
+    }
+
+    func commit(over data: Data) throws -> Data {
+        guard data == original else { throw SavedShortcut.Failure.changed }
+        return hasChanges ? try JSONEncoder().encode(items) : original
+    }
+}
+
+/// No session or input callback is available in either level of the editor.
 struct ShortcutButtonEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     private var shelf = ShortcutShelf()
-    @State private var draft: SavedShortcut
+    @State private var target: SavedShortcut.Target
+    @State private var batch: ShortcutEdits?
+    @State private var editing: SavedShortcut?
+    @State private var notice = ""
+    @State private var discarding = false
 
     init(target: SavedShortcut.Target = .windows) {
-        _draft = State(initialValue: SavedShortcut(target: target))
+        _target = State(initialValue: target)
     }
-    @State private var original: SavedShortcut?
-    @State private var page = ShortcutKeyPage.navigation
-    @State private var right = false
+
+    var body: some View {
+        Group {
+            if let editing {
+                let original = batch?.items.first { $0.id == editing.id }
+                ShortcutComposer(value: editing, existing: original != nil,
+                                 back: { self.editing = nil }) { value in
+                    guard batch != nil else { throw SavedShortcut.Failure.changed }
+                    try batch?.apply(value, replacing: original)
+                    self.editing = nil
+                    notice = ""
+                }
+                .id(editing.id)
+            } else {
+                overview
+            }
+        }
+        .foregroundStyle(palette.ink).background(palette.canvas).tint(palette.accent)
+        .onAppear {
+            guard batch == nil else { return }
+            do { batch = try ShortcutEdits(shelf.data) }
+            catch { notice = "无法读取快捷键，已保留原有设置。" }
+        }
+        .interactiveDismissDisabled(batch?.hasChanges == true || editing != nil)
+        .alert("放弃未保存的修改？", isPresented: $discarding) {
+            Button("继续编辑", role: .cancel) {}
+            Button("放弃修改", role: .destructive) { dismiss() }
+        }
+        #if os(macOS)
+        .frame(width: 560, height: 610)
+        #endif
+    }
+
+    private var overview: some View {
+        let rows = (batch?.items ?? []).filter { $0.target == target }
+        return VStack(spacing: 0) {
+            HStack {
+                Button("取消") {
+                    if batch?.hasChanges == true { discarding = true }
+                    else { dismiss() }
+                }.frame(minWidth: 44, minHeight: 44)
+                Spacer(minLength: 4)
+                Text("快捷键设置").font(.headline).foregroundStyle(palette.ink)
+                Spacer(minLength: 4)
+                Button("保存", action: save).font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .disabled(batch == nil)
+                    .accessibilityIdentifier("chord.save").measuredForLayoutCheck("chord.save")
+            }
+            .buttonStyle(.plain).foregroundStyle(palette.accent)
+            .padding(.horizontal, 18).padding(.vertical, 6)
+            HStack(spacing: 4) {
+                ForEach(SavedShortcut.Target.allCases) { platform in
+                    let active = platform == target
+                    Button { target = platform } label: {
+                        Text(platform.rawValue).font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(active ? palette.accent : palette.muted)
+                            .background(active ? palette.surface : .clear, in: RoundedRectangle(cornerRadius: 11))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(4).background(palette.rail, in: RoundedRectangle(cornerRadius: 15))
+            .padding(.horizontal, 20).padding(.bottom, 14)
+            .accessibilityIdentifier("chord.platform").measuredForLayoutCheck("chord.platform")
+            Divider()
+            if rows.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "keyboard").font(.largeTitle).foregroundStyle(palette.accent)
+                        .frame(width: 72, height: 72).background(palette.tint, in: RoundedRectangle(cornerRadius: 21))
+                    Text("暂无快捷键").font(.headline)
+                    Text(verbatim: "添加后会出现在 \(target.rawValue) 的键盘上方。")
+                        .font(.subheadline).foregroundStyle(palette.muted).multilineTextAlignment(.center)
+                }
+                .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .measuredForLayoutCheck("chord.empty")
+            } else {
+                List {
+                    ForEach(rows) { item in
+                        shortcutRow(item)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 18))
+                            .listRowBackground(palette.surface)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) { remove(item) } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                                .accessibilityIdentifier("chord.swipeDelete")
+                            }
+                    }
+                }
+                .listStyle(.plain)
+                .frame(minHeight: 0, maxHeight: .infinity)
+                .id(target)
+                .measuredForLayoutCheck("chord.list")
+            }
+            Divider()
+            VStack(spacing: 10) {
+                if !notice.isEmpty {
+                    Text(verbatim: notice).foregroundStyle(palette.warning).font(.callout)
+                } else if batch?.hasChanges == true {
+                    Text("修改尚未保存").font(.footnote).foregroundStyle(palette.muted)
+                }
+                Button { editing = SavedShortcut(target: target) } label: {
+                    Label("添加快捷键", systemImage: "plus").font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(palette.onAccent)
+                        .background(palette.accent, in: RoundedRectangle(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(batch == nil || rows.count >= 48)
+                .accessibilityIdentifier("chord.add").measuredForLayoutCheck("chord.add")
+            }
+            .padding(.horizontal, 20).padding(.vertical, 14)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func shortcutRow(_ item: SavedShortcut) -> some View {
+        Button { editing = item } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "command").font(.headline).foregroundStyle(palette.accent)
+                    .frame(width: 38, height: 38).background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: item.name.isEmpty ? "组合键" : item.name)
+                        .font(.body.weight(.semibold)).foregroundStyle(palette.ink)
+                    Text(verbatim: item.summary).font(.subheadline.monospaced())
+                        .foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(palette.muted)
+            }
+            .padding(.vertical, 12).frame(maxWidth: .infinity, minHeight: 70)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("chord.item")
+        .measuredForLayoutCheck("chord.item." + item.id.uuidString)
+    }
+
+    private func remove(_ item: SavedShortcut) {
+        do { try batch?.apply(nil, replacing: item); notice = "" }
+        catch { notice = error.localizedDescription }
+    }
+
+    private func save() {
+        guard let batch else { return }
+        do {
+            if batch.hasChanges { shelf.data = try batch.commit(over: shelf.data) }
+            dismiss()
+        } catch { notice = error.localizedDescription }
+    }
+}
+
+struct ShortcutComposer: View {
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+    @State private var draft: SavedShortcut
+    @State private var page: ShortcutKeyPage
+    @State private var right: Bool
     @State private var notice = ""
     @State private var deleting = false
+    @FocusState private var enteringName: Bool
+    let existing: Bool
+    let back: () -> Void
+    let apply: (SavedShortcut?) throws -> Void
     private static let rightKeys: Set<UInt16> = [62, 60, 61, 54]
+
+    init(value: SavedShortcut, existing: Bool, back: @escaping () -> Void,
+         apply: @escaping (SavedShortcut?) throws -> Void) {
+        _draft = State(initialValue: value)
+        _right = State(initialValue: value.keys.contains(where: Self.rightKeys.contains))
+        _page = State(initialValue: ShortcutKeyPage.allCases.first { $0.keys.contains(where: value.keys.contains) } ?? .navigation)
+        self.existing = existing
+        self.back = back
+        self.apply = apply
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("取消") { dismiss() }.frame(minHeight: 44)
-                Spacer()
-                Text("快捷键设置").font(.headline)
-                Spacer()
-                Button("保存") { save() }
-                    .accessibilityIdentifier("chord.save")
-                    .disabled(draft.keys.isEmpty).frame(minHeight: 44)
+            HStack(spacing: 6) {
+                Button(action: back) {
+                    Label("返回", systemImage: "chevron.left").labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("chord.back")
+                Spacer(minLength: 2)
+                Text(existing ? "编辑快捷键" : "添加快捷键").font(.headline).foregroundStyle(palette.ink)
+                Spacer(minLength: 2)
+                Button("完成") { finish(draft) }.font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44).disabled(draft.keys.isEmpty)
+                    .accessibilityIdentifier("chord.done").measuredForLayoutCheck("chord.done")
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14).padding(.vertical, 6).buttonStyle(.plain).foregroundStyle(palette.accent)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Picker("目标键盘", selection: Binding(get: { draft.target }, set: { reset($0) })) {
-                        ForEach(SavedShortcut.Target.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .labelsHidden().pickerStyle(.segmented)
-                    favorites
-                    TextField("按钮名称，留空使用按键名", text: $draft.name)
-                        .textFieldStyle(.roundedBorder).accessibilityIdentifier("chord.name")
-                    HStack {
-                        Text(draft.keys.isEmpty ? "点选下方按键" : draft.summary)
-                            .font(.body.weight(.semibold)).foregroundStyle(palette.ink)
+                VStack(alignment: .leading, spacing: 16) {
+                    TextField("名称（选填）", text: $draft.name)
+                        .textFieldStyle(.plain).focused($enteringName)
+                        .submitLabel(.done).onSubmit { enteringName = false }
+                        .padding(.horizontal, 14).frame(minHeight: 50)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.border))
+                        .accessibilityLabel("快捷键名称").accessibilityIdentifier("chord.name")
+                        .onChange(of: draft.name) { _ in notice = "" }
+                    HStack(spacing: 8) {
+                        Text(verbatim: draft.keys.isEmpty ? "选择 \(draft.target.rawValue) 按键" : draft.summary)
+                            .font(.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("chord.keys")
                         Spacer(minLength: 4)
-                        Button("清空") { draft.keys.removeAll() }.disabled(draft.keys.isEmpty)
-                            .frame(minHeight: 44)
+                        Button("清空") { draft.keys.removeAll(); notice = "" }.disabled(draft.keys.isEmpty)
+                            .frame(minWidth: 44, minHeight: 44)
                     }
+                    .padding(.horizontal, 12).background(palette.tint, in: RoundedRectangle(cornerRadius: 12))
                     HStack {
                         Text("修饰键").font(.subheadline.weight(.semibold))
                         Spacer()
@@ -195,57 +410,40 @@ struct ShortcutButtonEditor: View {
                     grid(PCKeyLayout.modifiers.filter { Self.rightKeys.contains($0) == right }, fourAcross: true)
                     Picker("按键分组", selection: $page) {
                         ForEach(ShortcutKeyPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .labelsHidden().pickerStyle(.segmented)
+                    }.labelsHidden().pickerStyle(.segmented)
                     if page == .navigation {
-                        VStack(spacing: 6) {
-                            grid(Array(page.keys.prefix(4)), fourAcross: true)
-                            grid(Array(page.keys.dropFirst(4)))
-                        }
+                        grid(Array(page.keys.prefix(4)), fourAcross: true)
+                        grid(Array(page.keys.dropFirst(4)))
                     } else {
                         grid(page.keys)
                     }
-                    Text("最多五个键，普通键选一个。再点一次取消。编辑和保存只在本机进行。")
-                        .font(.caption).foregroundStyle(palette.muted)
-                    if original != nil {
-                        Button("删除按钮", role: .destructive) { deleting = true }.frame(minHeight: 44)
+                    Text("最多五个键，普通键选一个。点「完成」返回列表，点「保存」统一生效。")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                    if existing {
+                        Button(role: .destructive) { deleting = true } label: {
+                            Label("删除快捷键", systemImage: "trash")
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .foregroundStyle(palette.warning)
+                                .background(palette.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain).accessibilityIdentifier("chord.delete")
                     }
                 }
-                .padding(16)
+                .padding(18).frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
             }
             if !notice.isEmpty { Text(notice).font(.callout).foregroundStyle(palette.warning).padding(12) }
         }
         .background(palette.canvas).tint(palette.accent)
-        .confirmationDialog("删除这个快捷按钮？", isPresented: $deleting) {
-            Button("删除", role: .destructive) { save(deleting: true) }
+        .alert("从列表中删除这个快捷键？", isPresented: $deleting) {
+            Button("删除", role: .destructive) { finish(nil) }
+            Button("取消", role: .cancel) {}
         }
-        #if os(macOS)
-        .frame(width: 532, height: 590)
-        #endif
     }
 
-    private var favorites: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
-                Button { reset(draft.target) } label: { Label("新建", systemImage: "plus").frame(minHeight: 44) }
-                ForEach(shelf.items(for: draft.target)) { item in
-                    Button {
-                        original = item
-                        draft = item
-                        right = item.keys.contains(where: Self.rightKeys.contains)
-                        page = ShortcutKeyPage.allCases.first { $0.keys.contains(where: item.keys.contains) } ?? .navigation
-                        notice = ""
-                    } label: {
-                        Text(verbatim: item.title).lineLimit(1)
-                            .padding(.horizontal, 12).frame(minHeight: 44)
-                            .background(original?.id == item.id ? palette.tint : palette.surface,
-                                        in: RoundedRectangle(cornerRadius: 9))
-                    }
-                    .foregroundStyle(original?.id == item.id ? palette.accent : palette.ink)
-                    .buttonStyle(.plain)
-                }
-            }
-        }
+    private func finish(_ value: SavedShortcut?) {
+        do { try apply(value) }
+        catch { notice = error.localizedDescription }
     }
 
     private func grid(_ keys: [UInt16], fourAcross: Bool = false) -> some View {
@@ -260,6 +458,7 @@ struct ShortcutButtonEditor: View {
                     .replacingOccurrences(of: "⌥ Option", with: "⌥ Opt")
                     .replacingOccurrences(of: "数字键盘 Enter", with: "小键盘 ↵")
                 Button {
+                    enteringName = false
                     draft.toggle(key)
                     notice = ""
                 } label: {
@@ -281,20 +480,5 @@ struct ShortcutButtonEditor: View {
                 .measuredForLayoutCheck("chord.\(key)")
             }
         }
-    }
-
-    private func reset(_ target: SavedShortcut.Target) {
-        original = nil
-        draft = SavedShortcut(target: target)
-        right = false
-        page = .navigation
-        notice = ""
-    }
-
-    private func save(deleting: Bool = false) {
-        do {
-            shelf.data = try SavedShortcut.updating(shelf.data, original: original, with: deleting ? nil : draft)
-            dismiss()
-        } catch { notice = error.localizedDescription }
     }
 }

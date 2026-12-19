@@ -1,6 +1,85 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+import ServiceManagement
+
+/// Mirror the system's current-user login item. There is deliberately no
+/// default registration, separate helper, or parallel preference for "on".
+@MainActor
+final class MacLoginItem: ObservableObject {
+    typealias Status = SMAppService.Status
+
+    #if HANDY_ENTRY_CHECK
+    static let shared = MacLoginItem(read: { .notRegistered }, change: { _ in }, settings: {})
+    #else
+    static let shared = MacLoginItem(read: { SMAppService.mainApp.status }, change: { enable in
+        if enable { try SMAppService.mainApp.register() }
+        else { try SMAppService.mainApp.unregister() }
+    }, settings: { SMAppService.openSystemSettingsLoginItems() })
+    #endif
+
+    private let read: () -> Status
+    private let change: (Bool) throws -> Void
+    let settings: () -> Void
+    @Published private(set) var status: Status
+    @Published private(set) var failed = false
+
+    init(read: @escaping () -> Status, change: @escaping (Bool) throws -> Void,
+         settings: @escaping () -> Void) {
+        self.read = read
+        self.change = change
+        self.settings = settings
+        status = read()
+    }
+
+    func refresh() {
+        status = read()
+        failed = false
+    }
+
+    func setEnabled(_ value: Bool) {
+        refresh()
+        if value && status == .requiresApproval { settings(); return }
+        guard value ? status == .notRegistered : (status == .enabled || status == .requiresApproval) else { return }
+        do { try change(value) }
+        catch { failed = true }
+        status = read()
+        if (status == .enabled) == value && status != .requiresApproval { failed = false }
+    }
+}
+
+struct MacLoginToggle: View {
+    @ObservedObject private var item = MacLoginItem.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("登录后自动启动 Handy", isOn: Binding(get: { item.status == .enabled }, set: item.setEnabled))
+                .disabled(item.status == .notFound)
+                .accessibilityIdentifier("settings.launchAtLogin")
+            if item.status == .requiresApproval {
+                Text("请在系统设置的登录项中允许 Handy 启动。").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("打开登录项", action: item.settings)
+                    Button("移除登录项") { item.setEnabled(false) }
+                }
+            } else if item.status == .notFound {
+                Text("系统找不到 Handy。请从“应用程序”文件夹打开后重试。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("当前用户登录 Mac 后生效。是否自动接收可在“共享本机”中单独设置。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if item.failed {
+                Text("系统未能更新登录项，请检查系统设置。").font(.caption).foregroundStyle(.secondary)
+                Button("查看登录项", action: item.settings)
+            }
+        }
+        .onAppear { item.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            item.refresh()
+        }
+    }
+}
 
 /// When Launch Services reopens the running copy, the entry point isn't
 /// called again. Order the tucked window back in without creating a host.

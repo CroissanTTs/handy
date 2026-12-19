@@ -2,6 +2,38 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCMobileLayoutTests: XCTestCase {
+    func testSignalGroupSnapsToNearestAllowedEdgeInPointsAndAvoidsKeyboard() throws {
+        let size = CGSize(width: 1080, height: 810)
+        let base = PCFloatingPlacement()
+        for (x, y, left, bottom) in [(20, 330, true, false), (540, 50, false, false),
+                                    (900, 680, false, true), (900, 375, false, true),
+                                    (900, 340, false, false), (260, 300, true, false)] {
+            let drag = base.movingGroup(by: CGSize(width: x, height: y), in: size)
+            let snap = drag.snapped(in: size)
+            XCTAssertEqual(snap, snap.snapped(in: size))
+            XCTAssertEqual(snap.group.x, left ? 0 : drag.group.x)
+            XCTAssertEqual(snap.group.y, left ? drag.group.y : bottom ? 1 : 0)
+            for window in [size, CGSize(width: 810, height: 1080), CGSize(width: 736, height: 520)] {
+                let box = snap.groupRect(in: window)
+                XCTAssertTrue(box.minX == 12 || box.minY == 10 || box.maxY == window.height - 10)
+                XCTAssertEqual(box.size, CGSize(width: 104, height: 48))
+                XCTAssertFalse(box.intersects(PCMobileStage.disconnect(in: window)))
+                for direction in [-1, 1] {
+                    let p = snap.movingHandle(by: CGSize(width: 0, height: direction * 2000), in: window)
+                    let rail = p.rail(in: window, expanded: true, interactive: true)
+                    XCTAssertFalse(box.intersects(rail))
+                    XCTAssertFalse(box.intersects(p.flyout(in: window, rail: rail, height: 548)))
+                }
+            }
+        }
+        let corner = base.movingGroup(by: CGSize(width: 0, height: 1000), in: size).snapped(in: size)
+        let stage = PCMobileStage(size: size, width: 1600, height: 900, floating: true,
+                                  placement: corner, shortcutCollapsed: true)
+        let box = try XCTUnwrap(stage.floatingGroup)
+        XCTAssertFalse(box.intersects(CGRect(x: 6, y: size.height - 50, width: 44, height: 44)))
+        XCTAssertEqual(box, corner.groupRect(in: size, shortcutCollapsed: true))
+    }
+
     func testFloatingFlyoutsFitBesideTheRailAfterDraggingOrRotation() throws {
         for size in [CGSize(width: 736, height: 520), CGSize(width: 810, height: 1080),
                      CGSize(width: 1080, height: 810), CGSize(width: 1366, height: 1024)] {
@@ -77,7 +109,7 @@ final class PCMobileLayoutTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(rail.width, 44)
                 XCTAssertGreaterThanOrEqual(rail.minX, size.width - 90)
                 XCTAssertGreaterThanOrEqual(PCMobileStage.signal.height, 44)
-                XCTAssertEqual(rail.height >= 5 * 44, expanded)
+                XCTAssertEqual(rail.height, expanded ? 4 * 56 + 27 : 60)
                 XCTAssertEqual(stage.floatingDisconnect, expanded ? PCMobileStage.disconnect(in: size) : nil)
             }
         }

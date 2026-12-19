@@ -118,6 +118,8 @@ final class NearbyComputerList: NSObject, ObservableObject, @preconcurrency NetS
 }
 
 struct NearbyPicker: View {
+    @Environment(\.colorScheme) private var scheme
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     @StateObject private var computers = NearbyComputerList()
     @Environment(\.scenePhase) private var phase
     let use: (String) -> Void
@@ -127,9 +129,16 @@ struct NearbyPicker: View {
             Button {
                 if computers.searching { computers.stop() } else { computers.start() }
             } label: {
-                Label(computers.searching ? "停止查找" : "查找附近电脑", systemImage: "network")
+                HStack(spacing: 12) {
+                    Image(systemName: "network").font(.body.weight(.semibold)).foregroundStyle(palette.accent)
+                        .frame(width: 36, height: 36).background(palette.tint, in: RoundedRectangle(cornerRadius: 11))
+                    Text(computers.searching ? "停止查找" : "查找附近电脑").font(.body.weight(.medium))
+                    Spacer(minLength: 2)
+                    Image(systemName: computers.searching ? "stop.fill" : "chevron.right")
+                        .font(.caption.weight(.medium)).foregroundStyle(palette.muted)
+                }.frame(minHeight: 44).contentShape(Rectangle())
             }
-            .accessibilityIdentifier("setup.nearby")
+            .buttonStyle(.plain).accessibilityIdentifier("setup.nearby")
             if computers.searching {
                 HStack { ProgressView().controlSize(.small); Text("正在本地网络中查找 Handy…") }
             }
@@ -138,7 +147,7 @@ struct NearbyPicker: View {
                     computers.stop()
                     use(address)
                 } label: {
-                    Label(address, systemImage: "desktopcomputer")
+                    Label(address, systemImage: "desktopcomputer").frame(minHeight: 44)
                 }
                 .privacySensitive()
             }

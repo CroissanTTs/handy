@@ -33,9 +33,11 @@
 		3DDEF5439153F5C3AADAAA34 /* MacCaretReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DD1A0E9A972AC3EBEB3844C /* MacCaretReader.swift */; };
 		466854E4AAA203A68DB7316E /* Remote.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00F217B04D6CF147551C93F /* Remote.swift */; };
 		4675A68EBAF784CE6C79A1BD /* DeviceSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45242C54C8B49719F971CD0 /* DeviceSetup.swift */; };
+		4A3C7E10C639120A9541788E /* DevicePictureSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41DCA6EDFBC2CD894E673551 /* DevicePictureSettings.swift */; };
 		4C46AC281965C25A98574BF2 /* FileBrowserModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 357791DDBFD4D16CB5D630CF /* FileBrowserModel.swift */; };
 		4D33BC20B294AAF3CFEEACE7 /* ClipboardPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */; };
 		4D374D3F2034B864E829A3C4 /* PointerSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 852B2A7455F939A6867B43C6 /* PointerSurface.swift */; };
+		4D8649F415E79CB649E1E081 /* DevicePictureSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41DCA6EDFBC2CD894E673551 /* DevicePictureSettings.swift */; };
 		4F76E0F6945162DC2B6D3DB0 /* TabletSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C2CE744032ACC6781E459D6 /* TabletSession.swift */; };
 		4FA1DC8E32A9BD08F281E8C0 /* HardwareKeyboardButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */; };
 		4FB474A41E4754B1828118A8 /* SessionNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C609D13FC1BEF9C8E4ACADA1 /* SessionNavigation.swift */; };
@@ -99,6 +101,7 @@
 		3B6F3691C282A2CC0D49CB2F /* MacMenuBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMenuBar.swift; sourceTree = "<group>"; };
 		3BECC1CB67CD624E693F6D25 /* DeviceFileDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFileDirectory.swift; sourceTree = "<group>"; };
 		3C2089CC65002B8DE16B63E3 /* ClipboardPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPanel.swift; sourceTree = "<group>"; };
+		41DCA6EDFBC2CD894E673551 /* DevicePictureSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePictureSettings.swift; sourceTree = "<group>"; };
 		4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacCheckSummary.swift; sourceTree = "<group>"; };
 		470BE47678B5EB510AFF2491 /* DeviceArt */ = {isa = PBXFileReference; lastKnownFileType = folder; path = DeviceArt; sourceTree = SOURCE_ROOT; };
 		51F8408D367C8BE0B01F3114 /* MacSharing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSharing.swift; sourceTree = "<group>"; };
@@ -197,6 +200,7 @@
 				B37A6557BDAB26385996ED5B /* DeviceArtwork.swift */,
 				3BECC1CB67CD624E693F6D25 /* DeviceFileDirectory.swift */,
 				3B6CB3759C6E3620D824D455 /* DeviceNameEditor.swift */,
+				41DCA6EDFBC2CD894E673551 /* DevicePictureSettings.swift */,
 				BF93EB6D253710838EE893A8 /* Devices.swift */,
 				C45242C54C8B49719F971CD0 /* DeviceSetup.swift */,
 				D2A52213D84659C3562B0FDD /* DirectTyping.swift */,
@@ -351,6 +355,7 @@
 				0D1D5FD93A4578C08CDD68BD /* DeviceArtwork.swift in Sources */,
 				315A3D89DAC27082BA316BE0 /* DeviceFileDirectory.swift in Sources */,
 				2C0E5B5BD225B61E7A0DB0AF /* DeviceNameEditor.swift in Sources */,
+				4A3C7E10C639120A9541788E /* DevicePictureSettings.swift in Sources */,
 				4675A68EBAF784CE6C79A1BD /* DeviceSetup.swift in Sources */,
 				2694A24494DB1FCEC38A8B4A /* Devices.swift in Sources */,
 				37AD21896C7EAD86108A5D7F /* DirectTyping.swift in Sources */,
@@ -394,6 +399,7 @@
 				236B1CF3214A94F61962CC04 /* DeviceArtwork.swift in Sources */,
 				08C2243883DAB9B7F174FB58 /* DeviceFileDirectory.swift in Sources */,
 				AFA2F83F2E8B98E31A6383A9 /* DeviceNameEditor.swift in Sources */,
+				4D8649F415E79CB649E1E081 /* DevicePictureSettings.swift in Sources */,
 				0DA23090B61EBADBECFB226B /* DeviceSetup.swift in Sources */,
 				B295B58B292C43D2B2D27B90 /* Devices.swift in Sources */,
 				62CD591C132CCD78543C1312 /* DirectTyping.swift in Sources */,
@@ -502,7 +508,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -572,7 +578,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 71;
+				CURRENT_PROJECT_VERSION = 72;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
