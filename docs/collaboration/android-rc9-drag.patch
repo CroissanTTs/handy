@@ -1,0 +1,225 @@
+diff --git a/patches/android.patch b/patches/android.patch
+index df3c5751699e..5ed719205183 100644
+--- a/patches/android.patch
++++ b/patches/android.patch
+@@ -7005,4 +7005,99 @@
+ +    }
+ +}
++diff --git a/app/src/main/java/com/limelight/control/DragBadge.java b/app/src/main/java/com/limelight/control/DragBadge.java
++new file mode 100644
++index 0000000000000000000000000000000000000000..6c6ba652e0a35d8f8de524d456f58f9edddcc748
++--- /dev/null
+++++ b/app/src/main/java/com/limelight/control/DragBadge.java
++@@ -0,0 +1,89 @@
+++package com.limelight.control;
+++
+++import android.graphics.Color;
+++import android.graphics.Typeface;
+++import android.graphics.drawable.GradientDrawable;
+++import android.view.Gravity;
+++import android.view.View;
+++import android.view.ViewGroup;
+++import android.view.ViewTreeObserver;
+++import android.widget.TextView;
+++
+++/** Per-window and non-interactive. No overlay permission, timer or global view. */
+++final class DragBadge implements View.OnAttachStateChangeListener, View.OnLayoutChangeListener,
+++        ViewTreeObserver.OnWindowFocusChangeListener {
+++    private final View source;
+++    private final Runnable cancel;
+++    private ViewGroup area;
+++    private TextView label;
+++    private ViewTreeObserver observer;
+++
+++    DragBadge(View source, Runnable cancel) {
+++        this.source = source;
+++        this.cancel = cancel;
+++    }
+++
+++    void setDragging(boolean dragging) {
+++        if (!dragging) {
+++            if (area == null) return;
+++            if (observer.isAlive()) observer.removeOnWindowFocusChangeListener(this);
+++            source.removeOnAttachStateChangeListener(this);
+++            area.removeOnLayoutChangeListener(this);
+++            area.getOverlay().remove(label);
+++            label = null;
+++            area = null;
+++            observer = null;
+++            return;
+++        }
+++        if (area != null || !source.isAttachedToWindow()) return;
+++        View root = source.getRootView();
+++        View content = root.findViewById(android.R.id.content);
+++        if (!(content instanceof ViewGroup)) content = root;
+++        if (!(content instanceof ViewGroup)) return;
+++        area = (ViewGroup) content;
+++        float dp = source.getResources().getDisplayMetrics().density;
+++        label = new TextView(source.getContext());
+++        label.setText("拖拽中");
+++        label.setGravity(Gravity.CENTER);
+++        label.setTextColor(Color.WHITE);
+++        label.setTypeface(Typeface.DEFAULT_BOLD);
+++        label.setTextSize(16);
+++        label.setSingleLine();
+++        label.setMinWidth(Math.round(108 * dp));
+++        label.setMinHeight(Math.round(42 * dp));
+++        label.setPadding(Math.round(16 * dp), 0, Math.round(16 * dp), 0);
+++        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+++        GradientDrawable capsule = new GradientDrawable();
+++        capsule.setCornerRadius(100 * dp);
+++        capsule.setColor(0xe6141414);
+++        capsule.setStroke(Math.max(1, Math.round(dp)), 0x40ffffff);
+++        label.setBackground(capsule);
+++        // ViewGroupOverlay draws after the whole desktop and never dispatches
+++        // touch to its children. The input pad itself can be very small.
+++        area.getOverlay().add(label);
+++        observer = source.getViewTreeObserver();
+++        observer.addOnWindowFocusChangeListener(this);
+++        source.addOnAttachStateChangeListener(this);
+++        area.addOnLayoutChangeListener(this);
+++        position();
+++    }
+++
+++    private void position() {
+++        if (area == null) return;
+++        int width = area.getWidth(), height = area.getHeight();
+++        label.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
+++                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.AT_MOST));
+++        int w = label.getMeasuredWidth(), h = label.getMeasuredHeight();
+++        int left = (width - w) / 2;
+++        int top = Math.min(height - h, Math.max(Math.round(height * 0.18f),
+++                Math.round(62 * area.getResources().getDisplayMetrics().density)));
+++        label.layout(left, top, left + w, top + h);
+++    }
+++
+++    @Override public void onLayoutChange(View v, int l, int t, int r, int b, int pl, int pt, int pr, int pb) {
+++        position();
+++    }
+++    @Override public void onWindowFocusChanged(boolean focused) { if (!focused) cancel.run(); }
+++    @Override public void onViewDetachedFromWindow(View v) { cancel.run(); }
+++    @Override public void onViewAttachedToWindow(View v) {}
+++}
+ diff --git a/app/src/main/java/com/limelight/control/FileBrowser.java b/app/src/main/java/com/limelight/control/FileBrowser.java
+ new file mode 100644
+@@ -26787,8 +26882,8 @@
+ diff --git a/app/src/main/java/com/limelight/control/TrackpadInput.java b/app/src/main/java/com/limelight/control/TrackpadInput.java
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..092e98cf1a3d86f9af451a8258e138aad8ddf968
++index 0000000000000000000000000000000000000000..a491e73670f674df2bb46a03dc2602be2964e3cf
+ --- /dev/null
+ +++ b/app/src/main/java/com/limelight/control/TrackpadInput.java
+-@@ -0,0 +1,352 @@
++@@ -0,0 +1,363 @@
+ +package com.limelight.control;
+ +
+@@ -26810,4 +26905,9 @@
+ +    private static final float SCROLL_SLOP_DP = 2f;
+ +    private static final double WHEEL_PER_DP = 120.0 / 20;
+++    interface DragListener { void changed(boolean active); }
+++    private DragListener listener;
+++    private boolean announced;
+++    void listenForDrag(DragListener next) { listener = next; }
+++
+ +    private final Sink sink;
+ +    private final Pinch pinch;
+@@ -27114,4 +27214,10 @@
+ +        if (sentLeft != left) { sentLeft = left; sink.button(LEFT, left); }
+ +        if (sentRight != manualRight) { sentRight = manualRight; sink.button(RIGHT, manualRight); }
+++        // Only a drag owner can raise the indicator. Tap, scroll, pinch,
+++        // pointer movement and the armed-but-stationary state do not.
+++        if (announced != isDragging()) {
+++            announced = isDragging();
+++            if (listener != null) listener.changed(announced);
+++        }
+ +    }
+ +
+@@ -27145,8 +27251,8 @@
+ diff --git a/app/src/main/java/com/limelight/control/TrackpadTouch.java b/app/src/main/java/com/limelight/control/TrackpadTouch.java
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..fc3a9293b34e451d3baa3f37d2a34034b3913c63
++index 0000000000000000000000000000000000000000..08fc0aa568da229828bc962832c30035a0a100fe
+ --- /dev/null
+ +++ b/app/src/main/java/com/limelight/control/TrackpadTouch.java
+-@@ -0,0 +1,203 @@
++@@ -0,0 +1,210 @@
+ +package com.limelight.control;
+ +
+@@ -27182,4 +27288,12 @@
+ +        density = view.getResources().getDisplayMetrics().density;
+ +        paint.setStrokeCap(Paint.Cap.ROUND);
+++        DragBadge badge = new DragBadge(view, this::cancel);
+++        input.listenForDrag(dragging -> {
+++            badge.setDragging(dragging);
+++            if (dragging) {
+++                // Honor the OS and device preference. Never retry on false.
+++                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+++            }
+++        });
+ +        longPress = () -> {
+ +            long now = SystemClock.uptimeMillis();
+@@ -27192,6 +27306,5 @@
+ +        if (signalled || !input.holdRecognized(time)) return;
+ +        signalled = true;
+-+        // Use the platform preference. Do not retry when haptics are disabled.
+-+        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+++        // The ring means ready. Only an actual drag produces a haptic.
+ +        view.invalidate();
+ +    }
+diff --git a/tests/java/MouseActivityLifecycleTest.java b/tests/java/MouseActivityLifecycleTest.java
+index d6074cb3e7c5..545066cc8d50 100644
+--- a/tests/java/MouseActivityLifecycleTest.java
++++ b/tests/java/MouseActivityLifecycleTest.java
+@@ -10,4 +10,13 @@
+         Path classes=Files.createDirectory(scratch.resolve("classes"));
+         Map<String,String> sources=OfficeActivityLifecycleTest.baseSources();
++        sources.put("com/limelight/control/DragBadge.java","""
++            package com.limelight.control;
++            final class DragBadge {
++                static final java.util.List<Boolean> transitions = new java.util.ArrayList<>();
++                static Runnable loseFocus;
++                DragBadge(android.view.View source,Runnable cancel) { loseFocus = cancel; }
++                void setDragging(boolean dragging) { transitions.add(dragging); }
++            }
++            """);
+         sources.put("com/limelight/ui/HandyUi.java","""
+             package com.limelight.ui;
+@@ -201,8 +210,10 @@
+                 android.os.SystemClock.now++;
+                 old.run();
+-                check(view.haptics==1&&events.isEmpty(),"stationary desktop hold gives feedback without pressing");
++                check(view.haptics==0&&events.isEmpty()&&DragBadge.transitions.isEmpty(),
++                        "stationary desktop hold arms the ring only");
+                 touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,64,50),1);
+                 old.run();
+                 touch.touch(new MotionEvent(MotionEvent.ACTION_UP,64,50),1);
++                check(DragBadge.transitions.equals(java.util.List.of(true,false)),"exactly one badge per drag");
+                 check(view.haptics==1&&events.equals(java.util.List.of("1:true","move","1:false")),
+                     "feedback once including devices declining vibration, button ordering preserved");
+@@ -242,4 +253,26 @@
+                 check(view.haptics==3&&events.equals(java.util.List.of("1:true","move","1:false")),
+                         "dedicated pad drag haptic is also one-shot");
++                check(DragBadge.transitions.equals(java.util.List.of(true,false,true,false,true,false)),
++                        "ordinary movement or cancellation left an extra bubble");
++                DragBadge.transitions.clear();
++                input.setFullScreen(true);
++                input.setDirect((x,y)->true);
++                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
++                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,72,50),1);
++                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,84,50),1);
++                check(view.haptics==4&&DragBadge.transitions.equals(java.util.List.of(true)),
++                        "direct touch drag should signal immediately and once");
++                touch.touch(new MotionEvent(MotionEvent.ACTION_POINTER_DOWN,84,50,160,50),1);
++                touch.cancel();
++                check(!input.isDragging()&&DragBadge.transitions.equals(java.util.List.of(true,false)),
++                        "second contact should dismiss the direct drag");
++                input.setFullScreen(false);
++                input.toggleDrag();
++                DragBadge.loseFocus.run();
++                input.toggleDrag();
++                input.setReady(false);
++                check(view.haptics==6&&!input.isDragging()&&
++                        DragBadge.transitions.equals(java.util.List.of(true,false,true,false,true,false)),
++                        "focus loss or permission withdrawal left drag latched");
+               }
+               static android.graphics.Canvas frame(MousePadView pad){

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 115,
+  "revision": 116,
   "phase": "paused",
   "tested_commit": "e3cca58592d8a52ef82cf08c14871905d725c0eb",
   "completed": [
@@ -556,9 +556,9 @@
     },
     {
       "id": "A-041",
-      "revision": 1,
-      "task": "Android 手机和平板拖拽时持续显示「拖拽中」气泡，支持触感的设备仅在开始时反馈一次。见 docs/collaboration/apple-windows-controls.md。",
-      "acceptance": "鼠标和触控模式分别验证真实拖拽、长按未拖、滚动、取消、失焦及切设备。覆盖两类主机，区分有无振动设备和系统禁用触感。"
+      "revision": 2,
+      "task": "Android 手机和平板拖拽时持续显示「拖拽中」气泡，支持触感的设备仅在开始时反馈一次。见 docs/collaboration/apple-windows-controls.md。 本次提供可审阅补丁 docs/collaboration/android-rc9-drag.patch，基于 78d30fd。",
+      "acceptance": "鼠标和触控模式分别验证真实拖拽、长按未拖、滚动、取消、失焦及切设备。覆盖两类主机，区分有无振动设备和系统禁用触感。 SDK 35 编译、40 项输入检查和鼠标页 JVM 生命周期已在 Mac 通过，请回报合入版本与设备验证。"
     }
   ],
   "replies": [
