@@ -2143,6 +2143,26 @@ struct MacEntryCheck {
                          .key(286, false), .key(298, false)] else { throw Failure("Text field or modifier ownership") }
         inputs.removeAll()
         button.performClick(nil)
+        // Exercise the actual focused AppKit control. Never post these events
+        // to the system or invoke a local Command-Option-Escape equivalent.
+        for option: UInt16 in [58, 61] {
+            guard let alt = PCKeys.scanCode(option), let escape = PCKeys.scanCode(53) else {
+                throw Failure("Option or Escape missing from key map")
+            }
+            button.flagsChanged(with: try key(option, .flagsChanged, .option))
+            button.keyDown(with: try key(53, .keyDown, .option))
+            button.keyUp(with: try key(53, .keyUp, .option))
+            button.flagsChanged(with: try key(option, .flagsChanged))
+            guard button.forwarding, inputs == PCKeys.chord([alt, escape]) else {
+                throw Failure("Modified Escape ended forwarding or lost an event")
+            }
+            inputs.removeAll()
+        }
+        button.flagsChanged(with: try key(55, .flagsChanged, .command))
+        let reserved = try key(53, .keyDown, [.command, .option])
+        guard !button.performKeyEquivalent(with: reserved) else { throw Failure("Reserved Escape forwarded") }
+        button.flagsChanged(with: try key(55, .flagsChanged))
+        guard inputs.isEmpty, button.forwarding else { throw Failure("Local Escape leaked a tap") }
         button.keyDown(with: try key(76))
         button.keyDown(with: try key(53))
         guard !button.forwarding, inputs == [.key(412, true), .key(412, false)] else {
@@ -2199,7 +2219,7 @@ struct MacEntryCheck {
         automatic.flagsChanged(with: try key(55, .flagsChanged, []))
         guard inputs == PCKeys.chord([0x11d]) else { throw Failure("Lone mapped Cmd did not survive") }
         automatic.stopForwarding()
-        print("Focused keyboard passed deliberate start, shortcut, both shifts, text field, Escape and focus loss")
+        print("Focused keyboard passed deliberate start, shortcut, both shifts, text field, both Option-Escape chords, reserved and bare Escape, and focus loss")
     }
 
     private static func checkPointer() throws {

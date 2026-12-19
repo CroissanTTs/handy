@@ -56,6 +56,9 @@ public final class MacReceiver {
         var restored = false
     }
     private var admission: Admission?
+    // Older Android desktop clients cannot treat a release as a terminal
+    // disconnect. The signed format hint only narrows the saved grant.
+    private var primaryUnderstandsRelease = false
     public private(set) var temporaryAccess: MacTemporaryAccess?
     private var temporaryDeadline: ContinuousClock.Instant?
     private var temporaryExpiry: Task<Void, Never>?
@@ -294,6 +297,10 @@ public final class MacReceiver {
                 return try await channel.message(["type": "desktop_released"])
             }
             let desktop = proof.codec == .desktop || proof.codec == .splitDesktop
+            // Android RC 8 only accepts type, code and reason. RC 9 uses
+            // "Handy Android v2" on the desktop, not necessarily on the
+            // release or input socket. This hint never grants permission.
+            let understandsRelease = desktop && proof.name != "Handy Android"
             if desktop, lockedKeys == nil, temporaryAccess == nil, !PCProof.isVisitor(proof.name),
                proof.key != controllerKey, proof.key == allowed || pairings?.peer(proof.key) != nil,
                primary.active != nil || (proof.key != allowed && fileSessions > 0) {
@@ -364,7 +371,8 @@ public final class MacReceiver {
                         return try await channel.message(["type": "error", "code": -6, "reason": "scope"])
                     }
                     guard canChangePrimary else {
-                        return try await refuseBusy(channel, desktop: desktop, claimant: proof.key)
+                        let claimant = understandsRelease ? proof.key : nil
+                        return try await refuseBusy(channel, desktop: desktop, claimant: claimant)
                     }
                     var files: MacFileShare?
                     if saved.deviceFiles, let shared, shared.device {
@@ -439,6 +447,7 @@ public final class MacReceiver {
                                         fileBrowser: admission.files != nil,
                                         clipboard: admission.clipboard && clipboard != nil)
                 temporaryDesktopStarted = temporaryAccess != nil
+                primaryUnderstandsRelease = understandsRelease
                 primary.begin(link, splitSession: split ? nonce : nil,
                               exchange: exchange(link, key: proof.key, secondary: false))
             }
@@ -471,7 +480,8 @@ public final class MacReceiver {
 
     private func releasableDesktop(for claimant: String) -> NWConnection? {
         guard !stopped, allowDisplay, allowInput, lockedKeys == nil, primary.protectedSource == nil,
-              primaryIsPairedViewer, claimant != allowed, let grant = pairings?.peer(claimant),
+              primaryUnderstandsRelease, primaryHasPairedControl,
+              claimant != allowed, let grant = pairings?.peer(claimant),
               grant.display, grant.input, companion == nil, reviewName == nil,
               fileSessions == 0, clipboardLink == nil, primary.conflict == .active || primary.conflict == .paused
         else { return nil }
@@ -506,6 +516,7 @@ public final class MacReceiver {
     }
 
     private func clearAdmission() {
+        primaryUnderstandsRelease = false
         releases.removeAll()
         temporaryExpiry?.cancel()
         temporaryExpiry = nil
@@ -674,7 +685,10 @@ public final class MacReceiver {
     }
 
     private func primaryEvent(_ update: MacHostEvent) {
-        if case .disconnected = update { releases.removeAll() }
+        if case .disconnected = update {
+            primaryUnderstandsRelease = false
+            releases.removeAll()
+        }
         // The pairing response also closes its socket. Only consume a
         // one-session desktop grant after the actual desktop was opened.
         if case .disconnected = update, temporaryDesktopStarted { clearAdmission() }

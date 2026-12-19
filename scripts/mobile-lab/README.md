@@ -44,12 +44,22 @@ nice -n 15 node scripts/check-handy-field-source.cjs
 
 构建 43 的原始无界面实验固定在 [4e34fc0](https://github.com/CroissanTTs/handy/tree/4e34fc0/scripts/mobile-lab)。旧素材把闪烁的插入光标随打字一起循环，内置字体下每 15.5 秒会改变闪烁相位。新素材按两个周期的最小公倍数预计算打字行，空白尾部由底图保留。每次只准备当前实验的素材。在不同提交之间复用主机时，两份目录应使用相同一代素材。
 
-## 移动端显式粘贴
+## 受控桌面交接
 
-先确认没有其他构建、回环或模拟器测试，依次运行以下两条命令。Windows 用例使用审阅过的 RC 19 接收代码与临时目录，Mac 用例使用隔离的 `MacReceiver`。两者都只监听回环，使用新建的临时身份和内存中的文字、画面及输入记录。不会读取本机剪贴板或发送系统按键。
+Windows 0.15 RC 20 采用已审阅的代码 `f8b390f`。每次只运行一条命令，使用临时配对、回环监听、模拟屏幕与内存输入。接收端只在该测试实例模拟可交互状态。不会打开真实桌面，不使用已经保存的设备。
 
 ```sh
-nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-link --rc15-19 --paste-only
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-20 --sessions-only handoff
+```
+
+Apple 控制 Windows 和 Windows 控制 Mac 依次各运行一例。先保持原端可操作，再主动确认后台桌面的交接。断开后原端不得重连，接替端复用自己的原配对。另核对仅查看、取消、保护、按键释放和重复请求。省去 `handoff` 可在同轮加入前后台、光标插入点与解锁恢复检查。`--input-only` 单独核对按键和分辨率。旧版 `--rc15-19` 仍可复测键盘与粘贴。
+
+## 移动端显式粘贴
+
+先确认没有其他构建、回环或模拟器测试，依次运行以下两条命令。Windows 用例使用审阅过的 RC 20 接收代码与临时目录，Mac 用例使用隔离的 `MacReceiver`。两者都只监听回环，使用新建的临时身份和内存中的文字、画面及输入记录。不会读取本机剪贴板或发送系统按键。
+
+```sh
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-link --rc15-20 --paste-only
 nice -n 19 .venv/apple/bin/python -I -B scripts/check-mobile-layout.py --link --paste-only
 ```
 

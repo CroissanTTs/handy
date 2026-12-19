@@ -178,6 +178,12 @@ public struct PCCanvasKeyboard {
     public enum TextFailure: Error { case tooLong, unsupported }
 
     public static let localCommandKeys: Set<UInt16> = [4, 12, 13, 46, 48, 49, 53, 50]
+    /// Only the initial, unmodified Escape leaves the keyboard-only controller.
+    /// The canvas and local composition keep their existing handling.
+    public static func endsForwarding(_ key: UInt16, flags: Flags, isRepeat: Bool) -> Bool {
+        key == 53 && !isRepeat && flags.intersection([.command, .control, .option, .shift]).isEmpty
+    }
+
     /// AppKit reserves these exact combinations in both the canvas and the
     /// keyboard-only controller. In particular, plain Command-F stays remote.
     public static func keepsLocal(_ key: UInt16, flags: Flags) -> Bool {

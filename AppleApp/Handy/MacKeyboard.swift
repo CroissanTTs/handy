@@ -241,7 +241,10 @@ final class MacKeyboardButton: NSButton {
     override func keyDown(with event: NSEvent) {
         guard belongsHere(event) else { return }
         guard focused else { return super.keyDown(with: event) }
-        if event.keyCode == 53 { return stopForwarding() }
+        if PCCanvasKeyboard.endsForwarding(event.keyCode, flags: Self.routingFlags(event),
+                                           isRepeat: event.isARepeat) {
+            return stopForwarding()
+        }
         if event.modifierFlags.contains(.command) {
             if !performKeyEquivalent(with: event) { super.keyDown(with: event) }
             return

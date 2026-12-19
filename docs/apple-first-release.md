@@ -1,10 +1,17 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 70，Windows 为 0.15 RC 19，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 71，Windows 为 0.15 RC 20，Android 为 0.15 RC 9。保留 Android 0.15 RC 2 至 RC 8 和 Windows 0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
-## Apple 70 的移动控制与桌面占用
+## Apple 71 的跨端交接与键盘
 
-分别打开 [iPad 与 Mac](collaboration/handy-device-check.html#apple70-pad)、[iPad 与 Windows](collaboration/handy-device-check.html#apple70-padpc)、[iPhone 与 Mac](collaboration/handy-device-check.html#apple70-phone)和 [iPhone 与 Windows](collaboration/handy-device-check.html#apple70-phonepc)。已装旧版 Mac 的混合测试另选[移动 70 与 Mac 65](collaboration/handy-device-check.html#apple70mac65-pad)。新旧版本的记录不互相替代。
+- 用 [Mac 控制 Windows](collaboration/handy-device-check.html#apple71-macpc) 和 [Windows 控制 Mac](collaboration/handy-device-check.html#apple71-pcmac) 分别测试。两台控制端经机主批准且可输入时，先取消交接并检查旧端仍可操作。再在旧端切到后台，由新端主动连接并确认。旧端应释放按键、不自动重连，新端保留配对。只读、临时、保护中、有文件传输或协同控制时均不得交接。
+- [Android RC 9 控制 Mac](collaboration/handy-device-check.html#apple71-androidmac) 使用新版交接。[Android RC 8](collaboration/handy-device-check.html#apple71-androidmac-rc19) 只接收占用原因。旧版正在使用时，新端无法通过交接主动结束旧端桌面。
+- Mac 进入「仅键鼠」并主动转发键盘。左右 Option + Esc 分别传递，单按 Esc 结束转发。核对本机保留键、输入法组词和焦点释放。
+- 未经机主确认，不切换正式应用、不连接真实桌面。隔离测试只使用合成画面和按键。
+
+## Apple 70 与 71 的移动控制和占用弹窗
+
+分别打开 [iPad 与 Mac](collaboration/handy-device-check.html#apple71-pad)、[iPad 与 Windows](collaboration/handy-device-check.html#apple71-padpc)、[iPhone 与 Mac](collaboration/handy-device-check.html#apple71-phone)和 [iPhone 与 Windows](collaboration/handy-device-check.html#apple71-phonepc)。混合测试另选[移动 71 与 Mac 69](collaboration/handy-device-check.html#apple71mac69-pad)、[移动 69 与 Mac 71](collaboration/handy-device-check.html#apple69mac71-pad) 或[移动 71 与 Mac 65](collaboration/handy-device-check.html#apple71mac65-pad)。新旧版本的记录不互相替代。
 
 - 先在离线列表核对重开后的名称、选中设备与横竖屏，再进入一台已授权的测试电脑。桌面、文件、仅键鼠三条路径分别进入和退出。
 - 在空白测试文档用本机新复制的中文、换行和表情核对外接键盘 ⌘V 与虚拟键盘按钮。故意不允许剪贴板时，文档应保持不变。只记通过与否，勿记录剪贴板或文档内容。

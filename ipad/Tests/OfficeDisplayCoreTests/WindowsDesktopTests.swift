@@ -2,8 +2,106 @@
 import XCTest
 @testable import OfficeDisplayCore
 
-/// Windows RC 12 with two isolated, independently approved TLS endpoints.
+/// Isolated, independently approved desktop connections to the reviewed Windows peer.
 final class WindowsDesktopTests: XCTestCase {
+    @MainActor
+    func testSwiftViewerHandsOffWindowsDesktop() async throws {
+        guard ProcessInfo.processInfo.environment["HANDY_PC_RC20_FIXTURE"] == "1" else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-20 --sessions-only handoff")
+        }
+        let peer = try AppleLoopbackPeer.external(self)
+        let (port, owner, pin) = try await peer.pair()
+        let (_, next, secondPin) = try await peer.pair()
+        XCTAssertEqual(pin, secondPin)
+        let host = "127.0.0.1"
+        func wait(_ label: String, _ check: () -> Bool) async throws {
+            for _ in 0..<400 {
+                if check() { return }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            XCTFail("Timed out at \(label)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        func marker(_ name: String) async throws {
+            try await wait(name) { FileManager.default.fileExists(atPath: peer.folder.appendingPathComponent(name).path) }
+        }
+        func mark(_ name: String) throws {
+            try Data().write(to: peer.folder.appendingPathComponent(name), options: .withoutOverwriting)
+        }
+        var visible = false, ended = false
+        let first = PCConnection(host: host, port: port, pin: pin, identity: owner, mode: .desktop,
+                                 pair: false, validateBinding: { true }) {
+            switch $0 {
+            case .frame: visible = true
+            case .closed: ended = true
+            case .reconnecting, .check: XCTFail("Displaced viewer retried or asked to pair")
+            default: break
+            }
+        }
+        first.start()
+        defer { first.stop() }
+        try await wait("owner frame") { visible }
+        first.input(.text("owner"))
+        try await marker("ready")
+
+        func conflict(_ mode: PCMode = .desktop) async throws -> PCDesktopNotice {
+            var result: PCDesktopNotice?, closed = false
+            let contender = PCConnection(host: host, port: port, pin: pin, identity: next, mode: mode,
+                                         pair: false, validateBinding: { true }) {
+                switch $0 {
+                case .closed: closed = true
+                case .reconnecting, .frame, .check: XCTFail("A conflict changed the desktop")
+                default: break
+                }
+            }
+            contender.onDesktopConflict = { result = $0 }
+            contender.start()
+            defer { contender.stop() }
+            try await wait("occupancy") { closed }
+            XCTAssertFalse(ended)
+            return try XCTUnwrap(result)
+        }
+
+        let protected = try await conflict()
+        XCTAssertEqual(protected.reason, .active)
+        XCTAssertFalse(protected.mayRelease)
+        try mark("allow")
+        try await marker("allowed")
+        let viewOnly = try await conflict(.view)
+        XCTAssertFalse(viewOnly.mayRelease)
+        let cancelled = try await conflict()
+        XCTAssertEqual(cancelled.reason, .active)
+        XCTAssertTrue(cancelled.mayRelease)
+        // Dismissing leaves the original desktop usable. The next explicit
+        // connection obtains its own offer for the paused owner.
+        first.input(.key(0x12a, true))
+        first.input(.text("still-active"))
+        try await marker("retained")
+        first.enterBackground()
+        try await marker("parked")
+        let offer = try await conflict()
+        XCTAssertEqual(offer.reason, .paused)
+        XCTAssertTrue(offer.mayRelease)
+        try await offer.release(host: host, port: port, pin: pin, identity: next, preference: .system, current: { true })
+        first.enterForeground()
+        try await wait("terminal disconnect") { ended }
+
+        var delivered = false
+        let replacement = PCConnection(host: host, port: port, pin: pin, identity: next, mode: .desktop,
+                                       pair: false, validateBinding: { true }) {
+            switch $0 {
+            case .frame: delivered = true
+            case .reconnecting, .check, .closed: XCTFail("Confirmed handoff required another approval")
+            default: break
+            }
+        }
+        replacement.start()
+        defer { replacement.stop() }
+        try await wait("replacement") { delivered }
+        replacement.input(.text("replacement"))
+        try await marker("received")
+    }
+
     @MainActor
     func testSwiftViewerSwitchesWindowsHosts() async throws {
         let env = ProcessInfo.processInfo.environment

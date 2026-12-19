@@ -15,7 +15,7 @@ settings:
     INFOPLIST_KEY_NSMicrophoneUsageDescription: 点按录音时在本机识别语音，核对后仅发送文字。
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: 按你的选择查找或显示局域网中的 Handy 电脑，传输桌面画面和操作。
     MARKETING_VERSION: "0.1"
-    CURRENT_PROJECT_VERSION: 70
+    CURRENT_PROJECT_VERSION: 71
 targets:
   HandyMac:
     platform: macOS

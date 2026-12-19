@@ -140,7 +140,8 @@ final class MacPairingTests: XCTestCase {
         private enum LoopbackFailure: Error { case timeout }
 
         typealias Key = Curve25519.Signing.PrivateKey
-        func prove(_ key: Key, _ channel: PCChannel, name: String = PCProof.appleName) async throws -> (NWConnection, PCStream, String) {
+        func prove(_ key: Key, _ channel: PCChannel, name: String = PCProof.appleName,
+                   release: String? = nil) async throws -> (NWConnection, PCStream, String) {
             let q = DispatchQueue(label: "test.handypair")
             let pin = identity.fingerprint
             let link = PCTransport.client(host: "127.0.0.1", port: try XCTUnwrap(port), pin: pin,
@@ -151,7 +152,7 @@ final class MacPairingTests: XCTestCase {
             let hello = try await stream.json(timeout: 3)
             let nonce = try OfficeWire.validatedHello(hello, fingerprint: pin)
             let proof = try PCProof(identity: key, host: pin, nonce: nonce, channel: channel, name: name,
-                                    session: channel == .splitInput ? String(repeating: "s", count: 43) : nil)
+                                    session: channel == .splitInput ? String(repeating: "s", count: 43) : release)
             try await stream.send(OfficeWire.jsonPacket(proof), timeout: 3)
             return (link, stream, try proof.checkCode())
         }
@@ -236,6 +237,66 @@ final class MacPairingTests: XCTestCase {
             link.cancel()
             try await waitUntil { self.unlinked > before }
         }
+    }
+
+    @MainActor
+    func testAndroidDesktopCompatibilityAndViewOnlyOwnerDoNotLoseTheirSeat() async throws {
+        let host = try Host(), owner = Host.Key(), next = Host.Key()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try await host.pair(next)
+        try await host.pair(owner)
+        let old = "Handy Android", current = "Handy Android v2"
+
+        @discardableResult
+        func check(_ name: String, offers: Bool) async throws -> String? {
+            let (link, stream, _) = try await host.prove(next, .splitDesktop, name: name)
+            defer { link.cancel() }
+            let reply = try await host.read(stream)
+            XCTAssertEqual(reply["code"] as? Int, -3)
+            XCTAssertEqual(reply["reason"] as? String, "desktop_active")
+            if offers {
+                XCTAssertEqual((reply["release"] as? String)?.utf8.count, 43)
+            } else {
+                XCTAssertEqual(Set(reply.keys), ["type", "code", "reason"])
+            }
+            return reply["release"] as? String
+        }
+
+        for name in [old, current] {
+            let before = host.unlinked
+            let (link, stream, _) = try await host.prove(owner, .desktop, name: name)
+            defer { link.cancel() }
+            try await stream.send(PCMode.desktop.configuration())
+            let ready = try await host.read(stream)
+            XCTAssertEqual(ready["type"] as? String, "ready")
+            try await check(old, offers: false)
+            let offer = try await check(current, offers: name == current)
+            XCTAssertEqual(host.unlinked, before)
+            if name == current {
+                // RC 9 keeps the older name on its confirmed handoff socket.
+                let (sender, request, _) = try await host.prove(next, .desktopRelease, name: old,
+                                                             release: XCTUnwrap(offer))
+                defer { sender.cancel() }
+                let result = try await host.read(request)
+                XCTAssertEqual(result["type"] as? String, "desktop_released")
+            } else {
+                link.cancel()
+            }
+            try await host.waitUntil { host.unlinked > before }
+        }
+        var visible = false
+        let view = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port).rawValue,
+                                pin: host.identity.fingerprint, identity: owner, mode: .view, pair: false,
+                                split: true, validateBinding: { true }) {
+            if case .frame = $0 { visible = true }
+        }
+        defer { view.stop() }
+        view.start()
+        try await host.waitUntil { visible }
+        XCTAssertTrue(host.receiver.primaryIsPairedViewer)
+        XCTAssertFalse(host.receiver.primaryHasPairedControl)
+        try await check(current, offers: false)
     }
 
     @MainActor
@@ -1249,6 +1310,50 @@ final class MacPairingTests: XCTestCase {
         try await host.waitUntil { host.unlinked == 2 }
         XCTAssertEqual(host.reviews, 1)
         XCTAssertTrue(host.conflicts.isEmpty && host.pending == nil)
+    }
+
+    @MainActor
+    func testWindowsViewerHandsOffMacDesktop() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_RC20_FIXTURE"] == "1", let path = env["HANDY_HANDOFF_HOST"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-20 --sessions-only handoff")
+        }
+        let root = URL(fileURLWithPath: path)
+        func mark(_ name: String, _ text: String = "") throws {
+            try text.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        let host = try Host()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        try mark("port", String(try XCTUnwrap(host.port).rawValue))
+        for index in 0..<2 {
+            let path = root.appendingPathComponent("check-\(index)")
+            try await host.waitUntil(seconds: 10) { host.pending != nil && FileManager.default.fileExists(atPath: path.path) }
+            let (id, check) = try XCTUnwrap(host.pending)
+            host.pending = nil
+            guard try String(contentsOf: path, encoding: .utf8) == check else {
+                return XCTFail("Synthetic viewer mismatch")
+            }
+            try host.receiver.remember(id)
+        }
+        try await host.waitUntil(seconds: 8) { host.incoming == [.text("owner")] }
+        XCTAssertTrue(host.receiver.primaryHasPairedControl)
+        let before = host.unlinked
+        try mark("ready")
+        try await host.waitUntil(seconds: 8) { host.incoming.last == .text("still-active") }
+        XCTAssertEqual(host.unlinked, before)
+        try mark("retained")
+        try await host.waitUntil(seconds: 8) { host.pauseChanges == [true] }
+        try mark("parked")
+        try await host.waitUntil(seconds: 8) { host.unlinked > before }
+        try await host.waitUntil(seconds: 8) { host.incoming.last == .text("replacement") }
+        XCTAssertEqual(host.incoming, [.text("owner"), .text("still-active"), .text("replacement")])
+        XCTAssertEqual(host.conflicts, [.active, .active, .paused])
+        XCTAssertEqual(host.unlinked, before + 1)
+        XCTAssertEqual(host.reviews, 2)
+        XCTAssertEqual(host.receiver.pairings?.peers.count, 2)
+        try mark("received")
+        try await host.waitUntil(seconds: 8) { host.unlinked > before + 1 }
     }
 
     @MainActor

@@ -36,6 +36,7 @@ REVIEWED_015_RC16 = "943599c1d7a7fec15a3fde19fe42f8af0797dca3"
 REVIEWED_015_RC17 = "5630c8f2d21c39d667a4fed1d4f36b57c38493d4"
 REVIEWED_015_RC18 = "659457f08f1371bd67220e02d924da4cd8b4e4b0"
 REVIEWED_015_RC19 = "e598d9a0f55c96cad1556f6dc8801dc7ef55b08e"
+REVIEWED_015_RC20 = "f8b390f8ac9bb8c1e79a0ddda11753b5cf0d9de2"
 REVIEWED_015_DISPLAY_PHASE = "cfbee367b9953d2fc1c2904776246363d657d993"
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
@@ -144,12 +145,14 @@ def main():
                            help="check Windows 0.15 RC 18 with an optional Mac IME position")
     candidate.add_argument("--rc15-19", action="store_true",
                            help="check Windows 0.15 RC 19 with 104 physical keys")
+    candidate.add_argument("--rc15-20", action="store_true",
+                           help="check Windows 0.15 RC 20 with desktop handoff and confirmed paste")
     candidate.add_argument("--pc-phase", choices=("off", "on"),
                            help="W-031, fixed experimental peer and prepared mobile video only")
-    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "both"), const="both",
-                        help="test isolated TLS desktops with Windows RC 12 or RC 14–19")
+    parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "handoff", "both"), const="both",
+                        help="test isolated TLS desktops with Windows RC 12 or RC 14–20")
     parser.add_argument("--paste-only", action="store_true",
-                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19 receiver")
+                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19 or 20 receiver")
     parser.add_argument("--input-only", action="store_true",
                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
@@ -161,14 +164,17 @@ def main():
     parser.add_argument("--prepared-motion", action="store_true",
                         help="use the 16-frame ping-pong source from Windows video_path_probe")
     args = parser.parse_args()
-    caret_peer = args.rc15_17 or args.rc15_18 or args.rc15_19
+    full_keys = args.rc15_19 or args.rc15_20
+    caret_peer = args.rc15_17 or args.rc15_18 or full_keys
     pause_peer = args.rc15_12 or args.rc15_14 or args.rc15_15 or args.rc15_16 or caret_peer
     if args.sessions_only and (not args.rc15 or not pause_peer or args.input_only):
-        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-19 without --input-only")
+        parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-20 without --input-only")
+    if args.sessions_only == "handoff" and not args.rc15_20:
+        parser.error("--sessions-only handoff requires --rc15 --rc15-20")
     if args.sessions_only == "caret" and not caret_peer:
-        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-19")
-    if args.paste_only and not (args.rc15_link and args.rc15_19):
-        parser.error("--paste-only requires --rc15-link --rc15-19")
+        parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-20")
+    if args.paste_only and not (args.rc15_link and full_keys):
+        parser.error("--paste-only requires --rc15-link and --rc15-19 or --rc15-20")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -191,7 +197,7 @@ def main():
     names = args.rc15_6 or guests
     if args.pc_names and (not names or not args.rc15_video_mobile or not args.prepared_motion
                           or film[1] not in ("auto", "view")):
-        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–19 and --rc15-video-mobile LAB auto|view --prepared-motion")
+        parser.error("--pc-names requires a reviewed RC 6–9, 12, 14–20 and --rc15-video-mobile LAB auto|view --prepared-motion")
     if args.source_cadence and (not args.rc15_8 or not args.rc15_video_mobile or not args.prepared_motion
                                 or film[1] not in ("auto", "view")):
         parser.error("--source-cadence requires --rc15-8 --rc15-video-mobile LAB auto|view --prepared-motion")
@@ -249,9 +255,11 @@ def main():
                 os.environ["HANDY_PC_RC16_FIXTURE"] = "1"
             if caret_peer:
                 reviewed = REVIEWED_015_RC18 if args.rc15_18 else REVIEWED_015_RC17
-                if args.rc15_19:
-                    reviewed = REVIEWED_015_RC19
+                if full_keys:
+                    reviewed = REVIEWED_015_RC20 if args.rc15_20 else REVIEWED_015_RC19
                     os.environ["HANDY_PC_RC19_FIXTURE"] = "1"
+                    if args.rc15_20:
+                        os.environ["HANDY_PC_RC20_FIXTURE"] = "1"
                 os.environ["HANDY_PC_CARET_FIXTURE"] = "1"
             os.environ["HANDY_PC_RC12_FIXTURE"] = "1"
         elif args.pc_phase is not None:
@@ -316,6 +324,9 @@ def main():
         if modern:
             from windows import pc_controls, pc_keymap, pc_viewer
             modules.extend([pc_controls, pc_keymap, pc_viewer])
+            if args.rc15_20:
+                from windows import desktop_release
+                modules.append(desktop_release)
             os.environ["HANDY_PC_RC9_FIXTURE"] = "1"
         if args.pc_phase is not None:
             from tests import pc_display_phase
@@ -413,7 +424,7 @@ def main():
             cases.append("scripts/test_apple_loopback.py::test_windows_split_mac")
         if modern and mobile is None:
             cases.append("scripts/test_apple_loopback.py::test_windows_approval_and_lock")
-            if args.rc15_19:
+            if full_keys:
                 cases.extend(["scripts/test_apple_keyboard.py", "scripts/test_apple_resolution.py"])
             if not args.input_only:
                 cases.extend(["scripts/test_apple_diagnostics.py::test_two_way_saved_apple_pairing",
@@ -427,6 +438,8 @@ def main():
                 sessions += ["-k", "test_windows_locked"]
             elif args.sessions_only == "caret":
                 sessions += ["-k", "test_windows_caret"]
+            elif args.sessions_only == "handoff":
+                sessions += ["-k", "handoff"]
             cases = sessions if args.sessions_only else cases + sessions
         scratch = peer / "test-data"
         if scratch.exists() or scratch.is_symlink():

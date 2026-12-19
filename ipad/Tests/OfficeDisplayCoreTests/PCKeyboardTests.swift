@@ -2,6 +2,17 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCKeyboardTests: XCTestCase {
+    func testOnlyBareEscapeEndsKeyboardForwarding() {
+        XCTAssertTrue(PCCanvasKeyboard.endsForwarding(53, flags: [], isRepeat: false))
+        XCTAssertFalse(PCCanvasKeyboard.endsForwarding(53, flags: [], isRepeat: true))
+        XCTAssertFalse(PCCanvasKeyboard.endsForwarding(49, flags: [], isRepeat: false))
+        let modifiers: [PCCanvasKeyboard.Flags] = [.option, .shift, .control, .command, [.option, .command]]
+        for modifier in modifiers {
+            XCTAssertFalse(PCCanvasKeyboard.endsForwarding(53, flags: modifier, isRepeat: false))
+        }
+        XCTAssertTrue(PCCanvasKeyboard.keepsLocal(53, flags: [.command, .option]))
+    }
+
     func testCommandShortcutAndEarlyModifierRelease() {
         var keyboard = PCKeyboard(command: .control)
         XCTAssertEqual(keyboard.change(55, down: true), [.key(17, true)])

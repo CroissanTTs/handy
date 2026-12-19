@@ -2,7 +2,13 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
-## Apple 70 的电脑列表和设置
+## Apple 71 的连接兼容
+
+推荐搭配 Windows 0.15 RC 20 和 Android 0.15 RC 9。两台控制端已各自配对并获准控制时，手动连接占用中的桌面会显示弹窗。关闭弹窗不会打断原桌面。只有主机确认支持交接时才可断开原桌面。旧安卓、仅查看、临时、受保护或正在传输的桌面不提供交接。旧版 v3 无法区分主动仅查看与不声明输入意图，按已保存的权限判断。详细边界见[跨端约定](collaboration/apple-windows-controls.md)。
+
+Mac 键盘转发已开启时，左右 Option + Esc 都会发往远端。单独按 Esc 停止转发。Command 系统保留键和画布内的中文组词保持本机处理。
+
+## Apple 70 与 71 的电脑列表和设置
 
 iPad 横屏左侧列出电脑，右侧显示所选电脑。竖屏先显示列表，点一台后才进入详情。搜索时若键盘挤压窗口，添加入口随列表一起滚动。选中不会连接。可从下方「添加电脑」输入局域网电脑名、地址，或核对二维码。内网地址、单段电脑名和 `.local` 名称支持「优先直连」。切换到另一地址会恢复系统网络偏好。
 

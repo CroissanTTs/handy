@@ -48,6 +48,134 @@ def verified_child(case, **environment):
                 child.terminate()
 
 
+@pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires desktop-release-v1")
+def test_swift_handoff_windows(service):
+    from windows.pc_pairing import Access
+
+    receiver, _, _, captures, targets, _, folder = service
+    assert receiver.host == "127.0.0.1" and receiver.pc_split
+    setup(receiver)
+    # Only the synthetic service controls this simulated host lock. Real
+    # desktop availability checks are never called or changed by this test.
+    receiver._desktop_available = lambda: (folder / "allow").exists()
+
+    def seen(text):
+        return any(e.get("text") == text for target in targets for e in target.events)
+
+    def mark(name):
+        (folder / name).touch(exist_ok=False)
+
+    with verified_child("WindowsDesktopTests.testSwiftViewerHandsOffWindowsDesktop",
+                        HANDY_TEST_DIR=str(folder), HANDY_TEST_PORT=str(receiver.port)) as wait:
+        proof = folder / "synthetic-check"
+        for _ in range(2):
+            wait("approval", lambda: receiver.pc_pairs.reviews() and proof.exists())
+            item, = receiver.pc_pairs.reviews()
+            assert not proof.is_symlink() and not captures and not targets
+            assert item["address"] == "127.0.0.1" and item["check"] == proof.read_text()
+            proof.unlink()
+            assert receiver.pc_pairs.decide(item["id"], True, access=Access(control=True))
+        wait("protected owner", lambda: seen("owner") and receiver._desktop_reason() == "desktop_active")
+        initial = receiver._viewer
+        assert initial is not None
+        mark("ready")
+        wait("availability", lambda: (folder / "allow").exists())
+        mark("allowed")
+        wait("dismissal", lambda: seen("still-active"))
+        assert len(captures) == len(targets) == 1 and not captures[0].closed
+        assert receiver._viewer is initial
+        mark("retained")
+        wait("park", lambda: receiver._desktop_reason() == "desktop_paused")
+        mark("parked")
+        wait("handoff", lambda: seen("replacement"))
+        # Windows reuses one SharedInputArbiter. Verify the claim changed
+        # and the old key was released once, not the number of factories.
+        assert receiver._viewer is not None and receiver._viewer is not initial
+        assert len(receiver._collaborators) == 1 and len(targets) == 1 and captures[0].closed
+        assert [e["down"] for e in targets[0].events if e.get("code") == 0x12a] == [True, False]
+        assert not receiver.pc_pairs.reviews()
+        mark("received")
+    assert [e["text"] for target in targets for e in target.events if e["type"] == "text"] == [
+        "owner", "still-active", "replacement"]
+
+
+@pytest.mark.skipif(os.environ.get("HANDY_PC_RC20_FIXTURE") != "1", reason="Requires desktop-release-v1")
+def test_windows_handoff_mac(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from windows import pc_pairing
+    from windows.pc_client import DesktopEnded, Peer, PeerError, SessionBusy
+    from windows.pc_desktop import Desktop, configuration
+
+    monkeypatch.setattr(pc_pairing.socket, "gethostname", lambda: "Handy Loopback")
+    with ExitStack() as stack:
+        wait = stack.enter_context(verified_child("MacPairingTests.testWindowsViewerHandsOffMacDesktop",
+                                                  HANDY_HANDOFF_HOST=str(tmp_path)))
+
+        def expect(name):
+            wait(name, lambda: (tmp_path / name).is_file())
+
+        expect("port")
+        port = int((tmp_path / "port").read_text())
+        assert 0 < port < 65536
+
+        def peer(index):
+            return Peer(tmp_path / f"viewer-{index}", "127.0.0.1", port)
+
+        for index in range(2):
+            def approve(note, number=index):
+                if note.startswith("请在对方电脑核对 "):
+                    path = tmp_path / f"check-{number}"
+                    scratch = path.with_suffix(".partial")
+                    scratch.write_text(note.split("核对 ")[1][:14])
+                    scratch.replace(path)
+
+            client = peer(index)
+            client.prepare(approve)
+            assert not client.temporary
+
+        # Only one active desktop. A rejected claimant never owns a worker.
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+
+        def start(index):
+            desk = Desktop(peer(index), ack_on_paint=True)
+            stack.callback(desk.cancel)
+            task = pool.submit(desk.run, configuration("office"))
+            assert desk.presented(desk.frames.get(timeout=5)[0])
+            assert desk.split_input and desk.pause_supported
+            return desk, task
+
+        def conflict(*, control):
+            contender = peer(1)
+            config = dict(configuration("office"), input=control)
+            with pytest.raises(SessionBusy) as err:
+                Desktop(contender).run(config)
+            return err.value.desktop_offer(contender, config)
+
+        owner, first = start(0)
+        owner.send(dict(type="text", text="owner"))
+        expect("ready")
+        assert conflict(control=False) is None
+        assert conflict(control=True) is not None
+        assert not first.done()
+        owner.send(dict(type="text", text="still-active"))
+        expect("retained")
+        owner.set_foreground(False)
+        expect("parked")
+        wait("pause receipt", lambda: owner.paused)
+        offer = conflict(control=True)
+        assert offer and not first.done()
+        peer(1).release_desktop(offer)
+        with pytest.raises(DesktopEnded):
+            first.result(timeout=5)
+        with pytest.raises(PeerError):
+            peer(1).release_desktop(offer)
+        replacement, last = start(1)
+        replacement.send(dict(type="text", text="replacement"))
+        expect("received")
+        replacement.cancel()
+        last.result(timeout=5)
+
+
 def test_swift_switches_windows(tmp_path):
     from windows.pc_pairing import Access
 
