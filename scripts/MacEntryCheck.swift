@@ -100,6 +100,7 @@ struct MacEntryCheck {
         try checkWindowIsolation()
         try checkWorkspace()
         try checkActionOwnership()
+        try checkSavedShortcuts()
         try checkFileResults()
         try checkFileBatches()
         try checkRateLabels()
@@ -402,6 +403,37 @@ struct MacEntryCheck {
               console.update(.unlocked, locked), !console.update(.check, on) else {
             throw Failure("Inactive console, stale lock and display wake conflated")
         }
+        var owner = on
+        owner.foregroundActive = true
+        var privateDesktop = locked
+        privateDesktop.dataAvailable = false
+        var changing = owner
+        changing.dataAvailable = false
+        let t = ContinuousClock.now
+        guard console.update(.locked, locked, now: t),
+              console.update(.foregroundChanged, owner, now: t),
+              console.update(.check, owner, now: t + .seconds(3)),
+              !console.confirmingReturn,
+              console.update(.dataUnavailable, privateDesktop, now: t + .seconds(4)),
+              console.update(.activated, changing, now: t + .seconds(5)),
+              console.update(.dataAvailable, locked, now: t + .seconds(6)),
+              console.update(.displayOn, on, now: t + .seconds(7)),
+              console.update(.check, off, now: t + .seconds(8)),
+              console.update(.foregroundChanged, owner, now: t + .seconds(9)),
+              console.confirmingReturn,
+              console.update(.check, owner, now: t + .seconds(9) + .milliseconds(90)),
+              console.update(.check, inactive, now: t + .seconds(10)),
+              !console.confirmingReturn, console.update(.check, owner, now: t + .seconds(11)),
+              console.update(.locked, locked, now: t + .seconds(12)),
+              console.update(.check, owner, now: t + .seconds(13)),
+              console.update(.check, owner, now: t + .seconds(14)) else {
+            throw Failure("Clock, keybag, activation, inactive console or relock bypassed protection")
+        }
+        guard console.update(.unlocked, locked), console.unlockPending else { throw Failure("Early unlock lost") }
+        console.invalidateReturn()
+        guard console.update(.check, owner), !console.unlockPending, !console.confirmingReturn else {
+            throw Failure("Pending unlock crossed a user switch")
+        }
         for (name, message) in [("locked", MacWaitingScreen.Message.locked),
                                 ("asleep", .asleep), ("wakeable", .wakeable)] {
             let picture = try MacWaitingScreen.make(message)
@@ -527,7 +559,75 @@ struct MacEntryCheck {
     }
 
     @available(macOS 14, *)
+    private static func checkDelayedConsoleRecovery() throws {
+        let suite = "HandyDelayedUnlock-" + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Console preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let listener = TestListener()
+        listener.protects = true
+        listener.primaryIsPairedViewer = true
+        let on = MacConsoleState.Snapshot(active: true, displayAsleep: false, lockReported: false)
+        let locked = MacConsoleState.Snapshot(active: true, displayAsleep: false, lockReported: true)
+        var state = on, validations = 0, samples = 0
+        let host = MacSharingSession(preferences: prefs, inspectConsole: {
+            samples += 1
+            return state
+        }, reloadPairings: { fingerprint in
+            validations += 1
+            return try MacPairings(host: fingerprint, data: nil) { _, _ in throw Failure("Unexpected write") }
+        }, checkPermissions: { MacSharingPermissions(screen: true, input: true) }) { setup in
+            listener.setup = setup
+            return listener
+        }
+        let tray = MacMenuBar()
+        host.launch(in: tray)
+        defer { host.stop() }
+        listener.setup?.event(.authorized)
+        listener.setup?.event(.sharing)
+        func waitForDesktop() -> Bool {
+            let deadline = Date().addingTimeInterval(4)
+            while host.protected && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            return !host.protected && listener.screen == nil && listener.starts == 1 && listener.stops == 0
+        }
+        state = locked
+        host.consoleChanged(.locked, snapshot: state)
+        host.consoleChanged(.unlocked, snapshot: state)
+        RunLoop.main.run(until: Date().addingTimeInterval(3.45))
+        guard host.protected, validations == 0, listener.screen != nil else {
+            throw Failure("Elapsed time overrode an explicit lock")
+        }
+        state = on // WindowServer settles after the initial retries, Handy stays in the menu bar.
+        guard waitForDesktop(), validations == 1, host.lastTransition?.outcome == .retained else {
+            throw Failure("Late local unlock stranded a paired desktop on the waiting screen")
+        }
+        state = .init(active: false, displayAsleep: false, lockReported: false)
+        host.consoleChanged(.check, snapshot: state)
+        guard host.protected else { throw Failure("Missing console was trusted") }
+        state = on
+        guard waitForDesktop(), validations == 2 else { throw Failure("Temporary console absence persisted") }
+        let settled = samples
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        guard samples == settled else { throw Failure("Polling a healthy desktop") }
+        state = locked
+        host.consoleChanged(.locked, snapshot: state)
+        listener.setup?.onDisplayPause(true)
+        let paused = samples
+        RunLoop.main.run(until: Date().addingTimeInterval(0.42))
+        guard samples == paused, host.protected else { throw Failure("Polling a background tab") }
+        listener.setup?.onDisplayPause(false)
+        guard samples > paused else { throw Failure("Resuming missed the current console") }
+        listener.setup?.event(.disconnected)
+        let stopped = samples
+        RunLoop.main.run(until: Date().addingTimeInterval(0.42))
+        guard samples == stopped, host.protected else { throw Failure("Polling a departed viewer") }
+        print("Late unlock and temporary console recovery passed without activating Handy")
+    }
+
+    @available(macOS 14, *)
     private static func checkAppReceiver() throws {
+        try checkDelayedConsoleRecovery()
         try checkProtectedReception()
         try checkWakeStartup()
         let suite = "HandyAppReceiverCheck-" + UUID().uuidString
@@ -1567,6 +1667,7 @@ struct MacEntryCheck {
     @MainActor
     private final class WorkspaceLink: DesktopInputLink {
         var changes: [Bool] = []
+        var inputs: [PCInput]?
         var releases = 0
         var stops = 0
         func releaseInputs() { releases += 1 }
@@ -1576,7 +1677,64 @@ struct MacEntryCheck {
         func requestDisplayStrategy(_ value: PCStrategy) -> Bool { false }
         func resumeInput() {}
         func stop() { stops += 1 }
-        func input(_ value: PCInput) { preconditionFailure("Unexpected remote input") }
+        func input(_ value: PCInput) {
+            precondition(inputs != nil, "Unexpected remote input")
+            inputs?.append(value)
+        }
+    }
+
+    private static func checkSavedShortcuts() throws {
+        let suite = "HandyButtons." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Shortcut preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: prefs)
+        let sink = WorkspaceLink()
+        sink.inputs = []
+        let window = TestWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        remote.controllerWindow = window
+        remote.attachFixture(sink)
+        remote.mode = .control
+        remote.features = try PCFeatures(platform: "macos", capabilities: ["input"])
+        let generation = remote.inputGeneration
+        var button = SavedShortcut(target: .mac, name: "上一桌面")
+        for key: UInt16 in [124, 62, 60, 60, 123] { button.toggle(key) }
+        let arrow = PCKeys.chord([0x19d, 0x1cb])
+        guard button.keys == [62, 123], button.events(mac: true) == arrow, button.events(mac: false) == nil,
+              !remote.sendSavedShortcut(button, generation: generation) else { throw Failure("Shortcut selection") }
+        let stored = try SavedShortcut.updating(Data(), original: nil, with: button)
+        let decoded = try SavedShortcut.decode(stored)
+        var command = SavedShortcut(target: .mac)
+        command.toggle(49)
+        command.toggle(55)
+        let search = PCKeys.chord([91, 0x139])
+        guard decoded == [button], command.events(mac: true) == search, !command.title.isEmpty,
+              (try? SavedShortcut.updating(stored, original: nil, with: button)) == nil,
+              (try? SavedShortcut.updating(stored, original: command, with: nil)) == nil,
+              (try? SavedShortcut.updating(Data([1]), original: nil, with: command)) == nil,
+              try SavedShortcut.decode(SavedShortcut.updating(stored, original: button, with: nil)).isEmpty,
+              sink.inputs == [] else { throw Failure("Editing a shortcut changed a session or lost another edit") }
+        for invalid: [UInt16] in [[], [123, 124], [49, 55], [55, 55], [65535], [59, 56, 58, 55, 54, 49]] {
+            guard SavedShortcut(target: .mac, keys: invalid).events(mac: true) == nil else {
+                throw Failure("Invalid saved chord")
+            }
+        }
+        remote.ready = true
+        guard remote.sendSavedShortcut(button, generation: generation),
+              remote.sendSavedShortcut(command, generation: generation),
+              sink.inputs == arrow + search else { throw Failure("Shortcut release order") }
+        window.focused = false
+        guard !remote.sendSavedShortcut(command, generation: generation) else { throw Failure("Unfocused button") }
+        window.focused = true
+        remote.mode = .view
+        guard !remote.sendSavedShortcut(button, generation: remote.inputGeneration) else { throw Failure("View-only button") }
+        remote.mode = .control
+        remote.address = "other.invalid"
+        guard !remote.sendSavedShortcut(button, generation: remote.inputGeneration) else { throw Failure("Changed target") }
+        remote.address = "simulator.invalid"
+        remote.releaseInputs()
+        guard !remote.sendSavedShortcut(button, generation: generation), sink.inputs == arrow + search,
+              !window.isVisible else { throw Failure("Stale shortcut callback") }
+        print("Offline chord choices, saved buttons, key-up order, target changes and focus checks passed")
     }
 
     private static func checkWorkspace() throws {
@@ -1940,17 +2098,69 @@ struct MacEntryCheck {
             _ = state.apply(code: wire, down: false)
             guard MacKeyboardButton.remoteFlags(state.modifiers).isEmpty else { throw Failure("Sticky modifier") }
         }
+        try checkRemoteArrowEvents()
+        try checkShortcutEvents()
+        try checkPhysicalKeyEditor()
+    }
+
+    private static func checkRemoteArrowEvents() throws {
+        var state = MacKeyState()
+        // Physical Set 1 arrows and the on-screen keyboard's VK fallback must
+        // have identical flags, including key-up. Never post these test events.
+        let arrowFlags: CGEventFlags = [.maskNumericPad, .maskSecondaryFn]
+        let directions: [(Int, Int, UInt16)] = [(0x1cb, 37, 123), (0x1cd, 39, 124),
+                                                (0x1d0, 40, 125), (0x1c8, 38, 126)]
+        for (ctrl, side) in [(0x11d, NX_DEVICELCTLKEYMASK), (17, NX_DEVICELCTLKEYMASK),
+                             (0x19d, NX_DEVICERCTLKEYMASK)] {
+            let held = CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | UInt64(side))
+            guard let press = state.apply(code: ctrl, down: true),
+                  MacKeyboardButton.remoteKeyEvent(press)?.flags == held
+            else { throw Failure("Control state changed before desktop navigation") }
+            for (scan, vk, key) in directions {
+                for code in [scan, vk] {
+                    for down in [true, false] {
+                        guard let change = state.apply(code: code, down: down), change.key == key,
+                              let event = MacKeyboardButton.remoteKeyEvent(change)
+                        else { throw Failure("Missing remote arrow transition") }
+                        guard event.type == (down ? .keyDown : .keyUp), event.flags == held.union(arrowFlags),
+                              event.getIntegerValueField(.keyboardEventKeycode) == Int64(key),
+                              MacKeyboardButton.remoteFlags(state.modifiers) == held else {
+                            throw Failure("Desktop navigation lost arrow flags or changed pointer flags")
+                        }
+                    }
+                }
+            }
+            guard let lift = state.apply(code: ctrl, down: false),
+                  MacKeyboardButton.remoteKeyEvent(lift)?.flags.isEmpty == true,
+                  state.release().isEmpty else { throw Failure("Control remained held after desktop navigation") }
+            _ = state.apply(code: ctrl, down: true)
+            _ = state.apply(code: 37, down: true)
+            let ups = state.release().compactMap { MacKeyboardButton.remoteKeyEvent($0) }
+            // Quartz represents a modifier release as flagsChanged with the
+            // corresponding family and side cleared, unlike a normal arrow.
+            guard ups.count == 2, ups[0].type == .keyUp,
+                  ups[0].getIntegerValueField(.keyboardEventKeycode) == 123,
+                  ups[0].flags == held.union(arrowFlags), ups[1].type == .flagsChanged,
+                  ups[1].getIntegerValueField(.keyboardEventKeycode) == Int64(press.key),
+                  ups[1].flags.isEmpty, state.modifiers.isEmpty else {
+                throw Failure("Focus loss left a held arrow or modifier")
+            }
+        }
+        print("Control + four arrows preserved side and key flags without changing pointer events")
+    }
+
+    private static func checkShortcutEvents() throws {
+        var state = MacKeyState()
         // Windows RC 13 sends physical Win+Space and Win+Tab. Inspect disposable
         // Quartz events only. This check must never send a shortcut to the OS.
         for (win, command, side) in [(91, UInt16(55), NX_DEVICELCMDKEYMASK), (92, 54, NX_DEVICERCMDKEYMASK)] {
             let held = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | UInt64(side))
-            for (wire, key) in [(0x139, UInt16(49)), (0x10f, 48)] {
+            for (wire, key) in [(0x139, UInt16(49)), (0x10f, 48), (32, 49), (9, 48)] {
                 for (code, down, virtualKey, flags) in [(win, true, command, held), (wire, true, key, held),
                                                         (wire, false, key, held), (win, false, command, [])] {
                     guard let change = state.apply(code: code, down: down),
-                          let event = CGEvent(keyboardEventSource: nil, virtualKey: change.key, keyDown: change.down)
+                          let event = MacKeyboardButton.remoteKeyEvent(change)
                     else { throw Failure("Missing Windows shortcut transition") }
-                    event.flags = MacKeyboardButton.remoteFlags(change.modifiers)
                     guard change.down == down, event.flags == flags,
                           event.getIntegerValueField(.keyboardEventKeycode) == Int64(virtualKey) else {
                         throw Failure("Windows shortcut position or side changed")
@@ -1960,6 +2170,9 @@ struct MacEntryCheck {
             }
         }
         print("Windows RC 13 left/right Win with physical Space and Tab passed, no Quartz posting")
+    }
+
+    private static func checkPhysicalKeyEditor() throws {
         let keys = PhysicalKeyEditor.groups.flatMap { $0.1 }
         let supported = (UInt16(0)...127).filter(PCKeyLayout.supports)
         guard Set(keys) == Set(supported), Set(keys).count == keys.count,
@@ -2286,6 +2499,21 @@ struct MacEntryCheck {
         preferences.set(["studio.invalid", "laptop.invalid"], forKey: "devices")
         preferences.set("studio.invalid", forKey: "preferredHost")
         let tabsModel = ControllerWorkspace(initial: Remote(preferences: preferences))
+        if size.width == 600 {
+            var dismissed = false
+            let panel = show(ComputerPanelContent(page: .settings, remote: tabsModel.settingsRemote,
+                                                   close: { dismissed = true }).frame(maxWidth: .infinity,
+                                                                                    maxHeight: .infinity))
+            settle(panel)
+            try visible(panel, "settings.shortcuts", "快捷操作").performClick(nil)
+            settle(panel)
+            try visible(panel, "settings.back", "返回设置").performClick(nil)
+            settle(panel)
+            _ = try visible(panel, "settings.shortcuts", "快捷操作")
+            guard !dismissed, !tabsModel.settingsRemote.busy else {
+                throw Failure("Editing shortcuts left settings or made a connection")
+            }
+        }
         let home = show(Home(rendering: tabsModel).frame(minWidth: 600, minHeight: 490))
         func saveSample(_ name: String) throws {
             guard let dir = try sampleDirectory() else { return }

@@ -146,13 +146,24 @@ final class MacKeyboardButton: NSButton {
 
     // Quartz uses the same family and device-side masks as NSEvent. Supply
     // both for keys and pointer chords, independently of the local keyboard.
-    static func remoteFlags(_ pressed: Set<UInt16>) -> CGEventFlags {
+    static func remoteFlags(_ pressed: Set<UInt16>, key: UInt16? = nil) -> CGEventFlags {
         var raw: UInt64 = 0
         for key in pressed {
             guard let (family, side, _) = modifiers[key] else { continue }
             raw |= UInt64(family.rawValue) | UInt64(side)
         }
+        // macOS classifies an arrow by its own flags as well as its key code.
+        // They belong to this edge only, never to held modifiers or the pointer.
+        if let key, (123...126).contains(key) {
+            raw |= CGEventFlags.maskNumericPad.rawValue | CGEventFlags.maskSecondaryFn.rawValue
+        }
         return CGEventFlags(rawValue: raw)
+    }
+
+    static func remoteKeyEvent(_ transition: MacKeyState.Transition) -> CGEvent? {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
+        event?.flags = remoteFlags(transition.modifiers, key: transition.key)
+        return event
     }
 
     override func flagsChanged(with event: NSEvent) {

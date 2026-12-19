@@ -222,7 +222,7 @@ final class MacSharingSession: ObservableObject {
     private var console = MacConsoleState()
     private var transition: MacReceptionTransition?
     @Published private(set) var lastTransition: MacReceptionTransition.Result?
-    private let inspectConsole: (() -> MacConsoleState.Snapshot)?
+    private let inspectConsole: (@MainActor () -> MacConsoleState.Snapshot)?
     private var recheckConsole: Task<Void, Never>?
     private static let keychainDelaysMS = [250, 750, 2_000]
     private var unlockRetry: Task<Void, Never>?
@@ -280,7 +280,7 @@ final class MacSharingSession: ObservableObject {
 
     init(preferences: UserDefaults = .standard,
          power: MacHostPower? = nil,
-         inspectConsole: (() -> MacConsoleState.Snapshot)? = nil,
+         inspectConsole: (@MainActor () -> MacConsoleState.Snapshot)? = nil,
          reloadPairings: @escaping @MainActor (String) throws -> MacPairings = {
              try Devices.receiverPairings(host: $0, quiet: true)
          },
@@ -394,10 +394,11 @@ final class MacSharingSession: ObservableObject {
 
     /// The system lock and display power are independent. Never promote a
     /// wake, transport ping or remote action into an authenticated unlock.
-    func consoleChanged(_ event: MacConsoleState.Signal, snapshot: MacConsoleState.Snapshot = .current()) {
+    func consoleChanged(_ event: MacConsoleState.Signal, snapshot: MacConsoleState.Snapshot? = nil) {
         guard appOwned else { return }
+        if event == .foregroundChanged && !console.protected { return }
         let wasAsleep = displayAsleep, wasProtected = protected
-        let restricted = console.update(event, snapshot)
+        let restricted = console.update(event, snapshot ?? inspectConsole?() ?? .current())
         if wasAsleep != console.displayAsleep {
             displayAsleep = console.displayAsleep
             sleepingPicture = nil
@@ -405,8 +406,14 @@ final class MacSharingSession: ObservableObject {
         trackTransition()
         if restricted { suspend(.locked) } else { resume(.locked) }
         finishTransition()
-        if event == .locked || event == .unlocked { recheckConsole?.cancel() }
-        if event == .unlocked && console.unlockPending { scheduleConsoleCheck() }
+        if !restricted && !displayAsleep {
+            cancelConsoleCheck()
+        } else if event == .unlocked || event == .dataAvailable || event == .activated ||
+                    (event == .foregroundChanged && console.confirmingReturn) {
+            scheduleConsoleCheck(restart: true)
+        } else if waitingViewer || console.confirmingReturn {
+            scheduleConsoleCheck()
+        }
         guard !restricted, !wasProtected, !protected, !synthetic, streaming else { return }
         if wasAsleep != displayAsleep {
             releaseHeldInputs()
@@ -434,17 +441,38 @@ final class MacSharingSession: ObservableObject {
         self.transition = nil
     }
 
-    /// Some wake and unlock notifications precede their WindowServer state.
-    /// Check only during that transition, never poll or simulate input at idle.
-    private func scheduleConsoleCheck() {
-        guard let inspectConsole else { return }
+    private var waitingViewer: Bool {
+        appOwned && !synthetic && streaming && !controllerOnly && !displayPaused &&
+            (console.protected || displayAsleep) && receiver?.primaryIsPairedViewer == true
+    }
+
+    private func cancelConsoleCheck() {
         recheckConsole?.cancel()
+        recheckConsole = nil
+    }
+
+    /// The WindowServer can lag a notification by several seconds. Only an
+    /// existing paired foreground viewer warrants continued low-rate checks.
+    /// No input, capture, power assertion or keychain read is used to probe.
+    private func scheduleConsoleCheck(restart: Bool = false) {
+        guard let inspectConsole, !synthetic, !pauses.contains(.sleep), !pauses.contains(.switched) else { return }
+        if restart { cancelConsoleCheck() }
+        guard recheckConsole == nil else { return }
         recheckConsole = Task { @MainActor [weak self] in
-            for delay in [200, 800, 2_000] {
+            var delay = 200
+            var attempts = 0
+            while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard let self, !Task.isCancelled else { return }
                 self.consoleChanged(.check, snapshot: inspectConsole())
-                if !self.console.unlockPending && !self.displayAsleep { break }
+                guard !Task.isCancelled else { return }
+                attempts += 1
+                guard self.waitingViewer || (attempts < 3 && self.console.unlockPending) ||
+                        self.console.confirmingReturn else {
+                    self.recheckConsole = nil
+                    return
+                }
+                delay = self.console.confirmingReturn ? 200 : (attempts == 1 ? 800 : 2_000)
             }
         }
     }
@@ -543,6 +571,10 @@ final class MacSharingSession: ObservableObject {
 
     func suspend(_ reason: Pause) {
         guard appOwned, pauses.insert(reason).inserted else { return }
+        if reason == .sleep || reason == .switched {
+            cancelConsoleCheck()
+            console.invalidateReturn()
+        }
         guard pauses.count == 1 else {
             // Locking can precede a real sleep or a change of console user.
             if protected {
@@ -809,6 +841,7 @@ final class MacSharingSession: ObservableObject {
                 guard let self, self.listenerID == generation, self.streaming else { return }
                 self.displayPaused = paused
                 if paused {
+                    self.cancelConsoleCheck()
                     self.stopFeed()
                     self.power?.releaseDisplay()
                 } else { self.foregroundDesktop() }
@@ -902,6 +935,7 @@ final class MacSharingSession: ObservableObject {
                     }
                     if self.streaming && !self.controllerOnly { self.transition?.disconnected() }
                     self.streaming = false
+                    self.cancelConsoleCheck()
                     self.displayPaused = false
                     self.sleepingPicture = nil
                     self.power?.releaseDisplay()
@@ -960,8 +994,7 @@ final class MacSharingSession: ObservableObject {
         cancelWakeRetry()
         transition = nil
         lastTransition = nil
-        recheckConsole?.cancel()
-        recheckConsole = nil
+        cancelConsoleCheck()
         unlockRetry?.cancel()
         unlockRetry = nil
         sleepingPicture = nil
@@ -1049,12 +1082,12 @@ final class MacSharingSession: ObservableObject {
             try Task.checkCancellation()
             if let inspectConsole, captureSession == session {
                 var state = inspectConsole()
-                if error is CancellationError && state.active && !state.lockReported && !state.displayAsleep {
+                if error is CancellationError && state.active && state.dataAvailable && !state.lockReported && !state.displayAsleep {
                     try await Task.sleep(for: .milliseconds(160))
                     state = inspectConsole()
                 }
                 try Task.checkCancellation()
-                if captureSession == session && (state.displayAsleep || state.lockReported || !state.active) {
+                if captureSession == session && (state.displayAsleep || state.lockReported || !state.active || !state.dataAvailable) {
                     consoleChanged(.check, snapshot: state)
                 }
             }
@@ -1219,9 +1252,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func keyboard(_ transition: MacKeyState.Transition) {
-        let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
-        event?.flags = MacKeyboardButton.remoteFlags(transition.modifiers)
-        event?.post(tap: .cghidEventTap)
+        MacKeyboardButton.remoteKeyEvent(transition)?.post(tap: .cghidEventTap)
     }
 
     private func pointer(_ event: CGEvent?) {

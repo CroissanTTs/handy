@@ -2,6 +2,30 @@
 import AppKit
 import SwiftUI
 
+/// Ask for each transition even when all Handy windows are hidden. Block
+/// observers use the default suspension behaviour, which can coalesce events.
+@MainActor
+@available(macOS 14, *)
+private final class MacLockNotifications: NSObject {
+    private weak var session: MacSharingSession?
+    private static let unlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+    init(_ session: MacSharingSession) {
+        self.session = session
+        super.init()
+        for name in [MacHostAccess.screenLocked, Self.unlocked] {
+            DistributedNotificationCenter.default().addObserver(self, selector: #selector(changed(_:)),
+                name: name, object: nil, suspensionBehavior: .deliverImmediately)
+        }
+    }
+
+    @objc private func changed(_ notification: Notification) {
+        session?.consoleChanged(notification.name == Self.unlocked ? .unlocked : .locked)
+    }
+
+    deinit { DistributedNotificationCenter.default().removeObserver(self) }
+}
+
 /// The application owns one receiver, independent of page and window lifetime.
 /// The status menu never shows peer names, addresses or approval decisions.
 @MainActor
@@ -22,6 +46,7 @@ final class MacMenuBar: ObservableObject {
     private(set) var stop: (() -> Void)?
     private var listener: UUID?
     private var applicationHost: AnyObject?
+    private var lockNotifications: AnyObject?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     @available(macOS 14, *)
@@ -52,7 +77,7 @@ final class MacMenuBar: ObservableObject {
     @available(macOS 14, *)
     private func bind(_ session: MacSharingSession) {
         let workspace = NSWorkspace.shared.notificationCenter
-        let locks = DistributedNotificationCenter.default()
+        lockNotifications = MacLockNotifications(session)
         func observe(_ source: NotificationCenter, _ name: Notification.Name,
                      _ handle: @escaping @MainActor (MacSharingSession) -> Void) {
             let observer = source.addObserver(forName: name, object: nil, queue: .main) { [weak session] _ in
@@ -74,8 +99,9 @@ final class MacMenuBar: ObservableObject {
             $0.consoleChanged(.wake)
             $0.resume(.switched)
         }
-        observe(locks, MacHostAccess.screenLocked) { $0.consoleChanged(.locked) }
-        observe(locks, Notification.Name("com.apple.screenIsUnlocked")) { $0.consoleChanged(.unlocked) }
+        observe(.default, .NSApplicationProtectedDataWillBecomeUnavailable) { $0.consoleChanged(.dataUnavailable) }
+        observe(.default, .NSApplicationProtectedDataDidBecomeAvailable) { $0.consoleChanged(.dataAvailable) }
+        observe(workspace, NSWorkspace.didActivateApplicationNotification) { $0.consoleChanged(.foregroundChanged) }
         observe(.default, NSApplication.didBecomeActiveNotification) {
             $0.consoleChanged(.activated)
             $0.checkAfterActivation()

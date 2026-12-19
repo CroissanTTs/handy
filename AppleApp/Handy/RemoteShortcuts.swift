@@ -101,14 +101,28 @@ struct RemoteShortcut: Identifiable {
 struct RemoteShortcutItems: View {
     private let mac: Bool
     private let send: (PCInput) -> Void
+    private let play: (SavedShortcut) -> Void
+    private var shelf = ShortcutShelf()
 
     init(remote: Remote) {
         mac = remote.features?.macOS == true
         // A menu can outlive the session in which it was opened.
         send = remote.routedInput
+        let generation = remote.inputGeneration
+        play = { [weak remote] in remote?.sendSavedShortcut($0, generation: generation) }
     }
 
     var body: some View {
+        let buttons = shelf.items(for: mac ? .mac : .windows)
+        if !buttons.isEmpty {
+            Section("我的快捷按钮") {
+                ForEach(buttons) { item in
+                    Button(item.name.isEmpty ? item.summary : item.title + "  " + item.summary) {
+                        play(item)
+                    }
+                }
+            }
+        }
         ForEach(RemoteShortcut.common(mac: mac)) { item in
             Button(item.title + "  " + item.hint) { PCKeys.chord(item.keys).forEach(send) }
         }
@@ -136,16 +150,23 @@ struct MobileShortcutPanel: View {
     let generation: UUID
     @State private var keys = false
     @State private var modifiers: Set<Int> = []
+    private var shelf = ShortcutShelf()
     @Environment(\.sizeCategory) private var textSize
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     private var mac: Bool { remote.features?.macOS == true }
     private let modifierOrder = [17, 18, 16, 91]
 
+    init(remote: Remote, generation: UUID) {
+        self.remote = remote
+        self.generation = generation
+    }
+
     var body: some View {
         GeometryReader { area in
             let width = min(380, max(0, area.size.width - 16))
             let large = textSize.isAccessibilityCategory
+            let favorites = shelf.items(for: mac ? .mac : .windows)
             VStack(spacing: 6) {
                 HStack(spacing: 4) {
                     section("常用", selected: !keys) { selectKeys(false) }
@@ -166,7 +187,8 @@ struct MobileShortcutPanel: View {
                     if keys {
                         keyGrid(width: width, large: large)
                     } else {
-                        commonGrid(columns: large ? 1 : (width < 280 || textSize > .extraLarge ? 2 : 3))
+                        commonGrid(columns: large ? 1 : (width < 280 || textSize > .extraLarge ? 2 : 3),
+                                   favorites: favorites)
                         if !mac { explorerButton.padding(.top, 6) }
                     }
                 }
@@ -174,7 +196,8 @@ struct MobileShortcutPanel: View {
             }
             .padding(8)
             .buttonStyle(.plain)
-            .frame(width: width, height: min(large || keys ? 392 : (mac ? 194 : 256), max(0, area.size.height - 16)))
+            .frame(width: width, height: min(large || keys || !favorites.isEmpty ? 392 : (mac ? 194 : 256),
+                                             max(0, area.size.height - 16)))
             .handyPanel(16)
             .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -196,8 +219,21 @@ struct MobileShortcutPanel: View {
         keys = next
     }
 
-    private func commonGrid(columns: Int) -> some View {
+    private func commonGrid(columns: Int, favorites: [SavedShortcut]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+            ForEach(favorites) { item in
+                Button { remote.sendSavedShortcut(item, generation: generation) } label: {
+                    VStack(spacing: 2) {
+                        Text(verbatim: item.title).font(.callout.weight(.semibold))
+                        if !item.name.isEmpty { Text(verbatim: item.summary).font(.caption) }
+                    }
+                    .lineLimit(2).minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityHint("发送自定义快捷键")
+            }
             ForEach(RemoteShortcut.common(mac: mac)) { item in
                 Button { remote.sendShortcut(item.keys, generation: generation) } label: {
                     VStack(spacing: 2) {

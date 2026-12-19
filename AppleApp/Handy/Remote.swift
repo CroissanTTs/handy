@@ -1284,6 +1284,22 @@ final class Remote: ObservableObject {
         } catch { status = "无法访问钥匙串，请检查设备权限" }
     }
 
+    /// Only the frontmost authorized desktop can play the exact chord the
+    /// user picked. Keep physical positions out of the generic macro parser.
+    @discardableResult
+    func sendSavedShortcut(_ button: SavedShortcut, generation: UUID) -> Bool {
+        guard generation == inputGeneration, interactive, currentTarget, !isTemporary,
+              actionToken == nil, mode == .desktop || mode == .control,
+              let session, let features, let events = button.events(mac: features.macOS) else { return false }
+        #if os(iOS)
+        guard routing.shortcutMode == mode else { return false }
+        #else
+        guard normalControls else { return false }
+        #endif
+        events.forEach(session.input)
+        return true
+    }
+
     #if os(iOS)
     @discardableResult
     func setPointing(_ value: MobilePointing, generation: UUID) -> Bool {

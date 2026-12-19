@@ -1,6 +1,17 @@
 import XCTest
 
 final class TouchUITests: XCTestCase {
+    /// Only the isolated, synthetic directory in the simulator supplies these samples.
+    @MainActor
+    private func recordDirectory(_ app: XCUIApplication, _ name: String) {
+        guard ProcessInfo.processInfo.environment["HANDY_TEST_DIRECTORY_SAMPLES"] == "1",
+              app.launchArguments.contains("--directory") else { return }
+        let sample = XCTAttachment(screenshot: app.screenshot())
+        sample.name = name
+        sample.lifetime = .keepAlways
+        add(sample)
+    }
+
     @MainActor
     private func openStatistics(controller: Bool) -> XCUIApplication {
         continueAfterFailure = false
@@ -118,14 +129,15 @@ final class TouchUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--directory"]
         app.launch()
-        let field = app.textFields["connection.host"].firstMatch
+        let field = app.buttons["connection.host"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 8))
-        XCTAssertEqual(field.value as? String, "home.invalid")
-        let second = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "studio.invalid")).firstMatch
+        let tablet = app.textFields["connection.filter"].firstMatch.exists
+        let second = app.buttons.matching(NSPredicate(format: "label CONTAINS %@",
+            tablet ? "Studio Workstation" : "studio")).firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 3))
         if !second.isHittable { app.scrollViews.firstMatch.swipeUp() }
         second.tap()
-        XCTAssertEqual(field.value as? String, "studio.invalid")
+        XCTAssertFalse(app.textFields["connection.host"].firstMatch.exists)
         let connect = app.buttons["connection.connect"].firstMatch
         let mouse = app.buttons["connection.mouse"].firstMatch
         let files = app.buttons["connection.files"].firstMatch
@@ -134,6 +146,8 @@ final class TouchUITests: XCTestCase {
         XCTAssertLessThan(mouse.frame.maxX, files.frame.minX)
         let settings = app.buttons["home.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["home.shortcuts"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["快捷操作"].firstMatch.exists)
         settings.tap()
         let done = app.buttons["connection.done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 4))
@@ -142,15 +156,130 @@ final class TouchUITests: XCTestCase {
         strategy.tap()
         XCTAssertTrue(app.buttons["视频优先"].firstMatch.waitForExistence(timeout: 3))
         app.buttons["视频优先"].firstMatch.tap()
-        done.tap()
-        app.buttons["home.shortcuts"].firstMatch.tap()
+        let shortcuts = app.buttons["settings.shortcuts"].firstMatch
+        XCTAssertTrue(shortcuts.isHittable)
+        shortcuts.tap()
         XCTAssertTrue(app.buttons["保存"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertFalse(app.buttons["执行"].firstMatch.exists)
         XCTAssertFalse(app.buttons["开始录音"].firstMatch.exists)
-        app.buttons["关闭"].firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(done.waitForExistence(timeout: 4))
+        done.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 3))
-        XCTAssertEqual(field.value as? String, "studio.invalid")
+        field.tap()
+        let address = app.textFields["connection.host"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 3))
+        XCTAssertEqual(address.value as? String, "studio.invalid")
         XCTAssertFalse(app.buttons["取消"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testShortcutButtonsAreLocalAndEditable() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--directory", "--fresh-buttons"]
+        app.launch()
+        let settings = app.buttons["home.settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        let shortcuts = app.buttons["settings.shortcuts"].firstMatch
+        XCTAssertTrue(shortcuts.waitForExistence(timeout: 4))
+        recordDirectory(app, "Handy-settings")
+        shortcuts.tap()
+        let edit = app.buttons["settings.keyButtons"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        recordDirectory(app, "Handy-operations")
+        edit.tap()
+        let mac = app.segmentedControls.buttons["Mac"].firstMatch
+        XCTAssertTrue(mac.waitForExistence(timeout: 4))
+        mac.tap()
+        let side = app.buttons["chord.side"].firstMatch
+        side.tap()
+        let ctrl = app.buttons["chord.key.62"].firstMatch
+        XCTAssertTrue(ctrl.isHittable)
+        ctrl.tap()
+        let summary = app.staticTexts["chord.keys"].firstMatch
+        XCTAssertEqual(summary.label, "右 Ctrl")
+        let save = app.buttons["chord.save"].firstMatch
+        ctrl.tap()
+        XCTAssertFalse(save.isEnabled)
+        ctrl.tap()
+        let arrows = [123, 126, 125, 124].map { app.buttons["chord.key.\($0)"].firstMatch }
+        for (left, right) in zip(arrows, arrows.dropFirst()) {
+            XCTAssertTrue(left.isHittable && right.isHittable)
+            XCTAssertEqual(left.frame.minY, right.frame.minY, accuracy: 1)
+            XCTAssertLessThan(left.frame.maxX, right.frame.minX)
+        }
+        app.buttons["chord.key.124"].firstMatch.tap()
+        app.buttons["chord.key.123"].firstMatch.tap()
+        XCTAssertEqual(summary.label, "右 Ctrl + ←")
+        XCTAssertFalse(app.buttons["执行"].firstMatch.exists)
+        recordDirectory(app, "Handy-buttons")
+        save.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        edit.tap()
+        let stored = app.buttons["右 Ctrl + ←"].firstMatch
+        XCTAssertTrue(mac.waitForExistence(timeout: 4))
+        XCTAssertFalse(stored.exists)
+        mac.tap()
+        XCTAssertTrue(stored.waitForExistence(timeout: 3))
+        stored.tap()
+        XCTAssertEqual(summary.label, "右 Ctrl + ←")
+        XCTAssertTrue(ctrl.isSelected)
+        app.buttons["chord.key.124"].firstMatch.tap()
+        XCTAssertEqual(summary.label, "右 Ctrl + →")
+        save.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["保存"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["执行"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testTabletSelectionKeepsHomeAligned() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        defer { device.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--directory"]
+        app.launch()
+        let picker = app.buttons["connection.switch"].firstMatch
+        let add = app.buttons["connection.add"].firstMatch
+        let connect = app.buttons["connection.connect"].firstMatch
+        let search = app.textFields["connection.filter"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            device.orientation = orientation
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                (app.frame.width > app.frame.height) == orientation.isLandscape && search.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 7), .completed)
+            let anchors = [add, connect, search]
+            let baseline = anchors.map(\.frame)
+            for (title, viaMenu) in [("Studio Workstation", false), ("Home", false),
+                                     ("Studio Workstation", true), ("Home", true)] {
+                if viaMenu {
+                    picker.tap()
+                    let target = app.buttons[title].firstMatch
+                    XCTAssertTrue(target.waitForExistence(timeout: 3))
+                    target.tap()
+                } else {
+                    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+                    XCTAssertTrue(row.isHittable)
+                    row.tap()
+                }
+                XCTAssertEqual(picker.value as? String, title)
+                if title == "Studio Workstation" && !viaMenu {
+                    recordDirectory(app, orientation.isLandscape ? "Handy-selected-wide" : "Handy-selected")
+                }
+                for (element, frame) in zip(anchors, baseline) {
+                    XCTAssertEqual(element.frame.minY, frame.minY, accuracy: 1, "Switching devices shifted the page")
+                    XCTAssertEqual(element.frame.minX, frame.minX, accuracy: 1)
+                }
+            }
+        }
     }
 
     @MainActor
@@ -165,12 +294,12 @@ final class TouchUITests: XCTestCase {
         app.launchArguments = ["--directory"]
         app.launch()
         let filter = app.textFields["connection.filter"].firstMatch
-        let field = app.textFields["connection.host"].firstMatch
+        let field = app.buttons["connection.switch"].firstMatch
         XCTAssertTrue(filter.waitForExistence(timeout: 8))
-        XCTAssertEqual(field.value as? String, "home.invalid")
+        XCTAssertEqual(field.value as? String, "Home")
         filter.tap()
         filter.typeText("stu")
-        let second = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "studio.invalid")).firstMatch
+        let second = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio Workstation")).firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 3))
         device.orientation = .landscapeLeft
         let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -180,7 +309,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertEqual(filter.value as? String, "stu")
         XCTAssertTrue(second.isHittable, "Search result must be accessible above the landscape keyboard")
         second.tap()
-        XCTAssertEqual(field.value as? String, "studio.invalid")
+        XCTAssertEqual(field.value as? String, "Studio Workstation")
         let clear = app.buttons["清除搜索"].firstMatch
         XCTAssertTrue(clear.isHittable)
         clear.tap()
@@ -189,7 +318,7 @@ final class TouchUITests: XCTestCase {
         menu.tap()
         app.buttons["已固定"].firstMatch.tap()
         XCTAssertFalse(second.exists)
-        XCTAssertEqual(field.value as? String, "studio.invalid")
+        XCTAssertEqual(field.value as? String, "Studio Workstation")
         menu.tap()
         app.buttons["全部设备"].firstMatch.tap()
         XCTAssertTrue(second.waitForExistence(timeout: 3))

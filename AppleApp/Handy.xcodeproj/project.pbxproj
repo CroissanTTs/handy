@@ -12,6 +12,7 @@
 		0D1D5FD93A4578C08CDD68BD /* DeviceArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B37A6557BDAB26385996ED5B /* DeviceArtwork.swift */; };
 		0DA23090B61EBADBECFB226B /* DeviceSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C45242C54C8B49719F971CD0 /* DeviceSetup.swift */; };
 		0E8D5791D4687E617F4FC241 /* MacKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 588F6EF430205698AB0CB58A /* MacKeyboard.swift */; };
+		12417869D3F8050D620B5D03 /* ShortcutButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A551EB79EEFFECFEBE32E466 /* ShortcutButtons.swift */; };
 		1613F6A452232C380FBBA8A1 /* PhysicalKeyEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8FEAE4A004813A879490FF2 /* PhysicalKeyEditor.swift */; };
 		16776DC9E20B90EE3D5763E0 /* MacHostAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB0AF49D4EE098A98A2C331 /* MacHostAccess.swift */; };
 		1AD787DBA6C2E88752258838 /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
@@ -79,6 +80,7 @@
 		EA94CEFA8E6FC3F90AC08389 /* FileTransfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393DFC01DA8F44F6C674102A /* FileTransfers.swift */; };
 		ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
 		EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
+		F249E9A4C21118D231E58340 /* ShortcutButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A551EB79EEFFECFEBE32E466 /* ShortcutButtons.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -104,6 +106,7 @@
 		9287C9756D5A5327E700388C /* FileBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileBrowser.swift; sourceTree = "<group>"; };
 		9722F5A3B70C7E3AD95A625E /* ComputerHome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComputerHome.swift; sourceTree = "<group>"; };
 		9ADB86CD335A10C33D587F42 /* FileReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileReview.swift; sourceTree = "<group>"; };
+		A551EB79EEFFECFEBE32E466 /* ShortcutButtons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutButtons.swift; sourceTree = "<group>"; };
 		AFF215832325BB4478810586 /* RemoteShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteShortcuts.swift; sourceTree = "<group>"; };
 		B37A6557BDAB26385996ED5B /* DeviceArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceArtwork.swift; sourceTree = "<group>"; };
 		B5B0CCA6E2E79161472C3C40 /* Brand */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Brand; sourceTree = SOURCE_ROOT; };
@@ -208,6 +211,7 @@
 				C3BC1DD539D5AA234ACEA572 /* RemoteActions.swift */,
 				AFF215832325BB4478810586 /* RemoteShortcuts.swift */,
 				C609D13FC1BEF9C8E4ACADA1 /* SessionNavigation.swift */,
+				A551EB79EEFFECFEBE32E466 /* ShortcutButtons.swift */,
 				CE96CDFB04E8E398C90AF614 /* TabletHome.swift */,
 				2C2CE744032ACC6781E459D6 /* TabletSession.swift */,
 			);
@@ -358,6 +362,7 @@
 				2DC969B946A830E77FC93A70 /* RemoteActions.swift in Sources */,
 				22965B5D48732A05CD8DAF37 /* RemoteShortcuts.swift in Sources */,
 				4FB474A41E4754B1828118A8 /* SessionNavigation.swift in Sources */,
+				F249E9A4C21118D231E58340 /* ShortcutButtons.swift in Sources */,
 				6A64465FD81ADE0175FBE5C8 /* TabletHome.swift in Sources */,
 				4F76E0F6945162DC2B6D3DB0 /* TabletSession.swift in Sources */,
 			);
@@ -397,6 +402,7 @@
 				D84AB2288AC590EACC6B1A9D /* RemoteActions.swift in Sources */,
 				8D0C6227270DF0B3A87D7D52 /* RemoteShortcuts.swift in Sources */,
 				2E2FF159C6B04CFC7FB8BFA4 /* SessionNavigation.swift in Sources */,
+				12417869D3F8050D620B5D03 /* ShortcutButtons.swift in Sources */,
 				7C30ACE080774644338ED7A4 /* TabletHome.swift in Sources */,
 				BE25627B326DE2B58267D831 /* TabletSession.swift in Sources */,
 			);
@@ -478,7 +484,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 63;
+				CURRENT_PROJECT_VERSION = 64;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -548,7 +554,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 63;
+				CURRENT_PROJECT_VERSION = 64;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

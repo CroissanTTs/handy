@@ -396,10 +396,12 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         }
         guard let cg = image.cgImage else { throw Failure(detail: "No test desktop") }
         let frame = PCFrame(sequence: 1, image: cg, x: 0, y: 0, visible: false)
+        let favorite = SavedShortcut(target: .windows, keys: [62, 54, 49])
         func blocked(_ menu: UUID) throws {
             guard !remote.beginDirectTyping(generation: menu),
                   !remote.beginShortcuts(generation: menu),
                   !remote.sendShortcut([17, 67], generation: menu),
+                  !remote.sendSavedShortcut(favorite, generation: menu),
                   remote.prepareBatch(generation: menu) == nil,
                   remote.beginActions(at: .voice, generation: menu) == nil,
                   try !remote.sendDirect(.key(.paste), generation: menu),
@@ -430,6 +432,13 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         let firstMenu = remote.inputGeneration
         guard remote.beginShortcuts(generation: firstMenu) else { throw Failure(detail: "No shortcut panel") }
         let firstPanel = remote.inputGeneration
+        guard !remote.sendSavedShortcut(favorite, generation: firstMenu),
+              !remote.sendSavedShortcut(SavedShortcut(target: .mac, keys: [55, 49]), generation: firstPanel),
+              remote.sendSavedShortcut(favorite, generation: firstPanel),
+              sink.edits == PCKeys.chord([0x19d, 92, 0x139]) else {
+            throw Failure(detail: "A saved shortcut lost its target, modifier side or release order")
+        }
+        sink.edits = []
         remote.fixtureEvent(.features(revoked))
         try blocked(firstMenu)
         try blocked(firstPanel)
@@ -446,6 +455,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.fixtureEvent(.frame(frame))
         remote.fixtureEvent(.restored(PCRecoveryReport(interruptions: 1, attempts: 1, elapsedMS: 1001)))
         guard !remote.needsResume, remote.canInput else { throw Failure(detail: "Verified reconnect still paused") }
+        guard !remote.sendSavedShortcut(favorite, generation: remote.inputGeneration) else {
+            throw Failure(detail: "Closed shortcut panel kept an active button")
+        }
         try blocked(interruptedKeys)
         try blocked(secondMenu)
         try blocked(secondPanel)
@@ -743,7 +755,46 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             try recipeControls(size)
             if width > 700 { try fileControls(size) }
         }
+        for (width, height) in [(320, 568), (390, 844), (580, 650)] {
+            try shortcutButtons(CGSize(width: width, height: height))
+        }
         print("Tablet shortcuts and file navigation passed")
+    }
+
+    private static func shortcutButtons(_ size: CGSize) throws {
+        let suite = "HandyButtonsCheck." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(detail: "No isolated storage") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bounds = CGRect(origin: .zero, size: size)
+        let container = UIWindow(frame: bounds)
+        let editor = ShortcutButtonEditor().defaultAppStorage(defaults)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .environment(\.sizeCategory, size.width == 390 ? .accessibilityMedium : .large)
+            .environment(\.colorScheme, size.width > 400 ? .dark : .light)
+            .frame(width: size.width, height: size.height)
+        let host = UIHostingController(rootView: editor)
+        guard let root = host.view else { throw Failure(detail: "No shortcut buttons") }
+        container.rootViewController = host
+        if root.superview == nil { container.addSubview(root) }
+        root.frame = bounds
+        host.beginAppearanceTransition(true, animated: false)
+        host.endAppearanceTransition()
+        defer {
+            host.beginAppearanceTransition(false, animated: false)
+            host.endAppearanceTransition()
+            root.removeFromSuperview()
+            container.rootViewController = nil
+        }
+        let frames = controlFrames("chord.", in: root)
+        for keys in [[59, 56, 58, 55], [123, 126, 125, 124]] {
+            let row = keys.compactMap { frames["chord.\($0)"] }
+            guard row.count == 4, row.allSatisfy({ bounds.insetBy(dx: -1, dy: -1).contains($0) &&
+                    $0.width >= 43.5 && $0.height >= 43.5 }),
+                  zip(row, row.dropFirst()).allSatisfy({ abs($0.minY - $1.minY) < 1 && $0.maxX < $1.minX }) else {
+                throw Failure(detail: "Shortcut row clipped or wrapped at \(size): \(row)")
+            }
+        }
+        try saveSample("buttons", size: size, root: root, container: container)
     }
 
     private static func recipeControls(_ size: CGSize) throws {

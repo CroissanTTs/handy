@@ -528,8 +528,8 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"63")
-  assert.equal(await page.inputValue("#suite"),"rc14")
+  assert.equal(await page.inputValue("#build"),"64")
+  assert.equal(await page.inputValue("#suite"),"rc15")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
@@ -540,7 +540,17 @@ async function run(){
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
+    await pair('64',route)
+    assert.equal(await page.inputValue('#suite'),'rc15')
+    assert.equal(await row57('localUnlock64').count(),Number(host62))
+    assert.equal(await row57('spaces64').count(),Number(route==='pcmac'))
+    assert.equal(await row57('selection64').count(),Number(route.startsWith('pad')))
+    assert.equal(await row57('buttons64').count(),Number(appleViewer))
+    if(route.includes('pc'))assert((await page.inputValue('#note')).includes('Windows 0.15 RC 15'))
+    if(route.startsWith('android'))assert((await page.inputValue('#note')).includes('Android 0.15 RC 8'))
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 64 overflow '+route)
     await pair('63',route)
+    for(const item of ['localUnlock64','spaces64','selection64','buttons64'])assert.equal(await row57(item).count(),0)
     assert.equal(await page.inputValue('#suite'),'rc14')
     for(const item of ['sleep62','lock62','availability62','wake63'])assert.equal(await row57(item).count(),Number(host62))
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 63 overflow '+route)
@@ -582,9 +592,21 @@ async function run(){
     assert.equal(await row57('overlap58').count(),Number(appleViewer))
     if(appleViewer)assert((await row57('overlap58').innerText()).includes(route.endsWith('pc')?'右 Win':'右 ⌘'))
   }
-  for(const b of ['55mac63','58mac63','59mac63','60mac63','62mac63','63mac62','63mac60','63mac59','63mac58']){
+  await pair('64','pcmac')
+  await choose('localUnlock64','pass')
+  await page.selectOption('#suite','rc14')
+  assert.equal(await selectedStep('localUnlock64'),'pending')
+  assert.equal(await row57('spaces64').count(),0)
+  await page.reload()
+  assert.equal(await page.inputValue('#suite'),'rc14')
+  await page.selectOption('#suite','rc15')
+  await page.reload()
+  assert.equal(await selectedStep('localUnlock64'),'pass')
+  for(const b of ['63mac64','64mac63','55mac63','58mac63','59mac63','60mac63','62mac63','63mac62','63mac60','63mac59','63mac58']){
     await pair(b,'pad')
-    assert.equal(await row57('wake63').count(),Number(b.endsWith('63')))
+    assert.equal(await row57('localUnlock64').count(),Number(b.endsWith('64')))
+    assert.equal(await row57('selection64').count(),Number(b.startsWith('64')))
+    assert.equal(await row57('wake63').count(),Number(Number(b.slice(-2))>=63))
     assert.equal(await row57('lock62').count(),Number(Number(b.slice(-2))>=62))
   }
   await pair('63','pcmac')

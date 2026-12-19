@@ -8,13 +8,22 @@ struct TouchFixture: App {
         let prefs = UserDefaults(suiteName: "HandyDirectoryFixture")!
         prefs.set(["home.invalid", "studio.invalid"], forKey: "devices")
         prefs.set("home.invalid", forKey: "preferredHost")
+        if CommandLine.arguments.contains("--fresh-buttons") {
+            UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
+        }
         return prefs
     }()
+    private static let samples = ["home.invalid", "studio.invalid"].enumerated().map { index, host in
+        TabletComputer(row: ComputerRow(host: host, preferred: index == 0, saved: true, nearby: index == 1),
+                       profile: PCDeviceProfile(name: index == 0 ? "Home" : "Studio Workstation",
+                                                alias: nil, pending: false, denied: false, share: false, mutual: false),
+                       look: PCDeviceLook(index == 0 ? .mini : .tower), lastSession: nil)
+    }
 
     var body: some Scene {
         WindowGroup {
             if CommandLine.arguments.contains("--directory") {
-                Home(preferences: Self.directory)
+                Home(preferences: Self.directory).environment(\.tabletSamples, Self.samples)
             } else if CommandLine.arguments.contains("--setup") {
                 Home()
             } else if CommandLine.arguments.contains("--files") {

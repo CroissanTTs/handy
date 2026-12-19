@@ -6,18 +6,28 @@ import OfficeDisplayCore
 /// optional lock bit only as additional evidence to restrict access. In
 /// particular its absence is common on an unlocked console.
 struct MacConsoleState {
-    enum Signal { case initial, locked, unlocked, displayOff, displayOn, wake, activated, check }
+    enum Signal {
+        case initial, locked, unlocked, displayOff, displayOn, wake, activated, check
+        case dataUnavailable, dataAvailable, foregroundChanged
+    }
     struct Snapshot {
         let active: Bool
         let displayAsleep: Bool
         let lockReported: Bool
+        var dataAvailable = true
+        var foregroundActive = false
 
+        @MainActor
         static func current() -> Self {
             let info = CGSessionCopyCurrentDictionary() as? [String: Any]
-            return Self(active: info?[kCGSessionOnConsoleKey] as? Bool == true &&
-                        info?[kCGSessionLoginDoneKey] as? Bool == true,
-                        displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
-                        lockReported: info?["CGSSessionScreenIsLocked"] as? Bool == true)
+            let active = info?[kCGSessionOnConsoleKey] as? Bool == true &&
+                info?[kCGSessionLoginDoneKey] as? Bool == true &&
+                info?[kCGSessionUserIDKey] as? UInt32 == getuid()
+            let app = NSWorkspace.shared.frontmostApplication
+            return Self(active: active, displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0,
+                        lockReported: info?["CGSSessionScreenIsLocked"] as? Bool == true,
+                        dataAvailable: NSApplication.shared.isProtectedDataAvailable,
+                        foregroundActive: app?.isActive == true && app?.activationPolicy == .regular)
         }
     }
 
@@ -25,26 +35,45 @@ struct MacConsoleState {
     private(set) var displayAsleep = false
     private(set) var unlockPending = false
     private(set) var locked = false
+    private var dataWasUnavailable = false
+    private var candidateSince: ContinuousClock.Instant?
+    var confirmingReturn: Bool { candidateSince != nil }
 
-    mutating func update(_ signal: Signal, _ state: Snapshot) -> Bool {
+    mutating func invalidateReturn() {
+        unlockPending = false
+        dataWasUnavailable = false
+        candidateSince = nil
+    }
+
+    mutating func update(_ signal: Signal, _ state: Snapshot, now: ContinuousClock.Instant = .now) -> Bool {
         displayAsleep = signal == .displayOff || (signal != .displayOn && state.displayAsleep)
-        if signal == .locked {
+        if signal == .locked || signal == .dataUnavailable {
+            invalidateReturn()
             locked = true
-            unlockPending = false
         } else if signal == .unlocked {
             unlockPending = true
         }
-        if state.lockReported {
-            locked = true
-        } else if state.active, signal != .locked, unlockPending || signal == .activated {
-            // Activation means that the owner's app is in the foreground.
-            // Display wake, network traffic and timers alone never unlock.
+        if state.lockReported { locked = true }
+        if locked && (!state.dataAvailable || signal == .dataUnavailable || signal == .dataAvailable) {
+            dataWasUnavailable = true
+        }
+        let accessible = state.active && state.dataAvailable && !state.lockReported &&
+            signal != .locked && signal != .dataUnavailable
+        // Protected data alone describes the keybag, not the graphical login.
+        // If the distributed unlock was lost, require a transition in this
+        // lock cycle AND a stable return to the owner's active desktop.
+        let candidate = locked && accessible && dataWasUnavailable && !displayAsleep &&
+            !state.displayAsleep && state.foregroundActive
+        if !candidate { candidateSince = nil }
+        else if candidateSince == nil { candidateSince = now }
+        let confirmed = candidateSince.map { now - $0 >= .milliseconds(180) } ?? false
+        if accessible && (unlockPending || signal == .activated || confirmed) {
             locked = false
-            unlockPending = false
+            invalidateReturn()
         }
         // A session switch or unavailable console temporarily restricts access.
         // Neither is evidence of a lock that would require a new unlock event.
-        protected = locked || !state.active
+        protected = locked || !state.active || !state.dataAvailable
         return protected
     }
 }

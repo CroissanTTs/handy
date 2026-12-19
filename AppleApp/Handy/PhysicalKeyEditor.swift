@@ -15,7 +15,7 @@ struct PhysicalKeyPreferences: DynamicProperty {
 }
 
 struct PhysicalKeyEditor: View {
-    enum Destination: String, Identifiable {
+    enum Destination: String, Identifiable, Codable, CaseIterable {
         case windows = "Windows", mac = "Mac"
         var id: Self { self }
     }

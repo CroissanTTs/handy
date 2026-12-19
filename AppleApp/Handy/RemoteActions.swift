@@ -170,7 +170,7 @@ private final class ActionVoiceRecorder: ObservableObject {
 struct RemoteActions: View {
     @ObservedObject var remote: Remote
     let token: UUID
-    let onClose: () -> Void
+    let onClose: (() -> Void)?
     @AppStorage("handy.recipes.v1") private var encoded = Data()
     @StateObject private var voice = ActionVoiceRecorder()
     @State var page = RemoteActionPage.recipes
@@ -181,6 +181,7 @@ struct RemoteActions: View {
     @State private var note = ""
     @State private var playback: Task<Void, Never>?
     @State private var confirmsDelete = false
+    @State private var editingButton = false
     @Environment(\.colorScheme) private var scheme
 
     private var valid: Bool { !editingOnly && remote.canInput && remote.actionToken == token }
@@ -224,7 +225,7 @@ struct RemoteActions: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading) {
-                    Text("快捷操作").font(wide ? .title2.bold() : .headline)
+                    Text(onClose == nil ? "组合操作" : "快捷操作").font(wide ? .title2.bold() : .headline)
                     if editingOnly {
                         Text("连接后可在桌面执行组合").font(.caption).foregroundStyle(.secondary)
                     } else {
@@ -233,7 +234,17 @@ struct RemoteActions: View {
                     }
                 }
                 Spacer()
-                Button("关闭") { stop(); onClose() }.frame(minHeight: wide ? 44 : nil)
+                if editingOnly {
+                    Button { editingButton = true } label: {
+                        Label("快捷按钮", systemImage: "keyboard")
+                            .fixedSize(horizontal: true, vertical: false).frame(minHeight: 32)
+                    }
+                    .accessibilityIdentifier("settings.keyButtons")
+                    .sheet(isPresented: $editingButton) { ShortcutButtonEditor() }
+                }
+                if let onClose {
+                    Button("关闭") { stop(); onClose() }.frame(minHeight: wide ? 44 : nil)
+                }
             }
             if !editingOnly {
                 Picker("操作类型", selection: $page) {

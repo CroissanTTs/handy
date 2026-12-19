@@ -21,6 +21,9 @@ struct ComputerPanelContent: View {
     @ObservedObject var remote: Remote
     let close: () -> Void
     @State private var editorID = UUID()
+    #if os(macOS)
+    @State private var editingShortcuts = false
+    #endif
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
 
@@ -29,7 +32,7 @@ struct ComputerPanelContent: View {
             if page == .settings {
                 settings
             } else {
-                RemoteActions(remote: remote, token: editorID, onClose: close, editingOnly: true)
+                shortcutEditor
             }
         }
         .background(palette.canvas).tint(palette.accent)
@@ -38,50 +41,97 @@ struct ComputerPanelContent: View {
         #endif
     }
 
+    private var shortcutEditor: some View {
+        #if os(iOS)
+        RemoteActions(remote: remote, token: editorID, onClose: nil, editingOnly: true)
+            .navigationTitle("快捷操作").navigationBarTitleDisplayMode(.inline)
+            .background(palette.canvas)
+        #else
+        RemoteActions(remote: remote, token: editorID, onClose: close, editingOnly: true)
+        #endif
+    }
+
     private var settings: some View {
+        #if os(iOS)
+        NavigationView {
+            settingsForm
+                .pickerStyle(.menu)
+                .background(palette.canvas)
+                .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成", action: close).accessibilityIdentifier("connection.done")
+                    }
+                }
+        }
+        .navigationViewStyle(.stack)
+        #else
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("连接设置").font(.headline)
+                if editingShortcuts {
+                    MacAction(title: "返回设置", symbol: "chevron.left", id: "settings.back") {
+                        editingShortcuts = false
+                    }
+                }
+                Text(editingShortcuts ? "快捷操作" : "连接设置").font(.headline)
                 Spacer()
                 Button("完成", action: close)
                     .accessibilityIdentifier("connection.done")
                     .frame(minHeight: 44)
             }
             .padding(.horizontal, 20).padding(.top, 10)
-            Form {
-                Section("设备与连接") {
-                    DeviceNameButton(target: .local, title: "本机名称")
-                }
-                Picker("工作模式", selection: $remote.mode) {
-                    ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
-                }
-                if remote.mode.displays {
-                    Picker("画面策略", selection: $remote.strategy) {
-                        ForEach(PCStrategy.ordered, id: \.self) { strategy in
-                            Text(verbatim: strategy.title).tag(strategy)
-                        }
-                    }
-                    .accessibilityIdentifier("connection.strategy")
-                    if let hint = remote.displayHint {
-                        Text(hint).font(.caption).foregroundStyle(palette.muted)
-                    }
-                    Picker("画面流量上限", selection: $remote.displayRate) {
-                        ForEach(PCDisplayRate.allCases, id: \.self) { rate in
-                            Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
-                        }
-                    }
-                    .accessibilityIdentifier("connection.displayRate")
-                    .handyHelp("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
-                }
-                Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
-                Text("画面限速不包括文件传输。优先直连仅对当前地址生效。")
-                    .font(.caption).foregroundStyle(palette.muted)
+            if editingShortcuts {
+                RemoteActions(remote: remote, token: editorID, onClose: nil, editingOnly: true)
+            } else {
+                settingsForm
             }
-            .handyForm()
-            #if os(iOS)
-            .pickerStyle(.menu)
-            #endif
         }
+        #endif
+    }
+
+    private var settingsForm: some View {
+        Form {
+            Section("设备与连接") {
+                DeviceNameButton(target: .local, title: "本机名称")
+                #if os(iOS)
+                NavigationLink {
+                    shortcutEditor
+                } label: {
+                    Label("快捷操作", systemImage: "command")
+                }
+                .accessibilityIdentifier("settings.shortcuts")
+                #else
+                MacAction(title: "快捷操作", symbol: "command", id: "settings.shortcuts") {
+                    editingShortcuts = true
+                }
+                #endif
+            }
+            Picker("工作模式", selection: $remote.mode) {
+                ForEach(PCMode.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            if remote.mode.displays {
+                Picker("画面策略", selection: $remote.strategy) {
+                    ForEach(PCStrategy.ordered, id: \.self) { strategy in
+                        Text(verbatim: strategy.title).tag(strategy)
+                    }
+                }
+                .accessibilityIdentifier("connection.strategy")
+                if let hint = remote.displayHint {
+                    Text(hint).font(.caption).foregroundStyle(palette.muted)
+                }
+                Picker("画面流量上限", selection: $remote.displayRate) {
+                    ForEach(PCDisplayRate.allCases, id: \.self) { rate in
+                        Text(verbatim: "\(rate.rawValue) kbps").tag(rate)
+                    }
+                }
+                .accessibilityIdentifier("connection.displayRate")
+                .handyHelp("只限制画面流量。实际速率可能短时超过上限，文件传输另计。")
+            }
+            Toggle("短暂断线后自动重连", isOn: $remote.autoReconnect)
+            Text("画面限速不包括文件传输。优先直连仅对当前地址生效。")
+                .font(.caption).foregroundStyle(palette.muted)
+        }
+        .handyForm()
     }
 }
 
@@ -173,7 +223,8 @@ struct ComputerHome<Status: View>: View {
                             VStack(alignment: .leading, spacing: compact ? 10 : 18) {
                                 #if os(iOS)
                                 if let tablet {
-                                    tabletHome(tablet, top: { reader.scrollTo("top", anchor: .top) },
+                                    // With no anchor, an already visible card stays exactly where it is.
+                                    tabletHome(tablet, showTarget: { reader.scrollTo("tablet.target") },
                                                reveal: { reader.scrollTo("tablet.list", anchor: .top) })
                                 } else {
                                     standardHome(width: width, compact: compact) { reader.scrollTo("top", anchor: .top) }
@@ -185,6 +236,7 @@ struct ComputerHome<Status: View>: View {
                             .padding(.horizontal, margin).padding(.vertical, compact ? 8 : 14)
                             .frame(maxWidth: 1160, alignment: .leading)
                             .frame(maxWidth: .infinity)
+                            .id("top") // Include the outer margin when returning to the top.
                         }
                     }
                 }
@@ -226,7 +278,7 @@ struct ComputerHome<Status: View>: View {
     }
 
     @ViewBuilder private func standardHome(width: CGFloat, compact: Bool, top: @escaping () -> Void) -> some View {
-        heading(wide: width >= 650, short: compact).id("top")
+        heading(wide: width >= 650, short: compact)
         if remote.certificateChange != nil { statusBlock }
         destination(width: width, short: compact)
         directory(wide: width >= 650, top: top)
@@ -295,9 +347,11 @@ struct ComputerHome<Status: View>: View {
             if let workspace {
                 Button { workspace.showFiles() } label: { Label("文件传输", systemImage: "folder") }
             }
-            #endif
+            Button { panel = .settings } label: { Label("设置", systemImage: "gearshape") }
+            #else
             Button { panel = .settings } label: { Label("连接设置", systemImage: "gearshape") }
             Button { panel = .shortcuts } label: { Label("快捷操作", systemImage: "command") }
+            #endif
         } label: {
             #if os(iOS)
             Image(systemName: "gearshape").frame(width: 44, height: 44)
@@ -305,7 +359,12 @@ struct ComputerHome<Status: View>: View {
             Image(systemName: "ellipsis.circle")
             #endif
         }
-        .fixedSize().accessibilityLabel("设置与快捷操作")
+        .fixedSize()
+        #if os(iOS)
+        .accessibilityLabel("设置与文件传输")
+        #else
+        .accessibilityLabel("设置与快捷操作")
+        #endif
         .accessibilityIdentifier("connection.tools")
     }
 
@@ -541,7 +600,7 @@ struct ComputerHome<Status: View>: View {
         .measuredForLayoutCheck("homeFiles")
     }
 
-    @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout, top: @escaping () -> Void,
+    @ViewBuilder private func tabletHome(_ layout: TabletHomeLayout, showTarget: @escaping () -> Void,
                                          reveal: @escaping () -> Void) -> some View {
         let computers = TabletComputer.named(rows.map { row in
             #if HANDY_ENTRY_CHECK
@@ -552,21 +611,22 @@ struct ComputerHome<Status: View>: View {
         })
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter { term.isEmpty || $0.matches(term) } : []
-        TabletHeading(add: add, palette: palette).id("top")
+        TabletHeading(add: add, palette: palette)
         if remote.certificateChange != nil { statusBlock }
         invitationNotice
         TabletDestination(layout: layout, palette: palette, remote: remote, computers: computers, open: open) {
             actions(wide: true)
         }
+        .id("tablet.target")
         routeOptions
         TabletDirectory(layout: layout, palette: palette, computers: computers, selected: selected,
                         search: search, query: $query, filter: $tabletFilter, hasShared: !shared.isEmpty,
-                        toggleSearch: toggleSearch, reveal: reveal, choose: { remote.selectComputer($0); top() }) { row in
+                        toggleSearch: toggleSearch, reveal: reveal, choose: { remote.selectComputer($0); showTarget() }) { row in
             deviceMenu(row)
         }
         .padding(.top, 8).id("tablet.list")
         .onChange(of: query) { filtering = !$0.isEmpty }
-        sharedDevices(shared, top: top)
+        sharedDevices(shared, top: showTarget)
         if remote.certificateChange == nil { statusBlock }
     }
 
@@ -598,8 +658,6 @@ struct ComputerHome<Status: View>: View {
             }
             item(vertical ? "文件传输" : "文件", icon: "folder", active: browsingFiles) { workspace?.showFiles() }
                 .accessibilityIdentifier("home.files")
-            item("快捷操作", icon: "command") { panel = .shortcuts }
-                .accessibilityIdentifier("home.shortcuts")
             if vertical { Spacer() }
             item("设置", icon: "gearshape") { panel = .settings }
                 .accessibilityIdentifier("home.settings")

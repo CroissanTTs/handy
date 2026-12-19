@@ -1,8 +1,18 @@
 # Windows 与 Mac 双向控制
 
+## Apple 64 与 Windows 0.15 RC 15、Android 0.15 RC 8
+
+**W-038**　已核对 [Windows 端的复现步骤](https://github.com/CroissanTTs/handy/blob/b9a6485704db371d32a4b7922abb49eb1b95fc53/docs/collaboration/windows-apple-spaces.md)。Mac 接收端和测试共用 `MacKeyboardButton.remoteKeyEvent`。四个方向键按下和松开都保留 Control 的左右侧，另带 `maskNumericPad` 和 `maskSecondaryFn`。鼠标、修饰键本身、空格和 Tab 都不附加方向键标志。合成事件检查覆盖 Set 1 和 VK、连续切换、失焦释放及左右 Win 对应的 Command。没有向本机投递事件。
+
+实机请在 Mac 上准备两个相邻空间，让普通窗口获得焦点。从 Windows 先用菜单切换，再用实体 Control 加反方向键返回。分别记录 Mac 本机是否切换和远端画面是否跟随。若本机成功但画面不跟随，优先查采集刷新。两端均未切换时，先确认正在接收的 Handy 构建以及系统空间快捷键。无需提供桌面内容。
+
+**W-039**　移动端进「设置 → 快捷操作 → 快捷按钮」，Mac 在「连接设置 → 快捷操作 → 快捷按钮」或侧栏「快捷操作 → 快捷按钮」选择 Windows 或 Mac。选键只编辑本机收藏，独立于实体键映射和多步组合。连上对应目标后，从「快捷键」点收藏。请分别对照右 Control 加左方向键，以及左 Command 加空格。仅有当前获准的前台控制连接可以执行，后台标签、过期待处理操作和只读会话应被拦截。
+
 Apple 构建 59 已对接 [Windows 0.15 RC 9（08b897e）](https://github.com/CroissanTTs/handy/blob/08b897e55afd3f2f39945bca4f0f6354eff9b4d5/docs/collaboration/windows-apple-rc9.md) 的正式控制端和接收端代码。沿用 PC v3/v4 键码和通道。下方 RC 8 补丁仅供历史对照，RC 9 无需应用。
 
 ## A-031　Mac 熄屏与锁屏时的已配对桌面
+
+Apple 64 用 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-15 --sessions-only lock` 加载 [RC 15](https://github.com/CroissanTTs/handy/tree/3a1c91f9a1e8d08d69e8fb0255a7c10e143fa88f) 的查看器代码。本机 TLS 回环保持单条签名连接，保护画面等待 16 秒，完成两轮恢复，未回放旧输入。另用 Apple 应用级测试模拟通知提前或缺失，确认无需切回 Handy。两项均使用替代画面和模拟锁屏状态。实机请额外覆盖 Mac 本地解锁后继续使用其他应用的情况。协议不变。
 
 Apple 63 兼容本项的 62 测试流程，协议与任务版本保持不变。新增检查仅涉及 Mac 唤醒后的静默重试和接入记录。已在 Mac 上用 Windows RC 14 的 `Peer` 和 `Desktop` 连接 Apple 63 隔离接收端，临时身份、测试图和模拟系统事件。收到等待画面后前台 16 秒新增媒体 0 字节，切走后 16 秒新增媒体 0 字节。期间模拟系统解锁与首次读取钥匙串失败。切回后收到新画面，再锁定和解锁一次。两个阶段只接受各自恢复后的新输入。此次测量未含网络心跳，也未使用真实 Windows 设备。
 

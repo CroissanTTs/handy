@@ -2,6 +2,16 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## 构建 64 的本机解锁和移动端设置
+
+Mac 本地解锁后，可以停在原来使用的应用里。Handy 在菜单栏也会核对当前账户和控制台状态。若解锁通知比系统状态早到，仍在等待的已配对前台桌面会继续每两秒复查一次。没有收到解锁通知时，Handy 会结合本轮受保护数据的状态变化、前台应用和两次稳定的控制台读数核对。单独亮屏、等待或网络活动都不能解除锁定。重新核对屏幕权限和设备授权后才恢复画面，等待期间的输入会被丢弃。
+
+可在测试设备上先连通桌面，让 Handy 留在菜单栏。锁屏时应仅见等待图，随后在 Mac 本机解锁，保持其他应用在前台。检查原来的连接能否直接恢复新画面和新的鼠标操作。再试一次把控制端切到其他设备后解锁，切回原标签页之前不应发送桌面。整机睡眠仍按下节处理。
+
+iPad 首页选择电脑时，已完整显示的连接卡片保持原位。卡片被遮挡时，页面只滚动到能看到卡片的位置。iPad 和 iPhone 在「设置 → 快捷操作」编辑本机组合，返回设置再点「完成」。桌面内的「快捷键」和「输入」仍在原处。Mac 在「连接设置」中也能进入「快捷操作」，或者直接用侧栏入口。
+
+在「快捷操作」点「快捷按钮」，选择目标键盘，再点选修饰键和一个普通键。可切换到另一侧，重复点同一键取消，选另一个普通键保留修饰键。名称留空时使用按键名。每种键盘可存 48 个按钮。点已保存的按钮可编辑或删除。桌面内的「快捷键」只列出目标平台的收藏。点选创建的 Control 始终是 Control，已有组合中的 CTRL 仍沿用原来的平台转换。
+
 ## 构建 63 的唤醒恢复
 
 整机睡眠会中断原来的 TCP。启用自动接收时，Handy 会在系统唤醒后尝试重新监听。如果此时钥匙串暂时不可读取，Handy 会依次等待 0.25 秒、0.75 秒和 2 秒，最多再静默尝试三次。每次重试都要核对当前会话和系统权限。机主停止接收、关闭自动接收、再次锁屏或身份不匹配都会终止本轮重试。仍无法读取时，在「共享本机」检查本机授权。
@@ -605,6 +615,8 @@ nice -n 19 xcodebuild test -jobs 1 -parallel-testing-enabled NO -maximum-concurr
   -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -derivedDataPath .tmp/AppleTouchShared -collect-test-diagnostics never \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -only-testing:TouchUITests/TouchUITests/testComputerHomeSelectsWithoutCallingAndCanEditOffline \
+  -only-testing:TouchUITests/TouchUITests/testShortcutButtonsAreLocalAndEditable \
   -only-testing:TouchUITests/TouchUITests/testFileLocationsRefreshWithoutRequestsOrStaleUploads \
   -only-testing:TouchUITests/TouchUITests/testIOS15MenuKeepsOrderAndDraftDuringRotation \
   -only-testing:TouchUITests/TouchUITests/testPortraitKeysMapThePeerAndStayOutOfMouseInput
@@ -621,11 +633,14 @@ TEST_RUNNER_HANDY_TEST_FULLSCREEN=1 nice -n 19 xcodebuild test -jobs 1 -parallel
   -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \
   -derivedDataPath .tmp/AppleTouchShared -collect-test-diagnostics never \
   -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' \
+  -only-testing:TouchUITests/TouchUITests/testComputerHomeSelectsWithoutCallingAndCanEditOffline \
+  -only-testing:TouchUITests/TouchUITests/testShortcutButtonsAreLocalAndEditable \
+  -only-testing:TouchUITests/TouchUITests/testTabletSelectionKeepsHomeAligned \
   -only-testing:TouchUITests/TouchUITests/testTabletFilterAndSelectionSurviveRotation \
   -only-testing:TouchUITests/TouchUITests/testTabletDesktopDockAndFullScreenStayLocal \
   -only-testing:TouchUITests/TouchUITests/testTabletVoiceAndBatchOnlySendConfirmedText \
   INFOPLIST_KEY_UIRequiresFullScreen=YES
-# 在相应设备下移除 -only-testing 选项可做完整回归。仅全屏 iPad 执行上述三个平板专用用例。
+# 在相应设备下移除 -only-testing 选项可做完整回归。仅全屏 iPad 执行上述平板专用用例。
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_desktop
 HANDY_TEST_SIMULATOR='iPhone 17 Pro' python -m pytest -q scripts/test_apple_loopback.py::test_swift_hello_only
 # 在已安装的模拟器上运行 Swift 包测试，按本机设备名选择目的地
