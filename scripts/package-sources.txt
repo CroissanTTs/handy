@@ -13,6 +13,7 @@ docs/collaboration/apple-device-names.patch
 docs/collaboration/apple-local-files.md
 docs/collaboration/apple-local-files.patch
 docs/collaboration/apple-physical-keys.md
+docs/collaboration/keyboard-104-check.html
 docs/collaboration/apple-temporary-57.patch
 docs/collaboration/mac-native-input.md
 docs/collaboration/mac-native-input.patch
@@ -261,6 +262,7 @@ tests/pc_guest_emulator.py
 tests/pc_guest_window_smoke.py
 tests/pc_hub_smoke.py
 tests/pc_keymap_smoke.py
+tests/pc_keypad_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_region_probe.py

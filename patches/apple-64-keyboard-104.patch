@@ -234,14 +234,14 @@ diff --git a/ipad/Sources/OfficeDisplayCore/ActionRecipe.swift b/ipad/Sources/Of
 diff --git a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
 --- a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
 +++ b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
-@@ -1341,6 +1341,7 @@
-         if allowInput && (!split.enabled || split.control) {
-             result.append("input")
-             if split.enabled { result.append("input-v1") }
-+            if stage == .stream { result.append(PCKeys.fullCapability) }
-             if stage == .stream && clipboard {
+@@ -1345,6 +1345,7 @@
                  result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
                  if clipboardCopy { result.append("clipboard-copy-v1") }
+             }
++            if stage == .stream { result.append(PCKeys.fullCapability) }
+         }
+         if files { result.append("files-v1") }
+         if fileBrowser { result.append("files-v2") }
 diff --git a/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift b/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift
 --- a/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift
 +++ b/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift
@@ -427,6 +427,18 @@ diff --git a/ipad/Tests/OfficeDisplayCoreTests/ActionRecipeTests.swift b/ipad/Te
                          "key CTRL+CONTROL+S\nkey CTRL+CMD+X"] {
              XCTAssertThrowsError(try ActionRecipe(label: "冲突", macro: invalid).storing(in: stored))
          }
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+@@ -205,6 +205,8 @@
+             XCTAssertEqual(reply["type"] as? String, "ready")
+             let capabilities = try XCTUnwrap(reply["capabilities"] as? [String])
+             XCTAssertEqual(capabilities.contains("input"), input)
++            let keyboard = input && (channel == .desktop || channel == .splitDesktop)
++            XCTAssertEqual(capabilities.contains(PCKeys.fullCapability), keyboard)
+             XCTAssertEqual(capabilities.contains("clipboard-v1"), clipboard)
+             XCTAssertEqual(capabilities.contains("files-v2"), files)
+             link.cancel()
 diff --git a/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift b/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift
 --- a/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift
 +++ b/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift
