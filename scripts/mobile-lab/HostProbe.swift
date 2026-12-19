@@ -72,6 +72,21 @@ private final class HostProbe {
     let cadence = MacStreamCadence.standard
     #endif
     var receiver: MacReceiver?
+    private var testingPaste = false
+    private var writes = 0, keyEvents = 0
+
+    private var testClipboard: MacClipboardAccess {
+        MacClipboardAccess(read: { throw PCClipboardError.denied }, write: { [unowned self] value in
+            let samples = ["Handy 中🙂\nsecond line", "virtual 键盘", "not committed"]
+            guard self.writes < samples.count, value.text == samples[self.writes], value.runs.isEmpty,
+                  self.keyEvents == self.writes * 4 else {
+                self.incorrect += 1
+                throw PCClipboardError.content
+            }
+            self.writes += 1
+            if self.writes == 3 { throw PCClipboardError.denied }
+        })
+    }
     var pressed: Int?
     var reviews = 0, pairs = 0, streams = 0, texts = 0, clicks = 0, incorrect = 0
     var pauses = 0, resumes = 0, extraSamples = 0
@@ -91,8 +106,10 @@ private final class HostProbe {
         pictures = try Pictures(directory.deletingLastPathComponent(), scenario)
     }
 
-    func start() throws {
-        receiver = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowInput: true, cadence: cadence,
+    func start(paste: Bool) throws {
+        testingPaste = paste
+        receiver = try MacReceiver(identity: MacHostIdentity(), loopback: true, allowInput: true,
+                                   clipboard: paste ? testClipboard : nil, cadence: cadence,
                                    onDisplayPause: { [weak self] paused in
             guard let self else { return }
             if paused {
@@ -114,6 +131,16 @@ private final class HostProbe {
         case nil:
             if pressed != nil { incorrect += 1 }
             pressed = nil
+        case .key(let code, let down) where testingPaste:
+            let chord: [PCInput] = [.key(91, true), .key(86, true), .key(86, false), .key(91, false)]
+            guard keyEvents < 8, writes == keyEvents / 4 + 1,
+                  chord[keyEvents % 4] == .key(code, down) else { incorrect += 1; return }
+            keyEvents += 1
+            if keyEvents == 4 || keyEvents == 8 {
+                let file = path.appendingPathComponent(nonce).appendingPathComponent(keyEvents == 4 ? "first" : "pasted")
+                do { try Data().write(to: file, options: .atomic) }
+                catch { incorrect += 1 }
+            }
         case .text(let text):
             if text == "Handy 端侧合成校验" { texts += 1 } else { incorrect += 1 }
         case .move(let x, let y):
@@ -187,6 +214,10 @@ private final class HostProbe {
             "pairs": pairs, "reviews": reviews, "streams": streams, "texts": texts, "clicks": clicks,
             "video_skips": videoSkips, "first_skip_after": firstSkipAfter,
             "incorrect": incorrect, "peak": peak, "skipped": skipped, "repairs": repairs, "fallback": fallback]
+        if testingPaste {
+            data["writes"] = writes
+            data["keys"] = keyEvents
+        }
         if let digest = pictures.preparedDigest { data["source_rgb_sha256"] = digest }
         if let hardware { data["hardware"] = hardware }
         if pictures.movingPointer { data["applied"] = applied }
@@ -199,14 +230,15 @@ enum MobileLabHost {
     @MainActor static func main() async throws {
         let args = CommandLine.arguments
         let dropOne = args.count == 5 && args[2] == "full60" && args[4] == "--drop-one"
-        guard args.count == 4 || dropOne || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
+        let paste = args.count == 5 && args[2] == "link" && args[4] == "--paste"
+        guard args.count == 4 || dropOne || paste || ((5...6).contains(args.count) && args[4] == "--prepared-motion"),
               UUID(uuidString: args[3]) != nil else { throw LabError.invalid }
         let dir = URL(fileURLWithPath: args[1], isDirectory: true)
         let host = try HostProbe(dir, args[2], args[3])
-        if args.count >= 5 && !dropOne {
+        if args.count >= 5 && !dropOne && !paste {
             try host.pictures.prepareMotion(height: args.count == 6 ? Int(args[5]) ?? 0 : 1080)
         }
-        try host.start()
+        try host.start(paste: paste)
         let until = labClock() + 140
         while labClock() < until && !FileManager.default.fileExists(atPath: dir.appendingPathComponent("end").path) {
             try await Task.sleep(nanoseconds: 100_000_000)

@@ -88,6 +88,40 @@ final class HiddenLink {
         colors.append(channel)
     }
 
+    private func paste(_ remote: Remote, folder: URL) async throws {
+        step = "clipboard grant"
+        guard remote.canExchangeClipboard, remote.testClipboardWrite == nil else { throw LabError.invalid }
+        var reads = 0
+        remote.testClipboardRead = {
+            reads += 1
+            return reads == 1 ? "Handy 中🙂\nsecond line" : "not committed"
+        }
+        // Use the production shortcut closure, field and peer. Only the text
+        // sources and the host's output sinks are synthetic.
+        let first = folder.appendingPathComponent("first")
+        let second = folder.appendingPathComponent("pasted")
+        remote.routedPaste()
+        try await wait("first clipboard receipt") { FileManager.default.fileExists(atPath: first.path) }
+        guard reads == 1, remote.pasteNotice == nil,
+              remote.beginDirectTyping(generation: remote.inputGeneration) else { throw LabError.invalid }
+        let keyboard = remote.inputGeneration
+        let field = DirectTextField(allowDeletion: true, mac: remote.features?.macOS == true,
+                                    pasteSource: .local, onFocusLost: {}, active: { _ in true }) { edit in
+            (try? remote.sendDirect(edit, generation: keyboard)) == true
+        }
+        defer { field.finish() }
+        field.paste(itemProviders: [NSItemProvider(object: "virtual 键盘" as NSString)])
+        try await wait("second clipboard receipt") { FileManager.default.fileExists(atPath: second.path) }
+        guard reads == 1, remote.pasteNotice == nil else { throw LabError.invalid }
+        field.paste(nil)
+        try await wait("clipboard error") { remote.pasteNotice != nil }
+        step = "keyboard and permission after rejection"
+        guard reads == 2, remote.ready, remote.typingDirectly else { throw LabError.invalid }
+        remote.endDirectTyping(generation: keyboard)
+        guard remote.canExchangeClipboard else { throw LabError.invalid }
+        try output(["confirmed": 2, "rejected": 1], to: folder.appendingPathComponent("mobile.json"))
+    }
+
     private func click(_ button: Int, _ remote: Remote, in root: UIView) async throws {
         step = "click"
         guard let sample = UIKitLayoutCheck.sampleCorner(in: root, floating: true), remote.canInput,
@@ -168,6 +202,10 @@ final class HiddenLink {
               remote.features?.dictionaryTiles == true, MemoryStore.saved == leaf else { throw LabError.invalid }
         let root = try show(remote, size: portrait)
         try await marker(2, in: root)
+        if env["LAB_PASTE"] == "1" {
+            try await paste(remote, folder: folder)
+            return
+        }
         if windows {
             step = "Windows shortcut and relative mouse"
             guard remote.beginShortcuts(generation: remote.inputGeneration) else { throw LabError.invalid }

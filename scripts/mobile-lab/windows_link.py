@@ -71,16 +71,37 @@ def observe(endpoint, source):
     return auth, settings, acks
 
 
-async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False):
+async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False, paste=False):
     receiver, _, _, _, _, _, case = endpoint
     nonce = str(uuid4())
     mobile = case/nonce
     leaf = hashlib.sha256((case/'host.der').read_bytes()).hexdigest()
     async with Bridge(receiver.port, rtt, kbps) as bridge:
         env = dict(os.environ, LAB_NONCE=nonce, LAB_LEAF=leaf, LAB_PORT=str(bridge.local),
-                   LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='1', LAB_DEFAULT_SCOPE=str(int(default_scope)))
+                   LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='1', LAB_DEFAULT_SCOPE=str(int(default_scope)),
+                   LAB_PASTE=str(int(paste)))
         client = await asyncio.create_subprocess_exec(binary, env=env)
         try:
+            if paste:
+                from windows.pc_pairing import Access
+                await match_pair(endpoint, client, nonce, mobile/'proof',
+                                 access=Access(control=True, files=True, clipboard=True))
+                # Wait for the real split input stream, not a fixed sleep.
+                for _ in range(600):
+                    if client.returncode is not None:
+                        raise ValueError('Mobile client exited before the two paste receipts')
+                    received = sum(len(target.events) for target in endpoint[4])
+                    if received == 4 and not (mobile/'first').exists():
+                        (mobile/'first').touch()
+                    if received >= 8:
+                        (mobile/'pasted').touch()
+                        break
+                    await asyncio.sleep(.03)
+                else:
+                    raise ValueError('Missing Windows Ctrl+V after clipboard receipts')
+                if await asyncio.wait_for(client.wait(), timeout=10):
+                    raise ValueError('Mobile failure path was not handled')
+                return json.loads((mobile/'mobile.json').read_text()), bridge.count
             if default_scope:
                 # The RC 8 approval form uses Access(), unlike the legacy
                 # test-pattern approval API which grants keyboard and mouse.
@@ -143,7 +164,40 @@ def measure(binary, case, service, source, shape, rtt, kbps):
           f'movement, three clicks, three texts and no extra input, {pauses} negotiated pauses', flush=True)
 
 
-def run_suite(binary, service):
+def check_paste(binary, service, folder, shape):
+    from tests.test_office_server import FakeCapture
+    from unittest.mock import patch
+    from windows import pc_clipboard
+
+    writes = []
+    chord = [dict(type='key', code=code, down=state)
+             for code, state in [(17, True), (86, True), (86, False), (17, False)]]
+    samples = ['Handy 中🙂\nsecond line', 'virtual 键盘', 'not committed']
+
+    def exchange(value=None):
+        # No reads, file objects, styled writes or OS clipboard operations.
+        if value is None or len(writes) >= len(samples) or value != samples[len(writes)]:
+            raise ValueError('Unexpected synthetic paste')
+        if sum(len(t.events) for t in endpoint[4]) != len(writes) * len(chord):
+            raise ValueError('Paste before receipt or overlapping operations')
+        writes.append(value)
+        if len(writes) == 3:
+            raise OSError('Synthetic write failure')
+
+    with patch.object(pc_clipboard, 'clipboard', exchange), patch.object(
+            pc_clipboard, '_write_styled', side_effect=ValueError('Only plain text in this fixture')):
+        with temporary_peer(folder, service) as endpoint:
+            auth, settings, acks = observe(endpoint, FakeCapture())
+            payload, streams = asyncio.run(connect(binary, endpoint, shape, 4, 10000, paste=True))
+    events = [event for target in endpoint[4] for event in target.events]
+    if (auth != ['pair', 'adaptive-v4', 'input-v1'] + ['clipboard-v1'] * 3 or not acks
+            or len(settings) != 1 or streams != 6 or writes != samples or events != chord*2
+            or payload != {'confirmed': 2, 'rejected': 1}):
+        raise ValueError('Clipboard or keyboard events differ from the expected two confirmed pastes')
+    print(f'Hidden {shape} / Windows: 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords', flush=True)
+
+
+def run_suite(binary, service, *, paste_only=False):
     from field_source import native_assets
     tmp = ROOT/'.tmp'
     tmp.mkdir(exist_ok=True)
@@ -153,6 +207,11 @@ def run_suite(binary, service):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with tempfile.TemporaryDirectory(dir=tmp, prefix='mobile-lab-') as directory:
             root = check_output_dir(directory)
+            if paste_only:
+                for shape in SIZES:
+                    with tempfile.TemporaryDirectory(dir=root, prefix='case-') as folder:
+                        check_paste(binary, service, Path(folder), shape)
+                return
             native_assets(root)
             source = Source(root, 30)
             if os.environ.get('HANDY_GUEST_FIXTURE') == '1':

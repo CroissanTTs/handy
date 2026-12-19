@@ -148,6 +148,8 @@ def main():
                            help="W-031, fixed experimental peer and prepared mobile video only")
     parser.add_argument("--sessions-only", nargs="?", choices=("swift", "windows", "lock", "caret", "both"), const="both",
                         help="test isolated TLS desktops with Windows RC 12 or RC 14–19")
+    parser.add_argument("--paste-only", action="store_true",
+                        help="exercise explicit mobile Paste against the in-memory 0.15 RC 19 receiver")
     parser.add_argument("--input-only", action="store_true",
                         help="check paired desktop pointer, shortcuts and input recovery only (with --rc15)")
     parser.add_argument("--source-cadence", action="store_true",
@@ -165,6 +167,8 @@ def main():
         parser.error("--sessions-only requires --rc15 and --rc15-12 or --rc15-14 through --rc15-19 without --input-only")
     if args.sessions_only == "caret" and not caret_peer:
         parser.error("--sessions-only caret requires --rc15 and --rc15-17 through --rc15-19")
+    if args.paste_only and not (args.rc15_link and args.rc15_19):
+        parser.error("--paste-only requires --rc15-link --rc15-19")
     if args.input_only and not args.rc15:
         parser.error("--input-only requires --rc15")
     film = args.rc15_video or args.rc15_video_mobile
@@ -329,7 +333,7 @@ def main():
                     from build import catalyst
                     from windows_link import run_suite
                     with catalyst(link=True) as binary:
-                        run_suite(binary, test_office_server.service)
+                        run_suite(binary, test_office_server.service, paste_only=args.paste_only)
                     return 0
                 if film:
                     from windows_clock import measure_video

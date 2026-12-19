@@ -20,7 +20,10 @@ def main():
     suite.add_argument("--names-only", action="store_true", help="relaunch with a synthetic paired device list")
     parser.add_argument("--home-samples", type=Path,
                         help="render synthetic home and tablet session views to a new directory inside .tmp")
+    parser.add_argument("--paste-only", action="store_true", help="test mobile Paste to an in-memory Mac peer")
     args = parser.parse_args()
+    if args.paste_only and not args.link:
+        parser.error("--paste-only requires --link")
     if args.link and (args.home_only or args.tablet_only or args.keys_only or args.names_only or args.home_samples):
         parser.error("run network and layout fixtures separately")
     if (args.keys_only or args.names_only) and args.home_samples:
@@ -42,7 +45,7 @@ def main():
     with catalyst(link=args.link) as binary:
         if args.link:
             from hidden import run_suite
-            run_suite(binary)
+            run_suite(binary, paste_only=args.paste_only)
             return
         if args.names_only or not (args.keys_only or args.home_samples):
             suite_id = str(uuid.uuid4())

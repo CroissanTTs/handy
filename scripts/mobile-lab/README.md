@@ -44,6 +44,17 @@ nice -n 15 node scripts/check-handy-field-source.cjs
 
 构建 43 的原始无界面实验固定在 [4e34fc0](https://github.com/CroissanTTs/handy/tree/4e34fc0/scripts/mobile-lab)。旧素材把闪烁的插入光标随打字一起循环，内置字体下每 15.5 秒会改变闪烁相位。新素材按两个周期的最小公倍数预计算打字行，空白尾部由底图保留。每次只准备当前实验的素材。在不同提交之间复用主机时，两份目录应使用相同一代素材。
 
+## 移动端显式粘贴
+
+先确认没有其他构建、回环或模拟器测试，依次运行以下两条命令。Windows 用例使用审阅过的 RC 19 接收代码与临时目录，Mac 用例使用隔离的 `MacReceiver`。两者都只监听回环，使用新建的临时身份和内存中的文字、画面及输入记录。不会读取本机剪贴板或发送系统按键。
+
+```sh
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-link --rc15-19 --paste-only
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-mobile-layout.py --link --paste-only
+```
+
+分别在手机和平板布局进行三次操作。先走桌面的粘贴命令，再从原生输入框接收一份 `NSItemProvider`，最后在输入框触发一次被主机拒绝的粘贴。两次成功均要先写入再收到完整的四个按下与松开事件，失败时没有新事件。每组只有一次配对、一个桌面、一个分离输入通道和三个剪贴板通道。操作系统对外接键盘的分派、系统许可及真实应用读取文字仍需实机验收。
+
 ## 不开模拟器检查固定地址与断线恢复
 
 在 Apple Silicon Mac 上使用 Xcode、Python 3.11+ 和 Pillow。先确认没有其他编译或测试在运行。在仓库根目录执行一条命令。

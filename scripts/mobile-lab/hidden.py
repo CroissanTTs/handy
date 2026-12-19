@@ -43,18 +43,18 @@ async def finish(process):
         await process.wait()
 
 
-async def measure(folder, binary, case, shape, rtt, kbps):
+async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False):
     nonce = str(uuid4())
     client = None
-    host = await asyncio.create_subprocess_exec(folder/'host', case, 'link', nonce)
+    host = await asyncio.create_subprocess_exec(folder/'host', case, 'link', nonce, *(['--paste'] if paste else []))
     try:
         listener = await rendezvous(host, case)
         async with Bridge(listener['port'], rtt, kbps) as bridge:
             env = dict(os.environ, LAB_NONCE=nonce, LAB_LEAF=listener['leaf'], LAB_PORT=str(bridge.local),
-                       LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='0')
+                       LAB_CASE=shape, LAB_RUN=str(case), LAB_WINDOWS='0', LAB_PASTE=str(int(paste)))
             client = await asyncio.create_subprocess_exec(binary, env=env)
             # The same nonce proof and the same two-stream interruption as the simulator.
-            pending = asyncio.create_task(collect(host, case, case/nonce, bridge, 'link'))
+            pending = asyncio.create_task(collect(host, case, case/nonce, bridge, 'link', paste=paste))
             try:
                 if await asyncio.wait_for(client.wait(), timeout=55):
                     raise RuntimeError('hidden client stopped')
@@ -69,13 +69,20 @@ async def measure(folder, binary, case, shape, rtt, kbps):
     if host.returncode or bridge.failed or not bridge.up.delivered or not bridge.down.delivered:
         raise RuntimeError('incomplete loopback transport')
     host = load(case/'host.json')
+    if paste:
+        expected = dict(pairs=1, reviews=1, streams=1, clicks=0, texts=0, incorrect=0, writes=3, keys=8)
+        if (bridge.count != 6 or payload != {'confirmed': 2, 'rejected': 1} or not host.get('ack')
+                or any(host.get(key) != value for key, value in expected.items())):
+            raise ValueError('Unexpected mobile Paste sequence or extra Mac input')
+        print(f'Hidden {shape} / Mac: 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
+        return
     check_evidence(shape, host, payload, bridge.count)
     print(f'Hidden Catalyst {shape} layout {rtt} ms / {kbps} kbps passed, '
           f'one approval, three sessions, three clicks, three texts, no extra input, '
           f'{host["pauses"]} display pauses, zero samples while paused', flush=True)
 
 
-def run_suite(binary):
+def run_suite(binary, *, paste_only=False):
     from field_source import native_assets
     tmp = ROOT/'.tmp'
     tmp.mkdir(exist_ok=True)
@@ -87,7 +94,7 @@ def run_suite(binary):
             folder = check_output_dir(directory)
             native_assets(folder)
             mac(folder)
-            for rtt, kbps in ((4, 10000), (180, 1600)):
+            for rtt, kbps in ([(4, 10000)] if paste_only else [(4, 10000), (180, 1600)]):
                 for shape in SIZES:
                     with tempfile.TemporaryDirectory(dir=folder, prefix='case-') as case:
-                        asyncio.run(measure(folder, binary, Path(case), shape, rtt, kbps))
+                        asyncio.run(measure(folder, binary, Path(case), shape, rtt, kbps, paste=paste_only))

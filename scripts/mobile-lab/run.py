@@ -101,7 +101,7 @@ async def rendezvous(host, folder):
     raise RuntimeError('listener startup timeout')
 
 
-async def collect(host, folder, mobile, bridge, scene):
+async def collect(host, folder, mobile, bridge, scene, *, paste=False):
     checked = dropped = False
     until = monotonic()+CASES[scene][0]+55
     while monotonic() < until and host.returncode is None:
@@ -122,7 +122,7 @@ async def collect(host, folder, mobile, bridge, scene):
             if 'error' in values:
                 raise RuntimeError(f"app stopped at {values['error']}, "
                                    f"{values['received']} accepted, {values['echo_count']} matches")
-            if not checked or dropped != (scene == 'link') or bridge.failed:
+            if not checked or dropped != (scene == 'link' and not paste) or bridge.failed:
                 raise RuntimeError('incomplete pair or reconnect evidence')
             return values
         await asyncio.sleep(.04 if not checked or scene == 'link' else .15)
