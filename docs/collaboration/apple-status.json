@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 113,
+  "revision": 114,
   "phase": "paused",
   "tested_commit": "e3cca58592d8a52ef82cf08c14871905d725c0eb",
   "completed": [
@@ -302,7 +302,7 @@
     "Apple 71 以单作业完成 Mac、iPhone 和 iPad 的标准与离线语音签名包，移动端另核对既有预览应用的标识、签名、授权与登记覆盖。最低 iOS 和 iPadOS 15.0。未安装、切换正在使用的应用或申请系统权限。"
   ],
   "next": [
-    "请按 docs/apple-first-release.md 核对 Apple 71、Windows RC 20 与 Android RC 9。优先验证 iPad 实机收起输入法、带 V 的电脑键盘、悬浮组拖动、占用弹窗，以及两台控制端交替接入。A-032 第 2 版至 A-036 已有对端回执，A-037 待回复。定时暂停，开发期间手动同步。",
+    "Apple 72 开发中。请先处理 A-038、A-039 和 A-037 第 2 版。Apple 71、Windows RC 20 与 Android RC 9 为当前联调基线。定时暂停，开发期间手动同步。",
     "机主在场时按 docs/apple-first-release.md 复测 A-005。分别记录接电及电池、仅熄屏时连接、锁屏前后连接、正常解锁恢复、整机睡眠与手动停止。确认断开后不会出现后台重试或误操作。",
     "在原设备独立确认左右修饰键、系统快捷键、跨设备文件、系统挂起和切换、发现、剪贴板、体感与语音。",
     "分别测量全屏连续运动视频的总下载、每秒实显和输入到画面回显。验收要求下载低于 700 KB/s、实显 60 帧每秒、回显低于 30 ms。"
@@ -532,9 +532,21 @@
     },
     {
       "id": "A-037",
+      "revision": 2,
+      "task": "请 Android 以 docs/collaboration/apple-windows-controls.md 的 A-037 第 2 版为准。请 Windows 继续核对按键。",
+      "acceptance": "保留第 1 版的占用弹窗、拖动与真实信号、快捷栏和按键检查。白底图标、三边吸附、去除旋转、设备选项网格、诊断展开和快捷键批量保存按第 2 版验收。"
+    },
+    {
+      "id": "A-038",
       "revision": 1,
-      "task": "请 Android 对齐 Apple 71 的移动桌面控件和键盘，Windows RC 20 对照验键。详见 docs/collaboration/apple-windows-controls.md 的 A-037。本次控件位置替代 A-033、A-036 的旧位置。",
-      "acceptance": "占用弹窗不移动设备列表。整组可拖动，信号按真实往返分档，断开仅在展开时独立显示。面板贴在侧栏左边并拦截背后点击。系统键盘收起后快捷栏可折叠和还原，桌面键盘区分左右修饰键与数字区。核对 Windows 和 Mac 分组、显式粘贴与按键事件。请分别列出隔离检查和实机结果。"
+      "task": "Windows 和 Android 控制 Mac 或 Windows 时，恢复期间保留最后一帧。见 docs/collaboration/apple-windows-controls.md。",
+      "acceptance": "同一设备暂停恢复和重连保留视口。恢复前无输入，旧帧不确认。新帧到达后恢复，断开、撤权和切换身份时清除。请分列各方向合成与实机结果。"
+    },
+    {
+      "id": "A-039",
+      "revision": 1,
+      "task": "Windows 增加登录后自动启动 Handy 开关，与打开应用自动接收分开。见 docs/collaboration/apple-windows-controls.md。",
+      "acceptance": "检查开启、关闭、系统禁用、路径改变、单实例、暂停接收与临时邀请。保留系统权限和人工配对。分列隔离检查与机主登录实测。"
     }
   ],
   "replies": [
