@@ -77,7 +77,7 @@ nice -n 15 .venv/apple/bin/python -I -B scripts/check-mobile-layout.py --link
 
 1. 依次测试手机和平板两个可用区域。先给本机回环附加 4 毫秒往返、下行 10 Mbps，再改为 180 毫秒、下行 1.6 Mbps 重测。
 2. 客户端固定测试目标，确认授权前无法输入。首次建立显示、输入两个通道，在竖屏可用区域核对蓝块的命中目标。发送测试文字和左键，回显应变红。调整同一个隐藏窗口为横屏，再检查同一点。
-3. 在快捷键面板打开时中断两个通道。等待恢复，检查原面板已失效且输入暂停。显式恢复后试用旧回调，任何多余事件都会使测试失败。发送测试文字和右键，回显应变绿。
+3. 在快捷键面板打开时中断两个通道。恢复后检查原面板已关闭、缩放位置保留，已验证的常用设备可以继续输入。试用旧回调，任何多余事件都会使测试失败。发送测试文字和右键，回显应变绿。
 4. 正常断开，在同一进程内新建客户端模型。核对目标自动带回、没有自行拨号。主动连接后沿用本次内存身份，检查无需重复配对。发送测试文字和左键，回显应变红。
 
 每组必须只有一次核对和配对、三次画面会话、三次点按、三次文字，七次指定颜色检查依次为蓝、红、红、红、绿、绿、红。计数由主机与客户端独立记录。缺少确认、触摸目标不对或错误输入都会失败。该检查没有真实手势注入、系统旋转、钥匙串读取或物理屏幕刷新采样。结果单独报告，不写入模拟器的性能数据。
@@ -190,6 +190,24 @@ nice -n 15 "$py" -B "$lab/clock_loop.py" "$folder" drag60
 - 按帧序号对应合成开始、解码和确认。无界面端 `capture_decode_ms`、`capture_ack_ms` 分别到完整解码、主机收到解码回执为止，均给出中位数和 P95。`decode_gap_ms` 同样统计相邻解码间隔，`max_decode_gap_ms` 单列最长间隔。
 - 模拟器的 `capture_ui_ms` 计到主线程接收。同一帧在本应用图层首次被观察到的时刻用于计算 `layers.capture_layer_ms`。缺少基线或任一刷新点无法识别时，图层帧率与图层时延留空。以上指标都不能证明真机触摸至可见反馈低于 30 ms。
 - 用同一场景的流量、延迟和每秒不同画面数检查目标。60 Hz 源、配置上限、网络往返、代码页峰值都不能代替持续视频的显示帧率及交互时延。
+
+### 控制端回调与显示上限
+
+从构建 73 开始，可在同一组 `full60`、`scroll60`、`drag60` 测试中加 `--controller-refresh auto`、`30` 或 `60`。先按上文构建 `trial60` 和 `sink`，逐条执行。无此选项时 `clock_loop.py` 保留解码后立即确认的对照路径。加上选项后，测试通过 `PCConnection` 交给主线程并确认。上限只作用于当前控制端，不改变主机显示器模式、源帧率或编码码率。
+
+```sh
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh auto
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 30
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" full60 --controller-refresh 60
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" scroll60 --controller-refresh 60
+nice -n 19 "$py" -B "$lab/clock_loop.py" "$folder" drag60 --controller-refresh 60
+```
+
+- `pixels_s`、`decoded_s` 和 `accepted_s` 分别按写出、解码和主线程回调时刻统计，每秒取不同帧数。跨越窗口边界的帧可能只进入其中一项。`coalesced` 是窗口内已解码、未交付给主线程的帧数。30 帧/秒会主动合并等待中的画面。
+- `capture_to_callback_ms` 从合成开始计到主线程收到帧。`capture_to_ack_ms` 计到主机收到对应的确认。仅匹配相同序号。两项都给出中位数与 P95。缺少匹配、确认、时间顺序或双向流量时，测试拒绝生成结果。
+- `stalls_40ms` 统计大于 40 ms 的回调间隔，包含观察窗两端。`first_gap_over_40ms` 分开列出边界、合并、相邻帧最早超过阈值的环节。`worst_adjacent_gap_ms` 仅记录连续序号中超过阈值的最长回调间隔及对应各阶段的数据。采样间隔可能包含源图像未变的时间。
+
+移动版按前文另行构建 `mobile`，只启动一台专用模拟器。示例为 `nice -n 19 "$py" -B "$lab/run.py" "$folder" pad full60 --layers --controller-refresh 60`。用本次合成主机身份将偏好写入隔离的测试设置，应用自动完成批准后的连接。测试核对实际生效值，模拟器结果区分应用接收、图层内容及呈现图层采样。上述测试均不测量物理屏幕扫描或触摸至可见反馈。详见[构建 73 分组记录](../../docs/benchmarks/apple-mac-controller-73.json)。
 
 ### 复现关键帧后单次跳帧
 
@@ -398,7 +416,7 @@ nice -n 15 "$folder/quality" "$folder" full 4096
 - Mac 使用 `MacReceiver`，采集回调生成 1920 × 1080 测试图，输入回调只识别预期文本和色块按键。移动端使用 `Remote`、`PCConnection`、`Desktop` 和原有解码显示路径，替换启动入口和身份存储。输入直接送入应用模型，不含手指命中、系统输入法或真实应用响应。探针按一处固定像素取样，只在合成窗口中作颜色判定。
 - 两条 TLS 流按方向共用模拟链路，双向各加半个 RTT。下行每次最多 1440 字节，流量含 TLS，不含 IP 和 TCP 头。常规为 4 ms、10 Mbps，媒体上限 4096 kbps。弱网为 180 ms、1.6 Mbps，媒体上限 1024 kbps。策略选自动，按 30 Hz 时间轴取最新场景。Mac、模拟器和转发器共用同一台机器的单调时钟。
 - 参考 [Windows 模拟器方法](https://github.com/CroissanTTs/handy/blob/0b9e163/tests/office_emulator_benchmark.py) 和 [素材发生器](https://github.com/CroissanTTs/handy/blob/0b9e163/tests/office_workload_benchmark.py)。字体由 Pillow 本地选择，素材相近，未做跨机器逐字节对齐。使用固定不可见指针。保留输入通道，移动端确认可操作后发送一次合成中文。
-- `link` 验证核对、首帧、竖转横、色块、主动断掉两条流、自动恢复、旧输入失效、手动恢复控制及第二次中文和色块回显。每个阶段均有截止时间，断开后不得再次申请配对。
+- `link` 验证核对、首帧、竖转横、色块、主动断掉两条流、静帧和缩放保留、等待期间禁止输入、收到新画面后自动恢复控制、旧输入失效及第二次中文和色块回显。每个阶段均有截止时间，断开后不得再次申请配对。
 - 统计窗以首个媒体包写完为零点，含起点不含终点。`coding` 取 2–65 秒，并保留 `motion30` 的 2–18 秒。`echo` 取 2–40 秒，81 对交替左右键在发送后等到指定颜色再继续。`window` 和 `weak` 在第 8 至 15 秒播放 640 × 360 视频，取 9–15 秒。`full` 保留构建 39 使用的 2–18 秒，另用 `full8` 记录[Windows 0.14 RC 1 明确的 2–10 秒](https://github.com/CroissanTTs/handy/blob/1de03b6/docs/collaboration/windows-ui-014.md#加密链路实测)。此处持续播放全屏视频，没有验证 Windows 的后续场景切换。视频窗口是源素材区域，Apple 没有宣告 Android 区域视频能力。
 - `initial_ms` 从确认指纹开始到首张画面进入主线程。`pair_to_first_ms` 另含本轮合成配对。`pixels_s` 仅计有像素的 F、V、H 消息，排除只有光标的 24 字节包。`accepted_s` 是进入界面回调的更新数。`ack_s` 为主机收到的有效确认。三个事件各按自己的时间落窗。
 - `media_kB_s` 为媒体包，`down_kB_s` 和 `up_kB_s` 为转发的 TLS 字节，每 kB 按 1000 字节。`synthetic_ms` 为合成图生成，`encode_ms` 含差分策略，`decode_ms` 为解码，`to_ui_ms` 为解码后至主线程，`ack_ms` 含传输和查看器处理。这些数组依次列中位数和 95 分位。分位数采用最近秩。

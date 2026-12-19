@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"72")
+  assert.equal(await page.inputValue("#build"),"73")
   assert.equal(await page.inputValue("#suite"),"rc20")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
@@ -541,7 +541,33 @@ async function run(){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
     const mobile69=['phone','phonepc','pad','padpc'].includes(route)
+    await pair('73',route)
+    assert.equal(await row57('refresh73').count(),Number(appleViewer))
+    assert.equal(await row57('window73').count(),Number(host62))
+    if(route.startsWith('android')){
+      const hold=await row57('hold').innerText()
+      assert(hold.includes('A-041 候选补丁')&&hold.includes('原版 RC 9 不验补丁'))
+    }
+    assert.equal(await row57('drag72').count(),Number(mobile69))
+    assert.equal(await row57('login72').count(),Number(host62||route==='macpc'))
+    if(route==='pad'){
+      await choose('refresh73','pass')
+      for(const build of ['73mac71','73mac72','71mac73','72mac73']){
+        await pair(build,route)
+        assert.equal(await row57('refresh73').count(),Number(build.startsWith('73')))
+        assert.equal(await row57('window73').count(),Number(build.endsWith('73')))
+        if(build.startsWith('73'))assert.equal(await selectedStep('refresh73'),'pending')
+        assert.equal(await row57('login72').count(),Number(!build.endsWith('71')))
+        assert.equal(await row57('drag72').count(),Number(!build.startsWith('71')))
+      }
+      await pair('73',route)
+      assert.equal(await selectedStep('refresh73'),'pass')
+      await choose('refresh73','pending')
+    }
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 73 overflow '+route)
     await pair('72',route)
+    assert.equal(await row57('refresh73').count(),0)
+    assert.equal(await row57('window73').count(),0)
     assert.equal(await page.inputValue('#suite'),'rc20')
     assert.equal(await row57('resume72').count(),Number(appleViewer))
     assert.equal(await row57('profile72').count(),Number(appleViewer))

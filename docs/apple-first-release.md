@@ -1,16 +1,45 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 72，Windows 为 0.15 RC 20，Android 为 0.15 RC 9。保留 Android 0.15 RC 2 至 RC 8 和 Windows 0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 73，Windows 为 0.15 RC 20，Android 为 0.15 RC 9。保留 Android 0.15 RC 2 至 RC 8 和 Windows 0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
-## Apple 72 的连接与操作
+## Apple 72 和 73 的连接与操作
 
-新版改动见[使用说明](apple-prototype.md)。还未升级两端时，可先选[移动 72 连 Mac 71](collaboration/handy-device-check.html#apple72mac71-pad)或[移动 71 连 Mac 72](collaboration/handy-device-check.html#apple71mac72-pad)。不同的控制方向、构建或主机请分开记录。Android 拖拽反馈和 Windows 登录启动另有候选补丁，请记录实际安装的版本，未合入的功能不要标为已通过。
+新版改动见[使用说明](apple-prototype.md)。还未升级两端时，可先选[移动 73 连 Mac 71](collaboration/handy-device-check.html#apple73mac71-pad)或[移动 71 连 Mac 73](collaboration/handy-device-check.html#apple71mac73-pad)。不同的控制方向、构建或主机请分开记录。Android 拖拽反馈和 Windows 登录启动另有候选补丁，请记录实际安装的版本，未合入的功能不要标为已通过。
 
-1. 用 [iPhone 连 Mac](collaboration/handy-device-check.html#apple72-phone)、[iPad 连 Mac](collaboration/handy-device-check.html#apple72-pad)、[iPhone 连 Windows](collaboration/handy-device-check.html#apple72-phonepc) 和 [iPad 连 Windows](collaboration/handy-device-check.html#apple72-padpc) 依次检查。尝试拖动空白测试窗口。鼠标模式先按稳再移动，触控模式直接拖。每次开始只提示一次，停住时气泡还在，松手后消失。长按准备、单击、滚动、缩放和拖动悬浮工具不能误报。再测增加一根手指、失焦、切到另一台电脑和改变桌面尺寸。核对键鼠都已释放。支持触感的手机分别测开、关系统触感。无马达的设备只验气泡。
+73 增加对远程画面刷新率和恢复的检查。也可选择[移动 73 连 Mac 72](collaboration/handy-device-check.html#apple73mac72-pad)与[移动 72 连 Mac 73](collaboration/handy-device-check.html#apple72mac73-pad)。[合成测量](benchmarks/apple-mac-controller-73.json)区分发送、控制端接收和模拟器图层变化。真机需另测全屏视频的总下载、实显帧率与触摸至可见反馈。
+
+1. 用 [iPhone 连 Mac](collaboration/handy-device-check.html#apple73-phone)、[iPad 连 Mac](collaboration/handy-device-check.html#apple73-pad)、[iPhone 连 Windows](collaboration/handy-device-check.html#apple73-phonepc) 和 [iPad 连 Windows](collaboration/handy-device-check.html#apple73-padpc) 依次检查。尝试拖动空白测试窗口。鼠标模式先按稳再移动，触控模式直接拖。每次开始只提示一次，停住时气泡还在，松手后消失。长按准备、单击、滚动、缩放和拖动悬浮工具不能误报。再测增加一根手指、失焦、切到另一台电脑和改变桌面尺寸。核对键鼠都已释放。支持触感的手机分别测开、关系统触感。无马达的设备只验气泡。
 2. 切回远程桌面，等待新画面期间试点测试区，不能向远端发送操作。核对上次的缩放位置和快捷栏。主动断开后重新连接，不能看到前一台电脑的桌面。先在 iPad 复制新的无敏感文字，再切回对应的 Mac 桌面。在 Mac 本机按 ⌘V 应恰好一次。关闭 iPad 自动同步或收回电脑端剪贴板授权，结果应与新的授权范围一致。系统通用剪贴板另测，不记录文字。
-3. 在 [Mac 连 Windows](collaboration/handy-device-check.html#apple72-macpc) 和移动端对同一台电脑选不同分辨率与远程刷新率，检查重开应用、切换目标、仅查看、临时访问、主机本地改动和断开恢复。取消记忆后不再自动请求。控制 Mac 时隐藏分辨率入口。将本地设置、实际主机分辨率、收到的像素数、持续实显帧率分开报告。静帧或 60 帧/秒选项都不能证明视频达到 60 帧/秒。
+3. 在 [Mac 连 Windows](collaboration/handy-device-check.html#apple73-macpc) 和移动端对同一台电脑选不同分辨率与远程刷新率，检查重开应用、切换目标、仅查看、临时访问、主机本地改动和断开恢复。取消记忆后不再自动请求。控制 Mac 时隐藏分辨率入口。将本地设置、实际主机分辨率、收到的像素数、持续实显帧率分开报告。静帧或 60 帧/秒选项都不能证明视频达到 60 帧/秒。
 4. iPad 横屏核对图标网格、直连入口、诊断和左上工具组。工具组仅吸附上、左、下三边。竖屏和分屏复查。快捷键连续添加两项，编辑一项并左滑删除另一项。先取消，第二轮保存，然后重开验证。Windows 和 Mac 的列表必须独立。
-5. [Windows 连 Mac](collaboration/handy-device-check.html#apple72-pcmac) 与 [Android 连 Mac](collaboration/handy-device-check.html#apple72-androidmac) 复查旧版控制端兼容。Mac 登录项由机主自行开启，另择合适时机验证登录后唯一实例、手动停止接收、关闭开关及系统要求批准的情况。不要为了验证中断其他工作。
+5. [Windows 连 Mac](collaboration/handy-device-check.html#apple73-pcmac) 与 [Android 连 Mac](collaboration/handy-device-check.html#apple73-androidmac) 复查旧版控制端兼容。Mac 登录项由机主自行开启，另择合适时机验证登录后唯一实例、手动停止接收、关闭开关及系统要求批准的情况。不要为了验证中断其他工作。
+
+### Apple 73 的本机回归结果
+
+Windows 0.15 RC 20 的固定提交 `f8b390f` 与 Apple 在本机进行合成 TLS 回环，68 项分轮通过。首轮通过 64 项，更新配对记录读取次数、文件活动状态检查和键盘能力断言后，其余 4 项通过。另行测试了 6 项本机收发路径和旧版会话回放。旧版控制端的测试发现已配对的 Mac 桌面拒绝剪贴板时会错误地提示重新授权。现对已认证会话返回剪贴板专用错误 `-8`，仍然拒绝读写。复测覆盖拒绝后的桌面操作、已保存配对及双方授权。
+
+以下命令在独立的临时目录中解出已核对的 Windows 源码，只把软件编解码和像素转换的工作线程数限制为 1。仅用于功能兼容检查，不能据此推算 Windows 设备的性能。模拟器、真实桌面和局域网测试另行记录。
+
+```sh
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-20 --low-load-interop
+```
+
+以下是 Mac 以 1920 × 1080 合成画面发送到 26.5 模拟器的单次样本。画面策略为自动，主机编码设置 4096 kbps，链路附加 4 ms 往返和 10 Mbps 下行。稳定窗口为首个媒体包写出后第 2 至 18 秒。下行按全部连接的 TLS 数据统计，每 KB 为 1000 字节。峰值为包含启动阶段的最高连续一秒下载量。
+
+| 控制端 | 场景与本机帧率选项 | 接收帧/秒 | 呈现图层不同帧/秒 | 平均下行 KB/s | 峰值 KB/s | 合成到呈现图层 P95 毫秒 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| iPad | 全屏视频，自动 | 59.88 | 58.38 | 436.94 | 454.90 | 39.46 |
+| iPad | 全屏视频，30 | 30.00 | 30.00 | 432.59 | 458.92 | 53.09 |
+| iPad | 全屏视频，60 | 59.88 | 58.88 | 436.64 | 455.34 | 32.04 |
+| iPhone | 全屏视频，自动 | 59.69 | 56.81 | 435.64 | 455.69 | 43.01 |
+| iPhone | 全屏视频，30 | 30.00 | 30.00 | 430.60 | 451.62 | 55.02 |
+| iPhone | 全屏视频，60 | 59.69 | 57.19 | 435.42 | 456.13 | 40.20 |
+
+两端的合成视频下行都低于 700 KB/s，呈现图层仍未稳定达到 60 帧/秒。降低控制端刷新率可以减少界面更新，下载量变化有限。Mac 无界面控制端在相同视频中每秒向主线程交付 59.94 帧，合成到回调 P95 为 28.35 毫秒。不同测量终点不能混用。
+
+另在持续变化的测试桌面上分别发送 81 次合成点击。两端均无丢失。iPad、iPhone 从提交到应用收到对应画面的 P95 分别为 28.66、31.78 毫秒。每隔 6 毫秒取样确认应用画面改变，P95 分别为 44.76、46.57 毫秒，包含取样开销。另一次断线测试中，双方各批准一次，iPad 在 1200 毫秒、iPhone 在 1227 毫秒自动恢复。保留静帧和缩放，恢复后旧输入失效。
+
+以上结果仅供复测定位。真机屏幕、系统触感、全屏视频播放时的输入回显和跨设备链路仍待实测。查看[原始汇总和计量定义](benchmarks/apple-mac-controller-73.json)及[复现说明](../scripts/mobile-lab/README.md#控制端回调与显示上限)。
 
 ## Apple 71 的跨端交接与键盘
 

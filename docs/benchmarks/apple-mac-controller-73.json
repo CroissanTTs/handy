@@ -1,0 +1,1896 @@
+{
+  "build": 73,
+  "apple_commit": "9d712fd242f988034e776eb037ecfe50465bc16d",
+  "baseline_build": 72,
+  "baseline_commit": "3311943dc5f9ad2d00492d75ace47c3ed68ed368",
+  "method": "Sequential local TLS loopback. Synthetic Mac desktop, 1920 x 1080, automatic content mode, 4096 kbps. Hardware video when negotiated. No real user session or display captured.",
+  "network": {
+    "added_rtt_ms": 4,
+    "down_kbps": 10000,
+    "rate_units": "Decimal KB/s, sum of TLS downlink data. Peak uses a sliding one-second window. Session peak includes pairing and startup. No IP/TCP headers or Wi-Fi retries."
+  },
+  "notes": [
+    "Mac stages use PCConnection main-actor frame callbacks without a window. Stage 72 uses the original limiter. Stage clock-only uses the revised limiter with the earlier sender. Stage 73 also checks lateral drift before leaving AVC for sustained COPY. Two 72 runs at 60 are included; the first overlapped other local activity. Comparisons are observations, not guarantees.",
+    "The controller preference is 0 for automatic, 30 or 60 frames per second. The host source is 60 Hz except link at 30. A lower controller rate deliberately coalesces frames and need not lower network use. Counts refer to separate half-open windows by write, decode or acceptance timestamp; a boundary frame can differ. Mac coalesced counts the window. Mobile coalesced is the last session counter.",
+    "full60 is continuous synthetic video. scroll60 moves an editor page vertically by 9 pixels per tick. drag60 moves a 1024 x 640 editor pane over a still desktop. Turning can yield repeated pixels. Longer gaps include unchanged source frames. Mac stalls count callback intervals over 40 ms, including window edges. Earlier rows do not have stage breakdowns.",
+    "iOS and iPadOS 26.5 simulators, one at a time. Accepted frames, sampled application-layer image changes and sampled presentation-layer image changes are distinct. Both layer samples must identify images on the app's own display clock. The 60 Hz sampling rate is not physical screen FPS. No motor, physical touch or camera was measured.",
+    "Timing pairs are median and P95 in ms. echo60 uses 81 alternating synthetic clicks at the normal controller default on a moving desktop. input_host_ms ends at host button-up, arrive_ms at a matching decoded image received by the app, echo_ms at the first matching app paint check. Triples include the maximum. The paint check polls every 6 ms and includes local sampling work. This is a separate scene from full60.",
+    "link rotates the client and interrupts two synthetic connections. verified_resume requires retention of the prior image and zoom, no input during recovery, fresh image replacement, automatic input resumption with a new generation and rejection of stale events. Each session has one host pairing review."
+  ],
+  "mac_callbacks": [
+    {
+      "stage": "72",
+      "order": 1,
+      "scene": "full60",
+      "refresh_limit": 0,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 960,
+      "accepted_s": 59.938,
+      "coalesced": 0,
+      "down_kB_s": 437.644,
+      "peak_down_kB_s": 457.985,
+      "session_peak_down_kB_s": 457.985,
+      "up_kB_s": 3.997,
+      "decoded_s": 59.938,
+      "decode_ms": [
+        1.88,
+        2.41
+      ],
+      "decode_to_callback_ms": [
+        0.03,
+        0.03
+      ],
+      "capture_to_callback_ms": [
+        25.25,
+        28.8
+      ],
+      "capture_to_ack_ms": [
+        28.02,
+        31.65
+      ],
+      "callback_gap_ms": [
+        16.53,
+        21.38
+      ],
+      "max_callback_gap_ms": 28.3,
+      "stalls_40ms": 0,
+      "first_capture_callback_ms": 294.82,
+      "startup_max_callback_gap_ms": 68.39,
+      "hardware": true
+    },
+    {
+      "stage": "72",
+      "order": 2,
+      "scene": "full60",
+      "refresh_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.625,
+      "video": 954,
+      "accepted_s": 27.562,
+      "coalesced": 511,
+      "down_kB_s": 435.099,
+      "peak_down_kB_s": 452.435,
+      "session_peak_down_kB_s": 452.435,
+      "up_kB_s": 2.175,
+      "decoded_s": 59.562,
+      "decode_ms": [
+        1.95,
+        2.38
+      ],
+      "decode_to_callback_ms": [
+        7.25,
+        16.65
+      ],
+      "capture_to_callback_ms": [
+        32.2,
+        42.74
+      ],
+      "capture_to_ack_ms": [
+        35.82,
+        46.21
+      ],
+      "callback_gap_ms": [
+        35.49,
+        41.44
+      ],
+      "max_callback_gap_ms": 43.44,
+      "stalls_40ms": 52,
+      "first_capture_callback_ms": 234.28,
+      "startup_max_callback_gap_ms": 85.21,
+      "hardware": true
+    },
+    {
+      "stage": "72",
+      "order": 3,
+      "scene": "full60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 960,
+      "accepted_s": 58.125,
+      "coalesced": 29,
+      "down_kB_s": 437.73,
+      "peak_down_kB_s": 457.748,
+      "session_peak_down_kB_s": 457.748,
+      "up_kB_s": 3.895,
+      "decoded_s": 59.938,
+      "decode_ms": [
+        1.67,
+        2.27
+      ],
+      "decode_to_callback_ms": [
+        2.62,
+        11.81
+      ],
+      "capture_to_callback_ms": [
+        21.06,
+        30.62
+      ],
+      "capture_to_ack_ms": [
+        23.85,
+        34.49
+      ],
+      "callback_gap_ms": [
+        16.91,
+        19.72
+      ],
+      "max_callback_gap_ms": 23.31,
+      "stalls_40ms": 0,
+      "first_capture_callback_ms": 241.21,
+      "startup_max_callback_gap_ms": 84.32,
+      "hardware": true
+    },
+    {
+      "stage": "72",
+      "order": 4,
+      "scene": "full60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.688,
+      "video": 955,
+      "accepted_s": 57.125,
+      "coalesced": 41,
+      "down_kB_s": 435.752,
+      "peak_down_kB_s": 461.829,
+      "session_peak_down_kB_s": 461.829,
+      "up_kB_s": 3.833,
+      "decoded_s": 59.688,
+      "decode_ms": [
+        1.88,
+        2.45
+      ],
+      "decode_to_callback_ms": [
+        3.06,
+        13.89
+      ],
+      "capture_to_callback_ms": [
+        27.69,
+        38.02
+      ],
+      "capture_to_ack_ms": [
+        30.45,
+        40.85
+      ],
+      "callback_gap_ms": [
+        17.14,
+        20.51
+      ],
+      "max_callback_gap_ms": 72.99,
+      "stalls_40ms": 1,
+      "first_capture_callback_ms": 249.32,
+      "startup_max_callback_gap_ms": 82.28,
+      "hardware": true
+    },
+    {
+      "stage": "clock-only",
+      "order": 1,
+      "scene": "full60",
+      "refresh_limit": 0,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.938,
+      "video": 959,
+      "accepted_s": 59.875,
+      "coalesced": 0,
+      "down_kB_s": 437.13,
+      "peak_down_kB_s": 460.915,
+      "session_peak_down_kB_s": 460.915,
+      "up_kB_s": 3.993,
+      "decoded_s": 59.875,
+      "decode_ms": [
+        1.99,
+        2.34
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        0.03
+      ],
+      "capture_to_callback_ms": [
+        25.67,
+        28.64
+      ],
+      "capture_to_ack_ms": [
+        28.47,
+        31.48
+      ],
+      "callback_gap_ms": [
+        16.66,
+        20.64
+      ],
+      "max_callback_gap_ms": 27.52,
+      "stalls_40ms": 0,
+      "first_capture_callback_ms": 240.26,
+      "startup_max_callback_gap_ms": 75.68,
+      "hardware": true
+    },
+    {
+      "stage": "clock-only",
+      "order": 2,
+      "scene": "full60",
+      "refresh_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.375,
+      "video": 950,
+      "accepted_s": 30.0,
+      "coalesced": 470,
+      "down_kB_s": 433.384,
+      "peak_down_kB_s": 455.807,
+      "session_peak_down_kB_s": 455.807,
+      "up_kB_s": 2.309,
+      "decoded_s": 59.375,
+      "decode_ms": [
+        1.97,
+        2.41
+      ],
+      "decode_to_callback_ms": [
+        7.03,
+        16.96
+      ],
+      "capture_to_callback_ms": [
+        31.28,
+        43.5
+      ],
+      "capture_to_ack_ms": [
+        35.15,
+        46.64
+      ],
+      "callback_gap_ms": [
+        33.27,
+        39.21
+      ],
+      "max_callback_gap_ms": 42.56,
+      "stalls_40ms": 12,
+      "first_capture_callback_ms": 238.99,
+      "startup_max_callback_gap_ms": 79.66,
+      "hardware": true
+    },
+    {
+      "stage": "clock-only",
+      "order": 3,
+      "scene": "full60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 960,
+      "accepted_s": 59.938,
+      "coalesced": 0,
+      "down_kB_s": 437.465,
+      "peak_down_kB_s": 461.054,
+      "session_peak_down_kB_s": 461.054,
+      "up_kB_s": 3.993,
+      "decoded_s": 59.938,
+      "decode_ms": [
+        1.88,
+        2.31
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        0.92
+      ],
+      "capture_to_callback_ms": [
+        25.07,
+        28.77
+      ],
+      "capture_to_ack_ms": [
+        27.8,
+        31.66
+      ],
+      "callback_gap_ms": [
+        16.64,
+        20.9
+      ],
+      "max_callback_gap_ms": 24.96,
+      "stalls_40ms": 0,
+      "first_capture_callback_ms": 248.62,
+      "startup_max_callback_gap_ms": 75.85,
+      "hardware": true
+    },
+    {
+      "stage": "clock-only",
+      "order": 4,
+      "scene": "full60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 960,
+      "accepted_s": 59.938,
+      "coalesced": 0,
+      "down_kB_s": 437.302,
+      "peak_down_kB_s": 457.878,
+      "session_peak_down_kB_s": 457.878,
+      "up_kB_s": 3.993,
+      "decoded_s": 59.938,
+      "decode_ms": [
+        1.88,
+        2.32
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        1.21
+      ],
+      "capture_to_callback_ms": [
+        25.16,
+        28.76
+      ],
+      "capture_to_ack_ms": [
+        27.95,
+        31.61
+      ],
+      "callback_gap_ms": [
+        16.63,
+        20.6
+      ],
+      "max_callback_gap_ms": 25.63,
+      "stalls_40ms": 0,
+      "first_capture_callback_ms": 274.14,
+      "startup_max_callback_gap_ms": 76.33,
+      "hardware": true
+    },
+    {
+      "stage": "clock-only",
+      "order": 5,
+      "scene": "scroll60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 0,
+      "accepted_s": 60.0,
+      "coalesced": 0,
+      "down_kB_s": 8.141,
+      "peak_down_kB_s": 9.256,
+      "session_peak_down_kB_s": 126.777,
+      "up_kB_s": 4.0,
+      "decoded_s": 60.0,
+      "decode_ms": [
+        3.95,
+        5.28
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        0.03
+      ],
+      "capture_to_callback_ms": [
+        10.11,
+        12.4
+      ],
+      "capture_to_ack_ms": [
+        12.87,
+        15.15
+      ],
+      "callback_gap_ms": [
+        16.72,
+        17.92
+      ],
+      "max_callback_gap_ms": 20.39,
+      "stalls_40ms": 0,
+      "first_capture_callback_ms": 135.21,
+      "startup_max_callback_gap_ms": 83.81,
+      "hardware": null
+    },
+    {
+      "stage": "clock-only",
+      "order": 6,
+      "scene": "drag60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.188,
+      "video": 942,
+      "accepted_s": 59.188,
+      "coalesced": 0,
+      "down_kB_s": 318.373,
+      "peak_down_kB_s": 466.238,
+      "session_peak_down_kB_s": 466.238,
+      "up_kB_s": 3.943,
+      "decoded_s": 59.188,
+      "decode_ms": [
+        1.78,
+        2.19
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        2.65
+      ],
+      "capture_to_callback_ms": [
+        21.86,
+        26.41
+      ],
+      "capture_to_ack_ms": [
+        24.62,
+        29.17
+      ],
+      "callback_gap_ms": [
+        16.62,
+        21.63
+      ],
+      "max_callback_gap_ms": 70.33,
+      "stalls_40ms": 3,
+      "first_capture_callback_ms": 197.13,
+      "startup_max_callback_gap_ms": 32.99,
+      "hardware": true
+    },
+    {
+      "stage": "clock-only",
+      "order": 7,
+      "scene": "drag60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 58.812,
+      "video": 937,
+      "accepted_s": 58.875,
+      "coalesced": 0,
+      "down_kB_s": 321.796,
+      "peak_down_kB_s": 474.408,
+      "session_peak_down_kB_s": 474.408,
+      "up_kB_s": 3.923,
+      "decoded_s": 58.875,
+      "decode_ms": [
+        1.79,
+        2.22
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        0.14
+      ],
+      "capture_to_callback_ms": [
+        21.96,
+        26.57
+      ],
+      "capture_to_ack_ms": [
+        24.69,
+        29.35
+      ],
+      "callback_gap_ms": [
+        16.52,
+        22.36
+      ],
+      "max_callback_gap_ms": 79.46,
+      "stalls_40ms": 5,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 0,
+        "capture": 2,
+        "write": 2,
+        "decode": 1,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": {
+        "capture": 23.14,
+        "write": 50.55,
+        "decode": 79.46,
+        "callback": 79.46,
+        "packet_bytes": [
+          279,
+          27839
+        ],
+        "kinds": "FH"
+      },
+      "first_capture_callback_ms": 187.66,
+      "startup_max_callback_gap_ms": 28.77,
+      "hardware": true
+    },
+    {
+      "stage": "clock-only",
+      "order": 8,
+      "scene": "drag60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.5,
+      "video": 952,
+      "accepted_s": 59.5,
+      "coalesced": 0,
+      "down_kB_s": 405.842,
+      "peak_down_kB_s": 500.219,
+      "session_peak_down_kB_s": 505.342,
+      "up_kB_s": 3.964,
+      "decoded_s": 59.5,
+      "decode_ms": [
+        1.85,
+        2.16
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        4.59
+      ],
+      "capture_to_callback_ms": [
+        24.46,
+        27.59
+      ],
+      "capture_to_ack_ms": [
+        27.18,
+        30.34
+      ],
+      "callback_gap_ms": [
+        16.61,
+        21.26
+      ],
+      "max_callback_gap_ms": 68.72,
+      "stalls_40ms": 1,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 0,
+        "capture": 1,
+        "write": 0,
+        "decode": 0,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": {
+        "capture": 66.35,
+        "write": 67.73,
+        "decode": 68.72,
+        "callback": 68.72,
+        "packet_bytes": [
+          3139,
+          3049
+        ],
+        "kinds": "HH"
+      },
+      "first_capture_callback_ms": 192.35,
+      "startup_max_callback_gap_ms": 28.75,
+      "hardware": true
+    },
+    {
+      "stage": "73",
+      "order": 1,
+      "scene": "full60",
+      "refresh_limit": 0,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 960,
+      "accepted_s": 59.938,
+      "coalesced": 0,
+      "down_kB_s": 437.73,
+      "peak_down_kB_s": 461.054,
+      "session_peak_down_kB_s": 461.054,
+      "up_kB_s": 3.993,
+      "decoded_s": 59.938,
+      "decode_ms": [
+        1.94,
+        2.29
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        0.03
+      ],
+      "capture_to_callback_ms": [
+        25.6,
+        28.74
+      ],
+      "capture_to_ack_ms": [
+        28.38,
+        31.53
+      ],
+      "callback_gap_ms": [
+        16.65,
+        20.84
+      ],
+      "max_callback_gap_ms": 26.15,
+      "stalls_40ms": 0,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 0,
+        "capture": 0,
+        "write": 0,
+        "decode": 0,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": null,
+      "first_capture_callback_ms": 235.74,
+      "startup_max_callback_gap_ms": 76.33,
+      "hardware": true
+    },
+    {
+      "stage": "73",
+      "order": 2,
+      "scene": "full60",
+      "refresh_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.438,
+      "video": 951,
+      "accepted_s": 30.0,
+      "coalesced": 470,
+      "down_kB_s": 433.804,
+      "peak_down_kB_s": 451.268,
+      "session_peak_down_kB_s": 453.589,
+      "up_kB_s": 2.309,
+      "decoded_s": 59.438,
+      "decode_ms": [
+        1.91,
+        2.27
+      ],
+      "decode_to_callback_ms": [
+        7.19,
+        17.97
+      ],
+      "capture_to_callback_ms": [
+        32.28,
+        42.97
+      ],
+      "capture_to_ack_ms": [
+        35.52,
+        46.33
+      ],
+      "callback_gap_ms": [
+        33.33,
+        39.13
+      ],
+      "max_callback_gap_ms": 42.84,
+      "stalls_40ms": 13,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 13,
+        "capture": 0,
+        "write": 0,
+        "decode": 0,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": null,
+      "first_capture_callback_ms": 236.76,
+      "startup_max_callback_gap_ms": 83.79,
+      "hardware": true
+    },
+    {
+      "stage": "73",
+      "order": 3,
+      "scene": "full60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 960,
+      "accepted_s": 59.938,
+      "coalesced": 0,
+      "down_kB_s": 437.73,
+      "peak_down_kB_s": 459.475,
+      "session_peak_down_kB_s": 459.475,
+      "up_kB_s": 3.997,
+      "decoded_s": 59.938,
+      "decode_ms": [
+        1.91,
+        2.34
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        1.34
+      ],
+      "capture_to_callback_ms": [
+        25.3,
+        28.35
+      ],
+      "capture_to_ack_ms": [
+        28.06,
+        31.18
+      ],
+      "callback_gap_ms": [
+        16.59,
+        20.53
+      ],
+      "max_callback_gap_ms": 27.53,
+      "stalls_40ms": 0,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 0,
+        "capture": 0,
+        "write": 0,
+        "decode": 0,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": null,
+      "first_capture_callback_ms": 244.54,
+      "startup_max_callback_gap_ms": 81.26,
+      "hardware": true
+    },
+    {
+      "stage": "73",
+      "order": 4,
+      "scene": "scroll60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 0,
+      "accepted_s": 60.0,
+      "coalesced": 0,
+      "down_kB_s": 8.141,
+      "peak_down_kB_s": 9.256,
+      "session_peak_down_kB_s": 126.78,
+      "up_kB_s": 3.997,
+      "decoded_s": 60.0,
+      "decode_ms": [
+        4.02,
+        4.56
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        0.03
+      ],
+      "capture_to_callback_ms": [
+        10.77,
+        11.71
+      ],
+      "capture_to_ack_ms": [
+        13.53,
+        14.46
+      ],
+      "callback_gap_ms": [
+        16.75,
+        17.71
+      ],
+      "max_callback_gap_ms": 18.77,
+      "stalls_40ms": 0,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 0,
+        "capture": 0,
+        "write": 0,
+        "decode": 0,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": null,
+      "first_capture_callback_ms": 129.69,
+      "startup_max_callback_gap_ms": 87.55,
+      "hardware": null
+    },
+    {
+      "stage": "73",
+      "order": 5,
+      "scene": "drag60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.688,
+      "video": 955,
+      "accepted_s": 59.688,
+      "coalesced": 0,
+      "down_kB_s": 407.442,
+      "peak_down_kB_s": 510.304,
+      "session_peak_down_kB_s": 511.328,
+      "up_kB_s": 3.977,
+      "decoded_s": 59.688,
+      "decode_ms": [
+        1.86,
+        2.13
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        5.41
+      ],
+      "capture_to_callback_ms": [
+        24.54,
+        27.14
+      ],
+      "capture_to_ack_ms": [
+        27.29,
+        29.89
+      ],
+      "callback_gap_ms": [
+        16.65,
+        19.28
+      ],
+      "max_callback_gap_ms": 69.56,
+      "stalls_40ms": 1,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 0,
+        "capture": 1,
+        "write": 0,
+        "decode": 0,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": {
+        "capture": 62.62,
+        "write": 68.55,
+        "decode": 69.56,
+        "callback": 69.56,
+        "packet_bytes": [
+          3155,
+          3101
+        ],
+        "kinds": "HH"
+      },
+      "first_capture_callback_ms": 187.97,
+      "startup_max_callback_gap_ms": 28.37,
+      "hardware": true
+    },
+    {
+      "stage": "73",
+      "order": 6,
+      "scene": "drag60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.688,
+      "video": 955,
+      "accepted_s": 59.688,
+      "coalesced": 0,
+      "down_kB_s": 406.678,
+      "peak_down_kB_s": 511.582,
+      "session_peak_down_kB_s": 512.581,
+      "up_kB_s": 3.977,
+      "decoded_s": 59.688,
+      "decode_ms": [
+        1.87,
+        2.15
+      ],
+      "decode_to_callback_ms": [
+        0.02,
+        1.1
+      ],
+      "capture_to_callback_ms": [
+        24.14,
+        27.06
+      ],
+      "capture_to_ack_ms": [
+        26.88,
+        29.83
+      ],
+      "callback_gap_ms": [
+        16.53,
+        21.23
+      ],
+      "max_callback_gap_ms": 62.63,
+      "stalls_40ms": 1,
+      "first_gap_over_40ms": {
+        "edge": 0,
+        "coalesced": 0,
+        "capture": 1,
+        "write": 0,
+        "decode": 0,
+        "callback": 0
+      },
+      "worst_adjacent_gap_ms": {
+        "capture": 59.3,
+        "write": 61.18,
+        "decode": 62.62,
+        "callback": 62.63,
+        "packet_bytes": [
+          3155,
+          3101
+        ],
+        "kinds": "HH"
+      },
+      "first_capture_callback_ms": 181.21,
+      "startup_max_callback_gap_ms": 28.56,
+      "hardware": true
+    }
+  ],
+  "simulators": [
+    {
+      "device": "pad",
+      "scene": "full60",
+      "refresh_limit": 0,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.875,
+      "video": 958,
+      "accepted_s": 59.875,
+      "coalesced": 0,
+      "down_kB_s": 436.944,
+      "peak_down_kB_s": 452.887,
+      "session_peak_down_kB_s": 454.903,
+      "up_kB_s": 5.069,
+      "source_hz": 60,
+      "initial_ms": 305.09,
+      "pair_to_first_ms": 395.28,
+      "decode_ms": [
+        3.35,
+        3.87
+      ],
+      "encode_ms": [
+        8.71,
+        11.3
+      ],
+      "to_ui_ms": [
+        0.03,
+        0.06
+      ],
+      "capture_ui_ms": [
+        22.79,
+        26.46
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.562,
+        "max_layer_gap_ms": 33.35,
+        "layer_stalls_30ms": 23,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          4.74,
+          13.2
+        ],
+        "capture_layer_ms": [
+          27.55,
+          39.46
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.375,
+        "max_layer_gap_ms": 33.35,
+        "layer_stalls_30ms": 26,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          4.74,
+          13.2
+        ],
+        "capture_layer_ms": [
+          27.55,
+          39.46
+        ]
+      },
+      "ack_ms": [
+        15.44,
+        17.94
+      ],
+      "first_capture_ui_ms": 266.35,
+      "startup_max_ui_gap_ms": 82.27,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "pad",
+      "scene": "full60",
+      "refresh_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.25,
+      "video": 948,
+      "accepted_s": 30.0,
+      "coalesced": 523,
+      "down_kB_s": 432.593,
+      "peak_down_kB_s": 458.921,
+      "session_peak_down_kB_s": 458.921,
+      "up_kB_s": 2.877,
+      "source_hz": 60,
+      "initial_ms": 304.34,
+      "pair_to_first_ms": 395.86,
+      "decode_ms": [
+        3.95,
+        4.61
+      ],
+      "encode_ms": [
+        11.74,
+        14.93
+      ],
+      "to_ui_ms": [
+        7.74,
+        14.86
+      ],
+      "capture_ui_ms": [
+        32.75,
+        42.25
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 30.0,
+        "max_layer_gap_ms": 33.42,
+        "layer_stalls_30ms": 480,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          10.31,
+          11.96
+        ],
+        "capture_layer_ms": [
+          43.53,
+          53.09
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 30.0,
+        "max_layer_gap_ms": 33.42,
+        "layer_stalls_30ms": 480,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          10.31,
+          11.96
+        ],
+        "capture_layer_ms": [
+          43.53,
+          53.09
+        ]
+      },
+      "ack_ms": [
+        24.88,
+        32.82
+      ],
+      "first_capture_ui_ms": 263.69,
+      "startup_max_ui_gap_ms": 81.37,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "pad",
+      "scene": "full60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.875,
+      "video": 958,
+      "accepted_s": 59.875,
+      "coalesced": 0,
+      "down_kB_s": 436.64,
+      "peak_down_kB_s": 455.343,
+      "session_peak_down_kB_s": 455.343,
+      "up_kB_s": 5.066,
+      "source_hz": 60,
+      "initial_ms": 408.52,
+      "pair_to_first_ms": 507.24,
+      "decode_ms": [
+        3.39,
+        3.86
+      ],
+      "encode_ms": [
+        8.85,
+        11.93
+      ],
+      "to_ui_ms": [
+        1.06,
+        2.48
+      ],
+      "capture_ui_ms": [
+        24.1,
+        28.03
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 59.0,
+        "max_layer_gap_ms": 33.35,
+        "layer_stalls_30ms": 16,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          3.88,
+          8.39
+        ],
+        "capture_layer_ms": [
+          27.97,
+          32.04
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.875,
+        "max_layer_gap_ms": 33.35,
+        "layer_stalls_30ms": 18,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          3.88,
+          8.39
+        ],
+        "capture_layer_ms": [
+          27.97,
+          32.04
+        ]
+      },
+      "ack_ms": [
+        15.65,
+        17.96
+      ],
+      "first_capture_ui_ms": 372.7,
+      "startup_max_ui_gap_ms": 89.7,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "pad",
+      "scene": "drag60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.625,
+      "video": 954,
+      "accepted_s": 59.625,
+      "coalesced": 1,
+      "down_kB_s": 406.129,
+      "peak_down_kB_s": 503.655,
+      "session_peak_down_kB_s": 504.259,
+      "up_kB_s": 5.051,
+      "source_hz": 60,
+      "initial_ms": 265.74,
+      "pair_to_first_ms": 353.21,
+      "decode_ms": [
+        3.03,
+        3.76
+      ],
+      "encode_ms": [
+        9.13,
+        14.53
+      ],
+      "to_ui_ms": [
+        0.06,
+        6.7
+      ],
+      "capture_ui_ms": [
+        24.03,
+        28.41
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 57.562,
+        "max_layer_gap_ms": 33.4,
+        "layer_stalls_30ms": 39,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          5.47,
+          14.91
+        ],
+        "capture_layer_ms": [
+          29.98,
+          43.41
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 57.562,
+        "max_layer_gap_ms": 33.4,
+        "layer_stalls_30ms": 39,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          5.47,
+          14.91
+        ],
+        "capture_layer_ms": [
+          29.98,
+          43.41
+        ]
+      },
+      "ack_ms": [
+        16.22,
+        20.36
+      ],
+      "first_capture_ui_ms": 225.33,
+      "startup_max_ui_gap_ms": 36.73,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "pad",
+      "scene": "scroll60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.062,
+      "video": 0,
+      "accepted_s": 60.0,
+      "coalesced": 0,
+      "down_kB_s": 8.141,
+      "peak_down_kB_s": 9.248,
+      "session_peak_down_kB_s": 125.615,
+      "up_kB_s": 3.997,
+      "source_hz": 60,
+      "initial_ms": 170.08,
+      "pair_to_first_ms": 294.42,
+      "decode_ms": [
+        4.13,
+        4.48
+      ],
+      "encode_ms": [
+        3.71,
+        4.31
+      ],
+      "to_ui_ms": [
+        2.72,
+        4.61
+      ],
+      "capture_ui_ms": [
+        15.12,
+        16.13
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 60.0,
+        "max_layer_gap_ms": 16.7,
+        "layer_stalls_30ms": 0,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          6.59,
+          7.87
+        ],
+        "capture_layer_ms": [
+          21.68,
+          21.8
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 59.812,
+        "max_layer_gap_ms": 33.35,
+        "layer_stalls_30ms": 3,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          6.59,
+          7.86
+        ],
+        "capture_layer_ms": [
+          21.68,
+          21.81
+        ]
+      },
+      "ack_ms": [
+        13.17,
+        14.61
+      ],
+      "first_capture_ui_ms": 127.69,
+      "startup_max_ui_gap_ms": 101.83,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "pad",
+      "scene": "echo60",
+      "window": [
+        2,
+        40
+      ],
+      "pixels_s": 60.0,
+      "video": 0,
+      "accepted_s": 60.0,
+      "coalesced": 0,
+      "down_kB_s": 48.992,
+      "up_kB_s": 4.413,
+      "source_hz": 60,
+      "initial_ms": 173.01,
+      "pair_to_first_ms": 263.74,
+      "decode_ms": [
+        0.3,
+        0.62
+      ],
+      "encode_ms": [
+        3.03,
+        3.88
+      ],
+      "to_ui_ms": [
+        0.03,
+        0.05
+      ],
+      "ack_ms": [
+        9.81,
+        12.67
+      ],
+      "input_host_ms": [
+        2.95,
+        5.26,
+        8.41
+      ],
+      "arrive_ms": [
+        20.47,
+        28.66,
+        31.31
+      ],
+      "echo_ms": [
+        35.26,
+        44.76,
+        47.83
+      ],
+      "clicks": 81,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "pad",
+      "scene": "link",
+      "coalesced": 0,
+      "source_hz": 30,
+      "initial_ms": 168.58,
+      "pair_to_first_ms": 254.8,
+      "arrive_ms": [
+        12.12,
+        26.71,
+        26.71
+      ],
+      "echo_ms": [
+        28.53,
+        44.41,
+        44.41
+      ],
+      "clicks": 2,
+      "texts": 2,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 2,
+      "verified_resume": true,
+      "recover_ms": 1200,
+      "attempts": 1
+    },
+    {
+      "device": "phone",
+      "scene": "full60",
+      "refresh_limit": 0,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.688,
+      "video": 955,
+      "accepted_s": 59.688,
+      "coalesced": 0,
+      "down_kB_s": 435.638,
+      "peak_down_kB_s": 455.689,
+      "session_peak_down_kB_s": 455.689,
+      "up_kB_s": 5.056,
+      "source_hz": 60,
+      "initial_ms": 306.35,
+      "pair_to_first_ms": 392.83,
+      "decode_ms": [
+        3.48,
+        4.15
+      ],
+      "encode_ms": [
+        8.63,
+        12.56
+      ],
+      "to_ui_ms": [
+        1.08,
+        1.54
+      ],
+      "capture_ui_ms": [
+        23.84,
+        28.63
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 57.75,
+        "max_layer_gap_ms": 33.38,
+        "layer_stalls_30ms": 36,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          4.07,
+          11.89
+        ],
+        "capture_layer_ms": [
+          26.94,
+          41.79
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 56.812,
+        "max_layer_gap_ms": 33.38,
+        "layer_stalls_30ms": 51,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          4.09,
+          14.55
+        ],
+        "capture_layer_ms": [
+          26.96,
+          43.01
+        ]
+      },
+      "ack_ms": [
+        15.65,
+        18.18
+      ],
+      "first_capture_ui_ms": 264.08,
+      "startup_max_ui_gap_ms": 89.84,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "phone",
+      "scene": "full60",
+      "refresh_limit": 30,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.0,
+      "video": 944,
+      "accepted_s": 30.0,
+      "coalesced": 519,
+      "down_kB_s": 430.596,
+      "peak_down_kB_s": 451.624,
+      "session_peak_down_kB_s": 451.624,
+      "up_kB_s": 2.844,
+      "source_hz": 60,
+      "initial_ms": 299.8,
+      "pair_to_first_ms": 389.7,
+      "decode_ms": [
+        4.02,
+        4.74
+      ],
+      "encode_ms": [
+        11.48,
+        14.95
+      ],
+      "to_ui_ms": [
+        8.68,
+        18.17
+      ],
+      "capture_ui_ms": [
+        31.91,
+        43.5
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 30.0,
+        "max_layer_gap_ms": 34.15,
+        "layer_stalls_30ms": 479,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          7.88,
+          9.65
+        ],
+        "capture_layer_ms": [
+          40.43,
+          51.62
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 30.0,
+        "max_layer_gap_ms": 50.19,
+        "layer_stalls_30ms": 462,
+        "layer_stalls_40ms": 17,
+        "to_layer_ms": [
+          7.91,
+          9.76
+        ],
+        "capture_layer_ms": [
+          40.59,
+          55.02
+        ]
+      },
+      "ack_ms": [
+        25.52,
+        35.71
+      ],
+      "first_capture_ui_ms": 261.28,
+      "startup_max_ui_gap_ms": 89.42,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "phone",
+      "scene": "full60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.688,
+      "video": 955,
+      "accepted_s": 59.688,
+      "coalesced": 1,
+      "down_kB_s": 435.415,
+      "peak_down_kB_s": 454.225,
+      "session_peak_down_kB_s": 456.125,
+      "up_kB_s": 5.058,
+      "source_hz": 60,
+      "initial_ms": 421.89,
+      "pair_to_first_ms": 542.83,
+      "decode_ms": [
+        3.48,
+        4.14
+      ],
+      "encode_ms": [
+        8.74,
+        12.21
+      ],
+      "to_ui_ms": [
+        1.08,
+        2.03
+      ],
+      "capture_ui_ms": [
+        24.01,
+        28.48
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 58.125,
+        "max_layer_gap_ms": 33.36,
+        "layer_stalls_30ms": 30,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          4.61,
+          14.83
+        ],
+        "capture_layer_ms": [
+          27.93,
+          39.91
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 57.188,
+        "max_layer_gap_ms": 50.0,
+        "layer_stalls_30ms": 43,
+        "layer_stalls_40ms": 2,
+        "to_layer_ms": [
+          4.64,
+          15.17
+        ],
+        "capture_layer_ms": [
+          27.93,
+          40.2
+        ]
+      },
+      "ack_ms": [
+        15.84,
+        18.14
+      ],
+      "first_capture_ui_ms": 379.99,
+      "startup_max_ui_gap_ms": 85.73,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "phone",
+      "scene": "drag60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 59.5,
+      "video": 952,
+      "accepted_s": 59.438,
+      "coalesced": 2,
+      "down_kB_s": 404.801,
+      "peak_down_kB_s": 502.407,
+      "session_peak_down_kB_s": 502.407,
+      "up_kB_s": 5.04,
+      "source_hz": 60,
+      "initial_ms": 262.29,
+      "pair_to_first_ms": 348.23,
+      "decode_ms": [
+        3.13,
+        3.9
+      ],
+      "encode_ms": [
+        9.41,
+        14.72
+      ],
+      "to_ui_ms": [
+        1.3,
+        4.96
+      ],
+      "capture_ui_ms": [
+        23.79,
+        30.08
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 57.75,
+        "max_layer_gap_ms": 50.0,
+        "layer_stalls_30ms": 35,
+        "layer_stalls_40ms": 1,
+        "to_layer_ms": [
+          5.34,
+          14.67
+        ],
+        "capture_layer_ms": [
+          28.25,
+          43.21
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 57.0,
+        "max_layer_gap_ms": 50.01,
+        "layer_stalls_30ms": 46,
+        "layer_stalls_40ms": 2,
+        "to_layer_ms": [
+          5.38,
+          15.0
+        ],
+        "capture_layer_ms": [
+          28.26,
+          43.4
+        ]
+      },
+      "ack_ms": [
+        15.89,
+        18.77
+      ],
+      "first_capture_ui_ms": 221.39,
+      "startup_max_ui_gap_ms": 37.14,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "phone",
+      "scene": "scroll60",
+      "refresh_limit": 60,
+      "window": [
+        2,
+        18
+      ],
+      "pixels_s": 60.0,
+      "video": 0,
+      "accepted_s": 60.0,
+      "coalesced": 0,
+      "down_kB_s": 8.156,
+      "peak_down_kB_s": 9.331,
+      "session_peak_down_kB_s": 125.864,
+      "up_kB_s": 3.997,
+      "source_hz": 60,
+      "initial_ms": 169.8,
+      "pair_to_first_ms": 294.85,
+      "decode_ms": [
+        4.17,
+        5.05
+      ],
+      "encode_ms": [
+        3.44,
+        4.52
+      ],
+      "to_ui_ms": [
+        2.62,
+        3.18
+      ],
+      "capture_ui_ms": [
+        15.14,
+        16.05
+      ],
+      "layers": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 60.0,
+        "max_layer_gap_ms": 18.26,
+        "layer_stalls_30ms": 0,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          4.13,
+          6.55
+        ],
+        "capture_layer_ms": [
+          19.24,
+          19.49
+        ]
+      },
+      "presentation_layer": {
+        "baseline_known": true,
+        "ticks_s": 60.0,
+        "matched_percent": 100.0,
+        "distinct_s": 59.062,
+        "max_layer_gap_ms": 33.36,
+        "layer_stalls_30ms": 15,
+        "layer_stalls_40ms": 0,
+        "to_layer_ms": [
+          4.11,
+          6.49
+        ],
+        "capture_layer_ms": [
+          19.24,
+          19.58
+        ]
+      },
+      "ack_ms": [
+        13.27,
+        14.23
+      ],
+      "first_capture_ui_ms": 128.23,
+      "startup_max_ui_gap_ms": 95.14,
+      "clicks": 0,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "phone",
+      "scene": "echo60",
+      "window": [
+        2,
+        40
+      ],
+      "pixels_s": 59.895,
+      "video": 0,
+      "accepted_s": 59.868,
+      "coalesced": 1,
+      "down_kB_s": 48.888,
+      "up_kB_s": 4.403,
+      "source_hz": 60,
+      "initial_ms": 173.18,
+      "pair_to_first_ms": 263.63,
+      "decode_ms": [
+        0.44,
+        0.87
+      ],
+      "encode_ms": [
+        3.12,
+        3.95
+      ],
+      "to_ui_ms": [
+        3.67,
+        4.58
+      ],
+      "ack_ms": [
+        11.0,
+        13.35
+      ],
+      "input_host_ms": [
+        2.92,
+        4.81,
+        5.43
+      ],
+      "arrive_ms": [
+        25.05,
+        31.78,
+        36.11
+      ],
+      "echo_ms": [
+        39.52,
+        46.57,
+        53.83
+      ],
+      "clicks": 81,
+      "texts": 1,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 1
+    },
+    {
+      "device": "phone",
+      "scene": "link",
+      "coalesced": 0,
+      "source_hz": 30,
+      "initial_ms": 188.08,
+      "pair_to_first_ms": 280.52,
+      "arrive_ms": [
+        15.26,
+        30.84,
+        30.84
+      ],
+      "echo_ms": [
+        26.64,
+        52.82,
+        52.82
+      ],
+      "clicks": 2,
+      "texts": 2,
+      "errors": 0,
+      "reviews": 1,
+      "sessions": 2,
+      "verified_resume": true,
+      "recover_ms": 1227,
+      "attempts": 1
+    }
+  ]
+}
