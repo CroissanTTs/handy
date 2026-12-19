@@ -56,7 +56,7 @@ class Desktop:
 
 
 def run(api, edition='full'):
-    return old._retire(api, edition, .25)
+    return old._retire(api, edition, .25, confirm=lambda: True)
 
 
 def test_full_uses_only_the_matching_tray_and_verified_exit_item():
@@ -196,3 +196,39 @@ def test_failed_request_or_unfinished_exit_requires_manual_help(edition):
             api.wait_clean.return_value = False
         with pytest.raises(OSError):
             run(api, edition)
+
+
+@pytest.mark.parametrize('edition', ['full', 'pc'])
+def test_old_releases_never_receive_a_close_before_confirmation(edition):
+    api = Desktop(edition)
+    ask = Mock(return_value=False)
+    assert old._retire(api, edition, .25, confirm=ask) is None
+    ask.assert_called_once()
+    assert not api.seen
+    api.wait_clean.assert_not_called()
+
+
+@pytest.mark.parametrize('edition', ['full', 'pc'])
+def test_legacy_requires_an_explicit_decision_even_without_a_ui_callback(edition):
+    api = Desktop(edition)
+    assert old._retire(api, edition, .25, confirm=None) is None
+    assert not api.seen
+    api.wait_clean.assert_not_called()
+
+
+def test_legacy_rechecks_the_window_after_a_slow_decision(monkeypatch):
+    api = Desktop('pc')
+    clock = [0.]
+    monkeypatch.setattr(old.time, 'monotonic', lambda: clock[0])
+    def decide():
+        clock[0] += 60
+        return True
+    assert old._retire(api, 'pc', .25, confirm=decide) == 1
+    assert api.wait_clean.call_args.args[1] > 60
+    api = Desktop('pc')
+    def replaced():
+        api.current.return_value = False
+        return True
+    with pytest.raises(OSError):
+        old._retire(api, 'pc', .25, confirm=replaced)
+    assert not api.seen

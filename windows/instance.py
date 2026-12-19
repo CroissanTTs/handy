@@ -123,12 +123,10 @@ class _Owner:
             if not self.active:
                 return
             action = self.api.wait(self.events, 0)
-            if action == 0:
-                self.active = False
-                on_close()  # The usual asynchronous cleanup owns the main loop.
-                return
             try:
-                if action == 1 and on_show() is not False:
+                if action == 0 and on_close() is not False:
+                    self.active = False
+                elif action == 1 and on_show() is not False:
                     self.api.signal(self.shown)
             finally:
                 if self.active:
@@ -137,13 +135,13 @@ class _Owner:
         root.after(0, poll)
 
 
-def _claim(api, mutex, key, restore):
+def _claim(api, mutex, key, restore, approve):
     if api.wait((mutex,), 0) == 0:
         return True
     with api.opened(key + '.shown', 0x100000) as shown:  # SYNCHRONIZE only
         if shown:
             api.wait((shown,), 0)  # Discard any abandoned launch's acknowledgement.
-        if shown and api.notify(restore):
+        if shown and restore and api.notify(restore):
             # A window that is already closing may release its mutex instead
             # of acknowledging a restore. In that case continue startup.
             result = api.wait((mutex, shown), _OWNER_MS)
@@ -155,6 +153,8 @@ def _claim(api, mutex, key, restore):
         else:
             # Another build has no matching restore event. A closing owner
             # may also have already closed its events on the way out.
+            if shown and not approve():
+                return False
             sent = shown and api.notify(key + '.retire')
             if api.wait((mutex,), _OWNER_MS) is None:
                 if sent:
@@ -164,48 +164,129 @@ def _claim(api, mutex, key, restore):
 
 
 @contextmanager
-def handover(edition, data, version, *, legacy=True):
-    """Hold the owner mutex until the GUI and its cleanup have both finished.
+def handover(edition, data, version, *, legacy=True, confirm=None, include_pc=False):
+    """Serialize launch decisions and keep each profile reserved through cleanup.
 
-    Call on the main thread before creating Tk or starting any services.
-    A second launch of the same build restores the first and yields None.
+    Same build restores the existing UI. A different build must have explicit
+    consent before the first exit request. No GUI is started on cancellation.
     """
     if edition not in ('full', 'pc') or not isinstance(version, str) or not version.strip():
         raise ValueError('Invalid Handy GUI identity')
-    key = _namespace(edition, data)
-    restore = key + '.restore.' + _digest(version)
+    products = ('full', 'pc') if edition == 'full' and include_pc else (edition,)
+    keys = {product: _namespace(product, data) for product in products}
     api = _Windows()
+    accepted = False
+
+    def approve():
+        nonlocal accepted
+        if not accepted:
+            accepted = confirm is not None and confirm() is True
+        return accepted
+
     with ExitStack() as lifetime:
-        # Serialize only launch negotiations. The current owner never needs
-        # this gate to respond to a request or to finish cleaning up.
         with ExitStack() as negotiation:
-            gate = api.mutex(negotiation, key + '.gate')
-            if api.wait((gate,), _GATE_MS) is None:
-                raise OSError(_BUSY)
-            negotiation.callback(api.release, gate)
-            mutex = api.mutex(lifetime, key + '.owner')
+            # Lock full first, then the retired independent PC edition. Profiles
+            # in other directories and accounts have entirely separate keys.
+            for key in keys.values():
+                gate = api.mutex(negotiation, key + '.gate')
+                if api.wait((gate,), _GATE_MS) is None:
+                    raise OSError(_BUSY)
+                negotiation.callback(api.release, gate)
             owner = None
-            if _claim(api, mutex, key, restore):
+            restore = keys[edition] + '.restore.' + _digest(version)
+            for product, key in keys.items():
+                mutex = api.mutex(lifetime, key + '.owner')
+                if not _claim(api, mutex, key, restore if product == edition else None, approve):
+                    break
                 lifetime.callback(api.release, mutex)
-                if legacy:
-                    legacy_handy.retire(edition)
-                # ExitStack closes all events before unlocking the owner.
-                owner = _Owner(api, lifetime, key, restore)
+            else:
+                # Older releases only have verified native tray/window actions.
+                # None means the user declined, while zero means no match.
+                if not legacy or all(legacy_handy.retire(p, confirm=approve) is not None for p in products):
+                    owner = _Owner(api, lifetime, keys[edition], restore)
         yield owner
 
 
+def _switch_dialog(root, version, decide):
+    """Build the startup prompt before any receiver, tray or auto-connect exists."""
+    import tkinter as tk
+    from windows import visuals as v
+    from windows.host_ui import Theme
+    scale = min(1.5, max(1, round(float(root.tk.call('tk', 'scaling')) * .75 * 8) / 8))
+    t = Theme(root, scale)
+    u = t.u
+    root.title('Handy · 切换版本')
+    root.configure(bg=v.BASE)
+    root.resizable(False, False)
+    mark = t.icon('brand', v.BASE, 34)
+    root.iconphoto(True, mark)
+    body = tk.Frame(root, bg=v.BASE, padx=u(26), pady=u(22))
+    body.pack(fill='both', expand=True)
+    header = tk.Frame(body, bg=v.BASE)
+    header.pack(fill='x')
+    tk.Label(header, image=mark, bg=v.BASE, borderwidth=0).pack(side='left')
+    t.label(header, '切换 Handy 版本', 20, v.INK, v.BASE, True).pack(side='left', padx=u(11))
+    t.label(body, '即将打开  ·  Windows ' + version, 14, v.ACCENT, v.BASE, True).pack(
+        anchor='w', pady=(u(20), u(8)))
+    t.label(body, '另一个版本正在运行，退出后将自动打开新版。\n'
+            '连接和文件传输会中断，请先保存工作。', 14, v.TEXT, v.BASE, wraplength=u(400)).pack(anchor='w')
+    buttons = tk.Frame(body, bg=v.BASE)
+    buttons.pack(fill='x', pady=(u(23), 0))
+    switch = t.button(buttons, '关闭旧版并打开新版', lambda: decide(True), 'Primary.TButton', default='active')
+    switch.pack(side='right')
+    keep = t.button(buttons, '保留旧版', lambda: decide(False), 'Outline.TButton')
+    keep.pack(side='right', padx=(0, u(10)))
+    root.protocol('WM_DELETE_WINDOW', lambda: decide(False))
+    root.bind('<Escape>', lambda event: decide(False))
+    root.bind('<Return>', lambda event: decide(event.widget is not keep))
+    return switch, keep
+
+
+def confirm_switch(data, version):
+    import tkinter as tk
+    from windows import visuals
+    old_mode, accepted = visuals.MODE, False
+    root = None
+
+    def decide(value):
+        nonlocal accepted
+        accepted = value
+        root.quit()
+
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        visuals.set_mode(visuals.Preferences(data).mode)
+        switch, _ = _switch_dialog(root, version, decide)
+        root.update_idletasks()
+        root.tk.call('tk::PlaceWindow', root, 'center')
+        root.deiconify()
+        root.lift()
+        switch.focus_set()
+        root.mainloop()
+    except (OSError, tk.TclError) as exc:
+        raise OSError('无法显示版本切换提示，已保留正在运行的 Handy。') from exc
+    finally:
+        visuals.set_mode(old_mode)
+        if root is not None:
+            root.destroy()
+    return accepted
+
+
 def launch(edition, data, version, start, *, legacy=True):
-    """Only packaged GUI entry points participate. Tooling runs outside this path."""
+    """Check every Windows GUI, including a development build using the same data."""
     import sys
     from tkinter import messagebox
 
-    if not getattr(sys, 'frozen', False):
+    if os.name != 'nt':
         return start(None)
     expected = EXECUTABLE if edition == 'full' else 'HandyPC.exe'
-    legacy = legacy and Path(sys.executable).name.casefold() == expected.casefold()
+    migrate = legacy and getattr(sys, 'frozen', False) and Path(sys.executable).name.casefold() == expected.casefold()
     with ExitStack() as running:
         try:
-            owner = running.enter_context(handover(edition, data, version, legacy=legacy))
+            owner = running.enter_context(handover(
+                edition, data, version, legacy=migrate, include_pc=legacy and edition == 'full',
+                confirm=lambda: confirm_switch(data, version)))
         except OSError as exc:
             messagebox.showerror('Handy 暂时无法启动', str(exc))
             return
@@ -218,9 +299,17 @@ def watch(owner, root, app):
         return
 
     def show():
-        if app.closing:
+        if app.closing or app.closed:
             return False
         root.deiconify()
         root.lift()
         return True
-    owner.watch(root, app.close, show)
+
+    def retire():
+        if not app.closing and not app.closed:
+            app.close()
+        # Companion.stop can fail asynchronously. Keep listening until
+        # mainloop actually exits, so the user can fix the cause and retry.
+        return False
+
+    owner.watch(root, retire, show)

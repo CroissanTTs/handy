@@ -251,7 +251,7 @@ def _exit_menu(api, handle, root, deadline):
     return False
 
 
-def _retire(api, edition, timeout):
+def _retire(api, edition, timeout, *, confirm):
     deadline = time.monotonic() + timeout
     roots = {}
     for window in api.windows():
@@ -268,6 +268,15 @@ def _retire(api, edition, timeout):
                 continue
             if len(matched) != 1 or time.monotonic() >= deadline:
                 raise OSError(_MANUAL[edition])
+            if count == 0:
+                if confirm is None or confirm() is not True:
+                    return None
+                # User decision time is not part of the shutdown timeout.
+                deadline = time.monotonic() + timeout
+                if not api.alive(handle):
+                    continue
+                if not _matches(api, matched[0], edition, revision):
+                    raise OSError(_MANUAL[edition])
             if edition == 'pc':
                 sent = api.current(matched[0]) and api.post(matched[0].handle, 0x10, 0, 0)  # WM_CLOSE
             else:
@@ -278,10 +287,10 @@ def _retire(api, edition, timeout):
     return count
 
 
-def retire(edition, timeout=15.0):
-    """Return the number of matching old GUI processes that exited cleanly."""
+def retire(edition, timeout=15.0, *, confirm):
+    """Return a clean exit count, or None if the user declined the change."""
     if edition not in _FILES or not 0 < timeout <= 120:
         raise ValueError('Invalid legacy handoff')
     if os.name != 'nt':
         return 0
-    return _retire(_Windows(), edition, timeout)
+    return _retire(_Windows(), edition, timeout, confirm=confirm)

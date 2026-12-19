@@ -65,7 +65,8 @@ def api(monkeypatch):
 def test_only_gate_released_at_startup_and_quit_waits_for_normal_cleanup(api, data):
     queue, events = QueueRoot(), []
     with instance.handover('full', data, 'first') as owner:
-        instance.legacy_handy.retire.assert_called_once_with('full')
+        instance.legacy_handy.retire.assert_called_once()
+        assert instance.legacy_handy.retire.call_args.args == ('full',)
         api.release.assert_called_once_with('test.gate')
         api.wait.side_effect = [None, 1, 0]
         owner.watch(queue, lambda: events.append('close'), lambda: events.append('show'))
@@ -116,7 +117,7 @@ def test_timeout_does_not_start_a_second_instance(api, data, state, pattern):
     api.wait.side_effect = [None] if state == 'gate' else [0, None, None, None]
     api.notify.side_effect = lambda name: state == 'restore' or name == 'test.retire'
     with pytest.raises(OSError, match=pattern):
-        with instance.handover('full', data, 'first'):
+        with instance.handover('full', data, 'first', confirm=lambda: True):
             pytest.fail('unexpected startup')
     instance.legacy_handy.retire.assert_not_called()
     assert call('test.owner') not in api.release.call_args_list
@@ -129,7 +130,7 @@ def test_denied_restore_is_not_mistaken_for_a_version_change(api, data):
     api.wait.side_effect = [0, None, None]
     api.notify.side_effect = OSError('无权访问')
     with pytest.raises(OSError, match='无权访问'):
-        with instance.handover('full', data, 'first'):
+        with instance.handover('full', data, 'first', confirm=lambda: True):
             pytest.fail('unexpected startup')
     api.notify.assert_called_once_with('test.restore.' + instance._digest('first'))
 
@@ -139,7 +140,7 @@ def test_stalled_gui_does_not_act_on_requests_after_timeout(data, monkeypatch):
     monkeypatch.setattr(instance, '_OWNER_MS', 80)
 
     def attempt(version):
-        with instance.handover('pc', data, version, legacy=False):
+        with instance.handover('pc', data, version, legacy=False, confirm=lambda: True):
             pytest.fail('stalled GUI must retain ownership')
 
     queue = QueueRoot()
@@ -222,7 +223,7 @@ def test_cross_process_restore_isolation_replacement_and_reuse(data, edition, mo
             with instance.handover(edition, data, 'test A', legacy=False) as duplicate:
                 assert duplicate is None
                 assert reader.poll() and reader.recv() == 'show'
-        with instance.handover(edition, data, 'test B', legacy=False) as replacement:
+        with instance.handover(edition, data, 'test B', legacy=False, confirm=lambda: True) as replacement:
             assert replacement is not None
             assert reader.poll() and reader.recv() == 'quit'
             assert reader.poll() and reader.recv() == 'clean'
@@ -232,3 +233,149 @@ def test_cross_process_restore_isolation_replacement_and_reuse(data, edition, mo
         child.join(10)
         reader.close()
     assert child.exitcode == 0 and not data.exists()
+
+
+def test_first_launch_and_restore_never_request_an_exit(api, data):
+    ask = Mock(return_value=True)
+    with instance.handover('full', data, 'same', legacy=False, confirm=ask) as owner:
+        assert owner is not None
+    api.wait.side_effect = [0, None, None, 1]
+    with instance.handover('full', data, 'same', legacy=False, confirm=ask) as owner:
+        assert owner is None
+    ask.assert_not_called()
+    api.notify.assert_called_once_with('test.restore.' + instance._digest('same'))
+
+
+@pytest.mark.parametrize('decision', [False, None, True])
+def test_prompt_is_before_retire_and_declining_never_starts_or_signals_exit(api, data, decision):
+    order = []
+    def signal(name):
+        if name.endswith('.retire'):
+            order.append('exit')
+            return True
+        return False
+    def ask():
+        order.append('question')
+        return decision
+    api.notify.side_effect = signal
+    api.wait.side_effect = [0, None, None, 0]
+    with instance.handover('full', data, 'next', legacy=False, confirm=ask) as owner:
+        assert (owner is not None) == (decision is True)
+        if owner:
+            order.append('start')
+    assert order == (['question', 'exit', 'start'] if decision is True else ['question'])
+    assert (call('test.owner') in api.release.call_args_list) == (decision is True)
+    assert call('test.gate') in api.release.call_args_list
+    if decision is not True:
+        api.event.assert_not_called()
+
+
+def test_prompt_failure_never_sends_retire_or_opens_another_gui(api, data):
+    api.wait.side_effect = [0, None, None]
+    api.notify.return_value = False
+    with pytest.raises(OSError, match='界面'):
+        with instance.handover('full', data, 'next', legacy=False, confirm=Mock(side_effect=OSError('界面'))):
+            pytest.fail('must not start')
+    api.notify.assert_called_once_with('test.restore.' + instance._digest('next'))
+    api.event.assert_not_called()
+    api.release.assert_called_once_with('test.gate')
+
+
+def test_one_decision_covers_full_and_old_pc_build_in_the_default_profile(api, data, monkeypatch):
+    monkeypatch.setattr(instance, '_namespace', lambda e, _: e)
+    api.wait.side_effect = lambda locks, ms: None if ms == 0 else 0
+    api.notify.side_effect = lambda name: name.endswith('.retire')
+    ask = Mock(return_value=True)
+    with instance.handover('full', data, 'next', legacy=True, confirm=ask, include_pc=True) as owner:
+        assert owner is not None
+        assert [a.args[0] for a in api.notify.call_args_list if a.args[0].endswith('.retire')] == [
+            'full.retire', 'pc.retire']
+        assert not any(o.args[0].startswith('pc.restore.') for o in api.notify.call_args_list)
+        assert [a.args[0] for a in instance.legacy_handy.retire.call_args_list] == ['full','pc']
+        for action in instance.legacy_handy.retire.call_args_list:
+            assert action.kwargs['confirm']()
+        ask.assert_called_once_with()
+    assert {c.args[0] for c in api.release.call_args_list} == {'full.gate','full.owner','pc.gate','pc.owner'}
+
+
+def test_cancel_independent_pc_takeover_releases_launch_locks(api, data, monkeypatch):
+    monkeypatch.setattr(instance, '_namespace', lambda e, _: e)
+    api.wait.side_effect = lambda locks, ms: None if locks == ('pc.owner',) else 0
+    ask = Mock(return_value=False)
+    with instance.handover('full', data, 'next', confirm=ask, include_pc=True) as owner:
+        assert owner is None
+    ask.assert_called_once_with()
+    api.notify.assert_not_called()
+    api.event.assert_not_called()
+    assert call('full.owner') in api.release.call_args_list
+    assert call('pc.owner') not in api.release.call_args_list
+
+
+def test_decline_legacy_is_not_treated_as_no_old_gui(api, data):
+    def candidate(edition, *, confirm):
+        return 1 if confirm() else None
+    instance.legacy_handy.retire.side_effect = candidate
+    with instance.handover('full', data, 'next', confirm=lambda: False) as owner:
+        assert owner is None
+    api.event.assert_not_called()
+
+
+@pytest.mark.parametrize('frozen,legacy,default', [(True, True, True), (True, False, False), (False, True, True)])
+def test_launch_routes_source_and_package_to_the_same_gate(monkeypatch, data, frozen, legacy, default):
+    import sys
+    if os.name != 'nt':
+        pytest.skip('Windows GUI launch')
+    monkeypatch.setattr(sys, 'frozen', frozen, raising=False)
+    monkeypatch.setattr(sys, 'executable', str(data/'Handy.exe'))
+    gate = Mock(return_value=nullcontext(None))
+    ask = Mock(return_value=False)
+    monkeypatch.setattr(instance, 'handover', gate)
+    monkeypatch.setattr(instance, 'confirm_switch', ask)
+    start = Mock()
+    instance.launch('full', data, 'new', start, legacy=legacy)
+    assert gate.call_args.kwargs['include_pc'] is default
+    assert gate.call_args.kwargs['confirm']() is False
+    ask.assert_called_once_with(data, 'new')
+    start.assert_not_called()
+
+
+def test_failed_shutdown_can_retry_without_a_second_start(api, data):
+    from types import SimpleNamespace
+    root = QueueRoot()
+    root.deiconify, root.lift = Mock(), Mock()
+    app = SimpleNamespace(closing=False, closed=False, close=Mock())
+    with instance.handover('full', data, 'current', legacy=False) as owner:
+        instance.watch(owner, root, app)
+        api.wait.side_effect = [0, 1, 0]
+        root.tick()
+        # Mirror Companion.pump restoring the old tray after cleanup failed.
+        app.closing = False
+        root.tick()
+        root.lift.assert_called_once()
+        root.tick()
+        assert app.close.call_count == 2
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='real Windows events, disposable namespaces')
+def test_other_build_survives_cancel_then_hands_off_after_consent(data):
+    ctx = multiprocessing.get_context('spawn')
+    reader, writer = ctx.Pipe(duplex=False)
+    child = ctx.Process(target=_synthetic_gui, args=(data, 'pc', writer))
+    child.start()
+    writer.close()
+    try:
+        assert reader.poll(5) and reader.recv() == 'ready'
+        for answer in [False, True]:
+            ask = Mock(return_value=answer)
+            with instance.handover('full', data, 'next', legacy=False, include_pc=True, confirm=ask) as owner:
+                ask.assert_called_once()
+                assert (owner is not None) == answer
+                if not answer:
+                    assert not reader.poll(.1) and child.is_alive()
+                else:
+                    assert reader.poll(2) and reader.recv() == 'quit'
+                    assert reader.poll(2) and reader.recv() == 'clean'
+    finally:
+        child.join(10)
+        reader.close()
+    assert child.exitcode == 0

@@ -19,6 +19,7 @@ docs/collaboration/mac-native-input.patch
 docs/collaboration/windows-apple-rc14.md
 docs/collaboration/windows-apple-spaces.md
 patches/apple-63-control-arrows.patch
+patches/apple-64-launch-handoff.patch
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md
@@ -99,6 +100,7 @@ docs/release-0.15.0-rc.13.md
 docs/release-0.15.0-rc.14.md
 docs/release-0.15.0-rc.15.md
 docs/release-0.15.0-rc.16.md
+docs/release-0.15.0-rc.17.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -172,6 +174,7 @@ tests/build_android_app_probe.py
 tests/build_android_video_probe.py
 tests/file_request_window_smoke.py
 tests/host_home_smoke.py
+tests/instance_prompt_smoke.py
 tests/java/AbsoluteRemotePointerTest.java
 tests/java/ApprovalRequestTest.java
 tests/java/ClipboardReturnTest.java
