@@ -1,12 +1,20 @@
 # Windows 与 Mac 双向控制
 
+## Windows RC 21 和 Android RC 10
+
+已对照 [Windows 端交接](https://github.com/CroissanTTs/handy/blob/99c65b4a2a214eabb31aeab21d8fceafb2528fb5/docs/collaboration/windows-apple-rc21.md)确认 A-037 至 A-041 的回执。Windows 登录启动、Android 拖拽提示已由对端合入。下方 RC 20、RC 9 候选补丁只供核对旧版本，当前版本不用重复应用。
+
+W-045 的验收页已与 Apple 73 合并。[Android 连 Windows](handy-device-check.html#apple73-androidpc-rc21)、[Android 连 Mac](handy-device-check.html#apple73-androidmac-rc21)、[iPad 连 Windows](handy-device-check.html#apple73-padpc-rc21) 和 [Windows 连 Mac](handy-device-check.html#apple73-pcmac-rc21) 使用明确版本。72、73 原有无后缀链接保留原组合。只按实际端点区分结果。
+
+Apple 本机从固定提交 `99c65b4` 的 Android 补丁提取输入、手势和气泡源码。与 A-041 第三版的 5 个相关源文件逐一核对一致。使用 SDK 35 编译拖拽组件，以测试资源包提供同版设计参数。在 Robolectric 的 API 21、28、34、35 上执行对端的 [DragBadgeUiTest](https://github.com/CroissanTTs/handy/blob/99c65b4a2a214eabb31aeab21d8fceafb2528fb5/tests/android/tablet/DragBadgeUiTest.java)，共 20 项通过。覆盖独立左键、拖拽锁定交接、失焦、取消、拒绝触感请求。没有实测手机或平板的马达。
+
 ## Apple 73 回归对照
 
 本次沿用 A-038、A-040 和 A-041 的交互及传输约定。Apple 控制端修正定时器偏差累积，Mac 发送端在连续视频中区分横向拖窗和持续滚动。无需增加协议字段。复测时，建议在同一台控制端分别选择自动、30、60 帧/秒，记录同一观察窗的发送帧、解码帧、实际可见帧、最长停顿及总下行。再让编辑器窗口斜移后转向，核对拖拽气泡是否持续、窗口是否停顿。静止后核对文字是否恢复清晰。
 
 [Apple 73 分组数据](../benchmarks/apple-mac-controller-73.json)含 Mac 本地回环与手机、平板模拟器。模拟器呈现图层采样仍不等于真机显示。请把 Android 系统触感和实际可见反馈单列。处于旧版本、测试补丁或已发布版本的结果也请分别注明。
 
-Mac 73 在已验证的连接上拒绝剪贴板时返回 `-8`。请保留当前桌面和配对，不要引导用户重配。未知设备仍未获准访问。可在禁用剪贴板的测试桌面上检查拒绝后鼠标是否仍可用。Windows RC 20 的本机回环步骤见[本机回归结果](../apple-first-release.md#apple-73-的本机回归结果)。
+Mac 73 在已验证的连接上拒绝剪贴板时返回 `-8`。请保留当前桌面和配对，不要引导用户重配。未知设备仍未获准访问。可在禁用剪贴板的测试桌面上检查拒绝后鼠标是否仍可用。Windows RC 20 和 RC 21 的本机回环步骤见[本机回归结果](../apple-first-release.md#apple-73-的本机回归结果)。
 
 ## Apple 72 开发对接
 

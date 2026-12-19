@@ -529,7 +529,7 @@ async function run(){
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
   assert.equal(await page.inputValue("#build"),"73")
-  assert.equal(await page.inputValue("#suite"),"rc20")
+  assert.equal(await page.inputValue("#suite"),"rc21")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
@@ -537,6 +537,84 @@ async function run(){
       document.getElementById('route').value===route,[build,route],{timeout:1400})
   }
   const row57=id=>page.locator('[data-id="'+id+'"]')
+  // Apple 72 and 73 both circulated with the earlier, unsuffixed RC 20 links.
+  // A changing build selector must only split records if an endpoint changed.
+  const size21=page.viewportSize()
+  for(const build of ['72','73']){
+    await page.selectOption('#build',build)
+    assert.equal(await page.inputValue('#suite'),'rc21')
+    const keys=new Set()
+    for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
+      await page.selectOption('#route',route)
+      assert(page.url().endsWith('#apple'+build+'-'+route+'-rc21'))
+      const android=route.startsWith('android'), windows=route.includes('pc')
+      const [key,label,ids]=await page.evaluate(id=>[storeKey(id),version(id),
+        Array.from(document.querySelectorAll('#list [data-id]'),node=>node.dataset.id)],route)
+      assert.equal(new Set(ids).size,ids.length)
+      assert.equal(label.includes('Android 0.15 RC 10'),android)
+      assert.equal(label.includes('Windows 0.15 RC 21'),windows)
+      assert.equal(key.includes('w21a10'),android||windows)
+      if(!android&&!windows)assert.equal(key,'handy-check-'+build)
+      keys.add(key)
+      for(const id of ['androidRail21','androidDrag21','androidKeys21'])assert.equal(ids.includes(id),android)
+      for(const id of ['restore21','picture21'])assert.equal(ids.includes(id),android||route==='pcmac')
+      assert.equal(ids.includes('winLogin21'),windows)
+      assert.equal(ids.includes('window73'),build==='73'&&['phone','pad','pcmac','androidmac'].includes(route))
+      if(android) {
+        const bubble=await row57('androidDrag21').innerText()
+        assert(bubble.includes('一次')&&bubble.includes('无马达')&&bubble.includes('失焦'))
+        assert(!(await row57('hold').innerText()).includes('候选补丁'))
+      }
+      for(const [width,height] of [[390,844],[844,390],[1024,768]]){
+        await page.setViewportSize({width,height})
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'RC 21 '+build+' '+route+' '+width)
+      }
+    }
+    assert.equal(keys.size,7)
+    assert(await page.evaluate(()=>current("phone")!==current("pad")))
+  }
+  await page.setViewportSize(size21)
+  await page.selectOption('#route','androidpc')
+  await choose('androidDrag21','pass')
+  await page.reload()
+  assert.equal(await selectedStep('androidDrag21'),'pass')
+  await page.selectOption('#suite','rc20')
+  assert.equal(await row57('androidDrag21').count(),0)
+  assert.equal(await page.evaluate(()=>storeKey('androidpc')),'handy-check-w20a9-androidpc')
+  await choose('frame','issue')
+  for(const build of ['72','73']){
+    await pair(build,'androidpc')
+    await page.reload()
+    assert.equal(await page.inputValue('#suite'),'rc20')
+    assert.equal(await selectedStep('frame'),'issue')
+    await page.selectOption('#suite','rc21')
+    assert.equal(await selectedStep('frame'),'pending')
+    assert.equal(await selectedStep('androidDrag21'),'pass')
+  }
+  await page.selectOption('#build','71')
+  assert.equal(await page.inputValue('#suite'),'rc20')
+  await choose('frame','pending')
+  await page.selectOption('#suite','rc21')
+  assert.equal(await selectedStep('androidDrag21'),'pass')
+  await choose('androidDrag21','pending')
+  await page.selectOption('#route','androidmac')
+  assert.equal(await selectedStep('androidDrag21'),'pending')
+  await choose('androidDrag21','pass')
+  for(const build of ['72','73','72mac71','73mac71']){
+    await page.selectOption('#build',build)
+    await page.reload()
+    assert.equal(await selectedStep('androidDrag21'),build.endsWith('71')?'pass':'pending')
+  }
+  assert.equal(await page.evaluate(()=>storeKey('androidmac')),'handy-check-w21a10-71-androidmac')
+  await choose('androidDrag21','pending')
+  await page.selectOption('#build','73')
+  await page.selectOption('#route','pad')
+  await choose('drag72','pass')
+  await page.selectOption('#suite','rc20')
+  assert.equal(await selectedStep('drag72'),'pass')
+  await choose('drag72','pending')
+  console.log('Windows RC 21 and Android RC 10: 8 routes per build, 48 layouts, scoped results and legacy links')
+
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)

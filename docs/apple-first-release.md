@@ -1,27 +1,34 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 73，Windows 为 0.15 RC 20，Android 为 0.15 RC 9。保留 Android 0.15 RC 2 至 RC 8 和 Windows 0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 73，Windows 为 0.15 RC 21，Android 为 0.15 RC 10。保留 Android 0.15 RC 2 至 RC 9 和 Windows 0.15 RC 20、0.15 RC 19、0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
 ## Apple 72 和 73 的连接与操作
 
-新版改动见[使用说明](apple-prototype.md)。还未升级两端时，可先选[移动 73 连 Mac 71](collaboration/handy-device-check.html#apple73mac71-pad)或[移动 71 连 Mac 73](collaboration/handy-device-check.html#apple71mac73-pad)。不同的控制方向、构建或主机请分开记录。Android 拖拽反馈和 Windows 登录启动另有候选补丁，请记录实际安装的版本，未合入的功能不要标为已通过。
+新版改动见[使用说明](apple-prototype.md)。还未升级两端时，可先选[移动 73 连 Mac 71](collaboration/handy-device-check.html#apple73mac71-pad-rc21)或[移动 71 连 Mac 73](collaboration/handy-device-check.html#apple71mac73-pad-rc21)。不同的控制方向、构建或主机请分开记录。Android RC 10 已合入拖拽提示和系统触感，Windows RC 21 已合入登录启动。请按实际安装版本记录。
 
-73 增加对远程画面刷新率和恢复的检查。也可选择[移动 73 连 Mac 72](collaboration/handy-device-check.html#apple73mac72-pad)与[移动 72 连 Mac 73](collaboration/handy-device-check.html#apple72mac73-pad)。[合成测量](benchmarks/apple-mac-controller-73.json)区分发送、控制端接收和模拟器图层变化。真机需另测全屏视频的总下载、实显帧率与触摸至可见反馈。
+打开[验收页](collaboration/handy-device-check.html)默认选择 Windows RC 21 和 Android RC 10。该组合的链接带有 `-rc21`。72、73 的旧链接没有版本后缀，仍打开 Windows RC 20 和 Android RC 9。更改未参与连接的平台版本不影响记录，例如 Android 连接 Windows 时切换 Apple 构建。更换实际控制端或主机的版本后，结果分开保存。
 
-1. 用 [iPhone 连 Mac](collaboration/handy-device-check.html#apple73-phone)、[iPad 连 Mac](collaboration/handy-device-check.html#apple73-pad)、[iPhone 连 Windows](collaboration/handy-device-check.html#apple73-phonepc) 和 [iPad 连 Windows](collaboration/handy-device-check.html#apple73-padpc) 依次检查。尝试拖动空白测试窗口。鼠标模式先按稳再移动，触控模式直接拖。每次开始只提示一次，停住时气泡还在，松手后消失。长按准备、单击、滚动、缩放和拖动悬浮工具不能误报。再测增加一根手指、失焦、切到另一台电脑和改变桌面尺寸。核对键鼠都已释放。支持触感的手机分别测开、关系统触感。无马达的设备只验气泡。
+73 增加对远程画面刷新率和恢复的检查。也可选择[移动 73 连 Mac 72](collaboration/handy-device-check.html#apple73mac72-pad-rc21)与[移动 72 连 Mac 73](collaboration/handy-device-check.html#apple72mac73-pad-rc21)。[合成测量](benchmarks/apple-mac-controller-73.json)区分发送、控制端接收和模拟器图层变化。真机需另测全屏视频的总下载、实显帧率与触摸至可见反馈。
+
+1. 用 [iPhone 连 Mac](collaboration/handy-device-check.html#apple73-phone-rc21)、[iPad 连 Mac](collaboration/handy-device-check.html#apple73-pad-rc21)、[iPhone 连 Windows](collaboration/handy-device-check.html#apple73-phonepc-rc21) 和 [iPad 连 Windows](collaboration/handy-device-check.html#apple73-padpc-rc21) 依次检查。尝试拖动空白测试窗口。鼠标模式先按稳再移动，触控模式直接拖。每次开始只提示一次，停住时气泡还在，松手后消失。长按准备、单击、滚动、缩放和拖动悬浮工具不能误报。再测增加一根手指、失焦、切到另一台电脑和改变桌面尺寸。核对键鼠都已释放。支持触感的手机分别测开、关系统触感。无马达的设备只验气泡。
 2. 切回远程桌面，等待新画面期间试点测试区，不能向远端发送操作。核对上次的缩放位置和快捷栏。主动断开后重新连接，不能看到前一台电脑的桌面。先在 iPad 复制新的无敏感文字，再切回对应的 Mac 桌面。在 Mac 本机按 ⌘V 应恰好一次。关闭 iPad 自动同步或收回电脑端剪贴板授权，结果应与新的授权范围一致。系统通用剪贴板另测，不记录文字。
-3. 在 [Mac 连 Windows](collaboration/handy-device-check.html#apple73-macpc) 和移动端对同一台电脑选不同分辨率与远程刷新率，检查重开应用、切换目标、仅查看、临时访问、主机本地改动和断开恢复。取消记忆后不再自动请求。控制 Mac 时隐藏分辨率入口。将本地设置、实际主机分辨率、收到的像素数、持续实显帧率分开报告。静帧或 60 帧/秒选项都不能证明视频达到 60 帧/秒。
+3. 在 [Mac 连 Windows](collaboration/handy-device-check.html#apple73-macpc-rc21) 和移动端对同一台电脑选不同分辨率与远程刷新率，检查重开应用、切换目标、仅查看、临时访问、主机本地改动和断开恢复。取消记忆后不再自动请求。控制 Mac 时隐藏分辨率入口。将本地设置、实际主机分辨率、收到的像素数、持续实显帧率分开报告。静帧或 60 帧/秒选项都不能证明视频达到 60 帧/秒。
 4. iPad 横屏核对图标网格、直连入口、诊断和左上工具组。工具组仅吸附上、左、下三边。竖屏和分屏复查。快捷键连续添加两项，编辑一项并左滑删除另一项。先取消，第二轮保存，然后重开验证。Windows 和 Mac 的列表必须独立。
-5. [Windows 连 Mac](collaboration/handy-device-check.html#apple73-pcmac) 与 [Android 连 Mac](collaboration/handy-device-check.html#apple73-androidmac) 复查旧版控制端兼容。Mac 登录项由机主自行开启，另择合适时机验证登录后唯一实例、手动停止接收、关闭开关及系统要求批准的情况。不要为了验证中断其他工作。
+5. [Windows 连 Mac](collaboration/handy-device-check.html#apple73-pcmac-rc21)、[Android 连 Mac](collaboration/handy-device-check.html#apple73-androidmac-rc21) 和 [Android 连 Windows](collaboration/handy-device-check.html#apple73-androidpc-rc21) 按步骤 1、2、3 复查适用场景。Windows 和 Mac 登录项由机主自行开启，另择合适时机验证登录后唯一实例、手动停止接收、关闭开关及系统要求批准的情况。不要为了验证中断其他工作。
 
 ### Apple 73 的本机回归结果
 
+本轮使用 [Windows 0.15 RC 21、Android 0.15 RC 10 源码](https://github.com/CroissanTTs/handy/blob/99c65b4a2a214eabb31aeab21d8fceafb2528fb5/docs/release-0.15.0-rc.21.md)，对应 APK 版本号 49。Apple 73 与 Windows 端固定提交 `99c65b4` 的 68 项 TLS 回环全部通过。Android 的气泡和手势组件在 Robolectric 的 API 21、28、34、35 共 20 项通过，验证应用只请求一次系统触感、拒绝触感时仍保留气泡。马达强度和屏幕实显待真机确认。
+
+另用 Catalyst 离屏运行手机和平板布局，连接同版 Windows 合成端。4 ms 往返与 10000 kbps 下行、180 ms 往返与 1600 kbps 下行两档均只配对一次，分别完成三次桌面与输入连接。鼠标、文本、左右修饰键、Ctrl+C 和 Alt+Tab 均无额外输入。只读模式未创建输入通道。两种布局各核对两次获准粘贴和一次拒绝，只发送两次 Ctrl+V。检查全程使用内存中的测试文字。
+
 Windows 0.15 RC 20 的固定提交 `f8b390f` 与 Apple 在本机进行合成 TLS 回环，68 项分轮通过。首轮通过 64 项，更新配对记录读取次数、文件活动状态检查和键盘能力断言后，其余 4 项通过。另行测试了 6 项本机收发路径和旧版会话回放。旧版控制端的测试发现已配对的 Mac 桌面拒绝剪贴板时会错误地提示重新授权。现对已认证会话返回剪贴板专用错误 `-8`，仍然拒绝读写。复测覆盖拒绝后的桌面操作、已保存配对及双方授权。
 
-以下命令在独立的临时目录中解出已核对的 Windows 源码，只把软件编解码和像素转换的工作线程数限制为 1。仅用于功能兼容检查，不能据此推算 Windows 设备的性能。模拟器、真实桌面和局域网测试另行记录。
+以下命令逐条执行。脚本在独立的临时目录中解出已核对的 Windows 源码，把软件视频和像素转换的工作线程数限制为 1。第二条命令复用同一次编译依次运行连接和粘贴检查。复查旧版时将版本参数改为 `--rc15-20`。这些命令仅用于功能兼容检查，不能据此推算 Windows 设备的性能。模拟器、真实桌面和局域网测试另行记录。
 
 ```sh
-nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-20 --low-load-interop
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-21 --low-load-interop
+nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15-link --rc15-21 --low-load-interop
 ```
 
 以下是 Mac 以 1920 × 1080 合成画面发送到 26.5 模拟器的单次样本。画面策略为自动，主机编码设置 4096 kbps，链路附加 4 ms 往返和 10 Mbps 下行。稳定窗口为首个媒体包写出后第 2 至 18 秒。下行按全部连接的 TLS 数据统计，每 KB 为 1000 字节。峰值为包含启动阶段的最高连续一秒下载量。
