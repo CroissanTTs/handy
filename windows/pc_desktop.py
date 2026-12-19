@@ -23,7 +23,7 @@ MEDIA_PONG_INTERVAL = 3.0
 INPUT_FENCE_TIMEOUT = 15.0
 MEDIA_COMMANDS = frozenset(('ack', 'pong', 'video_error', 'stop', 'config', 'display_pause'))
 RETIRE_DECODER = object()
-CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1'))
+CONTROL_FEATURES = frozenset(('input', 'input-v1', 'display-mode', 'viewport', 'clipboard-v1', 'ime-caret-v1', pc_keymap.EXTENDED_MAC))
 
 
 def configuration(strategy='auto', adapt=False, rate=4096):
@@ -120,6 +120,8 @@ class ReceiverFeatures:
         if name == 'display-pause-v1' and self.platform not in ('windows', 'macos'):
             return False
         if not self._request_control and name in CONTROL_FEATURES:
+            return False
+        if name == pc_keymap.EXTENDED_MAC and (self.platform != 'macos' or not self.supports('input')):
             return False
         if self.features is not None:
             return name in self.features
@@ -630,6 +632,9 @@ class Desktop:
                 # named keys supported by this particular destination.
                 if not 1 <= code <= 254 and code not in pc_keymap.key_names(self.receiver.platform):
                     return False
+                if (pc_keymap.canonical(code) in pc_keymap.LEGACY_UNAVAILABLE
+                        and pc_keymap.legacy_mac(self.receiver)):
+                    return False  # Don't send even the modifiers of an unsupported shortcut.
                 if event['down']:
                     if any(pc_keymap.canonical(code) == pc_keymap.canonical(k) for k in held):
                         return False
@@ -735,10 +740,23 @@ class Desktop:
             if self._repair_progress is not None:
                 self._check_repair(time.monotonic())
             batch = []
-            for _ in range(min(32, commands.qsize())):
+            legacy = commands is self.commands and pc_keymap.legacy_mac(self.receiver)
+            for _ in range(commands.qsize()):
+                # A shortcut fallback needs up to four edges. Keep those
+                # together and use the very same held-state as pause/release.
+                if len(batch) >= (29 if legacy else 32):
+                    break
                 event = commands.get(block=False)
-                batch.append(event)
                 kind = event['type']
+                if legacy and kind == 'key':
+                    code = pc_keymap.canonical(event['code'])
+                    if code in pc_keymap.PAD_TEXT:
+                        if event['down']:
+                            batch.extend(pc_keymap.legacy_pad_tap(code, self._held))
+                        continue
+                    if code in pc_keymap.LEGACY_UNAVAILABLE:
+                        continue
+                batch.append(event)
                 if kind == 'display_pause':
                     self._pause_sent = True
                     break  # The pause request must finish this TLS batch.

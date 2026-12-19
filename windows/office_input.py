@@ -149,7 +149,7 @@ class NativeInput:
             flags = 8 | (1 if code & 0x80 else 0) | (0 if down else 2)
             self._emit([self._key(0, code & 0x7f, flags)])
             return
-        extended = code in (*range(0x21,0x29),0x2d,0x2e,0x5b,0x5c,0x6f,0xa3,0xa5)
+        extended = code in (*range(0x21,0x29),0x2c,0x2d,0x2e,0x5b,0x5c,0x5d,0x6f,0x90,0xa3,0xa5)
         self._emit([self._key(code, flags=(0 if down else 0x0002) | (1 if extended else 0))])
 
     def paste_shortcut(self):

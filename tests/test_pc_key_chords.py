@@ -50,8 +50,7 @@ def test_click_selection_is_explicit_and_keeps_precise_sides():
         arg = pc_combo.key_argument(keys, platform)
         assert pc_combo.key_positions(arg, platform, True) == keys
     assert [event['code'] for event in pc_combo.chord('RCMD+SPACE', mac=True)] == [92, 32, 32, 92]
-    with pytest.raises(ValueError):
-        pc_combo.chord('NUM7', mac=True)
+    assert pc_combo.key_positions('NUM7', 'macos') == (0x147,)
     with pytest.raises(ValueError):
         pc_combo.chord('CMD+WIN+P', mac=True)
 
@@ -89,13 +88,14 @@ def test_complete_chords_accepted_by_viewer_queue_only_for_named_physical_keys(t
     from tests.test_pc_multi_windows import pair_of_windows
     _, viewer, _ = pair_of_windows(tmp_path)
     desk = viewer.desktop
-    desk.receiver.platform = platform
+    from windows.pc_desktop import ReceiverFeatures
+    desk.receiver = ReceiverFeatures(dict(platform=platform, capabilities=['input', km.EXTENDED_MAC]))
     for code in km.key_names(platform):
         arg = pc_combo.key_argument((code,), platform)
         batch = pc_combo.chord(arg, mac=platform == 'macos')
         assert desk.send_actions(batch), (arg, code)
         assert desk._take_commands() == list(batch)
-    for invalid in [0x100, 0x1ff, 0x1fa, -1, True] + ([0x14e] if platform=='macos' else []):
+    for invalid in [0x100, 0x1ff, 0x1fa, 0x145, -1, True]:
         assert not desk.send_actions([dict(type='key', code=invalid, down=d) for d in (True,False)])
     assert not desk._take_commands()
 
@@ -179,5 +179,5 @@ def test_windows_picker_includes_full_number_pad_and_num_lock_is_explicit():
     assert pc_combo.key_positions('NUMLOCK', 'windows') == (0x1c5,)
     assert km.canonical(144) == 0x1c5
     assert physical_key(144, 0x145 << 16) == 0x1c5
-    with pytest.raises(ValueError):
-        pc_combo.key_positions('NUMLOCK', 'macos')
+    assert pc_combo.key_positions('NUMLOCK', 'macos') == (0x1c5,)
+    assert pc_keyboard.format_key('NUMLOCK', 'macos') == '数字键盘 Clear'

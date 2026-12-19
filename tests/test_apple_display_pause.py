@@ -153,8 +153,9 @@ def test_apple_59_input_round_trip_happens_before_desktop_confirmation(tmp_path)
     desk.run(configuration('office'))
 
 
-def test_apple_still_and_two_same_size_resets_do_not_replay_controls(tmp_path):
-    """Apple 62 lock wait is a normal picture. Only the receiver knows it is locked."""
+@pytest.mark.parametrize('cover', ['gray', 'black'])
+def test_apple_still_and_two_same_size_resets_do_not_replay_controls(tmp_path, cover):
+    """Both Apple 62's still and 65's silent black frame are ordinary images."""
     import os
     import queue
     import time
@@ -184,8 +185,21 @@ def test_apple_still_and_two_same_size_resets_do_not_replay_controls(tmp_path):
         pending.put(dict(type='ping', **token))
         assert replies.get(timeout=3) == [*prior, dict(type='pong', **token)]
 
-    def paint(take, seq):
-        assert desk.frames.get(timeout=3)[0] == seq
+    soak = os.environ.get('HANDY_PROTECTED_SOAK') == '1' and cover == 'black'
+
+    def idle(take):
+        for _ in range(16):
+            if soak:
+                time.sleep(1)
+            yield b'J', dict(type='ping')
+            assert take() == [dict(type='pong')]
+            echo()
+            assert desk.frames.empty() and not peer.cancelled.is_set()
+
+    def paint(take, seq, background):
+        number, image, *_ = desk.frames.get(timeout=3)
+        assert number == seq
+        assert (image.convert('RGB').getbbox() is None) == (background == 'black')
         assert not desk.presented(seq-1) and desk.presented(seq)
         assert take() == [dict(type='ack', sequence=seq)]
 
@@ -194,34 +208,30 @@ def test_apple_still_and_two_same_size_resets_do_not_replay_controls(tmp_path):
         yield b'J', STATE
         for cycle in range(2):
             seq += 1
-            yield b'F', tiles(seq, 'gray')
-            paint(take, seq)
-            for _ in range(16):
-                if not cycle and os.environ.get('HANDY_PROTECTED_SOAK') == '1':
-                    time.sleep(1)
-                yield b'J', dict(type='ping')
-                assert take() == [dict(type='pong')]
-                echo()
-                assert not peer.cancelled.is_set()
+            yield b'F', tiles(seq, cover)
+            paint(take, seq, cover)
+            yield from idle(take)
             if not cycle:
                 desk.set_foreground(False)
                 assert take() == [PAUSE]
                 seq += 1
-                yield b'F', tiles(seq, 'gray')  # frame already in flight
+                yield b'F', tiles(seq, cover)  # frame already in flight
                 yield b'J', PAUSED
                 desk.send(KEY)
                 echo()
                 assert desk.frames.empty() and not take()
+                yield from idle(take)
                 desk.set_foreground(True)
                 assert take() == [RESUME]
                 echo(fence='81C0876C-836F-4C20-AC21-31FE704BB0B1')
                 yield b'J', RESUMED
                 yield b'J', STATE
                 seq += 1
-                yield b'F', tiles(seq, 'gray')
+                yield b'F', tiles(seq, cover)
                 desk.send(KEY)
+                assert not desk.send_actions((KEY, dict(KEY, down=False)))
                 echo()
-                paint(take, seq)
+                paint(take, seq, cover)
             # The receiving Mac drops this probe before accepting the fresh base.
             # Check that it is before the fence and never appears afterwards.
             discarded = dict(type='text', text='discard')
@@ -230,7 +240,7 @@ def test_apple_still_and_two_same_size_resets_do_not_replay_controls(tmp_path):
             yield b'J', STATE
             seq += 1
             yield b'F', tiles(seq, 'navy')
-            paint(take, seq)
+            paint(take, seq, 'navy')
             after = dict(type='text', text=f'after-{cycle}')
             desk.send(after)
             echo(after)

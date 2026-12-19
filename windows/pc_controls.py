@@ -22,11 +22,37 @@ def fallback_vk(event):
     return _TK_SIDES.get((event.keycode, getattr(event, 'keysym', None)), event.keycode)
 
 
+_TK_PAD = {
+    **{'KP_' + str(i): 96+i for i in range(10)},
+    'KP_Multiply': 106, 'KP_Add': 107, 'KP_Subtract': 109, 'KP_Decimal': 110, 'KP_Divide': 111,
+}
+_TK_NAVIGATION = {
+    'KP_End': (35, 0x4f), 'KP_Down': (40, 0x50), 'KP_Next': (34, 0x51), 'KP_Page_Down': (34, 0x51),
+    'KP_Left': (37, 0x4b), 'KP_Begin': (12, 0x4c), 'KP_Right': (39, 0x4d), 'KP_Home': (36, 0x47),
+    'KP_Up': (38, 0x48), 'KP_Prior': (33, 0x49), 'KP_Page_Up': (33, 0x49),
+    'KP_Insert': (45, 0x52), 'KP_Delete': (46, 0x53),
+}
+
+
+def fallback_key_data(event):
+    name = getattr(event, 'keysym', '')
+    if name == 'KP_Enter':
+        return 13, 0x11c << 16
+    if name in _TK_NAVIGATION:
+        vk, scan = _TK_NAVIGATION[name]
+        return vk, scan << 16
+    return _TK_PAD.get(name, fallback_vk(event)), 0
+
+
 def physical_key(vk, params):
     scan = (params >> 16) & 255
     extended = bool(params & (1 << 24))
     if vk in (*km.SYSTEM, 0x13, 0x2c):
         return vk  # Command is VK 91/92 even when Win32 provides an E0 scan.
+    if vk in km.PAD_VIRTUAL or vk in (20, 93, 144, 145):
+        return km.canonical(vk)  # Explicit keypad VKs win over absent or incorrect E0.
+    if vk == 13 and extended and scan in (0, 0x1c):
+        return 0x19c
     if vk in range(160, 166):
         return km.canonical(vk)  # Explicit sides also work without an E0 bit.
     if vk == 16 and scan in (0x2a, 0x36):
@@ -34,7 +60,7 @@ def physical_key(vk, params):
     if not 1 <= scan < 127:
         if extended and vk in (17, 18):
             return km.RIGHT_CTRL if vk == 17 else km.RIGHT_ALT
-        return vk
+        return km.canonical(vk) if vk in km.OEM_VIRTUAL or vk == 45 else vk
     return 0x100 | (0x80 if extended else 0) | scan
 
 
@@ -101,14 +127,14 @@ class Controls:
 
     def _source_key(self, vk, params):
         code = physical_key(vk, params)
-        if self.platform == 'macos' and 37 <= vk <= 40 and code not in self.mapping:
-            # Some Windows input sources omit E0 on navigation keys. Sending the
-            # bare scan would turn Left/Right into unmapped keypad 4/6 on Mac.
-            # Normalize both edges before tracking holds. Leave real VK_NUMPADn
-            # and deliberately assigned keypad positions alone.
-            arrow = km.canonical(vk)
-            if code == (arrow & ~0x80):
-                return arrow
+        if self.platform == 'macos' and code not in self.mapping:
+            # With Num Lock off, Windows reports the navigation VK plus a
+            # non-E0 keypad scan. An explicit mapping for that pad key wins.
+            if vk in km.NAVIGATION and code == (km.canonical(vk) & ~0x80):
+                return km.canonical(vk)
+            if vk == 12 and code in (12, 0x14c):
+                return 0x1c5  # VK_CLEAR on keypad 5.
+
         return code
 
     def wire_code(self, vk, params):
@@ -151,7 +177,14 @@ class Controls:
     def key(self, vk, params, down, *, with_system=False):
         if not self.accepts(vk):
             return
-        source = km.canonical(self._source_key(vk, params))
+        # Keep the physical source independent of Num Lock and the target
+        # chosen on key-down. A later key-up can carry a different VK.
+        source = km.canonical(physical_key(vk, params))
+        if (source not in self._pressed and vk in km.NAVIGATION and self.platform == 'macos'
+                and (not down or params & (1 << 30))):
+            other = source ^ 0x80  # Remote keyboards sometimes lose E0 on one edge.
+            if other in self._pressed and self._pressed[other][1] == vk:
+                source = other
         if not down:
             if source not in self._pressed:
                 return
@@ -166,7 +199,7 @@ class Controls:
         if source in self._pressed:
             code, _ = self._pressed[source]
             if (source in km.MODIFIERS or km.canonical(code) in km.MODIFIERS
-                    or vk in (20, 144, 145)
+                    or vk in (20, 144, 145) or km.canonical(code) in (0x13a, 0x146, 0x1c5)
                     or sum(k == code for k, _ in self._pressed.values()) > 1):
                 return
             self.send(dict(type='key', code=code, down=False))

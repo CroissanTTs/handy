@@ -3,7 +3,7 @@ import queue
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from windows import pc_combo, pc_keyboard, voice_input, visuals as v
+from windows import pc_combo, pc_keyboard, pc_keymap as km, voice_input, visuals as v
 from windows.look_editor import tool
 from windows.host_ui import DARK, LINE, TINT
 from windows.pc_ui import (BG, CARD, MINT, MUTED, TEXT, _section, _theme, button,
@@ -165,6 +165,7 @@ class Actions:
             self.next_group.state(['!disabled' if self.start+9 < len(rows) else 'disabled'])
         for i, (name, source) in enumerate(rows[self.start:self.start+9]):
             try:
+                self.compile_recipe(source)
                 shortcut = pc_keyboard.format_key(pc_combo.single_key(source), platform, self.shortcut.get())
             except ValueError:
                 shortcut = None
@@ -367,8 +368,15 @@ class Actions:
         self.argument.selection_range(0,'end')
 
     def compile_recipe(self, source):
-        return pc_combo.compile_steps(source, mac=self.viewer.desktop.receiver.platform == 'macos',
-                                      map_ctrl=self.shortcut.get())
+        receiver = self.viewer.desktop.receiver
+        steps = pc_combo.compile_steps(source, mac=receiver.platform == 'macos', map_ctrl=self.shortcut.get())
+        if km.legacy_mac(receiver):
+            for step in steps:
+                for event in step.events:
+                    if event['type'] == 'key' and km.canonical(event['code']) in km.LEGACY_UNAVAILABLE:
+                        name = km.key_names('windows')[km.canonical(event['code'])]
+                        raise ValueError(f'当前 Mac 版本不支持 {name}，请更新 Mac 或更换按键')
+        return steps
 
     def append(self):
         before=self.source.get('1.0','end-1c')

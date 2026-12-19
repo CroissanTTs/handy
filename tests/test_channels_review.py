@@ -77,7 +77,7 @@ def test_favorites_preserve_control_and_mapped_command_with_target_preflight(tmp
     assert tools.favorites.read() == saved
 
 
-@pytest.mark.parametrize('invalid', ['key CTRL+CTRL+S', 'key CTRL+CONTROL+S\nkey INSERT',
+@pytest.mark.parametrize('invalid', ['key CTRL+CTRL+S', 'key CTRL+CMD+S\nkey F13',
                                      'key CTRL+CONTROL+S\nkey CTRL+CMD+X'])
 def test_no_favorite_may_mix_incompatible_mappings(tmp_path, invalid):
     favorites = pc_combo.Favorites(tmp_path)

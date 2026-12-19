@@ -66,6 +66,17 @@ def run(scale=1, render=lambda *_: None):
             assert not d.selected
             d.switch('macos')
             d.window.update()
+            assert len(d.keyboard.bounds) == 104
+            for code in km.key_names('macos'):
+                select(d, code)
+                assert d.selected == (code,), code
+                d.clear_button.invoke()
+                assert not d.selected
+            select(d, km.RIGHT_ALT)
+            select(d, 0x14e)
+            assert d.selected == (km.RIGHT_ALT, 0x14e)
+            render(d.window, 'keyboard-numplus')
+            d.clear_button.invoke()
             d.name.delete(0, 'end')
             d.name.insert(0, '聚焦搜索')
             select(d, 0x139)
@@ -211,7 +222,7 @@ def session(scale=1, render=lambda *_: None):
             root.destroy()
 
 
-def native_arrows():
+def native_arrows(*, keypad=False):
     """Send messages only to our isolated synthetic window, never to the OS input queue."""
     import ctypes
     from tests.test_pc_physical_keys import canvas
@@ -250,8 +261,24 @@ def native_arrows():
                             assert not view.controls.keys
                             messages += len(wire)
                             wire.clear()
-            bridge.enabled = False
             assert messages == 128 and view.events.empty()
+            if keypad:
+                from tests.test_pc_keyboard_104 import KEYPAD, NAV
+                for vk, code, *_ in KEYPAD + [(144, 0x1c5), (13, 0x19c), (13, 0x11c), (191, 0x135)]:
+                    scan = (code & 127) | (0x100 if code & 128 else 0)
+                    key(vk, scan, True)
+                    key(vk, scan, False)
+                    assert wire == [(code, True), (code, False)]
+                    messages += len(wire)
+                    wire.clear()
+                for vk, scan, target in NAV:
+                    key(vk, scan & 127, True)
+                    key(vk, scan & 127, False)
+                    assert wire == [(target, True), (target, False)]
+                    messages += len(wire)
+                    wire.clear()
+                assert messages == 188 and not view.controls.keys and view.events.empty()
+            bridge.enabled = False
             return messages
         finally:
             if bridge:

@@ -1,0 +1,532 @@
+diff --git a/AppleApp/Handy/MacKeyboard.swift b/AppleApp/Handy/MacKeyboard.swift
+--- a/AppleApp/Handy/MacKeyboard.swift
++++ b/AppleApp/Handy/MacKeyboard.swift
+@@ -156,19 +156,30 @@
+         // They belong to this edge only, never to held modifiers or the pointer.
+         if let key, (123...126).contains(key) {
+             raw |= CGEventFlags.maskNumericPad.rawValue | CGEventFlags.maskSecondaryFn.rawValue
++        } else if let key, PCKeys.keypad.contains(key) {
++            raw |= CGEventFlags.maskNumericPad.rawValue
+         }
+         return CGEventFlags(rawValue: raw)
+     }
+ 
+     static func remoteKeyEvent(_ transition: MacKeyState.Transition) -> CGEvent? {
+-        let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
+-        event?.flags = remoteFlags(transition.modifiers, key: transition.key)
++        guard transition.key != 57,
++              let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
++        else { return nil }
++        var flags = remoteFlags(transition.modifiers, key: transition.key)
++        if transition.capsLock { flags.insert(.maskAlphaShift) }
++        event.flags = flags
+         return event
+     }
+ 
+     override func flagsChanged(with event: NSEvent) {
+         guard belongsHere(event) else { return }
+         guard focused else { return super.flagsChanged(with: event) }
++        if event.keyCode == 57 {
++            commandTap = nil
++            keyboard.capsChanged(event.modifierFlags.contains(.capsLock)).forEach(send)
++            return
++        }
+         guard let (family, side, other) = Self.modifiers[event.keyCode] else { return }
+         let flags = event.modifierFlags
+         let hasSides = flags.rawValue & UInt(side | other) != 0
+@@ -391,6 +402,15 @@
+     override func flagsChanged(with event: NSEvent) {
+         guard belongsHere(event) else { return }
+         guard focused else { return super.flagsChanged(with: event) }
++        if event.keyCode == 57 {
++            commandTap = nil
++            // Local composition keeps Caps Lock for its own input source.
++            let forward = !hasMarkedText() && (physical || routing.nextKey || keyboard.layout[57] != 57)
++            let taps = keyboard.capsChanged(event.modifierFlags.contains(.capsLock), forward: forward)
++            if routing.nextKey && !taps.isEmpty { routing.reset(); updateHint() }
++            taps.forEach(send)
++            return
++        }
+         guard let (family, side, other) = MacKeyboardButton.modifiers[event.keyCode] else { return }
+         let flags = event.modifierFlags
+         let sides = flags.rawValue & UInt(side | other)
+@@ -428,7 +448,11 @@
+     private func route(_ event: NSEvent) -> PCCanvasKeyboard.Action {
+         let flags = MacKeyboardButton.routingFlags(event)
+         let previous = routing.nextKey
+-        let action = routing.route(event.keyCode, flags: flags, physical: physical,
++        // Only explicit layout overrides bypass local text conversion. The
++        // marked IME, reserved shortcuts and the one-key toggle retain priority.
++        let mapped = keyboard.layout[event.keyCode] != event.keyCode
++            && !hasMarkedText() && !flags.contains(.command)
++        let action = routing.route(event.keyCode, flags: flags, physical: physical || mapped,
+                                    marked: hasMarkedText(), repeating: event.isARepeat,
+                                    held: keyboard.holds(event.keyCode))
+         if previous != routing.nextKey { updateHint() }
+diff --git a/AppleApp/Handy/PhysicalKeyEditor.swift b/AppleApp/Handy/PhysicalKeyEditor.swift
+--- a/AppleApp/Handy/PhysicalKeyEditor.swift
++++ b/AppleApp/Handy/PhysicalKeyEditor.swift
+@@ -32,9 +32,10 @@
+         ("修饰键", PCKeyLayout.modifiers),
+         ("字母", (65...90).compactMap(PCKeys.macKey)),
+         ("数字", (48...57).compactMap(PCKeys.macKey)),
+-        ("编辑与导航", [36, 76, 49, 48, 51, 117, 53, 115, 119, 116, 121, 123, 124, 125, 126]),
++        ("小键盘", PCKeys.keypad),
++        ("编辑与导航", [36, 49, 48, 51, 117, 53, 115, 119, 116, 121, 123, 124, 125, 126, 114, 110, 57]),
+         ("标点", [50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44]),
+-        ("功能键", (112...123).compactMap(PCKeys.macKey))
++        ("功能键", (112...123).compactMap(PCKeys.macKey) + [105, 107, 113])
+     ]
+ 
+     static func name(_ key: UInt16, windows: Bool) -> String {
+@@ -46,6 +47,12 @@
+         if let name = modifiers[key] { return name }
+         let named: [UInt16: String] = [
+             36: "Enter", 76: "数字键盘 Enter", 49: "空格", 48: "Tab", 51: "退格", 117: "Delete",
++            57: "Caps Lock", 71: windows ? "Num Lock" : "数字键盘 Clear",
++            65: "数字键盘 .", 67: "数字键盘 *", 69: "数字键盘 +", 75: "数字键盘 /", 78: "数字键盘 -",
++            82: "数字键盘 0", 83: "数字键盘 1", 84: "数字键盘 2", 85: "数字键盘 3", 86: "数字键盘 4",
++            87: "数字键盘 5", 88: "数字键盘 6", 89: "数字键盘 7", 91: "数字键盘 8", 92: "数字键盘 9",
++            105: windows ? "Print Screen" : "F13", 107: windows ? "Scroll Lock" : "F14",
++            110: "菜单键", 113: windows ? "Pause" : "F15", 114: windows ? "Insert" : "Help",
+             53: "Esc", 115: "Home", 119: "End", 116: "Page Up", 121: "Page Down",
+             123: "←", 124: "→", 125: "↓", 126: "↑", 50: "`", 27: "-", 24: "=", 33: "[", 30: "]",
+             42: "\\", 41: ";", 39: "'", 43: ",", 47: ".", 44: "/"
+diff --git a/AppleApp/Handy/ShortcutButtons.swift b/AppleApp/Handy/ShortcutButtons.swift
+--- a/AppleApp/Handy/ShortcutButtons.swift
++++ b/AppleApp/Handy/ShortcutButtons.swift
+@@ -95,7 +95,7 @@
+ 
+ /// There is deliberately no session or input callback in the editor.
+ struct ShortcutButtonEditor: View {
+-    private enum Page: String, CaseIterable { case navigation = "常用", letters = "字母", numbers = "数字符号", functions = "功能键" }
++    private enum Page: String, CaseIterable { case navigation = "常用", letters = "字母", numbers = "数字", pad = "小键盘", functions = "功能" }
+     @Environment(\.dismiss) private var dismiss
+     @Environment(\.colorScheme) private var scheme
+     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+@@ -202,21 +202,23 @@
+ 
+     private func ordinary(_ page: Page) -> [UInt16] {
+         switch page {
+-        case .navigation: return [123, 126, 125, 124, 49, 48, 36, 53, 51, 117, 115, 119, 116, 121, 76]
++        case .navigation: return [123, 126, 125, 124, 49, 48, 36, 53, 51, 117, 115, 119, 116, 121, 114, 110, 57]
++        case .pad: return PCKeys.keypad
+         case .letters: return (65...90).compactMap(PCKeys.macKey)
+         case .numbers: return (48...57).compactMap(PCKeys.macKey) + [50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44]
+-        case .functions: return (112...123).compactMap(PCKeys.macKey)
++        case .functions: return (112...123).compactMap(PCKeys.macKey) + [105, 107, 113]
+         }
+     }
+ 
+     private func grid(_ keys: [UInt16], fourAcross: Bool = false) -> some View {
+-        let columns = fourAcross ? Array(repeating: GridItem(.flexible(minimum: 44), spacing: 6), count: 4)
+-                                : [GridItem(.adaptive(minimum: page == .navigation ? 92 : 44), spacing: 6)]
++        let columns = (fourAcross || page == .pad) ? Array(repeating: GridItem(.flexible(minimum: 44), spacing: 6), count: 4)
++                                : [GridItem(.adaptive(minimum: page == .navigation || page == .functions ? 92 : 44), spacing: 6)]
+         return LazyVGrid(columns: columns, spacing: 6) {
+             ForEach(keys, id: \.self) { key in
+                 let selected = draft.keys.contains(key)
+                 let name = PhysicalKeyEditor.name(key, windows: draft.target == .windows)
+-                let label = name.replacingOccurrences(of: "⌘ Command", with: "⌘ Cmd")
++                let compact = page == .pad ? name.replacingOccurrences(of: "数字键盘 ", with: "") : name
++                let label = compact.replacingOccurrences(of: "⌘ Command", with: "⌘ Cmd")
+                     .replacingOccurrences(of: "⌥ Option", with: "⌥ Opt")
+                     .replacingOccurrences(of: "数字键盘 Enter", with: "小键盘 ↵")
+                 Button {
+diff --git a/docs/protocol/pc-physical-keys-v2.json b/docs/protocol/pc-physical-keys-v2.json
+new file mode 100644
+--- /dev/null
++++ b/docs/protocol/pc-physical-keys-v2.json
+@@ -0,0 +1,25 @@
++{
++  "schema": 2,
++  "capability": "keyboard-104-v1",
++  "columns": ["wire", "mac_keycode"],
++  "positions": [
++    [19,113], [44,105], [91,55], [92,54], [257,53], [258,18],
++    [259,19], [260,20], [261,21], [262,23], [263,22], [264,26],
++    [265,28], [266,25], [267,29], [268,27], [269,24], [270,51],
++    [271,48], [272,12], [273,13], [274,14], [275,15], [276,17],
++    [277,16], [278,32], [279,34], [280,31], [281,35], [282,33],
++    [283,30], [284,36], [285,59], [286,0], [287,1], [288,2],
++    [289,3], [290,5], [291,4], [292,38], [293,40], [294,37],
++    [295,41], [296,39], [297,50], [298,56], [299,42], [300,6],
++    [301,7], [302,8], [303,9], [304,11], [305,45], [306,46],
++    [307,43], [308,47], [309,44], [310,60], [311,67], [312,58],
++    [313,49], [314,57], [315,122], [316,120], [317,99], [318,118],
++    [319,96], [320,97], [321,98], [322,100], [323,101], [324,109],
++    [326,107], [327,89], [328,91], [329,92], [330,78], [331,86],
++    [332,87], [333,88], [334,69], [335,83], [336,84], [337,85],
++    [338,82], [339,65], [343,103], [344,111], [412,76], [413,62],
++    [437,75], [440,61], [453,71], [455,115], [456,126], [457,116],
++    [459,123], [461,124], [463,119], [464,125], [465,121], [466,114],
++    [467,117], [477,110]
++  ]
++}
+diff --git a/ipad/Sources/OfficeDisplayCore/ActionRecipe.swift b/ipad/Sources/OfficeDisplayCore/ActionRecipe.swift
+--- a/ipad/Sources/OfficeDisplayCore/ActionRecipe.swift
++++ b/ipad/Sources/OfficeDisplayCore/ActionRecipe.swift
+@@ -37,7 +37,7 @@
+             case .invalidLine(let line): return "请检查第 \(line) 行的按键、文字或等待毫秒数"
+             case .tooMany: return "最多保存 48 组操作"
+             case .textOnly: return "纯文字模式不接受按键，请切换到控制模式"
+-            case .unsupportedInsert: return "Mac 不支持 Insert 键，请先修改组合操作"
++            case .unsupportedInsert: return "此接收端尚未支持 Insert / Help"
+             case .invalidText: return "文字为空或包含不支持的控制字符"
+             case .textTooLong: return "文字超过 16 KiB，请分段发送"
+             case .largePacket(let line):
+@@ -47,12 +47,24 @@
+         }
+     }
+ 
++    // Preserve destination-specific labels in saved shortcuts. In particular
++    // a Mac F13 button must not turn into a screenshot on a Windows peer.
++    private static let macOnly = ["HELP":0x1d2, "CLEAR":0x1c5, "F13":44, "F14":0x146, "F15":19]
+     private static let keys: [String:Int] = {
+         var all = ["SHIFT":16,"CTRL":17,"CONTROL":17,"ALT":18,"OPTION":18,
+                    "META":91,"WIN":91,"CMD":91,"COMMAND":91,
+                    "LEFT":37,"UP":38,"RIGHT":39,"DOWN":40,"ENTER":13,"ESC":27,
+                    "TAB":9,"SPACE":32,"BACKSPACE":8,"DELETE":46,"HOME":36,"END":35,
+-                   "PAGEUP":33,"PAGEDOWN":34,"INSERT":45]
++                   "PAGEUP":33,"PAGEDOWN":34,"INSERT":45,
++                   "RCTRL":0x19d, "RSHIFT":0x136, "RALT":0x1b8, "ROPTION":0x1b8, "RWIN":92, "RCMD":92,
++                   "GRAVE":0x129, "MINUS":0x10c, "EQUAL":0x10d, "LBRACKET":0x11a, "RBRACKET":0x11b,
++                   "BACKSLASH":0x12b, "SEMICOLON":0x127, "QUOTE":0x128, "COMMA":0x133,
++                   "DOT":0x134, "SLASH":0x135, "CAPSLOCK":0x13a, "MENU":0x1dd, "SCROLLLOCK":0x146,
++                   "PAUSE":19, "PRINTSCREEN":44, "NUMLOCK":0x1c5, "NUMENTER":0x19c, "NUMDIV":0x1b5,
++                   "NUMMUL":0x137, "NUMMINUS":0x14a, "NUMPLUS":0x14e, "NUMDOT":0x153]
++        for (index, code) in [0x152, 0x14f, 0x150, 0x151, 0x14b, 0x14c, 0x14d, 0x147, 0x148, 0x149].enumerated() {
++            all["NUM\(index)"] = code
++        }
+         for char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" {
+             all[String(char)] = char.asciiValue.map(Int.init)
+         }
+@@ -98,15 +110,18 @@
+                 let parts = value.trimmingCharacters(in: .whitespaces).uppercased().components(separatedBy: "+")
+                 guard (1...5).contains(parts.count) else { throw Failure.invalidKey }
+                 let codes = try parts.map { part -> Int in
+-                    guard let code = Self.keys[part] else { throw Failure.invalidKey }
++                    guard let code = Self.keys[part] ?? (mac ? Self.macOnly[part] : nil)
++                    else { throw Failure.invalidKey }
+                     // CTRL follows the target. CONTROL is a literal Control even on macOS.
+                     let wire = mac && part == "CTRL" ? 91 : code
+-                    if mac && wire == 45 { throw Failure.unsupportedInsert }
+                     guard !mac || PCKeys.macKey(wire) != nil else { throw Failure.invalidKey }
+                     return wire
+                 }
+                 guard Set(codes).count == codes.count else { throw Failure.duplicateKey }
+-                guard codes.dropLast().allSatisfy({ [16,17,18,91].contains($0) }) else { throw Failure.invalidKey }
++                guard codes.dropLast().allSatisfy({ code in
++                    guard let key = PCKeys.macKey(code) else { return false }
++                    return PCKeyLayout.modifiers.contains(key)
++                }) else { throw Failure.invalidKey }
+                 steps.append(.input(PCKeys.chord(codes)))
+             case "wait", "等待":
+                 guard (1...5).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }),
+@@ -133,6 +148,7 @@
+         // a single mapping, including CTRL as Command on a Mac.
+         do { _ = try steps(mac: false) }
+         catch Failure.duplicateKey { _ = try steps(mac: true) }
++        catch Failure.invalidKey { _ = try steps(mac: true) }
+         var revised = current
+         if let index = revised.firstIndex(where: { $0.label == label }) {
+             revised[index] = self
+diff --git a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+--- a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
++++ b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+@@ -1341,6 +1341,7 @@
+         if allowInput && (!split.enabled || split.control) {
+             result.append("input")
+             if split.enabled { result.append("input-v1") }
++            if stage == .stream { result.append(PCKeys.fullCapability) }
+             if stage == .stream && clipboard {
+                 result.append(contentsOf: ["clipboard-v1", "clipboard-runs-v1"])
+                 if clipboardCopy { result.append("clipboard-copy-v1") }
+diff --git a/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift b/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift
+--- a/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCHardwareKeyboard.swift
+@@ -38,9 +38,15 @@
+         case 0x27: code = 48
+         case 0x28...0x31: code = [13, 27, 8, 9, 32, 0x10c, 0x10d, 0x11a, 0x11b, 0x12b][usage - 0x28]
+         case 0x33...0x38: code = [0x127, 0x128, 0x129, 0x133, 0x134, 0x135][usage - 0x33]
++        case 0x39: code = 0x13a
+         case 0x3a...0x45: code = 112 + usage - 0x3a
++        case 0x46...0x49: code = [44, 0x146, 19, 0x1d2][usage - 0x46]
+         case 0x4a...0x52: code = [36, 33, 46, 35, 34, 39, 37, 40, 38][usage - 0x4a]
+-        case 0x58: code = 0x19c
++        case 0x53...0x58: code = [0x1c5, 0x1b5, 0x137, 0x14a, 0x14e, 0x19c][usage - 0x53]
++        case 0x59...0x63:
++            code = [0x14f, 0x150, 0x151, 0x14b, 0x14c, 0x14d, 0x147, 0x148, 0x149,
++                    0x152, 0x153][usage - 0x59]
++        case 0x65: code = 0x1dd
+         default: return nil
+         }
+         return PCKeys.macKey(code)
+diff --git a/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift b/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift
+--- a/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift
+@@ -54,6 +54,17 @@
+     public let command: Command
+     public let layout: PCKeyLayout
+     private var pressed: [(key: UInt16, code: Int)] = []
++    private var lastCapsFlag: Bool?
++
++    /// AppKit reports the toggle as a flag. Some keyboards repeat the
++    /// same flag at release. Emit one complete tap per observed change.
++    public mutating func capsChanged(_ active: Bool, forward: Bool = true) -> [PCInput] {
++        guard lastCapsFlag != active else { return [] }
++        lastCapsFlag = active
++        guard forward, !holds(57) else { return [] }
++        let events = change(57, down: true)
++        return events + change(57, down: false)
++    }
+ 
+     public init(command: Command = .system, layout: PCKeyLayout = PCKeyLayout()) {
+         self.command = command
+@@ -93,6 +104,7 @@
+             if down {
+                 // Both receivers suppress duplicate downs. Repeat a key without cycling its modifiers.
+                 guard isRepeat, !PCKeyLayout.modifiers.contains(layout[key]),
++                      ![57, 71, 107].contains(layout[key]),
+                       !pressed.contains(where: { $0.key != key && $0.code == code }) else { return [] }
+                 return [.key(code, false), .key(code, true)]
+             }
+@@ -107,6 +119,7 @@
+     }
+ 
+     public mutating func release() -> [PCInput] {
++        lastCapsFlag = nil
+         var result = [PCInput]()
+         while let key = pressed.last?.key { result += change(key, down: false) }
+         return result
+@@ -119,8 +132,12 @@
+         public let key: UInt16
+         public let down: Bool
+         public let modifiers: Set<UInt16>
+-    }
+-
++        public let capsLock: Bool
++    }
++
++    // A remote Caps Lock affects this keyboard's letter events only.
++    // It never changes the user's HID settings or the source of local input.
++    private var capsLock = false
+     private var pressed = [UInt16]()
+     public init() {}
+ 
+@@ -128,6 +145,7 @@
+ 
+     public mutating func apply(code: Int, down: Bool) -> Transition? {
+         guard let key = PCKeys.macKey(code), pressed.contains(key) != down else { return nil }
++        if key == 57 && down { capsLock.toggle() }
+         if down { pressed.append(key) } else { pressed.removeAll { $0 == key } }
+         return transition(key, down)
+     }
+@@ -135,11 +153,13 @@
+     public mutating func release() -> [Transition] {
+         var result = [Transition]()
+         while let key = pressed.popLast() { result.append(transition(key, false)) }
++        capsLock = false
+         return result
+     }
+ 
+     private func transition(_ key: UInt16, _ down: Bool) -> Transition {
+-        Transition(key: key, down: down, modifiers: modifiers)
++        Transition(key: key, down: down, modifiers: modifiers,
++                   capsLock: capsLock && PCKeys.letter(key) != nil)
+     }
+ }
+ 
+@@ -171,7 +191,8 @@
+         }
+     }
+ 
+-    private static let editing: Set<UInt16> = [36, 48, 51, 53, 76, 115, 116, 117, 119, 121, 123, 124, 125, 126]
++    private static let editing: Set<UInt16> = [36, 48, 51, 53, 71, 76, 105, 107, 110, 113, 114,
++                                               115, 116, 117, 119, 121, 123, 124, 125, 126]
+     public private(set) var nextKey = false
+     public init() {}
+     public mutating func toggle() { nextKey.toggle() }
+diff --git a/ipad/Sources/OfficeDisplayCore/PCKeys.swift b/ipad/Sources/OfficeDisplayCore/PCKeys.swift
+--- a/ipad/Sources/OfficeDisplayCore/PCKeys.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCKeys.swift
+@@ -7,6 +7,9 @@
+         0x1e,0x30,0x2e,0x20,0x12,0x21,0x22,0x23,0x17,0x24,0x25,0x26,0x32,
+         0x31,0x18,0x19,0x10,0x13,0x1f,0x14,0x16,0x2f,0x11,0x2d,0x15,0x2c
+     ]
++    public static let fullCapability = "keyboard-104-v1"
++    // Includes Clear, decimal, four operators and the separate keypad Enter.
++    public static let keypad: [UInt16] = [71, 75, 67, 78, 89, 91, 92, 69, 86, 87, 88, 83, 84, 85, 76, 82, 65]
+     private static let mapping: [Int: UInt16] = {
+         var keys: [Int: UInt16] = [
+             91:55, 92:54, 17:59, 18:58, 16:56, 13:36, 8:51, 9:48, 27:53, 32:49,
+@@ -16,7 +19,18 @@
+             0x1cb:123, 0x1c8:126, 0x1cd:124, 0x1d0:125, 0x1d3:117,
+             0x1c7:115, 0x1cf:119, 0x1c9:116, 0x1d1:121,
+             0x10c:27, 0x10d:24, 0x11a:33, 0x11b:30, 0x127:41, 0x128:39,
+-            0x129:50, 0x12b:42, 0x133:43, 0x134:47, 0x135:44
++            0x129:50, 0x12b:42, 0x133:43, 0x134:47, 0x135:44,
++            // 104-key PC positions. Do not collapse these into the top row.
++            0x152:82, 0x14f:83, 0x150:84, 0x151:85, 0x14b:86, 0x14c:87,
++            0x14d:88, 0x147:89, 0x148:91, 0x149:92, 0x153:65, 0x137:67,
++            0x14e:69, 0x1c5:71, 0x1b5:75, 0x14a:78,
++            0x13a:57, 0x1d2:114, 0x1dd:110, 0x2c:105, 0x146:107, 0x13:113,
++            // Virtual-key aliases for older controllers without make codes.
++            12:71, 20:57, 45:114, 93:110, 96:82, 97:83, 98:84, 99:85, 100:86,
++            101:87, 102:88, 103:89, 104:91, 105:92, 106:67, 107:69, 109:78,
++            110:65, 111:75, 144:71, 145:107,
++            186:41, 187:24, 188:43, 189:27, 190:47, 191:44, 192:50,
++            219:33, 220:42, 221:30, 222:39
+         ]
+         for (i, key) in letters.enumerated() {
+             keys[65 + i] = key
+@@ -52,7 +66,13 @@
+         default: return mapping[wireCode]
+         }
+     }
+-    public static func scanCode(_ macKey: UInt16) -> Int? { scansByKey[macKey] }
++    public static func scanCode(_ macKey: UInt16) -> Int? {
++        // Print Screen and Pause have multi-byte make sequences on Windows.
++        // As with the two Command keys, use the stable VK on the wire.
++        if macKey == 105 { return 44 }
++        if macKey == 113 { return 19 }
++        return scansByKey[macKey]
++    }
+ 
+     static func letter(_ macKey: UInt16) -> Int? {
+         letters.firstIndex(of: macKey).map { 65 + $0 }
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/ActionRecipeTests.swift b/ipad/Tests/OfficeDisplayCoreTests/ActionRecipeTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/ActionRecipeTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/ActionRecipeTests.swift
+@@ -66,7 +66,18 @@
+         let explicit = ActionRecipe(label: "控制", macro: "key CONTROL+CMD+S")
+         XCTAssertEqual(try explicit.steps(mac: true), [.input(PCKeys.chord([17,91,83]))])
+         XCTAssertThrowsError(try ActionRecipe(label: "重复", macro: "key CTRL+CMD+X").steps(mac: true))
+-        XCTAssertThrowsError(try ActionRecipe(label: "不支持", macro: "key INSERT").steps(mac: true))
++        XCTAssertEqual(try ActionRecipe(label: "帮助键", macro: "key INSERT").steps(mac: true),
++                       [.input(PCKeys.chord([45]))])
++        XCTAssertEqual(try ActionRecipe(label: "小键盘", macro: "key RCTRL+NUM7").steps(mac: false),
++                       [.input(PCKeys.chord([0x19d, 0x147]))])
++        XCTAssertEqual(try ActionRecipe(label: "小键盘", macro: "key RCMD+NUMPLUS").steps(mac: true),
++                       [.input(PCKeys.chord([92, 0x14e]))])
++        for (name, code) in [("HELP", 0x1d2), ("CLEAR", 0x1c5), ("F13", 44), ("F14", 0x146), ("F15", 19)] {
++            let recipe = ActionRecipe(label: name, macro: "key RCTRL+" + name)
++            XCTAssertEqual(try recipe.storing(in: []), [recipe])
++            XCTAssertThrowsError(try recipe.steps(mac: false))
++            XCTAssertEqual(try recipe.steps(mac: true), [.input(PCKeys.chord([0x19d, code]))])
++        }
+         XCTAssertEqual(try ActionRecipe(label: "支持", macro: "key INSERT").steps(mac: false),
+                        [.input(PCKeys.chord([45]))])
+     }
+@@ -86,7 +97,7 @@
+         XCTAssertEqual(try stored[0].steps(mac: true).last, .input(PCKeys.chord([91,17,83])))
+         XCTAssertThrowsError(try stored[0].steps(mac: false))
+         XCTAssertThrowsError(try stored[0].steps(mac: true, textOnly: true))
+-        for invalid in ["key CTRL+CTRL+S", "key CTRL+CONTROL+S\nkey INSERT",
++        for invalid in ["key CTRL+CTRL+S", "key CTRL+CONTROL+S\nkey RCTRL+RCTRL+NUM9",
+                         "key CTRL+CONTROL+S\nkey CTRL+CMD+X"] {
+             XCTAssertThrowsError(try ActionRecipe(label: "冲突", macro: invalid).storing(in: stored))
+         }
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift b/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardContractTests.swift
+@@ -40,7 +40,7 @@
+         return doc
+     }
+ 
+-    // Exact copy of the Windows RC 9 position table. Keep this independent
++    // Windows RC 19 extends the original table without changing earlier positions. Keep this independent
+     // of the Swift mapping used by both the controller and receiver.
+     private func positions() throws -> [(wire: Int, key: UInt16)] {
+         struct Table: Decodable {
+@@ -48,10 +48,10 @@
+             let columns: [String]
+             let positions: [[Int]]
+         }
+-        let table = try JSONDecoder().decode(Table.self, from: load("pc-physical-keys-v1.json"))
+-        XCTAssertEqual(table.schema, 1)
++        let table = try JSONDecoder().decode(Table.self, from: load("pc-physical-keys-v2.json"))
++        XCTAssertEqual(table.schema, 2)
+         XCTAssertEqual(table.columns, ["wire", "mac_keycode"])
+-        XCTAssertEqual(table.positions.count, 82)
++        XCTAssertEqual(table.positions.count, 104)
+         let rows = try table.positions.map { row -> (Int, UInt16) in
+             guard row.count == 2 else { throw CocoaError(.fileReadCorruptFile) }
+             return (row[0], try XCTUnwrap(UInt16(exactly: row[1])))
+@@ -86,6 +86,46 @@
+         }
+         XCTAssertEqual(taps.sorted(), rows.map { $0.wire }.sorted())
+         XCTAssertTrue(mobile.release().isEmpty)
++    }
++
++    func testKeypadAndMainRowStayDistinctDuringRemapAndRelease() {
++        var keyboard = PCKeyboard()
++        for (key, code) in [(UInt16(18), 0x102), (83, 0x14f), (36, 0x11c), (76, 0x19c),
++                            (44, 0x135), (75, 0x1b5), (65, 0x153), (69, 0x14e)] {
++            XCTAssertEqual(keyboard.change(key, down: true), [.key(code, true)])
++        }
++        XCTAssertEqual(keyboard.release(), [0x14e, 0x153, 0x1b5, 0x135, 0x19c, 0x11c, 0x14f, 0x102]
++            .map { PCInput.key($0, false) })
++        XCTAssertTrue(keyboard.release().isEmpty)
++        XCTAssertEqual(Set(PCKeys.keypad).count, 17)
++        for (vk, scan) in [(96, 0x152), (97, 0x14f), (105, 0x149), (106, 0x137), (107, 0x14e),
++                           (109, 0x14a), (110, 0x153), (111, 0x1b5), (144, 0x1c5), (45, 0x1d2)] {
++            XCTAssertEqual(PCKeys.macKey(vk), PCKeys.macKey(scan))
++        }
++        var caps = MacKeyState()
++        XCTAssertNotNil(caps.apply(code: 0x13a, down: true))
++        XCTAssertNil(caps.apply(code: 20, down: true))
++        XCTAssertNotNil(caps.apply(code: 20, down: false))
++        XCTAssertEqual(caps.apply(code: 0x11e, down: true)?.capsLock, true)
++        XCTAssertEqual(caps.apply(code: 0x14f, down: true)?.capsLock, false)
++        _ = caps.release()
++        XCTAssertEqual(caps.apply(code: 0x11e, down: true)?.capsLock, false)
++    }
++
++    func testCapsFlagRepeatsLocalCompositionAndMappedTargets() {
++        var keyboard = PCKeyboard()
++        XCTAssertEqual(keyboard.capsChanged(true), PCKeys.chord([0x13a]))
++        XCTAssertTrue(keyboard.capsChanged(true).isEmpty)
++        XCTAssertEqual(keyboard.capsChanged(false), PCKeys.chord([0x13a]))
++        XCTAssertTrue(keyboard.capsChanged(true, forward: false).isEmpty)
++        XCTAssertTrue(keyboard.capsChanged(true).isEmpty)
++        XCTAssertTrue(keyboard.release().isEmpty)
++        XCTAssertEqual(keyboard.capsChanged(true), PCKeys.chord([0x13a]))
++        var layout = PCKeyLayout()
++        layout[57] = 83
++        var mapped = PCKeyboard(layout: layout)
++        XCTAssertEqual(mapped.capsChanged(false), PCKeys.chord([0x14f]))
++        XCTAssertTrue(mapped.release().isEmpty)
+     }
+ 
+     func testEverySourceCanShareAnyPhysicalDestinationAfterSaving() throws {
+diff --git a/scripts/MacEntryCheck.swift b/scripts/MacEntryCheck.swift
+--- a/scripts/MacEntryCheck.swift
++++ b/scripts/MacEntryCheck.swift
+@@ -2202,6 +2202,26 @@
+     }
+ 
+     private static func checkPhysicalKeyEditor() throws {
++        // Construct private Quartz events only. Nothing is posted to the system.
++        var receiver = MacKeyState()
++        for key in PCKeys.keypad {
++            guard let wire = PCKeys.scanCode(key),
++                  let transition = receiver.apply(code: wire, down: true),
++                  let event = MacKeyboardButton.remoteKeyEvent(transition),
++                  event.flags.contains(.maskNumericPad), !event.flags.contains(.maskSecondaryFn),
++                  event.getIntegerValueField(.keyboardEventKeycode) == Int64(key),
++                  let released = receiver.apply(code: wire, down: false),
++                  MacKeyboardButton.remoteKeyEvent(released)?.flags.contains(.maskNumericPad) == true
++            else { throw Failure("Keypad Quartz event flags") }
++        }
++        guard !MacKeyboardButton.remoteFlags([], key: 18).contains(.maskNumericPad),
++              MacKeyboardButton.remoteFlags([], key: 123).contains(.maskSecondaryFn),
++              let lock = receiver.apply(code: 0x13a, down: true),
++              MacKeyboardButton.remoteKeyEvent(lock) == nil,
++              let letter = receiver.apply(code: 0x11e, down: true),
++              MacKeyboardButton.remoteKeyEvent(letter)?.flags.contains(.maskAlphaShift) == true
++        else { throw Failure("Keypad flags leaked to ordinary key or local Caps Lock") }
++        _ = receiver.release()
+         let keys = PhysicalKeyEditor.groups.flatMap { $0.1 }
+         let supported = (UInt16(0)...127).filter(PCKeyLayout.supports)
+         guard Set(keys) == Set(supported), Set(keys).count == keys.count,

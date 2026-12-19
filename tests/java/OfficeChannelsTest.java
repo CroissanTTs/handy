@@ -79,13 +79,17 @@ public final class OfficeChannelsTest {
         void expectPause(boolean value) throws InterruptedException {
             check(take("display_pause").equals(Map.of("type","display_pause","paused",value)),"Pause changed shape");
         }
-        private static byte[] image(String type,int w,int h) throws IOException {
+        private static byte[] image(String type,int w,int h) throws IOException { return image(type,w,h,0); }
+        private static byte[] image(String type,int w,int h,int rgb) throws IOException {
+            java.awt.image.BufferedImage image=new java.awt.image.BufferedImage(w,h,java.awt.image.BufferedImage.TYPE_INT_RGB);
+            if(rgb!=0)for(int y=0;y<h;y++)for(int x=0;x<w;x++)image.setRGB(x,y,rgb);
             java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
-            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(w,h,java.awt.image.BufferedImage.TYPE_INT_RGB),type,out);
+            javax.imageio.ImageIO.write(image,type,out);
             return out.toByteArray();
         }
-        void visual(int number) throws IOException {
-            byte[] jpeg=image("JPEG",32,16);
+        void visual(int number) throws IOException { visual(number,false); }
+        void visual(int number,boolean restored) throws IOException {
+            byte[] jpeg=image("JPEG",32,16,restored?0x2878a0:0);
             packet('V',ByteBuffer.allocate(19+jpeg.length).put((byte)1).put((byte)3).putInt(number)
                     .putShort((short)32).putShort((short)16).putInt(0).put((byte)0).putInt(jpeg.length).put(jpeg).array());
         }
@@ -877,7 +881,16 @@ public final class OfficeChannelsTest {
         side.json("{\"type\":\"ping\",\"fence\":\""+fence+"\"}");
         check(fence.equals(side.take("pong").get("fence")),"Lost input fence");
     }
-    /** Apple 62 sends a normal still frame. The host, not the client, owns the lock. */
+    // The same cadence also checks that no synthetic input is used for keepalive.
+    private static void appleIdle(Wire media, Wire side, Session session) throws Exception {
+        for(int tick=0;tick<32;tick++) {
+            if("1".equals(System.getenv("HANDY_PROTECTED_SOAK")))Thread.sleep(500);
+            media.ping();side.ping();
+        }
+        check(session.displayEvents.isEmpty()&&session.errors.get()==0&&session.opened.get()==2,
+                "Silent still changed display state, failed or redialed");
+    }
+    /** A-032 uses a black JPEG with no cursor, followed by ordinary same-size resets. */
     private static void appleStaticWait(X509Certificate pin,String host) throws Exception {
         Wire media=new Wire(host,532).splitCapable(),side=new Wire(host,533).splitCapable();
         try(Session s=new Session(pin,media,side)) {
@@ -893,20 +906,19 @@ public final class OfficeChannelsTest {
                 check(Long.valueOf(n).equals(media.take("ack").get("sequence")),"Missing Apple still ACK");
                 // Keep the scripted peer cadence shorter than the client's unsolicited
                 // one-second idle pong, so the two independent queues stay drained.
-                for(int tick=0;tick<32;tick++) {
-                    if(cycle==0&&"1".equals(System.getenv("HANDY_PROTECTED_SOAK")))Thread.sleep(500);
-                    media.ping();side.ping();
-                }
-                check(s.errors.get()==0&&s.opened.get()==2,"Still image lost a socket");
+                appleIdle(media,side,s);
                 if(cycle==0) {
                     check(c.setDisplayPaused(true),"Pause Apple wait");media.expectPause(true);
                     media.visual(++n); // Already in flight. The sender must stop before its pause receipt.
                     media.paused(true);s.event("true:"+c.displayEpoch());
-                    c.sendUtf8Text("background");media.ping();side.ping();
+                    c.sendUtf8Text("background");
+                    appleIdle(media,side,s);
+                    check(!c.isInputChannelReady(),"Background cover restored input");
                     check(c.setDisplayPaused(false),"Resume Apple wait");media.expectPause(false);
                     resumeFence(side);media.paused(false);s.event("false:"+c.displayEpoch());
                     media.state(true,32,16);media.visual(++n);s.event("frame:"+n);
                     c.sendUtf8Text("before paint");side.ping();
+                    check(!c.isInputChannelReady(),"Cover input enabled before fresh paint");
                     c.acknowledgeFrame(n);s.event("shown:"+c.displayEpoch());
                     check(Long.valueOf(n).equals(media.take("ack").get("sequence")),"Wrong wait resume ACK");
                 }
@@ -915,7 +927,7 @@ public final class OfficeChannelsTest {
                 check(c.offerText("discard"),"Unexpected local lock inference");
                 check("discard".equals(side.take("text").get("text")),"Missing pre-fence probe");
                 resumeFence(side);
-                media.state(true,32,16);media.visual(++n);s.event("frame:"+n);
+                media.state(true,32,16);media.visual(++n,true);s.event("frame:"+n);
                 c.acknowledgeFrame(n-1);media.ping();side.ping();
                 c.acknowledgeFrame(n);
                 check(Long.valueOf(n).equals(media.take("ack").get("sequence")),"Same-size reset lost");

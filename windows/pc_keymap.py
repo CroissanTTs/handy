@@ -34,8 +34,7 @@ _NORMAL = {
     0x129: '`', 0x10c: '-', 0x10d: '=', 0x11a: '[', 0x11b: ']', 0x12b: '\\',
     0x127: ';', 0x128: "'", 0x133: ',', 0x134: '.', 0x135: '/',
 }
-# Additional Windows keys can be used as sources on any keyboard. Offer only
-# keys understood by the Mac receiver as destinations when controlling a Mac.
+# Extended positions on a standard 104-key PC keyboard.
 _WINDOWS = {0x1d2: 'Insert', 0x13a: 'Caps Lock', 0x146: 'Scroll Lock', 0x1c5: 'Num Lock',
             0x1dd: '菜单键', 0x2c: 'Print Screen', 0x13: 'Pause',
             0x147: '数字键盘 7', 0x148: '数字键盘 8', 0x149: '数字键盘 9',
@@ -43,7 +42,26 @@ _WINDOWS = {0x1d2: 'Insert', 0x13a: 'Caps Lock', 0x146: 'Scroll Lock', 0x1c5: 'N
             0x14f: '数字键盘 1', 0x150: '数字键盘 2', 0x151: '数字键盘 3',
             0x152: '数字键盘 0', 0x153: '数字键盘 .', 0x1b5: '数字键盘 /',
             0x137: '数字键盘 *', 0x14a: '数字键盘 -', 0x14e: '数字键盘 +'}
+
+# New Mac receivers advertise these physical positions in addition to the
+# original 82. Ordering on the wire is still ordinary Set 1 and virtual keys.
+EXTENDED_MAC = 'keyboard-104-v1'
+_MAC_EXTRA = {**_WINDOWS, 0x1d2: 'Help', 0x2c: 'F13', 0x146: 'F14',
+              0x13: 'F15', 0x1c5: '数字键盘 Clear'}
+PAD_TEXT = {code: label[-1] for code, label in _WINDOWS.items() if label.startswith('数字键盘 ')}
+LEGACY_UNAVAILABLE = frozenset(_WINDOWS).difference(PAD_TEXT)
+PAD_VIRTUAL = {
+    **{96 + int(label): code for code, label in PAD_TEXT.items() if label.isdigit()},
+    106: 0x137, 107: 0x14e, 109: 0x14a, 110: 0x153, 111: 0x1b5,
+}
+NAVIGATION = frozenset((*range(33, 41), 45, 46))
+# With no scan in a Windows message, use the familiar ANSI positions.
+OEM_VIRTUAL = {
+    186: 0x127, 187: 0x10d, 188: 0x133, 189: 0x10c, 190: 0x134,
+    191: 0x135, 192: 0x129, 219: 0x11a, 220: 0x12b, 221: 0x11b, 222: 0x128,
+}
 _VIRTUAL = {
+    **PAD_VIRTUAL, **OEM_VIRTUAL, 12: 0x1c5, 20: 0x13a, 93: 0x1dd, 145: 0x146,
     **{ord(name): code for code, name in {**_LETTERS, **_DIGITS}.items()},
     **{112+i: code for i, code in enumerate(_FUNCTIONS)},
     16: LEFT_SHIFT, 17: LEFT_CTRL, 18: LEFT_ALT, 160: LEFT_SHIFT, 161: RIGHT_SHIFT,
@@ -60,13 +78,36 @@ def canonical(code):
     return _VIRTUAL.get(code, code)
 
 
+def legacy_mac(receiver):
+    return (receiver.platform == 'macos' and
+            not (hasattr(receiver, 'supports') and receiver.supports(EXTENDED_MAC)))
+
+
+def legacy_pad_tap(code, held):
+    """Old Macs cannot distinguish keypad positions. Keep a shortcut a chord.
+
+    A tap is complete in this batch. Never release a physically held key, send a
+    literal with a modifier down or use the clipboard for a keypad digit.
+    """
+    char = PAD_TEXT[code]
+    active = {canonical(number) for kind, number in held if kind == 'code'}
+    if active.isdisjoint(MODIFIERS):
+        return (dict(type='text', text=char),)
+    main = {'/': 0x135, '*': 0x109, '-': 0x10c, '+': 0x10d, '.': 0x134}.get(char, canonical(ord(char)))
+    if main in active:
+        return ()
+    shift = char in ('*', '+') and active.isdisjoint((LEFT_SHIFT, RIGHT_SHIFT))
+    keys = (LEFT_SHIFT, main) if shift else (main,)
+    return tuple(dict(type='key', code=key, down=down) for down in (True, False)
+                 for key in (keys if down else reversed(keys)))
+
+
 def key_names(platform):
     mac = platform == 'macos'
     pairs = ('Control' if mac else 'Ctrl', 'Shift', '⌥ Option' if mac else 'Alt', '⌘ Command' if mac else 'Win')
     result = {code: ('右 ' if i % 2 else '左 ') + pairs[i//2] for i, code in enumerate(MODIFIERS)}
     result.update(_NORMAL)
-    if not mac:
-        result.update(_WINDOWS)
+    result.update(_MAC_EXTRA if mac else _WINDOWS)
     return result
 
 

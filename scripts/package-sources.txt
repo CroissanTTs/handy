@@ -20,6 +20,7 @@ docs/collaboration/windows-apple-rc14.md
 docs/collaboration/windows-apple-spaces.md
 patches/apple-63-control-arrows.patch
 patches/apple-64-launch-handoff.patch
+patches/apple-64-keyboard-104.patch
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md
@@ -101,6 +102,7 @@ docs/release-0.15.0-rc.14.md
 docs/release-0.15.0-rc.15.md
 docs/release-0.15.0-rc.16.md
 docs/release-0.15.0-rc.17.md
+docs/release-0.15.0-rc.18.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -374,6 +376,7 @@ tests/test_pc_ime.py
 tests/test_pc_input_status.py
 tests/test_pc_interaction.py
 tests/test_pc_interop_fixture.py
+tests/test_pc_keyboard_104.py
 tests/test_pc_keyboard_contract.py
 tests/test_pc_motion_probe.py
 tests/test_pc_mouse_check.py
@@ -528,3 +531,4 @@ docs/protocol/device-name-v1.json
 docs/protocol/display-pause-v1.json
 docs/protocol/device-name-v1.md
 docs/protocol/pc-physical-keys-v1.json
+docs/protocol/pc-physical-keys-v2.json

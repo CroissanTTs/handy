@@ -30,11 +30,15 @@ KEYS.update({
     **{'NUM'+label[-1]: code for code, label in km.key_names('windows').items()
        if label.startswith('数字键盘 ') and label[-1].isdigit()},
 })
+# Persist these selections under their Mac names. They share physical
+# positions, but a Mac F13 button must not trigger a Windows screenshot.
+MAC_ONLY = {'HELP': 0x1d2, 'CLEAR': 0x1c5, 'F13': 44, 'F14': 0x146, 'F15': 19}
 _POSITION_NAMES = {km.canonical(code): name for name, code in KEYS.items()}
 _POSITION_NAMES.update({km.LEFT_CTRL: 'CONTROL', km.LEFT_ALT: 'ALT', km.RIGHT_ALT: 'RALT',
                         km.LEFT_WIN: 'WIN', km.RIGHT_WIN: 'RWIN'})
 _MAC_NAMES = {**_POSITION_NAMES, km.LEFT_CTRL: 'CONTROL', km.LEFT_WIN: 'CMD', km.RIGHT_WIN: 'RCMD',
-              km.LEFT_ALT: 'OPTION', km.RIGHT_ALT: 'ROPTION'}
+              km.LEFT_ALT: 'OPTION', km.RIGHT_ALT: 'ROPTION',
+              **{code: name for name, code in MAC_ONLY.items()}}
 
 
 def key_argument(selected, platform):
@@ -82,21 +86,24 @@ class Step:
     events: tuple = ()
 
 
-class _DuplicateKey(ValueError):
-    """A chord can be valid for one Ctrl mapping and invalid for another."""
+class _TargetKeyError(ValueError):
+    """A chord can be valid for only one target or Ctrl mapping."""
 
 
 def chord(value, *, mac=False, map_ctrl=True):
     # CTRL follows the local shortcut preference. CONTROL always means the
     # physical Control key, including on a Mac with automatic mapping enabled.
-    keys = {**KEYS, 'CTRL':91} if mac and map_ctrl else KEYS
+    names = value.strip().upper().split('+')
+    if not mac and not MAC_ONLY.keys().isdisjoint(names):
+        raise _TargetKeyError('此键仅适用于 Mac，请在 Windows 键盘中另选按键')
+    keys = {**KEYS, **MAC_ONLY, 'CTRL': 91 if map_ctrl else 17} if mac else KEYS
     try:
-        codes = [keys[key] for key in value.strip().upper().split('+')]
+        codes = [keys[key] for key in names]
     except KeyError:
         raise ValueError('无法识别按键，请使用 CTRL+S 等格式') from None
     positions = [km.canonical(code) for code in codes]
     if len(positions) != len(set(positions)):
-        raise _DuplicateKey('映射后的按键不能重复，请检查目标设备的修饰键设置')
+        raise _TargetKeyError('映射后的按键不能重复，请检查目标设备的修饰键设置')
     if not 1 <= len(codes) <= 5 or any(code not in km.MODIFIERS for code in positions[:-1]):
         raise ValueError('组合键最多 5 个，修饰键在前，不能重复')
     if mac:
@@ -177,7 +184,7 @@ class Favorites:
         # entire recipe. The editor and player still validate the active target.
         try:
             compile_steps(macro)
-        except _DuplicateKey:
+        except _TargetKeyError:
             compile_steps(macro, mac=True)
 
     def read(self):

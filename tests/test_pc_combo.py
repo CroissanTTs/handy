@@ -56,11 +56,9 @@ def test_control_and_command_are_distinct_and_release_in_reverse(mac, automatic,
     assert keys('CONTROL+CMD+S') == chord(17,91,83)
     with pytest.raises(ValueError):
         keys('META+CMD+Y')
-    if mac:
-        with pytest.raises(ValueError,match='Insert'):
-            keys('INSERT')
-    else:
-        assert keys('INSERT') == chord(45)
+    # Physical Insert is Help on an extended Mac. Legacy sessions are
+    # rejected separately before the first step is sent.
+    assert keys('INSERT') == chord(45)
     if ctrl==91:
         with pytest.raises(ValueError):
             keys('CTRL+COMMAND+A')

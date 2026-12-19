@@ -91,6 +91,8 @@ Windows 发送端在单包写入期间无法插入 `ping`。若 `ready.platform`
 
 key.code 支持虚拟键和 PC Set 1 物理扫描码。物理编码为 0x100 | scan，E0 扩展键再置 0x80，例如主回车为 0x11C，小键盘回车为 0x19C。不能直接使用 macOS 的硬件 keyCode。语义快捷键和物理键分别处理。text 每条最多 16384 字节 UTF-8，允许换行、回车和制表符。输入法只发送确认后的文本。
 
+支持[完整 104 键表](pc-physical-keys-v2.json)的 Mac 主桌面，在已授权键鼠的 `ready.capabilities` 里增加 `keyboard-104-v1`。必须同时有 `input`，协商分离控制时还需 `input-v1`。该标识不授予权限，不改变消息结构。新增位置与[原 82 键](pc-physical-keys-v1.json)一一兼容。Num Lock 使用扩展扫描码 0x1C5，对应数字区 Clear。Print Screen、Pause、左右 Win 分别使用 VK 44、19、91、92。数字区 0–9、小数点与四则运算对应独立扫描码，禁止折叠进主键区。对缺少标识的旧 Mac，Windows 在最后出队时把无修饰的小键盘数字、运算符和小数点降为一次文字提交，随修饰键使用时尝试主键区等价按键。此降级不经过剪贴板。原生回车保持 0x19C。其余 7 个新增键只在新接收端启用。
+
 ### Windows 多设备输入
 
 Windows 的 adaptive-v3 接收端支持一个显示连接和最多三个仅控制连接。每个连接分别认证。仅控制连接使用 `role=controller`，将 `display`、`adapt` 和 `video` 设为 false，等待 `state` 后再发输入。它不发送画面确认。文件操作独立使用 files-v1。其他设备有显示连接时，仅控制设备也不能借用对方的剪贴板权限。

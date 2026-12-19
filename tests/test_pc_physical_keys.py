@@ -172,7 +172,9 @@ def test_targets_match_the_physical_positions_supported_by_apple_56():
     pairs = dict(document['positions'])
     assert document['schema'] == 1 and document['columns'] == ['wire', 'mac_keycode']
     assert len(document['positions']) == len(pairs) == len(set(pairs.values())) == 82
-    assert set(km.key_names('macos')) == pairs.keys()
+    # The old 82 positions keep their exact meanings. New positions have
+    # independent two-way fixtures in test_pc_keyboard_104.py.
+    assert set(km.key_names('macos')).difference(km.PAD_TEXT, km.LEGACY_UNAVAILABLE) == pairs.keys()
     for vk, scan, code, mac in MODIFIERS:
         assert pairs[code] == mac
     packets = []

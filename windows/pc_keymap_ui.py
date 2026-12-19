@@ -37,6 +37,8 @@ class KeyboardEditor:
         note = '默认按原键发送。键位只在远端画面获得焦点时生效。'
         if self.platform == 'macos':
             note = '默认　Win → ⌘ Command　 Ctrl → Control　 Alt → ⌥ Option　 Shift → Shift'
+            if getattr(viewer, 'legacy_mac_keys', False):
+                note += '　·　小键盘兼容输入'
             if viewer.controls.mapping.get(km.LEFT_CTRL) != self.initial.get(km.LEFT_CTRL):
                 target = '左 ⌘ Command' if viewer.controls.mac_shortcuts else '左 Control'
                 note = f'本次左 Ctrl 临时发送{target}。下方显示已保存的键位。'

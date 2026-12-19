@@ -36,11 +36,11 @@ def toggle(selected, code):
 
 
 def width(platform):
-    return 18.35 if platform == 'macos' else 22.7
+    return 22.7
 
 
 def geometry(platform):
-    """ANSI positions in key widths, omitting unsupported destinations."""
+    """Full 104 positions. Mac uses its own modifier order and key names."""
     caps = []
     mac = platform == 'macos'
     names = {v: k for k, v in km.key_names(platform).items()}
@@ -63,21 +63,21 @@ def geometry(platform):
     key('Tab', 'Tab', 0, 2, 1.5)
     row('QWERTYUIOP[]', 1.5, 2)
     key('\\', '\\', 13.5, 2, 1.5)
-    if not mac:
-        key('Caps Lock', 'Caps', 0, 3, 1.75)
+    key('Caps Lock', 'Caps', 0, 3, 1.75)
     row("ASDFGHJKL;'", 1.75, 3)
     key('Enter', 'Return' if mac else 'Enter', 12.75, 3, 2.25)
     key(km.LEFT_SHIFT, 'Shift', 0, 4, 2.25)
     row('ZXCVBNM,./', 2.25, 4)
     key(km.RIGHT_SHIFT, 'Shift', 12.25, 4, 2.75)
     if mac:
-        key(km.LEFT_CTRL, 'Control', 0, 5, 1.5)
-        key(km.LEFT_ALT, 'Option', 1.5, 5, 1.5)
-        key(km.LEFT_WIN, '⌘ Cmd', 3, 5, 1.75)
-        key('空格', '空格', 4.75, 5, 5.5)
-        key(km.RIGHT_WIN, '⌘ Cmd', 10.25, 5, 1.75)
-        key(km.RIGHT_ALT, 'Option', 12, 5, 1.5)
-        key(km.RIGHT_CTRL, 'Control', 13.5, 5, 1.5)
+        key(km.LEFT_CTRL, 'Control', 0, 5, 1.25)
+        key(km.LEFT_ALT, 'Option', 1.25, 5, 1.5)
+        key(km.LEFT_WIN, '⌘ Cmd', 2.75, 5, 1.5)
+        key('空格', '空格', 4.25, 5, 5.25)
+        key(km.RIGHT_WIN, '⌘ Cmd', 9.5, 5, 1.5)
+        key(km.RIGHT_ALT, 'Option', 11, 5, 1.5)
+        key('菜单键', '菜单', 12.5, 5, 1.25)
+        key(km.RIGHT_CTRL, 'Control', 13.75, 5, 1.25)
     else:
         key(km.LEFT_CTRL, 'Ctrl', 0, 5, 1.5)
         key(km.LEFT_WIN, 'Win', 1.5, 5, 1.25)
@@ -89,7 +89,9 @@ def geometry(platform):
         key(km.RIGHT_CTRL, 'Ctrl', 13.75, 5, 1.25)
     x = 15.35
     if mac:
-        key('数字键盘 Enter', 'Enter', x, 1)
+        for i in range(3):
+            key(f'F{13+i}', f'F{13+i}', x+i, 0)
+        key('Help', 'Help', x, 1)
     else:
         key('Print Screen', 'PrtSc', x, 0)
         key('Scroll Lock', 'ScrLk', x+1, 0)
@@ -102,17 +104,16 @@ def geometry(platform):
     key('Page Down', 'PgDn', x+2, 2)
     key('↑', '↑', x+1, 4)
     row('←↓→', x, 5)
-    if not mac:
-        x = 18.7
-        key('Num Lock', 'Num', x, 1)
-        for i, char in enumerate('/*-'):
-            key('数字键盘 '+char, char, x+1+i, 1)
-        for i, char in enumerate('789456123'):
-            key('数字键盘 '+char, char, x + (i % 3), 2 + (i // 3))
-        key('数字键盘 +', '+', x+3, 2, 1, 2)
-        key('数字键盘 Enter', 'Enter', x+3, 4, 1, 2)
-        key('数字键盘 0', '0', x, 5, 2)
-        key('数字键盘 .', '.', x+2, 5)
+    x = 18.7
+    key(0x1c5, 'Clear' if mac else 'Num', x, 1)
+    for i, char in enumerate('/*-'):
+        key('数字键盘 '+char, char, x+1+i, 1)
+    for i, char in enumerate('789456123'):
+        key('数字键盘 '+char, char, x + (i % 3), 2 + (i // 3))
+    key('数字键盘 +', '+', x+3, 2, 1, 2)
+    key('数字键盘 Enter', 'Enter', x+3, 4, 1, 2)
+    key('数字键盘 0', '0', x, 5, 2)
+    key('数字键盘 .', '.', x+2, 5)
     return tuple(caps)
 
 
@@ -133,6 +134,11 @@ def format_key(argument, platform, map_ctrl=True):
 
 def suggested_platform(argument):
     tokens = set((argument or '').upper().split('+'))
+    if tokens.intersection(pc_combo.MAC_ONLY):
+        return 'macos'
+    # A legacy INSERT recipe has always previewed on the PC layout.
+    if 'INSERT' in tokens and not {'CONTROL', 'CTRL'} <= tokens:
+        return 'windows'
     if tokens.intersection(('CMD', 'RCMD', 'COMMAND', 'OPTION', 'ROPTION')) or {'CONTROL', 'CTRL'} <= tokens:
         # Old recipes may use CMD for a Windows key, or explicitly combine
         # CTRL and CMD. Avoid a duplicate key in the automatic Mac layout.

@@ -10,6 +10,9 @@ from windows import host, instance
 
 @pytest.fixture
 def launches(monkeypatch, tmp_path):
+    # Keep host-path handling local to the platform running the test.
+    from types import SimpleNamespace
+    monkeypatch.setattr(instance, 'os', SimpleNamespace(name='nt'))
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
     monkeypatch.setattr(sys, 'frozen', True, raising=False)
     monkeypatch.setattr(host, 'HostRuntime', Mock())
@@ -26,7 +29,8 @@ def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, acquired):
     monkeypatch.setattr(sys, 'executable', str(tmp_path/exe))
     owner = Mock()
     @contextmanager
-    def handover(product, data, version, *, legacy):
+    def handover(product, data, version, *, legacy, include_pc, confirm):
+        assert include_pc and callable(confirm)
         assert product == 'full' and data == tmp_path/'LANRemote' and version == host.VERSION and legacy
         host.HostRuntime.assert_not_called()
         host.tk.Tk.assert_not_called()
@@ -44,9 +48,16 @@ def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, acquired):
     if acquired is True:
         assert launches == ['enter', 'loop', 'exit']
         app = host.Companion.return_value
-        assert owner.watch.call_args.args[:2] == (root, app.close)
-        app.closing = False
-        owner.watch.call_args.args[2]()
+        window, retire, restore = owner.watch.call_args.args
+        assert window is root
+        app.closing = app.closed = False
+        assert restore()
+        assert retire() is False
+        app.close.assert_called_once_with()
+        app.closing = True
+        assert not restore()
+        assert retire() is False
+        app.close.assert_called_once_with()
         root.deiconify.assert_called()
         root.lift.assert_called()
     else:
@@ -60,7 +71,8 @@ def test_only_the_owner_starts_a_gui(launches, monkeypatch, tmp_path, acquired):
 def test_private_data_dir_disables_legacy_and_smoke_never_retires(launches, monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'argv', ['Handy.exe', '--data-dir', str(tmp_path/'isolated')])
     @contextmanager
-    def custom(edition, data, version, *, legacy):
+    def custom(edition, data, version, *, legacy, include_pc, confirm):
+        assert not include_pc and callable(confirm)
         launches.append(data)
         assert not legacy
         yield None

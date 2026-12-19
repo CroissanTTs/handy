@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageTk
 from windows import pc_clipboard, pc_keymap
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
-from windows.pc_controls import Controls, WindowMessages, fallback_vk, fit, map_point
+from windows.pc_controls import Controls, WindowMessages, fallback_key_data, fit, map_point
 from windows.pc_desktop import scale_canvas, update_box
 from windows.pc_ime import CaretAnchor
 from windows.host_ui import FONT, LINE, SOFT, TINT
@@ -212,6 +212,7 @@ class Viewer:
         self.layouts = pc_keymap.Layouts(hub.data)
         target = 'macos' if features.platform == 'macos' else 'windows'
         self.controls = Controls(desktop.send, platform=target, mapping=self.layouts.read(target))
+        self.legacy_mac_keys = pc_keymap.legacy_mac(features)
         self.key_editor = None
         if resume and self.interactive and resume.mac_keys != self.controls.mac_shortcuts:
             self.controls.set_mac_shortcuts(resume.mac_keys)
@@ -833,16 +834,21 @@ class Viewer:
                 self.pending_clipboard = ('clipboard', action)
                 self.events.put(self.pending_clipboard)
                 return
+        if (down and not params & (1 << 30) and getattr(self, 'legacy_mac_keys', False)
+                and pc_keymap.canonical(self.controls.wire_code(vk, params)) in pc_keymap.LEGACY_UNAVAILABLE):
+            self.events.put('当前 Mac 只支持小键盘数字和运算符兼容输入，此键需更新 Mac 端或自定义映射')
+            self.win_next = False
+            return
         attach = self.win_next and down and not params & (1 << 30)
         if attach:
             self.win_next = False
         self.controls.key(vk, params, down, with_system=attach)
-        if down and self.ime_anchor and (vk in (8, 9, 13, 46) or 32 <= vk <= 40 or 48 <= vk <= 90):
+        if down and self.ime_anchor and (vk in (8, 9, 13, 46) or 32 <= vk <= 40 or 48 <= vk <= 90 or vk in pc_keymap.PAD_VIRTUAL):
             self.ime_anchor.edited(time.monotonic())
 
     def fallback_key(self, event, down):
         if self.native.enabled:
-            self.key(fallback_vk(event), 0, down)
+            self.key(*fallback_key_data(event), down)
             return 'break'
 
     def mac_shortcut(self, codes):

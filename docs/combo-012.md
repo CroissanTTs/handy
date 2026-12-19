@@ -30,7 +30,9 @@ Windows 在桌面的「快捷操作」里打开「组合操作」。Android 从 
 
 手写组合和原有收藏中的 CTRL 仍遵循上表。Windows 连接 Mac 时默认开启 Ctrl 映射，组合面板可单独取消。Windows 点选键盘新建的左 Control 写作 CONTROL，左 Cmd 写作 CMD。两端可以用 RCTRL、RSHIFT、RALT、RWIN 指定右侧，对应的 Mac 名称还有 ROPTION 和 RCMD。Android 的 Mac 常用按钮和独立收藏默认用 Cmd 复制、粘贴和保存。需要明确发送 Mac 的 Command 时写 CMD+C，需要真正的 Control 时写 CONTROL+C，同时使用两者可写 CONTROL+CMD+S。映射之后不能有重复的键。
 
-支持字母 A–Z、数字 0–9、F1–F12、SHIFT、表中修饰键、LEFT、UP、RIGHT、DOWN、ENTER、ESC、TAB、SPACE、BACKSPACE、DELETE、HOME、END、PAGEUP 和 PAGEDOWN。INSERT 只适用于 Windows。Mac 接收端没有对应按键，当前组合会在第一步之前停止。Apple 的「纯文字输入」模式仅接受文字和等待。仅显示模式不能运行组合。
+支持字母 A–Z、数字 0–9、F1–F12、SHIFT、表中修饰键、LEFT、UP、RIGHT、DOWN、ENTER、ESC、TAB、SPACE、BACKSPACE、DELETE、HOME、END、PAGEUP 和 PAGEDOWN。在 Windows RC 19 中，连接支持完整键表的 Mac 时，INSERT 对应 Help。旧版 Mac 不支持这个位置，含此键的组合会在第一步之前停止。Apple 的「纯文字输入」模式仅接受文字和等待。仅显示模式不能运行组合。
+
+Windows RC 19 的点选键盘已区分主键区和小键盘。例如「按键 NUM1」和「按键 1」代表不同位置。「按键 NUMPLUS」代表小键盘加号。另有 NUM0 至 NUM9、NUMDIV、NUMMUL、NUMMINUS、NUMDOT、NUMENTER 和 NUMLOCK。用「按键 CONTROL+NUM1」可明确指定 Control。用 Mac 布局新建的 HELP、CLEAR、F13、F14、F15 只在 Mac 目标上运行，避免在 Windows 意外触发截屏或锁定键。小键盘位置的传输取决于[接收端键表](release-0.15.0-rc.19.md)，其他平台的已发布版本未必能导入这些名称。
 
 ## 限制与停止
 
