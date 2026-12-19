@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "owner": "apple",
-  "revision": 114,
+  "revision": 115,
   "phase": "paused",
   "tested_commit": "e3cca58592d8a52ef82cf08c14871905d725c0eb",
   "completed": [
@@ -547,6 +547,18 @@
       "revision": 1,
       "task": "Windows 增加登录后自动启动 Handy 开关，与打开应用自动接收分开。见 docs/collaboration/apple-windows-controls.md。",
       "acceptance": "检查开启、关闭、系统禁用、路径改变、单实例、暂停接收与临时邀请。保留系统权限和人工配对。分列隔离检查与机主登录实测。"
+    },
+    {
+      "id": "A-040",
+      "revision": 1,
+      "task": "Windows 和 Android 按电脑记忆本地画面设置，支持会话内调 Windows 分辨率。见 docs/collaboration/apple-windows-controls.md。",
+      "acceptance": "刷新率只限控制端呈现，自动、30、60 帧/秒。验证多机隔离、仅查看与授权、真实回执和主机本地调整优先。"
+    },
+    {
+      "id": "A-041",
+      "revision": 1,
+      "task": "Android 手机和平板拖拽时持续显示「拖拽中」气泡，支持触感的设备仅在开始时反馈一次。见 docs/collaboration/apple-windows-controls.md。",
+      "acceptance": "鼠标和触控模式分别验证真实拖拽、长按未拖、滚动、取消、失焦及切设备。覆盖两类主机，区分有无振动设备和系统禁用触感。"
     }
   ],
   "replies": [
