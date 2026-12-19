@@ -637,6 +637,8 @@ nice -n 19 xcodebuild test -jobs 1 -parallel-testing-enabled NO -maximum-concurr
   -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' \
   -only-testing:TouchUITests/TouchUITests/testRotatedViewportAndRemoteResizeDuringDrag
 # 仅测试工程强制全屏，才能验证物理旋转。正式版保留多窗口。
+# 需要界面样本时，在命令前加 TEST_RUNNER_HANDY_TEST_DIRECTORY_SAMPLES=1。
+# 仅模拟器内的测试设备列表会生成附件。横屏使用完整模拟器画面，检查控件可见范围和点按位置。
 TEST_RUNNER_HANDY_TEST_FULLSCREEN=1 nice -n 19 xcodebuild test -jobs 1 -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
   OTHER_SWIFT_FLAGS='$(inherited) -j1 -num-threads 1' COMPILER_INDEX_STORE_ENABLE=NO \
   -project scripts/touch-ui/TouchChecks.xcodeproj -scheme TouchChecks \

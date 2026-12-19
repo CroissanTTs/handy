@@ -4,12 +4,22 @@ final class TouchUITests: XCTestCase {
     /// Only the isolated, synthetic directory in the simulator supplies these samples.
     @MainActor
     private func recordDirectory(_ app: XCUIApplication, _ name: String) {
+        #if targetEnvironment(simulator)
         guard ProcessInfo.processInfo.environment["HANDY_TEST_DIRECTORY_SAMPLES"] == "1",
-              app.launchArguments.contains("--directory") else { return }
-        let sample = XCTAttachment(screenshot: app.screenshot())
+              app.launchArguments.contains("--directory"), app.state == .runningForeground else { return }
+        let bounds = app.frame
+        // In landscape the element screenshot can crop the rotated iPad window
+        // to the portrait screen bounds. Only use the isolated full-screen fixture.
+        let landscape = bounds.width > bounds.height
+        if landscape && ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] != "1" { return }
+        let shot = landscape ? XCUIScreen.main.screenshot() : app.screenshot()
+        let size = shot.image.size
+        XCTAssertEqual(size.width / size.height, bounds.width / bounds.height, accuracy: 0.01)
+        let sample = XCTAttachment(screenshot: shot)
         sample.name = name
         sample.lifetime = .keepAlways
         add(sample)
+        #endif
     }
 
     @MainActor
@@ -275,8 +285,11 @@ final class TouchUITests: XCTestCase {
                     recordDirectory(app, orientation.isLandscape ? "Handy-selected-wide" : "Handy-selected")
                 }
                 for (element, frame) in zip(anchors, baseline) {
-                    XCTAssertEqual(element.frame.minY, frame.minY, accuracy: 1, "Switching devices shifted the page")
-                    XCTAssertEqual(element.frame.minX, frame.minX, accuracy: 1)
+                    let current = element.frame
+                    XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(current))
+                    XCTAssertTrue(element.isHittable)
+                    XCTAssertEqual(current.minY, frame.minY, accuracy: 1, "Switching devices shifted the page")
+                    XCTAssertEqual(current.minX, frame.minX, accuracy: 1)
                 }
             }
         }
