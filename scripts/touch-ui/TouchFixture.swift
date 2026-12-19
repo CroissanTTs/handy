@@ -8,6 +8,9 @@ struct TouchFixture: App {
         let prefs = UserDefaults(suiteName: "HandyDirectoryFixture")!
         prefs.set(["home.invalid", "studio.invalid"], forKey: "devices")
         prefs.set("home.invalid", forKey: "preferredHost")
+        if CommandLine.arguments.contains("--hide-hardware") {
+            UserDefaults.standard.removeObject(forKey: "handy.mobile.showHardware")
+        }
         if CommandLine.arguments.contains("--fresh-buttons") {
             UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
         }
@@ -129,7 +132,8 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
            case .key = value {
             let modifier = CommandLine.arguments.contains("--mac-peer") ? 91 : 17
             shortcut.append(value)
-            copied = shortcut == [.key(modifier, true), .key(67, true), .key(67, false), .key(modifier, false)]
+            let scan = modifier == 91 ? 91 : 0x11d
+            copied = shortcut == PCKeys.chord([modifier, 67]) || shortcut == PCKeys.chord([scan, 0x12e])
             pasted = writes == 1 && shortcut == [.key(modifier, true), .key(86, true), .key(86, false), .key(modifier, false)]
         } else if case .text(let draft) = value {
             copied = false // The receipt describes the latest action, including a key followed by text.
@@ -173,6 +177,7 @@ private struct RateFixture: View {
         return Remote(preferences: defaults)
     }()
     @StateObject private var sink = TouchInputRecorder()
+    @State private var workspace: ControllerWorkspace?
     @State private var holds = 0
     private let resize = CommandLine.arguments.contains("--input-sizes")
     private let shortWindow = CommandLine.arguments.contains("--short-toolbar")
@@ -183,6 +188,7 @@ private struct RateFixture: View {
 
     private var desktop: some View {
         Desktop(remote: remote)
+            .environment(\.handySessions, workspace)
             .frame(width: portrait ? 320 : nil, height: portrait ? 568 : nil)
             .frame(maxWidth: shortWindow ? 650 : (compact ? 690 : nil), maxHeight: shortWindow ? 320 : nil)
             .frame(width: resize && narrow ? 320 : nil, height: resize && narrow ? 216 : nil)
@@ -233,6 +239,10 @@ private struct RateFixture: View {
         }.onAppear {
             remote.attachFixture(sink)
             remote.floatingTablet = !CommandLine.arguments.contains("--top-tools")
+            if CommandLine.arguments.contains("--tablet-keys") {
+                workspace = ControllerWorkspace(initial: remote)
+                UserDefaults.standard.removeObject(forKey: "handy.shortcutButtons.v1")
+            }
             let controller = !mode.displays
             remote.mode = mode
             let mac = controller || CommandLine.arguments.contains("--mac-peer")

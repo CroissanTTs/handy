@@ -226,6 +226,7 @@ struct MacConnectionRefusal {
         case .temporary: return "当时有临时授权。结束临时连接后可以重试。"
         case .transfer: return "当时另一台设备正在传输文件。传输完成后可以重试。"
         case .transition: return "当时原连接正在建立或释放。稍后可以重试，无需重新配对。"
+        case .unspecified: return "当时桌面正在使用，稍后可以重试。"
         }
     }
 }

@@ -923,16 +923,10 @@ public final class PCSession {
     private func message(_ data: Data) throws {
         let value = try JSONDecoder().decode(Control.self, from: data)
         if value.type == "error" {
-            if value.code == -3 && value.reason?.value == "host_locked" && stage == .ready {
-                // An older or control-only host can decline before ready.
-                // Report the failed attempt without a lock-screen instruction
-                // or implying that a paired session now requires approval.
-                return finish("暂时无法接入这台 Mac", .busy)
-            }
-            if value.code == -3, stage == .ready, let raw = value.reason?.value,
-               let conflict = PCDesktopConflict(rawValue: raw) {
-                let notice = PCDesktopNotice(reason: conflict, offer: mode == .desktop ? value.release?.value : nil)
-                return finish(conflict.explanation, conflict == .transition ? .busy : .occupied(notice))
+            if value.code == -3, stage == .ready {
+                let (message, cause) = PCEndCause.refusal(value.reason?.value, offer: value.release?.value,
+                                                           mode: mode, split: split)
+                return finish(message, cause)
             }
             if value.code == -2 && value.reason?.value == "pairing_required" {
                 return finish("这台 Mac 未保存当前设备的配对，请重新请求授权", .pairingRequired)

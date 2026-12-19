@@ -437,7 +437,10 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(bar.waitForExistence(timeout: 8))
         bar.tap()
         app.buttons["desktop.quickInput"].firstMatch.tap()
-        let paste = app.buttons["directKey.paste"].firstMatch
+        let virtual = app.buttons["desktop.virtualKeyboard"].firstMatch
+        XCTAssertTrue(virtual.waitForExistence(timeout: 4))
+        virtual.tap()
+        let paste = app.buttons["computer.paste"].firstMatch
         XCTAssertTrue(paste.waitForExistence(timeout: 5))
         paste.tap()
         XCTAssertTrue(app.staticTexts["fixture.pasteShortcut"].firstMatch.waitForExistence(timeout: 5))
@@ -487,36 +490,53 @@ final class TouchUITests: XCTestCase {
         let mouse = app.buttons["desktop.pointingMode"].firstMatch
         XCTAssertTrue(mouse.waitForExistence(timeout: 4))
         mouse.tap()
-        XCTAssertTrue(app.buttons["使用鼠标"].firstMatch.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["使用触控"].firstMatch.exists)
-        let hover = app.descendants(matching: .any)["desktop.mouseHover"].firstMatch
-        let visibility = app.descendants(matching: .any)["desktop.showPointer"].firstMatch
-        XCTAssertTrue(hover.exists)
+        let panel = app.descendants(matching: .any)["desktop.panel.mouse"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 4))
+        XCTAssertLessThan(panel.frame.maxX, mouse.frame.minX)
+        XCTAssertLessThan(mouse.frame.minX - panel.frame.maxX, 24)
+        let hover = app.buttons["desktop.mouseHover"].firstMatch
+        let visibility = app.buttons["desktop.showPointer"].firstMatch
+        XCTAssertTrue(hover.isHittable)
         XCTAssertFalse(visibility.exists)
         hover.tap()
-        mouse.tap()
-        app.buttons["使用触控"].firstMatch.tap()
-        mouse.tap()
+        app.buttons["desktop.mode.direct"].firstMatch.tap()
         XCTAssertTrue(visibility.waitForExistence(timeout: 4))
         XCTAssertFalse(hover.exists)
         visibility.tap()
-        mouse.tap()
-        app.buttons["使用鼠标"].firstMatch.tap()
+        for index in [0, 2, 1] {
+            let choice = app.buttons["desktop.pointerSize.\(index)"].firstMatch
+            XCTAssertTrue(choice.isHittable)
+            choice.tap()
+            XCTAssertTrue(choice.isSelected)
+        }
+        app.buttons["desktop.mode.mouse"].firstMatch.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.6)).tap()
+        XCTAssertFalse(panel.exists)
         let quick = app.buttons["desktop.quickInput"].firstMatch
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         quick.tap()
-        let paste = app.descendants(matching: .any)["directKey.paste"].firstMatch
-        let copy = app.buttons["directKey.copy"].firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 4))
-        XCTAssertTrue(copy.isHittable && paste.exists)
-        XCTAssertTrue(app.buttons["desktop.directVoice"].firstMatch.isHittable)
-        XCTAssertTrue(app.buttons["desktop.directShortcuts"].firstMatch.isHittable)
-        XCTAssertFalse(app.buttons["虚拟键盘"].exists)
-        copy.tap()
-        XCTAssertTrue(app.staticTexts["fixture.copyShortcut"].firstMatch.waitForExistence(timeout: 4))
+        let editor = app.buttons["desktop.directShortcuts"].firstMatch
+        let v = app.buttons["desktop.virtualKeyboard"].firstMatch
+        let voice = app.buttons["desktop.directVoice"].firstMatch
+        let hide = app.buttons["desktop.directFinish"].firstMatch
+        XCTAssertTrue(hide.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.scrollViews["desktop.directKeys"].exists || app.buttons["desktop.savedKey"].exists)
+        XCTAssertTrue(editor.isHittable && v.isHittable && voice.isHittable)
+        XCTAssertTrue(editor.frame.maxX <= v.frame.minX && v.frame.maxX <= voice.frame.minX &&
+                      voice.frame.maxX <= hide.frame.minX)
         app.typeText("x")
         XCTAssertTrue(app.staticTexts["fixture.directAccepted"].firstMatch.waitForExistence(timeout: 4))
-        app.buttons["desktop.directFinish"].firstMatch.tap()
+        editor.tap()
+        XCTAssertTrue(app.buttons["chord.save"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Windows"].firstMatch.isSelected)
+        app.buttons["chord.key.59"].firstMatch.tap()
+        app.buttons["字母"].firstMatch.tap()
+        app.buttons["chord.key.8"].firstMatch.tap()
+        app.buttons["chord.save"].firstMatch.tap()
+        let copy = app.buttons["desktop.savedKey"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 4))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["fixture.copyShortcut"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["fixture.events"].exists)
     }
@@ -543,11 +563,19 @@ final class TouchUITests: XCTestCase {
         XCTAssertGreaterThan(bar.frame.minX, app.frame.width * 0.8)
         XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
         let grip = app.descendants(matching: .any)["desktop.moveGroup"].firstMatch
-        XCTAssertTrue(grip.isHittable)
-        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        XCTAssertFalse(grip.exists)
+        XCTAssertFalse(app.buttons["desktop.disconnect"].exists)
+        let start = signal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 120, dy: 155)))
         XCTAssertGreaterThan(signal.frame.minX, 80)
         XCTAssertGreaterThan(signal.frame.minY, 90)
+        let sessions = app.buttons["desktop.sessions"].firstMatch
+        XCTAssertTrue(sessions.isHittable)
+        let second = sessions.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        second.press(forDuration: 0.15, thenDragTo: second.withOffset(CGVector(dx: 112, dy: 60)))
+        XCTAssertGreaterThan(signal.frame.minX, 180)
+        XCTAssertEqual(sessions.frame.minX, signal.frame.maxX, accuracy: 1)
+        XCTAssertFalse(app.buttons["sessions.add"].exists || app.staticTexts["TCP 往返"].exists)
         let center = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.press(forDuration: 0.15, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -168)))
         XCTAssertLessThan(bar.frame.midY, app.frame.midY - 80)
@@ -566,30 +594,57 @@ final class TouchUITests: XCTestCase {
         let picture = app.buttons["desktop.picture"].firstMatch
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         XCTAssertTrue(quick.isHittable && mouse.isHittable && picture.isHittable)
-        XCTAssertLessThanOrEqual(quick.frame.maxY, mouse.frame.minY + 1)
-        XCTAssertLessThanOrEqual(mouse.frame.maxY, picture.frame.minY + 1)
+        XCTAssertLessThanOrEqual(picture.frame.maxY, mouse.frame.minY + 1)
+        XCTAssertLessThanOrEqual(mouse.frame.maxY, quick.frame.minY + 1)
+        let rotate = app.buttons["desktop.rotate"].firstMatch
+        XCTAssertLessThanOrEqual(quick.frame.maxY, rotate.frame.minY + 1)
+        XCTAssertLessThanOrEqual(rotate.frame.maxY, bar.frame.minY)
         let exit = app.buttons["desktop.disconnect"].firstMatch
-        XCTAssertGreaterThanOrEqual(exit.frame.minY - bar.frame.maxY, 112)
-        XCTAssertTrue(abs(mouse.frame.midX - picture.frame.midX) <= 1)
+        XCTAssertTrue(exit.isHittable)
+        XCTAssertGreaterThanOrEqual(picture.frame.minY - exit.frame.maxY, 16)
+        XCTAssertGreaterThan(exit.frame.midX, app.frame.width * 0.85)
+        XCTAssertFalse(app.buttons["desktop.more"].exists || app.buttons["desktop.files"].exists)
         XCTAssertFalse(pointer.exists)
         quick.tap()
-        let copy = app.buttons["directKey.copy"].firstMatch
+        let v = app.buttons["desktop.virtualKeyboard"].firstMatch
         let finish = app.buttons["desktop.directFinish"].firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 4))
+        XCTAssertTrue(v.waitForExistence(timeout: 4))
         XCTAssertTrue(finish.isHittable)
         XCTAssertFalse(app.staticTexts["选字后立即发送"].exists)
         XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
-        copy.tap()
+        v.tap()
+        let cmd = app.buttons["computer.key.55"].firstMatch
+        XCTAssertTrue(cmd.waitForExistence(timeout: 4))
+        XCTAssertEqual(cmd.label, "左 ⌘ Command")
+        cmd.tap()
+        XCTAssertTrue(cmd.isSelected)
+        app.buttons["computer.key.8"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["fixture.copyShortcut"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(cmd.isSelected)
         device.orientation = .landscapeLeft
         let horizontal = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.frame.width > app.frame.height && copy.isHittable && finish.isHittable
+            app.frame.width > app.frame.height && cmd.isHittable && finish.isHittable
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [horizontal], timeout: 7), .completed)
+        app.buttons["computer.page"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["computer.key.76"].firstMatch.waitForExistence(timeout: 4))
+        finish.tap()
+        let fold = app.buttons["desktop.foldKeys"].firstMatch
+        XCTAssertTrue(fold.waitForExistence(timeout: 4))
+        XCTAssertEqual(finish.label, "弹出键盘")
+        fold.tap()
+        XCTAssertFalse(v.exists)
+        let unfold = app.buttons["desktop.unfoldKeys"].firstMatch
+        XCTAssertTrue(unfold.isHittable)
+        unfold.tap()
+        XCTAssertTrue(finish.waitForExistence(timeout: 4))
+        finish.tap()
+        XCTAssertFalse(fold.exists)
+        XCTAssertEqual(finish.label, "收起键盘")
         finish.tap()
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         bar.tap()
-        XCTAssertFalse(quick.exists || pointer.exists)
+        XCTAssertFalse(quick.exists || exit.exists || pointer.exists)
         XCTAssertTrue(signal.isHittable && bar.isHittable)
     }
 
@@ -988,20 +1043,19 @@ final class TouchUITests: XCTestCase {
         app.launch()
         let more = app.buttons["desktop.more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 8))
-        let files = app.buttons["desktop.files"].firstMatch
-        let inBar = files.exists
+        let mode = app.buttons["desktop.pointingMode"].firstMatch
+        more.tap()
+        XCTAssertFalse(app.buttons["文件传输"].exists || app.buttons["desktop.toggleHardware"].exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.84)).tap()
         for name in ["精细（小）", "醒目（大）", "标准"] {
-            if inBar { XCTAssertTrue(files.isHittable) }
-            more.tap()
-            if !inBar { XCTAssertTrue(app.buttons["文件传输"].firstMatch.waitForExistence(timeout: 3)) }
-            app.buttons["光标与体感"].firstMatch.tap()
+            mode.tap()
             let sizes = app.buttons["光标大小"].firstMatch
             XCTAssertTrue(sizes.waitForExistence(timeout: 3))
             sizes.tap()
             let choice = app.buttons[name].firstMatch
             XCTAssertTrue(choice.waitForExistence(timeout: 3))
             choice.tap()
-            let update = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", name), object: more)
+            let update = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", name), object: mode)
             XCTAssertEqual(XCTWaiter.wait(for: [update], timeout: 3), .completed)
             XCTAssertFalse(app.staticTexts["fixture.events"].exists)
         }
@@ -1089,7 +1143,10 @@ final class TouchUITests: XCTestCase {
             next.tap()
         }
         #endif
-        let tab = app.buttons["directKey.tab"].firstMatch
+        let v = app.buttons["desktop.virtualKeyboard"].firstMatch
+        XCTAssertTrue(v.isHittable)
+        v.tap()
+        let tab = app.buttons["computer.key.48"].firstMatch
         let events = app.staticTexts["fixture.events"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 4))
         let available = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: tab)
@@ -1111,13 +1168,12 @@ final class TouchUITests: XCTestCase {
             XCTAssertTrue(events.waitForExistence(timeout: 3))
             XCTAssertEqual(events.label, count)
         }
-        let row = app.scrollViews["desktop.directKeys"].firstMatch
-        let enter = app.buttons["directKey.enter"].firstMatch
-        for _ in 0..<4 where !enter.isHittable { row.swipeLeft() }
-        XCTAssertTrue(enter.isHittable)
-        enter.tap()
+        let escape = app.buttons["computer.key.53"].firstMatch
+        XCTAssertTrue(escape.isHittable)
+        escape.tap()
         XCTAssertEqual(events.label, "6")
         finish.tap()
+        XCTAssertTrue(app.buttons["desktop.foldKeys"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         XCTAssertFalse(live.exists)
         XCTAssertFalse(tab.exists)
@@ -1255,6 +1311,38 @@ final class TouchUITests: XCTestCase {
     }
 
     @MainActor
+    func testHardwareIsOptInFromHome() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--directory", "--hide-hardware"]
+        app.launch()
+        let settings = app.buttons["home.settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        app.buttons["settings.keyboard"].firstMatch.tap()
+        let show = app.switches["settings.showHardware"].firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 4))
+        XCTAssertEqual(show.value as? String, "0")
+        show.tap()
+        XCTAssertEqual(show.value as? String, "1")
+        app.terminate()
+        app.launchArguments = ["--rates", "--tablet-keys"]
+        app.launch()
+        let bar = app.buttons["工具栏"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        bar.tap()
+        let key = app.buttons["desktop.hardwareKeyboard"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 4))
+        XCTAssertEqual(key.value as? String, "已关闭")
+        XCTAssertFalse(key.frame.intersects(app.buttons["desktop.quickInput"].firstMatch.frame))
+        app.terminate()
+        app.launchArguments = ["--directory", "--hide-hardware"]
+        app.launch()
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testMouseDefaultLocalBrowseAndPhysicalKeyboardAccess() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1280,16 +1368,8 @@ final class TouchUITests: XCTestCase {
         app.buttons["desktop.zoomReset"].firstMatch.tap()
         XCTAssertTrue(mode.waitForExistence(timeout: 3))
         XCTAssertEqual(mode.label, "使用鼠标")
-        let more = app.buttons["desktop.more"].firstMatch
-        more.tap()
-        app.buttons["desktop.toggleHardware"].firstMatch.tap()
-        let key = app.buttons["desktop.hardwareKeyboard"].firstMatch
-        XCTAssertTrue(key.waitForExistence(timeout: 3))
-        XCTAssertEqual(key.value as? String, "已关闭")
-        XCTAssertFalse(key.frame.intersects(app.buttons["desktop.quickInput"].firstMatch.frame))
-        more.tap()
-        app.buttons["desktop.toggleHardware"].firstMatch.tap()
-        XCTAssertFalse(key.exists)
+        XCTAssertFalse(app.buttons["desktop.hardwareKeyboard"].exists)
+        XCTAssertFalse(app.buttons["desktop.toggleHardware"].exists)
         area.tap()
         XCTAssertTrue(events.waitForExistence(timeout: 3))
         XCTAssertEqual(events.label, "2")
@@ -1309,7 +1389,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertEqual(mode.label, "使用鼠标")
         let more = app.buttons["desktop.more"].firstMatch
         more.tap()
-        app.buttons["光标与体感"].firstMatch.tap()
+        app.buttons["触控板与体感"].firstMatch.tap()
         app.buttons["desktop.floatingPad"].firstMatch.tap()
         let pad = app.buttons["触控板"].firstMatch
         XCTAssertTrue(pad.waitForExistence(timeout: 3))
@@ -1318,7 +1398,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(mode.waitForExistence(timeout: 3))
         XCTAssertFalse(app.staticTexts["fixture.events"].exists)
         more.tap()
-        app.buttons["光标与体感"].firstMatch.tap()
+        app.buttons["触控板与体感"].firstMatch.tap()
         app.buttons["desktop.fullPad"].firstMatch.tap()
         let exit = app.buttons["desktop.fullPadDone"].firstMatch
         XCTAssertTrue(exit.waitForExistence(timeout: 3))

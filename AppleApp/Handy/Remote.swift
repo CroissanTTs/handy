@@ -36,6 +36,10 @@ extension PCConnection: DesktopInputLink {}
 enum RemoteActionPage { case recipes, voice, clipboard }
 
 #if os(iOS)
+/// The system IME owns a direct input interval. This is the local desktop
+/// surface that remains when the IME is absent.
+enum KeyboardDock { case hidden, bar, collapsed, computer, editing }
+
 enum MobilePointing: String, CaseIterable {
     case mouse, direct
 
@@ -457,7 +461,12 @@ final class Remote: ObservableObject {
     private var interactive: Bool { !backgrounded && supportsInput && !inputPaused && !adjustingZoom }
     var usingFullPad: Bool { routing.fullPad }
     var showingShortcuts: Bool { routing.shortcutMode != nil }
-    private var normalControls: Bool { !typingDirectly && !usingFullPad && !showingShortcuts }
+    private var normalControls: Bool {
+        #if os(iOS)
+        guard keyboardDock != .editing else { return false }
+        #endif
+        return !typingDirectly && !usingFullPad && !showingShortcuts
+    }
     var canInput: Bool { interactive && normalControls }
     var desktopPointerEnabled: Bool {
         #if os(iOS)
@@ -606,6 +615,7 @@ final class Remote: ObservableObject {
             case .temporary: return "临时访问中"
             case .transfer: return "文件传输中"
             case .transition: return "桌面正在切换"
+            case .unspecified: return "设备使用中"
             }
         }
     }
@@ -622,6 +632,18 @@ final class Remote: ObservableObject {
             occupancy = nil
             status = Self.initialNotice
         }
+    }
+
+    func dismissOccupancy(_ id: UUID) {
+        guard !busy, occupancy?.id == id else { return }
+        clearOccupancy()
+    }
+
+    func retryOccupancy(_ id: UUID) {
+        guard !busy, !backgrounded, let result = occupancy,
+              result.id == id, result.host == selectedHost else { return }
+        clearOccupancy()
+        connect()
     }
 
     private func displayOccupancy(_ result: Occupancy) {
@@ -1678,15 +1700,19 @@ final class Remote: ObservableObject {
     /// user picked. Keep physical positions out of the generic macro parser.
     @discardableResult
     func sendSavedShortcut(_ button: SavedShortcut, generation: UUID) -> Bool {
-        guard generation == inputGeneration, interactive, currentTarget, !isTemporary,
-              actionToken == nil, mode == .desktop || mode == .control,
-              let session, let features, button.available(legacyMac: features.legacyMacKeyboard),
-              let events = button.events(mac: features.macOS) else { return false }
         #if os(iOS)
         guard routing.shortcutMode == mode else { return false }
         #else
         guard normalControls else { return false }
         #endif
+        return playShortcut(button, generation: generation)
+    }
+
+    private func playShortcut(_ button: SavedShortcut, generation: UUID) -> Bool {
+        guard generation == inputGeneration, interactive, currentTarget, !isTemporary,
+              actionToken == nil, mode == .desktop || mode == .control,
+              let session, let features, button.available(legacyMac: features.legacyMacKeyboard),
+              let events = button.events(mac: features.macOS) else { return false }
         events.forEach(session.input)
         return true
     }
@@ -1696,7 +1722,7 @@ final class Remote: ObservableObject {
     func setPointing(_ value: MobilePointing, generation: UUID) -> Bool {
         guard generation == inputGeneration, acceptsInput, actionToken == nil,
               mode == .desktop, value != mobilePointing else { return false }
-        releaseInputs()
+        releaseTouchesKeepingBar()
         displayFrames.releaseMouse(reset: true)
         mobilePointing = value
         if !isTemporary { preferences.set(value.rawValue, forKey: "mobilePointing") }
@@ -1706,7 +1732,7 @@ final class Remote: ObservableObject {
     func setMouseHover(_ value: Bool, generation: UUID) {
         guard generation == inputGeneration, acceptsInput, actionToken == nil, mode == .desktop,
               mobilePointing == .mouse, value != mouseHover else { return }
-        releaseInputs()
+        releaseTouchesKeepingBar()
         mouseHover = value
         if !isTemporary { preferences.set(value, forKey: "mobileMouseHover") }
     }
@@ -1793,6 +1819,41 @@ final class Remote: ObservableObject {
     /// A short-lived keyboard target. Old touches, draft callbacks and IME
     /// operations must not cross either edge of a direct typing interval.
     private var zoomBeforeTyping: DesktopZoom?
+    @Published private(set) var keyboardDock = KeyboardDock.hidden
+    private var restoreKeyboardBar = false
+
+    /// Opening a local tool terminates any drag but does not dismiss the
+    /// parked shortcut bar. A background, link or grant change still clears it.
+    func releaseTouchesKeepingBar() {
+        let prior = keyboardDock
+        releaseInputs()
+        if prior == .bar || prior == .collapsed { keyboardDock = prior }
+    }
+
+    /// Dismissing the system keyboard is a focus transition, not a disconnect.
+    /// Reject late hide callbacks, including ones delivered after switching PCs.
+    @discardableResult
+    func setKeyboardDock(_ dock: KeyboardDock, generation: UUID) -> Bool {
+        guard inputGeneration == generation, mode == .desktop || mode == .control, interactive, currentTarget,
+              !isTemporary, actionToken == nil, !showingShortcuts, !usingFullPad,
+              dock != .hidden, dock != keyboardDock else { return false }
+        switch keyboardDock {
+        case .hidden: guard typingDirectly && dock != .collapsed else { return false }
+        case .collapsed, .editing: guard dock == .bar else { return false }
+        case .computer: guard dock == .bar || dock == .editing else { return false }
+        case .bar: break
+        }
+        releaseInputs()
+        keyboardDock = dock
+        return true
+    }
+
+    @discardableResult
+    func sendKeyboardKey(_ button: SavedShortcut, generation: UUID) -> Bool {
+        guard mode == .desktop || mode == .control, routing.directMode == mode ||
+                (normalControls && (keyboardDock == .computer || keyboardDock == .bar)) else { return false }
+        return playShortcut(button, generation: generation)
+    }
 
     @discardableResult
     func beginDirectTyping(generation: UUID) -> Bool {
@@ -1877,6 +1938,8 @@ final class Remote: ObservableObject {
 
     private func releaseHeldInputs() {
         #if os(iOS)
+        restoreKeyboardBar = false
+        if keyboardDock != .hidden { keyboardDock = .hidden }
         cancelPaste()
         displayFrames.releaseMouse()
         #endif
@@ -1892,8 +1955,13 @@ final class Remote: ObservableObject {
         guard controllerWindow?.makeFirstResponder(nil) == true, acceptsInput,
               expected == inputGeneration, actionToken == nil,
               page != .clipboard || canExchangeClipboard else { return nil }
+        #else
+        let fromKeyboard = keyboardDock == .bar || keyboardDock == .computer
         #endif
         releaseHeldInputs()
+        #if os(iOS)
+        restoreKeyboardBar = fromKeyboard
+        #endif
         return routing.beginActions(at: page)
     }
 
@@ -1909,7 +1977,13 @@ final class Remote: ObservableObject {
 
     func endActions(token: UUID) {
         guard actionToken == token else { return }
+        #if os(iOS)
+        let restore = restoreKeyboardBar && (mode == .desktop || mode == .control) && currentTarget && interactive
+        #endif
         releaseInputs()
+        #if os(iOS)
+        if restore { keyboardDock = .bar }
+        #endif
     }
 
     // PCConnection emits restored only after validating the saved binding

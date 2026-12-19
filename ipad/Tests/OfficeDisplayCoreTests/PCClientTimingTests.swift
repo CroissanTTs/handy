@@ -3,6 +3,25 @@ import XCTest
 @testable import OfficeDisplayCore
 
 final class PCClientTimingTests: XCTestCase {
+    func testLiveSignalUsesOnlyFreshPrimaryRTTAndNeverGuessesFromTraffic() {
+        var timing = PCTransportTiming()
+        XCTAssertEqual(timing.signalBars(at: 20), 0)
+        for (ms, bars) in [(0.4, 4), (29.9, 4), (30, 3), (59, 3), (60, 2), (119, 2), (120, 1), (900, 1)] {
+            timing.record(seconds: ms / 1000, input: false, at: 20)
+            timing.record(seconds: 0.005, input: true, at: 21)
+            XCTAssertEqual(timing.signalBars(at: 21), bars)
+            XCTAssertEqual(timing.signalBars(at: 19), 0)
+            XCTAssertEqual(timing.signalBars(at: 23), 0)
+            XCTAssertNil(timing.livePrimaryMS(at: 23))
+        }
+        timing.idle()
+        XCTAssertEqual(timing.signalBars(at: 21), 0)
+        timing.record(seconds: 0.018, input: false, at: 28)
+        XCTAssertEqual(timing.signalBars(at: 28), 4)
+        timing.record(seconds: .nan, input: false, at: 29)
+        XCTAssertEqual(timing.signalBars(at: 29), 0)
+    }
+
     func testSkippedUIFrameIsTimedAtTheCumulativeAcceptanceIncludingWrap() throws {
         var value = PCInputFeedback()
         value.note(.click(41, 5, 1, false), at: 1)

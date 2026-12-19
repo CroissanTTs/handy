@@ -2,6 +2,28 @@ import XCTest
 import OfficeDisplayCore
 
 final class PCMobileLayoutTests: XCTestCase {
+    func testFloatingFlyoutsFitBesideTheRailAfterDraggingOrRotation() throws {
+        for size in [CGSize(width: 736, height: 520), CGSize(width: 810, height: 1080),
+                     CGSize(width: 1080, height: 810), CGSize(width: 1366, height: 1024)] {
+            let bounds = CGRect(origin: .zero, size: size)
+            for amount in [-size.height, 0, size.height] {
+                let place = PCFloatingPlacement().movingHandle(by: CGSize(width: 0, height: amount), in: size)
+                XCTAssertEqual(place.groupRect(in: size).width, PCMobileStage.signal.width + PCMobileStage.sessions.width)
+                for enabled in [false, true] {
+                    let rail = place.rail(in: size, expanded: true, interactive: true, physical: enabled)
+                    for height in [180.0, 336, 548] {
+                        let panel = place.flyout(in: size, rail: rail, height: height)
+                        XCTAssertEqual(panel.maxX, rail.minX - 8)
+                        XCTAssertTrue(bounds.insetBy(dx: 8, dy: 8).contains(panel))
+                        XCTAssertFalse(panel.intersects(rail))
+                        XCTAssertGreaterThanOrEqual(panel.width, 280)
+                        XCTAssertEqual(panel.height, min(height, size.height - 24))
+                    }
+                }
+            }
+        }
+    }
+
     func testPortraitUsesExistingLetterboxWithoutShrinkingOrCroppingTheDesktop() throws {
         for (w, h, columns, rows, count) in [(320,568,1920,1080,1), (390,763,1920,1080,2),
             (402,778,1728,1080,2), (507,730,1920,1080,2), (810,1080,1728,1080,2),
@@ -55,7 +77,8 @@ final class PCMobileLayoutTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(rail.width, 44)
                 XCTAssertGreaterThanOrEqual(rail.minX, size.width - 90)
                 XCTAssertGreaterThanOrEqual(PCMobileStage.signal.height, 44)
-                XCTAssertEqual(rail.height >= 7 * 44, expanded)
+                XCTAssertEqual(rail.height >= 5 * 44, expanded)
+                XCTAssertEqual(stage.floatingDisconnect, expanded ? PCMobileStage.disconnect(in: size) : nil)
             }
         }
         let narrow = PCMobileStage(size: CGSize(width: 640, height: 820), width: 1920, height: 1080,
@@ -85,6 +108,12 @@ final class PCMobileLayoutTests: XCTestCase {
                     XCTAssertEqual(rail.maxY, size.height - 10)
                     XCTAssertTrue(bounds.contains(rail) && bounds.contains(group))
                     XCTAssertFalse(rail.intersects(group))
+                    if expanded {
+                        let close = try XCTUnwrap(stage.floatingDisconnect)
+                        XCTAssertTrue(bounds.contains(close))
+                        XCTAssertFalse(group.intersects(close))
+                        XCTAssertGreaterThanOrEqual(rail.minY - close.maxY, 16)
+                    } else { XCTAssertNil(stage.floatingDisconnect) }
                     XCTAssertFalse(group.intersects(PCMobileStage.signal))
                     if !expanded { XCTAssertFalse(rail.intersects(PCMobileStage.handle(in: size))) }
                 }

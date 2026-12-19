@@ -13,7 +13,8 @@ public struct PCFloatingPlacement: Equatable {
     }
 
     public func groupRect(in size: CGSize) -> CGRect {
-        let width: CGFloat = 148, height: CGFloat = 48
+        let width = PCMobileStage.signal.width + PCMobileStage.sessions.width
+        let height = PCMobileStage.signal.height
         let x = 12 + group.x * max(0, size.width - 12 - 94 - width)
         let y = 10 + group.y * max(0, size.height - 20 - height)
         return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
@@ -33,12 +34,22 @@ public struct PCFloatingPlacement: Equatable {
         return next
     }
 
+    /// Keep the panel adjacent to the rail at either end of its travel.
+    /// Content scrolls internally on shorter screens.
+    public func flyout(in size: CGSize, rail: CGRect, height: CGFloat) -> CGRect {
+        let width = min(316, max(0, rail.minX - 20))
+        let h = min(max(0, height), max(0, size.height - 24))
+        let y = min(size.height - 12 - h, max(12, rail.midY - h / 2))
+        return CGRect(x: rail.minX - 8 - width, y: y, width: width, height: h)
+    }
+
     public func rail(in size: CGSize, expanded: Bool, interactive: Bool, physical: Bool = false) -> CGRect {
-        // Leave a gap above Disconnect even with an external-keyboard toggle.
-        let count = interactive ? (physical ? 7 : 6) : 4
+        // The separate upper-right Disconnect target is visible only when expanded.
+        let count = interactive ? (physical ? 6 : 5) : 3
         let h: CGFloat = expanded ? CGFloat(count) * 56 + 27 : 60
         let centre = 40 + railY * max(0, size.height - 80)
-        let y = min(size.height - h - 10, max(10, centre - h / 2))
+        let top = expanded ? PCMobileStage.disconnect(in: size).maxY + 16 : 10
+        let y = min(size.height - h - 10, max(top, centre - h / 2))
         return CGRect(x: size.width - (expanded ? 82 : 44), y: y,
                       width: expanded ? 70 : 44, height: h)
     }
@@ -53,6 +64,7 @@ public struct PCMobileStage: Equatable {
     public let floating: Bool
     private let floatingRail: CGRect?
     public let floatingGroup: CGRect?
+    public let floatingDisconnect: CGRect?
     public let media: CGRect
     public let portrait: PCMobilePortrait?
 
@@ -73,6 +85,10 @@ public struct PCMobileStage: Equatable {
         CGRect(x: size.width - 44, y: (size.height - 60) / 2, width: 44, height: 60)
     }
 
+    public static func disconnect(in size: CGSize) -> CGRect {
+        CGRect(x: size.width - 64, y: 10, width: 52, height: 48)
+    }
+
     public static let signal = CGRect(x: 12, y: 10, width: 48, height: 48)
     public static let sessions = CGRect(x: signal.maxX, y: signal.minY, width: 56, height: signal.height)
 
@@ -90,6 +106,7 @@ public struct PCMobileStage: Equatable {
         floatingRail = self.floating ? placement.rail(in: size, expanded: expanded, interactive: interactive,
                                                         physical: physical) : nil
         floatingGroup = self.floating ? placement.groupRect(in: size) : nil
+        floatingDisconnect = self.floating && expanded ? Self.disconnect(in: size) : nil
         let top: CGFloat = expanded && tablet && !self.floating ? Self.headerHeight : 0
         portrait = expanded && !self.floating && allowPortrait ?
             PCMobilePortrait(size: size, width: width, height: height, tablet: tablet) : nil

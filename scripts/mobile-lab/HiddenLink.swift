@@ -125,8 +125,8 @@ final class HiddenLink {
         guard reads == 1, remote.pasteNotice == nil,
               remote.beginDirectTyping(generation: remote.inputGeneration) else { throw LabError.invalid }
         let keyboard = remote.inputGeneration
-        let field = DirectTextField(allowDeletion: true, mac: remote.features?.macOS == true,
-                                    pasteSource: .local, onFocusLost: {}, active: { _ in true }) { edit in
+        let field = DirectTextField(allowDeletion: true, pasteSource: .local,
+                                    onFocusLost: {}, active: { _ in true }) { edit in
             (try? remote.sendDirect(edit, generation: keyboard)) == true
         }
         defer { field.finish() }

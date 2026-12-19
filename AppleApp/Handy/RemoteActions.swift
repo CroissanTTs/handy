@@ -236,7 +236,7 @@ struct RemoteActions: View {
                 Spacer()
                 if editingOnly {
                     Button { editingButton = true } label: {
-                        Label("快捷按钮", systemImage: "keyboard")
+                        Label("快捷键设置", systemImage: "keyboard")
                             .fixedSize(horizontal: true, vertical: false).frame(minHeight: 32)
                     }
                     .accessibilityIdentifier("settings.keyButtons")

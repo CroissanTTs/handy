@@ -7,6 +7,10 @@ struct TabletWindowKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct TabletRailSampleKey: EnvironmentKey {
+    static let defaultValue: TabletRailPage? = nil
+}
+
 struct TabletSamplesKey: EnvironmentKey {
     static let defaultValue: [TabletComputer] = []
 }
@@ -15,6 +19,11 @@ extension EnvironmentValues {
     var tabletWindow: Bool {
         get { self[TabletWindowKey.self] }
         set { self[TabletWindowKey.self] = newValue }
+    }
+
+    var railSample: TabletRailPage? {
+        get { self[TabletRailSampleKey.self] }
+        set { self[TabletRailSampleKey.self] = newValue }
     }
 
     var tabletSamples: [TabletComputer] {
@@ -345,10 +354,6 @@ struct TabletDestination<More: View, Status: View>: View {
                 VStack(spacing: 20) {
                     if options || remote.certificateChange != nil {
                         status()
-                    } else if remote.occupancy != nil {
-                        identity
-                        status()
-                        files.buttonStyle(.plain).frame(maxWidth: 440)
                     } else {
                         identity
                         if !item.row.saved || remote.invitation != nil {

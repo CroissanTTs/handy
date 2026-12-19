@@ -144,7 +144,11 @@ struct ShortcutButtonEditor: View {
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     private var shelf = ShortcutShelf()
-    @State private var draft = SavedShortcut(target: .windows)
+    @State private var draft: SavedShortcut
+
+    init(target: SavedShortcut.Target = .windows) {
+        _draft = State(initialValue: SavedShortcut(target: target))
+    }
     @State private var original: SavedShortcut?
     @State private var page = ShortcutKeyPage.navigation
     @State private var right = false
@@ -157,7 +161,7 @@ struct ShortcutButtonEditor: View {
             HStack {
                 Button("取消") { dismiss() }.frame(minHeight: 44)
                 Spacer()
-                Text("快捷按钮").font(.headline)
+                Text("快捷键设置").font(.headline)
                 Spacer()
                 Button("保存") { save() }
                     .accessibilityIdentifier("chord.save")

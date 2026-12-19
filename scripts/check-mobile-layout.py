@@ -57,11 +57,14 @@ def main():
             subprocess.run([binary, "--keys-only"], check=True, timeout=25)
             if args.keys_only:
                 return
-        subprocess.run([binary, *command], check=True, timeout=40)
+        # The single-process matrix includes keyboard transitions, rail hit tests
+        # and optional PNG renders. Keep each pass serial on a low-priority Mac.
+        layout_timeout = 90
+        subprocess.run([binary, *command], check=True, timeout=layout_timeout)
         if args.home_only or args.tablet_only:
             return
         # Also exercise the iOS 15 control and file layouts on a newer Catalyst runtime.
-        subprocess.run([binary, "--ios15-layout"], check=True, timeout=40)
+        subprocess.run([binary, "--ios15-layout"], check=True, timeout=layout_timeout)
 
 
 if __name__ == "__main__":

@@ -1,13 +1,15 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 69，Windows 为 0.15 RC 19，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 70，Windows 为 0.15 RC 19，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
 
-## Apple 69 的移动控制与桌面占用
+## Apple 70 的移动控制与桌面占用
 
-分别打开 [iPad 与 Mac](collaboration/handy-device-check.html#apple69-pad)、[iPad 与 Windows](collaboration/handy-device-check.html#apple69-padpc)、[iPhone 与 Mac](collaboration/handy-device-check.html#apple69-phone)和 [iPhone 与 Windows](collaboration/handy-device-check.html#apple69-phonepc)。已装旧版 Mac 的混合测试另选[移动 69 与 Mac 65](collaboration/handy-device-check.html#apple69mac65-pad)。新旧版本的记录不互相替代。
+分别打开 [iPad 与 Mac](collaboration/handy-device-check.html#apple70-pad)、[iPad 与 Windows](collaboration/handy-device-check.html#apple70-padpc)、[iPhone 与 Mac](collaboration/handy-device-check.html#apple70-phone)和 [iPhone 与 Windows](collaboration/handy-device-check.html#apple70-phonepc)。已装旧版 Mac 的混合测试另选[移动 70 与 Mac 65](collaboration/handy-device-check.html#apple70mac65-pad)。新旧版本的记录不互相替代。
 
 - 先在离线列表核对重开后的名称、选中设备与横竖屏，再进入一台已授权的测试电脑。桌面、文件、仅键鼠三条路径分别进入和退出。
 - 在空白测试文档用本机新复制的中文、换行和表情核对外接键盘 ⌘V 与虚拟键盘按钮。故意不允许剪贴板时，文档应保持不变。只记通过与否，勿记录剪贴板或文档内容。
+- 分别试系统输入法和 Handy 的收起键。确认快捷栏保留，左右箭头折叠、还原。快捷键编辑器按当前系统打开，Windows 和 Mac 互不覆盖。电脑键盘的左右修饰键、导航键和小键盘参照[键位页](collaboration/keyboard-104-check.html)逐一核对。
+- iPad 上从左上两个按钮分别起拖。检查信号格数与桌面 TCP 往返。展开侧栏才出现右上角的断开键。点开画面或鼠标，在面板外轻点应只关闭面板。遇到桌面占用提示，关闭后选中设备应保持不变。
 - 测试慢速折返、键盘打开时的定位和缩放、拖动悬浮栏后原位置的点击。Windows 分辨率调整须在机主允许的专用桌面验证。已获使用许可的两台测试控制器才能进行桌面断开与切换测试。
 - 模拟回环只核对文字、回执、按键、鼠标和协议。不据此判定实机系统输入、显示模式、锁屏、无线网络或视频性能通过。
 

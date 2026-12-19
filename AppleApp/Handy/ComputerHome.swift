@@ -91,6 +91,7 @@ struct ComputerPanelContent: View {
 
     #if os(iOS)
     @State private var keyEditor: PhysicalKeyEditor.Destination?
+    @AppStorage("handy.mobile.showHardware") private var physicalVisible = false
     var keyPreferences = PhysicalKeyPreferences()
 
     private var mobileSettings: some View {
@@ -182,7 +183,9 @@ struct ComputerPanelContent: View {
                 }
             }
             Section("转发按键") {
-                Text("连接桌面后，在「更多」里显示外接键盘开关。点「外接键」开始转发，再点「转发中」或按 ⌘. 退出。修改键位不会开启转发。")
+                Toggle("在桌面显示外接键盘开关", isOn: $physicalVisible)
+                    .accessibilityIdentifier("settings.showHardware")
+                Text("开启后可在桌面点「外接键」转发按键。再点「转发中」或按 ⌘. 退出。显示开关不会自动转发。")
                 Text("按 ⌘V 将本机文字粘贴到当前电脑。电脑需要允许控制和共享剪贴板。")
             }
         }
@@ -253,29 +256,101 @@ struct ComputerRow: Identifiable {
 
 /// The idle page never opens a socket by selecting a row. All actions
 /// refine or use Remote's current target, including its QR constraint.
-struct DesktopOccupancyActions: View {
-    @ObservedObject var remote: Remote
-    let result: Remote.Occupancy
-    @State private var confirm = false
+/// Keep a refusal out of the layout of the selected computer. The optional
+/// release confirmation is scoped to this exact signed refusal and expires
+/// along with it when the target, host session or foreground changes.
+struct DesktopOccupancyPopup: View {
+    let computer: String
+    let reason: PCDesktopConflict
+    let mayRelease: Bool
+    let cancel: () -> Void
+    let retry: () -> Void
+    let release: (Bool) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var confirming = false
+    private var palette: HandyPalette { HandyPalette(scheme: scheme) }
+
+    private var explanation: String {
+        if confirming { return "原控制端将退出这个桌面，配对仍会保留。若使用者已更换，操作会取消。" }
+        switch reason {
+        case .active: return "另一台设备正在控制这台电脑。"
+        case .paused: return "另一台设备在后台保留了这个桌面。"
+        case .controller: return "另一台设备正在使用键盘和鼠标。"
+        case .approval: return "电脑正在处理另一个连接请求。"
+        case .temporary: return "电脑正在进行临时访问。"
+        case .transfer: return "正在传输文件，请稍后重试。"
+        case .transition: return "电脑正在切换连接，请稍后重试。"
+        case .unspecified: return "这台电脑目前正忙，请稍后重新连接。"
+        }
+    }
+
+    private func action(_ title: String, id: String, primary: Bool = false, danger: Bool = false,
+                        perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Text(title).font(.body.weight(.medium)).multilineTextAlignment(.center)
+                .foregroundStyle(primary ? palette.onAccent : danger ? palette.warning : palette.ink)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(primary ? palette.accent : palette.rail, in: RoundedRectangle(cornerRadius: 12))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier(id)
+    }
+
+    private var card: some View {
+        VStack(spacing: 0) {
+            Image(systemName: confirming ? "exclamationmark.triangle" : "desktopcomputer")
+                .font(.system(size: 23, weight: .medium)).foregroundStyle(palette.accent)
+                .frame(width: 54, height: 54).background(palette.tint, in: Circle())
+            Text(confirming ? "断开原来的桌面连接？" : "设备使用中")
+                .font(.title3.bold()).foregroundStyle(palette.ink).padding(.top, 14)
+            Text(verbatim: computer).font(.headline).foregroundStyle(palette.ink)
+                .lineLimit(2).truncationMode(.middle).privacySensitive().padding(.top, 6)
+            Text(explanation).font(.subheadline).foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 8).padding(.bottom, 20)
+            VStack(spacing: 10) {
+                if confirming && mayRelease {
+                    action("断开并连接", id: "connection.replaceDesktop", primary: true) { release(true) }
+                    action("仅断开", id: "connection.releaseOnly", danger: true) { release(false) }
+                } else {
+                    action("重新连接", id: "connection.retryDesktop", primary: true, perform: retry)
+                    if mayRelease {
+                        action("断开原桌面…", id: "connection.releaseDesktop", danger: true) { confirming = true }
+                    }
+                }
+            }
+        }
+        .multilineTextAlignment(.center).padding(24)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(result.label, systemImage: "desktopcomputer").font(.headline)
-            if result.notice.mayRelease {
-                Button("断开原桌面…", role: .destructive) { confirm = true }
-                    .accessibilityIdentifier("connection.releaseDesktop")
-                    .confirmationDialog("断开「\(remote.deviceLabel(result.host))」的原桌面？",
-                                        isPresented: $confirm, titleVisibility: .visible) {
-                        Button("断开并连接", role: .destructive) { remote.releaseDesktop(result.id, reconnect: true) }
-                        Button("仅断开", role: .destructive) { remote.releaseDesktop(result.id, reconnect: false) }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("原控制端会退出这个桌面，配对仍保留。若桌面已换人，本次操作会取消。")
+        GeometryReader { area in
+            ZStack {
+                Color.black.opacity(0.38).ignoresSafeArea().contentShape(Rectangle())
+                    .onTapGesture(perform: cancel).accessibilityHidden(true)
+                Group {
+                    if area.size.height < 425 || type > .xLarge {
+                        ScrollView { card }.frame(maxHeight: min(528, max(100, area.size.height - 32)))
+                    } else { card }
+                }
+                .frame(maxWidth: min(372, max(240, area.size.width - 28)))
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(alignment: .topTrailing) {
+                    Button(action: cancel) {
+                        Image(systemName: "xmark").font(.body.weight(.medium)).foregroundStyle(palette.muted)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain).accessibilityLabel("取消").accessibilityIdentifier("connection.dismissOccupancy")
+                    .padding(6)
+                }
+                .shadow(color: .black.opacity(0.18), radius: 22, y: 10)
+                .measuredForLayoutCheck("occupancyCard")
             }
-            Button("重新连接") { remote.connect() }
+            .frame(width: area.size.width, height: area.size.height)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape, cancel)
+            .accessibilityIdentifier("connection.occupancy")
         }
-        .buttonStyle(.bordered)
     }
 }
 
@@ -367,6 +442,18 @@ struct ComputerHome<Status: View>: View {
         }
         .background(palette.canvas).tint(palette.accent)
         .foregroundStyle(palette.ink)
+        .disabled(remote.occupancy != nil)
+        .accessibilityHidden(remote.occupancy != nil)
+        .overlay {
+            if let result = remote.occupancy {
+                DesktopOccupancyPopup(computer: remote.deviceLabel(result.host), reason: result.notice.reason,
+                                      mayRelease: result.notice.mayRelease,
+                                      cancel: { remote.dismissOccupancy(result.id) },
+                                      retry: { remote.retryOccupancy(result.id) },
+                                      release: { remote.releaseDesktop(result.id, reconnect: $0) })
+                    .id(result.id)
+            }
+        }
         .onDisappear { search.stop() }
         .onChange(of: browsingFiles) { if $0 { search.stop() } }
         .onChange(of: addressFocused) { if !$0 { editingAddress = false } }
@@ -400,17 +487,15 @@ struct ComputerHome<Status: View>: View {
 
     @ViewBuilder private func standardHome(width: CGFloat, compact: Bool, top: @escaping () -> Void) -> some View {
         heading(wide: width >= 650, short: compact)
-        if remote.certificateChange != nil || remote.occupancy != nil { statusBlock }
+        if remote.certificateChange != nil { statusBlock }
         destination(width: width, short: compact)
         directory(wide: width >= 650, top: top)
-        if remote.certificateChange == nil && remote.occupancy == nil { statusBlock }
+        if remote.certificateChange == nil { statusBlock }
     }
 
     private var statusBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let result = remote.occupancy {
-                DesktopOccupancyActions(remote: remote, result: result).id(result.id)
-            } else { status() }
+            status()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14).handyPanel(14)
@@ -741,8 +826,7 @@ struct ComputerHome<Status: View>: View {
                                 hasShared: !shared.isEmpty,
                                 toggleSearch: toggleSearch, choose: remote.selectComputer,
                                 settings: { panel = .settings }, add: add, activity: { host in
-                    if let result = remote.occupancy, result.host == host { return result.label }
-                    return workspace?.existing(host, mode: .desktop) == nil ? nil : "已连接"
+                    workspace?.existing(host, mode: .desktop) == nil ? nil : "已连接"
                 }) {
                     sharedDevices(shared, top: {})
                 }

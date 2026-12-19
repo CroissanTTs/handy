@@ -1363,6 +1363,7 @@ struct Desktop: View {
     @State private var draftHint = ""
     #if os(iOS)
     @State var floatingExpanded = false
+    @State private var railSelection: TabletRailPage?
     @State private var showDraft = false
     @Environment(\.sizeCategory) private var textSize
     @State private var draftRequest: UUID?
@@ -1370,7 +1371,7 @@ struct Desktop: View {
     #endif
     @State var expanded = true
     @State var floatingPlacement = PCFloatingPlacement()
-    @State private var physicalVisible = false
+    @AppStorage("handy.mobile.showHardware") private var physicalVisible = false
     @State private var showInputHelp = false
     @State private var stats = false
     @State private var pad = false
@@ -1410,7 +1411,8 @@ struct Desktop: View {
 
     #if os(iOS)
     private func mobileStage(_ size: CGSize) -> PCMobileStage? {
-        guard !stats, !pad, !showDraft, !draftFocused, textSize <= .extraLarge, !remote.isTemporary,
+        guard remote.keyboardDock != .computer, remote.keyboardDock != .editing,
+              !stats, !pad, !showDraft, !draftFocused, textSize <= .extraLarge, !remote.isTemporary,
               remote.fileTarget == nil, remote.actionToken == nil, !remote.adjustingZoom,
               let image = remote.frame?.image else { return nil }
         let interactive = remote.canInput && remote.mode == .desktop
@@ -1426,15 +1428,60 @@ struct Desktop: View {
 
     private var content: some View {
         #if os(iOS)
-        GeometryReader { area in desktop(stage: mobileStage(area.size)) }
+        let generation = remote.inputGeneration
+        let dock = remote.keyboardDock
+        return GeometryReader { area in
+            let computerHeight = dock == .computer ? DesktopComputerKeyboard.height(in: area.size) : 0
+            let hasBar = dock == .bar || dock == .computer
+            let height = max(0, area.size.height - computerHeight - (hasBar ? DirectTypingPanel.height : 0))
+            VStack(spacing: 0) {
+                let stage = mobileStage(CGSize(width: area.size.width, height: height))
+                let handle = CGRect(x: 6, y: height - 50 - (stage?.touchTop ?? 0), width: 44, height: 44)
+                desktop(stage: stage, shortcutHandle: dock == .collapsed ? handle : nil)
+                    .frame(width: area.size.width, height: height)
+                    .overlay(alignment: .bottomLeading) {
+                        if dock == .collapsed {
+                            Button { remote.setKeyboardDock(.bar, generation: generation) } label: {
+                                Image(systemName: "chevron.right").font(.body.bold()).foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.black.opacity(0.76), in: Capsule())
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("展开快捷栏")
+                            .accessibilityIdentifier("desktop.unfoldKeys")
+                            .measuredForLayoutCheck("unfoldKeys")
+                            .padding(6)
+                        }
+                    }
+                if hasBar {
+                    DesktopKeyboardBar(remote: remote, generation: generation)
+                        .id(generation)
+                        .measuredForLayoutCheck("restingBar")
+                }
+                if dock == .computer {
+                    DesktopComputerKeyboard(remote: remote, generation: generation)
+                        .frame(height: computerHeight).id(generation)
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { remote.keyboardDock == .editing }, set: { open in
+            if !open { remote.setKeyboardDock(.bar, generation: generation) }
+        })) {
+            ShortcutButtonEditor(target: remote.features?.macOS == true ? .mac : .windows)
+        }
         #else
         desktop(stage: nil)
         #endif
     }
 
-    private func desktop(stage: PCMobileStage?) -> some View {
+    private func desktop(stage: PCMobileStage?, shortcutHandle: CGRect? = nil) -> some View {
+        #if os(iOS)
+        // A SwiftUI tap gesture alone cannot exclude the underlying UIKit
+        // view from hit testing. Temporarily reserve the whole desktop.
+        let panelOpen = stage?.floating == true && floatingExpanded && railSelection != nil
+        let reserved = panelOpen ? CGRect.infinite : stage?.reservedTouches
+        #endif
         let portrait = stage?.portrait
-        // The whole group owns its contacts, including the drag handle.
+        // Both floating corners own their contacts only while visible.
         let signal = stage?.floatingGroup
         return ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
@@ -1455,7 +1502,8 @@ struct Desktop: View {
                     let editing = remote.adjustingZoom
                     LocalZoomSurface(width: frame.image.width, height: frame.image.height,
                                      stretch: stretch, zoom: remote.desktopZoom,
-                                     reservedTouches: stage?.reservedTouches, signal: signal) { zoom in
+                                     reservedTouches: reserved, signal: signal,
+                                     disconnect: stage?.floatingDisconnect) { zoom in
                         if editing { remote.updateZoom(zoom, generation: generation) }
                         else { remote.zoomFromTouch(zoom, generation: generation) }
                     }
@@ -1469,7 +1517,8 @@ struct Desktop: View {
                     let mouse = remote.mobilePointing == .mouse
                     MobileTouchSurface(surface: .desktop(width: frame.image.width, height: frame.image.height, stretch: stretch),
                                        zoom: remote.desktopZoom, relativeTouches: mouse, media: stage?.touchMedia,
-                                       reservedTouches: stage?.reservedTouches, signal: signal,
+                                       reservedTouches: reserved, signal: signal,
+                                       disconnect: stage?.floatingDisconnect, shortcutHandle: shortcutHandle,
                                        zoomChanged: { remote.zoomFromTouch($0, generation: generation) },
                                        send: remote.typingWithMouse ? remote.typingPointer : remote.routedInput)
                         .padding(.top, stage?.touchTop ?? 0)
@@ -1500,15 +1549,15 @@ struct Desktop: View {
                     .foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             #if os(iOS)
-            if showTools {
+            if showTools && remote.keyboardDock != .computer && remote.keyboardDock != .editing {
                 MobileControls(remote: remote, stretch: $stretch, statistics: { statistics }, textSender: { textSender },
                                focusDraft: { draftRequest = $0 }, editingDraft: draftFocused,
                                expanded: stage?.floating == true ? $floatingExpanded : $expanded,
                                showStatistics: $stats, showPad: $pad,
                                showDraft: $showDraft, placement: $floatingPlacement, physicalVisible: $physicalVisible,
                                portrait: portrait, tabletBar: stage?.tablet == true,
-                               floating: stage?.floating == true)
-            } else {
+                               floating: stage?.floating == true, railSelection: $railSelection)
+            } else if !showTools {
                 Color.clear.allowsHitTesting(false)
                     .task {
                         // Give the first bitmap a refresh interval before SwiftUI
@@ -1731,7 +1780,14 @@ struct Desktop: View {
                 .id(token)
             }
         }
-        .onDisappear { remote.releaseInputs() }
+        .onDisappear {
+            #if os(iOS)
+            // A compact-height settings sheet can cover the entire desktop.
+            // Its input route is already suspended until dismissal.
+            if remote.keyboardDock == .editing { return }
+            #endif
+            remote.releaseInputs()
+        }
         #if os(macOS)
         .background {
             GeometryReader { area in

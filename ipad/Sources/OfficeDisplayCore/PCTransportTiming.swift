@@ -15,6 +15,25 @@ public struct PCTransportRates: Sendable {
 /// Last transport samples from this attempt. No host, interface or payload is retained.
 public struct PCTransportTiming: Sendable {
     public private(set) var primaryMS: Double?
+    private var primaryTime: TimeInterval?
+    public var primaryExpiry: TimeInterval? { primaryTime.map { $0 + 3 } }
+
+    /// Allow for async delivery on the existing one-second traffic meter.
+    /// A secondary-input report cannot refresh the desktop indicator.
+    public func livePrimaryMS(at now: TimeInterval) -> Double? {
+        guard let primaryTime, now >= primaryTime, now - primaryTime < 3 else { return nil }
+        return primaryMS
+    }
+
+    public func signalBars(at now: TimeInterval) -> Int {
+        guard let ms = livePrimaryMS(at: now) else { return 0 }
+        switch ms {
+        case ..<30: return 4
+        case ..<60: return 3
+        case ..<120: return 2
+        default: return 1
+        }
+    }
     public private(set) var inputMS: Double?
     private(set) var reports = 0
     public private(set) var rates: PCTransportRates?
@@ -32,6 +51,7 @@ public struct PCTransportTiming: Sendable {
     }
 
     mutating func idle() {
+        primaryTime = nil
         _ = begin(split: false)
         rates = nil
     }
@@ -53,10 +73,16 @@ public struct PCTransportTiming: Sendable {
         rates = PCTransportRates(received: down, sent: up)
     }
 
-    mutating func record(seconds: TimeInterval, input: Bool) {
+    mutating func record(seconds: TimeInterval, input: Bool,
+                         at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         let ms = seconds * 1000
         let sample = ms.isFinite && ms > 0 ? ms : nil
-        if input { inputMS = sample } else { primaryMS = sample }
+        if input {
+            inputMS = sample
+        } else {
+            primaryMS = sample
+            primaryTime = sample != nil && now.isFinite ? now : nil
+        }
         reports += 1
     }
 }

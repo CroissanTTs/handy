@@ -528,7 +528,7 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"69")
+  assert.equal(await page.inputValue("#build"),"70")
   assert.equal(await page.inputValue("#suite"),"rc19")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
@@ -540,8 +540,19 @@ async function run(){
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
-    await pair('69',route)
     const mobile69=['phone','phonepc','pad','padpc'].includes(route)
+    await pair('70',route)
+    assert.equal(await page.inputValue('#suite'),'rc19')
+    for(const key of ['bar70','computer70','busy70'])
+      assert.equal(await row57(key).count(),Number(mobile69))
+    for(const key of ['rail70','signal70'])
+      assert.equal(await row57(key).count(),Number(route.startsWith('pad')))
+    assert.equal(await row57('float69').count(),0)
+    if(mobile69)assert((await row57('paste69').innerText()).includes('带 V 的电脑键盘'))
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Apple 70 overflow '+route)
+    await pair('69',route)
+    assert.equal(await row57('bar70').count(),0)
+    assert.equal(await row57('float69').count(),Number(route.startsWith('pad')))
     assert.equal(await row57('paste69').count(),Number(mobile69))
     assert.equal(await row57('files69').count(),Number(mobile69))
     assert.equal(await row57('picture69').count(),Number(route.startsWith('pad')))

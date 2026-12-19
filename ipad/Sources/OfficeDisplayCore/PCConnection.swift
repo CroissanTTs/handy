@@ -307,12 +307,13 @@ public final class PCConnection {
         event(.closed("重连超时，请检查网络后手动连接"))
     }
 
-    private func ended(_ reason: String, cause: PCEndCause) {
+    private func ended(_ reason: String, cause reported: PCEndCause) {
         clearAttempt()
-        if case .occupied(let notice) = cause, !pair, !guestPair, pin != nil, mode.displays,
+        if case .occupied(let notice, _) = reported, !pair, !guestPair, pin != nil, mode.displays,
            backgroundSince == nil, plan.expires == nil {
             onDesktopConflict?(notice)
         }
+        let cause = reported.recoveryCause
         if cause == .pairingRequired, !pair, pin != nil { onPairingRequired?() }
         if backgroundSince != nil, autoReconnect, validateBinding != nil, cause == .network || cause == .busy {
             deferredEnd = (reason, cause)

@@ -20,6 +20,27 @@ final class PCRecoveryTests: XCTestCase {
         XCTAssertEqual(PCEndCause.transport(.tls(errSSLClosedAbort)), .network)
     }
 
+    func testDesktopRefusalOffersDoNotChangeRecoveryOrUnlockPolicy() {
+        let token = String(repeating: "a", count: 43)
+        for split in [false, true] {
+            for raw in [nil, "legacy_busy", "desktop_transition", "desktop_active", "desktop_paused",
+                        "approval_pending", "controller_active", "transfer_active", "temporary_access"] {
+                for mode in [PCMode.desktop, .view, .control] {
+                    let (_, cause) = PCEndCause.refusal(raw, offer: token, mode: mode, split: split)
+                    guard case let .occupied(notice, _) = cause else { return XCTFail("Missing refusal") }
+                    let legacy = raw == nil || raw == "legacy_busy"
+                    let retry = raw == "desktop_transition" || (legacy && !split)
+                    XCTAssertEqual(cause.recoveryCause, retry ? .busy : .terminal)
+                    XCTAssertEqual(notice.reason == .unspecified, legacy)
+                    XCTAssertEqual(notice.mayRelease,
+                                   mode == .desktop && (raw == "desktop_active" || raw == "desktop_paused"))
+                }
+            }
+            let (_, locked) = PCEndCause.refusal("host_locked", offer: token, mode: .desktop, split: split)
+            XCTAssertEqual(locked, .busy)
+        }
+    }
+
     func testOnlyUnexpectedLossOfALiveSessionStartsRecovery() throws {
         var plan = PCRecoveryPlan()
         XCTAssertNil(plan.retry(.network, at: 1))

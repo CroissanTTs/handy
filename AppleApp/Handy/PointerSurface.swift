@@ -122,6 +122,7 @@ struct LocalZoomSurface: UIViewRepresentable {
     let zoom: DesktopZoom
     var reservedTouches: CGRect? = nil
     var signal: CGRect? = nil
+    var disconnect: CGRect? = nil
     let change: (DesktopZoom) -> Void
 
     func makeUIView(context: Context) -> LocalZoomCanvas { LocalZoomCanvas(self) }
@@ -151,6 +152,7 @@ final class LocalZoomCanvas: UIView {
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         model.reservedTouches?.contains(point) != true && model.signal?.contains(point) != true &&
+            model.disconnect?.contains(point) != true &&
             super.point(inside: point, with: event)
     }
 
@@ -210,6 +212,8 @@ struct MobileTouchSurface: UIViewRepresentable {
     var media: CGRect?
     var reservedTouches: CGRect? = nil
     var signal: CGRect? = nil
+    var disconnect: CGRect? = nil
+    var shortcutHandle: CGRect? = nil
     var zoomChanged: ((DesktopZoom) -> Void)?
     let send: (PCInput) -> Void
 
@@ -218,6 +222,8 @@ struct MobileTouchSurface: UIViewRepresentable {
         canvas.media = media
         canvas.reservedTouches = reservedTouches
         canvas.signal = signal
+        canvas.disconnect = disconnect
+        canvas.shortcutHandle = shortcutHandle
         canvas.zoomChanged = zoomChanged
         return canvas
     }
@@ -226,6 +232,8 @@ struct MobileTouchSurface: UIViewRepresentable {
         view.media = media
         view.reservedTouches = reservedTouches
         view.signal = signal
+        view.disconnect = disconnect
+        view.shortcutHandle = shortcutHandle
         view.zoomChanged = zoomChanged
         view.configure(surface, zoom: zoom, relativeTouches: relativeTouches, send: send)
     }
@@ -244,9 +252,12 @@ final class TouchCanvas: UIView {
     var media: CGRect? { didSet { if media != oldValue { resetMapping() } } }
     var reservedTouches: CGRect? { didSet { if reservedTouches != oldValue { cancel() } } }
     var signal: CGRect? { didSet { if signal != oldValue { cancel() } } }
+    var disconnect: CGRect? { didSet { if disconnect != oldValue { cancel() } } }
+    var shortcutHandle: CGRect? { didSet { if shortcutHandle != oldValue { cancel() } } }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         reservedTouches?.contains(point) != true && signal?.contains(point) != true &&
+            disconnect?.contains(point) != true && shortcutHandle?.contains(point) != true &&
             super.point(inside: point, with: event)
     }
 

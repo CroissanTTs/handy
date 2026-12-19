@@ -12,6 +12,7 @@ public enum PCDesktopConflict: String, Sendable {
     case temporary = "temporary_access"
     case transfer = "transfer_active"
     case transition = "desktop_transition"
+    case unspecified = "unspecified"
 
     var explanation: String {
         switch self {
@@ -22,6 +23,7 @@ public enum PCDesktopConflict: String, Sendable {
         case .temporary: return "对方仍有临时访问，请先结束临时连接"
         case .transfer: return "另一台设备正在传输文件，请在传输结束后重试"
         case .transition: return "原连接正在建立或释放，请稍后重试"
+        case .unspecified: return "远端显示已占用"
         }
     }
 }
@@ -29,7 +31,22 @@ public enum PCDesktopConflict: String, Sendable {
 /// A protocol refusal or deliberate disconnect must never be inferred from localized UI strings.
 enum PCEndCause: Equatable {
     case network, busy, terminal, pairingRequired
-    case occupied(PCDesktopNotice)
+    case occupied(PCDesktopNotice, retryAsBusy: Bool)
+
+    // A legacy refusal may not name the owner or give a reason. Preserve
+    // its existing recovery policy independently of the foreground prompt.
+    static func refusal(_ raw: String?, offer: String?, mode: PCMode, split: Bool) -> (String, Self) {
+        if raw == "host_locked" { return ("暂时无法接入这台 Mac", .busy) }
+        let conflict = raw.flatMap(PCDesktopConflict.init(rawValue:)) ?? .unspecified
+        let retry = conflict == .transition || (conflict == .unspecified && !split)
+        let notice = PCDesktopNotice(reason: conflict, offer: mode == .desktop ? offer : nil)
+        return (conflict.explanation, .occupied(notice, retryAsBusy: retry))
+    }
+
+    var recoveryCause: Self {
+        guard case let .occupied(_, retry) = self else { return self }
+        return retry ? .busy : .terminal
+    }
 
     static func transport(_ error: NWError?) -> Self {
         guard let error else { return .network }  // EOF without a stop/disconnect message.
