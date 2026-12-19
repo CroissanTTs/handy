@@ -9,6 +9,7 @@ public enum PCChannel: String, Codable {
     case pair, desktop = "adaptive-v3", files = "files-v1", fileBrowser = "files-v2", clipboard = "clipboard-v1"
     case deviceName = "device-name-v1"
     case splitDesktop = "adaptive-v4", splitInput = "input-v1"
+    case desktopRelease = "desktop-release-v1"
 }
 
 /// An old peer can omit the field. A peer that sends null or a non-boolean
@@ -74,7 +75,7 @@ public struct PCProof: Codable {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
         }), validName(name) else { throw OfficeWire.Failure.invalidIdentity }
         var fields = ["LRPC1", host, nonce, channel.rawValue, name]
-        if channel == .splitInput {
+        if channel == .splitInput || channel == .desktopRelease {
             guard let session, session.utf8.count == 43, session.utf8.allSatisfy({
                 (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
             }) else { throw OfficeWire.Failure.invalidIdentity }

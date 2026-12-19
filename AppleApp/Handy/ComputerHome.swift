@@ -155,6 +155,32 @@ struct ComputerRow: Identifiable {
 
 /// The idle page never opens a socket by selecting a row. All actions
 /// refine or use Remote's current target, including its QR constraint.
+struct DesktopOccupancyActions: View {
+    @ObservedObject var remote: Remote
+    let result: Remote.Occupancy
+    @State private var confirm = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(result.label, systemImage: "desktopcomputer").font(.headline)
+            if result.notice.mayRelease {
+                Button("断开原桌面…", role: .destructive) { confirm = true }
+                    .accessibilityIdentifier("connection.releaseDesktop")
+                    .confirmationDialog("断开「\(remote.deviceLabel(result.host))」的原桌面？",
+                                        isPresented: $confirm, titleVisibility: .visible) {
+                        Button("断开并连接", role: .destructive) { remote.releaseDesktop(result.id, reconnect: true) }
+                        Button("仅断开", role: .destructive) { remote.releaseDesktop(result.id, reconnect: false) }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("原控制端会退出这个桌面，配对仍保留。若桌面已换人，本次操作会取消。")
+                    }
+            }
+            Button("重新连接") { remote.connect() }
+        }
+        .buttonStyle(.bordered)
+    }
+}
+
 struct ComputerHome<Status: View>: View {
     @ObservedObject var remote: Remote
     @Binding var panel: ComputerPanel?
@@ -279,15 +305,17 @@ struct ComputerHome<Status: View>: View {
 
     @ViewBuilder private func standardHome(width: CGFloat, compact: Bool, top: @escaping () -> Void) -> some View {
         heading(wide: width >= 650, short: compact)
-        if remote.certificateChange != nil { statusBlock }
+        if remote.certificateChange != nil || remote.occupancy != nil { statusBlock }
         destination(width: width, short: compact)
         directory(wide: width >= 650, top: top)
-        if remote.certificateChange == nil { statusBlock }
+        if remote.certificateChange == nil && remote.occupancy == nil { statusBlock }
     }
 
     private var statusBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
-            status()
+            if let result = remote.occupancy {
+                DesktopOccupancyActions(remote: remote, result: result).id(result.id)
+            } else { status() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14).handyPanel(14)
@@ -612,7 +640,7 @@ struct ComputerHome<Status: View>: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let shared = tabletFilter == .all ? (book.list?.discovered ?? []).filter { term.isEmpty || $0.matches(term) } : []
         TabletHeading(add: add, palette: palette)
-        if remote.certificateChange != nil { statusBlock }
+        if remote.certificateChange != nil || remote.occupancy != nil { statusBlock }
         invitationNotice
         TabletDestination(layout: layout, palette: palette, remote: remote, computers: computers, open: open) {
             actions(wide: true)
@@ -627,7 +655,7 @@ struct ComputerHome<Status: View>: View {
         .padding(.top, 8).id("tablet.list")
         .onChange(of: query) { filtering = !$0.isEmpty }
         sharedDevices(shared, top: showTarget)
-        if remote.certificateChange == nil { statusBlock }
+        if remote.certificateChange == nil && remote.occupancy == nil { statusBlock }
     }
 
     private func navigation(vertical: Bool, railWidth: CGFloat = 184, top: @escaping () -> Void) -> some View {

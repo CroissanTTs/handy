@@ -431,6 +431,62 @@ struct MacConnectionCheck {
             try await waitFor(seconds: 3) { server.temporaryAccess == nil }
         }
         print("Verified host-only approval, reconnect, revocation and temporary requests in both roles")
+
+        let other = Curve25519.Signing.PrivateKey()
+        let first = Remote(store: MemoryStore.self, preferences: preferences, port: guestPort)
+        first.address = host
+        defer { first.disconnect() }
+        first.connect()
+        try await waitFor(seconds: 3) { pending != nil && first.code != nil }
+        guard let (newID, newCode) = pending, newCode == first.code else { throw Failure(reason: "Pair check") }
+        pending = nil
+        try server.remember(newID)
+        try await waitFor(seconds: 4) { first.ready }
+        first.disconnect()
+        guard let currentPort = port else { throw Failure(reason: "No loopback listener") }
+        var code: String?, otherPin: String?
+        let pairing = PCConnection(host: host, port: currentPort, pin: nil, identity: other, mode: .desktop, pair: true) {
+            if case .check(let digits) = $0 { code = digits }
+            if case .paired(let pin) = $0 { otherPin = pin }
+        }
+        defer { pairing.stop() }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        pairing.start()
+        try await waitFor(seconds: 3) { pending != nil && code != nil }
+        guard let (ownerID, ownerCode) = pending, ownerCode == code else { throw Failure(reason: "Second check") }
+        pending = nil
+        try server.remember(ownerID)
+        try await waitFor(seconds: 3) { otherPin == identity.fingerprint }
+        let count = reviews
+        for reconnect in [false, true] {
+            var ready = false, ended = false
+            let owner = PCConnection(host: host, port: currentPort, pin: otherPin, identity: other,
+                                     mode: .desktop, pair: false, validateBinding: { true }) {
+                if case .frame = $0 { ready = true }
+                if case .closed = $0 { ended = true }
+            }
+            defer { owner.stop() }
+            owner.start()
+            try await waitFor(seconds: 3) { ready }
+            first.connect()
+            try await waitFor(seconds: 3) { !first.busy }
+            guard let conflict = first.occupancy, conflict.notice.mayRelease else {
+                throw Failure(reason: "No desktop release offered")
+            }
+            first.address = "other.invalid"
+            first.releaseDesktop(conflict.id, reconnect: reconnect)
+            try require(!ended && !first.busy && first.occupancy == nil, "Stale offer survived target change")
+            first.address = host
+            first.connect()
+            try await waitFor(seconds: 3) { !first.busy }
+            guard let current = first.occupancy else { throw Failure(reason: "No new desktop status") }
+            first.releaseDesktop(current.id, reconnect: reconnect)
+            try await waitFor(seconds: 4) { ended && (reconnect ? first.ready : !first.busy) }
+            try require(first.ready == reconnect && first.occupancy == nil && reviews == count &&
+                        server.pairings?.peers.count == 2, "Release renewed or lost a pairing")
+            first.disconnect()
+        }
+        print("Verified both explicit desktop release actions and stale device selection")
     }
 
     private static func check() async throws {

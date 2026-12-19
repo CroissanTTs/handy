@@ -197,6 +197,7 @@ final class Remote: ObservableObject {
             if PCDestination.validated(oldValue) != PCDestination.validated(address) {
                 preferDirect = false
                 retryPairing = nil
+                clearOccupancy()
                 invitation = nil
                 comparedHost = nil
                 certificateChange = nil
@@ -249,7 +250,9 @@ final class Remote: ObservableObject {
     var supportsDirect: Bool { PCPathPreference.supportsDirect(address) }
     private var preference: PCPathPreference { preferDirect && supportsDirect ? .preferDirect : .system }
     private var activePreference = PCPathPreference.system
-    @Published var mode = PCMode.desktop
+    @Published var mode = PCMode.desktop {
+        didSet { if oldValue != mode { clearOccupancy() } }
+    }
     private var modeToRestore: PCMode?
     @Published var strategy = PCStrategy.auto
     @Published var displayRate = PCDisplayRate.kbps4096
@@ -343,6 +346,8 @@ final class Remote: ObservableObject {
         guard backgrounded != park else { return }
         backgrounded = park
         if park {
+            if releaseTask != nil { disconnect("已停止接管，请重新检查桌面状态") }
+            clearOccupancy()
             releaseInputs()
             session?.enterBackground()
         } else if pending != nil {
@@ -510,6 +515,104 @@ final class Remote: ObservableObject {
     }
     private(set) var fileIntent = false
     @Published private var retryPairing: (host: String, pin: String, key: Data)?
+    struct Occupancy: Identifiable {
+        let id = UUID()
+        let host: String
+        let notice: PCDesktopNotice
+        fileprivate let pin: String
+        fileprivate let key: Data
+        fileprivate let expires = ProcessInfo.processInfo.systemUptime + 55
+        var label: String {
+            switch notice.reason {
+            case .active: return "桌面使用中"
+            case .paused: return "桌面在后台使用中"
+            case .controller: return "键鼠连接使用中"
+            case .approval: return "正在审批"
+            case .temporary: return "临时访问中"
+            case .transfer: return "文件传输中"
+            case .transition: return "桌面正在切换"
+            }
+        }
+    }
+    @Published private(set) var occupancy: Occupancy?
+    private var pendingOccupancy: Occupancy?
+    private var occupancyExpiry: Task<Void, Never>?
+    private var releaseTask: Task<Void, Never>?
+
+    private func clearOccupancy() {
+        pendingOccupancy = nil
+        occupancyExpiry?.cancel()
+        occupancyExpiry = nil
+        if occupancy != nil {
+            occupancy = nil
+            status = Self.initialNotice
+        }
+    }
+
+    private func displayOccupancy(_ result: Occupancy) {
+        guard !busy, !backgrounded, result.host == selectedHost, mode.displays else { return }
+        occupancy = result
+        if result.notice.mayRelease { status = result.label + "，可断开原桌面或稍后重试" }
+        let id = result.id
+        occupancyExpiry = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 55_000_000_000) } catch { return }
+            guard let self, self.occupancy?.id == id else { return }
+            self.clearOccupancy()
+            self.status = "桌面状态可能已变化，请重新连接"
+        }
+    }
+
+    private func releaseIdentity(_ result: Occupancy) throws -> Curve25519.Signing.PrivateKey {
+        guard !backgrounded, mode == .desktop, fileTarget == nil, invitation == nil,
+              selectedHost == result.host, result.expires > ProcessInfo.processInfo.systemUptime,
+              result.notice.mayRelease, savesBinding, try store.pin(result.host) == result.pin,
+              let data = try store.read("ed25519") else { throw PCDesktopNotice.Failure.stale }
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: data)
+        guard key.publicKey.rawRepresentation == result.key else { throw PCDesktopNotice.Failure.stale }
+        return key
+    }
+
+    /// The confirmation belongs to a single refusal, never the current row
+    /// at callback time. A release cannot pair or fall back to a new identity.
+    func releaseDesktop(_ id: UUID, reconnect: Bool) {
+        guard !busy, let result = occupancy, result.id == id else { return }
+        let identity: Curve25519.Signing.PrivateKey
+        do { identity = try releaseIdentity(result) }
+        catch {
+            clearOccupancy()
+            status = "配对或桌面状态已变化，请重新连接"
+            return
+        }
+        let operation = UUID()
+        connectionID = operation
+        beginTimeline()
+        activePreference = preference
+        status = "正在断开原桌面…"
+        busy = true
+        releaseTask = Task { [weak self, port, activePreference] in
+            do {
+                try await result.notice.release(host: result.host, port: port, pin: result.pin,
+                                                identity: identity, preference: activePreference) { [weak self] in
+                    guard let self, self.connectionID == operation, self.busy else { return false }
+                    return (try? self.releaseIdentity(result)) != nil
+                }
+                guard let self, self.connectionID == operation, !Task.isCancelled else { return }
+                self.releaseTask = nil
+                guard reconnect else { return self.disconnect("已断开原桌面") }
+                let verified = try self.releaseIdentity(result)
+                self.start(host: result.host, pin: result.pin, identity: verified, pair: false)
+            } catch {
+                guard let self, self.connectionID == operation, !Task.isCancelled else { return }
+                self.releaseTask = nil
+                self.disconnect((error as? PCDesktopNotice.Failure) == .stale
+                    ? "配对、权限或桌面状态已变化，请重新连接" : "未能确认断开结果，请重新检查桌面状态")
+                if let change = error as? PCFingerprintChange {
+                    self.certificateChange = change
+                    self.refreshIllustrations(updating: (result.host, nil))
+                }
+            }
+        }
+    }
     var canRequestPairing: Bool {
         guard let retryPairing else { return false }
         return !busy && fileTarget == nil && invitation == nil && certificateChange == nil &&
@@ -712,6 +815,7 @@ final class Remote: ObservableObject {
     }
 
     private func beginTimeline() {
+        clearOccupancy()
         retryPairing = nil
         #if os(macOS)
         clearComparisonSummary()
@@ -1007,6 +1111,11 @@ final class Remote: ObservableObject {
             self.accept(event)
         }
         if !pair, savesBinding, !fileIntent, invitation == nil, let pin {
+            link.onDesktopConflict = { [weak self] notice in
+                guard let self, self.connectionID == id, self.selectedHost == host, self.mode.displays,
+                      self.activePin == pin, let key = self.activePublicKey, !self.backgrounded else { return }
+                self.pendingOccupancy = Occupancy(host: host, notice: notice, pin: pin, key: key)
+            }
             link.onPairingRequired = { [weak self] in
                 guard let self, self.connectionID == id, self.selectedHost == host,
                       self.activePin == pin, let key = self.activePublicKey else { return }
@@ -1093,9 +1202,11 @@ final class Remote: ObservableObject {
             if pending == nil {
                 let change = certificateChange
                 let constraint = invitation
+                let conflict = pendingOccupancy
                 disconnect(reason)
                 if constraint?.host == selectedHost { invitation = constraint }
                 certificateChange = change
+                if let conflict { displayOccupancy(conflict) }
             }
         }
     }
@@ -1171,6 +1282,7 @@ final class Remote: ObservableObject {
 
     func forget() {
         guard !busy, fileTarget == nil, let host = selectedHost else { return }
+        clearOccupancy()
         certificateChange = nil
         refreshSavedHosts()
         do {
@@ -1195,6 +1307,9 @@ final class Remote: ObservableObject {
     }
 
     func disconnect(_ reason: String = "已断开") {
+        clearOccupancy()
+        releaseTask?.cancel()
+        releaseTask = nil
         if busy { endMS = Int((ProcessInfo.processInfo.systemUptime - began) * 1000) }
         // Cancellation synchronously records the unfinished diagnostic. Invalidate
         // callbacks immediately afterwards, before stopping the desktop transport.

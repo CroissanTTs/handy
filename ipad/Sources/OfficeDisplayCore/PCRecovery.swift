@@ -27,8 +27,9 @@ public enum PCDesktopConflict: String, Sendable {
 }
 
 /// A protocol refusal or deliberate disconnect must never be inferred from localized UI strings.
-enum PCEndCause {
+enum PCEndCause: Equatable {
     case network, busy, terminal, pairingRequired
+    case occupied(PCDesktopNotice)
 
     static func transport(_ error: NWError?) -> Self {
         guard let error else { return .network }  // EOF without a stop/disconnect message.

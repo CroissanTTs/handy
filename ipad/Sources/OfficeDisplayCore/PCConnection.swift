@@ -10,6 +10,7 @@ public final class PCConnection {
     /// A verified host explicitly lacks this viewer's pairing. The UI can offer a
     /// manual renewal, but this connection never initiates a pairing on its own.
     public var onPairingRequired: (() -> Void)?
+    public var onDesktopConflict: ((PCDesktopNotice) -> Void)?
     private let host: String
     private let port: UInt16
     private let pin: String?
@@ -295,6 +296,10 @@ public final class PCConnection {
 
     private func ended(_ reason: String, cause: PCEndCause) {
         clearAttempt()
+        if case .occupied(let notice) = cause, !pair, !guestPair, pin != nil, mode.displays,
+           backgroundSince == nil, plan.expires == nil {
+            onDesktopConflict?(notice)
+        }
         if cause == .pairingRequired, !pair, pin != nil { onPairingRequired?() }
         if backgroundSince != nil, autoReconnect, validateBinding != nil, cause == .network || cause == .busy {
             deferredEnd = (reason, cause)

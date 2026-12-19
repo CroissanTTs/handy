@@ -748,7 +748,7 @@ public final class PCSession {
     private struct Control: Decodable {
         let type: String
         let host, nonce, codec, role, platform, strategy, fence: String?
-        let status_codec, reason: Diagnostic<String>?
+        let status_codec, reason, release: Diagnostic<String>?
         let fps: Diagnostic<Int>?
         let device_kind: PCDeviceHint?
         let capabilities: [String]?
@@ -872,7 +872,8 @@ public final class PCSession {
             }
             if value.code == -3, stage == .ready, let raw = value.reason?.value,
                let conflict = PCDesktopConflict(rawValue: raw) {
-                return finish(conflict.explanation, conflict == .transition ? .busy : .terminal)
+                let notice = PCDesktopNotice(reason: conflict, offer: mode == .desktop ? value.release?.value : nil)
+                return finish(conflict.explanation, conflict == .transition ? .busy : .occupied(notice))
             }
             if value.code == -2 && value.reason?.value == "pairing_required" {
                 return finish("这台 Mac 未保存当前设备的配对，请重新请求授权", .pairingRequired)

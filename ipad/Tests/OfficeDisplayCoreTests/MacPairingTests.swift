@@ -161,6 +161,30 @@ final class MacPairingTests: XCTestCase {
             return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
 
+        func conflict(_ key: Key, mode: PCMode = .desktop) async throws -> PCDesktopNotice {
+            let before = unlinked
+            var notice: PCDesktopNotice?, ended = false
+            let attempt = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(port).rawValue,
+                                       pin: identity.fingerprint, identity: key, mode: mode, pair: false) {
+                switch $0 {
+                case .closed: ended = true
+                case .reconnecting, .check, .frame, .paired: XCTFail("Checking occupancy changed a session")
+                default: break
+                }
+            }
+            attempt.onDesktopConflict = { notice = $0 }
+            attempt.start()
+            defer { attempt.stop() }
+            try await waitUntil { ended }
+            XCTAssertEqual(unlinked, before)
+            return try XCTUnwrap(notice)
+        }
+
+        func release(_ notice: PCDesktopNotice, _ key: Key, current: @MainActor () -> Bool = { true }) async throws {
+            try await notice.release(host: "127.0.0.1", port: try XCTUnwrap(port).rawValue,
+                                     pin: identity.fingerprint, identity: key, preference: .system, current: current)
+        }
+
         func pair(_ key: Key, persist: Bool = true, failWrite: Bool = false,
                   temporary: MacTemporaryAccess? = nil, lifetime: Duration = .seconds(60)) async throws {
             pending = nil
@@ -211,6 +235,125 @@ final class MacPairingTests: XCTestCase {
             XCTAssertEqual(capabilities.contains("files-v2"), files)
             link.cancel()
             try await waitUntil { self.unlinked > before }
+        }
+    }
+
+    @MainActor
+    func testDesktopReleaseOnlyAfterExplicitChoiceKeepsListenerAndPairings() async throws {
+        for split in [true, false] {
+            let host = try Host(), owner = Host.Key(), next = Host.Key()
+            try await host.listen()
+            defer { host.receiver.stop() }
+            try await host.pair(next)
+            try await host.pair(owner)
+            let before = host.unlinked
+            var ready = false, closed = false
+            let current = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port).rawValue,
+                                       pin: host.identity.fingerprint, identity: owner, mode: .desktop, pair: false,
+                                       split: split, validateBinding: { true }) {
+                switch $0 {
+                case .frame: ready = true
+                case .reconnecting: XCTFail("Old desktop must not fight the new owner")
+                case .closed: closed = true
+                default: break
+                }
+            }
+            defer { current.stop() }
+            current.start()
+            try await host.waitUntil { ready }
+            current.input(.key(17, true))
+            try await host.waitUntil { host.incoming.contains(.key(17, true)) }
+            if !split {
+                current.enterBackground()
+                try await host.waitUntil { host.pauseChanges == [true] }
+            }
+            let offer = try await host.conflict(next)
+            XCTAssertEqual(offer.reason, split ? .active : .paused)
+            XCTAssertTrue(offer.mayRelease)
+            XCTAssertFalse(closed)
+            try await host.release(offer, next)
+            try await host.waitUntil { host.unlinked == before + 1 && closed }
+            XCTAssertEqual(host.incoming.filter { $0 == .key(17, false) }.count, 1)
+            XCTAssertEqual(host.receiver.pairings?.peers.count, 2)
+            try await host.access(next, mode: .desktop, input: true)
+            XCTAssertEqual(host.reviews, 2)
+        }
+    }
+
+    @MainActor
+    func testReleaseOffersRejectWrongKeyChangedOwnerReplayAndRevocation() async throws {
+        let host = try Host(), owner = Host.Key(), next = Host.Key(), other = Host.Key()
+        try await host.listen(device: true)
+        defer { host.receiver.stop() }
+        try await host.pair(next)
+        try await host.pair(other)
+        try await host.pair(owner)
+        let port = try XCTUnwrap(host.port).rawValue
+        var frames = 0
+        func start(_ key: Host.Key) async throws -> PCConnection {
+            let before = frames
+            let current = PCConnection(host: "127.0.0.1", port: port, pin: host.identity.fingerprint,
+                                       identity: key, mode: .desktop, pair: false, autoReconnect: false) {
+                if case .frame = $0 { frames += 1 }
+            }
+            current.start()
+            try await host.waitUntil { frames > before }
+            return current
+        }
+        func reject(_ offer: PCDesktopNotice, as key: Host.Key, current: @MainActor () -> Bool = { true }) async throws {
+            let before = host.unlinked
+            do {
+                try await host.release(offer, key, current: current)
+                XCTFail("Invalid desktop release accepted")
+            } catch PCDesktopNotice.Failure.stale {}
+            XCTAssertEqual(before, host.unlinked)
+        }
+        let first = try await start(owner)
+        defer { first.stop() }
+        let same = try await host.conflict(owner), viewer = try await host.conflict(next, mode: .view)
+        XCTAssertFalse(same.mayRelease)
+        XCTAssertFalse(viewer.mayRelease)
+        let stale = try await host.conflict(next)
+        XCTAssertTrue(stale.mayRelease)
+        try await reject(stale, as: other)
+        var valid = true
+        try await reject(stale, as: next) { defer { valid = false }; return valid }
+        let before = host.unlinked
+        first.stop()
+        try await host.waitUntil { host.unlinked > before }
+        let second = try await start(owner)
+        defer { second.stop() }
+        try await reject(stale, as: next)
+        let offer = try await host.conflict(next)
+        let (file, stream, _) = try await host.prove(owner, .fileBrowser)
+        defer { file.cancel() }
+        let result = try await host.read(stream)
+        XCTAssertEqual(result["type"] as? String, "files")
+        try await reject(offer, as: next)
+        XCTAssertEqual(host.fileSessions, 1)
+        file.cancel()
+        try await host.waitUntil { host.fileSessions == 0 }
+        let another = try await host.conflict(other)
+        try host.receiver.pairings?.remove(other.publicKey.rawRepresentation.hex)
+        try await reject(another, as: other)
+        let replacement = try await host.conflict(next)
+        try await reject(offer, as: next)
+        try await host.release(replacement, next)
+        let third = try await start(next)
+        defer { third.stop() }
+        try await reject(replacement, as: next)
+        let pending = try await host.conflict(owner)
+        XCTAssertTrue(host.receiver.protectDesktop { try host.pattern.capture() })
+        try await reject(pending, as: owner)
+    }
+
+    func testDesktopReleaseRequiresKnownConflictAndWellFormedOffer() {
+        let valid = String(repeating: "s", count: 43)
+        for reason in [PCDesktopConflict.transfer, .controller, .temporary, .transition, .approval] {
+            XCTAssertFalse(PCDesktopNotice(reason: reason, offer: valid).mayRelease)
+        }
+        for bad: String? in [nil, "", "bad", String(valid.dropLast()), valid + "=", String(repeating: "/", count: 43)] {
+            XCTAssertFalse(PCDesktopNotice(reason: .active, offer: bad).mayRelease)
         }
     }
 

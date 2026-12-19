@@ -80,6 +80,12 @@ public final class MacReceiver {
     private var clipboard: MacClipboardAccess?
     private var clipboardLink: NWConnection?
     private var fileSessions = 0
+    private struct ReleaseOffer {
+        let token: String
+        let owner: ObjectIdentifier
+        let expires: ContinuousClock.Instant
+    }
+    private var releases = [String: ReleaseOffer]()
     private var incoming: [UUID: (link: NWConnection, operation: Task<Void, Never>)] = [:]
     private var stopped = false
     private var ownership = MacInputOwnership()
@@ -260,7 +266,8 @@ public final class MacReceiver {
             }
             let fields = try JSONDecoder().decode([String: String].self, from: data)
             var required: Set<String> = ["type", "key", "signature", "codec", "name"]
-            if fields["codec"] == PCChannel.splitInput.rawValue { required.insert("session") }
+            if fields["codec"] == PCChannel.splitInput.rawValue ||
+                fields["codec"] == PCChannel.desktopRelease.rawValue { required.insert("session") }
             guard Set(fields.keys) == required else {
                 throw OfficeWire.Failure.invalidIdentity
             }
@@ -271,6 +278,21 @@ public final class MacReceiver {
                   PCTransport.validHintChannel(proof.codec, selected: PCTransport.selected(link))
             else { throw TransferError.permission }
             guard !stopped, !Task.isCancelled else { return }
+            if proof.codec == .desktopRelease {
+                guard PCTransport.selected(link) == nil, !PCProof.isVisitor(proof.name),
+                      let offer = releases[proof.key], offer.token == proof.session, offer.expires > .now,
+                      let owner = releasableDesktop(for: proof.key), offer.owner == ObjectIdentifier(owner)
+                else { return try await channel.message(["type": "error", "code": -4]) }
+                // No suspension between checking this exact owner and closing
+                // its admission to further input. A second claimant must fail.
+                releases.removeAll()
+                primary.endForRelease()
+                for delay in [20, 40, 80, 160, 320, 640] where primary.active === owner {
+                    try await Task.sleep(for: .milliseconds(delay))
+                }
+                guard !stopped, !Task.isCancelled, primary.active !== owner else { return }
+                return try await channel.message(["type": "desktop_released"])
+            }
             let desktop = proof.codec == .desktop || proof.codec == .splitDesktop
             if desktop, lockedKeys == nil, temporaryAccess == nil, !PCProof.isVisitor(proof.name),
                proof.key != controllerKey, proof.key == allowed || pairings?.peer(proof.key) != nil,
@@ -336,11 +358,13 @@ public final class MacReceiver {
                 // selected folder for the device-file permission.
                 if proof.key != allowed, let saved = pairings?.peer(proof.key),
                    desktop || (proof.codec == .fileBrowser && saved.deviceFiles && shared?.device == true) {
-                    guard canChangePrimary else { return try await refuseBusy(channel, desktop: desktop) }
                     let screen = saved.display && allowDisplay
                     let input = saved.input && allowInput
                     if desktop && (!(screen || input) || (proof.codec == .splitDesktop && !screen)) {
                         return try await channel.message(["type": "error", "code": -6, "reason": "scope"])
+                    }
+                    guard canChangePrimary else {
+                        return try await refuseBusy(channel, desktop: desktop, claimant: proof.key)
                     }
                     var files: MacFileShare?
                     if saved.deviceFiles, let shared, shared.device {
@@ -445,15 +469,35 @@ public final class MacReceiver {
         }
     }
 
-    private func refuseBusy(_ channel: PCStream, desktop: Bool = true, peer: MacPeer? = nil) async throws {
+    private func releasableDesktop(for claimant: String) -> NWConnection? {
+        guard !stopped, allowDisplay, allowInput, lockedKeys == nil, primary.protectedSource == nil,
+              primaryIsPairedViewer, claimant != allowed, let grant = pairings?.peer(claimant),
+              grant.display, grant.input, companion == nil, reviewName == nil,
+              fileSessions == 0, clipboardLink == nil, primary.conflict == .active || primary.conflict == .paused
+        else { return nil }
+        return primary.active
+    }
+
+    private func refuseBusy(_ channel: PCStream, desktop: Bool = true, peer: MacPeer? = nil,
+                            claimant: String? = nil) async throws {
         guard desktop else { return try await channel.message(["type": "error", "code": -3]) }
         let reason: PCDesktopConflict
         if let conflict = (peer ?? primary).conflict { reason = conflict }
         else if temporaryAccess != nil { reason = .temporary }
         else if fileSessions > 0 { reason = .transfer }
         else { reason = .transition }
+        var reply: [String: Any] = ["type": "error", "code": -3, "reason": reason.rawValue]
+        if let claimant, let owner = releasableDesktop(for: claimant) {
+            let token = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            releases = releases.filter { $0.value.expires > .now }
+            releases[claimant] = ReleaseOffer(token: token, owner: ObjectIdentifier(owner),
+                                              expires: .now + .seconds(60))
+            reply["release"] = token
+        }
         onDesktopConflict(reason)
-        try await channel.message(["type": "error", "code": -3, "reason": reason.rawValue])
+        try await channel.message(reply)
     }
 
     private var canChangePrimary: Bool {
@@ -462,6 +506,7 @@ public final class MacReceiver {
     }
 
     private func clearAdmission() {
+        releases.removeAll()
         temporaryExpiry?.cancel()
         temporaryExpiry = nil
         temporaryAccess = nil
@@ -544,6 +589,7 @@ public final class MacReceiver {
     public func forget(_ key: String) throws {
         guard !stopped, let pairings else { throw MacPairings.Failure.changed }
         try pairings.remove(key)
+        releases[key] = nil
         if primary.review?.1 == key { primary.close() }
         if controllerKey == key || companion?.review?.1 == key { revokeController() }
         guard key == allowed else { return }
@@ -628,6 +674,7 @@ public final class MacReceiver {
     }
 
     private func primaryEvent(_ update: MacHostEvent) {
+        if case .disconnected = update { releases.removeAll() }
         // The pairing response also closes its socket. Only consume a
         // one-session desktop grant after the actual desktop was opened.
         if case .disconnected = update, temporaryDesktopStarted { clearAdmission() }
@@ -699,6 +746,7 @@ public final class MacReceiver {
     /// the locked source cannot use the desktop sampler, cursor or input.
     @discardableResult
     public func protectDesktop(capture: @escaping Capture) -> Bool {
+        releases.removeAll()
         guard !stopped, lockedKeys == nil, allowDisplay, let pairings else { return false }
         if primary.protectedSource != nil { return true }
         let saved = allowed.flatMap { pairings.peer($0) }
@@ -1030,6 +1078,16 @@ private final class MacPeer {
     func endForResize() {
         guard stage == .config || stage == .controller else { return }
         send(["type": "error", "code": -6], final: true)
+    }
+
+    func endForRelease() {
+        guard stage == .stream else { return }
+        let message = ["type": "disconnect"]
+        if let inputLink, let data = try? OfficeWire.message(message) {
+            inputLink.send(content: data, completion: .contentProcessed { _ in })
+        }
+        timeout(0.8)
+        send(message, final: true)
     }
 
     func close() {
