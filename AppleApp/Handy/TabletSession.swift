@@ -26,10 +26,9 @@ extension RemoteShortcut {
 
 /// These are sampled traffic, accepted frames and TCP RTT. No host, address
 /// or credentials need to be visible on the remote desktop.
-struct TabletSignalDetails<Options: View, Diagnostics: View>: View {
+struct TabletSignalDetails<Diagnostics: View>: View {
     @ObservedObject var remote: Remote
     let close: () -> Void
-    @ViewBuilder let options: () -> Options
     @ViewBuilder let diagnostics: () -> Diagnostics
     @State private var revealing = false
 
@@ -62,10 +61,6 @@ struct TabletSignalDetails<Options: View, Diagnostics: View>: View {
                 Divider()
             }
             HStack {
-                if !revealing {
-                    Menu { options() } label: { Label("画面", systemImage: "slider.horizontal.3").frame(minHeight: 44) }
-                        .accessibilityIdentifier("desktop.signalPicture")
-                }
                 Spacer()
                 Button(revealing ? "返回简要信息" : "详细诊断") { revealing.toggle() }
                     .frame(minHeight: 44)

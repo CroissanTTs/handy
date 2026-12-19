@@ -1533,6 +1533,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                             expectedToolbar: (164, true, true, false), collapsed: collapsed, floating: true)
             }
             try measure(CGSize(width: w, height: h), .view, production: true, floating: true)
+            let size = CGSize(width: w, height: h)
+            let offset = CGSize(width: 820, height: 1180)
+            let moved = PCFloatingPlacement().movingGroup(by: offset, in: size).movingHandle(by: offset, in: size)
+            try measure(size, .desktop, production: true, collapsed: true, floating: true, placement: moved)
             try measure(CGSize(width: w, height: h), .desktop, production: true,
                         expectedToolbar: (164, true, true, false), collapsed: true)
         }
@@ -1619,7 +1623,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private static func measure(_ size: CGSize, _ mode: PCMode, production: Bool = false,
                                 expectedToolbar: (status: CGFloat, keys: Bool, picture: Bool, clipboard: Bool)? = nil,
                                 category: ContentSizeCategory = .large, collapsed: Bool = false,
-                                floating: Bool = false) throws {
+                                floating: Bool = false, placement: PCFloatingPlacement = PCFloatingPlacement()) throws {
         let bounds = CGRect(origin: .zero, size: size)
         let container = UIWindow(frame: bounds)
         let suite = "HandyLayoutCheck." + UUID().uuidString
@@ -1673,7 +1677,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         remote.busy = true
         workspace.synchronize(workspace.current.id)
         let overlay = Desktop(remote: remote, floatingExpanded: !collapsed,
-                              expanded: !collapsed, checkMobileLayout: !production)
+                              expanded: !collapsed, floatingPlacement: placement, checkMobileLayout: !production)
             .environment(\.handySessions, workspace)
             .environment(\.colorScheme, size.width > size.height ? .dark : .light)
             .environment(\.sizeCategory, category)
@@ -1736,15 +1740,19 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             }
         }
         if floating {
-            let signal = PCMobileStage.signal
-            let rail = PCMobileStage.rail(in: size, expanded: !collapsed, interactive: mode == .desktop)
-            let tools = ["collapse"] + (mode == .desktop ? ["quickInput", "pointingMode", "motion"] : []) +
+            let group = placement.groupRect(in: size)
+            let signal = CGRect(origin: group.origin, size: PCMobileStage.signal.size)
+            let sessions = CGRect(x: signal.maxX, y: signal.minY, width: 56, height: signal.height)
+            let rail = placement.rail(in: size, expanded: !collapsed, interactive: mode == .desktop)
+            let tools = ["collapse"] + (mode == .desktop ? ["quickInput", "pointingMode"] : []) +
                 ["picture", "more", "disconnect"]
             let expected = collapsed ? ["collapse"] : tools
             let hits = expected.compactMap { frames[$0] }
             guard frames["toolbar"] == nil, frames["tabletName"] == nil,
                   frames["portraitPad"] == nil, frames["statusButton"] == signal,
-                  frames["sessionSwitcher"] == PCMobileStage.sessions,
+                  frames["sessionSwitcher"] == sessions, frames["motion"] == nil,
+                  frames["connectionGroup"] == group, let grip = frames["moveGroup"],
+                  grip.width >= 44, group.contains(grip), grip.minX >= sessions.maxX,
                   frames["floatingRail"] == rail, hits.count == expected.count,
                   hits.allSatisfy({ rail.contains($0) && $0.height >= 44 && $0.width >= 44 }),
                   zip(hits, hits.dropFirst()).allSatisfy({ $0.maxY <= $1.minY + 0.5 }),
@@ -1759,10 +1767,17 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                       canvas.media == nil, canvas.point(inside: CGPoint(x: size.width / 2, y: size.height / 2), with: nil),
                       !canvas.point(inside: CGPoint(x: rail.midX, y: rail.midY), with: nil),
                       !canvas.point(inside: CGPoint(x: signal.midX, y: signal.midY), with: nil),
-                      !canvas.point(inside: CGPoint(x: PCMobileStage.sessions.midX, y: signal.midY), with: nil),
+                      !canvas.point(inside: CGPoint(x: sessions.midX, y: sessions.midY), with: nil),
+                      !canvas.point(inside: CGPoint(x: grip.midX, y: grip.midY), with: nil),
                       !(root.hitTest(CGPoint(x: signal.midX, y: signal.midY), with: nil) is TouchCanvas)
                 else { throw Failure(detail: "Floating controls leaked a desktop contact") }
-                if size.width != 736 {
+                if placement != PCFloatingPlacement() {
+                    for rect in [PCMobileStage.signal, PCMobileStage.handle(in: size)] {
+                        guard root.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil) === canvas else {
+                            throw Failure(detail: "Moving floating controls left a dead area")
+                        }
+                    }
+                } else if size.width != 736 {
                     try saveSample(collapsed ? "immersive" : "floating", size: size, root: root, container: container)
                 }
             } else if !canvases.isEmpty || frames["motion"] != nil || frames["pointingMode"] != nil {

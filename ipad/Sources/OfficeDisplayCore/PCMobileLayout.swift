@@ -1,5 +1,49 @@
 import Foundation
 
+/// Locations are fractions of the available travel, independent of orientation.
+/// The right lane stays clear so expanding the rail cannot cover the tools.
+public struct PCFloatingPlacement: Equatable {
+    public private(set) var group: CGPoint = .zero
+    public private(set) var railY: CGFloat = 0.5
+
+    public init() {}
+
+    private func fraction(_ value: CGFloat, fallback: CGFloat) -> CGFloat {
+        value.isFinite ? min(1, max(0, value)) : fallback
+    }
+
+    public func groupRect(in size: CGSize) -> CGRect {
+        let width: CGFloat = 148, height: CGFloat = 48
+        let x = 12 + group.x * max(0, size.width - 12 - 94 - width)
+        let y = 10 + group.y * max(0, size.height - 20 - height)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
+    }
+
+    public func movingGroup(by delta: CGSize, in size: CGSize) -> Self {
+        var next = self
+        let rect = groupRect(in: size)
+        next.group.x = fraction(group.x + delta.width / max(1, size.width - 12 - 94 - rect.width), fallback: group.x)
+        next.group.y = fraction(group.y + delta.height / max(1, size.height - 20 - rect.height), fallback: group.y)
+        return next
+    }
+
+    public func movingHandle(by delta: CGSize, in size: CGSize) -> Self {
+        var next = self
+        next.railY = fraction(railY + delta.height / max(1, size.height - 80), fallback: railY)
+        return next
+    }
+
+    public func rail(in size: CGSize, expanded: Bool, interactive: Bool, physical: Bool = false) -> CGRect {
+        // Leave a gap above Disconnect even with an external-keyboard toggle.
+        let count = interactive ? (physical ? 7 : 6) : 4
+        let h: CGFloat = expanded ? CGFloat(count) * 56 + 27 : 60
+        let centre = 40 + railY * max(0, size.height - 80)
+        let y = min(size.height - h - 10, max(10, centre - h / 2))
+        return CGRect(x: size.width - (expanded ? 82 : 44), y: y,
+                      width: expanded ? 70 : 44, height: h)
+    }
+}
+
 /// Video, touch mapping and the synthetic probe share one safe-area rectangle.
 /// On a tablet the expanded header gets its own band. Collapsing it gives
 /// those pixels back to the desktop without changing the host resolution.
@@ -8,6 +52,7 @@ public struct PCMobileStage: Equatable {
     public let tablet: Bool
     public let floating: Bool
     private let floatingRail: CGRect?
+    public let floatingGroup: CGRect?
     public let media: CGRect
     public let portrait: PCMobilePortrait?
 
@@ -29,21 +74,22 @@ public struct PCMobileStage: Equatable {
     }
 
     public static let signal = CGRect(x: 12, y: 10, width: 48, height: 48)
-    public static let sessions = CGRect(x: signal.maxX + 8, y: signal.minY, width: 56, height: signal.height)
+    public static let sessions = CGRect(x: signal.maxX, y: signal.minY, width: 56, height: signal.height)
 
     public static func isTablet(_ size: CGSize) -> Bool { size.width >= 736 && size.height >= 520 }
 
     public static func rail(in size: CGSize, expanded: Bool, interactive: Bool = true) -> CGRect {
-        guard expanded else { return handle(in: size) }
-        let height = CGFloat(interactive ? 7 : 4) * 56 + 12 + 15 // outer padding and separator above disconnect
-        return CGRect(x: size.width - 82, y: (size.height - height) / 2, width: 70, height: height)
+        PCFloatingPlacement().rail(in: size, expanded: expanded, interactive: interactive)
     }
 
     public init(size: CGSize, width: Int, height: Int, expanded: Bool = true, allowPortrait: Bool = true,
-                floating: Bool = false, interactive: Bool = true) {
+                floating: Bool = false, interactive: Bool = true,
+                placement: PCFloatingPlacement = PCFloatingPlacement(), physical: Bool = false) {
         tablet = Self.isTablet(size)
         self.floating = tablet && floating
-        floatingRail = self.floating ? Self.rail(in: size, expanded: expanded, interactive: interactive) : nil
+        floatingRail = self.floating ? placement.rail(in: size, expanded: expanded, interactive: interactive,
+                                                        physical: physical) : nil
+        floatingGroup = self.floating ? placement.groupRect(in: size) : nil
         let top: CGFloat = expanded && tablet && !self.floating ? Self.headerHeight : 0
         portrait = expanded && !self.floating && allowPortrait ?
             PCMobilePortrait(size: size, width: width, height: height, tablet: tablet) : nil

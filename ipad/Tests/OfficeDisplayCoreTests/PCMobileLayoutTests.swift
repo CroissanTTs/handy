@@ -63,6 +63,35 @@ final class PCMobileLayoutTests: XCTestCase {
         XCTAssertFalse(narrow.floating)
     }
 
+    func testMovingTabletControlsKeepsBothTouchExclusionsInBoundsAfterRotation() throws {
+        let portrait = CGSize(width: 810, height: 1080)
+        let start = PCFloatingPlacement()
+        let delta = CGSize(width: 1_000, height: 1_100)
+        let moved = start.movingGroup(by: delta, in: portrait).movingHandle(by: delta, in: portrait)
+        XCTAssertEqual(moved.group, CGPoint(x: 1, y: 1))
+        XCTAssertEqual(moved.railY, 1)
+        let malformed = CGSize(width: CGFloat.nan, height: CGFloat.infinity)
+        XCTAssertEqual(moved.movingHandle(by: malformed, in: portrait).movingGroup(by: malformed, in: portrait), moved)
+        for size in [portrait, CGSize(width: 1080, height: 810), CGSize(width: 736, height: 520)] {
+            let bounds = CGRect(origin: .zero, size: size)
+            for expanded in [true, false] {
+                for physical in [true, false] {
+                    let stage = PCMobileStage(size: size, width: 1920, height: 1080, expanded: expanded,
+                                              floating: true, placement: moved, physical: physical)
+                    let group = try XCTUnwrap(stage.floatingGroup)
+                    let rail = try XCTUnwrap(stage.reservedTouches)
+                    XCTAssertEqual(stage.media, bounds)
+                    XCTAssertEqual(group.maxY, size.height - 10)
+                    XCTAssertEqual(rail.maxY, size.height - 10)
+                    XCTAssertTrue(bounds.contains(rail) && bounds.contains(group))
+                    XCTAssertFalse(rail.intersects(group))
+                    XCTAssertFalse(group.intersects(PCMobileStage.signal))
+                    if !expanded { XCTAssertFalse(rail.intersects(PCMobileStage.handle(in: size))) }
+                }
+            }
+        }
+    }
+
     func testTabletStageSeparatesTheBarAndRestoresEveryPixelInFullScreen() throws {
         for (w, h) in [(810, 1080), (820, 1180), (1180, 820), (1080, 810), (1024, 768),
                        (744, 1092), (744, 520), (1366, 1024), (1024, 1366)] {

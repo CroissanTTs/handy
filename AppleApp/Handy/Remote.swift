@@ -1487,6 +1487,7 @@ final class Remote: ObservableObject {
     private var pasteDismissal: Task<Void, Never>?
     private var pasteID = UUID()
     #if HANDY_ENTRY_CHECK
+    var testClipboardRead: (() -> String?)?
     var testClipboardWrite: ((PCClipboardValue) async throws -> Void)?
     #endif
 
@@ -1515,13 +1516,18 @@ final class Remote: ObservableObject {
     /// Only called for an explicit Paste action. Never read on connect, copy,
     /// activation, polling or a stale callback. No clipboard text goes in UI state.
     @discardableResult
-    func pasteLocal(generation: UUID, read: () -> String? = { UIPasteboard.general.string }) -> Bool {
+    func pasteLocal(generation: UUID, read: (() -> String?)? = nil) -> Bool {
         guard pasteAllowed(generation), pasteTask == nil else { return false }
         guard features?.clipboard == true else {
             pasteStatus("未获准共享剪贴板，请在被控电脑开启")
             return false
         }
-        guard let text = read(), !text.isEmpty else {
+        #if HANDY_ENTRY_CHECK
+        let source = read ?? testClipboardRead
+        #else
+        let source = read
+        #endif
+        guard let text = (source ?? { UIPasteboard.general.string })(), !text.isEmpty else {
             pasteStatus("未读取到本机文字，请检查复制内容和粘贴权限")
             return false
         }

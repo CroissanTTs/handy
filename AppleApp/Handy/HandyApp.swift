@@ -1362,6 +1362,8 @@ struct Desktop: View {
     @FocusState private var draftFocused: Bool
     #endif
     @State var expanded = true
+    @State var floatingPlacement = PCFloatingPlacement()
+    @State private var physicalVisible = false
     @State private var showInputHelp = false
     @State private var stats = false
     @State private var pad = false
@@ -1391,7 +1393,8 @@ struct Desktop: View {
         if checkMobileLayout {
             MobileControls(remote: remote, stretch: $stretch, statistics: { statistics },
                            textSender: { textSender }, expanded: .constant(true),
-                           showStatistics: .constant(true), showPad: .constant(true), showDraft: .constant(false))
+                           showStatistics: .constant(true), showPad: .constant(true), showDraft: .constant(false),
+                           placement: $floatingPlacement, physicalVisible: $physicalVisible)
         } else { content }
         #else
         content
@@ -1409,7 +1412,8 @@ struct Desktop: View {
         return PCMobileStage(size: size, width: image.width, height: image.height,
                              expanded: floating ? floatingExpanded : expanded,
                              allowPortrait: !stretch && remote.mobilePointing == .mouse,
-                             floating: floating, interactive: interactive)
+                             floating: floating, interactive: interactive,
+                             placement: floatingPlacement, physical: physicalVisible)
     }
     #endif
 
@@ -1423,10 +1427,8 @@ struct Desktop: View {
 
     private func desktop(stage: PCMobileStage?) -> some View {
         let portrait = stage?.portrait
-        // Both floating buttons own their contacts, including the gap. A
-        // missed tap on the session switcher must not click the remote PC.
-        let controls = workspace == nil ? PCMobileStage.signal : PCMobileStage.signal.union(PCMobileStage.sessions)
-        let signal = stage?.floating == true ? controls : nil
+        // The whole group owns its contacts, including the drag handle.
+        let signal = stage?.floatingGroup
         return ZStack(alignment: .topTrailing) {
             if let frame = remote.frame {
                 LiveDesktop(frames: remote.displayFrames, stretch: stretch, zoom: remote.desktopZoom,
@@ -1496,7 +1498,8 @@ struct Desktop: View {
                                focusDraft: { draftRequest = $0 }, editingDraft: draftFocused,
                                expanded: stage?.floating == true ? $floatingExpanded : $expanded,
                                showStatistics: $stats, showPad: $pad,
-                               showDraft: $showDraft, portrait: portrait, tabletBar: stage?.tablet == true,
+                               showDraft: $showDraft, placement: $floatingPlacement, physicalVisible: $physicalVisible,
+                               portrait: portrait, tabletBar: stage?.tablet == true,
                                floating: stage?.floating == true)
             } else {
                 Color.clear.allowsHitTesting(false)
@@ -1918,6 +1921,7 @@ struct Desktop: View {
 
     private var statistics: some View {
         VStack(alignment: .trailing, spacing: 5) {
+            #if os(macOS)
             if remote.ready, remote.savesBinding, let host = remote.selectedHost, remote.isListed {
                 DeviceNameButton(target: .host(host), title: "修改设备名称")
                 DeviceNameButton(target: .local, title: "本机名称")
@@ -1925,7 +1929,6 @@ struct Desktop: View {
             if let device = remote.sessionDevice {
                 DeviceAppearanceMenu(device: device)
             }
-            #if os(macOS)
             if !rightTiming.isEmpty && remote.mode == .desktop && remote.canInput {
                 Text(rightTiming).font(.caption.monospacedDigit())
             }
@@ -2044,7 +2047,7 @@ struct Trackpad: View {
     var body: some View {
         VStack {
             #if os(iOS)
-            if !remote.isTemporary {
+            if UIDevice.current.userInterfaceIdiom != .pad && !remote.isTemporary {
                 MotionHold(send: remote.routedInput, response: remote.motionResponse)
                     .id(remote.motionResponse).frame(height: 44)
             }

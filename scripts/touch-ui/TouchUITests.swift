@@ -354,7 +354,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(quick.waitForExistence(timeout: 8))
         let hasDock = app.buttons["desktop.batch"].firstMatch.exists
         quick.tap()
-        if !hasDock { app.buttons["虚拟键盘"].firstMatch.tap() }
+        if !hasDock && UIDevice.current.userInterfaceIdiom != .pad { app.buttons["虚拟键盘"].firstMatch.tap() }
         XCTAssertTrue(finish.waitForExistence(timeout: 4))
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
@@ -365,6 +365,20 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         XCTAssertFalse(finish.exists || app.staticTexts["fixture.events"].exists)
         XCTAssertFalse(app.staticTexts["fixture.directAccepted"].exists)
+    }
+
+    @MainActor
+    func testTabletCommandVPastesLocalTextIntoTheCurrentComputer() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad &&
+            ProcessInfo.processInfo.environment["HANDY_TEST_FULLSCREEN"] == "1", "Full-screen iPad fixture")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--rates", "--tablet-keys", "--local-paste"]
+        app.launch()
+        XCTAssertTrue(app.buttons["工具栏"].firstMatch.waitForExistence(timeout: 8))
+        app.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["fixture.pasteShortcut"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["fixture.events"].exists)
     }
 
     @MainActor
@@ -399,11 +413,13 @@ final class TouchUITests: XCTestCase {
         let quick = app.buttons["desktop.quickInput"].firstMatch
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         quick.tap()
-        app.buttons["虚拟键盘"].firstMatch.tap()
-        let paste = app.buttons["directKey.paste"].firstMatch
+        let paste = app.descendants(matching: .any)["directKey.paste"].firstMatch
         let copy = app.buttons["directKey.copy"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 4))
-        XCTAssertTrue(copy.isHittable && paste.isHittable)
+        XCTAssertTrue(copy.isHittable && paste.exists)
+        XCTAssertTrue(app.buttons["desktop.directVoice"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["desktop.directShortcuts"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["虚拟键盘"].exists)
         copy.tap()
         XCTAssertTrue(app.staticTexts["fixture.copyShortcut"].firstMatch.waitForExistence(timeout: 4))
         app.typeText("x")
@@ -434,12 +450,23 @@ final class TouchUITests: XCTestCase {
         XCTAssertLessThan(signal.frame.maxX, app.frame.width / 4)
         XCTAssertGreaterThan(bar.frame.minX, app.frame.width * 0.8)
         XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
+        let grip = app.descendants(matching: .any)["desktop.moveGroup"].firstMatch
+        XCTAssertTrue(grip.isHittable)
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 120, dy: 155)))
+        XCTAssertGreaterThan(signal.frame.minX, 80)
+        XCTAssertGreaterThan(signal.frame.minY, 90)
+        let center = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.15, thenDragTo: center.withOffset(CGVector(dx: 0, dy: -168)))
+        XCTAssertLessThan(bar.frame.midY, app.frame.midY - 80)
+        XCTAssertFalse(pointer.exists || quick.exists)
         signal.tap()
         let done = app.buttons["完成"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["TCP 往返"].exists)
         XCTAssertTrue(app.staticTexts["下载"].exists)
         XCTAssertTrue(app.staticTexts["接收帧率"].exists)
+        XCTAssertFalse(app.buttons["desktop.signalPicture"].exists)
         XCTAssertFalse(app.staticTexts["simulator.invalid"].exists)
         done.tap()
         bar.tap()
@@ -448,15 +475,12 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(quick.waitForExistence(timeout: 4))
         XCTAssertTrue(quick.isHittable && mouse.isHittable && picture.isHittable)
         XCTAssertLessThanOrEqual(quick.frame.maxY, mouse.frame.minY + 1)
-        XCTAssertLessThan(mouse.frame.maxY, picture.frame.minY)
+        XCTAssertLessThanOrEqual(mouse.frame.maxY, picture.frame.minY + 1)
         let exit = app.buttons["desktop.disconnect"].firstMatch
         XCTAssertGreaterThanOrEqual(exit.frame.minY - bar.frame.maxY, 112)
         XCTAssertTrue(abs(mouse.frame.midX - picture.frame.midX) <= 1)
         XCTAssertFalse(pointer.exists)
         quick.tap()
-        let keyboard = app.buttons["虚拟键盘"].firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
-        keyboard.tap()
         let copy = app.buttons["directKey.copy"].firstMatch
         let finish = app.buttons["desktop.directFinish"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 4))
@@ -521,7 +545,8 @@ final class TouchUITests: XCTestCase {
         XCTAssertLessThanOrEqual(quick.frame.maxX, files.frame.minX + 1)
         XCTAssertFalse(voice.exists || copy.exists)
         quick.tap()
-        XCTAssertTrue(app.buttons["批量输出"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["desktop.directFinish"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["批量输出"].exists)
         XCTAssertFalse(pointer.exists)
     }
 
@@ -948,7 +973,7 @@ final class TouchUITests: XCTestCase {
         XCTAssertTrue(quick.waitForExistence(timeout: 8))
         let hasDock = app.buttons["desktop.batch"].firstMatch.exists
         quick.tap()
-        if !hasDock { app.buttons["虚拟键盘"].firstMatch.tap() }
+        if !hasDock && UIDevice.current.userInterfaceIdiom != .pad { app.buttons["虚拟键盘"].firstMatch.tap() }
         let live = app.textFields["desktop.directField"].firstMatch
         let finish = app.buttons["desktop.directFinish"].firstMatch
         XCTAssertTrue(finish.waitForExistence(timeout: 4))

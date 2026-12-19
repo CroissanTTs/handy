@@ -121,6 +121,8 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
     @Published var direct = false
     @Published var pointerEvents = 0
     @Published private(set) var copied = false
+    @Published private(set) var pasted = false
+    var writes = 0
     private var shortcut: [PCInput] = []
     func input(_ value: PCInput) {
         if CommandLine.arguments.contains("--portrait-keys") || CommandLine.arguments.contains("--tablet-keys"),
@@ -128,6 +130,7 @@ private final class TouchInputRecorder: DesktopInputLink, ObservableObject {
             let modifier = CommandLine.arguments.contains("--mac-peer") ? 91 : 17
             shortcut.append(value)
             copied = shortcut == [.key(modifier, true), .key(67, true), .key(67, false), .key(modifier, false)]
+            pasted = writes == 1 && shortcut == [.key(modifier, true), .key(86, true), .key(86, false), .key(modifier, false)]
         } else if case .text(let draft) = value {
             copied = false // The receipt describes the latest action, including a key followed by text.
             accepted = draft == "Handy"
@@ -206,6 +209,8 @@ private struct RateFixture: View {
         }.overlay(alignment: .bottomLeading) {
             if sink.pointerEvents > 0 {
                 Text(verbatim: "\(sink.pointerEvents)").accessibilityIdentifier("fixture.events").allowsHitTesting(false)
+            } else if sink.pasted {
+                Text("OK").accessibilityIdentifier("fixture.pasteShortcut").allowsHitTesting(false)
             } else if sink.copied {
                 Text("OK").accessibilityIdentifier("fixture.copyShortcut").allowsHitTesting(false)
             } else if let requested = sink.requested {
@@ -223,8 +228,16 @@ private struct RateFixture: View {
             let controller = !mode.displays
             remote.mode = mode
             let mac = controller || CommandLine.arguments.contains("--mac-peer")
-            remote.features = try? PCFeatures(platform: mac ? "macos" : "windows",
-                                              capabilities: controller ? ["input"] : ["input", "files-v1", "reconfigure", "h264"])
+            var capabilities = controller ? ["input"] : ["input", "files-v1", "reconfigure", "h264"]
+            if CommandLine.arguments.contains("--local-paste") {
+                capabilities.append("clipboard-v1")
+                remote.testClipboardRead = { "Handy🙂" }
+                remote.testClipboardWrite = { [weak sink] value in
+                    guard value.text == "Handy🙂" else { throw PCClipboardError.content }
+                    sink?.writes += 1
+                }
+            }
+            remote.features = try? PCFeatures(platform: mac ? "macos" : "windows", capabilities: capabilities)
             var m = PCMetrics()
             m.received = 260000
             m.sent = 400

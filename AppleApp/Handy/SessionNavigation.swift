@@ -161,9 +161,11 @@ struct SessionMenuContents: View {
             Button { workspace.showDevices() } label: {
                 Label("连接另一台电脑", systemImage: "plus")
             }.accessibilityIdentifier("sessions.add")
+            #if os(macOS)
             Button { workspace.showFiles() } label: {
                 Label("选择文件设备", systemImage: "folder")
             }.accessibilityIdentifier("sessions.files")
+            #endif
         }
     }
 }
