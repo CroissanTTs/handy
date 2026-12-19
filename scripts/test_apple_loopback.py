@@ -324,14 +324,20 @@ def test_swift_file_recovery(service, monkeypatch):
             acks.append(value["sequence"])
         return value
 
-    async def download(directory, name, writer, send):
+    async def download(directory, name, writer, send, check_active=None):
         nonlocal cursor
         downloads.append(name)
         if len(downloads) > 1:
-            return await original_download(directory, name, writer, send)
+            if check_active is None:  # Legacy Windows fixture
+                return await original_download(directory, name, writer, send)
+            return await original_download(directory, name, writer, send, check_active)
+        if check_active is not None:
+            check_active()
         # Do not send a second chunk. Return and close this socket after the desktop round trip.
         data = (directory / name).read_bytes()
         await send(dict(type="download", size=len(data)))
+        if check_active is not None:
+            check_active()
         writer.write(struct.pack("!I", 65536) + data[:65536])
         await writer.drain()
         deadline = time.monotonic() + 5
@@ -344,7 +350,7 @@ def test_swift_file_recovery(service, monkeypatch):
             await asyncio.sleep(.005)
         raise AssertionError("Desktop did not update during the download")
 
-    async def upload(directory, request, reader, receive, send, authorize):
+    async def upload(directory, request, reader, receive, send, authorize, check_active=None):
         name = request["name"]
         uploads.append(name)
 
@@ -366,7 +372,9 @@ def test_swift_file_recovery(service, monkeypatch):
             value = await receive()
             return dict(value, sha256="0" * 64) if name == "拒绝.bin" else value
 
-        await original_upload(directory, request, reader, finish, response, authorize)
+        if check_active is None:
+            return await original_upload(directory, request, reader, finish, response, authorize)
+        return await original_upload(directory, request, reader, finish, response, authorize, check_active)
 
     monkeypatch.setattr(receiver, "capture_factory", make_capture)
     monkeypatch.setattr(receiver, "_read", command)
@@ -1181,7 +1189,9 @@ def test_windows_mac_edit(mac_edit_host, tmp_path, monkeypatch, rate):
     decoder = Decoder()
     with peer.connect("adaptive-v3") as channel:
         channel.send(configuration("office", rate=rate))
-        assert channel.receive("ready")["capabilities"] == ["input", "reconfigure", "display-pause-v1"]
+        assert channel.receive("ready")["capabilities"] == [
+            "input", "keyboard-104-v1", "reconfigure", "display-pause-v1"
+        ]
         assert channel.receive("state")["width"] == 1920
         kind, body = channel.packet()
         charge = (5 + len(body)) / (rate * 125)

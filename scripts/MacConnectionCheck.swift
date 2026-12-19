@@ -10,14 +10,19 @@ import OfficeDisplayCore
 
 /// In-memory stand-in for the user's normal Keychain. The temporary route must never consult it.
 private enum MemoryStore: ClientDeviceStore {
-    static var reads = 0, writes = 0
+    static var reads = 0, pinReads = 0, writes = 0
     static var lastHost: String?
     static var saved: String? = String(repeating: "0", count: 64)
     static var hasKey = true
     static let key = Curve25519.Signing.PrivateKey()
     static func read(_ account: String) -> Data? { reads += 1; return hasKey ? key.rawRepresentation : nil }
     static func identity() -> Curve25519.Signing.PrivateKey { reads += 1; return key }
-    static func pin(_ address: String) -> String? { lastHost = address; reads += 1; return saved }
+    static func pin(_ address: String) -> String? {
+        lastHost = address
+        reads += 1
+        pinReads += 1
+        return saved
+    }
     static func remember(_ address: String, fingerprint: String) throws {
         if let saved, saved != fingerprint { throw Devices.Failure.changed }
         lastHost = address
@@ -172,16 +177,24 @@ struct MacConnectionCheck {
                     !pinned.busy && pinned.diagnostics.isEmpty && MemoryStore.reads == 0 && MemoryStore.writes == 0,
                     "Opening app or editing shortcuts accessed credentials")
         pinned.forget()
+        // Removing the picture preference checks the old pin and any remaining aliases.
+        let removalReads = MemoryStore.reads
+        try require(removalReads == 2 && MemoryStore.pinReads == removalReads && MemoryStore.writes == 1,
+                    "Removal must check both bindings without reading or creating the signing key")
         let remaining = launch()
         try require(remaining.address == "desk.invalid" && remaining.preferredHost == nil &&
                     remaining.devices == ["desk.invalid"], "Forgotten destination returned")
         remaining.connect()
-        try require(!remaining.busy && remaining.status.contains("重新请求授权") && MemoryStore.reads == 1,
+        try require(!remaining.busy && remaining.status.contains("重新请求授权") &&
+                    MemoryStore.reads == removalReads + 1 && MemoryStore.pinReads == removalReads + 1 &&
+                    MemoryStore.writes == 1,
                     "Missing pin triggered pairing or key creation")
         MemoryStore.saved = String(repeating: "0", count: 64)
         MemoryStore.hasKey = false
         remaining.connect()
-        try require(!remaining.busy && remaining.status.contains("本机身份") && MemoryStore.reads == 3,
+        try require(!remaining.busy && remaining.status.contains("本机身份") &&
+                    MemoryStore.reads == removalReads + 3 && MemoryStore.pinReads == removalReads + 2 &&
+                    MemoryStore.writes == 1,
                     "Missing identity was replaced on connect")
         remaining.forget()
         try require(launch().address.isEmpty, "Last forgotten device returned")

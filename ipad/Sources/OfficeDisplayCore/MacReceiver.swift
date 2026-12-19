@@ -389,8 +389,9 @@ public final class MacReceiver {
                     throw TransferError.permission
                 }
                 if proof.codec == .clipboard {
-                    guard admission.clipboard else { throw TransferError.permission }
-                    guard let clipboard, let display, primary.clipboardDisplay === display,
+                    // This peer is already authenticated. A missing clipboard grant must
+                    // not look like a lost pairing or invalidate the desktop session.
+                    guard admission.clipboard, let clipboard, let display, primary.clipboardDisplay === display,
                           clipboardLink == nil, companion?.review == nil else {
                         return try await channel.message(["type": "error", "code": -8])
                     }
