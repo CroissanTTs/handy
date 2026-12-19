@@ -4,6 +4,77 @@ const assert=require('node:assert/strict')
 const path=require('node:path')
 const {pathToFileURL}=require('node:url')
 const {chromium}=require('playwright-core')
+
+async function checkNumberPad(browser){
+ const page=await browser.newPage({viewport:{width:920,height:800},offline:true,locale:'zh-CN'})
+ const url=pathToFileURL(path.resolve('docs/collaboration/keyboard-104-check.html')).href
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('request',r=>{if(r.url().split('#')[0]!==url)errors.push(r.url())})
+ page.setDefaultTimeout(3500)
+ const count=async n=>assert.equal(await page.innerText('#count'),n+' / 17')
+ const start=async()=>{
+  await page.click('#start')
+  assert.equal(await page.locator('#probe:focus').count(),1)
+ }
+ const keys=['NumLock','NumpadDivide','NumpadMultiply','NumpadSubtract','NumpadAdd','NumpadDecimal',
+             'NumpadEnter',...Array.from({length:10},(_,n)=>'Numpad'+n)]
+ for(const target of ['mac','windows']){
+  await page.goto(url+'#'+target)
+  await page.reload()
+  assert.equal(await page.innerText('#layout'),(target==='mac'?'Mac':'Windows')+' 数字区')
+  assert.equal(await page.locator('.cap').count(),17)
+  await start()
+  for(const [key,code] of [['1','Digit1'],['/','Slash'],['Enter','Enter'],['ControlRight','ControlRight']]){
+   await page.keyboard.press(key)
+   assert.equal(await page.innerText('#wire'),code)
+   await count(0)
+  }
+  await page.keyboard.insertText('sample')
+  assert.equal(await page.innerText('#readout'),'收到文字事件')
+  assert.equal(await page.inputValue('#probe'),'')
+  assert(!(await page.innerText('body')).includes('sample'))
+  await page.keyboard.down('Numpad1')
+  await page.keyboard.down('Numpad1')
+  assert.equal(await page.locator('.cap.held').count(),1)
+  await page.locator('#probe').blur()
+  await page.keyboard.up('Numpad1')
+  await count(0)
+  assert.equal(await page.locator('.cap.held').count(),0)
+  await start()
+  for(const [i,code] of keys.entries()){
+   await page.keyboard.down(code)
+   assert.equal(await page.innerText('#wire'),code)
+   await count(i)
+   await page.keyboard.up(code)
+   await count(i+1)
+  }
+  await page.keyboard.press('Numpad1')
+  await count(17)
+  await page.keyboard.press('Escape')
+  assert(await page.isDisabled('#probe'))
+  await start()
+  await page.keyboard.down('NumpadDivide')
+  await page.click(target==='mac'?'#win':'#mac')
+  await page.keyboard.up('NumpadDivide')
+  await count(0)
+  assert(await page.isDisabled('#probe'))
+  assert.deepEqual(await page.evaluate(()=>[localStorage.length,sessionStorage.length]),[0,0])
+ }
+ for(const colorScheme of ['light','dark']){
+  await page.emulateMedia({colorScheme})
+  for(const [width,height] of [[320,568],[390,844],[568,320],[741,600],[810,1080],[1080,810],[1440,900]]){
+   await page.setViewportSize({width,height})
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&
+    Array.from(document.querySelectorAll('.cap,button')).every(el=>
+     el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1)),width+' '+colorScheme)
+  }
+ }
+ assert.deepEqual(errors,[])
+ await page.close()
+ console.log('Offline keypad passed · both targets, 17 positions, text, repeat, blur, Esc, 14 layouts')
+}
+
 async function run(){
  const browser=await chromium.launch({headless:true,executablePath:process.env.HANDY_CHROMIUM||undefined,
   args:['--disable-background-networking','--renderer-process-limit=1','--disable-component-update','--disable-extensions','--disable-sync']})
@@ -121,6 +192,8 @@ async function run(){
   }
   assert.deepEqual(errors,[])
   console.log('Handy offline keyboard checks passed · 8 sides, Esc, overlap, blur, privacy, 12 layouts')
+  await page.close()
+  await checkNumberPad(browser)
  }finally{await browser.close()}
 }
 run().catch(error=>{console.error(error);process.exitCode=1})

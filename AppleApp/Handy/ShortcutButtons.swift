@@ -36,6 +36,14 @@ struct SavedShortcut: Codable, Equatable, Identifiable {
         }
     }
 
+    func available(legacyMac: Bool) -> Bool {
+        !legacyMac || keys.allSatisfy { key in
+            if key == 55 || key == 54 { return true }
+            guard let code = PCKeys.scanCode(key) else { return false }
+            return PCKeys.legacyMacSupports(code)
+        }
+    }
+
     func events(mac: Bool) -> [PCInput]? {
         guard valid, mac == (target == .mac) else { return nil }
         var keyboard = PCKeyboard()
@@ -93,16 +101,52 @@ struct ShortcutShelf: DynamicProperty {
     }
 }
 
+/// The editor, desktop menu and mobile panel use the same destination positions.
+enum ShortcutKeyPage: String, CaseIterable {
+    case navigation = "常用", letters = "字母", numbers = "数字", pad = "小键盘", functions = "功能"
+
+    // Keep the first row of the live panel and its existing accessibility
+    // identifiers stable. These aliases are never used as input events.
+    private static let quick: [Int] = [27, 9, 13, 8, 46, 37, 38, 40, 39, 32]
+    private static let aliases = Dictionary(uniqueKeysWithValues:
+        (quick + Array(112...123) + [17, 18, 16, 91, 92]).compactMap { code in
+            PCKeys.macKey(code).map { ($0, code) }
+        })
+
+    static func identifier(_ position: UInt16) -> Int {
+        aliases[position] ?? PCKeys.scanCode(position) ?? Int(position)
+    }
+
+    static func modifiers(right: Bool) -> [UInt16] {
+        right ? [62, 61, 60, 54] : [59, 58, 56, 55]
+    }
+
+    var panelKeys: [UInt16] {
+        guard self == .navigation else { return keys }
+        let first = Self.quick.compactMap(PCKeys.macKey)
+        return first + keys.filter { !first.contains($0) }
+    }
+
+    var keys: [UInt16] {
+        switch self {
+        case .navigation: return [123, 126, 125, 124, 49, 48, 36, 53, 51, 117, 115, 119, 116, 121, 114, 110, 57]
+        case .pad: return PCKeys.keypad
+        case .letters: return (65...90).compactMap(PCKeys.macKey)
+        case .numbers: return (48...57).compactMap(PCKeys.macKey) + [50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44]
+        case .functions: return (112...123).compactMap(PCKeys.macKey) + [105, 107, 113]
+        }
+    }
+}
+
 /// There is deliberately no session or input callback in the editor.
 struct ShortcutButtonEditor: View {
-    private enum Page: String, CaseIterable { case navigation = "常用", letters = "字母", numbers = "数字符号", functions = "功能键" }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     private var shelf = ShortcutShelf()
     @State private var draft = SavedShortcut(target: .windows)
     @State private var original: SavedShortcut?
-    @State private var page = Page.navigation
+    @State private var page = ShortcutKeyPage.navigation
     @State private var right = false
     @State private var notice = ""
     @State private var deleting = false
@@ -146,16 +190,16 @@ struct ShortcutButtonEditor: View {
                     }
                     grid(PCKeyLayout.modifiers.filter { Self.rightKeys.contains($0) == right }, fourAcross: true)
                     Picker("按键分组", selection: $page) {
-                        ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(ShortcutKeyPage.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     .labelsHidden().pickerStyle(.segmented)
                     if page == .navigation {
                         VStack(spacing: 6) {
-                            grid(Array(ordinary(page).prefix(4)), fourAcross: true)
-                            grid(Array(ordinary(page).dropFirst(4)))
+                            grid(Array(page.keys.prefix(4)), fourAcross: true)
+                            grid(Array(page.keys.dropFirst(4)))
                         }
                     } else {
-                        grid(ordinary(page))
+                        grid(page.keys)
                     }
                     Text("最多五个键，普通键选一个。再点一次取消。编辑和保存只在本机进行。")
                         .font(.caption).foregroundStyle(palette.muted)
@@ -185,7 +229,7 @@ struct ShortcutButtonEditor: View {
                         original = item
                         draft = item
                         right = item.keys.contains(where: Self.rightKeys.contains)
-                        page = Page.allCases.first { ordinary($0).contains(where: item.keys.contains) } ?? .navigation
+                        page = ShortcutKeyPage.allCases.first { $0.keys.contains(where: item.keys.contains) } ?? .navigation
                         notice = ""
                     } label: {
                         Text(verbatim: item.title).lineLimit(1)
@@ -200,23 +244,15 @@ struct ShortcutButtonEditor: View {
         }
     }
 
-    private func ordinary(_ page: Page) -> [UInt16] {
-        switch page {
-        case .navigation: return [123, 126, 125, 124, 49, 48, 36, 53, 51, 117, 115, 119, 116, 121, 76]
-        case .letters: return (65...90).compactMap(PCKeys.macKey)
-        case .numbers: return (48...57).compactMap(PCKeys.macKey) + [50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44]
-        case .functions: return (112...123).compactMap(PCKeys.macKey)
-        }
-    }
-
     private func grid(_ keys: [UInt16], fourAcross: Bool = false) -> some View {
-        let columns = fourAcross ? Array(repeating: GridItem(.flexible(minimum: 44), spacing: 6), count: 4)
-                                : [GridItem(.adaptive(minimum: page == .navigation ? 92 : 44), spacing: 6)]
+        let columns = (fourAcross || page == .pad) ? Array(repeating: GridItem(.flexible(minimum: 44), spacing: 6), count: 4)
+                                : [GridItem(.adaptive(minimum: page == .navigation || page == .functions ? 92 : 44), spacing: 6)]
         return LazyVGrid(columns: columns, spacing: 6) {
             ForEach(keys, id: \.self) { key in
                 let selected = draft.keys.contains(key)
                 let name = PhysicalKeyEditor.name(key, windows: draft.target == .windows)
-                let label = name.replacingOccurrences(of: "⌘ Command", with: "⌘ Cmd")
+                let compact = page == .pad ? name.replacingOccurrences(of: "数字键盘 ", with: "") : name
+                let label = compact.replacingOccurrences(of: "⌘ Command", with: "⌘ Cmd")
                     .replacingOccurrences(of: "⌥ Option", with: "⌥ Opt")
                     .replacingOccurrences(of: "数字键盘 Enter", with: "小键盘 ↵")
                 Button {

@@ -54,6 +54,17 @@ public struct PCKeyboard {
     public let command: Command
     public let layout: PCKeyLayout
     private var pressed: [(key: UInt16, code: Int)] = []
+    private var lastCapsFlag: Bool?
+
+    /// AppKit reports the toggle as a flag. Some keyboards repeat the
+    /// same flag at release. Emit one complete tap per observed change.
+    public mutating func capsChanged(_ active: Bool, forward: Bool = true) -> [PCInput] {
+        guard lastCapsFlag != active else { return [] }
+        lastCapsFlag = active
+        guard forward, !holds(57) else { return [] }
+        let events = change(57, down: true)
+        return events + change(57, down: false)
+    }
 
     public init(command: Command = .system, layout: PCKeyLayout = PCKeyLayout()) {
         self.command = command
@@ -93,6 +104,7 @@ public struct PCKeyboard {
             if down {
                 // Both receivers suppress duplicate downs. Repeat a key without cycling its modifiers.
                 guard isRepeat, !PCKeyLayout.modifiers.contains(layout[key]),
+                      ![57, 71, 107].contains(layout[key]),
                       !pressed.contains(where: { $0.key != key && $0.code == code }) else { return [] }
                 return [.key(code, false), .key(code, true)]
             }
@@ -107,6 +119,7 @@ public struct PCKeyboard {
     }
 
     public mutating func release() -> [PCInput] {
+        lastCapsFlag = nil
         var result = [PCInput]()
         while let key = pressed.last?.key { result += change(key, down: false) }
         return result
@@ -119,8 +132,12 @@ public struct MacKeyState {
         public let key: UInt16
         public let down: Bool
         public let modifiers: Set<UInt16>
+        public let capsLock: Bool
     }
 
+    // A remote Caps Lock affects this keyboard's letter events only.
+    // It never changes the user's HID settings or the source of local input.
+    private var capsLock = false
     private var pressed = [UInt16]()
     public init() {}
 
@@ -128,6 +145,7 @@ public struct MacKeyState {
 
     public mutating func apply(code: Int, down: Bool) -> Transition? {
         guard let key = PCKeys.macKey(code), pressed.contains(key) != down else { return nil }
+        if key == 57 && down { capsLock.toggle() }
         if down { pressed.append(key) } else { pressed.removeAll { $0 == key } }
         return transition(key, down)
     }
@@ -135,11 +153,13 @@ public struct MacKeyState {
     public mutating func release() -> [Transition] {
         var result = [Transition]()
         while let key = pressed.popLast() { result.append(transition(key, false)) }
+        capsLock = false
         return result
     }
 
     private func transition(_ key: UInt16, _ down: Bool) -> Transition {
-        Transition(key: key, down: down, modifiers: modifiers)
+        Transition(key: key, down: down, modifiers: modifiers,
+                   capsLock: capsLock && PCKeys.letter(key) != nil)
     }
 }
 
@@ -171,7 +191,8 @@ public struct PCCanvasKeyboard {
         }
     }
 
-    private static let editing: Set<UInt16> = [36, 48, 51, 53, 76, 115, 116, 117, 119, 121, 123, 124, 125, 126]
+    private static let editing: Set<UInt16> = [36, 48, 51, 53, 71, 76, 105, 107, 110, 113, 114,
+                                               115, 116, 117, 119, 121, 123, 124, 125, 126]
     public private(set) var nextKey = false
     public init() {}
     public mutating func toggle() { nextKey.toggle() }

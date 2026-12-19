@@ -2,6 +2,18 @@
 
 在 Xcode 打开 [Handy.xcodeproj](../AppleApp/Handy.xcodeproj)，选择 HandyMac 或 HandyMobile。工程直接引用本地 [Swift 包](../ipad)，无需安装 XcodeGen。修改工程结构时同步维护 [project.yml](../AppleApp/project.yml)，在 AppleApp 下执行 `xcodegen generate`。iOS 真机可在 Xcode 本地选择自己的签名团队，也可使用下方的本机打包脚本。
 
+## Apple 68 的键盘与右击
+
+Mac、iPhone、iPad 的物理键位与快捷按钮使用同一份 [104 键位置表](protocol/pc-physical-keys-v2.json)。Windows 两侧 Win 对应两侧 ⌘，Ctrl 对应 Control，Alt 对应 Option。主键区与小键盘可以单独改键。Mac 端使用普通输入时可本地组词，持续按键直通时发送物理位置。被控 Mac 将远端 Caps Lock 作为本次输入的字母状态，释放输入时清除，不更改本机键盘指示灯。
+
+连接中，Mac 在快捷键菜单打开「完整键盘」。iPhone 和 iPad 在快捷键面板选「按键」，点「导航」可切换到字母、数字、小键盘或功能键。切换左右两侧可分别选择修饰键。点普通键发送一次组合，或点「发送」单独发送已选的修饰键。切回「常用」或关闭面板会清空选择。虚拟按钮直接使用目标键盘上的位置，不会重复套用实体键映射。
+
+组合操作可使用 `按键 RCTRL+NUM7`、`按键 RCMD+NUMPLUS`、`按键 NUMENTER` 等。指定 Mac 目标时还可用 Help、Clear 和 F13 至 F15。在 Windows 上保留其各自的 Insert、Num Lock、Print Screen、Scroll Lock 和 Pause 键名。实际功能由目标系统和应用决定。
+
+连接未声明 `keyboard-104-v1` 的 Mac 时，小键盘回车仍独立，数字、小数点和四则运算可按字符输入。使用修饰键时尝试主键区等效组合，可能受键盘布局影响。接收端无法表示的七个键位会在执行组合前拒绝。Apple 68 接收桌面时，只在已授权键鼠的主画面上声明新键表。选择「仅控制」时仍使用兼容键位。仅查看不会获得输入权限。
+
+Mac 68 修正了鼠标松开时可能出现的零次点击。同一个按键的按下、拖动和松开共享事件编号，右击只发一组原生右键事件。参见 [Apple 点击次数说明](https://developer.apple.com/documentation/coregraphics/cgeventfield/mouseeventclickstate) 和[实机验收步骤](apple-first-release.md#apple-68-的键盘与右击)。
+
 ## Apple 67 的连接提示
 
 已配对、已建立的主桌面遇到系统锁屏时保持静默保护。仅键鼠或部分旧主机在桌面建立前可能拒绝接入，Apple 端在连接入口显示「暂时无法接入这台 Mac」。不需要删除配对。Windows 客户端使用自己的连接提示。

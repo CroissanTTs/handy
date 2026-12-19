@@ -94,9 +94,9 @@ struct RemoteInputContext {
         for event in events {
             switch event {
             case let .key(code, down):
-                guard !textOnly, (1...254).contains(code) else { return false }
+                guard !textOnly, let key = PCKeys.macKey(code) else { return false }
                 if down {
-                    guard !held.contains(code) else { return false }
+                    guard !held.contains(where: { PCKeys.macKey($0) == key }) else { return false }
                     held.append(code)
                 } else if held.popLast() != code { return false }
             case let .text(text):
@@ -1290,7 +1290,8 @@ final class Remote: ObservableObject {
     func sendSavedShortcut(_ button: SavedShortcut, generation: UUID) -> Bool {
         guard generation == inputGeneration, interactive, currentTarget, !isTemporary,
               actionToken == nil, mode == .desktop || mode == .control,
-              let session, let features, let events = button.events(mac: features.macOS) else { return false }
+              let session, let features, button.available(legacyMac: features.legacyMacKeyboard),
+              let events = button.events(mac: features.macOS) else { return false }
         #if os(iOS)
         guard routing.shortcutMode == mode else { return false }
         #else
@@ -1338,8 +1339,9 @@ final class Remote: ObservableObject {
     func sendShortcut(_ keys: [Int], generation: UUID) -> Bool {
         guard generation == inputGeneration, routing.shortcutMode == mode, interactive,
               currentTarget, !isTemporary, actionToken == nil, let session,
-              (1...5).contains(keys.count), Set(keys).count == keys.count,
-              keys.allSatisfy({ (1...254).contains($0) }) else { return false }
+              (1...5).contains(keys.count), keys.allSatisfy({ (1...254).contains($0) }),
+              Set(keys.compactMap(PCKeys.macKey)).count == keys.count,
+              features?.legacyMacKeyboard != true || keys.allSatisfy(PCKeys.legacyMacSupports) else { return false }
         PCKeys.chord(keys).forEach(session.input)
         return true
     }
@@ -1458,6 +1460,9 @@ final class Remote: ObservableObject {
     func sendActions(_ events: [PCInput], token: UUID) -> Bool {
         guard acceptsInput, !isTemporary, let session,
               routing.permits(events, token: token, textOnly: mode == .text) else { return false }
+        if features?.legacyMacKeyboard == true {
+            for case let .key(code, _) in events where !PCKeys.legacyMacSupports(code) { return false }
+        }
         events.forEach(session.input)
         return true
     }

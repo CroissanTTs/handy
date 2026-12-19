@@ -136,6 +136,7 @@ struct MacEntryCheck {
         try checkLocalSummary()
         try checkKeyboard()
         try checkScroll()
+        try checkMouseButtons()
         try checkPointer()
         try checkPaintedPointer()
         try checkCanvasKeyboard()
@@ -1820,7 +1821,11 @@ struct MacEntryCheck {
         }
         let other = second.beginActions()
         let chord = PCKeys.chord([17, 67])
+        let keypad = PCKeys.chord([0x19d, 0x14e])
         guard first.permits(chord, token: grant, textOnly: false),
+              first.permits(keypad, token: grant, textOnly: false),
+              !first.permits(keypad, token: grant, textOnly: true),
+              !second.permits(keypad, token: grant, textOnly: false),
               !first.permits(chord, token: grant, textOnly: true),
               !second.permits(chord, token: grant, textOnly: false),
               second.permits([.text("合成输入")], token: other, textOnly: true)
@@ -1828,6 +1833,7 @@ struct MacEntryCheck {
         let invalid: [[PCInput]] = [
             [], [.move(1, 2)], [.key(17, true)], [.key(17, false)], [.text("")], [.text("\u{0}")],
             [.key(17, true), .text("held"), .key(17, false)], PCKeys.chord([17, 17]),
+            PCKeys.chord([0x1ff]), PCKeys.chord([0xffff]), PCKeys.chord([17, 0x11d]),
             Array(repeating: .text("long"), count: 33)
         ]
         for step in invalid where first.permits(step, token: grant, textOnly: false) {
@@ -1903,6 +1909,16 @@ struct MacEntryCheck {
             }
         }
         remote.ready = true
+        let help = SavedShortcut(target: .mac, keys: [62, 114])
+        let pad = SavedShortcut(target: .mac, keys: [62, 69])
+        guard !remote.sendSavedShortcut(help, generation: generation), sink.inputs == [],
+              pad.available(legacyMac: true) else { throw Failure("Partial shortcut on old Mac") }
+        remote.features = try PCFeatures(platform: "macos", capabilities: ["input", PCKeys.fullCapability])
+        guard remote.sendSavedShortcut(help, generation: generation),
+              remote.sendSavedShortcut(pad, generation: generation),
+              sink.inputs == PCKeys.chord([0x19d, 0x1d2]) + PCKeys.chord([0x19d, 0x14e])
+        else { throw Failure("Extended saved button lost its original target") }
+        sink.inputs = []
         guard remote.sendSavedShortcut(button, generation: generation),
               remote.sendSavedShortcut(command, generation: generation),
               sink.inputs == arrow + search else { throw Failure("Shortcut release order") }
@@ -2357,8 +2373,49 @@ struct MacEntryCheck {
     }
 
     private static func checkPhysicalKeyEditor() throws {
+        // Construct private Quartz events only. Nothing is posted to the system.
+        var receiver = MacKeyState()
+        for key in PCKeys.keypad {
+            guard let wire = PCKeys.scanCode(key),
+                  let transition = receiver.apply(code: wire, down: true),
+                  let event = MacKeyboardButton.remoteKeyEvent(transition),
+                  event.flags.contains(.maskNumericPad), !event.flags.contains(.maskSecondaryFn),
+                  event.getIntegerValueField(.keyboardEventKeycode) == Int64(key),
+                  let released = receiver.apply(code: wire, down: false),
+                  MacKeyboardButton.remoteKeyEvent(released)?.flags.contains(.maskNumericPad) == true
+            else { throw Failure("Keypad Quartz event flags") }
+        }
+        guard !MacKeyboardButton.remoteFlags([], key: 18).contains(.maskNumericPad),
+              MacKeyboardButton.remoteFlags([], key: 123).contains(.maskSecondaryFn),
+              let lock = receiver.apply(code: 0x13a, down: true),
+              MacKeyboardButton.remoteKeyEvent(lock) == nil,
+              let letter = receiver.apply(code: 0x11e, down: true),
+              MacKeyboardButton.remoteKeyEvent(letter)?.flags.contains(.maskAlphaShift) == true
+        else { throw Failure("Keypad flags leaked to ordinary key or local Caps Lock") }
+        _ = receiver.release()
         let keys = PhysicalKeyEditor.groups.flatMap { $0.1 }
         let supported = (UInt16(0)...127).filter(PCKeyLayout.supports)
+        let live = ShortcutKeyPage.modifiers(right: false) + ShortcutKeyPage.modifiers(right: true)
+            + ShortcutKeyPage.allCases.flatMap(\.panelKeys)
+        guard supported.count == 104, live.sorted() == supported,
+              (PCKeyLayout.modifiers + ShortcutKeyPage.allCases.flatMap(\.keys)).sorted() == supported,
+              Set(live.map(ShortcutKeyPage.identifier)).count == 104,
+              ShortcutKeyPage.navigation.panelKeys.prefix(5).map(ShortcutKeyPage.identifier) == [27, 9, 13, 8, 46],
+              ShortcutKeyPage.identifier(56) == 16 else { throw Failure("Live keyboard positions") }
+        for target in SavedShortcut.Target.allCases {
+            var unavailable = Set<UInt16>()
+            for position in live {
+                let item = SavedShortcut(target: target, keys: [position])
+                guard item.available(legacyMac: false), !item.summary.hasPrefix("键 "),
+                      let events = item.events(mac: target == .mac), events.count == 2,
+                      case let .key(code, true) = events[0], PCKeys.macKey(code) == position,
+                      events[1] == .key(code, false) else { throw Failure("Live key did not round trip") }
+                if target == .mac && !item.available(legacyMac: true) { unavailable.insert(position) }
+            }
+            if target == .mac && unavailable != [57, 71, 105, 107, 110, 113, 114] {
+                throw Failure("Incorrect legacy keyboard availability")
+            }
+        }
         guard Set(keys) == Set(supported), Set(keys).count == keys.count,
               PhysicalKeyEditor.name(54, windows: true) == "右 Win", PhysicalKeyEditor.name(59, windows: true) == "左 Ctrl",
               PhysicalKeyEditor.name(60, windows: false) == "右 Shift" else { throw Failure("Key picker coverage") }
@@ -2454,7 +2511,9 @@ struct MacEntryCheck {
               !canvas.firstRect(forCharacterRange: none, actualRange: nil).isEmpty else {
             throw Failure("IME candidate anchor")
         }
-        try expect([.text("a")], "no provisional text")
+        canvas.flagsChanged(with: try key(57, .capsLock, .flagsChanged))
+        canvas.flagsChanged(with: try key(57, [], .flagsChanged))
+        try expect([.text("a")], "no provisional text or Caps Lock during local composition")
         canvas.insertText(NSAttributedString(string: "中🙂"), replacementRange: none)
         canvas.unmarkText()
         guard !canvas.hasMarkedText() else { throw Failure("Composition was retained") }
@@ -2518,6 +2577,13 @@ struct MacEntryCheck {
         canvas.flagsChanged(with: try key(55, [], .flagsChanged))
         guard pasteReads == 3 else { throw Failure("Raw mode accessed clipboard") }
         try expect(pair + PCKeys.chord([17, 86]), "raw paste")
+        for flags: NSEvent.ModifierFlags in [.capsLock, .capsLock, [], []] {
+            canvas.flagsChanged(with: try key(57, flags, .flagsChanged))
+        }
+        try expect(PCKeys.chord([0x13a]) + PCKeys.chord([0x13a]), "same Caps Lock state twice")
+        for code: UInt16 in [18, 83, 36, 76] { canvas.keyDown(with: try key(code)) }
+        for code: UInt16 in [76, 36, 83, 18] { canvas.keyUp(with: try key(code, [], .keyUp)) }
+        try expect(PCKeys.chord([0x102, 0x14f, 0x11c, 0x19c]), "independent main and keypad positions")
         try click()
         canvas.keyDown(with: try key(0))
         keyboard(true, enabled: false)
@@ -2604,6 +2670,45 @@ struct MacEntryCheck {
         canvas.insertText("ignored", replacementRange: none)
         try expect([], "no input after focus loss")
         print("Canvas keyboard, Windows modifiers, IME, resize, focus and release passed")
+    }
+
+    private static func checkMouseButtons() throws {
+        // Inspect the actual events used by the receiver without posting them.
+        var mouse = MacPointerButtons()
+        let point = CGPoint(x: 50, y: 32)
+        var numbers = Set<Int64>()
+        for (button, quartz, press, release, drag) in [
+            (3, CGMouseButton.right, CGEventType.rightMouseDown, CGEventType.rightMouseUp, CGEventType.rightMouseDragged),
+            (2, .center, .otherMouseDown, .otherMouseUp, .otherMouseDragged),
+            (1, .left, .leftMouseDown, .leftMouseUp, .leftMouseDragged)
+        ] {
+            guard let down = mouse.change(button, true, at: point),
+                  mouse.change(button, true, at: point) == nil,
+                  let move = mouse.move(to: CGPoint(x: 98, y: 50)),
+                  let up = mouse.change(button, false, at: point),
+                  mouse.change(button, false, at: point) == nil,
+                  down.type == press, up.type == release, move.type == drag,
+                  mouse.pressed.isEmpty else { throw Failure("Incorrect button or duplicate edge") }
+            let number = down.getIntegerValueField(.mouseEventNumber)
+            guard number > 0, numbers.insert(number).inserted else { throw Failure("Reused click number") }
+            for edge in [down, up] {
+                guard edge.getIntegerValueField(.mouseEventButtonNumber) == Int64(quartz.rawValue),
+                      edge.getIntegerValueField(.mouseEventNumber) == number,
+                      edge.location == point, let event = NSEvent(cgEvent: edge),
+                      event.buttonNumber == Int(quartz.rawValue), event.clickCount == 1
+                else { throw Failure("Inconsistent Quartz and AppKit button pair") }
+            }
+            guard move.getIntegerValueField(.mouseEventButtonNumber) == Int64(quartz.rawValue),
+                  move.getIntegerValueField(.mouseEventNumber) == number else { throw Failure("Wrong drag owner") }
+        }
+        guard mouse.change(4, true, at: point) == nil, mouse.move(to: point)?.type == .mouseMoved,
+              mouse.change(3, true, at: point) != nil, mouse.change(1, true, at: point) != nil,
+              mouse.pressed == [1, 3] else { throw Failure("Unexpected pointer owner") }
+        for button in mouse.pressed {
+            guard mouse.change(button, false, at: point) != nil else { throw Failure("Missing disconnect release") }
+        }
+        guard mouse.pressed.isEmpty else { throw Failure("Pointer left down") }
+        print("Private Quartz and AppKit click pairs, drags and button releases passed")
     }
 
     private static func checkScroll() throws {

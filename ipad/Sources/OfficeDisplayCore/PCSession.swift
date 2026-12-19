@@ -14,6 +14,7 @@ public enum PCDisplayRate: Int, CaseIterable, Sendable {
 /// Optional PC ready hints. The host still checks the signed identity on every channel.
 public struct PCFeatures {
     public let macOS, input, files: Bool
+    public let legacyMacKeyboard: Bool
     /// A v4 display may be view-only and therefore have no input TLS stream.
     public let splitDesktop: Bool
     /// True only on a display that negotiated dictionary tiles and sent dict-v1.
@@ -51,6 +52,7 @@ public struct PCFeatures {
             splitInput = false
             input = capabilities?.contains("input") ?? true
         }
+        legacyMacKeyboard = input && macOS && capabilities?.contains(PCKeys.fullCapability) != true
         clipboard = input && capabilities?.contains("clipboard-v1") == true
         styledClipboard = clipboard && capabilities?.contains("clipboard-runs-v1") == true
         fileBrowser = capabilities?.contains("files-v2") == true
@@ -251,6 +253,7 @@ public final class PCSession {
     private var geometry: (Int, Int)?
     private var interactive = false
     private var inputAvailable = false
+    private var legacyMacKeyboard = false
     private var supportsRateChanges = false
     private var supportsStrategyChanges = false
     private var reportsDisplayPhase = false
@@ -398,8 +401,21 @@ public final class PCSession {
             guard !self.inBackground, !self.displayPause.blocksMedia, !self.inputResume.waiting,
                   self.interactive, self.inputAvailable, self.mode != .view, self.stage == .streaming else { return }
             do {
-                let data = try value.packet(self.mode)
-                guard self.held.record(value) else { return }
+                let data: Data
+                if self.legacyMacKeyboard, case .key = value {
+                    let events = self.held.legacyMacEvents(for: value)
+                    guard !events.isEmpty else { return }
+                    var batch = Data()
+                    for event in events {
+                        let packet = try event.packet(self.mode)
+                        if self.held.record(event) { batch.append(packet) }
+                    }
+                    guard !batch.isEmpty else { return }
+                    data = batch
+                } else {
+                    data = try value.packet(self.mode)
+                    guard self.held.record(value) else { return }
+                }
                 if self.mode.displays { self.metrics.feedback.note(value, at: submitted) }
                 self.write(data, lane: self.inputLane)
             }
@@ -742,6 +758,7 @@ public final class PCSession {
 
     private func accept(_ features: PCFeatures) {
         inputAvailable = features.input
+        legacyMacKeyboard = features.legacyMacKeyboard
         inputResume = PCInputResume(features)
         supportsRateChanges = mode.displays && !pair && features.canReconfigure == true
         supportsStrategyChanges = supportsRateChanges && features.canChangeStrategy

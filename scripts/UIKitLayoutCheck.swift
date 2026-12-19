@@ -73,6 +73,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
     private struct Failure: Error { let detail: String }
 
     private static func check() throws {
+        if CommandLine.arguments.contains("--keys-only") {
+            try liveKeyboard()
+            return
+        }
         // Exercise the same bundled resources as the app, not a system-symbol fallback.
         for (folder, asset) in [("DeviceArt", "unknown"), ("DeviceArt", "tower"),
                                 ("Brand", "mark-graphite"), ("Brand", "mark-ivory")] {
@@ -922,6 +926,63 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         try check(["fileSelect", "fileUpload", "fileRefresh", "fileLocations"])
         guard !target.model.hasError, peer.visits == 5, target.model.location?.root == "transfer"
         else { throw Failure(detail: "Manual refresh did not recover the transfer directory") }
+    }
+
+    private static func liveKeyboard() throws {
+        let suite = "HandyKeyboardCheck." + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure(detail: "No preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let remote = Remote(preferences: prefs)
+        let sink = LayoutInput()
+        remote.attachFixture(sink)
+        remote.mode = .control
+        remote.ready = true
+        remote.busy = true
+        let sizes = [(320, 568), (810, 1080), (1080, 810), (568, 320), (390, 844)]
+        for (width, height) in sizes {
+            let right = width > 320
+            let large = width == 390
+            let mac = width == 810 || width == 568
+            remote.features = try PCFeatures(platform: mac ? "macos" : "windows", capabilities: ["input"])
+            guard remote.beginShortcuts(generation: remote.inputGeneration)
+            else { throw Failure(detail: "Live keyboard route") }
+            defer { remote.endShortcuts(generation: remote.inputGeneration) }
+            for page in ShortcutKeyPage.allCases {
+                let bounds = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+                let window = UIWindow(frame: bounds)
+                let panel = MobileShortcutPanel(measuring: page, remote: remote, right: right)
+                    .environment(\.locale, Locale(identifier: "zh-Hans"))
+                    .environment(\.sizeCategory, large ? .accessibilityMedium : .large)
+                    .environment(\.colorScheme, width > height ? .dark : .light)
+                    .frame(width: bounds.width, height: bounds.height)
+                    .ignoresSafeArea()
+                let host = UIHostingController(rootView: panel)
+                window.rootViewController = host
+                guard let root = host.view else { throw Failure(detail: "Missing live keyboard") }
+                if root.superview == nil { window.addSubview(root) }
+                root.frame = bounds
+                host.beginAppearanceTransition(true, animated: false)
+                host.endAppearanceTransition()
+                defer {
+                    host.beginAppearanceTransition(false, animated: false)
+                    host.endAppearanceTransition()
+                    root.removeFromSuperview()
+                    window.rootViewController = nil
+                }
+                let frames = controlFrames("live", in: root)
+                // Compact landscape and large text may scroll. Keep the first row usable.
+                let visible = height < 400 || large ? 2 : page.panelKeys.count
+                let keys = ShortcutKeyPage.modifiers(right: right) + page.panelKeys.prefix(visible)
+                let required = ["liveGroup", "liveLeft", "liveRight"] + keys.map { "liveKey\($0)" }
+                for name in required {
+                    guard window.isHidden, let frame = frames[name], frame.width >= 43.5, frame.height >= 43.5,
+                          bounds.insetBy(dx: -1, dy: -1).contains(frame),
+                          frames.allSatisfy({ $0.key == name || !$0.value.intersects(frame.insetBy(dx: 1, dy: 1)) })
+                    else { throw Failure(detail: "Live \(page) \(width)x\(height) \(name) \(String(describing: frames[name]))") }
+                }
+            }
+        }
+        print("UIKit live keyboard passed at \(sizes.count) sizes across \(ShortcutKeyPage.allCases.count) groups")
     }
 
     private static func physicalKeyboardEditor() throws {
@@ -1832,6 +1893,7 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
         guard remote.beginShortcuts(generation: priorMenu) == permitsKeys else { throw error }
         if permitsKeys {
             let key = remote.inputGeneration
+            let numPlus = SavedShortcut(target: .windows, keys: [62, 69])
             sink.edits = []
             previous(.button(1, true))
             guard key != priorMenu, remote.showingShortcuts, !remote.canInput, !remote.canOpenFiles,
@@ -1841,7 +1903,10 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
                   !remote.sendShortcut([91, 67], generation: priorMenu),
                   !remote.sendShortcut([91, 91], generation: key),
                   !remote.sendShortcut([], generation: key), !remote.sendShortcut([300], generation: key),
-                  remote.sendShortcut([91, 67], generation: key) else { throw error }
+                  remote.sendShortcut([91, 67], generation: key),
+                  !remote.sendSavedShortcut(numPlus, generation: priorMenu),
+                  !remote.sendSavedShortcut(SavedShortcut(target: .mac, keys: [62, 69]), generation: key),
+                  remote.sendSavedShortcut(numPlus, generation: key) else { throw error }
             RunLoop.current.run(until: Date().addingTimeInterval(0.08))
             root.layoutIfNeeded()
             frames.removeAll()
@@ -1858,7 +1923,9 @@ final class UIKitLayoutCheck: UIResponder, UIApplicationDelegate {
             guard !remote.showingShortcuts, remote.canInput,
                   !remote.sendShortcut([91, 67], generation: key),
                   !remote.sendShortcut([91, 67], generation: remote.inputGeneration),
-                  sink.edits == PCKeys.chord([91, 67]) else { throw error }
+                  !remote.sendSavedShortcut(numPlus, generation: key),
+                  !remote.sendSavedShortcut(numPlus, generation: remote.inputGeneration),
+                  sink.edits == PCKeys.chord([91, 67]) + PCKeys.chord([0x19d, 0x14e]) else { throw error }
             sink.edits = nil
         }
         let inputMenu = remote.inputGeneration

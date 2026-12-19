@@ -206,6 +206,7 @@ final class MacPairingTests: XCTestCase {
             XCTAssertEqual(reply["type"] as? String, "ready")
             let capabilities = try XCTUnwrap(reply["capabilities"] as? [String])
             XCTAssertEqual(capabilities.contains("input"), input)
+            XCTAssertEqual(capabilities.contains(PCKeys.fullCapability), input && mode.displays)
             XCTAssertEqual(capabilities.contains("clipboard-v1"), clipboard)
             XCTAssertEqual(capabilities.contains("files-v2"), files)
             link.cancel()
@@ -941,6 +942,51 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(checks, 1)
         XCTAssertNil(server.pending)
         XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    @MainActor
+    func testWindows104PositionsAtMacReceiver() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_RC19_FIXTURE"] == "1", let path = env["HANDY_104_HOST"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-19 --input-only")
+        }
+        let folder = URL(fileURLWithPath: path)
+        let host = try Host()
+        try await host.listen()
+        defer { host.receiver.stop() }
+        func mark(_ name: String, _ text: String = "") throws {
+            try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        try mark("port", String(try XCTUnwrap(host.port).rawValue))
+        let check = folder.appendingPathComponent("synthetic-check")
+        try await host.waitUntil(seconds: 8) { host.pending != nil && FileManager.default.fileExists(atPath: check.path) }
+        let (id, code) = try XCTUnwrap(host.pending)
+        guard try String(contentsOf: check, encoding: .utf8) == code else { return XCTFail("Wrong test approval") }
+        try host.receiver.remember(id)
+        try await host.waitUntil { host.unlinked == 1 }
+        try mark("ready")
+        var receiver = MacKeyState()
+        let positions = (UInt16(0)...127).filter(PCKeyLayout.supports)
+        XCTAssertEqual(positions.count, 104)
+        for (index, key) in positions.enumerated() {
+            let offset = index * 2
+            try await host.waitUntil { host.incoming.count >= offset + 2 }
+            for edge in 0...1 {
+                guard case let .key(wire, down) = host.incoming[offset + edge],
+                      let event = receiver.apply(code: wire, down: down) else { return XCTFail("Missing edge") }
+                XCTAssertEqual(event.key, key)
+                XCTAssertEqual(event.down, edge == 0)
+            }
+            if (index + 1) % 8 == 0 { try mark("keys-\(index + 1)") }
+        }
+        let tail: [PCInput] = [.click(37, 12, 3, true), .click(37, 12, 3, false)]
+            + PCKeys.chord([0x102, 0x14f, 0x19d, 0x14e])
+        try await host.waitUntil { host.incoming.count >= positions.count * 2 + tail.count }
+        XCTAssertEqual(Array(host.incoming.dropFirst(positions.count * 2)), tail)
+        try mark("done")
+        try await host.waitUntil { host.unlinked == 2 }
+        XCTAssertEqual(host.reviews, 1)
+        XCTAssertEqual(host.incoming.count, positions.count * 2 + tail.count)
     }
 
     @MainActor

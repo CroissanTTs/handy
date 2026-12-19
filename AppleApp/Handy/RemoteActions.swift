@@ -443,7 +443,8 @@ struct RemoteActions: View {
     private func execute() {
         guard valid, playback == nil else { return }
         do {
-            let steps = try current.steps(mac: remote.features?.macOS == true, textOnly: remote.mode == .text)
+            let steps = try current.steps(mac: remote.features?.macOS == true, textOnly: remote.mode == .text,
+                                          legacyMacKeyboard: remote.features?.legacyMacKeyboard == true)
             playback = Task { @MainActor in
                 for (index, step) in steps.enumerated() {
                     guard !Task.isCancelled else { return }

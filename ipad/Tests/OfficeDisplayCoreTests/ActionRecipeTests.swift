@@ -66,7 +66,20 @@ final class ActionRecipeTests: XCTestCase {
         let explicit = ActionRecipe(label: "控制", macro: "key CONTROL+CMD+S")
         XCTAssertEqual(try explicit.steps(mac: true), [.input(PCKeys.chord([17,91,83]))])
         XCTAssertThrowsError(try ActionRecipe(label: "重复", macro: "key CTRL+CMD+X").steps(mac: true))
-        XCTAssertThrowsError(try ActionRecipe(label: "不支持", macro: "key INSERT").steps(mac: true))
+        XCTAssertEqual(try ActionRecipe(label: "帮助键", macro: "key INSERT").steps(mac: true),
+                       [.input(PCKeys.chord([45]))])
+        XCTAssertEqual(try ActionRecipe(label: "小键盘", macro: "key RCTRL+NUM7").steps(mac: false),
+                       [.input(PCKeys.chord([0x19d, 0x147]))])
+        XCTAssertEqual(try ActionRecipe(label: "小键盘", macro: "key RCMD+NUMPLUS").steps(mac: true),
+                       [.input(PCKeys.chord([92, 0x14e]))])
+        for (name, code) in [("HELP", 0x1d2), ("CLEAR", 0x1c5), ("F13", 44), ("F14", 0x146), ("F15", 19)] {
+            let recipe = ActionRecipe(label: name, macro: "key RCTRL+" + name)
+            let multi = ActionRecipe(label: name, macro: "key CMD+S\nkey RCTRL+" + name)
+            XCTAssertThrowsError(try multi.steps(mac: true, legacyMacKeyboard: true))
+            XCTAssertEqual(try recipe.storing(in: []), [recipe])
+            XCTAssertThrowsError(try recipe.steps(mac: false))
+            XCTAssertEqual(try recipe.steps(mac: true), [.input(PCKeys.chord([0x19d, code]))])
+        }
         XCTAssertEqual(try ActionRecipe(label: "支持", macro: "key INSERT").steps(mac: false),
                        [.input(PCKeys.chord([45]))])
     }
@@ -86,7 +99,7 @@ final class ActionRecipeTests: XCTestCase {
         XCTAssertEqual(try stored[0].steps(mac: true).last, .input(PCKeys.chord([91,17,83])))
         XCTAssertThrowsError(try stored[0].steps(mac: false))
         XCTAssertThrowsError(try stored[0].steps(mac: true, textOnly: true))
-        for invalid in ["key CTRL+CTRL+S", "key CTRL+CONTROL+S\nkey INSERT",
+        for invalid in ["key CTRL+CTRL+S", "key CTRL+CONTROL+S\nkey RCTRL+RCTRL+NUM9",
                         "key CTRL+CONTROL+S\nkey CTRL+CMD+X"] {
             XCTAssertThrowsError(try ActionRecipe(label: "冲突", macro: invalid).storing(in: stored))
         }

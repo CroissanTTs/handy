@@ -113,6 +113,23 @@ struct PCHeldInputs {
     private enum Held: Equatable { case key(Int), button(Int) }
     private var order: [Held] = []
 
+    /// For pre-104 Mac peers only. Never turn a chord into text, release
+    /// someone else's held main-row key, or copy digits via the clipboard.
+    func legacyMacEvents(for input: PCInput) -> [PCInput] {
+        guard case let .key(code, down) = input else { return [input] }
+        guard PCKeys.legacyMacSupports(code), let key = PCKeys.macKey(code) else { return [] }
+        guard let tap = PCKeys.legacyPad[key] else { return [input] }
+        guard down else { return [] }
+        let active = Set(order.compactMap { item -> UInt16? in
+            guard case let .key(code) = item else { return nil }
+            return PCKeys.macKey(code)
+        })
+        if active.isDisjoint(with: PCKeyLayout.modifiers) { return [.text(tap.text)] }
+        guard let main = PCKeys.macKey(tap.main), !active.contains(main) else { return [] }
+        let addShift = tap.shift && active.isDisjoint(with: [56, 60])
+        return PCKeys.chord(addShift ? [0x12a, tap.main] : [tap.main])
+    }
+
     /// Ignore late key-up and pointer-up events once focus loss or a disconnect released them.
     @discardableResult
     mutating func record(_ input: PCInput) -> Bool {

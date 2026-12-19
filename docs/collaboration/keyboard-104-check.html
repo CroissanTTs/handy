@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'; frame-src 'none'">
+<title>Handy · 数字小键盘检查</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#17181a;--surface:#1d1e20;--key:#28292c;--text:#f6f5f2;--sub:#b1b2b6;--muted:#999ba1;--line:#37393c;--ring:#ffb45f;--on:#261808;--pass:#9bd5b3;--check:#223a2f;--hair:#45474b;font:15px/1.55 system-ui,"Microsoft YaHei UI","PingFang SC",sans-serif}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:#f6f4ef;--surface:#fffdfa;--key:#f8f6f2;--text:#262422;--sub:#56534f;--muted:#696660;--line:#dedbd4;--ring:#a6441f;--on:#fff;--pass:#206341;--check:#e4f2e9;--hair:#cdcac4}}
+body{margin:0;background:var(--bg);color:var(--text)}
+main,header,footer{width:min(1016px,100% - 64px);margin-inline:auto}
+header,footer,.row,.brand,nav,.legend,.tools{display:flex;align-items:center}
+header,.row,footer{justify-content:space-between}
+header{height:76px;border-bottom:1px solid var(--line)}
+.brand{font-weight:650;font-size:22px;gap:7px;letter-spacing:-.035em}
+.brand span{font-size:14px;font-weight:500;color:var(--sub);letter-spacing:0;border-left:1px solid var(--hair);padding-left:16px;margin-left:10px}
+svg{color:var(--ring)}button,input{font:inherit;color:inherit}button{cursor:pointer}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--ring);outline-offset:3px}
+nav{gap:3px;padding:3px;background:var(--surface);border-radius:9px;border:1px solid var(--line)}
+nav button,button#reset{font-size:13px;line-height:30px;padding:0 13px;border:0;border-radius:6px;background:transparent;color:var(--sub)}
+nav [aria-pressed=true]{background:var(--key);color:var(--text);box-shadow:inset 0 0 0 1px var(--hair);font-weight:600}
+main{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(310px,.88fr);align-items:center;gap:clamp(32px,6vw,80px);padding:clamp(20px,5vh,58px) 0}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,3.15vw,39px);letter-spacing:-.025em;line-height:1.25}
+p,footer,.legend,#status{color:var(--sub)}p{margin-top:12px}
+strong{font-weight:640}h2{font-size:17px;letter-spacing:.01em}
+.primary{margin-top:23px;display:flex;align-items:center;gap:13px;flex-wrap:wrap}
+#start{border:1px solid var(--ring);border-radius:8px;font-weight:650;padding:10px 24px;background:var(--ring);color:var(--on)}
+body.active #start{background:transparent;color:var(--ring)}
+#start:hover{filter:brightness(1.08)}#reset:hover{color:var(--ring);background:var(--key)}
+#status{font-size:13px;display:flex;align-items:center;gap:8px}
+#status::before,.legend i{display:inline-block;content:"";width:8px;height:8px;background:var(--hair);border-radius:50%}
+body.active #status::before,.legend i.hot{background:var(--ring)}.legend i.ok{background:var(--pass)}
+#probe{width:100%;min-width:0;display:block;margin-top:19px;padding:12px 14px;font-size:14px;border:1px dashed var(--hair);border-radius:7px;background:var(--surface);color:var(--sub);caret-color:var(--ring)}
+#probe::placeholder{color:var(--sub);opacity:1}
+#probe:focus{border:1px solid var(--ring);outline:none}
+.reading{margin:23px 0 18px;padding:18px 0;min-height:128px;border-block:1px solid var(--line)}
+.output{display:block;line-height:1.4;font-size:clamp(21px,2.22vw,29px);font-weight:640;margin:7px 0;overflow-wrap:anywhere}
+#wire{font:14px ui-monospace,Consolas,monospace;color:var(--ring)}
+#state,#detail,.hint,#count,small{font-size:13px;color:var(--sub)}
+.hint{padding:3px 0 3px 13px;border-left:2px solid var(--hair);margin-top:9px}
+#detail{margin:0;line-height:1.65}
+.pad{border:1px solid var(--line);background:var(--surface);border-radius:17px;padding:clamp(16px,2.2vw,26px)}
+.pad .row{gap:12px}.tools{gap:8px}#reset{padding:0 7px!important}
+#count{color:var(--ring);font-variant-numeric:tabular-nums}
+#board{margin:17px 0;display:grid;gap:8px;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(5,clamp(52px,8.2vh,76px))}
+.cap{display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;border-radius:9px;background:var(--key);box-shadow:inset 0 -2px 0 var(--line);border:1px solid var(--hair);font:550 22px/1.2 system-ui,sans-serif;color:var(--text);user-select:none}
+.cap.wide{grid-column:span 2}.cap.tall{grid-row:span 2}.cap.word{font-size:15px}
+.cap small{font:11px system-ui,sans-serif;color:var(--muted);margin-top:4px}
+.cap.ok{background:var(--check);color:var(--pass);border-color:var(--pass);box-shadow:none}
+.cap.ok::after{content:"✓";font-size:12px;position:absolute;right:6px;top:3px}
+.cap.held{background:var(--ring);color:var(--on);border-color:var(--ring);box-shadow:none}
+.cap.held small{color:inherit}.cap.held::after{content:none}
+.legend{gap:7px;font-size:12px}.legend i:not(:first-child){margin-left:12px}
+footer{gap:24px;border-top:1px solid var(--line);padding:17px 0 28px;font-size:13px}
+#focusTip{color:var(--muted);font-size:13px}
+@media(max-width:740px){header,main,footer{width:min(500px,100% - 32px)}header{height:auto;gap:12px;padding:16px 0;flex-wrap:wrap}.brand span{display:none}.brand{font-size:19px}nav button{padding-inline:7px;font-size:12px}main{grid-template-columns:1fr;gap:24px}.primary{margin-top:15px}#probe{margin-top:13px}.reading{margin:16px 0;padding:11px 0;min-height:107px}footer{display:block}#focusTip{display:block;margin-top:6px}}
+@media(max-height:700px) and (min-width:741px){header{height:58px}main{padding:18px 0}#board{grid-template-rows:repeat(5,49px);gap:6px}.cap{font-size:19px}.cap small{margin-top:0}.primary,#probe,.reading{margin-top:14px}.reading{padding:12px 0;min-height:112px;margin-bottom:14px}.pad{padding:18px}footer{padding:12px 0}}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 48 48" width="25" height="25" aria-hidden="true"><g fill="currentColor"><path d="M18.4 10.1V9.2Q18.4 6.35 21.47 5.63L40.3 1.33C43.86 .51 46.94 2.92 46.94 6.47V22.9C46.94 26.18 44.7 28.46 41.48 28.46H40.05V22.95Q40.05 17.32 34.83 15.56Z"/><path d="M1.06 15.25C1.06 11.42 4.38 8.64 8.13 9.89L33.92 18.47Q37 19.5 37 23.09V40.32Q37 41.67 36.4 42.65L30.6 35.68L33.63 34.42Q34.98 33.84 33.67 33.12L18.45 25.61Q17.04 24.93 17.36 26.53L20.94 42.46Q21.22 43.86 22.28 42.8L25.07 39.65L30.4 46.8L5.78 42.78C2.84 42.3 1.06 40.17 1.06 37.16Z"/></g></svg>Handy<span>键盘检查</span></div>
+<nav aria-label="被控电脑">
+<button id="mac" aria-pressed="true">被控 Mac</button>
+<button id="win" aria-pressed="false">被控 Windows</button>
+</nav>
+</header>
+<main>
+<section>
+<h1>检查数字小键盘</h1>
+<p>在被控电脑上打开本页。开始后，依次按主键区和小键盘的 <strong>1、/、回车</strong>，观察下方的键位名称。</p>
+<div class="primary">
+<button id="start">开始检查</button><span id="status" role="status">尚未开始</span>
+</div>
+<input type="text" id="probe" aria-label="仅在本框聚焦时检查按键" disabled autocomplete="off" spellcheck="false" autocapitalize="off" inputmode="none" placeholder="点击开始后，焦点会移到这里">
+<div class="reading" aria-live="polite" aria-atomic="true">
+<div class="row"><span id="state">最近一次结果</span><code id="wire"></code></div>
+<output class="output" id="readout">等待检查</output>
+<p id="detail">按下时点亮，收到同一按键的松开事件后打勾。</p>
+</div>
+<p class="hint" id="tip"></p>
+</section>
+<section class="pad" aria-labelledby="layout">
+<div class="row"><h2 id="layout">数字区</h2><div class="tools"><span id="count">0 / 17</span><button id="reset">重置</button></div></div>
+<div id="board" aria-label="数字小键盘按下和松开状态"></div>
+<div class="legend"><i></i>未确认<i class="hot"></i>按下<i class="ok"></i>已松开</div>
+</section>
+</main>
+<footer><span>本页离线运行，不保存输入内容。按 Esc 或移出焦点即可停止。</span><span id="focusTip">系统或浏览器可能保留部分按键。请勿输入隐私信息。</span></footer>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const probe = get('probe'), button = get('start'), board = get('board');
+const cells = new Map(), held = new Set(), complete = new Set();
+let mac = location.hash !== '#windows', active = false;
+const layout = [
+    ['NumLock','Clear'], ['NumpadDivide','/'], ['NumpadMultiply','×'], ['NumpadSubtract','−'],
+    ['Numpad7','7','Home'], ['Numpad8','8','↑'], ['Numpad9','9','PgUp'], ['NumpadAdd','+'],
+    ['Numpad4','4','←'], ['Numpad5','5'], ['Numpad6','6','→'],
+    ['Numpad1','1','End'], ['Numpad2','2','↓'], ['Numpad3','3','PgDn'], ['NumpadEnter','Enter'],
+    ['Numpad0','0','Ins'], ['NumpadDecimal','.','Del']
+];
+const extra = new Map(Object.entries({
+    Slash:'主键区 /',Period:'主键区 .',Enter:'主键区回车',Minus:'主键区 −',Equal:'主键区 =',
+    ControlLeft:'左 Control',ControlRight:'右 Control',ShiftLeft:'左 Shift',ShiftRight:'右 Shift',
+    ArrowUp:'向上',ArrowDown:'向下',ArrowLeft:'向左',ArrowRight:'向右',
+    Insert:'Insert',Delete:'Delete',Help:'Help',Home:'Home',End:'End',PageUp:'Page Up',PageDown:'Page Down',
+    PrintScreen:'Print Screen',CapsLock:'Caps Lock',ContextMenu:'菜单键',Pause:'Pause',ScrollLock:'Scroll Lock',
+    F13:'F13',F14:'F14',F15:'F15'
+}));
+for(let i=0;i<10;i++) extra.set('Digit'+i,'主键区 '+i);
+function render() {
+    const target = mac ? 'Mac' : 'Windows';
+    get('mac').setAttribute('aria-pressed',String(mac));
+    get('win').setAttribute('aria-pressed',String(!mac));
+    get('layout').textContent = target+' 数字区';
+    get('tip').textContent = mac
+        ? '被控 Mac 68 的显示与控制支持独立小键盘。Mac 64–67 的数字和运算符可按字符输入，小键盘回车仍单独识别。'
+        : 'Windows 端打开 Num Lock。Mac 使用「持续按键直通」。iPhone 和 iPad 68 可在「按键」中选「小键盘」。';
+    for(const [side,prefix] of [['Left','左 '],['Right','右 ']]){
+        extra.set('Alt'+side,prefix+(mac?'Option':'Alt'));
+        extra.set('Meta'+side,prefix+(mac?'Command':'Win'));
+    }
+    cells.clear();
+    board.replaceChildren();
+    for(const [code,raw,secondary] of layout){
+        const name = code === 'NumLock' && !mac ? 'Num' : raw;
+        const tile = document.createElement('div');
+        tile.className = 'cap';
+        if(name.length > 2) tile.classList.add('word');
+        if(code === 'Numpad0') tile.classList.add('wide');
+        if(code === 'NumpadEnter' || code === 'NumpadAdd') tile.classList.add('tall');
+        tile.textContent = name;
+        tile.dataset.code = code;
+        if(secondary && !mac) {
+            const sub = document.createElement('small');
+            sub.textContent = secondary;
+            tile.append(sub);
+        }
+        cells.set(code,{tile,name});
+        board.append(tile);
+    }
+    reset();
+}
+function show(state,name,code,info) {
+    get('state').textContent = state;
+    get('readout').textContent = name;
+    get('wire').textContent = code;
+    get('detail').textContent = info;
+}
+function update() {
+    for(const [code,{tile,name}] of cells) {
+        const down = held.has(code), ok = complete.has(code);
+        tile.classList.toggle('held',down);
+        tile.classList.toggle('ok',ok);
+        tile.setAttribute('aria-label',name+' '+(down?'按下':ok?'已松开':'未确认'));
+    }
+    get('count').textContent = complete.size+' / '+cells.size;
+}
+function stop() {
+    if(!active) return;
+    active = false;
+    document.body.classList.remove('active');
+    button.textContent = '继续检查';
+    get('status').textContent = '已停止';
+    probe.disabled = true;
+    probe.placeholder = '已停止，点击「继续检查」可再试';
+    probe.value = '';
+    if(held.size) show('已停止','未确认松开','','焦点已移开。本次按住的键未计入，请重新按下并松开。');
+    held.clear();
+    update();
+}
+function reset() {
+    stop();
+    held.clear();
+    complete.clear();
+    update();
+    button.textContent = '开始检查';
+    get('status').textContent = '尚未开始';
+    probe.placeholder = '点击开始后，焦点会移到这里';
+    show('最近一次结果','等待检查','','按下时点亮，收到同一按键的松开事件后打勾。');
+}
+button.addEventListener('pointerdown',event=>{ if(active) event.preventDefault(); });
+button.addEventListener('click',()=>{
+    if(active) { stop(); return; }
+    active = true;
+    document.body.classList.add('active');
+    button.textContent = '结束检查';
+    get('status').textContent = '检查中';
+    probe.disabled = false;
+    probe.placeholder = '请按键，按 Esc 停止';
+    probe.focus({preventScroll:true});
+    if(document.activeElement !== probe) stop();
+});
+get('reset').addEventListener('click',reset);
+for(const id of ['mac','win']) get(id).addEventListener('click',()=>{
+    if(mac === (id==='mac')) return;
+    stop();
+    mac = id==='mac';
+    render();
+});
+probe.addEventListener('blur',stop);
+window.addEventListener('blur',stop);
+window.addEventListener('pagehide',stop);
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) stop(); });
+function onKey(event) {
+    if(!active || document.activeElement !== probe || event.isComposing) return;
+    const code = event.code === 'NumpadClear' ? 'NumLock' : event.code;
+    if(code==='Escape') { event.preventDefault(); stop(); return; }
+    const pad = cells.get(code);
+    if(!pad && !extra.has(code)) return;
+    event.preventDefault();
+    const down = event.type==='keydown';
+    if(down) {
+        if(event.repeat || held.has(code)) return;
+        held.add(code);
+    } else {
+        if(!held.delete(code)) return;
+        if(pad) complete.add(code);
+    }
+    const name = pad ? '小键盘 '+pad.name : extra.get(code);
+    const detail = pad ? (down?'等待这个位置的松开事件。':'已确认独立的小键盘位置和松开事件。')
+        : '收到了'+(code.startsWith('Digit')||['Slash','Enter','Period'].includes(code)?'主键区':'其他位置')+'的按键，数字区计数不变。';
+    show(down?'按下':'已松开',name,code,detail);
+    update();
+}
+probe.addEventListener('keydown',onKey);
+probe.addEventListener('keyup',onKey);
+function textOnly(event) {
+    if(event.cancelable) event.preventDefault();
+    probe.value = '';
+    if(active) show('输入方式','收到文字事件','','未确认独立键位。旧 Mac 的兼容输入或本机输入法都可能出现此结果。');
+}
+probe.addEventListener('beforeinput',textOnly);
+probe.addEventListener('input',textOnly);
+probe.addEventListener('paste',event=>event.preventDefault());
+probe.addEventListener('drop',event=>event.preventDefault());
+render();
+</script>
+</body>
+</html>

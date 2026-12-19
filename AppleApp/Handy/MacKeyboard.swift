@@ -156,19 +156,30 @@ final class MacKeyboardButton: NSButton {
         // They belong to this edge only, never to held modifiers or the pointer.
         if let key, (123...126).contains(key) {
             raw |= CGEventFlags.maskNumericPad.rawValue | CGEventFlags.maskSecondaryFn.rawValue
+        } else if let key, PCKeys.keypad.contains(key) {
+            raw |= CGEventFlags.maskNumericPad.rawValue
         }
         return CGEventFlags(rawValue: raw)
     }
 
     static func remoteKeyEvent(_ transition: MacKeyState.Transition) -> CGEvent? {
-        let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
-        event?.flags = remoteFlags(transition.modifiers, key: transition.key)
+        guard transition.key != 57,
+              let event = CGEvent(keyboardEventSource: nil, virtualKey: transition.key, keyDown: transition.down)
+        else { return nil }
+        var flags = remoteFlags(transition.modifiers, key: transition.key)
+        if transition.capsLock { flags.insert(.maskAlphaShift) }
+        event.flags = flags
         return event
     }
 
     override func flagsChanged(with event: NSEvent) {
         guard belongsHere(event) else { return }
         guard focused else { return super.flagsChanged(with: event) }
+        if event.keyCode == 57 {
+            commandTap = nil
+            keyboard.capsChanged(event.modifierFlags.contains(.capsLock)).forEach(send)
+            return
+        }
         guard let (family, side, other) = Self.modifiers[event.keyCode] else { return }
         let flags = event.modifierFlags
         let hasSides = flags.rawValue & UInt(side | other) != 0
@@ -391,6 +402,15 @@ class MacCanvasInput: NSView, NSTextInputClient {
     override func flagsChanged(with event: NSEvent) {
         guard belongsHere(event) else { return }
         guard focused else { return super.flagsChanged(with: event) }
+        if event.keyCode == 57 {
+            commandTap = nil
+            // Local composition keeps Caps Lock for its own input source.
+            let forward = !hasMarkedText() && (physical || routing.nextKey || keyboard.layout[57] != 57)
+            let taps = keyboard.capsChanged(event.modifierFlags.contains(.capsLock), forward: forward)
+            if routing.nextKey && !taps.isEmpty { routing.reset(); updateHint() }
+            taps.forEach(send)
+            return
+        }
         guard let (family, side, other) = MacKeyboardButton.modifiers[event.keyCode] else { return }
         let flags = event.modifierFlags
         let sides = flags.rawValue & UInt(side | other)
@@ -428,7 +448,11 @@ class MacCanvasInput: NSView, NSTextInputClient {
     private func route(_ event: NSEvent) -> PCCanvasKeyboard.Action {
         let flags = MacKeyboardButton.routingFlags(event)
         let previous = routing.nextKey
-        let action = routing.route(event.keyCode, flags: flags, physical: physical,
+        // Only explicit layout overrides bypass local text conversion. The
+        // marked IME, reserved shortcuts and the one-key toggle retain priority.
+        let mapped = keyboard.layout[event.keyCode] != event.keyCode
+            && !hasMarkedText() && !flags.contains(.command)
+        let action = routing.route(event.keyCode, flags: flags, physical: physical || mapped,
                                    marked: hasMarkedText(), repeating: event.isARepeat,
                                    held: keyboard.holds(event.keyCode))
         if previous != routing.nextKey { updateHint() }

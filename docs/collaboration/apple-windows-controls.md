@@ -1,5 +1,13 @@
 # Windows 与 Mac 双向控制
 
+## Apple 68 与 Windows 0.15 RC 19
+
+**W-043**　Apple 已合入 [104 键位置表](../protocol/pc-physical-keys-v2.json)，前 82 个位置沿用原含义。对照了 Windows 的 `570f081` 补丁修订，保留 Mac 66 的 `ime-caret-v1`。按实际模式判断，只有桌面已获键鼠权限时在 `ready` 声明 `keyboard-104-v1`。同一握手通道的「仅控制」仍走兼容键位。仅查看、分离显示通道和文件连接不会获得控制权限。兼容旧 Mac 时，15 个数字区字符可回退，数字区回车保持独立。其余 7 个新位置不支持时，按钮禁用，组合在第一次操作前整体拒绝。
+
+使用已审阅的 Windows `e598d9a` 运行 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-19 --input-only`。8 项键鼠用例包含单通道、分离通道、两个方向的 104 个按下与松开、主区与数字区并发、左右键、中文提交和只读。全组 50 项在本地 TLS 回环使用合成桌面与隔离输入。Windows 后续修订只涉及文档、验键页、补丁、打包清单和对应测试。
+
+Mac 右击使用一对相同事件编号、点击次数为 1 的原生右键事件。隔离检查核对按下、拖动、松开及失焦释放，没有向系统投递事件。请按[机主在场的步骤](../apple-first-release.md#apple-68-的键盘与右击)分别确认 Finder 菜单、数字区、中文输入法和失焦。[本地小键盘检查页](keyboard-104-check.html)复用 [Windows 离线验键页](https://github.com/CroissanTTs/handy/blob/a1e654ce014c061e147dc2b4e45d72b11034bac7/docs/collaboration/keyboard-104-check.html)的事件处理，按目标系统选择键名，可区分硬件位置与兼容文字。保留 A-032 第 2 版的接入文案核对。
+
 ## Apple 67 的静默恢复
 
 **A-032 第 2 版**　已读取 Windows RC 19 对第 1 版的回执，已建立的会话无需重复验证。对接入前的拒绝，Windows RC 19 和 Android RC 8 仍有「Mac 已锁定」和「等待 Mac 解锁」文案。[候选补丁](windows-android-rc19-entry.patch)基于 `e598d9a`，只对齐 `host_locked` 的文案与断言。保留 Windows 的 `HostLocked` 分类和 Android 的内部阶段，明确拒绝只在连接入口显示「暂时无法接入这台 Mac」，详情里的阶段为「连接电脑」。不改握手、权限、身份核对、重试或其他冲突处理。

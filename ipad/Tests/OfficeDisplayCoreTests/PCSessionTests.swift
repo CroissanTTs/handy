@@ -237,6 +237,62 @@ final class PCSessionTests: XCTestCase {
     }
     #endif
 
+    @MainActor
+    func testApple104PositionsAtWindowsReceiver() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["HANDY_PC_RC19_FIXTURE"] == "1", let path = env["HANDY_TEST_DIR"],
+              let lane = env["HANDY_104_SPLIT"] else {
+            throw XCTSkip("Use scripts/check-apple-windows.py --rc15 --rc15-19 --input-only")
+        }
+        let (port, key, pin) = try pairForPython()
+        let folder = URL(fileURLWithPath: path)
+        let first = expectation(description: "Keyboard stream")
+        let closed = expectation(description: "Disconnected")
+        let split = lane == "1"
+        var verified = false
+        let session = PCSession(identity: key, mode: .desktop, pair: false, split: split) { event in
+            switch event {
+            case .features(let features):
+                XCTAssertTrue(features.input)
+                XCTAssertEqual(features.splitInput, split)
+                verified = true
+            case .frame(let frame):
+                if frame.sequence == 1 { first.fulfill() }
+            case .closed(let reason):
+                XCTAssertEqual(reason, "已断开")
+                closed.fulfill()
+            default: break
+            }
+        }
+        session.start(host: "127.0.0.1", pin: pin, port: port)
+        await fulfillment(of: [first], timeout: 8)
+        XCTAssertTrue(verified)
+        session.presented(1)
+        var keyboard = PCKeyboard()
+        func received(_ count: Int) async throws {
+            let file = folder.appendingPathComponent("events-\(count)")
+            for _ in 0..<300 {
+                if FileManager.default.fileExists(atPath: file.path) { return }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        let positions = (UInt16(0)...127).filter(PCKeyLayout.supports)
+        XCTAssertEqual(positions.count, 104)
+        for (i, position) in positions.enumerated() {
+            for down in [true, false] { keyboard.change(position, down: down).forEach(session.input) }
+            if (i + 1) % 8 == 0 { try await received((i + 1) * 2) }
+        }
+        // Main 1, keypad 1, right Control and keypad +. Release on focus loss.
+        for key: UInt16 in [18, 83, 62, 69] { keyboard.change(key, down: true).forEach(session.input) }
+        session.releaseInputs()
+        keyboard.release().forEach(session.input) // late ups must be ignored
+        session.input(.text("中文"))
+        try await received(positions.count * 2 + 9)
+        session.stop()
+        await fulfillment(of: [closed], timeout: 3)
+    }
+
     func testPythonLoopback() throws {
         let (port, key, expected) = try pairForPython()
         let mismatch = expectation(description: "mismatched leaf")

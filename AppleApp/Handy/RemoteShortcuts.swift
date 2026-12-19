@@ -100,12 +100,14 @@ struct RemoteShortcut: Identifiable {
 #if os(macOS)
 struct RemoteShortcutItems: View {
     private let mac: Bool
+    private let legacyMac: Bool
     private let send: (PCInput) -> Void
     private let play: (SavedShortcut) -> Void
     private var shelf = ShortcutShelf()
 
     init(remote: Remote) {
         mac = remote.features?.macOS == true
+        legacyMac = remote.features?.legacyMacKeyboard == true
         // A menu can outlive the session in which it was opened.
         send = remote.routedInput
         let generation = remote.inputGeneration
@@ -120,6 +122,7 @@ struct RemoteShortcutItems: View {
                     Button(item.name.isEmpty ? item.summary : item.title + "  " + item.summary) {
                         play(item)
                     }
+                    .disabled(!item.available(legacyMac: legacyMac))
                 }
             }
         }
@@ -142,6 +145,21 @@ struct RemoteShortcutItems: View {
                 Button(RemoteShortcut.arrows[code - 37]) { PCKeys.chord([code]).forEach(send) }
             }
         }
+        Menu("完整键盘") {
+            if legacyMac { Text("当前连接仅支持兼容键位") }
+            Menu("修饰键") { keyButtons(PCKeyLayout.modifiers) }
+            ForEach(ShortcutKeyPage.allCases, id: \.self) { page in
+                Menu(page.rawValue) { keyButtons(page.keys) }
+            }
+        }
+    }
+
+    private func keyButtons(_ positions: [UInt16]) -> some View {
+        ForEach(positions, id: \.self) { key in
+            let item = SavedShortcut(target: mac ? .mac : .windows, keys: [key])
+            Button(item.summary) { play(item) }
+                .disabled(!item.available(legacyMac: legacyMac))
+        }
     }
 }
 #elseif os(iOS)
@@ -149,24 +167,39 @@ struct MobileShortcutPanel: View {
     @ObservedObject var remote: Remote
     let generation: UUID
     @State private var keys = false
-    @State private var modifiers: Set<Int> = []
+    @State private var modifiers: [UInt16] = []
+    @State private var right = false
+    @State private var page = ShortcutKeyPage.navigation
     private var shelf = ShortcutShelf()
     @Environment(\.sizeCategory) private var textSize
     @Environment(\.colorScheme) private var scheme
     private var palette: HandyPalette { HandyPalette(scheme: scheme) }
     private var mac: Bool { remote.features?.macOS == true }
-    private let modifierOrder = [17, 18, 16, 91]
 
     init(remote: Remote, generation: UUID) {
         self.remote = remote
         self.generation = generation
     }
 
+    #if HANDY_ENTRY_CHECK && targetEnvironment(macCatalyst)
+    init(measuring page: ShortcutKeyPage, remote: Remote, right: Bool) {
+        self.init(remote: remote, generation: remote.inputGeneration)
+        _keys = State(initialValue: true)
+        _page = State(initialValue: page)
+        _right = State(initialValue: right)
+        _modifiers = State(initialValue: right ? [62] : [])
+    }
+    #endif
+
     var body: some View {
         GeometryReader { area in
             let width = min(380, max(0, area.size.width - 16))
             let large = textSize.isAccessibilityCategory
             let favorites = shelf.items(for: mac ? .mac : .windows)
+            let columns = large ? 2 : (page == .functions ? 3 : (width < 316 || page == .pad ? 4 : 5))
+            let rows = (page.panelKeys.count + columns - 1) / columns
+            let panelHeight = keys ? CGFloat(max(392, 216 + 48 * rows + (large ? 48 : 0))) :
+                (large || !favorites.isEmpty ? 392 : (mac ? 194 : 256))
             VStack(spacing: 6) {
                 HStack(spacing: 4) {
                     section("常用", selected: !keys) { selectKeys(false) }
@@ -185,19 +218,18 @@ struct MobileShortcutPanel: View {
                 }
                 ScrollView {
                     if keys {
-                        keyGrid(width: width, large: large)
+                        keyGrid(columns: columns, large: large)
                     } else {
                         commonGrid(columns: large ? 1 : (width < 280 || textSize > .extraLarge ? 2 : 3),
                                    favorites: favorites)
                         if !mac { explorerButton.padding(.top, 6) }
                     }
                 }
-                .id(keys)
+                .id(keys ? page.rawValue : "")
             }
             .padding(8)
             .buttonStyle(.plain)
-            .frame(width: width, height: min(large || keys || !favorites.isEmpty ? 392 : (mac ? 194 : 256),
-                                             max(0, area.size.height - 16)))
+            .frame(width: width, height: min(panelHeight, max(0, area.size.height - 16)))
             .handyPanel(16)
             .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -216,23 +248,30 @@ struct MobileShortcutPanel: View {
 
     private func selectKeys(_ next: Bool) {
         modifiers.removeAll()
+        if !next {
+            right = false
+            page = .navigation
+        }
         keys = next
     }
 
     private func commonGrid(columns: Int, favorites: [SavedShortcut]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
             ForEach(favorites) { item in
+                let available = item.available(legacyMac: remote.features?.legacyMacKeyboard == true)
                 Button { remote.sendSavedShortcut(item, generation: generation) } label: {
                     VStack(spacing: 2) {
                         Text(verbatim: item.title).font(.callout.weight(.semibold))
-                        if !item.name.isEmpty { Text(verbatim: item.summary).font(.caption) }
+                        if !available { Text("当前连接不支持").font(.caption) }
+                        else if !item.name.isEmpty { Text(verbatim: item.summary).font(.caption) }
                     }
                     .lineLimit(2).minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
                     .contentShape(Rectangle())
                 }
-                .accessibilityHint("发送自定义快捷键")
+                .disabled(!available)
+                .accessibilityHint(available ? "发送自定义快捷键" : "当前连接不支持")
             }
             ForEach(RemoteShortcut.common(mac: mac)) { item in
                 Button { remote.sendShortcut(item.keys, generation: generation) } label: {
@@ -269,56 +308,118 @@ struct MobileShortcutPanel: View {
         .accessibilityIdentifier("shortcut." + item.id)
     }
 
-    private func keyGrid(width: CGFloat, large: Bool) -> some View {
+    private func keyGrid(columns: Int, large: Bool) -> some View {
         VStack(spacing: 6) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: large ? 2 : 4), spacing: 4) {
-                ForEach(modifierOrder, id: \.self) { code in
-                    section(modifierName(code), selected: modifiers.contains(code)) {
-                        if !modifiers.insert(code).inserted { modifiers.remove(code) }
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(ShortcutKeyPage.allCases, id: \.self) { group in
+                        Button { page = group } label: {
+                            if group == page {
+                                Label(groupName(group), systemImage: "checkmark")
+                            } else {
+                                Text(groupName(group))
+                            }
+                        }
                     }
-                    .accessibilityIdentifier("shortcut.modifier.\(code)")
+                } label: {
+                    Label(groupName(page), systemImage: "chevron.down")
+                        .font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.65)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(palette.tint, in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("shortcut.group")
+                .measuredForLayoutCheck("liveGroup")
+                section("左侧", selected: !right) { right = false }
+                    .measuredForLayoutCheck("liveLeft")
+                section("右侧", selected: right) { right = true }
+                    .accessibilityIdentifier("shortcut.right")
+                    .measuredForLayoutCheck("liveRight")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: large ? 2 : 4), spacing: 4) {
+                ForEach(ShortcutKeyPage.modifiers(right: right), id: \.self) { key in
+                    section(modifierName(key), selected: modifiers.contains(key)) {
+                        if modifiers.contains(key) { modifiers.removeAll { $0 == key } }
+                        else if modifiers.count < 4 { modifiers.append(key) }
+                    }
+                    .disabled(modifiers.count >= 4 && !modifiers.contains(key))
+                    .accessibilityLabel(Text(verbatim: PhysicalKeyEditor.name(key, windows: !mac)))
+                    .accessibilityIdentifier("shortcut.modifier.\(ShortcutKeyPage.identifier(key))")
                     .accessibilityHint("只与下一次按键组合")
+                    .measuredForLayoutCheck("liveKey\(key)")
                 }
             }
-            Text("修饰键只用于下一次按键").font(.caption).foregroundStyle(palette.muted)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4),
-                                     count: large ? 2 : (width < 316 ? 4 : 5)), spacing: 4) {
-                ForEach([27, 9, 13, 8, 46, 37, 38, 40, 39, 32] + Array(112...123), id: \.self) { code in
-                    Button {
-                        let chord = modifierOrder.filter { modifiers.contains($0) } + [code]
-                        modifiers.removeAll()
-                        remote.sendShortcut(chord, generation: generation)
-                    } label: {
-                        Text(verbatim: keyName(code)).font(.callout).lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(palette.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityIdentifier("shortcut.key.\(code)")
+            selection
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
+                ForEach(page.panelKeys, id: \.self) { key in
+                    positionButton(key)
                 }
             }
         }
     }
 
-    private func modifierName(_ code: Int) -> String {
-        switch code {
-        case 17: return "Ctrl"
-        case 18: return mac ? "⌥" : "Alt"
-        case 16: return "Shift"
+    @ViewBuilder private var selection: some View {
+        HStack(spacing: 6) {
+            if modifiers.isEmpty {
+                Text(remote.features?.legacyMacKeyboard == true ? "当前连接仅支持兼容键位" : "修饰键只用于下一次按键")
+                    .font(.caption).foregroundStyle(palette.muted)
+            } else {
+                let item = SavedShortcut(target: mac ? .mac : .windows, keys: modifiers)
+                Text(verbatim: item.summary).font(.caption).lineLimit(3).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                Button("清空") { modifiers.removeAll() }.frame(minWidth: 44, minHeight: 44)
+                Button("发送") { play(item) }.frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("单独发送修饰键")
+            }
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func play(_ item: SavedShortcut) {
+        modifiers.removeAll()
+        remote.sendSavedShortcut(item, generation: generation)
+    }
+
+    private func positionButton(_ key: UInt16) -> some View {
+        let item = SavedShortcut(target: mac ? .mac : .windows, keys: modifiers + [key])
+        let available = item.available(legacyMac: remote.features?.legacyMacKeyboard == true)
+        return Button { play(item) } label: {
+            Text(verbatim: keyName(key)).font(.callout).lineLimit(1).minimumScaleFactor(0.65)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(palette.muted.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .disabled(!available)
+        .accessibilityLabel(Text(verbatim: item.summary))
+        .accessibilityIdentifier("shortcut.key.\(ShortcutKeyPage.identifier(key))")
+        .accessibilityHint(available ? "发送按键" : "当前连接不支持")
+        .measuredForLayoutCheck("liveKey\(key)")
+    }
+
+    private func groupName(_ group: ShortcutKeyPage) -> String {
+        group == .navigation ? "导航" : group.rawValue
+    }
+
+    private func modifierName(_ key: UInt16) -> String {
+        switch key {
+        case 59, 62: return "Ctrl"
+        case 58, 61: return mac ? "⌥" : "Alt"
+        case 56, 60: return "Shift"
         default: return mac ? "⌘" : "Win"
         }
     }
 
-    private func keyName(_ code: Int) -> String {
-        switch code {
-        case 27: return "Esc"
-        case 9: return "Tab"
-        case 13: return "回车"
-        case 8: return "退格"
-        case 46: return "删除"
-        case 32: return "空格"
-        case 37...40: return RemoteShortcut.arrows[code - 37]
-        default: return "F\(code - 111)"
+    private func keyName(_ key: UInt16) -> String {
+        switch key {
+        case 36, 76: return "回车"
+        case 117: return "删除"
+        case 116: return "PgUp"
+        case 121: return "PgDn"
+        case 57: return "Caps"
+        case 105 where !mac: return "PrtSc"
+        case 107 where !mac: return "ScrLk"
+        default: return PhysicalKeyEditor.name(key, windows: !mac)
+            .replacingOccurrences(of: "数字键盘 ", with: "")
         }
     }
 }

@@ -1,6 +1,16 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 67，Windows 为 0.15 RC 18，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Apple 68，Windows 为 0.15 RC 19，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 18、0.15 RC 17、0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## Apple 68 的键盘与右击
+
+分别记录 [Windows 控制 Mac](collaboration/handy-device-check.html#apple68-pcmac)、[Mac 控制 Windows](collaboration/handy-device-check.html#apple68-macpc)、[iPad 控制 Mac](collaboration/handy-device-check.html#apple68-pad) 和 [iPad 控制 Windows](collaboration/handy-device-check.html#apple68-padpc)。先进入空白文档，再操作测试键。使用按键显示工具才能区分主键区与小键盘的同名按键。离线回放和本机网络回环不会在系统中按键或点按。
+
+- 被控电脑打开本地小键盘检查页，选择[被控 Mac](collaboration/keyboard-104-check.html#mac)或[被控 Windows](collaboration/keyboard-104-check.html#windows)。点「开始检查」后，分别按主区和数字区的 1、斜杠和回车。收到独立数字区的按下与松开才能计数，兼容文字不计入。失焦或按 Esc 结束，结果只在本页显示。
+- Windows 打开 Num Lock。Mac 端选择持续按键直通。比较两组数字、斜杠、回车和小数点。测试 `12.3+4-5*6/7`，再按小键盘回车。独立设置右 Ctrl 后核对左 Ctrl，按住键切到另一台桌面，切回检查释放。关闭 Num Lock 时单列 Windows 导航效果。
+- 切回本地中文输入，候选期间 Caps Lock 不发到远端。确认只提交一次。组合操作试 `key RCTRL+NUMPLUS`。若使用旧版 Mac，含新专用键的多步操作应整组停下，不能先执行前半段。
+- 收起被控 Mac 的 Handy 主窗口。等远端出现新画面后，在 Finder 空白处和桌面分别点一次右键。菜单应在光标位置出现一次。随后检查拖动、松开、失焦和断开。若使用控制端的 Control 点按兼容选项，应单独记录。
+- 旧版另用 [Windows RC 19 控制 Mac 65](collaboration/handy-device-check.html#apple64mac65-pcmac-rc19)、[iPad 68 控制 Mac 65](collaboration/handy-device-check.html#apple68mac65-pad) 和 [iPad 64 控制 Mac 68](collaboration/handy-device-check.html#apple64mac68-pad) 记录。继续核对后台停发画面、闲置和原桌面恢复。正常的系统解锁由机主操作。
 
 ## Apple 67 的接入提示
 

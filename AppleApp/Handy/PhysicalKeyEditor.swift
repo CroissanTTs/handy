@@ -32,9 +32,10 @@ struct PhysicalKeyEditor: View {
         ("修饰键", PCKeyLayout.modifiers),
         ("字母", (65...90).compactMap(PCKeys.macKey)),
         ("数字", (48...57).compactMap(PCKeys.macKey)),
-        ("编辑与导航", [36, 76, 49, 48, 51, 117, 53, 115, 119, 116, 121, 123, 124, 125, 126]),
+        ("小键盘", PCKeys.keypad),
+        ("编辑与导航", [36, 49, 48, 51, 117, 53, 115, 119, 116, 121, 123, 124, 125, 126, 114, 110, 57]),
         ("标点", [50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44]),
-        ("功能键", (112...123).compactMap(PCKeys.macKey))
+        ("功能键", (112...123).compactMap(PCKeys.macKey) + [105, 107, 113])
     ]
 
     static func name(_ key: UInt16, windows: Bool) -> String {
@@ -46,6 +47,12 @@ struct PhysicalKeyEditor: View {
         if let name = modifiers[key] { return name }
         let named: [UInt16: String] = [
             36: "Enter", 76: "数字键盘 Enter", 49: "空格", 48: "Tab", 51: "退格", 117: "Delete",
+            57: "Caps Lock", 71: windows ? "Num Lock" : "数字键盘 Clear",
+            65: "数字键盘 .", 67: "数字键盘 *", 69: "数字键盘 +", 75: "数字键盘 /", 78: "数字键盘 -",
+            82: "数字键盘 0", 83: "数字键盘 1", 84: "数字键盘 2", 85: "数字键盘 3", 86: "数字键盘 4",
+            87: "数字键盘 5", 88: "数字键盘 6", 89: "数字键盘 7", 91: "数字键盘 8", 92: "数字键盘 9",
+            105: windows ? "Print Screen" : "F13", 107: windows ? "Scroll Lock" : "F14",
+            110: "菜单键", 113: windows ? "Pause" : "F15", 114: windows ? "Insert" : "Help",
             53: "Esc", 115: "Home", 119: "End", 116: "Page Up", 121: "Page Down",
             123: "←", 124: "→", 125: "↓", 126: "↑", 50: "`", 27: "-", 24: "=", 33: "[", 30: "]",
             42: "\\", 41: ";", 39: "'", 43: ",", 47: ".", 44: "/"

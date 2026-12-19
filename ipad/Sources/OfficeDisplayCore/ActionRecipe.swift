@@ -27,7 +27,7 @@ public struct ActionRecipe: Codable, Equatable, Identifiable {
 
     public enum Failure: Error, LocalizedError {
         case invalidKey, duplicateKey, invalidName, tooLong, invalidLine(Int), tooMany, textOnly, unsupportedInsert
-        case invalidText, textTooLong, largePacket(Int?)
+        case invalidText, textTooLong, largePacket(Int?), unsupportedPosition
         public var errorDescription: String? {
             switch self {
             case .invalidKey: return "请检查键名，修饰键在前，最多五个键"
@@ -37,7 +37,8 @@ public struct ActionRecipe: Codable, Equatable, Identifiable {
             case .invalidLine(let line): return "请检查第 \(line) 行的按键、文字或等待毫秒数"
             case .tooMany: return "最多保存 48 组操作"
             case .textOnly: return "纯文字模式不接受按键，请切换到控制模式"
-            case .unsupportedInsert: return "Mac 不支持 Insert 键，请先修改组合操作"
+            case .unsupportedInsert: return "此接收端尚未支持 Insert / Help"
+            case .unsupportedPosition: return "当前连接不支持此键，请使用新版 Mac 的显示与控制模式或改用其他按键"
             case .invalidText: return "文字为空或包含不支持的控制字符"
             case .textTooLong: return "文字超过 16 KiB，请分段发送"
             case .largePacket(let line):
@@ -47,12 +48,24 @@ public struct ActionRecipe: Codable, Equatable, Identifiable {
         }
     }
 
+    // Preserve destination-specific labels in saved shortcuts. In particular
+    // a Mac F13 button must not turn into a screenshot on a Windows peer.
+    private static let macOnly = ["HELP":0x1d2, "CLEAR":0x1c5, "F13":44, "F14":0x146, "F15":19]
     private static let keys: [String:Int] = {
         var all = ["SHIFT":16,"CTRL":17,"CONTROL":17,"ALT":18,"OPTION":18,
                    "META":91,"WIN":91,"CMD":91,"COMMAND":91,
                    "LEFT":37,"UP":38,"RIGHT":39,"DOWN":40,"ENTER":13,"ESC":27,
                    "TAB":9,"SPACE":32,"BACKSPACE":8,"DELETE":46,"HOME":36,"END":35,
-                   "PAGEUP":33,"PAGEDOWN":34,"INSERT":45]
+                   "PAGEUP":33,"PAGEDOWN":34,"INSERT":45,
+                   "RCTRL":0x19d, "RSHIFT":0x136, "RALT":0x1b8, "ROPTION":0x1b8, "RWIN":92, "RCMD":92,
+                   "GRAVE":0x129, "MINUS":0x10c, "EQUAL":0x10d, "LBRACKET":0x11a, "RBRACKET":0x11b,
+                   "BACKSLASH":0x12b, "SEMICOLON":0x127, "QUOTE":0x128, "COMMA":0x133,
+                   "DOT":0x134, "SLASH":0x135, "CAPSLOCK":0x13a, "MENU":0x1dd, "SCROLLLOCK":0x146,
+                   "PAUSE":19, "PRINTSCREEN":44, "NUMLOCK":0x1c5, "NUMENTER":0x19c, "NUMDIV":0x1b5,
+                   "NUMMUL":0x137, "NUMMINUS":0x14a, "NUMPLUS":0x14e, "NUMDOT":0x153]
+        for (index, code) in [0x152, 0x14f, 0x150, 0x151, 0x14b, 0x14c, 0x14d, 0x147, 0x148, 0x149].enumerated() {
+            all["NUM\(index)"] = code
+        }
         for char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" {
             all[String(char)] = char.asciiValue.map(Int.init)
         }
@@ -81,7 +94,7 @@ public struct ActionRecipe: Codable, Equatable, Identifiable {
         return event
     }
 
-    public func steps(mac: Bool, textOnly: Bool = false) throws -> [Step] {
+    public func steps(mac: Bool, textOnly: Bool = false, legacyMacKeyboard: Bool = false) throws -> [Step] {
         guard macro.utf16.count <= 65536 else { throw Failure.tooLong }
         var steps = [Step]()
         var wait = 0
@@ -98,15 +111,21 @@ public struct ActionRecipe: Codable, Equatable, Identifiable {
                 let parts = value.trimmingCharacters(in: .whitespaces).uppercased().components(separatedBy: "+")
                 guard (1...5).contains(parts.count) else { throw Failure.invalidKey }
                 let codes = try parts.map { part -> Int in
-                    guard let code = Self.keys[part] else { throw Failure.invalidKey }
+                    guard let code = Self.keys[part] ?? (mac ? Self.macOnly[part] : nil)
+                    else { throw Failure.invalidKey }
                     // CTRL follows the target. CONTROL is a literal Control even on macOS.
                     let wire = mac && part == "CTRL" ? 91 : code
-                    if mac && wire == 45 { throw Failure.unsupportedInsert }
                     guard !mac || PCKeys.macKey(wire) != nil else { throw Failure.invalidKey }
+                    if mac && legacyMacKeyboard && !PCKeys.legacyMacSupports(wire) {
+                        throw wire == 45 ? Failure.unsupportedInsert : Failure.unsupportedPosition
+                    }
                     return wire
                 }
                 guard Set(codes).count == codes.count else { throw Failure.duplicateKey }
-                guard codes.dropLast().allSatisfy({ [16,17,18,91].contains($0) }) else { throw Failure.invalidKey }
+                guard codes.dropLast().allSatisfy({ code in
+                    guard let key = PCKeys.macKey(code) else { return false }
+                    return PCKeyLayout.modifiers.contains(key)
+                }) else { throw Failure.invalidKey }
                 steps.append(.input(PCKeys.chord(codes)))
             case "wait", "等待":
                 guard (1...5).contains(value.utf8.count), value.utf8.allSatisfy({ (48...57).contains($0) }),
@@ -133,6 +152,7 @@ public struct ActionRecipe: Codable, Equatable, Identifiable {
         // a single mapping, including CTRL as Command on a Mac.
         do { _ = try steps(mac: false) }
         catch Failure.duplicateKey { _ = try steps(mac: true) }
+        catch Failure.invalidKey { _ = try steps(mac: true) }
         var revised = current
         if let index = revised.firstIndex(where: { $0.label == label }) {
             revised[index] = self

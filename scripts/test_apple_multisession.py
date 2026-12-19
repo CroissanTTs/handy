@@ -352,6 +352,10 @@ def test_windows_caret(tmp_path, monkeypatch, split, mode):
         first = paint(960 if mode == "locked" else 128)
         assert not statuses
         assert desk.receiver.supports("ime-caret-v1") == (mode == "control")
+        if os.environ.get("HANDY_PC_RC19_FIXTURE") == "1" and mode in ("view", "control"):
+            assert desk.receiver.supports("keyboard-104-v1") == (mode == "control")
+            if mode == "view":
+                assert not desk.receiver.supports("input") and not desk.split_input
         if mode == "control":
             assert desk.split_input == split
             anchor = CaretAnchor((3, 3), (128, 64), sequence=first)

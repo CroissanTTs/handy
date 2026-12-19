@@ -4,6 +4,57 @@ import OfficeDisplayCore
 import ScreenCaptureKit
 import SwiftUI
 
+/// PC buttons are 1/2/3 for left/middle/right. Quartz numbers them 0/2/1.
+/// Independently created up events can default to zero clicks. Carry the same
+/// click count and event number through the whole gesture, including cleanup.
+struct MacPointerButtons {
+    private struct Press {
+        let button: CGMouseButton
+        let number: Int64
+        let count: Int64
+    }
+    private var held = [Int: Press]()
+    private var serial: Int64 = 0
+    var pressed: [Int] { held.keys.sorted() }
+
+    private func event(_ type: CGEventType, at point: CGPoint, press: Press) -> CGEvent? {
+        let result = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                             mouseButton: press.button)
+        result?.setIntegerValueField(.mouseEventNumber, value: press.number)
+        result?.setIntegerValueField(.mouseEventClickState, value: press.count)
+        return result
+    }
+
+    mutating func change(_ button: Int, _ down: Bool, at point: CGPoint) -> CGEvent? {
+        guard (held[button] == nil) == down else { return nil }
+        let kind: CGEventType, native: CGMouseButton
+        switch button {
+        case 1: native = .left; kind = down ? .leftMouseDown : .leftMouseUp
+        case 2: native = .center; kind = down ? .otherMouseDown : .otherMouseUp
+        case 3: native = .right; kind = down ? .rightMouseDown : .rightMouseUp
+        default: return nil
+        }
+        if down {
+            serial = serial >= Int64(Int16.max) ? 1 : serial + 1
+            let press = Press(button: native, number: serial, count: 1)
+            guard let result = event(kind, at: point, press: press) else { return nil }
+            held[button] = press
+            return result
+        }
+        guard let press = held.removeValue(forKey: button) else { return nil }
+        return event(kind, at: point, press: press)
+    }
+
+    func move(to point: CGPoint) -> CGEvent? {
+        guard let button = held.keys.min(), let press = held[button] else {
+            return CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
+                           mouseButton: .left)
+        }
+        let kind: CGEventType = button == 1 ? .leftMouseDragged : (button == 3 ? .rightMouseDragged : .otherMouseDragged)
+        return event(kind, at: point, press: press)
+    }
+}
+
 enum MacScroll {
     static func event(vertical: Int, horizontal: Int, at location: CGPoint? = nil) -> CGEvent? {
         guard let v = Int16(exactly: vertical), let h = Int16(exactly: horizontal) else { return nil }
@@ -297,7 +348,7 @@ final class MacSharingSession: ObservableObject {
               app.processIdentifier != getpid() else { return nil }
         return (NSPasteboard.general.changeCount, app.processIdentifier)
     }
-    private var buttons = Set<Int>()
+    private var buttons = MacPointerButtons()
     private let open: @MainActor (MacHostSetup) throws -> any MacListener
     private let checkPermissions: @MainActor () -> MacSharingPermissions
 
@@ -1217,7 +1268,7 @@ final class MacSharingSession: ObservableObject {
     private func releaseHeldInputs() {
         selectionCopy.cancel()
         for transition in keys.release() { keyboard(transition) }
-        for button in buttons.sorted() { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
+        for button in buttons.pressed { mouse(button, false, CGEvent(source: nil)?.location ?? .zero) }
     }
 
     private func apply(_ input: PCInput?) {
@@ -1273,11 +1324,7 @@ final class MacSharingSession: ObservableObject {
         }
         switch input {
         case .move(let x, let y):
-            let button = buttons.sorted().first
-            let kind: CGEventType = button == 1 ? .leftMouseDragged :
-                (button == 3 ? .rightMouseDragged : (button == 2 ? .otherMouseDragged : .mouseMoved))
-            pointer(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point(x, y),
-                            mouseButton: button == 3 ? .right : (button == 2 ? .center : .left)))
+            pointer(buttons.move(to: point(x, y)))
         case .click(let x, let y, let b, let down): mouse(b, down, point(x, y))
         case .button(let b, let down): mouse(b, down, CGEvent(source: nil)?.location ?? .zero)
         case .scroll(let v, let h):
@@ -1316,16 +1363,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func mouse(_ button: Int, _ down: Bool, _ point: CGPoint) {
-        guard buttons.contains(button) != down else { return }
-        if down { buttons.insert(button) } else { buttons.remove(button) }
-        let kind: CGEventType
-        switch button {
-        case 1: kind = down ? .leftMouseDown : .leftMouseUp
-        case 3: kind = down ? .rightMouseDown : .rightMouseUp
-        default: kind = down ? .otherMouseDown : .otherMouseUp
-        }
-        pointer(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: point,
-                        mouseButton: button == 1 ? .left : (button == 3 ? .right : .center)))
+        pointer(buttons.change(button, down, at: point))
     }
 }
 
