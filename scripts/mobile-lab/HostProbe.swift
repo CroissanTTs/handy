@@ -115,6 +115,11 @@ private final class HostProbe {
             if paused {
                 self.pauses += 1
                 self.sampleAtPause = PacketProbe.starts.count
+                if self.testingPaste {
+                    let file = self.path.appendingPathComponent(self.nonce).appendingPathComponent("parked")
+                    do { try Data().write(to: file, options: .atomic) }
+                    catch { self.incorrect += 1 }
+                }
             } else if let start = self.sampleAtPause {
                 self.resumes += 1
                 self.extraSamples += PacketProbe.starts.count - start

@@ -85,7 +85,8 @@ def observe(endpoint, source):
     return auth, settings, acks
 
 
-async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False, paste=False):
+async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False, paste_trace=None):
+    paste = paste_trace is not None
     receiver, _, _, _, _, _, case = endpoint
     nonce = str(uuid4())
     mobile = case/nonce
@@ -104,6 +105,8 @@ async def connect(binary, endpoint, shape, rtt, kbps, *, default_scope=False, pa
                 for _ in range(600):
                     if client.returncode is not None:
                         raise ValueError('Mobile client exited before the two paste receipts')
+                    if paste_trace.hold is not None and not (mobile/'parked').exists():
+                        (mobile/'parked').touch()
                     received = sum(len(target.events) for target in endpoint[4])
                     if received == 4 and not (mobile/'first').exists():
                         (mobile/'first').touch()
@@ -202,13 +205,16 @@ def check_paste(binary, service, folder, shape):
             pc_clipboard, '_write_styled', side_effect=ValueError('Only plain text in this fixture')):
         with temporary_peer(folder, service) as endpoint:
             auth, settings, acks = observe(endpoint, FakeCapture())
-            payload, streams = asyncio.run(connect(binary, endpoint, shape, 4, 10000, paste=True))
+            from scripts.apple_pause_trace import PauseTrace
+            trace = PauseTrace(endpoint[0], endpoint[3])
+            payload, streams = asyncio.run(connect(binary, endpoint, shape, 4, 10000, paste_trace=trace))
+            trace.check_return()
     events = [event for target in endpoint[4] for event in target.events]
     if (auth != ['pair', 'adaptive-v4', 'input-v1'] + ['clipboard-v1'] * 3 or not acks
             or len(settings) != 1 or streams != 6 or writes != samples or events != chord*2
-            or payload != {'confirmed': 2, 'rejected': 1}):
+            or payload != {'confirmed': 2, 'rejected': 1, 'resumed': True}):
         raise ValueError('Clipboard or keyboard events differ from the expected two confirmed pastes')
-    print(f'Hidden {shape} / Windows: 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords', flush=True)
+    print(f'Hidden {shape} / Windows: resumed, 2 confirmed pastes, 1 rejected, exactly 2 Ctrl+V chords', flush=True)
 
 
 def run_suite(binary, service, *, paste_only=False):

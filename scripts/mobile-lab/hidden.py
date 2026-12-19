@@ -70,11 +70,12 @@ async def measure(folder, binary, case, shape, rtt, kbps, *, paste=False):
         raise RuntimeError('incomplete loopback transport')
     host = load(case/'host.json')
     if paste:
-        expected = dict(pairs=1, reviews=1, streams=1, clicks=0, texts=0, incorrect=0, writes=3, keys=8)
-        if (bridge.count != 6 or payload != {'confirmed': 2, 'rejected': 1} or not host.get('ack')
+        expected = dict(pairs=1, reviews=1, streams=1, clicks=0, texts=0, incorrect=0, writes=3, keys=8,
+                        pauses=1, resumes=1, paused_samples=0)
+        if (bridge.count != 6 or payload != {'confirmed': 2, 'rejected': 1, 'resumed': True} or not host.get('ack')
                 or any(host.get(key) != value for key, value in expected.items())):
             raise ValueError('Unexpected mobile Paste sequence or extra Mac input')
-        print(f'Hidden {shape} / Mac: 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
+        print(f'Hidden {shape} / Mac: resumed, 2 confirmed pastes, 1 rejected, exactly 2 Command+V chords', flush=True)
         return
     check_evidence(shape, host, payload, bridge.count)
     print(f'Hidden Catalyst {shape} layout {rtt} ms / {kbps} kbps passed, '

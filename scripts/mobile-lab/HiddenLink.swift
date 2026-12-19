@@ -96,6 +96,26 @@ final class HiddenLink {
             reads += 1
             return reads == 1 ? "Handy 中🙂\nsecond line" : "not committed"
         }
+        // Simulate copying in another app. Wait for the host to park the
+        // existing desktop rather than assuming it paused after a fixed delay.
+        step = "switch away to copy"
+        let oldPaste = remote.routedPaste
+        let before = remote.frame?.sequence
+        guard before != nil, remote.features?.canPauseDisplay == true else { throw LabError.invalid }
+        remote.sceneChanged(.inactive)
+        remote.routedPaste()
+        remote.sceneChanged(.background)
+        try await wait("clipboard desktop parked") {
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent("parked").path)
+        }
+        remote.routedPaste()
+        guard remote.isParked, remote.ready, reads == 0, !remote.canExchangeClipboard else { throw LabError.invalid }
+        remote.sceneChanged(.active)
+        try await wait("clipboard desktop resumed", 12) {
+            remote.canExchangeClipboard && remote.frame != nil && remote.frame?.sequence != before
+        }
+        oldPaste()
+        guard reads == 0, remote.pasteNotice == nil else { throw LabError.invalid }
         // Use the production shortcut closure, field and peer. Only the text
         // sources and the host's output sinks are synthetic.
         let first = folder.appendingPathComponent("first")
@@ -119,7 +139,7 @@ final class HiddenLink {
         guard reads == 2, remote.ready, remote.typingDirectly else { throw LabError.invalid }
         remote.endDirectTyping(generation: keyboard)
         guard remote.canExchangeClipboard else { throw LabError.invalid }
-        try output(["confirmed": 2, "rejected": 1], to: folder.appendingPathComponent("mobile.json"))
+        try output(["confirmed": 2, "rejected": 1, "resumed": true], to: folder.appendingPathComponent("mobile.json"))
     }
 
     private func click(_ button: Int, _ remote: Remote, in root: UIView) async throws {
