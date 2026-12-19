@@ -21,6 +21,7 @@ protocol MacListener: AnyObject {
     var pairings: MacPairings? { get }
     var primaryAllowsInput: Bool { get }
     var primaryIsPairedViewer: Bool { get }
+    var primaryHasPairedControl: Bool { get }
     func remember(_ id: UUID) throws
     func applyCurrentScope(to peer: MacPairings.Peer) throws
     var temporaryAccess: MacTemporaryAccess? { get }
@@ -138,6 +139,7 @@ struct MacHostSetup {
     let deviceKind: PCDeviceKind?
     let recognized: MacReceiver.Recognition
     var onDisplayPause: (Bool) -> Void = { _ in }
+    var onDisplayWake: () -> Void = {}
     var onDesktopConflict: (PCDesktopConflict) -> Void = { _ in }
     let capture: MacReceiver.Capture
     let input: MacReceiver.Input
@@ -152,7 +154,8 @@ struct MacHostSetup {
                                allowInput: allowInput, clipboard: clipboard, controllerSize: controllerSize,
                                readCursor: readCursor, cadence: cadence, deviceKind: deviceKind, recognized: recognized,
                                deviceNames: deviceKind == nil ? nil : Devices.directory, pairings: book,
-                               onDisplayPause: onDisplayPause, onDesktopConflict: onDesktopConflict,
+                               onDisplayPause: onDisplayPause, onDisplayWake: onDisplayWake,
+                               onDesktopConflict: onDesktopConflict,
                                capture: capture, input: input, event: event)
     }
 }
@@ -218,6 +221,14 @@ final class MacSharingSession: ObservableObject {
         }
     }
     private static let powerKey = "Handy.receiver.availability.v1"
+    private static let desktopPowerKey = "Handy.receiver.keepDesktopAwake.v1"
+    @Published var keepDesktopAwake: Bool {
+        didSet {
+            guard appOwned else { return }
+            preferences.set(keepDesktopAwake, forKey: Self.desktopPowerKey)
+            updateAvailability()
+        }
+    }
     private let power: MacHostPower?
     private var console = MacConsoleState()
     private var transition: MacReceptionTransition?
@@ -301,6 +312,7 @@ final class MacSharingSession: ObservableObject {
         self.inspectConsole = inspectConsole
         self.reloadPairings = reloadPairings
         powerPolicy = preferences.string(forKey: Self.powerKey).flatMap(MacHostPower.Policy.init) ?? .receiving
+        keepDesktopAwake = preferences.object(forKey: Self.desktopPowerKey) as? Bool ?? true
         automaticReception = preferences.object(forKey: Self.autoKey) as? Bool ?? true
         self.checkPermissions = checkPermissions
         self.open = open
@@ -490,13 +502,15 @@ final class MacSharingSession: ObservableObject {
         }
     }
 
-    private var canWakeDisplay: Bool {
-        appOwned && !synthetic && !protected && displayAsleep && streaming && !displayPaused &&
-            !controllerOnly && temporaryAccess == nil && receiver?.primaryIsPairedViewer == true
+    private var pairedControlDesktop: Bool {
+        appOwned && !synthetic && listening && streaming && approved && display && control &&
+            !controllerOnly && temporaryAccess == nil && receiver?.primaryHasPairedControl == true
     }
 
     private func requestDisplay() {
-        guard canWakeDisplay else { return }
+        // Waking a sleeping display never lifts the OS lock or grants access.
+        guard pairedControlDesktop, !displayPaused, displayAsleep, console.ownerActive,
+              pauses.isEmpty || pauses == [.locked] else { return }
         power?.requestDisplay()
         scheduleConsoleCheck()
     }
@@ -508,16 +522,21 @@ final class MacSharingSession: ObservableObject {
     }
 
     private func updateAvailability() {
+        // Switching Windows tabs stops frames, not the paired desktop. Idle
+        // protection ends on disconnect, lock, switch of owner or revocation.
+        let desktop = keepDesktopAwake && pairedControlDesktop && pauses.isEmpty &&
+            !protected && !console.protected && canReceiveInput
         power?.update(powerPolicy, listening: appOwned && !synthetic && listening,
-                      connected: streaming || transfers != 0)
+                      connected: streaming || transfers != 0, desktop: desktop)
     }
 
     private func protect(_ receiver: any MacListener) -> Bool {
-        guard display, let picture = try? MacWaitingScreen.make(),
+        guard display, let picture = try? MacPrivacyFrame.make(),
               receiver.protectDesktop(capture: { picture }) else { return false }
         unlockRetry?.cancel()
         unlockRetry = nil
         protected = true
+        updateAvailability()
         announcement.stop()
         sleepingPicture = nil
         power?.releaseDisplay()
@@ -539,8 +558,7 @@ final class MacSharingSession: ObservableObject {
     }
 
     private var protectedNote: String {
-        if unlockRetry != nil { return "已解锁，正在重新核对本机授权" }
-        return streaming ? "设备已连接，等待系统解锁" : "桌面已暂停，已配对设备可连接等待"
+        streaming ? "设备已连接 · 桌面受保护" : "接收已开启 · 桌面受保护"
     }
 
     private func restore(_ receiver: any MacListener, attempt: Int = 0) {
@@ -553,6 +571,7 @@ final class MacSharingSession: ObservableObject {
             savedPairings = book
             paired = book.peers
             protected = false
+            updateAvailability()
             if streaming {
                 captureSession = UUID()
                 displayID = CGMainDisplayID()
@@ -611,7 +630,7 @@ final class MacSharingSession: ObservableObject {
         savedPairings = nil
         resumeAfterWake = resume
         protectOnWake = protectAfterSleep
-        if lockedListener != nil { note = "Mac 已锁定，解锁后自动恢复接收" }
+        if lockedListener != nil { note = "桌面受保护" }
     }
 
     func resume(_ reason: Pause) {
@@ -754,14 +773,14 @@ final class MacSharingSession: ObservableObject {
 
     private var desktopNote: String {
         if protected { return protectedNote }
-        if displayPaused { return "控制端已切换设备，暂停发送画面" }
+        if displayPaused { return "设备已连接 · 后台" }
         if synthetic { return "正在发送测试图" }
         return canReceiveInput ? "正在共享主屏幕和键鼠" : "正在共享主屏幕"
     }
 
     var indicator: String {
         if protected { return protectedNote }
-        if displayAsleep && streaming && !controllerOnly && !synthetic && !displayPaused { return "设备已连接，等待显示器唤醒" }
+        if displayAsleep && streaming && !controllerOnly && !synthetic && !displayPaused { return "设备已连接" }
         if resizing { return "正在等待主设备确认新画面" }
         switch companion {
         case .review: return "请核对第二台设备的安全码"
@@ -857,9 +876,13 @@ final class MacSharingSession: ObservableObject {
                 if paused {
                     self.cancelConsoleCheck()
                     self.stopFeed()
-                    self.power?.releaseDisplay()
+                    self.power?.releaseDisplay(resetThrottle: false)
                 } else { self.foregroundDesktop() }
                 self.note = self.desktopNote
+            }, onDisplayWake: { [weak self] in
+                guard let self, self.listenerID == generation, self.protected, !self.displayPaused else { return }
+                if let inspect = self.inspectConsole { self.consoleChanged(.check, snapshot: inspect()) }
+                if self.protected { self.requestDisplay() }
             }, onDesktopConflict: { [weak self] reason in
                 guard let self, !synthetic, self.listenerID == generation, self.receiver != nil else { return }
                 self.lastRefusal = MacConnectionRefusal(reason: reason)
@@ -915,13 +938,14 @@ final class MacSharingSession: ObservableObject {
                 case .sharing:
                     self.lastRefusal = nil
                     self.streaming = true
-                    self.updateAvailability()
+                    self.controllerOnly = false
                     self.displayPaused = false
                     if !synthetic && !self.protected {
                         self.captureSession = UUID()
                         self.displayID = CGMainDisplayID()
                     }
                     self.foregroundDesktop()
+                    self.updateAvailability()
                     if self.streaming {
                         self.transition?.connected()
                         self.note = self.desktopNote
@@ -929,7 +953,6 @@ final class MacSharingSession: ObservableObject {
                 case .controlling(let width, let height):
                     self.lastRefusal = nil
                     self.streaming = true
-                    self.updateAvailability()
                     if !synthetic {
                         self.captureSession = nil
                         self.captured = nil
@@ -937,6 +960,7 @@ final class MacSharingSession: ObservableObject {
                         self.displayID = CGMainDisplayID()
                         self.dimensions = CGSize(width: width, height: height)
                     }
+                    self.updateAvailability()
                     self.note = synthetic ? "正在接收模拟输入，未发送测试图" : "正在接收键鼠和文字输入，未共享画面"
                 case .metrics(let metrics): self.metrics = metrics
                 case .fileSessions(let active):
@@ -949,6 +973,7 @@ final class MacSharingSession: ObservableObject {
                     }
                     if self.streaming && !self.controllerOnly { self.transition?.disconnected() }
                     self.streaming = false
+                    self.controllerOnly = false
                     self.cancelConsoleCheck()
                     self.displayPaused = false
                     self.sleepingPicture = nil
@@ -1083,8 +1108,7 @@ final class MacSharingSession: ObservableObject {
         guard !protected, let session = captureSession else { throw CancellationError() }
         if displayAsleep {
             if let sleepingPicture { return sleepingPicture }
-            let wakeable = canWakeDisplay && canReceiveInput
-            let picture = try MacWaitingScreen.make(wakeable ? .wakeable : .asleep)
+            let picture = try MacPrivacyFrame.make()
             sleepingPicture = picture
             return picture
         }
@@ -1645,9 +1669,14 @@ private struct MacTrustedDevices: View {
                     }
                 }
                 .accessibilityIdentifier("share.availability")
-                Text("仅接收开启时生效。屏幕仍可熄灭，使用电池时会增加耗电。合盖睡眠或切换用户时暂停接收。")
+                Toggle("远程控制期间防止闲置熄屏", isOn: $sharing.keepDesktopAwake)
+                    .disabled(sharing.powerPolicy == .system)
+                    .accessibilityIdentifier("share.keepDesktopAwake")
+                Text(sharing.powerPolicy == .system
+                     ? "跟随系统时不保持亮屏。仅在连接或返回远程桌面、点按休眠画面时请求唤醒。"
+                     : "仅限已配对且获准控制的桌面。切到后台仍生效，断开即释放。保持当前亮度，使用电池时会增加耗电。")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("已配对且获准查看的设备可在锁屏时连接，系统解锁后自动恢复桌面。")
+                Text("关闭后允许屏幕闲置熄灭。系统锁屏期间不传送桌面或输入，合盖睡眠或切换用户时暂停接收。")
                     .font(.caption).foregroundStyle(.secondary)
                 if let notice = sharing.pairingNotice, sharing.review == nil {
                     Text(notice).fixedSize(horizontal: false, vertical: true)

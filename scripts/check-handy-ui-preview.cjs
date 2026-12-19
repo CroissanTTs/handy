@@ -528,8 +528,8 @@ async function run(){
   const choose=(id,value)=>page.locator('[data-id="'+id+'"] [data-status="'+value+'"]').click()
   const chosen=()=>page.locator('[data-id="approve"] button[aria-pressed=true]').getAttribute("data-status")
   const sheet=pathToFileURL(path.resolve('docs/collaboration/handy-device-check.html')).href
-  assert.equal(await page.inputValue("#build"),"64")
-  assert.equal(await page.inputValue("#suite"),"rc16")
+  assert.equal(await page.inputValue("#build"),"64mac65")
+  assert.equal(await page.inputValue("#suite"),"rc17")
   const selectedStep=id=>page.locator('[data-id="'+id+'"] [aria-pressed=true]').getAttribute('data-status')
   const pair=async(build,route)=>{
     await page.goto(sheet+'#apple'+build+'-'+route)
@@ -540,7 +540,17 @@ async function run(){
   for(const route of ['phone','pad','phonepc','padpc','macpc','pcmac','androidpc','androidmac']){
     const appleViewer=!route.startsWith('android')&&route!=='pcmac'
     const host62=['phone','pad','pcmac','androidmac'].includes(route)
+    await pair('64mac65',route)
+    assert.equal(await page.inputValue('#suite'),'rc17')
+    for(const item of ['idle65','wake65','release65']){
+      assert.equal(await row57(item).count(),Number(host62))
+      if(host62)assert.equal(await selectedStep(item),'pending')
+    }
+    assert.equal(await row57('copy64').count(),Number(route==='pcmac'))
+    assert.equal(await row57('selection64').count(),Number(route.startsWith('pad')))
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Mac 65 overflow '+route)
     await pair('64',route)
+    for(const item of ['idle65','wake65','release65'])assert.equal(await row57(item).count(),0)
     assert.equal(await page.inputValue('#suite'),'rc16')
     assert.equal(await row57('copy64').count(),Number(route==='pcmac'))
     assert.equal(await row57('localUnlock64').count(),Number(host62))
@@ -593,6 +603,15 @@ async function run(){
     assert.equal(await row57('overlap58').count(),Number(appleViewer))
     if(appleViewer)assert((await row57('overlap58').innerText()).includes(route.endsWith('pc')?'右 Win':'右 ⌘'))
   }
+  await pair('64mac65','pcmac')
+  await choose('idle65','pass')
+  await page.selectOption('#suite','rc16')
+  assert.equal(await selectedStep('idle65'),'pending')
+  await page.reload()
+  assert.equal(await page.inputValue('#suite'),'rc16')
+  await page.selectOption('#suite','rc17')
+  assert.equal(await selectedStep('idle65'),'pass')
+  await choose('idle65','pending')
   await pair('64','pcmac')
   await choose('localUnlock64','pass')
   await choose('copy64','pass')

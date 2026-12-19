@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Optional native check. This only prevents idle system sleep during the test.
+# Check transient idle assertions for this process. Never request a screen wake.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077

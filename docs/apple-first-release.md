@@ -1,6 +1,14 @@
 # Handy Apple 首版验收
 
-Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。Apple 主对照为构建 64，Windows 为 0.15 RC 16，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+Mac 作为控制端和接收端，iPhone 与 iPad 作为控制端。主对照为 Mac 65 和移动 64，Windows 为 0.15 RC 17，Android 为 0.15 RC 8。保留 Android 0.15 RC 2 至 RC 7 和 Windows 0.15 RC 16、0.15 RC 15、0.15 RC 14、0.15 RC 12、0.15 RC 1 至 RC 9、0.14 RC 1、0.13 RC 1 至 RC 4 和 0.12.0 RC 1 兼容检查。每项以实际操作的接收结果验收，模拟数据与真实桌面分开记。代码位置见 [Apple 使用说明](apple-prototype.md) 和 [双方交接](collaboration/apple-status.json)。
+
+## Mac 65 的后台连接与唤醒
+
+从 [Windows RC 17](collaboration/handy-device-check.html#apple64mac65-pcmac)、[iPad 64](collaboration/handy-device-check.html#apple64mac65-pad)、[iPhone 64](collaboration/handy-device-check.html#apple64mac65-phone) 或 [Android RC 8](collaboration/handy-device-check.html#apple64mac65-androidmac) 打开已配对的 Mac 桌面。保留机主原有亮度、锁屏和电源设置。
+
+1. 在 Mac「共享本机 → 自动接收与配对」核对「远程控制期间防止闲置熄屏」。让控制窗口失焦，另测切到另一台设备，不移动鼠标。分别等过原有闲置熄屏时间，再切回原桌面。核对同一连接可继续操作，后台标签不接收画面。
+2. 关闭应用内该选项，让显示器按系统设置熄灭。分别检查已配对的控制设备新接入、切回桌面和点按能否唤醒显示器。若系统同时锁屏，应只见纯黑画面，不能操作登录界面。在本机正常解锁，验证恢复的新画面和新输入。还原应用内选项。
+3. 断开主桌面，保留监听、文件或仅鼠标连接。确认显示器恢复系统原有的闲置行为。真实整机睡眠和合盖另记。
 
 ## 构建 64 的现场复测
 

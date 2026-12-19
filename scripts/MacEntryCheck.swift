@@ -32,6 +32,7 @@ struct MacEntryCheck {
         var pairings: MacPairings?
         var primaryAllowsInput = true
         var primaryIsPairedViewer = false
+        var primaryHasPairedControl: Bool { primaryIsPairedViewer && primaryAllowsInput }
         var refreshes = 0
         func refreshDesktop() { refreshes += 1 }
         func remember(_ id: UUID) throws { decisions += 1 }
@@ -282,10 +283,10 @@ struct MacEntryCheck {
         let listener = TestListener()
         listener.protects = true
         var external = true, begins = 0, ends = 0, checks = 0, wakes = 0, deniedReads = 0
-        let power = MacHostPower(pluggedIn: { external }, observeChanges: false, onDisplayRequest: { wakes += 1 }) {
+        let power = MacHostPower(pluggedIn: { external }, observeChanges: false, onDisplayRequest: { wakes += 1 }, begin: {
             begins += 1
             return { ends += 1 }
-        }
+        })
         let host = MacSharingSession(preferences: prefs, power: power, reloadPairings: { fingerprint in
             checks += 1
             if deniedReads > 0 { deniedReads -= 1; throw Devices.Failure.keychain }
@@ -456,13 +457,26 @@ struct MacEntryCheck {
               console.update(.check, owner, now: t + .seconds(3)) else {
             throw Failure("Login window evidence crossed a fresh lock")
         }
-        for (name, message) in [("locked", MacWaitingScreen.Message.locked),
-                                ("asleep", .asleep), ("wakeable", .wakeable)] {
-            let picture = try MacWaitingScreen.make(message)
+        do {
+            let picture = try MacPrivacyFrame.make()
             guard picture.cursor == nil, picture.captureGeometry == nil,
                   picture.image.width == 960, picture.image.height == 540 else { throw Failure("Waiting screen") }
+            // Every pixel must be opaque black. A glyph, icon, cursor or an old
+            // desktop pixel anywhere on the surface breaks silent protection.
+            let w = picture.image.width, h = picture.image.height
+            var pixels = [UInt32](repeating: .max, count: w * h)
+            let silent = pixels.withUnsafeMutableBytes { data -> Bool in
+                guard let surface = CGContext(data: data.baseAddress, width: w, height: h,
+                    bitsPerComponent: 8, bytesPerRow: 4 * w, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+                else { return false }
+                surface.setBlendMode(.copy)
+                surface.draw(picture.image, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return data.bindMemory(to: UInt32.self).allSatisfy { $0 == 0xff000000 }
+            }
+            guard silent else { throw Failure("A protected or sleeping desktop still displayed a full-screen message") }
             if let dir = try sampleDirectory() {
-                let file = dir.appendingPathComponent("mac-" + name + ".png")
+                let file = dir.appendingPathComponent("mac-privacy.png")
                 let image = NSBitmapImageRep(cgImage: picture.image)
                 guard let data = image.representation(using: .png, properties: [:]) else { throw Failure("PNG") }
                 try data.write(to: file, options: .withoutOverwriting)
@@ -648,7 +662,84 @@ struct MacEntryCheck {
     }
 
     @available(macOS 14, *)
+    private static func checkPairedDesktopPower() throws {
+        let suite = "HandyDesktopPower-" + UUID().uuidString
+        guard let prefs = UserDefaults(suiteName: suite) else { throw Failure("Power preferences") }
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let listener = TestListener()
+        listener.protects = true
+        var external = true, started = 0, ended = 0, wakes = 0
+        let power = MacHostPower(pluggedIn: { external }, observeChanges: false,
+                                 onDisplayRequest: { wakes += 1 }, beginDesktop: {
+            started += 1
+            return { ended += 1 }
+        }, begin: { {} })
+        let awake = MacConsoleState.Snapshot(active: true, displayAsleep: false, lockReported: false)
+        let locked = MacConsoleState.Snapshot(active: true, displayAsleep: true, lockReported: true)
+        let host = MacSharingSession(preferences: prefs, power: power, reloadPairings: { fingerprint in
+            try MacPairings(host: fingerprint, data: nil) { _, _ in throw Failure("Unexpected write") }
+        }, checkPermissions: { MacSharingPermissions(screen: true, input: true) }) { setup in
+            listener.setup = setup
+            return listener
+        }
+        let tray = MacMenuBar()
+        host.launch(in: tray)
+        defer { host.stop() }
+        host.consoleChanged(.initial, snapshot: awake)
+        guard host.keepDesktopAwake, let setup = listener.setup else { throw Failure("Power defaults") }
+        setup.event(.authorized)
+        setup.event(.fileSessions(1))
+        setup.event(.controlling(width: 640, height: 480))
+        setup.event(.disconnected)
+        setup.event(.sharing)
+        setup.event(.disconnected)
+        listener.primaryIsPairedViewer = true
+        listener.primaryAllowsInput = false
+        setup.event(.sharing)
+        setup.event(.disconnected)
+        guard started == 0, ended == 0, wakes == 0 else { throw Failure("Non-control session held display") }
+        listener.primaryAllowsInput = true
+        setup.event(.sharing)
+        setup.onDisplayPause(true)
+        setup.event(.fileSessions(0))
+        setup.event(.fileSessions(1))
+        guard started == 1, ended == 0, wakes == 0 else { throw Failure("Background lost desktop assertion") }
+        host.powerPolicy = .pluggedIn
+        external = false
+        power.refresh()
+        guard started == 1, ended == 1 else { throw Failure("AC-only desktop on battery") }
+        external = true
+        power.refresh()
+        setup.onDisplayPause(false)
+        host.keepDesktopAwake = false
+        guard started == 2, ended == 2, prefs.object(forKey: "Handy.receiver.keepDesktopAwake.v1") as? Bool == false
+        else { throw Failure("Opt-out did not release desktop") }
+        host.keepDesktopAwake = true
+        host.consoleChanged(.locked, snapshot: locked)
+        guard host.protected, started == 3, ended == 3, wakes == 0 else { throw Failure("Lock held or woke display") }
+        setup.onDisplayPause(true)
+        setup.onDisplayWake()
+        guard wakes == 0 else { throw Failure("Background woke protected display") }
+        setup.onDisplayPause(false)
+        setup.onDisplayWake()
+        guard wakes == 1, host.protected, started == 3, ended == 3 else { throw Failure("Wake granted input or repeated") }
+        host.consoleChanged(.unlocked, snapshot: awake)
+        guard !host.protected, started == 4, ended == 3 else { throw Failure("No assertion after revalidation") }
+        setup.onDisplayPause(true)
+        setup.event(.disconnected)
+        setup.onDisplayWake()
+        guard started == ended, wakes == 1 else { throw Failure("File connection kept display after desktop left") }
+        setup.event(.authorized)
+        setup.event(.sharing)
+        host.stop()
+        setup.onDisplayWake()
+        guard started == 5, ended == started, wakes == 1 else { throw Failure("Stop leaked desktop power") }
+        print("Paired desktop power, background, opt-out, AC, wake-only and release passed")
+    }
+
+    @available(macOS 14, *)
     private static func checkAppReceiver() throws {
+        try checkPairedDesktopPower()
         try checkDelayedConsoleRecovery()
         try checkProtectedReception()
         try checkWakeStartup()

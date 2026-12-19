@@ -3,8 +3,9 @@ import AppKit
 import IOKit.ps
 import IOKit.pwr_mgt
 
-/// Scope every idle-sleep request to the receiver. Never change pmset, ask
-/// the display to stay on or override a deliberate system sleep or lid close.
+/// Idle assertions belong to the receiver, never to the machine's settings.
+/// The listener and a remote desktop have different lifetimes. Neither sets
+/// a brightness level, synthesizes input, or overrides an explicit lock.
 @MainActor
 final class MacHostPower {
     enum Policy: String, CaseIterable {
@@ -34,10 +35,13 @@ final class MacHostPower {
     private var policy = Policy.system
     private var listening = false
     private var connected = false
+    private var desktop = false
     private var release: (() -> Void)?
+    private var releaseDesktop: (() -> Void)?
     private var source: CFRunLoopSource?
     private let pluggedIn: () -> Bool
     private let begin: () -> (() -> Void)
+    private let beginDesktop: () -> (() -> Void)
     private let observeChanges: Bool
     private let onDisplayRequest: (() -> Void)?
     private var lastDisplayRequest: ContinuousClock.Instant?
@@ -46,7 +50,8 @@ final class MacHostPower {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let power = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() else { return false }
         return power as String == kIOPSACPowerValue
-    }, observeChanges: Bool = true, onDisplayRequest: (() -> Void)? = nil, begin: @escaping () -> (() -> Void) = {
+    }, observeChanges: Bool = true, onDisplayRequest: (() -> Void)? = nil,
+       beginDesktop: (() -> (() -> Void))? = nil, begin: @escaping () -> (() -> Void) = {
         let process = ProcessInfo.processInfo
         let token = process.beginActivity(options: [.idleSystemSleepDisabled], reason: "Handy 远程接收")
         return { process.endActivity(token) }
@@ -54,17 +59,23 @@ final class MacHostPower {
         self.pluggedIn = pluggedIn
         self.observeChanges = observeChanges
         self.begin = begin
+        self.beginDesktop = beginDesktop ?? {
+            guard observeChanges else { return {} }
+            let process = ProcessInfo.processInfo
+            let token = process.beginActivity(options: [.idleDisplaySleepDisabled], reason: "Handy 远程桌面连接")
+            return { process.endActivity(token) }
+        }
         self.onDisplayRequest = onDisplayRequest
     }
 
     deinit {
         if let source { CFRunLoopSourceInvalidate(source) }
         if displayActivity != 0 { IOPMAssertionRelease(displayActivity) }
+        releaseDesktop?()
         release?()
     }
 
-    /// Request the framebuffer only for a foreground, authenticated desktop.
-    /// This is not a keep-awake loop. The normal display timeout still applies.
+    /// One bounded display request, separate from permission to capture or post input.
     func requestDisplay() {
         let now = ContinuousClock.now
         if let lastDisplayRequest, now - lastDisplayRequest < .seconds(1) { return }
@@ -75,22 +86,24 @@ final class MacHostPower {
         }
         guard CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
         lastDisplayRequest = now
-        IOPMAssertionDeclareUserActivity("Handy 远程桌面" as CFString,
+        let result = IOPMAssertionDeclareUserActivity("Handy 远程桌面" as CFString,
             kIOPMUserActiveRemote, &displayActivity)
+        if result != kIOReturnSuccess { releaseDisplay(resetThrottle: false) }
     }
 
-    func releaseDisplay() {
-        lastDisplayRequest = nil
+    func releaseDisplay(resetThrottle: Bool = true) {
+        if resetThrottle { lastDisplayRequest = nil }
         guard displayActivity != 0 else { return }
         IOPMAssertionRelease(displayActivity)
         displayActivity = 0
     }
 
-    func update(_ policy: Policy, listening: Bool, connected: Bool) {
+    func update(_ policy: Policy, listening: Bool, connected: Bool, desktop: Bool = false) {
         if !listening || !connected { releaseDisplay() }
         self.policy = policy
         self.listening = listening
         self.connected = connected
+        self.desktop = desktop && connected && listening
         if observeChanges && listening && policy == .pluggedIn {
             if source == nil {
                 let context = Unmanaged.passUnretained(self).toOpaque()
@@ -114,7 +127,14 @@ final class MacHostPower {
 
     func refresh() {
         let external = listening && policy == .pluggedIn && (!observeChanges || source != nil) && pluggedIn()
-        if policy.shouldHold(listening: listening, connected: connected, onPower: external) {
+        let hold = policy.shouldHold(listening: listening, connected: connected, onPower: external)
+        if hold && desktop {
+            if releaseDesktop == nil { releaseDesktop = beginDesktop() }
+        } else {
+            releaseDesktop?()
+            releaseDesktop = nil
+        }
+        if hold {
             if release == nil { release = begin() }
         } else {
             release?()

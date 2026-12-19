@@ -64,6 +64,12 @@ public final class MacReceiver {
         guard !stopped, temporaryAccess == nil, admission?.display == true, let allowed else { return false }
         return pairings?.peer(allowed)?.display == true && primary.hasDisplay
     }
+    /// A protected session can request display power, never control the
+    /// console. Require the saved grant, current scope and negotiated role.
+    public var primaryHasPairedControl: Bool {
+        guard primaryIsPairedViewer, admission?.input == true, let allowed else { return false }
+        return pairings?.peer(allowed)?.input == true && primary.configuredForControl
+    }
     public var primaryAllowsInput: Bool { primary.protectedSource == nil && admission?.input == true }
     private var reviewName: String?
     private let allowDisplay: Bool
@@ -78,6 +84,7 @@ public final class MacReceiver {
     private var ownership = MacInputOwnership()
     private let allowDisplayPause: Bool
     private let onDisplayPause: (Bool) -> Void
+    private let onDisplayWake: () -> Void
     private let onDesktopConflict: (PCDesktopConflict) -> Void
     private lazy var primary = MacPeer(
         allowDisplay: allowDisplay, allowInput: allowInput, files: shared?.legacy == true, fileBrowser: shared != nil,
@@ -108,6 +115,7 @@ public final class MacReceiver {
                 deviceKind: PCDeviceKind? = nil, recognized: Recognition? = nil,
                 deviceNames: PCDeviceNames? = nil, pairings: MacPairings? = nil,
                 allowDisplayPause: Bool = true, onDisplayPause: @escaping (Bool) -> Void = { _ in },
+                onDisplayWake: @escaping () -> Void = {},
                 onDesktopConflict: @escaping (PCDesktopConflict) -> Void = { _ in },
                 capture: @escaping Capture, input: @escaping Input,
                 event: @escaping (MacHostEvent) -> Void) throws {
@@ -116,6 +124,7 @@ public final class MacReceiver {
         }
         self.allowDisplayPause = allowDisplayPause
         self.onDisplayPause = onDisplayPause
+        self.onDisplayWake = onDisplayWake
         self.onDesktopConflict = onDesktopConflict
         if sharedFolder != nil || deviceFiles {
             shared = try MacFileShare(folder: sharedFolder, device: deviceFiles, writable: fileWrite ?? !deviceFiles)
@@ -639,7 +648,16 @@ public final class MacReceiver {
 
     private func route(_ value: PCInput?, from owner: MacInputOwnership.Owner) {
         if let value {
-            guard primary.protectedSource == nil else { return }
+            if primary.protectedSource != nil {
+                // A deliberate press on the acknowledged cover may wake the panel.
+                // Never forward the event, record ownership, or queue it for unlock.
+                guard owner == .primary, primaryHasPairedControl, primary.canWakeFromCover else { return }
+                switch value {
+                case .click(_, _, _, true), .button(_, true): onDisplayWake()
+                default: break
+                }
+                return
+            }
             if let accepted = ownership.accept(value, from: owner) {
                 primary.noteInput(accepted)
                 input(accepted)
@@ -880,6 +898,10 @@ private final class MacPeer {
 
     private(set) var protectedSource: MacReceiver.Capture?
     var hasDisplay: Bool { active != nil && stage == .stream }
+    var configuredForControl: Bool { hasDisplay && allowInput && (!split.enabled || split.control) }
+    var canWakeFromCover: Bool {
+        waitingScreenSent && !displayPaused && !needsResumeAck && displayedSize != nil && frames.count == 0
+    }
 
     func replaceSource(_ source: MacReceiver.Capture?) {
         protectedSource = source

@@ -32,7 +32,7 @@ private final class MacLockNotifications: NSObject {
 final class MacMenuBar: ObservableObject {
     enum State: String {
         case off = "接收已关闭"
-        case protected = "等待系统解锁"
+        case protected = "桌面受保护"
         case starting = "正在启动接收"
         case waiting = "正在等待设备连接"
         case review = "请在主窗口核对安全码"

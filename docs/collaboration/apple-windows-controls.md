@@ -1,5 +1,13 @@
 # Windows 与 Mac 双向控制
 
+## Mac 65 与 Windows 0.15 RC 17 的闲置复测
+
+控制端沿用已有协议。Windows 切出桌面标签时继续发送 `display_pause`，无需定时发送鼠标事件。Mac 只在获得长期授权的主控制桌面上保持防闲置熄屏请求，直到锁屏、撤权或断开。配对接入和返回能请求唤醒休眠的显示器。系统仍锁定时，点击可以请求亮屏，鼠标与文字操作不会投递到登录窗口。此时远端只收到一张纯黑保护帧。请勿依据黑色像素或低帧率判断断线、重新配对或覆盖错误提示。
+
+**A-032**　请按[Windows 控制 Mac 的步骤](handy-device-check.html#apple64mac65-pcmac)核对窗口失焦、切换标签、首次接入、机主正常解锁和断开后的显示器行为。已建立的保护会话中，控制端无需另加锁屏、唤醒、等待或自动恢复提示。旧接收端和仅键鼠等受限会话可能在接入前返回 `host_locked`。此时连接未建立，只在连接入口保留一次简短状态，不在后台弹窗、循环重试或要求重新配对。安全码核对、身份变化和权限撤销仍需明确处理。无需提交画面、地址或配对信息。
+
+可串行运行 `bash scripts/check-mac-power.sh`、`bash scripts/check-mac-entry.sh --console` 及 `nice -n 19 .venv/apple/bin/python -I -B scripts/check-apple-windows.py --rc15 --rc15-17 --sessions-only windows`。将最后一个参数改为 `lock` 可独立检查受保护连接和两次恢复。实际点亮面板和超过系统闲置时间后的使用体验仍需机主在场验收。
+
 ## Apple 64 与 Windows 0.15 RC 16、Android 0.15 RC 8
 
 Apple 64 仍能配合 Windows RC 15 进行 W-038、W-039 和本机解锁测试。W-040 需要 [Windows RC 16](https://github.com/CroissanTTs/handy/blob/943599c1d7a7fec15a3fde19fe42f8af0797dca3/docs/release-0.15.0-rc.16.md) 的控制端。可分别打开 [Windows 控制 Mac](handy-device-check.html#apple64-pcmac)、[iPad 63 控制 Mac 64](handy-device-check.html#apple63mac64-pad) 和 [Android 控制 Mac](handy-device-check.html#apple64-androidmac)。

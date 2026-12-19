@@ -10,10 +10,11 @@ import CryptoKit
 @main
 @MainActor
 struct MacConsoleCheck {
-    enum Failure: Error { case fixture, loopback, timeout, privateSource, unsafe, mismatch }
+    enum Failure: Error { case fixture, loopback, timeout, privateSource, unsafe, mismatch, missingDisplayWake }
 
     enum Mode: String, CaseIterable {
         case launchOff, launchLocked, retain, detectLater, backgroundUnlock, lateUnlock, missedUnlock, loginWindow
+        case pausedLockedReturn, readOnlyLocked
     }
 
     @available(macOS 14, *)
@@ -26,8 +27,8 @@ struct MacConsoleCheck {
         var console: Snapshot
         switch mode {
         case .launchOff: console = asleep
-        case .launchLocked, .backgroundUnlock: console = restricted
-        case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow: console = awake
+        case .launchLocked, .backgroundUnlock, .readOnlyLocked: console = restricted
+        case .retain, .detectLater, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn: console = awake
         }
         if observe {
             console = .current()
@@ -37,7 +38,7 @@ struct MacConsoleCheck {
             }
         }
         func snapshot() -> Snapshot { observe ? .current() : console }
-        let sleepScreen = try MacWaitingScreen.make(.wakeable)
+        let sleepScreen = try MacPrivacyFrame.make()
         print("Starting isolated TLS case", mode.rawValue)
         // A static, distinct-sized base makes stale frames and unintended resends observable.
         let picture = HostPicture(waitingScreen: try SyntheticDesktop(compact: true).capture().image)
@@ -50,11 +51,15 @@ struct MacConsoleCheck {
         var stored: Data?
         let ledger = try MacPairings(host: identity.fingerprint, data: nil) { _, new in stored = new }
         try ledger.remember(key: privateKey.publicKey.rawRepresentation.hex, name: "Handy Apple",
-                            display: true, input: true)
+                            display: true, input: mode != .readOnlyLocked)
         var port: UInt16?, captures = 0, events = 0, admissions = 0, sessions = 0
         var disconnects = 0, screenRequests = 0, reloads = 0, reviews = 0
         var strayInput = false, pauses = [Bool]()
-        let power = MacHostPower(observeChanges: false, onDisplayRequest: { screenRequests += 1 }, begin: { {} })
+        var holds = 0
+        let power = MacHostPower(observeChanges: false, onDisplayRequest: { screenRequests += 1 }, beginDesktop: {
+            holds += 1
+            return { holds -= 1 }
+        }, begin: { {} })
         let tray = MacMenuBar()
         let session = MacSharingSession(preferences: defaults, power: power,
             inspectConsole: { snapshot() }, reloadPairings: { host in
@@ -68,7 +73,7 @@ struct MacConsoleCheck {
                     onDisplayPause: { paused in
                         pauses.append(paused)
                         setup.onDisplayPause(paused)
-                    }, capture: {
+                    }, onDisplayWake: setup.onDisplayWake, capture: {
                         captures += 1
                         let sample = snapshot()
                         if sample.lockReported || !sample.dataAvailable || !sample.active || sample.systemLoginActive {
@@ -127,20 +132,42 @@ struct MacConsoleCheck {
         viewer.start()
         try await wait { (cards + testScreens > 0 && !session.resizing) || closed || wrong }
         guard !closed && !wrong && admissions == 1 && sessions == 1 else { throw Failure.loopback }
-        let retained = [.retain, .lateUnlock, .missedUnlock, .loginWindow].contains(mode)
+        let retained = [.retain, .lateUnlock, .missedUnlock, .loginWindow, .pausedLockedReturn].contains(mode)
         if retained {
-            guard cards == 0, testScreens == 1, !session.protected else { throw Failure.mismatch }
+            guard cards == 0, testScreens == 1, !session.protected, holds == 1 else { throw Failure.mismatch }
+            if mode == .pausedLockedReturn {
+                viewer.enterBackground()
+                try await wait { pauses == [true] }
+                try await Task.sleep(for: .milliseconds(3_300))
+                guard holds == 1, screenRequests == 0, testScreens == 1, captures == 1 else { throw Failure.unsafe }
+            }
             console = restricted
             session.consoleChanged(.locked, snapshot: console)
+            if mode == .pausedLockedReturn {
+                guard holds == 0, screenRequests == 0, cards == 0, session.protected else { throw Failure.unsafe }
+                viewer.enterForeground()
+                try await wait { pauses == [true, false] }
+            }
         }
         try await wait { (cards > 0 && !session.resizing) || closed || wrong }
         let prior = testScreens, before = captures
         guard !wrong, !closed, session.listening, cards == 1, reloads == 0, events == 0 else { throw Failure.unsafe }
+        if mode == .readOnlyLocked {
+            viewer.input(.click(40, 40, 1, true))
+            viewer.input(.click(40, 40, 1, false))
+            try await Task.sleep(for: .milliseconds(300))
+            guard session.protected, holds == 0, screenRequests == 0, !strayInput,
+                  !closed, captures == 0, events == 0 else { throw Failure.unsafe }
+            print("OK readOnlyLocked no wake, display assertion, input or capture")
+            return
+        }
+        let connectionWake = (!retained || mode == .pausedLockedReturn) && console.displayAsleep ? 1 : 0
+        guard screenRequests == connectionWake else { throw Failure.missingDisplayWake }
         if mode == .launchOff {
             guard !session.protected, screenRequests == 1, tray.state == .sharing else { throw Failure.mismatch }
         } else {
-            guard session.protected, !session.canReceiveInput, !session.canShowInvitation,
-                  screenRequests == 0, tray.state == .protected else { throw Failure.unsafe }
+            guard session.protected, holds == 0, !session.canReceiveInput, !session.canShowInvitation,
+                  tray.state == .protected else { throw Failure.unsafe }
             viewer.input(.text("ignored"))
         }
         if observe {
@@ -158,7 +185,7 @@ struct MacConsoleCheck {
                     print("Observed local return after", elapsed, "seconds")
                     break
                 }
-                guard cards == 1, captures == 0, reloads == 0, testScreens == 0, screenRequests == 0,
+                guard cards == 1, captures == 0, reloads == 0, testScreens == 0, screenRequests == connectionWake,
                       session.protected, !session.canReceiveInput else { throw Failure.unsafe }
                 if elapsed >= 600 {
                     print("HOLD ONLY 600 seconds protected, no local return observed. Recovery not tested.")
@@ -174,7 +201,18 @@ struct MacConsoleCheck {
             if mode == .lateUnlock { session.consoleChanged(.unlocked, snapshot: console) }
             // Stay past one keepalive interval. A still card is sent only once.
             try await Task.sleep(for: .milliseconds(3_300))
-            guard !closed, !strayInput, events == 0, prior == testScreens, before == captures, cards == 1 else { throw Failure.unsafe }
+            guard !closed, !strayInput, events == 0, prior == testScreens, before == captures,
+                  cards == 1, screenRequests == connectionWake else { throw Failure.unsafe }
+            if mode == .retain || mode == .pausedLockedReturn {
+                viewer.input(.click(40, 40, 1, true))
+                viewer.input(.click(40, 40, 1, false))
+                viewer.input(.click(40, 40, 1, true))
+                viewer.input(.click(40, 40, 1, false))
+                try await wait { screenRequests > connectionWake || closed }
+                try await Task.sleep(for: .milliseconds(120))
+                guard screenRequests == connectionWake + 1, holds == 0, session.protected,
+                      !session.canReceiveInput, events == 0, !strayInput, !closed else { throw Failure.unsafe }
+            }
             if mode == .backgroundUnlock {
                 viewer.enterBackground()
                 try await wait { pauses == [true] }
@@ -203,7 +241,7 @@ struct MacConsoleCheck {
                 viewer.input(.text("background"))
                 try await Task.sleep(for: .milliseconds(3_300))
                 guard captures == 0, testScreens == 0, events == 0, !strayInput,
-                      screenRequests == 0, pauses == [true] else { throw Failure.unsafe }
+                      screenRequests == connectionWake, pauses == [true] else { throw Failure.unsafe }
                 viewer.enterForeground()
                 try await wait { pauses == [true, false] }
             }
@@ -211,7 +249,7 @@ struct MacConsoleCheck {
         try await wait { closed || wrong || (testScreens > prior && !session.resizing) }
         let expectedReads = mode == .backgroundUnlock ? 2 : (mode == .launchOff ? 0 : 1)
         guard !wrong, !closed, !session.protected, session.canReceiveInput, tray.state == .sharing,
-              reloads == expectedReads, events == 0,
+              reloads == expectedReads, events == 0, holds == 1,
               session.lastTransition?.locked == (mode != .launchOff),
               session.lastTransition?.outcome == (retained ? .retained : .joined) else { throw Failure.mismatch }
         viewer.input(.text("resumed"))
@@ -222,8 +260,8 @@ struct MacConsoleCheck {
         }
         viewer.stop()
         try await wait { disconnects == 1 }
-        guard !strayInput, events == 1 else { throw Failure.unsafe }
-        print("OK", mode.rawValue, "one signed connection, one waiting frame and fresh synthetic input")
+        guard !strayInput, events == 1, holds == 0 else { throw Failure.unsafe }
+        print("OK", mode.rawValue, "one signed connection, one privacy frame and fresh synthetic input")
     }
 
     static func main() {
