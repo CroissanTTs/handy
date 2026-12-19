@@ -25,13 +25,27 @@ def validate_events(events):
                                    (0x12f, True), (0x12f, False),
                                    (0x101, True), (0x101, False), (92, False),
                                    (0x12a, True), (0x101, True), (0x101, False), (0x12a, False)]]
-    expected.append(dict(type='move', dx=14, dy=-7))
+    # The 1920 x 1080 fixture hides its cursor. In desktop mouse mode the
+    # first swipe starts at the frame centre and is sent as an absolute
+    # pixel, so an older host cursor cannot reverse the next slow swipe.
+    expected.append(dict(type='move_abs', x=1920 // 2 + 14, y=1080 // 2 - 7))
     for button in (1, 3, 1):
         expected.append(dict(type='text', text='Handy 端侧合成校验'))
         for down in (True, False):
             expected.extend((dict(type='move_abs', x=32, y=32), dict(type='button', button=button, down=down)))
     if events != expected:
-        raise ValueError('Unexpected shortcut, text, pointer position or button in the synthetic input target')
+        # A synthetic session must reject extra keys as well as missing keys.
+        # Never include text payloads or other connection data in a failure.
+        def describe(event):
+            if not event:
+                return "end"
+            return {k: event[k] for k in ('type', 'code', 'down', 'button', 'x', 'y', 'dx', 'dy') if k in event}
+        index = next((i for i, pair in enumerate(zip(events, expected)) if pair[0] != pair[1]),
+                     min(len(events), len(expected)))
+        actual = describe(events[index] if index < len(events) else None)
+        wanted = describe(expected[index] if index < len(expected) else None)
+        raise ValueError(f'Synthetic input event {index}, received {actual}, expected {wanted} '
+                         f'({len(events)} events, expected {len(expected)})')
 
 
 def observe(endpoint, source):

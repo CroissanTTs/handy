@@ -207,7 +207,7 @@ final class HiddenLink {
             return
         }
         if windows {
-            step = "Windows shortcut and relative mouse"
+            step = "Windows shortcut and desktop mouse"
             guard remote.beginShortcuts(generation: remote.inputGeneration) else { throw LabError.invalid }
             let panel = remote.inputGeneration
             guard remote.sendShortcut(RemoteEditingKey.copy.codes(mac: false), generation: panel)
@@ -246,7 +246,10 @@ final class HiddenLink {
             hardware.press(0xe1).forEach(send)
             hardware.press(0xe5).forEach(send)
             hardware.release().forEach(send)
-            step = "Windows relative mouse"
+            step = "Windows swipe to desktop pixel"
+            guard remote.mobilePointing == .mouse, remote.mouseHover,
+                  remote.frame?.image.width == 1920, remote.frame?.image.height == 1080,
+                  remote.displayFrames.pointer == nil else { throw LabError.invalid }
             var pad = PCFullScreenPad(bounds: root.bounds)
             pad.sample([CGPoint(x: 110, y: 200)], at: 1).forEach(send)
             pad.sample([CGPoint(x: 124, y: 193)], at: 1.06).forEach(send)

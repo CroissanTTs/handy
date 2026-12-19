@@ -143,12 +143,21 @@ class Measurements(unittest.TestCase):
                            (0x101, True), (0x101, False), (92, False),
                            (0x12a, True), (0x101, True), (0x101, False), (0x12a, False)]:
             events.append(dict(type='key', code=code, down=down))
-        events.append(dict(type='move', dx=14, dy=-7))
+        movement = len(events)
+        events.append(dict(type='move_abs', x=974, y=533))
         for button in (1, 3, 1):
             events.append(dict(type='text', text='Handy 端侧合成校验'))
             for down in (True, False):
                 events += [dict(type='move_abs', x=32, y=32), dict(type='button', button=button, down=down)]
         validate_events(events)
+        for wrong in (dict(type='move', dx=14, dy=-7), dict(type='move_abs', x=974, y=547),
+                      dict(type='move_abs', x=973, y=533), dict(type='move_abs', x=974, y=534)):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                validate_events(events[:movement] + [wrong] + events[movement+1:])
+        with self.assertRaises(ValueError) as mismatch:
+            validate_events(events[:movement] + [dict(type='text', text='private payload')])
+        self.assertIn(f'event {movement}', str(mismatch.exception))
+        self.assertNotIn('private payload', str(mismatch.exception))
         early_release = events.copy()
         marker = early_release.index(dict(type='key', code=0x101, down=True))
         up = early_release.index(dict(type='key', code=92, down=False), marker)
