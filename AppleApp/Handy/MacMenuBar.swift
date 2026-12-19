@@ -2,6 +2,17 @@
 import AppKit
 import SwiftUI
 
+/// When Launch Services reopens the running copy, the entry point isn't
+/// called again. Order the tucked window back in without creating a host.
+@MainActor
+final class MacReopenDelegate: NSObject, NSApplicationDelegate {
+    weak var menu: MacMenuBar?
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard let menu, menu.tucked || !hasVisibleWindows else { return true }
+        return !menu.restore()
+    }
+}
+
 /// Ask for each transition even when all Handy windows are hidden. Block
 /// observers use the default suspension behaviour, which can coalesce events.
 @MainActor

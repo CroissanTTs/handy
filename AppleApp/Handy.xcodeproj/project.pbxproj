@@ -79,7 +79,9 @@
 		E6B3A6D30F70AC3C52D58D03 /* OfficeDisplayCore in Frameworks */ = {isa = PBXBuildFile; productRef = 1CFEB712F6462093B9C533A0 /* OfficeDisplayCore */; };
 		EA94CEFA8E6FC3F90AC08389 /* FileTransfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393DFC01DA8F44F6C674102A /* FileTransfers.swift */; };
 		ECFCF7212D363A8A636AFB7F /* FileBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9287C9756D5A5327E700388C /* FileBrowser.swift */; };
+		ED2F235F187349F382819970 /* MacBuildSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5157715C2A087F33C91A9E /* MacBuildSwitch.swift */; };
 		EF982D55DE6A3395A1511128 /* MacSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51F8408D367C8BE0B01F3114 /* MacSharing.swift */; };
+		F0A308B47468D7E46A74D7DC /* MacBuildSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5157715C2A087F33C91A9E /* MacBuildSwitch.swift */; };
 		F249E9A4C21118D231E58340 /* ShortcutButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A551EB79EEFFECFEBE32E466 /* ShortcutButtons.swift */; };
 /* End PBXBuildFile section */
 
@@ -122,6 +124,7 @@
 		D00F217B04D6CF147551C93F /* Remote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Remote.swift; sourceTree = "<group>"; };
 		D2A52213D84659C3562B0FDD /* DirectTyping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectTyping.swift; sourceTree = "<group>"; };
 		E961B16FCE4B72EC6A876DF1 /* NearbyComputers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyComputers.swift; sourceTree = "<group>"; };
+		EB5157715C2A087F33C91A9E /* MacBuildSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacBuildSwitch.swift; sourceTree = "<group>"; };
 		F81FFBA634E45E90FB410393 /* ipad */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ipad; path = ../ipad; sourceTree = SOURCE_ROOT; };
 		F8FEAE4A004813A879490FF2 /* PhysicalKeyEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhysicalKeyEditor.swift; sourceTree = "<group>"; };
 		FCCB0EFE5C7E1B9C7AD5E5AC /* MobileControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileControls.swift; sourceTree = "<group>"; };
@@ -196,6 +199,7 @@
 				393DFC01DA8F44F6C674102A /* FileTransfers.swift */,
 				54F11031FBC36722CAD2E370 /* HandyApp.swift */,
 				BA7D6DE67D17782446A7807A /* HardwareKeyboardButton.swift */,
+				EB5157715C2A087F33C91A9E /* MacBuildSwitch.swift */,
 				4288AB94BC09B467B85ADBCE /* MacCheckSummary.swift */,
 				CBD5984F35886D737FD79FB1 /* MacConsoleState.swift */,
 				8CB0AF49D4EE098A98A2C331 /* MacHostAccess.swift */,
@@ -347,6 +351,7 @@
 				D822B5C2F24A03AA9A1487B2 /* FileTransfers.swift in Sources */,
 				AE0DA8BAB5ED0AEC1BA0E784 /* HandyApp.swift in Sources */,
 				4FA1DC8E32A9BD08F281E8C0 /* HardwareKeyboardButton.swift in Sources */,
+				ED2F235F187349F382819970 /* MacBuildSwitch.swift in Sources */,
 				B049D560F2D0A627F87633D7 /* MacCheckSummary.swift in Sources */,
 				D2ADA63E3F91BD043E4D057D /* MacConsoleState.swift in Sources */,
 				16776DC9E20B90EE3D5763E0 /* MacHostAccess.swift in Sources */,
@@ -387,6 +392,7 @@
 				EA94CEFA8E6FC3F90AC08389 /* FileTransfers.swift in Sources */,
 				DD801696251D09D485F7D3DB /* HandyApp.swift in Sources */,
 				36B9C0425F90A74C79AC2692 /* HardwareKeyboardButton.swift in Sources */,
+				F0A308B47468D7E46A74D7DC /* MacBuildSwitch.swift in Sources */,
 				6B4731A16E90353220FD49CA /* MacCheckSummary.swift in Sources */,
 				6CE7BCAA8478C3591386380F /* MacConsoleState.swift in Sources */,
 				A81BF343BCBBAF9D36CAEA84 /* MacHostAccess.swift in Sources */,
@@ -484,7 +490,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 65;
+				CURRENT_PROJECT_VERSION = 66;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -554,7 +560,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 65;
+				CURRENT_PROJECT_VERSION = 66;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

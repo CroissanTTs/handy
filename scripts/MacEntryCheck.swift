@@ -56,7 +56,49 @@ struct MacEntryCheck {
         func decide(_ id: UUID, allow: Bool) { decisions += 1 }
     }
 
+    // This policy check has no NSRunningApplication, actual quit request,
+    // application launch, settings access or visible alert.
+    private static func checkBuildSwitch() {
+        typealias Result = MacBuildSwitch.Result
+        func scenario(_ initial: [Int], same: Int? = nil, accept: Bool = true,
+                      invalid: Int? = nil, changed: [Int]? = nil, denyExit: Bool = false,
+                      timeout: Bool = false, lateArrival: Bool = false) -> (Result, [String]) {
+            var peers = initial
+            var events: [String] = []
+            let answer = MacBuildSwitch.decide(
+                running: { peers }, verified: { $0 != invalid }, currentBuild: { $0 == same },
+                restore: { events.append("show\($0)") },
+                confirm: { count in
+                    events.append("confirm\(count)")
+                    if let changed { peers = changed }
+                    return accept
+                },
+                requestExit: { peer in
+                    events.append("quit\(peer)")
+                    return !denyExit
+                },
+                waitForExit: { old in
+                    precondition(peers == old)
+                    events.append("wait")
+                    peers = lateArrival ? [9] : []
+                    return !timeout
+                })
+            return (answer, events)
+        }
+        precondition(scenario([]) == (.launch, []))
+        precondition(scenario([1], same: 1) == (.handled, ["show1"]))
+        precondition(scenario([1], accept: false) == (.handled, ["confirm1"]))
+        precondition(scenario([1, 2], invalid: 2) == (.unverified, []))
+        precondition(scenario([1], changed: [2]) == (.unverified, ["confirm1"]))
+        precondition(scenario([1], denyExit: true) == (.busy, ["confirm1", "quit1"]))
+        precondition(scenario([1], timeout: true) == (.busy, ["confirm1", "quit1", "wait"]))
+        precondition(scenario([1], lateArrival: true).0 == .busy)
+        precondition(scenario([1, 2], changed: [2]) == (.launch, ["confirm2", "quit2", "wait"]))
+        precondition(scenario([1, 2]) == (.launch, ["confirm2", "quit1", "quit2", "wait"]))
+    }
+
     static func main() {
+        checkBuildSwitch()
         if CommandLine.arguments.dropFirst() == ["--read-parent-fixture"] {
             let expected = MacCheckSummary(plain: .tcpReady, secure: .helloOK)
             exit(MacCheckSummary.read(pid: getppid()) == expected ? 0 : 1)
@@ -1693,6 +1735,13 @@ struct MacEntryCheck {
         session.dismissRefusal()
         guard session.lastRefusal == nil else { throw Failure("Could not dismiss refusal") }
         guard tray.state == .sharing else { throw Failure("Status did not reflect active sharing") }
+        let reopen = MacReopenDelegate()
+        reopen.menu = tray
+        guard tray.tuck(), !reopen.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false),
+              !tray.tucked, window.shows == 2, listener.stops == 0, tray.state == .sharing,
+              reopen.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true), window.shows == 2 else {
+            throw Failure("Reopening a tucked same-version window disrupted its receiver")
+        }
         first.event(.disconnected)
         guard tray.state == .waiting else { throw Failure("Menu did not return to waiting") }
         stop()

@@ -3,13 +3,24 @@ import Combine
 import SwiftUI
 #if os(macOS)
 import AppKit
+#if !HANDY_ENTRY_CHECK
+@main
+@MainActor
+private enum HandyMacLaunch {
+    static func main() {
+        guard MacBuildSwitch.prepare() else { return }
+        HandyApp.main()
+    }
+}
+#endif
 #endif
 
-#if !HANDY_ENTRY_CHECK
+#if !HANDY_ENTRY_CHECK && !os(macOS)
 @main
 #endif
 struct HandyApp: App {
     #if os(macOS)
+    @NSApplicationDelegateAdaptor(MacReopenDelegate.self) private var reopen
     @StateObject private var menuBar = MacMenuBar(ownsReceiver: true)
     #endif
 
@@ -17,6 +28,7 @@ struct HandyApp: App {
         #if os(macOS)
         Window("Handy · Mac", id: "desktop") {
             MacMainWindow(menu: menuBar)
+                .onAppear { reopen.menu = menuBar }
         }.defaultSize(width: 960, height: 640)
         .commands { HandyWindowCommands() }
         MenuBarExtra {
