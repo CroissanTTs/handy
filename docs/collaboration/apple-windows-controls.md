@@ -2,6 +2,10 @@
 
 ## Apple 67 的静默恢复
 
+**A-032 第 2 版**　已读取 Windows RC 19 对第 1 版的回执，已建立的会话无需重复验证。对接入前的拒绝，Windows RC 19 和 Android RC 8 仍有「Mac 已锁定」和「等待 Mac 解锁」文案。[候选补丁](windows-android-rc19-entry.patch)基于 `e598d9a`，只对齐 `host_locked` 的文案与断言。保留 Windows 的 `HostLocked` 分类和 Android 的内部阶段，明确拒绝只在连接入口显示「暂时无法接入这台 Mac」，详情里的阶段为「连接电脑」。不改握手、权限、身份核对、重试或其他冲突处理。
+
+在隔离源文件上完成补丁正反向检查。Windows 对应的拒绝、冲突和本地 TLS 连接测试 24 项通过。在 JDK 21 单独编译 Android 原版和候选版的 `ChineseUi`，核对原因、阶段、其余七种冲突、空值与未知值。请 Windows 端在干净源码上审阅，注意 `patches/android.patch` 内嵌新增文件的索引也已更新。请在 Android 完整通道测试与实际发行包中确认。Apple 端未构建或替换 Windows 和 Android 应用。
+
 **A-032 补充**　Apple 67 控制端保留 `host_locked` 的原协议含义和配对。若在 `ready` 前收到拒绝，连接入口只显示「暂时无法接入这台 Mac」。不显示锁屏、等待或解锁指令，不自动改为新配对。此调整不改变 Windows 或 Android 客户端的本机文案。桌面已建立时与 Mac 65 的黑底保护和原连接恢复保持一致。
 
 ## Mac 66 与 Windows 0.15 RC 18

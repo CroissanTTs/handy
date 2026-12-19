@@ -1,0 +1,69 @@
+diff --git a/patches/android.patch b/patches/android.patch
+index 35c6be1078..f6292ceb03 100644
+--- a/patches/android.patch
++++ b/patches/android.patch
+@@ -2912,3 +2912,3 @@
+ new file mode 100644
+-index 0000000000000000000000000000000000000000..acd5b89de313cc204d0b35b16d59673c72745b11
++index 0000000000000000000000000000000000000000..405e4190b6c926597cb1571aea6fef7a9f4979b7
+ --- /dev/null
+@@ -2965,3 +2965,3 @@
+ +        switch (reason) {
+-+            case "host_locked": return "Mac 已锁定。请先在 Mac 上解锁后重试。";
+++            case "host_locked": return "暂时无法接入这台 Mac";
+ +            case "desktop_active": return "已有桌面正在使用。请切回原窗口或先断开该桌面。";
+@@ -2996,3 +2996,3 @@
+ +            case "auth": return "验证设备身份";
+-+            case "host_locked": return "等待 Mac 解锁";
+++            case "host_locked": return "连接电脑";
+ +            case "desktop_active": case "desktop_paused": case "controller_active":
+diff --git a/tests/java/ControlCoreTest.java b/tests/java/ControlCoreTest.java
+index f82b827b45..297be7d515 100644
+--- a/tests/java/ControlCoreTest.java
++++ b/tests/java/ControlCoreTest.java
+@@ -125,3 +125,3 @@
+         }
+-        check(ChineseUi.stage("host_locked").contains("解锁"),"Apple locked host");
++        check(ChineseUi.stage("host_locked").equals("连接电脑"),"Apple locked host");
+         input.setMacPeer(false);events.clear();input.tap("INSERT");
+diff --git a/tests/java/OfficeChannelsTest.java b/tests/java/OfficeChannelsTest.java
+index acad3da796..f41a8a6977 100644
+--- a/tests/java/OfficeChannelsTest.java
++++ b/tests/java/OfficeChannelsTest.java
+@@ -392,3 +392,3 @@
+                 "approval_pending","核对", "temporary_access","临时", "transfer_active","文件",
+-                "desktop_transition","释放", "host_locked","解锁", "unrecognized_peer_text","正忙");
++                "desktop_transition","释放", "host_locked","暂时无法接入这台 Mac", "unrecognized_peer_text","正忙");
+         for(var conflict:conflicts.entrySet()) {
+@@ -426,3 +426,3 @@
+                 if(response.endsWith("-3,\"reason\":\"host_locked\"}"))
+-                    check(s.error==-3&&"host_locked".equals(s.errorStage)&&s.errorDetail.contains("解锁"),
++                    check(s.error==-3&&"host_locked".equals(s.errorStage)&&s.errorDetail.equals("暂时无法接入这台 Mac"),
+                             "Mac ready lock must not look like a busy viewer or invalid protocol");
+diff --git a/tests/test_pc_apple_conflicts.py b/tests/test_pc_apple_conflicts.py
+index 68ab4c2137..90aa4fe2a8 100644
+--- a/tests/test_pc_apple_conflicts.py
++++ b/tests/test_pc_apple_conflicts.py
+@@ -18,3 +18,3 @@
+ CONFLICTS = {
+-    'host_locked': '解锁',
++    'host_locked': '暂时无法接入这台 Mac',
+     'desktop_active': '正在使用',
+diff --git a/tests/test_pc_apple_connection.py b/tests/test_pc_apple_connection.py
+index 427b929330..475b486976 100644
+--- a/tests/test_pc_apple_connection.py
++++ b/tests/test_pc_apple_connection.py
+@@ -31,3 +31,3 @@
+         assert not pc_client.transient(error)
+-        assert pc_ui.connection_error(error, 'auth') == 'Mac 已锁定，请在 Mac 解锁后重试'
++        assert pc_ui.connection_error(error, 'auth') == '暂时无法接入这台 Mac'
+         assert viewer.frames.empty() and not host.pc_pairs.reviews()
+diff --git a/windows/pc_client.py b/windows/pc_client.py
+index b50fb89da0..307214261a 100644
+--- a/windows/pc_client.py
++++ b/windows/pc_client.py
+@@ -329,3 +329,3 @@
+                 if detail == 'host_locked':
+-                    raise HostLocked('Mac 已锁定，请在 Mac 解锁后重试')
++                    raise HostLocked('暂时无法接入这台 Mac')
+                 if not isinstance(detail, str):
