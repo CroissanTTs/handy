@@ -172,6 +172,11 @@ def kind_for(data, identity, fallback='unknown'):
     return fallback
 
 
+def is_windows_host(data, pin):
+    """Use verified host hints, never user-selected device artwork."""
+    return kind_for(data, 'host:' + pin) in _WIN_KINDS
+
+
 def _preserve(previous, kind):
     # A legacy or still-starting peer can confirm a platform without a subtype.
     return (previous == kind or (kind == 'pc' and previous in _WIN_KINDS)

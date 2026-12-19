@@ -132,6 +132,8 @@ def approvals(app, name):
 
 def check(scale, width, height, name):
     from windows import host
+    from tests.test_login_item import Registry
+    login = host.LoginItem(Registry(), r'C:\Program Files\Handy\Handy.exe')
     with patch.object(tk.Tk, 'readprofile', lambda *_: None):
         root = tk.Tk()
     invisible(root)
@@ -142,6 +144,7 @@ def check(scale, width, height, name):
         with tempfile.TemporaryDirectory(dir=OUT) as directory, \
                 patch.object(host, 'local_addresses', return_value=['192.0.2.12', '192.0.2.30']), \
                 patch.object(host, 'TrayIcon'), patch.object(host.network_access, 'packaged', return_value=True), \
+                patch.object(host.LoginItem, 'installed', return_value=login), \
                 patch.object(host.network_access, 'NetworkAccess'), \
                 patch.object(root, 'after', return_value='suppressed'), \
                 patch.object(root, 'winfo_screenwidth', return_value=1920), \
@@ -157,6 +160,8 @@ def check(scale, width, height, name):
                                       clipboard_receiver=None, connection_timeout_ms=10000,
                                       stream_mode='desktop', office=None, client=object(),
                                       process=SimpleNamespace(poll=lambda: None))
+            host.network_access.NetworkAccess.return_value.auto_receive.return_value = True
+            host.network_access.NetworkAccess.return_value.paused.return_value = True
             app = host.Companion(root, runtime)
             assert root.handy_theme is app.home.theme
             assert app.home.current == 'devices'
@@ -211,6 +216,20 @@ def check(scale, width, height, name):
             assert app.home.canvas.winfo_height() >= app.home.content.winfo_reqheight()
             app.home.tabs[2].invoke()
             snapshot('-settings')
+            def descendants(parent):
+                for widget in parent.winfo_children():
+                    yield widget
+                    yield from descendants(widget)
+            options = {str(w['text']).strip():w for w in descendants(app.home.pages[2]) if 'text' in w.keys()}
+            launch = options['未登记']
+            assert any('接收已暂停' in title for title in options) and not login.registry.writes
+            assert not errors and launch.winfo_width() >= launch.winfo_reqwidth()
+            launch.invoke()
+            root.update()
+            assert login.snapshot()[0] == login.REGISTERED and str(launch['text']).strip() == '已登记'
+            launch.invoke()
+            assert login.snapshot()[0] == login.OFF
+            app.network.ensure.assert_not_called()
             assert app.home.canvas.winfo_height() >= app.home.content.winfo_reqheight()
             approvals(app, name)
             app.update_requests([])

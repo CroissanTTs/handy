@@ -1,0 +1,154 @@
+diff --git a/docs/collaboration/handy-device-check.html b/docs/collaboration/handy-device-check.html
+--- a/docs/collaboration/handy-device-check.html
++++ b/docs/collaboration/handy-device-check.html
+@@ -109,4 +109,5 @@
+  <select id="route" aria-label="连接方向"></select>
+  <select id="suite" aria-label="Windows 和 Android 对照版本">
++  <option value="rc21">Windows 0.15 RC 21 · Android 0.15 RC 10</option>
+   <option value="rc20">Windows 0.15 RC 20 · Android 0.15 RC 9</option>
+   <option value="rc19">Windows 0.15 RC 19 · Android 0.15 RC 8</option>
+@@ -235,7 +236,8 @@
+ const defaultPC=()=>{
+  const newest=Math.max(...$('build').value.split('mac').map(Number))
+- return newest>=71?'rc20':newest>=68?'rc19':newest>=66?'rc18':newest>=65?'rc17':newest>=64?'rc16':newest>=62?'rc14':newest>=58?'rc9':'rc8'
+-}
+-const suite20=()=>supportsRC8()&&$('suite').value==='rc20'
++ return newest>=72?'rc21':newest>=71?'rc20':newest>=68?'rc19':newest>=66?'rc18':newest>=65?'rc17':newest>=64?'rc16':newest>=62?'rc14':newest>=58?'rc9':'rc8'
++}
++const suite21=()=>supportsRC8()&&$('suite').value==='rc21'
++const suite20=()=>suite21()||supportsRC8()&&$('suite').value==='rc20'
+ const suite19=()=>suite20()||supportsRC8()&&$('suite').value==='rc19'
+ const suite18=()=>suite19()||supportsRC8()&&$('suite').value==='rc18'
+@@ -247,6 +249,6 @@
+ const suite9=()=>suite12()||supportsRC8()&&$('suite').value==='rc9'
+ const suite8=()=>supportsRC8()&&$('suite').value==='rc8'
+-const suite7=()=>supportsRC8()&&['rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20'].includes($('suite').value)
+-const suite6=()=>supportsRC8()&&['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20'].includes($('suite').value)
++const suite7=()=>supportsRC8()&&['rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes($('suite').value)
++const suite6=()=>supportsRC8()&&['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes($('suite').value)
+ const windows5=id=>currentBuilds()&&$('suite').value==='rc5'&&id.includes('pc')
+ function currentSuite(id){
+@@ -259,5 +261,5 @@
+   // Share measurements only where the actual endpoints stay the same.
+   // Android to Mac has no Windows peer. Android to Windows has no Apple peer.
+-  const suite=suite20()?'w20a9':suite19()&&id!=='androidmac'?'w19a8':suite18()&&id!=='androidmac'?'w18a8':suite17()&&id!=='androidmac'?'w17a8':suite16()?'w16a8':suite15()?'w15a8':suite14()?'w14a7':suite12()?'w12a6':suite9()?'w9a5':suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
++  const suite=suite21()?'w21a10':suite20()?'w20a9':suite19()&&id!=='androidmac'?'w19a8':suite18()&&id!=='androidmac'?'w18a8':suite17()&&id!=='androidmac'?'w17a8':suite16()?'w16a8':suite15()?'w15a8':suite14()?'w14a7':suite12()?'w12a6':suite9()?'w9a5':suite8()&&id!=='androidmac'?'w8a4':suite7()&&id!=='androidmac'?'w7a4':suite6()?'w6a4':windows5(id)?'w5a3':'w4a3'
+   return 'handy-check-'+suite+'-'+(build!=='49'&&id!=='androidpc'?build+'-':'')+id
+  }
+@@ -268,6 +270,6 @@
+ function version(id){
+  const build=buildKey(id)
+- const windows=suite20()?'Windows 0.15 RC 20':suite19()?'Windows 0.15 RC 19':suite18()?'Windows 0.15 RC 18':suite17()?'Windows 0.15 RC 17':suite16()?'Windows 0.15 RC 16':suite15()?'Windows 0.15 RC 15':suite14()?'Windows 0.15 RC 14':suite12()?'Windows 0.15 RC 12':suite9()?'Windows 0.15 RC 9':suite8()?'Windows 0.15 RC 8':suite7()?'Windows 0.15 RC 7':suite6()?'Windows 0.15 RC 6':windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
+- const android=suite20()?'Android 0.15 RC 9':suite15()?'Android 0.15 RC 8':suite14()?'Android 0.15 RC 7':suite12()?'Android 0.15 RC 6':suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
++ const windows=suite21()?'Windows 0.15 RC 21':suite20()?'Windows 0.15 RC 20':suite19()?'Windows 0.15 RC 19':suite18()?'Windows 0.15 RC 18':suite17()?'Windows 0.15 RC 17':suite16()?'Windows 0.15 RC 16':suite15()?'Windows 0.15 RC 15':suite14()?'Windows 0.15 RC 14':suite12()?'Windows 0.15 RC 12':suite9()?'Windows 0.15 RC 9':suite8()?'Windows 0.15 RC 8':suite7()?'Windows 0.15 RC 7':suite6()?'Windows 0.15 RC 6':windows5(id)?'Windows 0.15 RC 5':currentSuite(id)?'Windows 0.15 RC 4':build==='49'?'Windows 0.15 RC 1':'Windows 0.14 RC 1'
++ const android=suite21()?'Android 0.15 RC 10':suite20()?'Android 0.15 RC 9':suite15()?'Android 0.15 RC 8':suite14()?'Android 0.15 RC 7':suite12()?'Android 0.15 RC 6':suite9()?'Android 0.15 RC 5':suite6()?'Android 0.15 RC 4':currentSuite(id)?'Android 0.15 RC 3':'Android 0.14 RC 2'
+  if(id==='androidpc')return android+' · '+windows
+  if(id==='androidmac')return android+' · Mac '+build
+@@ -277,5 +279,5 @@
+ const mobileRoute=id=>!['macpc','pcmac'].includes(id)
+ for(const [id,text] of Object.entries(routes))$('route').add(new Option(text,id))
+-function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7(),rc9=suite9(),rc12=suite12(),rc14=suite14(),rc15=suite15(),rc16=suite16(),rc17=suite17(),rc19=suite19(),rc20=suite20()) {
++function steps(id,selection=$('build').value,rc5=windows5(id),rc6=suite6(),rc7=suite7(),rc9=suite9(),rc12=suite12(),rc14=suite14(),rc15=suite15(),rc16=suite16(),rc17=suite17(),rc19=suite19(),rc20=suite20(),rc21=suite21()) {
+  const mobile=mobileRoute(id),android=id.startsWith('android')
+  const macHost=['phone','pad','pcmac','androidmac'].includes(id)
+@@ -306,4 +308,13 @@
+  const overlapping='将右 Ctrl 映射为右 '+(macHost?'⌘':'Win')+'，实体右 ⌘ 保持默认。按住两键，松开右 Ctrl，目标键应仍保持按下。最后松开右 ⌘ 时，目标键才应松开。交换按下、松开顺序再试。切换布局或失焦也应松键。'
+  const required=[
++ ...(rc21&&(android||id==='pcmac')?[
++  ['restore21','恢复同一桌面','切换两台已配对电脑。回到暂停的桌面时，只能看到本机保留的静帧和恢复提示。首帧前不能发出输入。取消后旧画面应消失。'+(android?'再核对切后台和短暂断线，手动断开不应恢复。':'开启短暂断线自动重连后再试，恢复时第一击只接手。'),true],
++  ['picture21','每台电脑的画面设置','在「我的电脑 → 更多 → 画面」修改策略。在更多设置中分别选自动、30 和 60 帧/秒。重连后核对实显与上限，另一控制端保持独立。'+(macHost?'控制 Mac 时不应看到调整系统分辨率的入口。':'仅在机主允许时验证 Windows 桌面尺寸。分别记录请求尺寸、实际桌面和接收尺寸。仅查看不能调整。原始尺寸可清除记忆，本机手动改动优先。安卓普通桌面旧通道仅提供原始和 1080p。'),true]
++ ]:[]),
++ ...(rc21&&android?[
++  ['androidRail21','拖动信号与操作栏','手机和平板分别试横竖屏。信号与切换设备一起拖动，松手只靠上、左或下边。检查右栏的画面、鼠标、输入、收起，以及展开时右上角的断开按钮。没有旋转键。',true],
++  ['androidDrag21','拖拽提示和触感','在测试画面试鼠标、触控和独立鼠标。按稳待移动与长按拖动分开核对。按住独立左键移动后，上方应出现「拖拽中」，停住保留到松手。转交拖拽锁定不闪、不重复反馈。分开记录有马达、无马达和系统关闭触感的结果。',true],
++  ['androidKeys21','电脑键盘与组合','从输入栏打开电脑键盘。先在空白文档核对左右 Ctrl、方向键和两种回车，焦点切走不粘键。快捷操作中切换 Windows 和 Mac 分组，编辑、左滑删除，最后统一保存。',true]
++ ]:[]),
+  ...(controller59&&build>=72?[
+    ['resume72','静帧与恢复','已配对桌面缩放后切到后台，短暂停留再返回。首个新画面前只看见静帧和恢复提示，点击不会误发输入。快速恢复应无闪跳。测试断线恢复、主动断开和切换两台电脑，核对旧画面不串台。',true],
+@@ -471,4 +482,7 @@
+  ]
+  const extra=[
++ ...(rc21&&id.includes('pc')?[
++  ['winLogin21','Windows 登录启动与自动接收','核对两个独立开关。只有机主主动选择启用时才验证下次登录和新版路径确认，并保留原设置。手动停止后不应自行恢复，不应代替机主授权或延续临时邀请。未实际登录时保留未测。']
++ ]:[]),
+   ...(extendedKeys?[
+    ['physical68','主键区和小键盘','在空白文档中用实体键盘输入 12.3+4-5*6/7 和小键盘回车。Mac 控制端先开启持续按键直通。Windows 开启 Num Lock。用按键查看器区分两组数字和回车。改右 Ctrl 后检查左 Ctrl 不受影响。按住修饰键切换窗口后应自动释放。',true],
+@@ -563,4 +577,15 @@
+   ...(mobile?[['keyboard','外接键盘与后台切换',android?'接入外接键盘尝试中文和组合键。拖动时切到后台，检查远端按键已释放，返回后先核对控制状态。':tablet?'在「更多」显示实体键盘按钮，点「实体键」，显示「直通中」后试组合键。按 ⌘. 或再点一次退出。拖动时切到后台，检查远端没有卡住的鼠标键。':'点「实体键」，显示「直通中」后试组合键。按 ⌘. 或再点一次退出。右下键盘图标只打开输入菜单。拖动时切到后台，检查远端没有卡住的鼠标键。']]:[])
+  ]
++ if(rc21&&android){
++  const updated={
++   orientation:'在侧栏展开输入，依次检查系统键盘、批量输出和语音。写好草稿后切换设备方向，未发送时文档不变。',
++   cursor:'打开「鼠标」里的光标大小。逐档切换，核对落点与尖端。缩放画面后再试。',
++   shortcuts:'在输入栏打开快捷操作和电脑键盘。核对两组快捷操作互相独立，选择修饰键后切设备不能带过去。用测试文字分别检查远端粘贴与粘贴本机。',
++   portrait:'在允许竖屏的设备上切换方向。展开与收起侧栏和快捷栏，输入、断开与连接状态不重叠。',
++   summaryRates:'点击信号查看实时上下行和累计流量。点标题旁的详细诊断。无有效 TCP 样本时信号应置灰，调整码率请到画面设置。',
++   voice:'进入语音输入不自行录音。主动开始、预览再发送。另试一个无副作用的自定义按键组合。'
++  }
++  for(const item of [...required,...extra])if(Object.prototype.hasOwnProperty.call(updated,item[0]))item[2]=updated[item[0]]
++ }
+  if(!mobile69)return {required,extra}
+  // Keep earlier releases reproducible, including a new mobile client with an older Mac.
+@@ -595,5 +620,5 @@
+  const clean={}
+  for(const id of Object.keys(routes)){
+-  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9)-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
++  const current=key.match(/^handy-check-(?:w[45]a3|w[678]a4|w9a5|w12a6|w14a7|w1[56789]a8|w20a9|w21a10)-(?:(47|[5-9][0-9])-)?([a-z]+)$/)
+   if(current){
+    if(current[2]!==id)continue
+@@ -606,5 +631,5 @@
+   const schema=current?.[1]??(current||key.endsWith('windows015')?'49':key.replace(/^handy-check-(windows015-|android-mac-)?/,''))
+   const rc=current?Number(/^handy-check-w(\d+)a/.exec(key)[1]):0
+-  const {required,extra}=steps(id,schema,rc===5,rc>=6,rc>=7,rc>=9,rc>=12,rc>=14,rc>=15,rc>=16,rc>=17,rc>=19,rc>=20)
++  const {required,extra}=steps(id,schema,rc===5,rc>=6,rc>=7,rc>=9,rc>=12,rc>=14,rc>=15,rc>=16,rc>=17,rc>=19,rc>=20,rc>=21)
+   const row={}
+   for(const [step] of [...required,...extra]){
+@@ -742,5 +767,5 @@
+  $('suite').hidden=!legacyChoice&&!currentBuilds()
+  for(const choice of $('suite').options){
+-  choice.disabled=choice.hidden=['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
++  choice.disabled=choice.hidden=['rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes(choice.value)?!supportsRC8():choice.value==='rc5'?!currentBuilds():choice.value==='previous'&&!legacyChoice
+  }
+  refreshPeers(id,previousPeer)
+@@ -771,10 +796,10 @@
+  const latest=Number(currentBuild.slice(0,2))>=49
+  const newMac=Number(currentBuild.slice(-2))>=49
+- const rc=suite20()?'0.15 RC 20':suite19()?'0.15 RC 19':suite18()?'0.15 RC 18':suite17()?'0.15 RC 17':suite16()?'0.15 RC 16':suite15()?'0.15 RC 15':suite14()?'0.15 RC 14':suite12()?'0.15 RC 12':suite9()?'0.15 RC 9':suite8()?'0.15 RC 8':suite7()?'0.15 RC 7':suite6()?'0.15 RC 6':windows5(id)?'0.15 RC 5':currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
++ const rc=suite21()?'0.15 RC 21':suite20()?'0.15 RC 20':suite19()?'0.15 RC 19':suite18()?'0.15 RC 18':suite17()?'0.15 RC 17':suite16()?'0.15 RC 16':suite15()?'0.15 RC 15':suite14()?'0.15 RC 14':suite12()?'0.15 RC 12':suite9()?'0.15 RC 9':suite8()?'0.15 RC 8':suite7()?'0.15 RC 7':suite6()?'0.15 RC 6':windows5(id)?'0.15 RC 5':currentSuite(id)?'0.15 RC 4':latest?'0.15 RC 1':'0.14 RC 1'
+  const windows=latest||currentSuite(id)?'在 Windows '+rc+' 完整版的「共享本机」核对接收地址，按需点「扫码配对」。':
+   '在 Windows 0.14 RC 1 完整版点「开始接收」。'
+  const autoReceive=Number(currentBuild.slice(-2))>=55
+  const mac=autoReceive?'在 Mac 的「共享本机」确认自动接收与系统权限。若已手动停止，请重新开始接收。':'在 Mac 的「'+(newMac?'共享本机':'共享此 Mac')+'」中按需开启主屏幕与键鼠。'
+- const androidSteps='在 Android '+(suite20()?'0.15 RC 9':suite15()?'0.15 RC 8':suite14()?'0.15 RC 7':suite12()?'0.15 RC 6':suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「桌面」。使用常规连接，保持主机分辨率。'
++ const androidSteps='在 Android '+(suite21()?'0.15 RC 10':suite20()?'0.15 RC 9':suite15()?'0.15 RC 8':suite14()?'0.15 RC 7':suite12()?'0.15 RC 6':suite9()?'0.15 RC 5':suite6()?'0.15 RC 4':currentSuite(id)?'0.15 RC 3':'0.14 RC 2')+' 的「我的电脑」选择测试主机，点「'+(suite21()?'连接桌面':'桌面')+'」。使用常规连接，保持主机分辨率。'
+  if(android){
+   $('guide').textContent=(id==='androidpc'?windows:autoReceive?mac:mac+'点「开始接收」。')+androidSteps
+@@ -848,5 +873,5 @@
+ }
+ function openBuild(){
+- const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8|-rc9|-rc12|-rc14|-rc15|-rc16|-rc17|-rc18|-rc19|-rc20)?$/)
++ const match=location.hash.match(/^#apple(\d{2}(?:mac\d{2})?)(?:-(phone|pad|phonepc|padpc|macpc|pcmac|androidpc|androidmac))?(-previous|-rc4|-rc5|-rc6|-rc7|-rc8|-rc9|-rc12|-rc14|-rc15|-rc16|-rc17|-rc18|-rc19|-rc20|-rc21)?$/)
+  const requested=match&&availableBuilds.has(match[1])?match:null
+  if(requested)$('build').value=requested[1]
+@@ -854,4 +879,7 @@
+  $('suite').value=supportsRC8()&&requested?.[3]==='-rc6'?'rc6':
+   supportsRC8()&&requested?.[3]==='-rc7'?'rc7':
++  supportsRC8()&&requested?.[3]==='-rc21'?'rc21':
++  // Old Apple 72 links without a suite were recorded with Windows 20 and Android 9.
++  requested&&!requested[3]&&defaultPC()==='rc21'?'rc20':
+   supportsRC8()&&requested?.[3]==='-rc20'?'rc20':
+   supportsRC8()&&requested?.[3]==='-rc19'?'rc19':
+@@ -874,5 +902,5 @@
+  // Keep the tested pair in the local link. Measurements never go in the URL.
+  const prior=['49','47mac49'].includes($('build').value)&&$('suite').value==='previous'
+- const suffix=prior?'-previous':(suite9()||suite8())&&$('suite').value!==defaultPC()?'-'+$('suite').value:supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
++ const suffix=suite21()?'-rc21':prior?'-previous':(suite9()||suite8())&&$('suite').value!==defaultPC()?'-'+$('suite').value:supportsRC8()&&$('suite').value==='rc7'?'-rc7':supportsRC8()&&$('suite').value==='rc6'?'-rc6':supportsRC8()&&$('suite').value==='rc5'?'-rc5':currentBuilds()&&$('suite').value==='current'?'-rc4':''
+  const link='#apple'+$('build').value+'-'+$('route').value+suffix
+  try{history.replaceState(null,'',link)}catch{}
+@@ -883,5 +911,5 @@
+  if(supportsRC8())$('suite').value=defaultPC()
+  else if(release51())$('suite').value='rc5'
+- else if(['rc5','rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
++ else if(['rc5','rc6','rc7','rc8','rc9','rc12','rc14','rc15','rc16','rc17','rc18','rc19','rc20','rc21'].includes($('suite').value)||!['49','47mac49'].includes($('build').value))$('suite').value='current'
+  selectGroup($('peer').value)
+ }

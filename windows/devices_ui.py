@@ -371,6 +371,20 @@ class Devices(session_tabs.SessionNavigation, Hub):
             ('临时文件传输', lambda: request('files', False)),
         ])
 
+    def edit_picture(self):
+        from windows import pc_picture
+        from windows.picture_editor import PictureEditor
+
+        ip = self.selected()
+        if self.closed or self.job or not ip:
+            return
+        snapshot = pc_picture.select(self.data, ip, self.known.get(ip))
+        if snapshot is None:
+            self.note.set('未能读取此电脑的画面设置，请刷新设备列表。')
+            return
+        PictureEditor(self.window, self.t, self.data, snapshot, self.details(ip)[3],
+                      lambda: self.note.set('画面设置已保存，下次连接这台电脑时生效。'))
+
     def more(self, anchor=None, ip=None):
         if ip:
             self.choose(ip)
@@ -399,6 +413,7 @@ class Devices(session_tabs.SessionNavigation, Hub):
             ('仅显示', None if active else lambda: self.start('desktop', control=False)),
             ('临时访问…', None if active else lambda: self.guest_menu(anchor or self.more_button)),
             ('连接选项', self.add_address),
+            ('画面', self.edit_picture if verified_key(pin) else None),
             ('修改设备名称', self.rename if verified_key(pin) else None),
             ('本地备注与外观', self.edit_look if verified_key(pin) else None),
             ('共享发现设置', self.share_settings if verified_key(pin) else None),
@@ -491,6 +506,8 @@ class Devices(session_tabs.SessionNavigation, Hub):
         if self.job:
             self.collapse()
             self.note.set(self.progress_text(self.job))
+            if self._connecting is not None:
+                self._connecting.stop.focus_set()
             if mode == 'files':
                 self.home.files.wait_for(self.job)
         elif mode == 'files':
@@ -553,6 +570,8 @@ class Devices(session_tabs.SessionNavigation, Hub):
             self.switch(viewer)
 
     def progress_text(self, job):
+        if self._connecting is not None:
+            return '正在连接…'  # The approval code is confined to the transient overlay.
         return self.device_label(job.peer.address) + '  ·  ' + job.note
 
     def _refresh_profiles(self):

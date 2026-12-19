@@ -17,6 +17,7 @@ from windows.pc_client import (FILE_PERMISSION, AccessRevoked, AuthorizationRequ
                                SessionBusy, address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
+from windows import pc_recovery, window_caption
 from windows.host_ui import (TINT, DARK, FONT, INK as BG, LINE, MINT, PANEL as CARD, SOFT as MUTED,
                              WHITE as TEXT, Theme)
 
@@ -398,6 +399,12 @@ class Reconnect:
     public_id: str = None
     win_shortcuts: bool = True
     cross_keys: bool = True
+    full: bool = False
+    immersive: bool = False
+    maximized: bool = False
+    diagnostics: bool = False
+    text_detail: bool = None
+    keep_local_display: bool = False
     delays = (800, 1800, 4000)
 
 
@@ -417,6 +424,7 @@ class Retry:
     timer: str = None
     job: object = None
     desktop: Desktop = None
+    screen: pc_recovery.Curtain = None
 
 
 class Job:
@@ -484,6 +492,7 @@ class Hub:
     closed = False
     picture_address = None
     busy_offer = busy_dialog = None
+    _connecting = None
 
     @cached_property
     def viewers(self):
@@ -500,6 +509,23 @@ class Hub:
     @cached_property
     def picture_settings(self):
         return {}
+
+    @cached_property
+    def _picture_owners(self):
+        # The old connection form retains its draft in this process. A new
+        # identity at the same address cannot inherit a checked 1080p switch.
+        return {}
+
+    def _check_picture_owner(self, ip):
+        try:
+            pin = pc_pairing.read_map(self.book).get(ip)
+        except (OSError, ValueError, RecursionError):
+            pin = None
+        if ip in self._picture_owners and self._picture_owners[ip] != pin:
+            self.picture_settings.pop(ip, None)
+            self.rate.set(4096)
+            self.adapt.set(False)
+        self._picture_owners[ip] = pin
 
     embedded = False
 
@@ -598,7 +624,13 @@ class Hub:
         return address
 
     def progress_text(self, job):
-        return job.note
+        return '正在连接…' if self._connecting is not None else job.note
+
+    def _finish_opening(self):
+        if self._connecting is not None:
+            screen, self._connecting = self._connecting, None
+            screen.close()
+            window_caption.private_preview(self.window, False)
 
     def release_others(self, keep=None):
         for view in tuple(self.viewers.values()):
@@ -653,10 +685,10 @@ class Hub:
         if not self.job:
             self.note.set(self.device_label(address) + '  ·  ' + reason)
         if plan:
-            self.reconnect(plan, detached=True)
+            self.reconnect(plan, detached=True, previous=viewer)
         else:
             self.refresh()
-        if not self.viewers and not self.embedded and self.window.state() == 'withdrawn':
+        if not self.viewers and not self.retries and not self.embedded and self.window.state() == 'withdrawn':
             self.show()
 
     def selected(self):
@@ -890,30 +922,46 @@ class Hub:
                     self.names.removed(ip, pin)
                 key = name_ui.verified_key(pin)
                 if key and pin not in records.values():
+                    from windows import pc_picture
+                    try:
+                        pc_picture.forget(self.book.parent, pin)
+                    except (ValueError, RecursionError, OSError):
+                        result = '已移除地址，但未能清理本地画面设置。'
                     try:
                         device_directory.forget(self.book.parent, key)
                     except (ValueError, OSError):
                         result = '已移除地址，但未能清理设备名称与共享发现设置。'
             self._clear_offer()
             self.picture_settings.pop(ip, None)
+            self._picture_owners.pop(ip, None)
+            if self.picture_address == ip:
+                self.rate.set(4096)
+                self.adapt.set(False)
             self.refresh()
             self.note.set(result)
         except (PeerError, ValueError, OSError) as exc:
             self.note.set(message(exc))
 
-    def reconnect(self, plan, *, reason=None, detached=False):
+    def reconnect(self, plan, *, reason=None, detached=False, previous=None, screen=None):
         address = plan.address
-        if self.closed or address in self.viewers or address in self.retries:
-            return
-        if self.job and (not detached or self.job.peer.address == address):
+        if (self.closed or address in self.viewers or address in self.retries
+                or (self.job and (not detached or self.job.peer.address == address))):
+            if screen is not None:
+                screen.close()
             return
         if plan.attempts >= len(plan.delays):
+            if screen is not None:
+                screen.close()
             if not self.job:
                 self.note.set(self.device_label(address) + ' 自动重连未成功，' + (reason or '请检查网络后手动连接'))
             return
         delay = plan.delays[plan.attempts]
         plan = replace(plan, attempts=plan.attempts+1)
-        attempt = self.retries[address] = Retry(plan)
+        attempt = self.retries[address] = Retry(plan, screen=screen)
+        if previous is not None:
+            attempt.screen = pc_recovery.reconnecting(self, previous, plan)
+        if attempt.screen is not None:
+            attempt.screen.restoring(f'连接中断，准备重连  ·  {plan.attempts}/{len(plan.delays)}')
         if not self.job:
             self.note.set(f'连接中断，将在 {delay/1000:g} 秒后重连 {self.device_label(address)}  ·  {plan.attempts}/{len(plan.delays)}')
         if detached:
@@ -926,6 +974,10 @@ class Hub:
                 return
             attempt.timer = None
             if detached:
+                if attempt.screen is not None:
+                    if not self._retry_valid(attempt, force=True):
+                        return
+                    attempt.screen.restoring(f'正在重新连接  ·  {plan.attempts}/{len(plan.delays)}')
                 # The closed desktop owns this retry. Never use the picker's
                 # current address, display settings or pairing state.
                 peer = Peer(self.data, address, resume_pin=plan.fingerprint)
@@ -953,25 +1005,65 @@ class Hub:
                 attempt.desktop.cancel()
             else:
                 attempt.job.peer.cancel()
+        if attempt.screen is not None:
+            attempt.screen.close()
+
+    def _retry_valid(self, attempt, *, force=False, connected=False):
+        plan = attempt.plan
+        if self.retries.get(plan.address) is not attempt:
+            return False
+        if attempt.screen is None:
+            return True
+        valid = attempt.screen.check_retry(self.data, plan, force=force)
+        if connected:
+            peer = attempt.job.peer
+            valid = (valid and not peer.temporary and
+                     (peer.address, peer.fingerprint, peer.public_id) ==
+                     (plan.address, plan.fingerprint, plan.public_id))
+        if not valid:
+            self.cancel_retry(plan.address)
+            if not self.closed:
+                if not self.job:
+                    self.note.set('恢复窗口或配对状态已变化，自动重连已停止')
+                self.refresh()
+        return valid
 
     def poll_retries(self):
         for address, attempt in tuple(self.retries.items()):
             job = attempt.job
-            if not job or self.retries.get(address) is not attempt:
+            if self.retries.get(address) is not attempt:
                 continue
+            screen = attempt.screen
             if self.closed or address in self.viewers:
                 self.cancel_retry(address)
+                continue
+            if not self._retry_valid(attempt) or not job:
                 continue
             if job.done.is_set():
                 del self.retries[address]
                 if job.retryable:
-                    self.reconnect(attempt.plan, reason=job.error, detached=True)
-                elif not self.job:
-                    self.note.set(self.device_label(address) + '  ·  ' + (job.error or '自动重连已停止'))
+                    self.reconnect(attempt.plan, reason=job.error, detached=True, screen=screen)
+                else:
+                    if screen is not None:
+                        screen.close()
+                    if not self.job:
+                        self.note.set(self.device_label(address) + '  ·  ' + (job.error or '自动重连已停止'))
                 self.refresh()
             elif not job.peer.cancelled.is_set() and not attempt.desktop.frames.empty():
+                if not self._retry_valid(attempt, force=True, connected=True):
+                    continue
                 del self.retries[address]
-                self.open_viewer(attempt.desktop, job, attempt.plan.config)
+                try:
+                    if screen is not None:
+                        if screen.still is not None and screen.still.matches(job.peer, attempt.desktop.receiver):
+                            job.recovery_picture = screen.still
+                        else:
+                            screen.discard()
+                    self.open_viewer(attempt.desktop, job, attempt.plan.config)
+                finally:
+                    if screen is not None:
+                        job.recovery_picture = None
+                        screen.close()
 
     def open_viewer(self, desktop, job, config):
         from windows.pc_viewer import Viewer
@@ -1052,6 +1144,8 @@ class Hub:
         config = None
         if mode == 'desktop':
             plan = resume or renewal
+            if not plan:
+                self._check_picture_owner(ip)
             config = (dict(plan.config) if plan else
                       desktop_options(self.rate.get(), self.adapt.get(), control))
             if plan:
@@ -1093,6 +1187,8 @@ class Hub:
         self.job.resume = resume
         self.job.releasing = release is not None
         self.cancel_button.state(['!disabled'])
+        if desk is not None:
+            self._connecting = pc_recovery.opening(self, self.job)
 
     def file_visit(self, address, visit):
         """Only a live desktop or the file-only window can lend its authority."""
@@ -1139,6 +1235,7 @@ class Hub:
             else:
                 self.job.peer.cancel()
             self.job = self.desktop = None
+            self._finish_opening()
             self._display_controls(True)
             self.note.set('已停止等待，请重新连接确认原桌面状态' if releasing else '已取消连接')
             self.cancel_button.state(['disabled'])
@@ -1164,7 +1261,10 @@ class Hub:
         job = self.job
         if job:
             self.note.set(self.progress_text(job))
+            if self._connecting is not None:
+                self._connecting.show(*pc_recovery.opening_text(self, job))
             if job.done.is_set():
+                self._finish_opening()
                 self.job = self.desktop = None
                 self._display_controls(True)
                 self.refresh()
@@ -1190,7 +1290,10 @@ class Hub:
                 desktop = self.desktop
                 self.job = self.desktop = None
                 self._display_controls(True)
-                self.open_viewer(desktop, job, self.config)
+                try:
+                    self.open_viewer(desktop, job, self.config)
+                finally:
+                    self._finish_opening()
         if not self.closed:
             self.timer = self.window.after(12 if self.desktop else 40, self.poll)
 

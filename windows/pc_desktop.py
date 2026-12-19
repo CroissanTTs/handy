@@ -9,7 +9,7 @@ import zlib
 
 from PIL import Image
 
-from windows import device_profiles, pc_keymap
+from windows import device_profiles, pc_keymap, pc_picture
 from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
@@ -448,6 +448,9 @@ class Desktop:
         self._lock = threading.RLock()
         self._geometry = None
         self.display_result = None
+        self.local_display_override = False
+        self.picture = None
+        self.explicit_resolution = None
         self._generation = 0
         self._held = {}
         self._repair_progress = None
@@ -579,6 +582,8 @@ class Desktop:
 
     def _queue_picture(self, kind, value):
         with self._lock:
+            if self._local_stop.is_set():
+                return
             if not self._display_stage:
                 self._display_stage = True  # A few senders omit the initial state.
                 self._request_pause_locked()
@@ -778,6 +783,14 @@ class Desktop:
                         self._held.pop(identity, None)
             return batch
 
+    def _discard_pictures_locked(self):
+        self._pending.clear()
+        self.preview = None, None
+        try:
+            self.frames.get_nowait()
+        except queue.Empty:
+            pass
+
     def _invalidate_locked(self, *, suspending=False):
         self.ime_hint = None
         # A partially written TLS packet must finish. Release its held controls
@@ -790,12 +803,7 @@ class Desktop:
         # image may take much longer than the stall limit on a slow link.
         if self._repair_progress is None:
             self._repair_progress = time.monotonic()
-        self._pending.clear()
-        self.preview = None, None
-        try:
-            self.frames.get_nowait()
-        except queue.Empty:
-            pass
+        self._discard_pictures_locked()
         queued = [self.commands.get(block=False) for _ in range(self.commands.qsize())]
         if self._media_commands is not None:
             # Only the side socket writes pongs to this queue. A superseding
@@ -818,6 +826,8 @@ class Desktop:
             raise PeerError('桌面尺寸无效')
         with self._lock:
             reason = state.get('reason')
+            if reason == 'user_changed':
+                self.local_display_override = True
             self.display_result = (w, h, reason if isinstance(reason, str) and len(reason) <= 32 else '')
             if not self._display_stage:
                 self._display_stage = True
@@ -1005,6 +1015,36 @@ class Desktop:
         for signal in signals:
             if signal is not None:
                 signal.notify()
+        # A cancelled viewer may still have pending UI callbacks. Do not keep
+        # decoded pixels alive through them or let a late decode republish one.
+        with self._lock:
+            self._generation += 1
+            self.waiting_for_frame = True
+            self.ime_hint = None
+            self._discard_pictures_locked()
+
+    def prepare_picture(self, config):
+        """Called only after Peer.connect verifies the current desktop identity."""
+        self.picture = self.explicit_resolution = None
+        if not (self.device_hints and self.ack_on_paint and config.get('role') == 'display'
+                and config.get('display') is True):
+            return config
+        peer = self.peer
+        if config.get('adapt'):
+            # Even an explicit 1080p checkbox waits for live negotiated permissions.
+            self.explicit_resolution = (1920, 1080)
+            config.update(adapt=False, width=1920, height=1080)
+            config.pop('display_target', None)
+        if getattr(peer, 'temporary', False) or getattr(peer, 'visit', None):
+            self.explicit_resolution = None
+            return config
+        pin = getattr(peer, 'fingerprint', None)
+        if pin:
+            self.picture = pc_picture.select(peer.data, peer.address, pin)
+        if self.picture and not getattr(peer, 'resume_pin', None) and self.picture.value.strategy:
+            strategy = self.picture.value.strategy
+            config.update(strategy=strategy, video=strategy != 'office')
+        return config
 
     def run(self, config):
         split = self.prefer_split and config.get('role') == 'display' and config.get('display') is True
@@ -1013,6 +1053,10 @@ class Desktop:
             raise PeerError('无效的控制请求')
         config = self._configuration(config, control)
         self._opening = True
+        if self.ack_on_paint and getattr(self.peer, 'resume_pin', None):
+            # A retry may have a read-only preview. Only a fresh ACK on this
+            # verified transport can make a new display an input target.
+            self.waiting_for_frame = True
         if self.device_hints:
             device_profiles.warm_up()
         channel = self.peer.connect('adaptive-v3', traffic=self.traffic, split=split,
@@ -1022,6 +1066,7 @@ class Desktop:
         worker = input_worker = side = None
         try:
             with channel.sock:
+                config = self.prepare_picture(config)
                 v4 = channel.codec == 'adaptive-v4'
                 if v4:
                     config['input'] = control

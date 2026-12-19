@@ -15,7 +15,7 @@ $source = Join-Path $projectRoot 'native\utf8_bridge.c'
 if ($Test) {
     $out = Join-Path $projectRoot 'tests\java\out'
     New-Item -ItemType Directory -Force -Path $out | Out-Null
-    & $Clang '--target=x86_64-w64-windows-gnu' @common '-Wl,--entry,DllMainCRTStartup' $source (Join-Path $projectRoot 'tests\native\capture.c') '-o' "$out\lanremote-text.dll"
+    & $Clang '--target=x86_64-w64-windows-gnu' @common '-DHANDY_TEST_TCP' '-Wl,--entry,DllMainCRTStartup' $source (Join-Path $projectRoot 'tests\native\capture.c') '-o' "$out\lanremote-text.dll"
     if ($LASTEXITCODE -ne 0) { throw 'Native JNI test library build failed.' }
     & "$JavaHome\bin\javac.exe" -encoding UTF-8 -d $out (Join-Path $projectRoot 'android\app\src\main\java\com\limelight\nvstream\jni\Utf8Bridge.java') (Join-Path $projectRoot 'tests\java\NativeUtf8BridgeTest.java')
     if ($LASTEXITCODE -ne 0) { throw 'JNI regression test compilation failed.' }

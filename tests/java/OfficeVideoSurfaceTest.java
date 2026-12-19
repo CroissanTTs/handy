@@ -356,6 +356,26 @@ public final class OfficeVideoSurfaceTest {
                     compatible.close();waitFor(()->MediaCodec.live==0 && Surface.live==0);
                     MediaCodec.adaptive=false;
                     MediaCodec.requireCsd=false;MediaCodec.rejectLow=false;
+                    // A local cap can consume a superseded delta without rendering it.
+                    // The codec still receives every reference before the latest frame.
+                    OfficeVideoSurface capped=new OfficeVideoSurface(new Context());
+                    SurfaceTexture cappedTexture=new SurfaceTexture();capped.onSurfaceTextureAvailable(cappedTexture,640,480);
+                    java.util.ArrayList<Long> consumed=new java.util.ArrayList<>();
+                    Callback limited=new Callback(){
+                        public long presentationDelayNs(){return rendered==0?0:32_000_000L;}
+                        public void onSuperseded(long seq){consumed.add(seq);}
+                    };
+                    int beforeCap=MediaCodec.renders;
+                    capped.submit(frame(1,true),limited);waitFor(()->MediaCodec.renders==beforeCap+1);
+                    // Queue both deltas while the first decoded frame awaits its latch.
+                    capped.submit(frame(2,false),limited);capped.submit(frame(3,false),limited);
+                    latch(capped,cappedTexture);waitFor(()->MediaCodec.renders==beforeCap+2);
+                    check(consumed.equals(java.util.List.of(2L))&&limited.rendered==1&&limited.failed==0,
+                            "superseded reference consumed without a false display receipt");
+                    latch(capped,cappedTexture);waitFor(()->limited.rendered==2);
+                    check(limited.sequence==3&&limited.cancelled==0&&limited.failed==0&&MediaCodec.renders==beforeCap+2,
+                            "latest complete frame is the next and only displayed delta");
+                    capped.close();waitFor(()->MediaCodec.live==0&&Surface.live==0);
                     OfficeVideoSurface late=new OfficeVideoSurface(new Context());Callback outputError=new Callback();
                     late.onSurfaceTextureAvailable(new SurfaceTexture(),640,480);
                     int countBefore=MediaCodec.renders;

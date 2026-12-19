@@ -55,6 +55,17 @@ def test_high_contrast_restores_windows_defaults(api, monkeypatch):
     assert api.writes == [(api.outer, 20, 0), (api.outer, 35, 0xffffffff), (api.outer, 36, 0xffffffff)]
 
 
+def test_desktop_and_pairing_surfaces_use_only_an_icon_in_taskbar_previews(api):
+    window = SimpleNamespace(winfo_id=lambda: 123)
+    window_caption.private_preview(window)
+    assert api.writes == [(api.outer, 7, 1), (api.outer, 11, 1)]
+    api.ancestor.return_value = 456
+    window_caption.native_bar(window)
+    assert api.writes[2:4] == [(456, 7, 1), (456, 11, 1)]
+    window_caption.private_preview(window, False)
+    assert api.writes[-2:] == [(456, 7, 0), (456, 11, 0)]
+
+
 def test_live_theme_change_updates_open_dialogs_and_main_window(api, monkeypatch):
     from windows import host_ui
 

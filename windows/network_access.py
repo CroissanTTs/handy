@@ -144,27 +144,46 @@ class NetworkAccess:
     def __init__(self, data, command=invoke):
         self.command = command
         self.pause_file = Path(data)/'network-manual'
+        self.manual_file = Path(data)/'receiver-manual'
         self._busy = threading.Lock()
+        self._marker = threading.Lock()
 
     def paused(self):
         return os.path.lexists(self.pause_file)
 
-    def pause(self):
-        self.pause_file.parent.mkdir(exist_ok=True, parents=True)
+    @staticmethod
+    def _mark(path):
+        path.parent.mkdir(exist_ok=True, parents=True)
         try:
-            with open(self.pause_file, 'xb', opener=guarded_open) as marker:
+            with open(path, 'xb', opener=guarded_open) as marker:
                 marker.write(b'pause automatic receiver\n')
         except FileExistsError:
             pass
 
-    def ensure(self, live):
+    def pause(self):
+        with self._marker:
+            self._mark(self.pause_file)
+
+    def auto_receive(self):
+        # A standing user preference is different from a temporary pause.
+        return not os.path.lexists(self.manual_file)
+
+    def set_auto_receive(self, enabled):
+        if not enabled:
+            self._mark(self.manual_file)
+        elif not self.auto_receive():
+            if not _regular(self.manual_file):
+                raise NetworkError(13)
+            self.manual_file.unlink()
+
+    def ensure(self, live, *, may_prompt=True):
         if not self._busy.acquire(blocking=False):
             raise NetworkError(18)
         try:
             if not live():
                 return False
             code = self.command('--check')
-            if code == NEEDED:
+            if code == NEEDED and may_prompt:
                 if not live():
                     return False
                 code = self.command('--apply')
@@ -172,12 +191,15 @@ class NetworkAccess:
                     code = self.command('--check')
             if code:
                 raise NetworkError(code)
-            if not live():
-                return False
-            if self.paused():
-                if not _regular(self.pause_file):
-                    raise NetworkError(13)
-                self.pause_file.unlink()
+            with self._marker:
+                if not live():
+                    return False
+                if self.paused():
+                    if not may_prompt:
+                        return False
+                    if not _regular(self.pause_file):
+                        raise NetworkError(13)
+                    self.pause_file.unlink()
             return True
         except NetworkError:
             self.pause()

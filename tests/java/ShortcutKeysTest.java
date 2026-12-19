@@ -12,6 +12,28 @@ public final class ShortcutKeysTest {
         catch(IllegalArgumentException ok) {}
     }
     public static void main(String[] args) {
+        Set<Integer> contract=new TreeSet<>();
+        for(String arg:args)contract.add(Integer.parseInt(arg));
+        for(boolean mac:new boolean[]{false,true}) {
+            Set<Integer> positions=new TreeSet<>(),editorKeys=new TreeSet<>();
+            for(boolean extra:new boolean[]{false,true}) {
+                for(String[] line:DesktopKeys.rows(mac,extra))for(String name:line) {
+                    ShortcutKeys.validate(name,mac);
+                    positions.add(DesktopKeys.position(name));
+                }
+                for(String name:ShortcutKeys.modifiers(mac,extra))editorKeys.add(DesktopKeys.position(name));
+            }
+            for(int i=0;i<ShortcutKeys.PAGES.length;i++)
+                for(String[] row:ShortcutKeys.rows(i,mac))for(String token:row)editorKeys.add(DesktopKeys.position(token));
+            eq(positions.size(),104);eq(editorKeys,positions);
+            if(!contract.isEmpty())eq(positions,contract);
+            eq(DesktopKeys.position("NUMENTER"),0x19c);
+            eq(DesktopKeys.position("ENTER"),0x11c);
+            eq(DesktopKeys.position("RIGHT"),0x1cd);
+            eq(DesktopKeys.position("NUM6"),0x14d);
+            eq(DesktopKeys.position("RCTRL"),0x19d);
+            eq(DesktopKeys.position("CTRL"),0x11d);
+        }
         String key=ShortcutKeys.pick("","SPACE");
         eq(ShortcutKeys.pick(key,"CMD"),"CMD+SPACE");
         eq(ShortcutKeys.pick("cmd+space","K"),"CMD+K");
@@ -75,6 +97,21 @@ public final class ShortcutKeysTest {
                 "191-15","92-7","161-6","165-2","163-0"));
         invalid(()->input.run(Macro.parse("key CMD+INSERT")));
         events.clear();
+        input.keyboardSupport(true,true);
+        DesktopKeys.Pending keys=new DesktopKeys.Pending();
+        eq(keys.tap(DesktopKeys.position("RCTRL")),null);
+        eq(keys.tap(DesktopKeys.position("SHIFT")),null);
+        eq(events.size(),0);
+        input.tapPositions(keys.tap(DesktopKeys.position("NUMENTER")));
+        eq(events,List.of("413+2","298+3","412+3","412-3","298-2","413-0"));
+        eq(keys.empty(),true);events.clear();
+        input.position(0x11d,true);input.position(0x11d,true);
+        input.position(0x1cb,true);input.cancel();
+        eq(events,List.of("285+2","459+2","459-2","285-0"));events.clear();
+        input.keyboardSupport(true,false);
+        input.tapPositions(new int[]{91,0x14d});
+        invalid(()->input.run(Macro.parse("key CMD+S\nkey NUM6")));
+        eq(events.size(),0);
         input.close();
         input.run(Macro.parse(draft.source()));
         eq(events.size(),0);

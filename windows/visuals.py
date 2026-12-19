@@ -121,7 +121,7 @@ def masks():
 
 def symbol(name, color, size):
     if name == 'brand':
-        with Image.open(ASSETS / 'brand/app-graphite.png') as bitmap:
+        with Image.open(ASSETS / 'brand/windows/Handy.ico') as bitmap:
             return bitmap.convert('RGBA').resize((size, size), Image.Resampling.LANCZOS)
     icon = {
         'out': 'move-up-right',

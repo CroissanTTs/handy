@@ -2,9 +2,9 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.20 · Android 0.15.0-rc.9**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
+**Windows 0.15.0-rc.21 · Android 0.15.0-rc.10**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
 
-**[本次更新](docs/release-0.15.0-rc.20.md)**　Windows 控制窗口只用单独的 Esc 退出全屏。新增已配对设备间的桌面交接、确认写入后粘贴和本次分辨率选择，调整安卓平板的操作栏和鼠标、触控设置。
+**[本次更新](docs/release-0.15.0-rc.21.md)**　Windows 和 Android 可为每台电脑保存画面设置，恢复连接时保留上一帧作提示。安卓手机和平板整合了可移动的连接状态、104 键电脑键盘和拖拽提示。Windows 可分别设置登录启动和自动接收。
 
 **[104 键与数字小键盘](docs/release-0.15.0-rc.19.md)**　Windows 控制 Mac 时，可单独设置小键盘的数字、运算符和回车。Mac 构建 64–67 兼容普通数字和运算符输入。Apple 构建 68 起已合入双向 104 键支持。[离线验键页](docs/collaboration/keyboard-104-check.html)可下载到被控电脑上打开，详见[验证方法和兼容范围](docs/collaboration/apple-physical-keys.md)。
 
@@ -22,7 +22,7 @@
 
 **手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[本版说明](docs/release-0.15.0-rc.20.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.15.0-rc.21.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -59,10 +59,10 @@ Windows 控制 Mac 时，左右 Ctrl 保持 Control，Win 对应 ⌘，Alt 对�
 
 ### 3. 操作与退出
 
-- **鼠标和缩放**　点「鼠标 · 开」启用全屏手势。单指滑动默认实时移动电脑光标，轻点左击，双击连点。双指轻触右击，平行上下滑动滚屏，张开或合拢只缩放手机画面。按住约 180 毫秒，看到双圈或感到一次轻振后移动即可拖拽。在「更多 → 光标与体感 → 光标大小」可选精细、标准或醒目。要平移放大的画面，先关鼠标。点「画面 → 重置手机画面缩放」回到全图。
-- **横屏**　手机进入桌面默认横屏，不会强制调整电脑分辨率。点「更多 → 旋转」切到竖屏。点「全屏」收起顶部工具和流量卡，右侧「工具」可恢复。右下角键盘图标仍可打开输入菜单。文件、光标、体感和连接状态等操作收在「更多」。
-- **手机输入**　点右下角的键盘图标或「输入」，依次可选「虚拟键盘」「批量输出」「语音输入」。先点电脑上的编辑位置，手机选词确认就会输入。键盘上方保留功能键和放大编辑入口。想先修改、保留格式或追加语音，请用批量输出。右上角「快捷键」按「常用」「按键」「组合」分组，可保存组合操作。
-- **双向剪贴板**　新版 Android 和 Windows 完整版在桌面控制连接中支持。先点手机「剪贴板 · 关」，再到 Windows「手机剪贴板」核对设备并允许。之后可直接使用两端的系统粘贴。详见[授权与边界](docs/mobile-input-013.md)。
+- **鼠标和缩放**　在右侧「鼠标」中选择鼠标模式和光标大小。单指滑动移动光标，轻点左击，双击连点。双指轻触右击，平行上下滑动滚屏，张开或合拢只缩放手机画面。按稳约 180 毫秒后移动，出现「拖拽中」时才开始拖动。设备和系统允许时会轻振一次。在「画面」中可切到浏览模式平移画面，或点「重置本机画面缩放」回到全图。
+- **横屏与工具栏**　手机进入桌面默认横屏。可从「画面 → 设置」选择「旋转本机画面」或「跟随设备旋转」。点信号看流量，按住信号或切换电脑按钮一起拖动。右侧展开后可用画面、鼠标、输入和右上角的断开键。文件传输在设备详情中。
+- **手机输入**　先点电脑上的编辑位置，再展开「输入」。手机选词确认后即输入。键盘上方有编辑、电脑键盘和语音入口。想先修改、保留格式或追加语音，请用批量输出。可在快捷操作中分组编辑 Windows 与 Mac 的按键，最后统一保存。
+- **双向剪贴板**　新版 Android 和 Windows 完整版在支持剪贴板的桌面控制连接中可用。需要自动同步时，先在手机「画面 → 设置」中检查「剪贴板同步」，再到 Windows「手机剪贴板」核对设备并允许。之后可直接使用两端的系统粘贴。详见[授权与边界](docs/mobile-input-013.md)。
 - **电脑键盘**　点击远程画面后转发按键。按 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Home</kbd> 将键盘交还本机。可从「键盘」菜单发送 `Alt + Tab` 等快捷键。
 - **结束连接**　关闭远程桌面窗口即可断开。被控端的主窗口关闭后仍在托盘运行，要停止接收请点「停止接收」或右键托盘图标退出。
 
@@ -173,7 +173,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.20.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.21.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

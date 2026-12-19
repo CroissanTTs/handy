@@ -358,6 +358,7 @@ public final class OfficeChannelsTest {
                 if(!controller) {media.frame(1);media.take("ack");}
                 check(c.isInputChannelReady()==(!locked&&!viewOnly),"unexpected PC input permission");
                 check(!c.canReconfigure()&&c.canUseFiles()==(!viewOnly&&!controller),"wrong PC capabilities");
+                check(!c.supportsKeyboard104(),"legacy Mac cannot receive 104 positions");
                 c.configureDesktop(123,234,false,true,true);
                 c.sendUtf8Text("test");
                 if(!locked&&!viewOnly) {
@@ -461,13 +462,22 @@ public final class OfficeChannelsTest {
             try(Session s=new Session(pin,media,side)) {
                 OfficeConnection c=s.connection;
                 openPcSplit(s,host,media,side,false);
-                media.json(splitReady(mac?"macos":"windows",permissions));media.state(true);
+                String advertised=mac?permissions.replace("files-v2","files-v2\",\"keyboard-104-v1"):permissions;
+                media.json(splitReady(mac?"macos":"windows",advertised));media.state(true);
                 check("input-v1".equals(side.take("pc_auth").get("codec")),"PC must sign the input protocol");
                 side.json("{\"type\":\"input_ready\"}");await(s.bound,"PC side binding");
                 check(c.isVersion4()&&c.isMacPeer()==mac&&c.canReconfigure()!=mac&&c.canUseFiles(),"PC capability mismatch");
                 c.sendUtf8Text("discard-before-frame");
                 side.json("{\"type\":\"ping\"}");side.take("pong");
                 media.frame(1);media.take("ack");
+                check(c.supportsKeyboard104(),"104-key capability mismatch");
+                for(int key:new int[]{0x11c,0x19c,0x1d2,0x1dd,0x12a,0x136,0x11d,0x19d,0x138,0x1b8,0x1cb,0x14b,0x1cd,0x14d})
+                    for(int dir:new int[]{3,4}) {
+                        c.sendKeyboardInput((short)key,(byte)dir,(byte)0,(byte)0);
+                        Map<String,Object> stroke=side.take("key");
+                        check(Long.valueOf(key).equals(stroke.get("code"))&&Boolean.valueOf(dir==3).equals(stroke.get("down")),
+                                "Physical key position changed on "+(mac?"Mac":"Windows"));
+                    }
                 c.sendKeyboardInput((short)0x80a2,(byte)3,(byte)0,(byte)0);
                 check(Long.valueOf(mac?17:0x80a2).equals(side.take("key").get("code")),"Wrong PC local keyboard mapping");
                 media.frame(2);await(s.rendering,"PC render did not block");
@@ -838,6 +848,7 @@ public final class OfficeChannelsTest {
             long previous=c.displayEpoch();
             side.blockRelease=true;
             check(c.setDisplayPaused(true)&&!c.acceptsDisplayFrames()&&!c.isInputChannelReady(),"Pause failed to gate input");
+            check(c.deliverySummary().startsWith("更新 0 次/秒"),"Pause retained the preceding presentation count");
             await(side.blocked,"Release write missing");
             s.resume.countDown();media.ping(); // No pause or delayed ACK can overtake the release.
             side.unblock.countDown();
@@ -863,7 +874,9 @@ public final class OfficeChannelsTest {
             c.acknowledgeFrame(2);c.acknowledgeFrame(3);c.acknowledgeFrame(4,false);
             c.sendUtf8Text("not yet shown");side.ping();media.ping();
             check(!c.isInputChannelReady(),"Dropped or batched feedback unlocked input");
+            check(c.deliverySummary().startsWith("更新 0 次/秒"),"Old ACK or hidden resume frame counted as a presentation");
             c.acknowledgeFrame(4);s.event("shown:"+epoch);
+            check(c.deliverySummary().startsWith("更新 1 次/秒"),"First live image must count exactly once");
             check(Long.valueOf(4).equals(media.take("ack").get("sequence")),"Incorrect resume ACK");
             if(!mac)resumeFence(side);
             c.acknowledgeFrame(2);c.acknowledgeFrame(4);media.ping();

@@ -10,6 +10,8 @@ from windows import visuals
 _GA_ROOT = 2
 _SPI_GETHIGHCONTRAST = 0x0042
 _HCF_HIGHCONTRASTON = 1
+_DWMWA_FORCE_ICONIC_REPRESENTATION = 7
+_DWMWA_DISALLOW_PEEK = 11
 _DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 _DWMWA_CAPTION_COLOR = 35
 _DWMWA_TEXT_COLOR = 36
@@ -37,7 +39,24 @@ def _colorref(color):
     return int.from_bytes(bytes.fromhex(str(color)[1:]), 'little')
 
 
+def private_preview(window, enabled=True):
+    """Use the application icon instead of a desktop or approval code in DWM previews."""
+    window._handy_private_preview = enabled
+    try:
+        ancestor, attribute, _ = _functions()
+        client = window.winfo_id()
+        frame = ancestor(client, _GA_ROOT)
+        if not frame or frame == client:
+            return
+        for key in (_DWMWA_FORCE_ICONIC_REPRESENTATION, _DWMWA_DISALLOW_PEEK):
+            attribute(frame, key, c.byref(c.c_uint32(int(enabled))), 4)
+    except (AttributeError, OSError, tk.TclError):
+        pass  # Tk still removes all pixels from a hidden canvas.
+
+
 def native_bar(window):
+    if getattr(window, '_handy_private_preview', False) is True:
+        private_preview(window)  # Tk can recreate the wrapper at Map or a fullscreen change.
     try:
         ancestor, attribute, parameters = _functions()
         client = window.winfo_id()

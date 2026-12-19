@@ -137,18 +137,31 @@ public class TabletUiTest {
         View desktop=new View(activity);
         desktop.setOnTouchListener((v,e)->{invoked[0]+=100;return true;});
         host.addView(desktop);
-        TabletSessionTools controls=new TabletSessionTools(activity,host,count,count,count,count,count,count,count,false);
-        controls.render(true,"鼠标",true,true);
-        controls.rate("↓ 190KB/s");
+        OfficeActivity.Session.ToolState placement=new OfficeActivity.Session.ToolState();
+        TabletSessionTools controls=new TabletSessionTools(activity,host,placement,count,count,count,count,count,count,false,null);
+        controls.render(true,"鼠标",true);
+        controls.rate("↓ 190KB/s","累计 10 KB");
         layout(host,1024,768);
         render(host,"tools");
         View group=host.getChildAt(1),rail=host.getChildAt(2);
         float top=group.getY();
-        drag(host,group.getX()+20,group.getY()+20,200,100);
-        assertTrue(group.getX()>160&&group.getY()>top+80);
+        drag(host,group.getX()+20,top+20,200,100);
+        assertEquals("nearest top edge",top,group.getY(),1f);
+        assertTrue(group.getX()>160);
+        drag(host,group.getX()+group.getWidth()-20,group.getY()+20,-185,300);
+        assertEquals("nearest left edge",8,group.getX(),1f);
+        assertTrue(group.getY()>top+200);
+        drag(host,group.getX()+20,group.getY()+20,660,430);
+        assertEquals("nearest bottom edge",760,group.getY()+group.getHeight(),1f);
+        assertTrue(group.getX()+group.getWidth()<rail.getX());
         float first=rail.getY();
-        drag(host,rail.getX()+26,rail.getY()+22,-20,-110);
+        drag(host,rail.getX()+26,rail.getY()+rail.getHeight()-22,-20,-110);
         assertTrue(rail.getY()<first-80);
+        assertTrue(y(required(host,"画面"))<y(required(host,"操作方式，鼠标")));
+        assertTrue(y(required(host,"操作方式，鼠标"))<y(required(host,"输入")));
+        assertTrue(y(required(host,"输入"))<y(required(host,"收起工具栏")));
+        assertTrue(y(required(host,"断开"))<y(rail));
+        assertNull(find(host,"旋转"));assertNull(find(host,"文件"));
         assertEquals(0,invoked[0]);
         click(host,"切换电脑");click(host,"输入");
         assertEquals(2,invoked[0]);
@@ -159,21 +172,54 @@ public class TabletUiTest {
         assertNotNull(find(host,"展开工具栏"));
         assertEquals(2,invoked[0]);
         click(host,"展开工具栏");
-        controls.render(true,"触控",false,false);
+        assertTrue(controls.show("画面",new String[]{"浏览画面"},new Runnable[]{count},null));
+        layout(host,1024,768);
+        View selection=required(host,"浏览画面");
+        assertTrue(x(selection)+selection.getWidth()<rail.getX());
+        drag(host,60,80,0,0);
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertNull(find(host,"浏览画面"));
+        assertEquals("tap closes panel only",2,invoked[0]);
+        assertTrue(controls.status("累计 10 KB","诊断详情"));
+        layout(host,1024,768);
+        assertNull(find(host,"诊断详情"));
+        click(host,"详细诊断");
+        assertNotNull(find(host,"诊断详情"));
+        controls.rate("↓ 1KB/s","累计 11 KB");
+        String missing=new DesktopTiming().summary(0);
+        assertNotNull(find(host,missing+"\n累计 11 KB"));
+        assertNull(find(host,missing+"\n累计 10 KB"));
+        assertNotNull(find(host,"诊断详情"));
+        assertTrue(controls.dismiss());
+        controls.render(true,"触控",false);
         for(int[] size:new int[][]{{768,1024},{1280,800},{800,600},{720,416}}) {
             layout(host,size[0],size[1]);
             assertNull(find(host,"输入"));assertNull(find(host,"文件"));
             View close=required(host,"断开"),fold=required(host,"收起工具栏");
-            assertTrue("two complete controls must separate fold and disconnect",
-                    y(close)-y(fold)-fold.getHeight()>=96);
+            assertTrue("disconnect stays at top right outside rail",
+                    y(close)+close.getHeight()<y(rail)&&x(close)>size[0]-72);
+            assertTrue("fold at bottom",y(fold)>y(required(host,"画面")));
             assertTrue(rail.getX()+rail.getWidth()<=size[0]);
             assertTrue(rail.getY()+rail.getHeight()<=size[1]);
             assertTrue(group.getX()+group.getWidth()<rail.getX());
         }
-        controls.render(false,"鼠标",true,true);
+        controls.render(false,"鼠标",true);
         assertNull(find(host,"断开"));
         controls.close();
         assertEquals(1,host.getChildCount());
+    }
+
+    @Test public void desktopSignalGradesOnlyLivePrimarySamples() {
+        DesktopTiming clock=new DesktopTiming();
+        assertEquals(0,clock.bars(0));
+        for(int[] item:new int[][]{{0,0},{-1,0},{1,4},{29999,4},{30000,3},{59999,3},
+                {60000,2},{119999,2},{120000,1},{120000001,0}}) {
+            clock.report(item[0],250);
+            assertEquals(item[1],clock.bars(250));
+            assertEquals(item[1],clock.bars(3249));
+            assertEquals(0,clock.bars(3250));
+            assertEquals(0,clock.bars(249));
+        }
     }
 
     @Test public void localPasteReadsOnlyPermittedSyntheticText() {
@@ -286,6 +332,112 @@ public class TabletUiTest {
         assertEquals(768,pad.getHeight());assertEquals(1024,pad.getWidth());
         assertTrue(remote.events.isEmpty());
         dock.close();overlay.close();
+    }
+
+    @Test public void keyboardCanParkAndSendDistinctPositionsWithLocalModifiers() throws Exception {
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        FrameLayout host=new FrameLayout(activity);
+        host.setBackgroundColor(0xff415064);
+        List<String> sent=new ArrayList<>();
+        InputDock dock=new InputDock(activity,host,new InputDock.Host() {
+            public boolean active(){return true;}
+            public void typing(boolean open){}
+            public void reserve(int bottom,int end){}
+            public boolean canMagnify(){return false;}
+            public void magnify(boolean on){}
+            public void text(String value){fail("unexpected typing");}
+            public void key(String value){sent.add(value);}
+            public void batch(){fail("batch");}
+            public void voice(){fail("voice");}
+            public void keys(){fail("keys");}
+            public boolean hasPaste(){return false;}
+            public boolean canPaste(){return false;}
+            public void paste(){fail("paste");}
+            public void error(String error){fail(error);}
+            public void positions(int[] keys){sent.add(java.util.Arrays.toString(keys));}
+        });
+        dock.tabletRail(true);dock.setAvailable(true);
+        layout(host,1024,768);
+        dock.keyboard();layout(host,1024,768);
+        click(host,"收起虚拟键盘");layout(host,1024,768);
+        assertFalse(dock.typing());
+        click(host,"远端粘贴");
+        click(host,"收起快捷栏");layout(host,1024,768);
+        assertNull(find(host,"远端粘贴"));
+        click(host,"展开快捷栏");
+        layout(host,1024,768);
+        assertTrue(x(required(host,"快捷键设置"))<x(required(host,"打开电脑键盘")));
+        assertTrue(x(required(host,"打开电脑键盘"))<x(required(host,"语音输入")));
+        click(host,"打开电脑键盘");
+        layout(host,1024,768);render(host,"keyboard-pc");
+        View board=required(host,"电脑键盘按键区");
+        click(board,"左 Ctrl");
+        click(board,"←");
+        click(board,"右 Ctrl");
+        assertEquals(List.of("CTRL+V","[285, 459]"),sent);
+        click(host,"数字与导航");
+        layout(host,1024,768);
+        click(board,"数字键盘 回车");
+        click(board,"主键区 回车");
+        click(board,"右 Ctrl");click(required(host,"左右滑动查看更多快捷键"),"→");
+        assertEquals(List.of("CTRL+V","[285, 459]","[413, 412]","[284]","[413, 461]"),sent);
+        for(int[] size:new int[][]{{390,844},{640,320},{844,390},{768,1024}}) {
+            layout(host,size[0],size[1]);render(host,"keyboard-num-"+size[0]);
+            assertTrue(y(required(host,"数字与导航"))>0);
+            assertTrue(x(required(host,"收起电脑键盘"))<size[0]);
+        }
+        View stale=required(host,"数字键盘 回车");
+        click(host,"收起电脑键盘");
+        stale.performClick();
+        assertEquals(5,sent.size());
+        dock.close();
+    }
+    @Test public void externalKeyboardCoversTheSamePositionsAndIgnoresUnrelatedKeys() {
+        java.util.Set<Integer> physical=new java.util.TreeSet<>(),desktop=new java.util.TreeSet<>();
+        for(int scan=0;scan<280;scan++)if(ExternalKeys.position(scan)>0)physical.add(ExternalKeys.position(scan));
+        for(boolean extra:new boolean[]{false,true})
+            for(String[] row:DesktopKeys.rows(false,extra))
+                for(String token:row)desktop.add(DesktopKeys.position(token));
+        assertEquals(104,physical.size());assertEquals(desktop,physical);
+        assertEquals(0,ExternalKeys.position(116)); // Android power
+        assertEquals(0,ExternalKeys.position(115)); // Android volume
+        assertEquals(0x19c,ExternalKeys.position(96));
+        assertEquals(0x11c,ExternalKeys.position(28));
+    }
+
+    @Test public void stagedShortcutsKeepEditsLocalUntilSave() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).create().get();
+        Context context=activity;
+        ComboLibrary.write(context,false,new org.json.JSONArray());
+        ComboLibrary.write(context,true,new org.json.JSONArray());
+        int[] saves={0};
+        ShortcutList page=new ShortcutList(context,false,()->saves[0]++);
+        layout(page,420,780);
+        click(page,"新建快捷键");layout(page,420,780);
+        click(page,"左 Ctrl");click(page,"S");
+        click(page,"完成");layout(page,420,780);
+        assertTrue(page.pending());
+        assertEquals(0,ComboLibrary.read(context,false).length());
+        click(page,"Mac");layout(page,420,780);
+        click(page,"新建快捷键");layout(page,420,780);
+        click(page,"左 Cmd");click(page,"空格");
+        click(page,"完成");layout(page,420,780);render(page,"shortcuts-draft");
+        assertTrue(page.pending());
+        assertEquals(0,ComboLibrary.read(context,true).length());
+        View row=required(page,"Cmd + 空格，Cmd + 空格");
+        drag(page,x(row)+row.getWidth()-32,y(row)+20,-170,0);layout(page,420,780);
+        assertNull(find(page,"Cmd + 空格"));
+        click(page,"撤销删除");layout(page,420,780);
+        click(page,"保存全部快捷操作");
+        assertEquals(1,saves[0]);assertFalse(page.pending());
+        assertEquals("key CTRL+S",ComboLibrary.read(context,false).getJSONObject(0).getString("macro"));
+        assertEquals("key CMD+SPACE",ComboLibrary.read(context,true).getJSONObject(0).getString("macro"));
+        click(page,"新建快捷键");layout(page,420,780);
+        click(page,"A");click(page,"完成");
+        ComboLibrary.write(context,true,new org.json.JSONArray());
+        click(page,"保存全部快捷操作");
+        assertEquals(1,saves[0]);assertTrue(page.pending());
+        assertEquals(0,ComboLibrary.read(context,true).length());
     }
 
     @Test public void touchSwitchCancelsThePreviousPadAndHidesTheOldPointer() {

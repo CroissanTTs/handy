@@ -20,8 +20,8 @@ if __name__ == '__main__':
 from windows import EXECUTABLE, PRODUCT_NAME, voice_engine
 from windows.host_core import safe_extract, verify_digest
 
-BUILD = '0.15.0-rc.20'
-ANDROID_BUILD = '0.15.0-rc.9'
+BUILD = '0.15.0-rc.21'
+ANDROID_BUILD = '0.15.0-rc.10'
 MODELS = ('base-encoder.int8.onnx', 'base-decoder.int8.onnx', 'base-tokens.txt')
 LIBRARIES = ('onnxruntime.dll', 'sherpa-onnx-c-api.dll')
 NOTICES = ('sherpa-onnx-LICENSE.txt', 'Whisper-LICENSE.txt',
@@ -33,7 +33,8 @@ PRIVATE = {
     '.cache', '.git', '.gradle', '.pytest_cache', '__pycache__', 'config', 'voice',
     'credentials', 'display-leases', 'state.json', 'handy-actions.json', 'handy-keymap.json', 'connection.json',
     'paired-state.json', 'pc-authorized.json', 'pc-peers.json', 'mobile-clipboard.json', 'file-access.json',
-    'network-manual', 'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
+    'network-manual', 'receiver-manual', 'pc-picture.json',
+    'targets.json', 'stream-policy.json', 'credentials.json', 'local.properties',
     'handy-ui.json', 'device-hints.json', 'device-names.sqlite3',
     'device-names.sqlite3-journal', 'device-names.sqlite3-wal', 'device-names.sqlite3-shm',
 }

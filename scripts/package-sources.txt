@@ -23,7 +23,9 @@ patches/apple-63-control-arrows.patch
 patches/apple-64-launch-handoff.patch
 patches/apple-64-keyboard-104.patch
 patches/apple-69-control-parity.patch
+patches/apple-72-device-check.patch
 docs/collaboration/windows-apple-rc20.md
+docs/collaboration/windows-apple-rc21.md
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md
@@ -44,6 +46,7 @@ docs/handy-design/devices.json
 docs/handy-design/assets/icons.svg
 docs/handy-design/assets/brand/app-graphite.png
 docs/handy-design/assets/brand/android/res/drawable/handy_foreground.xml
+docs/handy-design/assets/brand/android/res/mipmap-anydpi-v21/ic_handy.xml
 docs/handy-design/assets/brand/android/res/mipmap-anydpi-v26/ic_handy.xml
 docs/handy-design/assets/brand/android/res/mipmap-hdpi/ic_handy.png
 docs/handy-design/assets/brand/android/res/mipmap-mdpi/ic_handy.png
@@ -109,6 +112,7 @@ docs/release-0.15.0-rc.17.md
 docs/release-0.15.0-rc.18.md
 docs/release-0.15.0-rc.19.md
 docs/release-0.15.0-rc.20.md
+docs/release-0.15.0-rc.21.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -167,6 +171,8 @@ scripts/train-detail.py
 scripts/voice.lock.json
 tests/HandyNetworkTest.cs
 tests/android/tablet/TabletUiTest.java
+tests/android/tablet/DragBadgeUiTest.java
+tests/android/tablet/PictureSettingsUiTest.java
 tests/android/tablet/ui-tests.gradle
 tests/android/HandyAppProbe.java
 tests/android/HandyFileProbe.java
@@ -211,6 +217,7 @@ tests/java/MouseModeStateTest.java
 tests/java/MouseSensorsLifecycleTest.java
 tests/java/NativeUtf8BridgeTest.java
 tests/java/OfficeActivityLifecycleTest.java
+tests/java/OfficeRecoveryUiTest.java
 tests/java/OfficeAuthTest.java
 tests/java/OfficeChannelsTest.java
 tests/java/OfficeMobileHintsTest.java
@@ -273,7 +280,10 @@ tests/pc_guest_emulator.py
 tests/pc_guest_window_smoke.py
 tests/pc_hub_smoke.py
 tests/pc_keymap_smoke.py
+tests/picture_ui_smoke.py
+tests/recovery_ui_smoke.py
 tests/pc_keypad_page_smoke.py
+tests/pc_device_page_smoke.py
 tests/pc_shortcut_smoke.py
 tests/pc_performance_smoke.py
 tests/pc_region_probe.py
@@ -299,6 +309,7 @@ tests/test_android_resolution.py
 tests/test_android_voice_cancel.py
 tests/test_apple15_handoff.py
 tests/test_apple69_display.py
+tests/test_apple72_brand.py
 tests/test_apple_discovery.py
 tests/test_apple_display_pause.py
 tests/test_approval_interop.py
@@ -331,6 +342,10 @@ tests/test_mobile_refresh.py
 tests/test_mobile_sync.py
 tests/test_mobile_tile_fidelity.py
 tests/test_network_access.py
+tests/test_login_item.py
+tests/test_login_reception.py
+tests/test_picture_profiles.py
+tests/test_pc_recovery.py
 tests/test_office_adaptive.py
 tests/test_office_budget.py
 tests/test_office_capture_coordinates.py
@@ -459,6 +474,7 @@ windows/firewall.ps1
 windows/host.py
 windows/host_core.py
 windows/host_runtime.py
+windows/login_item.py
 windows/host_ui.py
 windows/lan_discovery.py
 windows/log_viewer.py
@@ -496,6 +512,9 @@ windows/pc_keymap.py
 windows/pc_keymap_ui.py
 windows/pc_mouse_check.py
 windows/pc_pairing.py
+windows/pc_picture.py
+windows/picture_editor.py
+windows/pc_recovery.py
 windows/pc_share.py
 windows/pc_share_rule.py
 windows/pc_ui.py

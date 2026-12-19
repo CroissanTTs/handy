@@ -21,7 +21,7 @@ from windows.visuals import (
     symbol as glyph,
 )
 
-BUILD = '0.15.0-rc.20'
+BUILD = '0.15.0-rc.21'
 VERSION = BUILD.replace('-rc.', ' RC ')
 FONT = 'Microsoft YaHei UI'
 
@@ -576,7 +576,7 @@ class Home(ReceiverWindow):
         for heading in self.headings:
             heading.pack_configure(pady=(0, 10 if compact else u(18)))
         for row in self.rows:
-            row.configure(pady=6 if compact else u(12))
+            row.configure(pady=5 if compact else u(8 if narrow else 12))
             if compact and narrow:
                 row.note.pack_forget()
             elif not row.note.winfo_manager():
@@ -964,7 +964,8 @@ class Home(ReceiverWindow):
         action.pack(side='right', padx=(u(18), 0))
         body = tk.Frame(row, bg=PANEL)
         body.pack(fill='x', expand=True, side='left')
-        t.label(body, title, 16, WARN if warning else WHITE, bold=True).pack(anchor='w')
+        row.heading = t.label(body, title, 16, WARN if warning else WHITE, bold=True)
+        row.heading.pack(anchor='w')
         row.note = note = t.label(body, description, 13, SOFT)
         note.pack(fill='x', pady=(u(5), 0))
         note.bind('<Configure>', lambda e: note.configure(wraplength=max(1, e.width)))
@@ -991,6 +992,56 @@ class Home(ReceiverWindow):
         slot = self._row(appearance, 'monitor-smartphone', '本机名称与外观', '名称在连接时同步，外观仅在本机生效。')
         t.button(slot, '修改名称', self.rename_local).pack(side='left', padx=(0, t.u(7)))
         t.button(slot, '更改外观', self.edit_local).pack(side='left')
+        item = getattr(app, 'login_item', None)
+        if item is not None:
+            startup = self._row(appearance, 'monitor', '登录后自动启动 Handy', '仅当前用户，启动许可由系统管理。')
+            declaration = startup.master.heading
+            declaration.master.bind('<Configure>', lambda event: declaration.configure(
+                text='登录后自动启动 Handy' if event.width >= t.u(177) else '登录后自动启动'
+                if event.width >= t.u(118) else '登录启动'))
+            enabled = tk.BooleanVar(self.root, False)
+            snapshot = None
+
+            def sync(*_):
+                nonlocal snapshot
+                snapshot = item.snapshot()
+                state = snapshot[0]
+                enabled.set(state == item.REGISTERED)
+                toggle.configure(text={item.OFF: '未登记', item.REGISTERED: '已登记',
+                                       item.OTHER_BUILD: '切换版本', item.UNAVAILABLE: '不可用'}[state] + '   ')
+                toggle.state(['disabled' if state == item.UNAVAILABLE else '!disabled'])
+
+            def change():
+                try:
+                    app.edit_login_item(snapshot, enabled.get())
+                finally:
+                    sync()
+
+            toggle = ttk.Checkbutton(startup, style='Switch.TCheckbutton', variable=enabled,
+                                     command=change, cursor='hand2')
+            toggle.pack(side='left', padx=(0, t.u(8)))
+            t.button(startup, '系统设置', app.startup_settings).pack(side='left')
+            startup.bind('<Map>', sync)
+            sync()
+            receive = self._row(appearance, 'network', '打开 Handy 后自动接收', '')
+            auto = tk.BooleanVar(self.root, False)
+
+            def sync_receive(*_):
+                auto.set(app.network.auto_receive())
+                paused = auto.get() and app.network.paused()
+                receive_switch.configure(text='已暂停   ' if paused else '已启用   ' if auto.get() else '已关闭   ')
+                receive.master.note.configure(text=('接收已暂停，点「开始接收」后恢复。' if paused else
+                    '仅用于常规共享，手动停止后暂停。' if auto.get() else '下次打开时请手动开始接收。'))
+
+            def change_receive():
+                app.edit_auto_receive(auto.get())
+                sync_receive()
+
+            receive_switch = ttk.Checkbutton(receive, style='Switch.TCheckbutton', variable=auto,
+                                             command=change_receive, cursor='hand2')
+            receive_switch.pack()
+            receive.bind('<Map>', sync_receive)
+            sync_receive()
         group = ttk.Frame(page, style='Panel.TFrame', padding=(t.u(24), t.u(8)))
         group.pack(fill='both', expand=True)
         slot = self._row(group, 'monitor', '视频模式空闲省流', '静止时减少重复帧，重启接收生效。', first=True)
@@ -1014,10 +1065,9 @@ class Home(ReceiverWindow):
             self.network.pack()
         slot = self._row(group, 'log', '连接日志', '查看两端的连接进度和错误。')
         self.logs = t.button(slot, '查看日志', app.open_logs)
-        self.logs.pack()
-        slot = self._row(group, 'folder', '日志目录', '在资源管理器中打开。')
-        self.folder = t.button(slot, '打开日志目录', app.open_logs_folder)
-        self.folder.pack()
+        self.logs.pack(side='left', padx=(0, t.u(7)))
+        self.folder = t.button(slot, '打开目录', app.open_logs_folder)
+        self.folder.pack(side='left')
 
     def discoverable(self):
         """Only the live, regular Handy PC listener can be advertised."""

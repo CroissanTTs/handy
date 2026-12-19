@@ -9,6 +9,15 @@ public final class MouseActivityLifecycleTest {
         Path scratch=Files.createTempDirectory("mouse-activity-jvm-");
         Path classes=Files.createDirectory(scratch.resolve("classes"));
         Map<String,String> sources=OfficeActivityLifecycleTest.baseSources();
+        sources.put("com/limelight/control/DragBadge.java","""
+            package com.limelight.control;
+            final class DragBadge {
+                static final java.util.List<Boolean> transitions = new java.util.ArrayList<>();
+                static Runnable loseFocus;
+                DragBadge(android.view.View source,Runnable cancel) { loseFocus = cancel; }
+                void setDragging(boolean dragging) { transitions.add(dragging); }
+            }
+            """);
         sources.put("com/limelight/ui/HandyUi.java","""
             package com.limelight.ui;
             public final class HandyUi {
@@ -200,10 +209,12 @@ public final class MouseActivityLifecycleTest {
                 check(view.haptics==0&&events.isEmpty(),"no early feedback");
                 android.os.SystemClock.now++;
                 old.run();
-                check(view.haptics==1&&events.isEmpty(),"stationary desktop hold gives feedback without pressing");
+                check(view.haptics==0&&events.isEmpty()&&DragBadge.transitions.isEmpty(),
+                        "stationary desktop hold arms the ring only");
                 touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,64,50),1);
                 old.run();
                 touch.touch(new MotionEvent(MotionEvent.ACTION_UP,64,50),1);
+                check(DragBadge.transitions.equals(java.util.List.of(true,false)),"exactly one badge per drag");
                 check(view.haptics==1&&events.equals(java.util.List.of("1:true","move","1:false")),
                     "feedback once including devices declining vibration, button ordering preserved");
                 events.clear();
@@ -241,6 +252,28 @@ public final class MouseActivityLifecycleTest {
                 touch.touch(new MotionEvent(MotionEvent.ACTION_UP,90,50),1);
                 check(view.haptics==3&&events.equals(java.util.List.of("1:true","move","1:false")),
                         "dedicated pad drag haptic is also one-shot");
+                check(DragBadge.transitions.equals(java.util.List.of(true,false,true,false,true,false)),
+                        "ordinary movement or cancellation left an extra bubble");
+                DragBadge.transitions.clear();
+                input.setFullScreen(true);
+                input.setDirect((x,y)->true);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_DOWN,50,50),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,72,50),1);
+                touch.touch(new MotionEvent(MotionEvent.ACTION_MOVE,84,50),1);
+                check(view.haptics==4&&DragBadge.transitions.equals(java.util.List.of(true)),
+                        "direct touch drag should signal immediately and once");
+                touch.touch(new MotionEvent(MotionEvent.ACTION_POINTER_DOWN,84,50,160,50),1);
+                touch.cancel();
+                check(!input.isDragging()&&DragBadge.transitions.equals(java.util.List.of(true,false)),
+                        "second contact should dismiss the direct drag");
+                input.setFullScreen(false);
+                input.toggleDrag();
+                DragBadge.loseFocus.run();
+                input.toggleDrag();
+                input.setReady(false);
+                check(view.haptics==6&&!input.isDragging()&&
+                        DragBadge.transitions.equals(java.util.List.of(true,false,true,false,true,false)),
+                        "focus loss or permission withdrawal left drag latched");
               }
               static android.graphics.Canvas frame(MousePadView pad){
                 var canvas=new android.graphics.Canvas();pad.onDraw(canvas);return canvas;
@@ -331,6 +364,29 @@ public final class MouseActivityLifecycleTest {
                 check(controls.getVisibility()==android.view.View.VISIBLE&&loading.getVisibility()==android.view.View.GONE,"validated controller state opens mouse controls");
                 check(DeviceNames.started==beforeNames+1,"mouse starts a single exchange once ready");
                 touchFeedback(pad,c);
+                DragBadge.transitions.clear();
+                int beforeManual=pad.haptics;
+                t.setManualButton(1,true);
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_DOWN,48,50));
+                check(DragBadge.transitions.isEmpty()&&pad.haptics==beforeManual,
+                        "holding the left key without cursor movement is not a drag");
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_MOVE,73,50));
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_MOVE,85,55));
+                pad.onTouchEvent(new MotionEvent(MotionEvent.ACTION_UP,85,55));
+                check(pointer.isHeld()&&pad.haptics==beforeManual+1&&
+                        DragBadge.transitions.equals(java.util.List.of(true)),
+                        "manual left + motion must show a single badge until left is released");
+                t.toggleDrag();t.toggleDrag();
+                t.setManualButton(1,false);
+                check(!pointer.isHeld()&&pad.haptics==beforeManual+1&&
+                        DragBadge.transitions.equals(java.util.List.of(true,false)),
+                        "transfer between latch and manual cannot retrigger or hide before final release");
+                t.setManualButton(3,true);sensors.relative.move(32,0);t.setManualButton(3,false);
+                check(pad.haptics==beforeManual+1&&DragBadge.transitions.size()==2,"right-button move is not a left drag");
+                t.setManualButton(1,true);sensors.relative.move(32,0);DragBadge.loseFocus.run();
+                check(!pointer.isHeld()&&pad.haptics==beforeManual+2&&
+                        DragBadge.transitions.equals(java.util.List.of(true,false,true,false)),
+                        "focus loss must end a manually held drag and release its button");
                 sensors.absolute.absolute(3000,1000);t.click(1);check(pointer.getX()==3000&&pointer.getY()==1000,"remote point and common clicks share one position");
                 check(c.inputs.get(c.inputs.size()-4).equals("absolute:1054,220")&&c.inputs.get(c.inputs.size()-2).equals("absolute:1054,220"),"clicks map virtual point to announced 1440x900 physical pixels");
                 check(DeviceNames.started==beforeNames+1,"mouse movement does not trigger another exchange");

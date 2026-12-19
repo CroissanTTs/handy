@@ -21,6 +21,7 @@ from windows.pc_ui import Hub, Reconnect
 def test_selected_rate_is_in_first_display_config_and_resume_preserves_it(monkeypatch, tmp_path, rate):
     hub = Hub.__new__(Hub)
     hub.data, hub.local = tmp_path, []
+    hub.book = tmp_path / 'pc-peers.json'
     hub.job = hub.viewer = hub.retry_timer = None
     hub.cancel_button, hub.rate_box, hub.adapt_box = Mock(), Mock(), Mock()
     hub.address = SimpleNamespace(get=lambda: '192.0.2.4')

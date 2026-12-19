@@ -1,11 +1,12 @@
 """Tk display window. Opened only once a complete frame is available."""
+from dataclasses import replace
 import queue
 import time
 import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
-from windows import pc_clipboard, pc_keymap
+from windows import pc_clipboard, pc_keymap, pc_picture
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import Peer
 from windows.pc_controls import Controls, WindowMessages, fallback_key_data, fit, map_point
@@ -14,13 +15,13 @@ from windows.pc_ime import CaretAnchor
 from windows.host_ui import FONT, LINE, SOFT, TINT
 from windows.pc_ui import BG, CARD, MINT, TEXT, Job, Reconnect, _theme
 from windows import visuals as v
+from windows import pc_recovery, window_caption
 
 EXIT_IMMERSIVE = object()
 
 # Explicit host choices shared with Apple 69. Window/responsive UI changes
 # never become a display request. A host may accept another supported size.
-DISPLAY_PRESETS = (('原始分辨率', None), ('1280 × 720', (1280, 720)), ('1600 × 900', (1600, 900)),
-                   ('1440 × 1080  ·  4:3', (1440, 1080)), ('1920 × 1080', (1920, 1080)))
+DISPLAY_PRESETS = pc_picture.PRESETS
 DISPLAY_REASONS = {'nearest_mode': '就近匹配', 'user_changed': '电脑已本地调整',
                    'exact_rejected': '未支持所选分辨率', 'no_matching_mode': '无匹配分辨率',
                    'display_failed': '分辨率切换失败', 'display_unavailable': '电脑无法切换分辨率'}
@@ -180,11 +181,17 @@ class Viewer:
     focus_tip = focus_timer = None
     win_option = None
     resolution = None
+    paint_clock = picture_selection = pending_resolution = None
     _minimized = False
     _epoch = 0
     _return_generation = None
     _mac_copy_sequence = None
     ime_anchor = None
+    _binding = _last_presented = _still = _recovery = None
+    _next_preview_check = 0
+    _preview_revision = None
+    _windowed = ''
+    _maximized = False
 
     @property
     def pause_supported(self):
@@ -211,6 +218,7 @@ class Viewer:
         self.hub, self.desktop, self.job = hub, desktop, job
         self.address, self.config = job.peer.address, dict(config)
         self.window = tk.Toplevel(hub.window)
+        window_caption.private_preview(self.window)
         self.refresh_title()
         self.window.geometry(f'{min(1280, self.window.winfo_screenwidth()-60)}x{min(820, self.window.winfo_screenheight()-100)}')
         self.window.minsize(480, 270)
@@ -221,9 +229,12 @@ class Viewer:
         resume = getattr(job, 'resume', None)
         if resume and resume.geometry:
             self.window.geometry(resume.geometry)
+        if getattr(resume, 'maximized', False):
+            self.window.state('zoomed')
         self.reconnect_option = tk.BooleanVar(self.window, resume is not None)
         self.connected_at = time.monotonic()
         self.interactive = features.supports('input')
+        self._binding = pc_recovery.Binding.current(job.peer, features)
         self.resume_wait = bool(resume and self.interactive)
         self.frame_wait = False
         self.engaged = False
@@ -238,12 +249,14 @@ class Viewer:
         self.mac_keys = tk.BooleanVar(self.window, self.controls.mac_shortcuts)
         if target == 'macos' and self.interactive:
             self.win_option = tk.BooleanVar(self.window, getattr(resume, 'win_shortcuts', True))
-        self.diagnostics = tk.BooleanVar(self.window, False)
-        self.text_detail = tk.BooleanVar(self.window, features.platform == 'macos')
+        self.diagnostics = tk.BooleanVar(self.window, getattr(resume, 'diagnostics', False))
+        detail = getattr(resume, 'text_detail', None)
+        self.text_detail = tk.BooleanVar(self.window, features.platform == 'macos' if detail is None else detail)
         self.desktop.set_text_detail(self.text_detail.get())
         self.adapt = tk.BooleanVar(self.window, config['adapt'] and features.supports('display-mode'))
         self.initial_adapt = self.adapt.get()
         self.mode = tk.StringVar(self.window, config['strategy'])
+        self.picture_setup()
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
         self.info = tk.StringVar(self.window)
         self.note = tk.StringVar(self.window, '点击画面控制  ·  Ctrl + Alt + Home 释放键盘')
@@ -265,7 +278,10 @@ class Viewer:
         self.toolbar = header = SessionBar(self.window, self.close, self.fullscreen)
         header.pack(fill='x')
         self.full_button = header.full
-        picture = header.menu('画面')
+        picture = self.picture_menu = header.menu('画面')
+        picture.add_command(label='等待画面', state='disabled')
+        self.resolution_entry = None
+        picture.configure(postcommand=self.refresh_picture_menu)
         picture.add_checkbutton(label='文字增强（仅本机缩小时）', variable=self.text_detail, command=self.change_detail)
         picture.add_command(label='专注全屏（移到顶部显示标签）', command=lambda: self.fullscreen(immersive=True))
         picture.add_separator()
@@ -278,16 +294,20 @@ class Viewer:
                 picture.add_radiobutton(label=f'{rate} kbps', value=rate, variable=self.rate, command=self.configure)
             picture.add_separator()
             if features.viewport_modes and self.interactive and not self.temporary:
-                modes = tk.Menu(picture, tearoff=False, font=('Segoe UI', 10))
-                picture.add_cascade(label='临时桌面分辨率', menu=modes)
+                modes = self.size_menu = tk.Menu(picture, tearoff=False, font=(FONT, 10),
+                                                bg=v.MENU, fg=TEXT, activebackground=v.TINT,
+                                                activeforeground=MINT, disabledforeground=v.MUTED)
+                picture.add_cascade(label='调整分辨率', menu=modes)
+                self.resolution_entry = picture.index('end')
+                modes.add_command(label='等待电脑确认', state='disabled')
+                modes.add_separator()
                 self.resolution = tk.IntVar(self.window, 4 if self.adapt.get() else 0)
                 for i, (label, _) in enumerate(DISPLAY_PRESETS):
                     modes.add_radiobutton(label=label, value=i, variable=self.resolution,
                                           command=self.choose_resolution)
                 modes.add_separator()
                 modes.add_command(label='断开后恢复，保留电脑本地改动', state='disabled')
-            elif features.supports('display-mode') and self.interactive and not self.temporary:
-                picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
+                modes.add_command(label='本次临时调整', state='disabled')
         else:
             picture.add_command(label=f'已请求 {self.rate.get()} kbps，修改需重新连接', state='disabled')
             picture.add_separator()
@@ -382,10 +402,17 @@ class Viewer:
         pointer, self.tip = pointer_image(header.theme.scale)
         self.pointer = ImageTk.PhotoImage(pointer, master=self.canvas)
         self.marker = self.canvas.create_image(0, 0, image=self.pointer, anchor='nw', state='hidden')
+        if resume and desktop.waiting_for_frame:
+            # The first idle flush maps the HWND. Cover its canvas before that
+            # flush, even when restoring a full-screen or maximized layout.
+            self.frame_wait = True
+            self._still = getattr(job, 'recovery_picture', None)
+            self.note.set('正在更新画面，显示新画面后恢复控制' if self.interactive else '正在更新画面')
+            self._show_recovery()
         self.window.update_idletasks()
         self.install_native()
         self.window.bind('<Escape>', self.escape_immersive, add='+')
-        if self.tab_bar is not None:
+        if self.tab_bar is not None or self.pause_supported:
             self.window.bind('<Unmap>', self.unmapped, add='+')
             self.window.bind('<Map>', self.mapped, add='+')
         self.canvas.bind('<FocusIn>', lambda e: self.canvas_focus_in())
@@ -401,6 +428,10 @@ class Viewer:
             self.canvas.bind(f'<ButtonRelease-{number}>', lambda e, n=number: self.click(e, n, False))
         if not resume:
             self.canvas.focus_set()
+        elif getattr(resume, 'full', False):
+            self.fullscreen(immersive=resume.immersive)
+        if self.frame_wait:
+            self.focused()
         self.timer = self.window.after(1, self.poll)
 
     def install_native(self):
@@ -430,15 +461,70 @@ class Viewer:
                 or self._minimized or self.window.state() != 'iconic'):
             return
         hidden = getattr(self.hub, 'viewer_hidden', None)
-        if callable(hidden) and self.hub.viewers.get(self.address) is self:
+        if self.hub.viewers.get(self.address) is self and (callable(hidden) or self.pause_supported):
             self._minimized = True
-            hidden(self)
+            if callable(hidden):
+                hidden(self)
+            else:
+                self.set_foreground(False)
 
     def mapped(self, event):
         if event.widget is self.window and self._minimized and not self.closed:
             self._minimized = False
             if self.hub.viewers.get(self.address) is self:
-                self.hub.switch(self)
+                if self.tab_bar is not None or callable(getattr(self.hub, 'viewer_hidden', None)):
+                    self.hub.switch(self)
+                else:
+                    self.set_foreground(True)
+
+    def _show_recovery(self):
+        self.hide_focus_tip()
+        self._recovery = pc_recovery.resuming(self, self._still)
+        self._next_preview_check = time.monotonic() + 1
+
+    def _hide_recovery(self):
+        if self._recovery is not None:
+            self._recovery.close()
+            self._recovery = None
+
+    def clear_recovery(self):
+        """Called only after an actual frame was painted and accepted by this desktop."""
+        if self.frame and getattr(self, 'job', None) is not None and not self.temporary:
+            if self._binding is None:
+                self._binding = pc_recovery.Binding.current(self.job.peer, self.desktop.receiver)
+            if self._binding is not None:
+                self._last_presented = self.frame[1]
+        self._still = None
+        if self._recovery is not None:
+            self._hide_recovery()
+            if self.diagnostics.get():
+                self.show_metrics()
+            if self.immersive:
+                self.show_focus_tip()
+
+    def _revalidate_recovery(self):
+        if self._binding is None:
+            return True
+        if self._binding.matches(self.job.peer, self.desktop.receiver) and self.address == self._binding.address:
+            return True
+        self.close('本地设备或授权记录已变化，请重新连接')
+        return False
+
+    def _check_preview(self):
+        """A parked picture is optional. A changed pairing is terminal."""
+        now = time.monotonic()
+        if now < self._next_preview_check:
+            return
+        self._next_preview_check = now + 1
+        revision = pc_recovery.record_revision(self.job.peer.data)
+        if revision is None or revision != self._preview_revision:
+            if not self._revalidate_recovery():
+                return
+            self._preview_revision = revision
+        if pc_recovery.under_pressure():
+            self._still = None
+            if self._recovery is not None:
+                self._recovery.discard()
 
     def set_foreground(self, active):
         if self.closed or self.foreground == active:
@@ -446,6 +532,8 @@ class Viewer:
         if active and (self.job.done.is_set() or self.job.peer.cancelled.is_set()):
             # poll() still owns teardown. Selecting a dead tab in the meantime
             # must not turn a failure in the background into a reconnect.
+            return
+        if active and not self._revalidate_recovery():
             return
         self.foreground = active
         if not active:
@@ -468,10 +556,14 @@ class Viewer:
                 self.window.after_cancel(self.paint_ack)
                 self.paint_ack = None
             self.frame_wait = True
+            self.desktop.set_foreground(False)
+            if self.pause_supported and self._still is None:
+                self._still = pc_recovery.Still.remember(self)
+            self._last_presented = None
+            self._hide_recovery()
             self.canvas.itemconfigure(self.marker, state='hidden')
             self.canvas.itemconfigure(self.background, image='')
             self.frame = self.rendered = self.photo = None
-            self.desktop.set_foreground(False)
             return
         self._minimized = False
         self.desktop.set_foreground(True)
@@ -482,7 +574,9 @@ class Viewer:
         self.window.after_cancel(self.timer)
         self.timer = self.window.after(1, self.poll)
         self.focused()
-        if self.immersive:
+        if self.pause_supported and self.desktop.waiting_for_frame:
+            self._show_recovery()
+        elif self.immersive:
             self.show_focus_tip()
         if self.desktop.legacy_wait and self.legacy_prompt is not None:
             self.legacy_prompt.place(relx=.5, rely=.5, anchor='center')
@@ -496,9 +590,13 @@ class Viewer:
             config.update(input=False, adapt=False)
         return Reconnect(self.address, self.job.peer.fingerprint, config,
                          self.keyboard.get(), self.mac_keys.get(), attempts,
-                         '' if self.full else self.window.geometry(), self.job.peer.public_id,
+                         self._windowed if self.full else self.window.geometry(), self.job.peer.public_id,
                          win_shortcuts=self.win_option is None or self.win_option.get(),
-                         cross_keys=self.cross_keys)
+                         cross_keys=self.cross_keys, full=self.full, immersive=self.immersive,
+                         maximized=self._maximized if self.full else self.window.state() == 'zoomed',
+                         diagnostics=bool(getattr(self, 'diagnostics', None) and self.diagnostics.get()),
+                         text_detail=self.desktop.text_detail,
+                         keep_local_display=self.desktop.local_display_override)
 
     def reconnect_legacy(self):
         if (self.foreground and self.current() and self.desktop.legacy_wait
@@ -531,7 +629,7 @@ class Viewer:
                 and not self.job.done.is_set() and not self.job.peer.cancelled.is_set())
 
     def open_files(self, paths=None):
-        if (self.foreground and self.current()
+        if (self.foreground and self.current() and self._recovery is None
                 and (self.desktop.receiver.supports('files-v1') or self.desktop.receiver.supports('files-v2'))):
             self.lost_focus()
             self.hub.files(self.address, paths=paths, expected_pin=self.job.peer.fingerprint,
@@ -569,6 +667,8 @@ class Viewer:
 
     def show_focus_tip(self):
         self.hide_focus_tip()
+        if self._recovery is not None:
+            return
         if self.focus_tip is None:
             self.focus_tip = self.toolbar.theme.label(
                 self.canvas, '移到顶部显示标签和工具栏  ·  按 Esc 退出专注全屏',
@@ -628,6 +728,9 @@ class Viewer:
     def fullscreen(self, *, immersive=False):
         if not self.foreground or self.closed:
             return
+        if not self.full:
+            self._windowed = self.window.geometry()
+            self._maximized = self.window.state() == 'zoomed'
         if self.immersive or immersive:
             self.lost_focus()
         else:
@@ -649,6 +752,7 @@ class Viewer:
         self.full = immersive or not self.full
         self.window.attributes('-fullscreen', self.full)
         self.window.update_idletasks()
+        window_caption.private_preview(self.window)
         self.install_native()
         self.full_button.config(text='退出全屏' if self.full else '全屏')
         self.canvas.focus_set()
@@ -656,15 +760,78 @@ class Viewer:
         if self.immersive:
             self.show_focus_tip()
 
-    def choose_resolution(self):
+    def picture_setup(self):
+        self.picture_selection = getattr(self.desktop, 'picture', None)
+        value = self.picture_selection.value if self.picture_selection else pc_picture.Preference()
+        self.paint_clock = pc_picture.PictureClock(value.refresh)
+        if self.picture_selection and not getattr(self.job.peer, 'resume_pin', None) and value.strategy:
+            self.mode.set(value.strategy)
+            self.config.update(strategy=value.strategy, video=value.strategy != 'office')
+        # Manual choices in the connection form only affect this visit.
+        explicit = getattr(self.desktop, 'explicit_resolution', None)
+        if explicit:
+            self.adapt.set(False)
+            self.config.update(adapt=False, width=1920, height=1080)
+            self.config.pop('display_target', None)
+        if getattr(getattr(self.job, 'resume', None), 'keep_local_display', False):
+            # A short outage is still the same user visit. Do not undo a
+            # resolution the owner chose while we were connected.
+            self.desktop.local_display_override = True
+        if self.picture_selection and not self.desktop.local_display_override:
+            self.pending_resolution = explicit or value.resolution
+
+    def refresh_picture_menu(self):
+        size = self.frame[1].size if self.frame and not self.desktop.waiting_for_frame else None
+        summary = f'接收画面    {size[0]} × {size[1]}' if size else '等待新画面'
+        value = self.picture_selection.value if self.picture_selection else None
+        if value and value.refresh:
+            summary += f'    本机上限 {value.refresh} 帧/秒'
+        self.picture_menu.entryconfigure(0, label=summary)
+        if self.resolution_entry is None:
+            return
+        local = self.desktop.local_display_override
+        self.picture_menu.entryconfigure(self.resolution_entry,
+            label='电脑已在本地调整' if local else '调整分辨率',
+            state='normal' if size and self.can_resize() else 'disabled')
+        request = (f"已请求 {self.config['width']} × {self.config['height']}"
+                   if self.config['adapt'] else '原始分辨率')
+        actual = self.desktop.display_result
+        if actual:
+            request += f'    桌面 {actual[0]} × {actual[1]}'
+            if reason := DISPLAY_REASONS.get(actual[2]):
+                request += '  ·  ' + reason
+        self.size_menu.entryconfigure(0, label=request)
+        self.size_menu.entryconfigure('end', label=('本机记住选择，选原始可清除'
+                                      if value and value.resolution else '本次临时调整'))
+
+    def can_resize(self):
+        return (self.foreground and self.current() and not self.desktop.waiting_for_frame
+                and not self.temporary and self.interactive and self.desktop.receiver.viewport_modes
+                and not self.desktop.local_display_override)
+
+    def apply_saved_resolution(self):
+        if not self.pending_resolution or self.desktop.waiting_for_frame:
+            return
+        size, self.pending_resolution = self.pending_resolution, None
+        selection = self.picture_selection
+        if self.resolution is None or not self.can_resize() or not selection:
+            return
+        if (self.job.peer.fingerprint != selection.pin
+                or pc_picture.select(self.hub.data, self.address, selection.pin) != selection):
+            return
+        index = next((i for i, (_, s) in enumerate(DISPLAY_PRESETS) if size == s), None)
+        if index is not None:
+            self.resolution.set(index)
+            self.choose_resolution(user_choice=False)
+
+    def choose_resolution(self, *, user_choice=True):
         index = self.resolution.get()
-        if (not self.foreground or not self.current() or self.desktop.waiting_for_frame
-                or self.temporary or not self.interactive or not self.desktop.receiver.viewport_modes
-                or not 0 <= index < len(DISPLAY_PRESETS)):
+        if not self.can_resize() or not 0 <= index < len(DISPLAY_PRESETS):
             previous = (self.config['width'], self.config['height']) if self.config['adapt'] else None
             self.resolution.set(next((i for i, (_, size) in enumerate(DISPLAY_PRESETS) if size == previous), 0))
             return
         size = DISPLAY_PRESETS[index][1]
+        self.pending_resolution = None
         self.adapt.set(size is not None)
         self.config['width'], self.config['height'] = size or (1920, 1080)
         if size is not None:
@@ -672,14 +839,26 @@ class Viewer:
         else:
             self.config.pop('display_target', None)
         self.cancel_clip()
-        self.configure()
+        self.configure(return_focus=user_choice)
+        selection = self.picture_selection
+        if user_choice and selection and selection.value.resolution:
+            new = replace(selection.value, resolution=size)
+            if (self.job.peer.fingerprint == selection.pin
+                    and pc_picture.save(self.hub.data, selection, new)):
+                self.picture_selection = replace(selection, value=new)
+            else:
+                self.note.set('已请求本次调整。本地记录已变化，未覆盖设备设置。')
 
-    def configure(self):
+    def configure(self, *, return_focus=True):
         if not self.foreground or not self.current() or self.desktop.waiting_for_frame:
             return
         if not self.desktop.receiver.supports('reconfigure'):
             self.note.set('对端不支持在连接中修改画面上限，请在下次连接前选择')
             return
+        if self.desktop.local_display_override:
+            self.adapt.set(False)
+            self.config.update(width=1920, height=1080)
+            self.config.pop('display_target', None)
         self.release()
         self.config.update(strategy=self.mode.get(), video=self.mode.get() != 'office' and
                            self.desktop.receiver.supports('h264'),
@@ -691,7 +870,10 @@ class Viewer:
             self.hub.rate.set(self.rate.get())
             self.hub.adapt.set(default_adapt)
         self.desktop.send(dict(self.config))
-        self.canvas.focus_set()
+        # A delayed first frame may arrive while the user is typing in a
+        # different window. Only the menu action should return to the canvas.
+        if return_focus:
+            self.canvas.focus_set()
         self.route()
 
     def route(self):
@@ -715,7 +897,7 @@ class Viewer:
         if self.desktop.waiting_for_frame:
             self.native.enabled = False
             self.note.set('画面已恢复  ·  正在确认输入通道' if self.desktop.waiting_for_fence
-                          else '正在更新画面，显示新画面后恢复控制')
+                          else '正在更新画面，显示新画面后恢复控制' if self.interactive else '正在更新画面')
             return
         if self.resume_wait:
             self.native.enabled = False
@@ -1113,15 +1295,27 @@ class Viewer:
         self.canvas.coords(self.marker, x - self.tip, y - self.tip)
         self.canvas.itemconfigure(self.marker, state='normal')
 
+    def next_picture(self, now):
+        clock = self.paint_clock
+        if clock and clock.period:
+            generation = self.desktop.input_generation
+            if not clock.due(now, generation):
+                return None
+        try:
+            frame = self.desktop.frames.get_nowait()
+        except queue.Empty:
+            return None
+        if clock and clock.period:
+            clock.deliver(now, generation)
+        return frame
+
     def paint(self):
         if not self.foreground:
             return
-        new = False
-        try:
-            self.frame = self.desktop.frames.get_nowait()
-            new = True
-        except queue.Empty:
-            pass
+        incoming = self.next_picture(time.perf_counter())
+        new = incoming is not None
+        if new:
+            self.frame = incoming
         self.wait_for_display()
         if not self.frame:
             return
@@ -1176,13 +1370,20 @@ class Viewer:
             self.paint_ack = self.window.after_idle(self.confirm_paint, sequence, self._epoch)
 
     def confirm_paint(self, sequence, epoch=None):
-        if not self.foreground or (epoch is not None and epoch != self._epoch):
+        if (not self.foreground or (epoch is not None and
+                (epoch != self._epoch or not self.frame or self.frame[0] != sequence))):
             return
         self.paint_ack = None
-        if not self.closed and self.desktop.presented(sequence) and self.frame_wait:
-            self.frame_wait = self.desktop.waiting_for_frame
-            self.focused()
-            self.cursor()
+        if not self.closed and (self._still is not None or self._recovery is not None):
+            if not self._revalidate_recovery():
+                return
+        if not self.closed and self.desktop.presented(sequence):
+            self.clear_recovery()
+            self.apply_saved_resolution()
+            if self.frame_wait:
+                self.frame_wait = self.desktop.waiting_for_frame
+                self.focused()
+                self.cursor()
 
     def poll(self):
         if self.closed:
@@ -1201,11 +1402,16 @@ class Viewer:
                 reason = '兼容模式  ·  ' + reason + '，请手动重连'
             self.close(reason, plan=plan)
             return
+        if self._still is not None:
+            self._check_preview()
+            if self.closed:
+                return
         if not self.foreground:
             self.timer = self.window.after(150, self.poll)
             return
         if self.frame_wait and not self.desktop.waiting_for_frame and self.frame:
             self.frame_wait = False
+            self.apply_saved_resolution()
             self.focused()
             self.cursor()
         self.wait_for_display()
@@ -1282,6 +1488,12 @@ class Viewer:
         self.release()
         self.native.close()
         self.desktop.cancel()
-        self.window.destroy()
-        if hasattr(self.hub, 'viewer_closed'):
-            self.hub.viewer_closed(self, reason, plan)
+        self._hide_recovery()
+        try:
+            # Install a pinned retry's read-only window before removing this
+            # canvas so a brief link failure never flashes the device form.
+            if hasattr(self.hub, 'viewer_closed'):
+                self.hub.viewer_closed(self, reason, plan)
+        finally:
+            self._binding = self._still = self._last_presented = self.frame = self.rendered = self.photo = None
+            self.window.destroy()

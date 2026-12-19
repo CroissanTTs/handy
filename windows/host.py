@@ -16,6 +16,7 @@ from tkinter import ttk, messagebox
 
 from windows.host_core import host_uri, load_connection_address, save_connection_address
 from windows.host_runtime import HostRuntime
+from windows.login_item import LoginItem
 from windows.host_ui import FONT, PANEL, SOFT, WHITE, Home, VERSION
 from windows import network_access
 from windows.file_transfer import transfer_folder, TransferError
@@ -61,6 +62,7 @@ class Companion:
         self.seen_requests = set()
         self.approval_prompt = False
         self.network = (network_access.NetworkAccess(runtime.data) if network_access.packaged() else None)
+        self.login_item = LoginItem.installed(runtime.data) if self.network else None
         self.approval_window = None
         self.approval_timer = None
         self.pending = []
@@ -216,6 +218,36 @@ class Companion:
         else:
             self.status.set('地址已复制，可在另一台设备上粘贴')
 
+    def edit_login_item(self, previous, enable):
+        item = self.login_item
+        if previous[0] == item.OTHER_BUILD:
+            if not messagebox.askyesno('切换启动版本', '已登记另一位置的 Handy。改为登录后打开当前版本？',
+                                       parent=self.root, default='no'):
+                return
+        if not item.update(previous, enable):
+            self.status.set('未能更新启动项。请重新查看登记状态或检查系统设置。')
+        else:
+            self.status.set('已登记 Handy 登录启动，请在 Windows 启动应用中确认允许。'
+                            if enable else '已移除 Handy 登录启动项。')
+
+    def startup_settings(self):
+        try:
+            os.startfile('ms-settings:startupapps')
+        except OSError:
+            self.status.set('请在 Windows 设置的应用中查看启动项。')
+
+    def edit_auto_receive(self, enabled):
+        try:
+            self.network.set_auto_receive(enabled)
+        except (OSError, network_access.NetworkError):
+            self.status.set('未能保存自动接收设置，请检查数据目录。')
+            return
+        if enabled and self.network.paused():
+            self.status.set('接收仍处于暂停状态，点「开始接收」后才会恢复自动接收。')
+        else:
+            self.status.set('下次打开时会检查已有授权并接收。' if enabled
+                            else '下次打开时请手动开始接收。当前连接不受影响。')
+
     def auto_start(self):
         if self.working or self.closing or self.closed or self.operation_id:
             return
@@ -225,7 +257,16 @@ class Companion:
         if self.network and self.network.paused():
             self.status.set('接收已暂停。点「开始接收」重新授权，或前往「设置与诊断」检查网络授权。')
             return
-        self.start()
+        if self.network and not self.network.auto_receive():
+            self.status.set('自动接收已关闭。可在「共享本机」手动开始。')
+            return
+        # An automatic login launch must not provoke a UAC request. With a
+        # registered copy the same constraint applies when opened manually.
+        item = getattr(self, 'login_item', None)
+        if item and item.snapshot()[0] in (item.REGISTERED, LoginItem.UNAVAILABLE):
+            self.start(may_prompt=False)
+        else:
+            self.start()
 
     def network_options(self):
         if self.temporary and self.temporary.active:
@@ -287,7 +328,7 @@ class Companion:
             self.status.set('本目录的自动接收规则已撤销 · 点「开始接收」可重新授权')
         self.background(self.network.withdraw, complete)
 
-    def start(self, *, existing=False):
+    def start(self, *, existing=False, may_prompt=True):
         if self.temporary and (self.temporary.active or self.temporary.diagnostic is not None):
             self.status.set('请先结束临时共享或本机鼠标自检。')
             return
@@ -324,8 +365,10 @@ class Companion:
         if network is None or existing:
             launch(True)
         else:
-            self.status.set('检查专用网络授权 · 缺少规则时，请确认一次 HandyNetwork 管理员提示')
-            self.background(lambda: network.ensure(lambda: self.runtime._is_current(token)), launch)
+            self.status.set('检查专用网络授权 · 缺少规则时，请确认一次 HandyNetwork 管理员提示'
+                            if may_prompt else '正在检查已有的网络授权…')
+            self.background(lambda: network.ensure(lambda: self.runtime._is_current(token),
+                                                   may_prompt=may_prompt), launch)
 
     def change_stream_mode(self):
         if self.closed or self.closing:
@@ -400,6 +443,14 @@ class Companion:
             self.temporary.stop()
             return
         self.runtime.request_stop()
+        pause_failed = False
+        network = getattr(self, 'network', None)
+        if network:
+            try:
+                network.pause()
+            except OSError:
+                # Never let a local preference write prevent an explicit stop.
+                pause_failed = True
         self.status.set('正在停止接收与控制…')
         self.transition = 'stopping'
         self.dismiss_approval_prompt()
@@ -409,7 +460,8 @@ class Companion:
             self.home.sync()
         def complete(_):
             self.transition = ''
-            self.status.set('已停止接收，现有控制连接已断开。')
+            self.status.set('接收已停止，但未能保存暂停状态。下次打开前请检查自动接收。'
+                            if pause_failed else '已停止接收，现有控制连接已断开。')
         self.background(self.runtime.stop, complete, force=True)
 
     def refresh(self):

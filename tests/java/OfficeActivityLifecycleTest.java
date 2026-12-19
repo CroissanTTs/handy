@@ -43,9 +43,26 @@ public final class OfficeActivityLifecycleTest {
             public class Handler {
                 static final java.util.ArrayList<Entry> queue=new java.util.ArrayList<>();
                 record Entry(Runnable run,Object token){}
+                record Later(Runnable run,Object token,long when){}
+                private static final java.util.ArrayList<Later> later=new java.util.ArrayList<>();
+                public static boolean timers;
                 public Handler(Looper l){}
-                public boolean postAtTime(Runnable r,Object token,long time){synchronized(queue){queue.add(new Entry(r,token));}return true;}
-                public void removeCallbacksAndMessages(Object token){synchronized(queue){queue.removeIf(e->token==null||e.token==token);}}
+                public boolean postAtTime(Runnable r,Object token,long time){synchronized(queue){
+                    if(time<=SystemClock.uptimeMillis())queue.add(new Entry(r,token));
+                    else if(timers)later.add(new Later(r,token,time));
+                    return true;
+                }}
+                public void removeCallbacksAndMessages(Object token){synchronized(queue){
+                    queue.removeIf(e->token==null||e.token==token);later.removeIf(e->token==null||e.token==token);
+                }}
+                public static void advance(long ms) {
+                    SystemClock.now+=ms;
+                    synchronized(queue){later.removeIf(e->{
+                        if(e.when>SystemClock.now)return false;
+                        queue.add(new Entry(e.run,e.token));return true;
+                    });}
+                    drain();
+                }
                 public static void drain(){while(true){Entry e;synchronized(queue){if(queue.isEmpty())return;e=queue.remove(0);}e.run.run();}}
             }
             """);
@@ -414,7 +431,17 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean requesting,paused;public boolean isRequestingVoicePermission(){return requesting;}public void onHostFocus(){}public boolean onPermissionsResult(int id,String[] names,int[] values){requesting=false;return true;}public void pause(){paused=true;}public void resume(){paused=false;}public void close(){}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean hidden,mac;public void setMacPeer(boolean v){mac=v;}public void setHidden(boolean h){hidden=h;}public void close()"));
-        sources.compute("com/limelight/control/OfficeToolbar.java",(key,s)->s.replace("public void enter()","void afterDialog(android.widget.Button button){}public void enter()"));
+        sources.compute("com/limelight/control/OfficeToolbar.java",(key,s)->s.replace("public void enter()","""
+            void afterDialog(android.widget.Button button){}
+            boolean showPanel(String title,String[] labels,Runnable[] commands,java.util.function.BooleanSupplier enabled){return false;}
+            boolean status(String title,String detail){return false;}
+            boolean dismissPanel(){return false;}
+            void reserve(int bottom){}
+            public void enter()"""));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public class ControlPanel {","public class ControlPanel {void keyboard104(boolean enabled){}"));
+        sources.put("com/limelight/control/DesktopTiming.java","package com.limelight.control;final class DesktopTiming{static int sample(java.net.Socket peer){return -1;}}");
+        sources.compute("com/limelight/control/OfficeConnection.java",(key,s)->s.replace("public class OfficeConnection implements RemoteInput {",
+                "public class OfficeConnection implements RemoteInput { boolean supportsKeyboard104(){return true;} int desktopRtt(java.util.function.ToIntFunction<java.net.Socket> read){return -1;}"));
         sources.compute("android/content/res/Configuration.java",(key,s)->s.replace("public int orientation=2;","public int orientation=2; public static int smallestScreenWidthDp;"));
         sources.compute("android/content/pm/ActivityInfo.java",(key,s)->s.replace("public static final int SCREEN_ORIENTATION_PORTRAIT","public static final int SCREEN_ORIENTATION_USER=2,SCREEN_ORIENTATION_PORTRAIT"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("boolean fullMouse(){return true;}",
@@ -432,8 +459,45 @@ public final class OfficeActivityLifecycleTest {
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s
                 .replace("public void close()", "interface Zoom{void zoom(float x,float y,float u,float v,float k);} Zoom pinch;Runnable beginPinch;void setPinchListener(Runnable begin,Zoom z){beginPinch=begin;pinch=z;}public void pause(){}public void resume(){}public void close()"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("public String info;",
-                "public String info,summary=\"\";public void setStreamStatus(String label,String detail){summary=label;info=detail;}public String details(){return summary+info+transport;}"));
-        sources.compute("android/os/Handler.java",(key,s)->s.replace("queue.add(new Entry(r,token))","if(time<=SystemClock.uptimeMillis())queue.add(new Entry(r,token))"));
+                "public String info,summary=\"\";public void setStreamStatus(String label,String detail){summary=label;info=detail;}public String statusSummary(){return summary;}public String technicalDetails(){return info+transport;}public String details(){return summary+info+transport;}"));
+        sources.put("android/content/ComponentCallbacks2.java","package android.content;public interface ComponentCallbacks2{int TRIM_MEMORY_UI_HIDDEN=20;}");
+        sources.compute("android/app/Activity.java",(key,s)->s.replace("public void onCreate(",
+                "public void setRecentsScreenshotEnabled(boolean on){}public void onTrimMemory(int n){}public void onLowMemory(){}public void onCreate("));
+        sources.compute("android/view/WindowManager.java",(key,s)->s.replace("FLAG_KEEP_SCREEN_ON=1","FLAG_SECURE=2,FLAG_KEEP_SCREEN_ON=1"));
+        sources.compute("com/limelight/control/OfficeConnection.java",(key,s)->s.replace("public String deviceType;",
+                "public String deviceType;boolean network;boolean transportInterrupted(){return network;}boolean hasDesktopSizes(){return resolution;}boolean hostChangedSize(){return false;}int localLimit;void presentationLimit(int hz){localLimit=hz;}"));
+        sources.compute("com/limelight/control/OfficeDesktopView.java",(key,s)->s.replace("public void fitToScreen(){}",
+                "int restored;void restoreCrop(DesktopViewport saved){restored++;}public void fitToScreen(){}"));
+        sources.compute("com/limelight/control/ConnectionScreen.java",(key,s)->s.replace("public final Runnable retry,back;",
+                "public final Runnable retry,back;Object image;void clearStill(){image=null;}void recovering(Object bitmap,String label){begin();phase=label;image=bitmap;}").replace("void hide(){setVisibility(GONE);}","void hide(){clearStill();setVisibility(GONE);}"));
+        sources.put("com/limelight/control/PictureSettings.java","""
+            package com.limelight.control;
+            import android.content.Context;
+            import java.security.cert.X509Certificate;
+            final class PictureSettings {
+                static OfficePicture initial;
+                static OfficePicture load(Context c,X509Certificate pin,boolean pc){return initial!=null?initial:OfficePicture.decode(null,pc);}
+                static void viewport(Context c,X509Certificate pin,boolean supported){}
+                static void resolution(Context c,X509Certificate pin,boolean pc,int previous,int next){}
+                static void policy(Context c,X509Certificate pin,boolean pc,String strategy,int rate,int scale){}
+            }
+            """);
+        sources.put("com/limelight/control/OfficeStill.java","""
+            package com.limelight.control;
+            import java.security.cert.X509Certificate;
+            final class OfficeStill {
+                X509Certificate pin;String client;boolean view;
+                final DesktopViewport crop=new DesktopViewport();
+                final Object image=new Object();
+                static OfficeStill capture(X509Certificate pin,String client,boolean view,OfficeDesktopView desktop,OfficeVideoSurface video,boolean playing,boolean regional) {
+                    if(pin==null)return null;
+                    OfficeStill frame=new OfficeStill();frame.pin=pin;frame.client=client;frame.view=view;return frame;
+                }
+                boolean matches(X509Certificate other,String id,boolean displayOnly){
+                    return pin.equals(other)&&java.util.Objects.equals(client,id)&&view==displayOnly;
+                }
+            }
+            """);
         sources.put("com/limelight/control/PurposeAssertions.java","""
             package com.limelight.control;
             import android.app.AlertDialog;
@@ -1025,6 +1089,12 @@ public final class OfficeActivityLifecycleTest {
                     Object settingSession=ctor.newInstance(settings,"fake",null);set(settings,"session",settingSession);build.invoke(settings,settingSession);
                     OfficeConnection configConnection=(OfficeConnection)get(settingSession,"connection");
                     OfficeConnection.Listener configEvents=(OfficeConnection.Listener)settingSession;
+                    android.app.AlertDialog.selection=null;
+                    call(settings,"showResolution");
+                    check(android.app.AlertDialog.selection==null,"no remote display changes before a fresh authorized picture");
+                    configEvents.onReady(800,400);configEvents.onState(800,400,true,false,"disabled");Handler.drain();
+                    reader(()->configEvents.onFrame(new OfficeFrame(1,true,true)));Handler.drain();
+                    ((OfficeDesktopView)get(settings,"desktop")).paint();
                     call(settings,"showResolution");
                     check(android.app.AlertDialog.selected==0,"default resolution choice follows PC");
                     android.app.AlertDialog.choose(0);
@@ -1033,6 +1103,8 @@ public final class OfficeActivityLifecycleTest {
                     check(configConnection.configs.get(1).equals("1920,1080,true,true,true"),"explicit 1080p enables adaptation");
                     check("1080p".equals(android.content.SharedPreferences.resolution),"resolution shared with main settings");
                     configEvents.onState(1920,1080,true,true,"exact_mode");Handler.drain();
+                    reader(()->configEvents.onFrame(new OfficeFrame(2,true,true)));Handler.drain();
+                    ((OfficeDesktopView)get(settings,"desktop")).paint();
                     call(settings,"showResolution");android.app.AlertDialog.choose(0);
                     check(configConnection.configs.get(2).equals("1920,1080,true,false,true"),"switching back must release host mode");
                     configEvents.onState(2560,1080,true,false,"disabled");Handler.drain();
@@ -1124,16 +1196,19 @@ public final class OfficeActivityLifecycleTest {
                                   !tablet.tabletControl(),"wait for actual dimensions after each explicit request");
                             tablet.onConfigurationChanged(new android.content.res.Configuration());
                             check(link.resolutionCalls==n+1,"rotation must never request another resolution");
-                            target.onState(800,400,true,n==0,n==0?"nearest_mode":n==1?"exact_rejected":n==2?"user_changed":"disabled");
+                            target.onState(800,400,true,n==0,n==0?"nearest_mode":n==1?"exact_rejected":n==4?"user_changed":"disabled");
                             Handler.drain();
                             check(!tablet.tabletControl()&&pad.info.contains("800 × 400"),"state is actual, input still waits for paint");
                             if(n==0)check(pad.info.contains("就近匹配"),"near match must be visible");
                             if(n==1)check(pad.info.contains("未接受"),"refusal must be visible");
-                            if(n==2)check(pad.info.contains("本地调整"),"respect local changes");
+                            if(n==4)check(pad.info.contains("本地调整"),"respect local changes");
                             final int seq=n+2;
                             reader(()->target.onFrame(new OfficeFrame(seq,true,true)));Handler.drain();view.paint();
                             check(tablet.tabletControl(),"new image restores the keyboard and mouse");
                         }
+                        android.app.AlertDialog.selection=null;call(tablet,"showResolution");
+                        check(android.app.AlertDialog.selection==null&&link.resolutionCalls==5,
+                                "local display override retires the picker for this authenticated desktop");
                         view.viewport.resize(800,400,800,400);
                         LocalPointer point=(LocalPointer)get(tablet,"pointer");
                         boolean startHover=point.isHover();
@@ -1492,8 +1567,12 @@ public final class OfficeActivityLifecycleTest {
         for(String name:new String[]{"OfficeActivity.java","OfficeSessions.java","SpatialVideoLayer.java","LearnedVideoShader.java","LocalPointer.java","RemoteInput.java","TiltPointer.java","TiltSensor.java",
                 "VoiceInput.java","PanelInput.java","Macro.java","TrackpadInput.java","DesktopViewport.java"}) arguments.add(source.resolve(name).toString());
         arguments.add("tests/java/OfficeVoiceTest.java");
+        arguments.add(source.resolve("../nvstream/input/KeyboardPacket.java").toString());
+        for(String name:new String[]{"OfficePicture.java","OfficeRecovery.java","OfficePresentation.java"})
+            arguments.add(source.resolve(name).toString());
         arguments.add(source.resolve("DesktopReleaseDialog.java").toString());
         arguments.add("tests/java/OfficeReleaseUiTest.java");
+        arguments.add("tests/java/OfficeRecoveryUiTest.java");
         for(Map.Entry<String,String> entry:sources.entrySet()) {
             Path file=scratch.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());arguments.add(file.toString());
         }
@@ -1505,6 +1584,7 @@ public final class OfficeActivityLifecycleTest {
                     loader.loadClass("com.limelight.control.ActivityAssertions").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
                     loader.loadClass("com.limelight.control.OfficeVoiceTest").getMethod("run").invoke(null);
                     loader.loadClass("com.limelight.control.OfficeReleaseUiTest").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
+                    loader.loadClass("com.limelight.control.OfficeRecoveryUiTest").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
                 }
                 catch(java.lang.reflect.InvocationTargetException e){if(e.getCause() instanceof Error)throw (Error)e.getCause();throw new RuntimeException(e.getCause());}
             }

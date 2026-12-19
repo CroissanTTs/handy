@@ -46,6 +46,9 @@ pc-authorized.json
 file-access.json
 mobile-clipboard.json
 pc-peers.json
+pc-picture.json
+receiver-manual
+network-manual
 handy-ui.json
 device-hints.json
 handy-actions.json
