@@ -48,6 +48,27 @@ def active(tmp_path, caps=None):
     return hub, other, view
 
 
+@pytest.mark.parametrize('case', ['enabled', 'unadvertised', 'blur', 'pending', 'no-control', 'guest'])
+def test_manual_paste_uses_confirmed_plain_text_even_with_shortcuts_off(tmp_path, monkeypatch, case):
+    _, _, view = active(tmp_path)
+    view.exchange = Mock()
+    view.cross_keys = False
+    view.foreground = case != 'blur'
+    view.interactive = case != 'no-control'
+    view.job.peer.temporary = case == 'guest'
+    view.resume_wait = case == 'pending'
+    if case == 'unadvertised':
+        view.desktop.receiver = ReceiverFeatures()
+    revision = Mock(return_value=20)
+    monkeypatch.setattr(pc_clipboard, 'sequence', revision)
+    view.paste_local_text()
+    if case == 'enabled':
+        view.exchange.assert_called_once_with(True, paste=True, text_sequence=20)
+    else:
+        view.exchange.assert_not_called()
+        revision.assert_not_called()
+
+
 def test_return_to_same_canvas_does_not_need_another_click_or_read(tmp_path, monkeypatch):
     _, _, view = active(tmp_path)
     monkeypatch.setattr(pc_clipboard, 'clipboard', Mock(side_effect=AssertionError('unsolicited read')))
@@ -201,7 +222,8 @@ def test_windows_copy_to_macos_pastes_once_after_ack(service, monkeypatch, tmp_p
         task.result(timeout=5)
 
 
-@pytest.mark.parametrize('reason', ['read_denied', 'changed', 'files', 'failed_ack', 'no_pin', 'switched', 'cancelled'])
+@pytest.mark.parametrize('reason', ['read_denied', 'changed', 'files', 'failed_ack', 'extra_ack',
+                                    'late_change', 'no_pin', 'switched', 'cancelled'])
 def test_do_not_paste_stale_or_unsupported_content(tmp_path, monkeypatch, reason):
     _, _, view = active(tmp_path)
     revision = [73]
@@ -228,8 +250,16 @@ def test_do_not_paste_stale_or_unsupported_content(tmp_path, monkeypatch, reason
     monkeypatch.setattr(pc_viewer.Peer, 'connect', connect)
     upload = Mock(side_effect=AssertionError('unexpected file upload'))
     monkeypatch.setattr(pc_viewer.Peer, 'upload', upload)
+    channel.receive.return_value = {'type': 'done'}
     if reason == 'failed_ack':
         channel.receive.side_effect = ConnectionError()
+    if reason == 'extra_ack':
+        channel.receive.return_value = {'type': 'done', 'extra': True}
+    if reason == 'late_change':
+        def changed(*args):
+            revision[0] += 1
+            return {'type': 'done'}
+        channel.receive.side_effect = changed
     if reason == 'no_pin':
         view.job.peer.fingerprint = None
     view.mac_shortcut((91, 86))
@@ -248,7 +278,7 @@ def test_do_not_paste_stale_or_unsupported_content(tmp_path, monkeypatch, reason
             assert job.error
         view.poll()
     assert not view.desktop._take_commands() and not upload.called
-    if reason not in ('failed_ack', 'switched', 'cancelled'):
+    if reason not in ('failed_ack', 'extra_ack', 'late_change', 'switched', 'cancelled'):
         assert not channel.send.called
 
 

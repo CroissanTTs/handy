@@ -190,3 +190,71 @@ def test_local_win_switch_does_not_forward_raw_logo_messages_either():
     v.key(17, 0, True)
     v.key(17, 0, False)
     assert wire == [(17, True), (17, False)]
+
+
+@pytest.mark.parametrize('platform', ['macos', 'windows'])
+@pytest.mark.parametrize('alt,scan', [(164, 0x38), (165, 0x138)])
+@pytest.mark.parametrize('alt_first', [False, True])
+def test_alt_escape_is_remote_only_and_releases_in_either_order(platform, alt, scan, alt_first):
+    v, wire = canvas(target=platform)
+    v.immersive = v.full = v.engaged = True
+    api = FakeApi()
+    gate = ws.WinShortcuts(101, [101, 103], v.key, api=api)
+    gate.win_enabled = False
+    gate.alt_escape = True
+    assert gate.start()
+    send = api.filters[0]
+    assert not send(91, True) and not send(9, True, True)  # Win and Alt+Tab stay local.
+    assert not send(27, True) and not send(27, False)  # Standalone Esc remains an ordinary key.
+    assert not send(alt, True)
+    assert send(27, True, True)
+    gate.dispatch(before_alt_down=True)
+    assert not wire
+    v.key(alt, scan << 16, True)
+    gate.dispatch()
+    assert send(27, True, True) and not gate.pending
+    if alt_first:
+        v.key(alt, scan << 16, False)
+    assert send(27, False, not alt_first)
+    gate.dispatch()
+    if not alt_first:
+        v.key(alt, scan << 16, False)
+    expected_alt = 0x100 | (0x38 if alt == 164 else 0xb8)
+    ups = [(0x101, False), (expected_alt, False)]
+    assert wire == [(expected_alt, True), (0x101, True)] + (ups[::-1] if alt_first else ups)
+    assert not v.controls.keys and v.events.empty() and v.immersive and v.engaged
+    gate.stop()
+    assert not send(27, True, True)
+
+
+def test_alt_escape_ignores_lost_focus_ime_and_late_events():
+    v, wire, gate, api = setup()
+    v.immersive = v.engaged = True
+    gate.alt_escape = True
+    send = api.filters[0]
+    for flag, value in [('foreground', 0), ('focus', 201), ('busy', True)]:
+        previous = getattr(api, flag)
+        setattr(api, flag, value)
+        assert not send(27, True, True)
+        setattr(api, flag, previous)
+    gate.allowed = lambda: False
+    assert not send(27, True, True)
+    gate.allowed = lambda: True
+    assert send(27, True, True)
+    gate.dispatch()  # Alt was already down before focus reached our window.
+    assert send(27, False, False)
+    gate.dispatch()
+    assert v.events.empty() and v.engaged and v.immersive and not wire
+
+
+@pytest.mark.parametrize('alt,wire_code', [(0x138, 0x11d), (0x1b8, 91)])
+def test_modified_escape_obeys_layout_and_esc_up_does_not_exit_after_alt_up(alt, wire_code):
+    v, wire = canvas(mapping={alt: wire_code})
+    v.immersive = v.engaged = True
+    scan = 0x38 if alt == 0x138 else 0x138
+    v.key(18, scan << 16, True)
+    v.key(27, (0x01 << 16) | (1 << 29), True)
+    v.key(18, scan << 16, False)
+    v.key(27, 0x01 << 16, False)
+    assert wire == [(wire_code, True), (0x101, True), (wire_code, False), (0x101, False)]
+    assert v.engaged and v.immersive and v.events.empty() and not v.controls.keys

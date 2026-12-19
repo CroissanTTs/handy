@@ -1,0 +1,162 @@
+diff --git a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+--- a/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
++++ b/ipad/Sources/OfficeDisplayCore/MacReceiver.swift
+@@ -56,6 +56,9 @@
+         var restored = false
+     }
+     private var admission: Admission?
++    // Older Android desktop clients cannot treat a release as a terminal
++    // disconnect. The signed format hint only narrows the saved grant.
++    private var primaryUnderstandsRelease = false
+     public private(set) var temporaryAccess: MacTemporaryAccess?
+     private var temporaryDeadline: ContinuousClock.Instant?
+     private var temporaryExpiry: Task<Void, Never>?
+@@ -364,7 +367,10 @@
+                         return try await channel.message(["type": "error", "code": -6, "reason": "scope"])
+                     }
+                     guard canChangePrimary else {
+-                        return try await refuseBusy(channel, desktop: desktop, claimant: proof.key)
++                        // Android RC 8 and earlier accept exactly three error
++                        // fields. RC 9 uses "Handy Android v2" for desktops.
++                        let claimant = proof.name == "Handy Android" ? nil : proof.key
++                        return try await refuseBusy(channel, desktop: desktop, claimant: claimant)
+                     }
+                     var files: MacFileShare?
+                     if saved.deviceFiles, let shared, shared.device {
+@@ -439,6 +445,7 @@
+                                         fileBrowser: admission.files != nil,
+                                         clipboard: admission.clipboard && clipboard != nil)
+                 temporaryDesktopStarted = temporaryAccess != nil
++                primaryUnderstandsRelease = proof.name != "Handy Android"
+                 primary.begin(link, splitSession: split ? nonce : nil,
+                               exchange: exchange(link, key: proof.key, secondary: false))
+             }
+@@ -471,7 +478,8 @@
+ 
+     private func releasableDesktop(for claimant: String) -> NWConnection? {
+         guard !stopped, allowDisplay, allowInput, lockedKeys == nil, primary.protectedSource == nil,
+-              primaryIsPairedViewer, claimant != allowed, let grant = pairings?.peer(claimant),
++              primaryUnderstandsRelease, primaryHasPairedControl,
++              claimant != allowed, let grant = pairings?.peer(claimant),
+               grant.display, grant.input, companion == nil, reviewName == nil,
+               fileSessions == 0, clipboardLink == nil, primary.conflict == .active || primary.conflict == .paused
+         else { return nil }
+@@ -506,6 +514,7 @@
+     }
+ 
+     private func clearAdmission() {
++        primaryUnderstandsRelease = false
+         releases.removeAll()
+         temporaryExpiry?.cancel()
+         temporaryExpiry = nil
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/MacPairingTests.swift
+@@ -236,6 +236,55 @@
+             link.cancel()
+             try await waitUntil { self.unlinked > before }
+         }
++    }
++
++    @MainActor
++    func testAndroidDesktopCompatibilityAndViewOnlyOwnerDoNotLoseTheirSeat() async throws {
++        let host = try Host(), owner = Host.Key(), next = Host.Key()
++        try await host.listen()
++        defer { host.receiver.stop() }
++        try await host.pair(next)
++        try await host.pair(owner)
++        let old = "Handy Android", current = "Handy Android v2"
++
++        func check(_ name: String, offers: Bool) async throws {
++            let (link, stream, _) = try await host.prove(next, .splitDesktop, name: name)
++            defer { link.cancel() }
++            let reply = try await host.read(stream)
++            XCTAssertEqual(reply["code"] as? Int, -3)
++            XCTAssertEqual(reply["reason"] as? String, "desktop_active")
++            if offers {
++                XCTAssertEqual((reply["release"] as? String)?.utf8.count, 43)
++            } else {
++                XCTAssertEqual(Set(reply.keys), ["type", "code", "reason"])
++            }
++        }
++
++        for name in [old, current] {
++            let before = host.unlinked
++            let (link, stream, _) = try await host.prove(owner, .desktop, name: name)
++            defer { link.cancel() }
++            try await stream.send(PCMode.desktop.configuration())
++            let ready = try await host.read(stream)
++            XCTAssertEqual(ready["type"] as? String, "ready")
++            try await check(old, offers: false)
++            try await check(current, offers: name == current)
++            XCTAssertEqual(host.unlinked, before)
++            link.cancel()
++            try await host.waitUntil { host.unlinked > before }
++        }
++        var visible = false
++        let view = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(host.port).rawValue,
++                                pin: host.identity.fingerprint, identity: owner, mode: .view, pair: false,
++                                split: true, validateBinding: { true }) {
++            if case .frame = $0 { visible = true }
++        }
++        defer { view.stop() }
++        view.start()
++        try await host.waitUntil { visible }
++        XCTAssertTrue(host.receiver.primaryIsPairedViewer)
++        XCTAssertFalse(host.receiver.primaryHasPairedControl)
++        try await check(current, offers: false)
+     }
+ 
+     @MainActor
+diff --git a/AppleApp/Handy/MacKeyboard.swift b/AppleApp/Handy/MacKeyboard.swift
+--- a/AppleApp/Handy/MacKeyboard.swift
++++ b/AppleApp/Handy/MacKeyboard.swift
+@@ -241,7 +241,10 @@
+     override func keyDown(with event: NSEvent) {
+         guard belongsHere(event) else { return }
+         guard focused else { return super.keyDown(with: event) }
+-        if event.keyCode == 53 { return stopForwarding() }
++        if PCCanvasKeyboard.endsForwarding(event.keyCode, flags: Self.routingFlags(event),
++                                           isRepeat: event.isARepeat) {
++            return stopForwarding()
++        }
+         if event.modifierFlags.contains(.command) {
+             if !performKeyEquivalent(with: event) { super.keyDown(with: event) }
+             return
+diff --git a/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift b/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift
+--- a/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift
++++ b/ipad/Sources/OfficeDisplayCore/PCKeyboard.swift
+@@ -178,6 +178,12 @@
+     public enum TextFailure: Error { case tooLong, unsupported }
+ 
+     public static let localCommandKeys: Set<UInt16> = [4, 12, 13, 46, 48, 49, 53, 50]
++    /// Only the initial, unmodified Escape leaves the keyboard-only controller.
++    /// The canvas and local composition keep their existing handling.
++    public static func endsForwarding(_ key: UInt16, flags: Flags, isRepeat: Bool) -> Bool {
++        key == 53 && !isRepeat && flags.intersection([.command, .control, .option, .shift]).isEmpty
++    }
++
+     /// AppKit reserves these exact combinations in both the canvas and the
+     /// keyboard-only controller. In particular, plain Command-F stays remote.
+     public static func keepsLocal(_ key: UInt16, flags: Flags) -> Bool {
+diff --git a/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardTests.swift b/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardTests.swift
+--- a/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardTests.swift
++++ b/ipad/Tests/OfficeDisplayCoreTests/PCKeyboardTests.swift
+@@ -2,6 +2,17 @@
+ @testable import OfficeDisplayCore
+ 
+ final class PCKeyboardTests: XCTestCase {
++    func testOnlyBareEscapeEndsKeyboardForwarding() {
++        XCTAssertTrue(PCCanvasKeyboard.endsForwarding(53, flags: [], isRepeat: false))
++        XCTAssertFalse(PCCanvasKeyboard.endsForwarding(53, flags: [], isRepeat: true))
++        XCTAssertFalse(PCCanvasKeyboard.endsForwarding(49, flags: [], isRepeat: false))
++        let modifiers: [PCCanvasKeyboard.Flags] = [.option, .shift, .control, .command, [.option, .command]]
++        for modifier in modifiers {
++            XCTAssertFalse(PCCanvasKeyboard.endsForwarding(53, flags: modifier, isRepeat: false))
++        }
++        XCTAssertTrue(PCCanvasKeyboard.keepsLocal(53, flags: [.command, .option]))
++    }
++
+     func testCommandShortcutAndEarlyModifierRelease() {
+         var keyboard = PCKeyboard(command: .control)
+         XCTAssertEqual(keyboard.change(55, down: true), [.key(17, true)])

@@ -2,9 +2,11 @@
 
 用手机操作电脑，在平板上看桌面，或在另一台电脑上切换多个已连接的桌面。Handy 直接连接双方设备，局域网内无需注册账号或搭建中转服务器。已有虚拟局域网也可使用，链路是否经过中继由该网络决定。
 
-**Windows 0.15.0-rc.19 · Android 0.15.0-rc.8**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
+**Windows 0.15.0-rc.20 · Android 0.15.0-rc.9**　Windows 主程序为 `Handy.exe`。新设备首次使用安全码申请常规配对时，机主可以在画面、键鼠、文件和剪贴板四项预选权限中取消不需要的项目。已有记录保持原权限。只帮一次忙时，选择[临时共享与临时访问](docs/release-0.15.0-rc.9.md)。默认 7 分钟、仅显示。
 
-**[104 键与数字小键盘](docs/release-0.15.0-rc.19.md)**　Windows 控制 Mac 时，可单独设置小键盘的数字、运算符和回车。Mac 构建 64–67 兼容普通数字和运算符输入。双向原生键位需要 Mac 端合入并验证配套改动。[离线验键页](docs/collaboration/keyboard-104-check.html)可下载到被控电脑上打开，详见[验证方法和兼容范围](docs/collaboration/apple-physical-keys.md)。
+**[本次更新](docs/release-0.15.0-rc.20.md)**　Windows 控制窗口只用单独的 Esc 退出全屏。新增已配对设备间的桌面交接、确认写入后粘贴和本次分辨率选择，调整安卓平板的操作栏和鼠标、触控设置。
+
+**[104 键与数字小键盘](docs/release-0.15.0-rc.19.md)**　Windows 控制 Mac 时，可单独设置小键盘的数字、运算符和回车。Mac 构建 64–67 兼容普通数字和运算符输入。Apple 构建 68 起已合入双向 104 键支持。[离线验键页](docs/collaboration/keyboard-104-check.html)可下载到被控电脑上打开，详见[验证方法和兼容范围](docs/collaboration/apple-physical-keys.md)。
 
 **[Windows 输入法定位](docs/release-0.15.0-rc.17.md)**　在远程画面里点入输入位置即可选词，候选框跟随点入位置和窗口缩放。选词确认后才发送文字。旧接收端的持续跟随取决于画面中能否识别闪烁的插入点。
 
@@ -20,7 +22,7 @@
 
 **手机与平板**　Android 在「电脑、文件、快捷操作、设置」之间切换。连接 Mac 或 Handy PC 可以单独选择[画面策略](docs/release-0.15.0-rc.3.md)。iPhone 与 iPad 的最低部署目标为 15.0。Apple 端的独立开发进度见 [Apple 协作状态](https://github.com/CroissanTTs/handy/blob/codex/apple/docs/collaboration/apple-status.json)。[工作台与手势](docs/release-0.15.0-rc.2.md) · [iPad 直连 Windows](docs/ipad-handoff.md)
 
-[本版说明](docs/release-0.15.0-rc.19.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
+[本版说明](docs/release-0.15.0-rc.20.md) · [快速连接](#快速连接) · [手机输入和剪贴板](docs/mobile-input-013.md) · [语音设置](docs/speech-013.md) · [实测与复现](docs/performance-012.md) · [逐秒交互图](docs/benchmarks/handy-012.html) · [一分钟实机对照](docs/benchmarks/handy-comparison.html) · [文件权限](docs/files-v2.md) · [组合操作](docs/combo-012.md) · [Mac 开发](#在-mac-上继续开发) · [源码构建](#从源码构建) · [许可证](#许可证)
 
 在 0.12 的 1080p 合成代码页中，固定光标，图标每秒变化 30 次，Windows 到 Android 模拟器的加密下行由 **55.98 降至 24.51 kB/s**。另一次混合测试中，小窗和全屏视频每秒确认 29.89 和 29.67 次，媒体流量约为 407 和 427 kB/s。这些是[特定负载下的实测值](docs/performance-012.md)，实际用量取决于内容、链路和设备。
 
@@ -171,7 +173,7 @@ $python = ".\.venv\Scripts\python.exe"
 .\scripts\package.ps1 -Python $python -WindowsOnly
 ```
 
-Windows 只生成 `dist\Handy-Windows-0.15.0-rc.19.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
+Windows 只生成 `dist\Handy-Windows-0.15.0-rc.20.zip` 及其解压目录。需要 Windows 离线语音时，先运行 `& $python .\scripts\prepare-voice.py --platform windows`，再为打包命令增加 `-Voice`。旧脚本 `package-handy-pc.py` 也会构建同一份 Windows 包，已有同版本产物时会停止，避免覆盖。
 
 </details>
 

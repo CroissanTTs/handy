@@ -16,7 +16,7 @@ from windows.pc_desktop import Desktop, configuration
 
 
 CONFLICTS = {
-    'host_locked': '解锁',
+    'host_locked': '暂时无法接入这台 Mac',
     'desktop_active': '正在使用',
     'desktop_paused': '后台',
     'controller_active': '键鼠',

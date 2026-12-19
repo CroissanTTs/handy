@@ -1,7 +1,7 @@
 ﻿param(
     [string]$Python = 'python',
     [ValidatePattern('^\d+\.\d+(\.\d+)?(-rc\.\d+)?$')]
-    [string]$Version = '0.15.0-rc.19',
+    [string]$Version = '0.15.0-rc.20',
     [switch]$SkipBuildWindows,
     [switch]$BuildAndroid,
     [switch]$WindowsOnly,

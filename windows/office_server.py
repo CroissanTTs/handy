@@ -21,7 +21,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from windows import (device_names, device_profiles, diagnostics, file_grants, file_transfer, mobile_clipboard,
+from windows import (desktop_release, device_names, device_profiles, diagnostics, file_grants, file_transfer, mobile_clipboard,
                      mobile_paste, mobile_sync, pc_pairing)
 from windows.office_delta import HEADER as TILE_HEADER, TileEncoder
 from windows.office_adaptive import AdaptiveEncoder, AdaptivePolicy
@@ -844,6 +844,14 @@ class _InputWorker:
             on_closed()
 
 
+async def _wait_claim_release(released):
+    # The input worker can outlive the listener. Posting wakeups to an IOCP
+    # loop concurrently with close() can access a closed handle on Windows.
+    # Only a second connection waiting for an old claim has a timer.
+    while not released.is_set():
+        await asyncio.sleep(.005)
+
+
 class OfficeReceiver:
     pc_split = True
     display_release_timeout = .4
@@ -879,6 +887,9 @@ class OfficeReceiver:
         self._active = False
         self._viewer = None
         self._viewer_release = None
+        self._release_desktop = None
+        self._release_transfers = 0
+        self._desktop_available = desktop_release.desktop_available
         self._collaborators = {}
         self._mobile_sessions = {}
         self._name_sessions = {}
@@ -1194,6 +1205,8 @@ class OfficeReceiver:
                 pass
 
     def pause_for_file_review(self):
+        if self._release_desktop is not None:
+            self._release_desktop.clear()
         for worker in self._control_workers:
             if not worker.closed.is_set() and not worker.failed.is_set():
                 worker.invalidate_input()
@@ -1207,10 +1220,97 @@ class OfficeReceiver:
         # Never evict or alter an active display. Only the previous worker can
         # signal release. Simultaneous arrivals must still claim the slot below.
         try:
-            await asyncio.wait_for(previous[2].wait(), timeout=self.display_release_timeout)
+            await asyncio.wait_for(_wait_claim_release(previous[2]), timeout=self.display_release_timeout)
         except asyncio.TimeoutError:
             pass
         return not (reader.at_eof() or reader.exception() is not None or writer.is_closing())
+
+    def _desktop_reason(self):
+        # The caller holds both the slot and pairing locks, on the host loop.
+        if not self.display_release_timeout or self.pc_pairs.temporary_guest:
+            return 'temporary_access'
+        if self.reviewing_files() or self.pc_pairs.reviews():
+            return 'approval_pending'
+        if self._release_transfers:
+            return 'transfer_active'
+        if len(self._collaborators) > 1:
+            return 'controller_active'
+        active = self._release_desktop
+        if active is None or active.view.claim is not self._viewer:
+            return 'desktop_transition'
+        return active.reason
+
+    def _desktop_conflict(self, lease, control):
+        # Only called for paired PC displays after the initial config. In
+        # particular a v4 input:false request can never receive an offer.
+        with pc_pairing.LOCK:
+            try:
+                lease.check(refresh=True)
+            except (OSError, ValueError):
+                return dict(type='error', code=-4)
+            reason = self._desktop_reason()
+            reply = dict(type='error', code=-3, reason=reason)
+            if control and reason in ('desktop_active', 'desktop_paused'):
+                offer = self._release_desktop.offer(lease, self._desktop_available)
+                if offer is not None:
+                    reply['release'] = offer
+            return reply
+
+    async def _request_release(self, public, token):
+        with self._claim_lock, pc_pairing.LOCK:
+            active = self._release_desktop
+            eligible = self._desktop_reason() in ('desktop_active', 'desktop_paused')
+            if active is None or not active.consume(public, token, self._desktop_available, eligible=eligible):
+                return dict(type='error', code=-4)
+        # The claim is not reusable until display restoration and release_all()
+        # finish. A lost reply or a timeout never grants permission to retry.
+        try:
+            await _timed(_wait_claim_release(active.released), 3.5)
+        except asyncio.TimeoutError:
+            return None
+        if not active.view.worker.failed.is_set():
+            return dict(type='desktop_released')
+
+    async def _terminal(self, writer, lock, message, retiring=()):
+        # Do not splice a notice into an unfinished media packet. Split input
+        # sends its own terminal notice even while a slow display is draining.
+        def last_packet():
+            for task in retiring:
+                task.cancel()
+        try:
+            await _timed(self._write(writer, lock, b'J', message, queued=last_packet), .8)
+            if retiring:
+                return True
+            writer.close()
+            await _timed(writer.wait_closed(), .2)
+        except (OSError, asyncio.TimeoutError):
+            pass
+
+    @staticmethod
+    async def _close_transport(writer, raw, tasks, notified):
+        for task in tasks:
+            task.cancel()
+        try:
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if notified:
+                # No input callbacks remain. A late pong must not reset TLS
+                # before the reader sees disconnect. The slot does not wait
+                # for this grace period, only for restoration and key release.
+                try:
+                    await _timed(writer.wait_closed(), .8)
+                except (OSError, asyncio.TimeoutError):
+                    pass
+        finally:
+            # Stopping the host can cancel even a connection already inside
+            # its cleanup. Always retire the actual TLS transport in that race.
+            if writer is not None:
+                writer.transport.abort()
+                try:
+                    await _timed(writer.wait_closed(), .2)
+                except (Exception, asyncio.CancelledError):
+                    pass
+            else:
+                raw.close()
 
     def _session_access(self, lease):
         return lease.access
@@ -1290,7 +1390,14 @@ class OfficeReceiver:
                      asyncio.create_task(split.resize_confirmations(
                          lambda msg: self._write(writer, lock, b'J', msg))),
                      asyncio.create_task(split.finished.wait())]
+            active = self._release_desktop
+            if active is not None and active.compatible and active.view is split.view:
+                tasks.append(asyncio.create_task(active.requested.wait()))
+            else:
+                active = None
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if active is not None and active.requested.is_set():
+                return await self._terminal(writer, lock, dict(type='disconnect'), tasks)
             for task in done:
                 task.result()
         finally:
@@ -1426,6 +1533,9 @@ class OfficeReceiver:
         view = None
         tasks = []
         claimed = False
+        active_desktop = None
+        notified = False
+        transfer = False
         mobile_session = split = split_control = None
         version3 = False
         closing = asyncio.Event()
@@ -1475,6 +1585,15 @@ class OfficeReceiver:
                     cert = pc_pairing.verify(auth, self._host_hash, nonce)
                 except Exception as exc:
                     raise _SessionError(-2, 'Invalid PC identity') from exc
+                if auth['codec'] == pc_pairing.DESKTOP_RELEASE:
+                    stage = 'desktop_release'
+                    if alpn is not None or self.pc_pairs.requires_invitation(auth['name']):
+                        reply = dict(type='error', code=-4)
+                    else:
+                        reply = await self._request_release(cert, auth['session'])
+                    if reply is not None:
+                        await self._terminal(writer, lock, reply)
+                    return
                 if auth['codec'] == 'pair':
                     address = writer.get_extra_info('peername')[0].removeprefix('::ffff:')
                     accepted = await self.pc_pairs.request(auth, address, reader)
@@ -1547,7 +1666,7 @@ class OfficeReceiver:
                 return
             if side:
                 stage = 'split_input'
-                await self._side_input(reader, writer, lock, cert, auth['session'])
+                notified = await self._side_input(reader, writer, lock, cert, auth['session'])
                 return
             if paste or edit:
                 if edit and auth['codec'] == 'mobile-sync-v1':
@@ -1571,6 +1690,7 @@ class OfficeReceiver:
                         if ticket is not None:
                             ticket.check(refresh=refresh)
                         if clipboard and (not access.clipboard or not viewer or
+                                          (self._release_desktop is not None and self._release_desktop.requested.is_set()) or
                                           self.pc_viewer is not viewer or viewer[0] != cert or not viewer[3]):
                             raise PermissionError()
                     except PermissionError as exc:
@@ -1626,6 +1746,10 @@ class OfficeReceiver:
                     operation = file_transfer.serve(self.data, reader, writer, receive, send, authorize,
                                                     check_active=check_active, codec=auth['codec'],
                                                     scope=ticket.scope, writable=ticket.writable)
+                transfer = True
+                self._release_transfers += 1
+                if self._release_desktop is not None:
+                    self._release_desktop.clear()
                 tasks = [loop.create_task(operation),
                          loop.create_task(self._revocation(cert, None, lambda: check_active(refresh=True), lease=lease))]
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -1680,25 +1804,39 @@ class OfficeReceiver:
                 if not access.control or not self.allow_remote_resize or split_control is False:
                     configuration['adapt'] = False
                     configuration.pop('display_target', None)
+            # The old Android PC parser accepts exactly type/code/reason and
+            # knows no disconnect. A signed label may only suppress this
+            # extension. It never establishes identity or confers authority.
+            release_capable = pc and auth['name'] != 'Handy Android'
+            conflict = None
             with self._claim_lock:
                 if self._active or (not version3 and self._collaborators):
                     raise _SessionError(-3, 'Office session already active')
-                if version3:
+                if (pc and version3 and self._viewer is not None and configuration['role'] == 'display'
+                        and configuration['display']):
+                    conflict = self._desktop_conflict(
+                        lease, release_capable and access.control and split_control is not False)
+                elif version3:
                     role = configuration['role']
                     if (role == 'display' and self._viewer is not None) or (role == 'controller' and
                             sum(value == 'controller' for value in self._collaborators.values()) >= 3):
                         raise _SessionError(-3, 'Office role already active')
                     self._collaborators[claim] = role
+                    if self._release_desktop is not None:
+                        self._release_desktop.clear()
                     if role == 'display':
                         self._viewer = claim
                         if owner is not None:
-                            self._viewer_release = (owner, loop, asyncio.Event())
+                            self._viewer_release = (owner, loop, threading.Event())
                         if pc:
                             self.pc_viewer = (cert, claim, writer.get_extra_info('peername')[0].removeprefix('::ffff:'),
                                               access.clipboard and split_control is not False)
                 else:
                     self._active = claim
-                claimed = True
+                claimed = conflict is None
+            if conflict is not None:
+                await self._terminal(writer, lock, conflict)
+                return
             self._log('session_authorized')
             self._log('startup_auth elapsed_ms='+str(max(0,int((time.monotonic()-connection_started)*1000))))
             self._log('codec_negotiated codec=' + (auth['codec'] if adaptive else 'png-tiles'))
@@ -1788,7 +1926,20 @@ class OfficeReceiver:
                          view.round_trip if view and not split_control else None, view.pause if view else None)))]
             if split is not None:
                 tasks.append(loop.create_task(_at('split_input', split.lifecycle())))
+            if version3 and not controller and self._viewer_release is not None:
+                active_desktop = self._release_desktop = desktop_release.Desktop(
+                    view, reader, closing, self._viewer_release[2], compatible=release_capable)
+                if release_capable:
+                    tasks.append(loop.create_task(active_desktop.requested.wait()))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if active_desktop is not None and active_desktop.requested.is_set():
+                notified = await self._terminal(writer, lock, dict(type='disconnect'), tasks)
+                if split is not None:
+                    try:
+                        await _timed(split.finished.wait(), 1.2)
+                    except asyncio.TimeoutError:
+                        pass
+                return
             for task in done:
                 task.result()
         except asyncio.CancelledError:
@@ -1827,6 +1978,11 @@ class OfficeReceiver:
                     pass
         finally:
             closing.set()
+            if transfer:
+                self._release_transfers -= 1
+            if active_desktop is not None and self._release_desktop is active_desktop:
+                active_desktop.clear()
+                self._release_desktop = None
             self._name_sessions.pop(claim, None)
             if split is not None:
                 self._split_sessions.pop(nonce, None)
@@ -1846,15 +2002,9 @@ class OfficeReceiver:
             if worker is not None:
                 worker.close()
             self._control_workers.discard(worker)
-            if view is not None:
-                try:
-                    await view.close()
-                except Exception as exc:
-                    self._log('display_restore_failed class=' + _error_class(exc))
+
             def release_claim():
-                # The worker can finish on another thread or while the listener
-                # shuts down. Only signal the event on its creating loop.
-                released = None
+                # This may run on the input thread after its event loop is gone.
                 with self._claim_lock:
                     if self._active is claim:
                         self._active = False
@@ -1862,29 +2012,25 @@ class OfficeReceiver:
                     if self._viewer is claim:
                         self._viewer = None
                         self._viewer_mode = None
-                        released, self._viewer_release = self._viewer_release, None
-                if released is not None:
-                    try:
-                        released[1].call_soon_threadsafe(released[2].set)
-                    except RuntimeError:
-                        pass  # The listener loop has already closed.
-            if worker is not None:
-                worker.close(release_claim)
-            elif claimed:
-                release_claim()
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            if claimed:
-                self._log('session_closed')
-            if writer is not None:
-                writer.transport.abort()
-                try:
-                    await _timed(writer.wait_closed(), .2)
-                except (Exception, asyncio.CancelledError):
-                    pass
-            else:
-                raw.close()
+                        if self._viewer_release is not None:
+                            self._viewer_release[2].set()
+                            self._viewer_release = None
+
+            try:
+                if view is not None:
+                    await view.close()
+            except Exception as exc:
+                self._log('display_restore_failed class=' + _error_class(exc))
+            finally:
+                # OfficeDisplayLease retains its own restore on cancellation.
+                # Do not strand the owner if stop arrived during that restore.
+                if worker is not None:
+                    worker.close(release_claim)
+                elif claimed:
+                    release_claim()
+                await self._close_transport(writer, raw, tasks, notified)
+                if claimed:
+                    self._log('session_closed')
 
     async def _inputs(self, reader, worker, ready, last_seen, encoder=None, view=None, *, side=False):
         from windows.office_input import validate_input
@@ -1960,6 +2106,9 @@ class OfficeReceiver:
                 if display_pause is not None and display_pause.blocked and not value['display']:
                     raise ProtocolError('Inactive desktop cannot switch to controller')
                 old = view.config
+                if (not value['display'] and self._release_desktop is not None
+                        and self._release_desktop.view is view):
+                    self._release_desktop.clear()
                 if worker is not None and any(old.get(k) != value.get(k) for k in ('width','height','display','adapt','display_target')):
                     worker.apply({'type':'stop'})
                 view.update(value)

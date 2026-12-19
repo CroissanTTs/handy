@@ -1,5 +1,6 @@
 """On-demand clipboard exchange during an approved desktop session."""
 import asyncio
+from contextvars import ContextVar
 import ctypes as c
 from html import escape
 from pathlib import Path
@@ -11,6 +12,10 @@ from windows import file_transfer as files
 from windows.mobile_paste import Paste, html_clipboard
 
 MAX_FILES = 16
+
+# Only the receiving worker inherits this guard via asyncio.to_thread. The
+# local controller's clipboard and writes from other sessions stay independent.
+_incoming_text_guard = ContextVar('incoming_pc_text_guard', default=None)
 
 
 def paths_from_drop(handle):
@@ -133,6 +138,7 @@ def _write_styled(value, check):
 
 def clipboard(value=None, *, text_guard=None):
     """CF_UNICODETEXT, CF_HDROP or a write-only mobile paste with optional HTML."""
+    incoming = _incoming_text_guard.get() if isinstance(value, str) else None
     u, k = c.WinDLL('user32', use_last_error=True), c.WinDLL('kernel32', use_last_error=True)
     for fn, args, result in (
         (u.CreateWindowExW, [c.c_uint, c.c_wchar_p, c.c_wchar_p, c.c_uint, c.c_int, c.c_int,
@@ -190,7 +196,7 @@ def clipboard(value=None, *, text_guard=None):
                 html = u.RegisterClipboardFormatW('HTML Format')
                 if html:
                     formats.insert(0, (html, value.html))
-            rich = _publish(u, k, formats)
+            rich = _publish(u, k, formats, strict_check=incoming)
             if isinstance(value, Paste):
                 return rich, u.GetClipboardSequenceNumber()
         finally:
@@ -268,13 +274,34 @@ async def serve(data, writer, receive, send, authorize, *, check_active=None, au
         else:
             raise ValueError()
         authorize()
-        await asyncio.to_thread(clipboard, value)
+        if isinstance(value, str) and authorize_styled is not None:
+            stopped = threading.Event()
+
+            def guard():
+                if stopped.is_set() or authorize_styled() is False or stopped.is_set():
+                    raise PermissionError()
+
+            guard()
+            snapshot = _incoming_text_guard.set(guard)
+            try:
+                await asyncio.to_thread(clipboard, value)
+                guard()
+            finally:
+                stopped.set()
+                _incoming_text_guard.reset(snapshot)
+        else:
+            await asyncio.to_thread(clipboard, value)
+            authorize()
         await send(dict(type='done'))
     except (OSError, ValueError, files.TransferError):
         await send(dict(type='error', code=-9))
 
 
 def exchange(peer, push, progress, copy=None, *, text_sequence=None):
+    def receipt(channel):
+        if channel.receive('done') != {'type': 'done'}:
+            raise ValueError('未收到有效剪贴板确认，未发送粘贴按键')
+
     def check():
         if peer.cancelled.is_set() or sequence() != text_sequence:
             raise ValueError('本机剪贴板已变化或操作已取消，请重新复制粘贴')
@@ -288,13 +315,17 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
             if automatic and not isinstance(value, str):
                 raise ValueError('快捷粘贴仅传文字，文件请使用「文件传输」')
             if isinstance(value, str):
+                if automatic:
+                    check()
                 channel.send(dict(type='text', text=text_value(value)))
-                channel.receive('done')
+                receipt(channel)
+                if automatic:
+                    check()
                 return
             else:
                 # File transfers have their own connections and may outlive the command timeout.
                 channel.send(dict(type='finish'))
-                channel.receive('done')
+                receipt(channel)
         else:
             channel.send(dict(type='copy' if copy else 'get'))
             if copy:
@@ -320,4 +351,4 @@ def exchange(peer, push, progress, copy=None, *, text_sequence=None):
     names = [peer.upload(path, progress) for path in value]
     with peer.connect('clipboard-v1') as channel:
         channel.send(dict(type='names', names=names))
-        channel.receive('done')
+        receipt(channel)

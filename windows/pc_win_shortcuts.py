@@ -1,9 +1,10 @@
-"""Forward Win, Win+Space and Win+Tab only for the focused Mac control surface.
+"""Route shell shortcuts only for the foreground remote control surface.
 
 Windows handles language switching before WM_KEYDOWN reaches the client. A
 foreground-only filter withholds the two logo keys from the shell. Space and
 Tab follow the same queue only as part of that chord. All text, IME, letters
-and other keys still go through the viewer's normal window procedure.
+and other keys still go through the viewer's normal window procedure. Alt
+also stays on that path. Only its Esc chord needs protection from task cycling.
 """
 from collections import deque
 import ctypes as c
@@ -11,7 +12,8 @@ from ctypes import wintypes as w
 
 
 _WIN = (91, 92)
-_SCAN = {91: 0x15b, 92: 0x15c, 32: 0x39, 9: 0x0f}
+_ESC = 27
+_SCAN = {91: 0x15b, 92: 0x15c, 32: 0x39, 9: 0x0f, _ESC: 0x01}
 
 
 class WinShortcuts:
@@ -20,6 +22,8 @@ class WinShortcuts:
         self.root, self.handles, self.key = root, handles, key
         self.allowed = allowed
         self.api = api
+        self.win_enabled = True
+        self.alt_escape = False
         self._hook = self._epoch = None
         self._held = set()
         self._delivered = {}
@@ -38,7 +42,7 @@ class WinShortcuts:
         try:
             if self.api is None:
                 self.api = _Windows(self.root, self.handles)
-            self._hook = self.api.install(lambda vk, down: self._offer(epoch, vk, down))
+            self._hook = self.api.install(lambda vk, down, alt=False: self._offer(epoch, vk, down, alt))
         except (OSError, AttributeError):
             self._hook = None
         return self.active
@@ -65,13 +69,19 @@ class WinShortcuts:
         return (self.active and not self.failed and (self.allowed is None or self.allowed())
                 and self.api.owns_focus(self.root, self.handles))
 
-    def _offer(self, epoch, vk, down):
+    def _offer(self, epoch, vk, down, alt):
         if epoch is not self._epoch or vk not in _SCAN or not self._focused():
+            return False
+        if vk == _ESC:
+            # Preserve the matching up even if Alt was released first.
+            if not self.alt_escape or (vk not in self._held and not alt):
+                return False
+        elif not self.win_enabled:
             return False
         if down:
             if vk in self._held:
                 return True  # A held Space must not keep toggling Spotlight.
-            if vk not in _WIN and self._held.isdisjoint(_WIN):
+            if vk != _ESC and vk not in _WIN and self._held.isdisjoint(_WIN):
                 return False
         elif vk not in self._held:
             return False
@@ -89,7 +99,7 @@ class WinShortcuts:
     def pending(self):
         return bool(self._pending)
 
-    def dispatch(self):
+    def dispatch(self, *, before_alt_down=False):
         # No PostMessage carrying shortcut data, and no nested Tk calls.
         # The normal viewer loop checks logical canvas focus first. Also
         # drain before WM_KEYDOWN so a letter cannot overtake Win-down.
@@ -98,12 +108,16 @@ class WinShortcuts:
                 self.failed = True
                 self._pending.clear()
                 return
+            # A fast physical chord can arrive before the ordinary Alt down
+            # has reached our HWND. Keep Esc behind its real, sided modifier.
+            if before_alt_down and self._pending[0][0] == _ESC:
+                return
             vk, down = self._pending.popleft()
             if down:
                 self._delivered[vk] = True
             else:
                 self._delivered.pop(vk, None)
-            self.key(vk, _SCAN[vk] << 16, down)
+            self.key(vk, (_SCAN[vk] << 16) | ((1 << 29) if vk == _ESC else 0), down)
 
 
 class _ThreadInfo(c.Structure):
@@ -150,8 +164,9 @@ class _Windows:
                     # KBDLLHOOKSTRUCT starts with three DWORDs. Ignore injected
                     # events and never translate or retain characters.
                     vk = w.DWORD.from_address(address).value
-                    if vk in _SCAN and not w.DWORD.from_address(address + 8).value & 0x12:
-                        if handler(vk, message in (0x100, 0x104)):
+                    if vk in _SCAN:
+                        flags = w.DWORD.from_address(address + 8).value
+                        if not flags & 0x12 and handler(vk, message in (0x100, 0x104), bool(flags & 0x20)):
                             return 1
             except Exception:
                 pass  # A callback failure must leave the keyboard local.

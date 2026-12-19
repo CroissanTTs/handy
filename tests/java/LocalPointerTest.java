@@ -33,6 +33,21 @@ public final class LocalPointerTest {
             Pointer p=new Pointer(); p.pointer.move(10,-5); p.pointer.button(1,true); p.pointer.button(1,false); p.pointer.scroll(30,0);
             p.expect("move 970 535","button 1 true","move 970 535","button 1 false","move 970 535","scroll 30 0");
         });
+        test("touch uses the indicated pixel for presses, live drags and scrolling",()-> {
+            Pointer p=new Pointer();
+            check(!p.pointer.target(-1,20)&&!p.pointer.target(0,1080),"reject letterbox and stale targets");
+            check(p.pointer.target(405,270),"valid contact");
+            p.expect();
+            p.pointer.button(1,true);
+            p.pointer.target(470,300);p.pointer.target(470,300);
+            p.pointer.button(1,false);
+            p.expect("move 405 270","button 1 true","move 470 300","move 470 300","button 1 false");
+            p.pointer.target(620,330);p.pointer.scroll(120,0);
+            p.expect("move 620 330","scroll 120 0");
+            p.pointer.setReady(false);
+            check(!p.pointer.target(8,10)&&p.pointer.getX()==620,"ignore detached input");
+            p.expect();
+        });
         test("held drag synchronizes movement and final release",()-> {
             Pointer p=new Pointer(); p.pointer.button(3,true); p.pointer.move(5,7); p.pointer.button(3,false); p.pointer.move(1,1);
             p.expect("move 960 540","button 3 true","move 965 547","move 965 547","button 3 false");

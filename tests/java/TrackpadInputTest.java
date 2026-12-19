@@ -38,6 +38,59 @@ public final class TrackpadInputTest {
     }
 
     public static void main(String[] args) {
+        test("a sustained eight-dp per second glide wins over a 180 ms hold and reverses exactly",()->{
+            for(int sign:new int[]{1,-1}) for(int hz:new int[]{15,30,60,120}){
+                Pad p=new Pad();p.input.setFullScreen(true);
+                p.input.begin(7,50,120,0);
+                int moved=0;
+                for(int tick=1;tick<=2*hz;tick++){
+                    long now=tick*1000L/hz;
+                    p.one(50,120+sign*8f*Math.min(tick,2*hz-tick)/hz,now);
+                    for(String event:p.events) {
+                        check(event.startsWith("move 0 "), "drift must not press a button: "+event);
+                        int next=Integer.parseInt(event.substring(7));
+                        check(Integer.signum(next)==(tick<=hz?sign:-sign),"reversed in the wrong direction");
+                        moved+=next;
+                    }
+                    p.events.clear();
+                    if(tick==hz)check(moved==16*sign,"subpixel slow movement lost");
+                }
+                check(!p.input.end(2010)&&moved==0,"swipe ended at the wrong point");
+                p.expect();
+            }
+        });
+        test("touch correction before lift stays a tap and cannot arm a delayed drag",()->{
+            Pad p=new Pad();p.input.setFullScreen(true);
+            p.input.begin(7,30,30,0);p.one(30,30.5f,50);p.one(30,29,101);p.one(30,29,145);
+            p.input.end(160);p.expect("button 1 true","button 1 false");
+            p.input.begin(7,50,50,300);p.one(50.5f,50,390);
+            p.input.move(new int[]{7},new float[]{52},new float[]{50},465,true);
+            p.input.end(465);p.expect("button 1 true","button 1 false");
+        });
+        test("direct touch places tap, drag, right click and wheel without synthetic relative deltas",()->{
+            Pad p=new Pad();p.input.setFullScreen(true);
+            p.input.setDirect((x,y)->{
+                if(x<0||y<0||x>=100||y>=100)return false;
+                p.events.add("at "+(int)x+" "+(int)y);
+                return true;
+            });
+            p.input.begin(7,30,35,0);p.one(31,36,40);p.input.end(120);
+            p.expect("at 30 35","button 1 true","button 1 false");
+            p.input.begin(7,10,10,500);p.one(17,10,520);p.one(50,21,600);
+            p.one(124,20,630);p.input.end(640);
+            p.expect("at 10 10","button 1 true","at 17 10","at 50 21","button 1 false");
+            p.input.begin(7,20,30,700);p.addSecond(20,30,60,50,730);p.one(21,31,760);p.input.end(780);
+            p.expect("at 40 40","button 3 true","button 3 false");
+            p.input.begin(7,20,20,800);p.addSecond(20,20,60,40,830);
+            p.two(20,44,60,64,870);p.two(20,24,60,44,900);p.input.end(920);
+            p.expect("at 40 30","scroll 120 0","scroll -120 0");
+            p.input.begin(7,20,35,1000);p.addSecond(20,35,60,35,1040);
+            p.two(10,35,70,35,1080);p.input.end(1100);p.expect();
+            check(p.zooms.size()==1,"direct pinch must still zoom only the local display");
+            p.input.begin(7,102,50,1200);p.input.end(1280);p.expect();
+            p.input.begin(7,30,30,1300);p.one(40,30,1380);p.input.setDirect(null);p.input.end(1440);
+            p.expect("at 30 30","button 1 true","at 40 30","button 1 false");
+        });
         test("full screen tap ignores small finger movement, another tap makes a double click", () -> {
             Pad p=new Pad(); p.input.setFullScreen(true);
             p.input.begin(7,50,60,0); p.one(51,59,70); p.input.end(80);

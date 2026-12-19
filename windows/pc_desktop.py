@@ -14,7 +14,7 @@ from windows.office_adaptive import VIDEO_HEADER
 from windows.office_delta import HEADER, COPY, PATCH, TILE, MAX_FRAME
 from windows.office_input import validate_input
 from windows.office_input_queue import LatestInputQueue
-from windows.pc_client import PeerError, ResumeBusy, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
+from windows.pc_client import DesktopEnded, PeerError, ResumeBusy, SessionBusy, StreamLost, StreamWake, STREAM_TIMEOUT
 from windows.pc_controls import fit
 from windows.pc_ime import caret_hint
 
@@ -130,6 +130,11 @@ class ReceiverFeatures:
         if self.platform == 'macos' or (self.fps_limit == 4 and not self.platform):
             return name == 'input'
         return name in ('input', 'files-v1', 'clipboard-v1', 'display-mode', 'reconfigure', 'h264')
+
+    @property
+    def viewport_modes(self):
+        return (self.platform == 'windows' and self.features is not None
+                and all(self.supports(key) for key in ('input', 'reconfigure', 'display-mode', 'viewport')))
 
 
 class Decoder:
@@ -442,6 +447,7 @@ class Desktop:
         self.text_detail = False
         self._lock = threading.RLock()
         self._geometry = None
+        self.display_result = None
         self._generation = 0
         self._held = {}
         self._repair_progress = None
@@ -493,7 +499,10 @@ class Desktop:
         if action == 'config':
             if not self.receiver.supports('reconfigure'):
                 return
-            event = self._configuration(event, self.receiver.supports('display-mode'))
+            can_resize = self.receiver.supports('display-mode')
+            if 'display_target' in event and not self.receiver.viewport_modes:
+                can_resize = False
+            event = self._configuration(event, can_resize)
         with self._lock:
             if self._suspended() and action not in ('pong', 'stop'):
                 return
@@ -808,6 +817,8 @@ class Desktop:
                 or min(w, h) < 1 or max(w, h) > 4096 or w * h > 8847360):
             raise PeerError('桌面尺寸无效')
         with self._lock:
+            reason = state.get('reason')
+            self.display_result = (w, h, reason if isinstance(reason, str) and len(reason) <= 32 else '')
             if not self._display_stage:
                 self._display_stage = True
                 self._request_pause_locked()
@@ -1074,6 +1085,8 @@ class Desktop:
         except (OSError, StreamLost):
             # shutdown can race a TLS write already inside the OS. Only a
             # local stop retires this class of error. Denials still propagate.
+            if isinstance(self._input_error, DesktopEnded):
+                raise self._input_error
             if not self._local_stop.is_set():
                 raise
         finally:

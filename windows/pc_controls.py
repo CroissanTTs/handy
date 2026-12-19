@@ -147,6 +147,12 @@ class Controls:
         return (any(k in self._pressed for k in km.CONTROL)
                 and any(k in self._pressed for k in (km.LEFT_ALT, km.RIGHT_ALT)))
 
+    def modified_escape(self):
+        # A custom binding can change the physical Alt key to another target
+        # or turn a different physical key into a modifier.
+        return any(src in km.MODIFIERS or km.canonical(code) in km.MODIFIERS
+                   for src, (code, _) in self._pressed.items())
+
     def clipboard_action(self, vk, params):
         if not self._pressed or 0 in self._pressed:
             return None
@@ -238,6 +244,7 @@ class Controls:
 
 class WindowMessages:
     """Subclass only our own HWNDs, on Tk's UI thread. Keep callbacks alive until detach."""
+    alt_escape = False
     def __init__(self, window, drop, canvas=None, key=None, commit=None):
         self._enabled = self.win_shortcuts = False
         self.shortcut_gate = self.release_keys = self.can_forward = None
@@ -274,7 +281,7 @@ class WindowMessages:
         def handle(hwnd, msg, wp, lp, ident, data):
             # Tk's FocusOut can arrive after Win32 has changed the foreground
             # window. Disarm before returning to the shell or a local dialog.
-            if self.win_shortcuts and self.enabled and (
+            if (self.win_shortcuts or self.alt_escape) and self.enabled and (
                     (msg == 0x0008 and wp not in self.handles) or  # WM_KILLFOCUS
                     (msg == 0x001c and not wp) or                  # WM_ACTIVATEAPP
                     (msg == 0x0082 and hwnd == self.root)):       # WM_NCDESTROY
@@ -318,7 +325,7 @@ class WindowMessages:
                         return 0
                 if msg in (0x100, 0x101, 0x104, 0x105):
                     if self.shortcut_gate is not None and self.shortcut_gate.pending:
-                        self.shortcut_gate.dispatch()
+                        self.shortcut_gate.dispatch(before_alt_down=wp in (18, 164, 165) and msg in (0x100, 0x104))
                     if self.enabled:
                         key(wp, lp, msg in (0x100, 0x104))
                     return 0
@@ -362,7 +369,7 @@ class WindowMessages:
             self.placement.restore()
 
     def _shortcuts_allowed(self):
-        return (self.enabled and self.win_shortcuts and
+        return (self.enabled and (self.win_shortcuts or self.alt_escape) and
                 (self.can_forward is None or self.can_forward()) and
                 (self.composition is None or self.composition.owner is None))
 
@@ -374,7 +381,9 @@ class WindowMessages:
     def enabled(self, value):
         self._enabled = bool(value)
         if self.shortcut_gate is not None:
-            if self._enabled and self.win_shortcuts:
+            if self._enabled and (self.win_shortcuts or self.alt_escape):
+                self.shortcut_gate.win_enabled = self.win_shortcuts
+                self.shortcut_gate.alt_escape = self.alt_escape
                 self.shortcut_gate.start()
             else:
                 self.shortcut_gate.stop()

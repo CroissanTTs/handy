@@ -390,7 +390,7 @@ public final class OfficeChannelsTest {
         Map<String,String> conflicts=Map.of(
                 "desktop_active","正在使用", "desktop_paused","后台", "controller_active","键鼠",
                 "approval_pending","核对", "temporary_access","临时", "transfer_active","文件",
-                "desktop_transition","释放", "host_locked","解锁", "unrecognized_peer_text","正忙");
+                "desktop_transition","释放", "host_locked","暂时无法接入这台 Mac", "unrecognized_peer_text","正忙");
         for(var conflict:conflicts.entrySet()) {
             Wire media=new Wire(host,109);
             try(Session s=new Session(pin,media)) {
@@ -424,7 +424,7 @@ public final class OfficeChannelsTest {
                 if(response.endsWith("-3}"))check(s.error==-3&&!"host_locked".equals(s.errorStage)
                         &&s.errorDetail.contains("正忙"),"Busy still has its own recovery");
                 if(response.endsWith("-3,\"reason\":\"host_locked\"}"))
-                    check(s.error==-3&&"host_locked".equals(s.errorStage)&&s.errorDetail.contains("解锁"),
+                    check(s.error==-3&&"host_locked".equals(s.errorStage)&&s.errorDetail.equals("暂时无法接入这台 Mac"),
                             "Mac ready lock must not look like a busy viewer or invalid protocol");
                 else check(!"host_locked".equals(s.errorStage)&&!s.errorDetail.contains("injected_value"),
                         "Ignore unrelated lock reasons and do not surface untrusted remote text");

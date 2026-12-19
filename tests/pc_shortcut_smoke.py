@@ -222,7 +222,7 @@ def session(scale=1, render=lambda *_: None):
             root.destroy()
 
 
-def native_arrows(*, keypad=False):
+def native_arrows(*, keypad=False, alt_escape=False):
     """Send messages only to our isolated synthetic window, never to the OS input queue."""
     import ctypes
     from tests.test_pc_physical_keys import canvas
@@ -278,6 +278,25 @@ def native_arrows(*, keypad=False):
                     messages += len(wire)
                     wire.clear()
                 assert messages == 188 and not view.controls.keys and view.events.empty()
+            if alt_escape:
+                # Send native messages only to our private, off-screen HWND.
+                # No hook installation or system key injection in this probe.
+                view.immersive = view.engaged = True
+                for alt, target in ((0x38, 0x138), (0x138, 0x1b8)):
+                    for alt_first in (False, True):
+                        sequence = [(18, alt, True), (27, 1, True)]
+                        ups = [(27, 1, False), (18, alt, False)]
+                        sequence += ups[::-1] if alt_first else ups
+                        held = False
+                        for vk, scan, down in sequence:
+                            param = 1 | (scan << 16) | (int(held) << 29) | (0 if down else 3 << 30)
+                            send(board.winfo_id(), 0x104 if down else 0x105, vk, param)
+                            if vk == 18:
+                                held = down
+                        assert wire == [(target if key == 18 else 0x101, down) for key, _, down in sequence]
+                        assert view.immersive and view.engaged and not view.controls.keys and view.events.empty()
+                        messages += len(wire)
+                        wire.clear()
             bridge.enabled = False
             return messages
         finally:

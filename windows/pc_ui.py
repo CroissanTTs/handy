@@ -14,7 +14,7 @@ from windows import file_transfer, pc_fingerprint, pc_pairing, visuals as v
 from windows.office_budget import ALLOWED_RATES
 from windows.pc_client import (FILE_PERMISSION, AccessRevoked, AuthorizationRequired, CertificateChanged,
                                FilePage, IdentityChanged, Location, Peer, PeerError, RemoteRejection, StreamLost, UploadUnconfirmed,
-                               address_of, discover, transient)
+                               SessionBusy, address_of, discover, transient)
 from windows.pc_desktop import Desktop, configuration
 from windows.pc_controls import WindowMessages
 from windows.host_ui import (TINT, DARK, FONT, INK as BG, LINE, MINT, PANEL as CARD, SOFT as MUTED,
@@ -432,6 +432,8 @@ class Job:
         self.retryable = False
         self.rejected = False
         self.authorization_required = False
+        self.desktop_offer = None
+        self.releasing = False
         self.access_changed = False
         self.changed = None
         self.resume = None
@@ -481,6 +483,7 @@ class Hub:
     clipboard_lock = threading.Lock()
     closed = False
     picture_address = None
+    busy_offer = busy_dialog = None
 
     @cached_property
     def viewers(self):
@@ -738,6 +741,10 @@ class Hub:
 
     def _clear_offer(self):
         self.renewal = self.changed = None
+        self.busy_offer = None
+        if self.busy_dialog is not None:
+            self.busy_dialog.destroy()
+            self.busy_dialog = None
         if hasattr(self, 'recover_button'):
             self.recover_button.pack_forget()
 
@@ -754,7 +761,8 @@ class Hub:
         if self.job and self.job.peer.address != target:
             self.cancel()
             self.note.set('已切换目标，原连接已取消')
-        elif (self.renewal and self.renewal.address != target) or (self.changed and self.changed[0] != target):
+        elif ((self.renewal and self.renewal.address != target) or (self.changed and self.changed[0] != target)
+              or (self.busy_offer and self.busy_offer.address != target)):
             self._clear_offer()
             self.note.set('已切换目标，请核对地址后连接')
         if hasattr(self, 'connect_button'):
@@ -773,6 +781,20 @@ class Hub:
         if job.changed:
             self.changed = (address, *job.changed)
             self.recover_button.configure(text='核对指纹')
+        elif (getattr(job, 'desktop_offer', None) is not None and self.mode == 'desktop'
+              and not job.resume and not self._has_transfer(address)):
+            offer = job.desktop_offer
+            if offer.address != address or offer.expires <= time.monotonic():
+                return
+            self.busy_offer = offer
+            self.recover_button.configure(text='处理占用')
+            self.note.set(job.error or '桌面正在使用，可选择保留或断开原连接')
+
+            def expire():
+                if not self.closed and self.busy_offer is offer:
+                    self._clear_offer()
+                    self.note.set('桌面状态可能已变化，请重新连接')
+            self.window.after(max(1, ceil((offer.expires - time.monotonic()) * 1000)), expire)
         elif (job.authorization_required and self.mode == 'desktop' and
               peer.phase == 'auth' and peer.fingerprint and peer.public_id and not peer.renewal):
             self.renewal = Renewal(address, peer.fingerprint, peer.public_id, dict(self.config))
@@ -792,6 +814,55 @@ class Hub:
             pc_fingerprint.show(self.window, *self.changed[1:])
         elif self.renewal:
             self.start('desktop', renewal=self.renewal)
+        elif self.busy_offer:
+            self._confirm_release(self.busy_offer)
+
+    def _confirm_release(self, offer):
+        if self.busy_dialog is not None:
+            self.busy_dialog.lift()
+            return
+        if self.busy_offer is not offer or not self._current_offer(offer):
+            self._clear_offer()
+            self.note.set('桌面状态已变化，请重新连接')
+            return
+        t = _theme(self.window)
+        box = self.busy_dialog = tk.Toplevel(self.window, bg=BG, padx=t.u(22), pady=t.u(18))
+        box.title('处理桌面占用  ·  Handy')
+        box.transient(self.window)
+        box.resizable(False, False)
+        t.label(box, '另一台设备正在使用桌面', 19, TEXT, bold=True, bg=BG).pack(anchor='w')
+        t.label(box, self.device_label(offer.address), 15, MINT, bg=BG,
+                wraplength=t.u(410)).pack(anchor='w', pady=t.u(9))
+        t.label(box, '断开会立即结束对方的远程操作。电脑上的应用会继续运行，原有配对保留。', 14,
+                MUTED, bg=BG, wraplength=t.u(410)).pack(anchor='w')
+        actions = row(box, (t.u(18), 0))
+
+        def keep():
+            if self.busy_offer is offer:
+                self._clear_offer()
+                self.note.set('已保留原桌面连接')
+
+        def choose(mode):
+            if self.busy_offer is offer:
+                self.start(mode, release=offer)
+
+        cancel = button(actions, '取消', keep)
+        button(actions, '断开并连接', lambda: choose('desktop'), True, side='right')
+        button(actions, '仅断开', lambda: choose('release'), side='right', style='Outline.TButton')
+        box.protocol('WM_DELETE_WINDOW', keep)
+        box.bind('<Escape>', lambda _: keep())
+        box.grab_set()
+        cancel.focus_set()
+
+    def _has_transfer(self, address):
+        # Extra file windows are keyed by window id, not by address.
+        return address in self.transfers or any(w.address == address for w in self.transfers.values())
+
+    def _current_offer(self, offer):
+        return (not self.closed and not self.job and self.busy_offer is offer
+                and self.selected() == offer.address and time.monotonic() < offer.expires
+                and offer.address not in self.viewers and offer.address not in self.retries
+                and not self._has_transfer(offer.address))
 
     def forget(self):
         from windows import device_directory, name_ui
@@ -919,10 +990,21 @@ class Hub:
         self.rate_box.state(state)
         self.adapt_box.state(state)
 
-    def start(self, mode, *, resume=None, renewal=None, control=True, temporary=False, file_address=None):
+    def start(self, mode, *, resume=None, renewal=None, control=True, temporary=False, file_address=None,
+              release=None):
         self.show_search_note = False
         if self.closed or self.job:
             return
+        if mode == 'release' and release is None:
+            return
+        if release is not None:
+            if self.busy_offer is not release:
+                return
+            if (not self._current_offer(release) or mode not in ('desktop', 'release') or temporary
+                    or file_address is not None or resume or renewal or not control):
+                self._clear_offer()
+                self.note.set('桌面状态已变化，请重新连接')
+                return
         try:
             if file_address is not None and mode != 'files':
                 raise PeerError('请选择对应的文件目标')
@@ -983,12 +1065,24 @@ class Hub:
         desk = self.desktop = Desktop(peer, ack_on_paint=True, device_hints=True) if mode == 'desktop' else None
         def operation(job):
             peer.on_stage = job.stage
-            if not resume:
+            if release is not None:
+                peer.release_desktop(release)
+                if mode == 'release':
+                    return
+                # Acknowledgement permits exactly one normal pinned attempt.
+                # Never fall through to pairing or request another release.
+                release.validate(peer)
+            elif not resume:
                 peer.prepare(job.report, mode == 'renew' or renewal is not None)
             if mode == 'desktop':
                 if getattr(peer, 'temporary', False) is True:
                     config['adapt'] = False
-                desk.run(config)
+                try:
+                    desk.run(config)
+                except SessionBusy as exc:
+                    if control and not (release or resume or renewal or temporary):
+                        job.desktop_offer = exc.desktop_offer(peer, config)
+                    raise
             elif mode == 'files':
                 return peer.places()
             elif getattr(peer, 'temporary', False) is True:
@@ -997,6 +1091,7 @@ class Hub:
         self.config = config
         self.job = Job(peer, operation)
         self.job.resume = resume
+        self.job.releasing = release is not None
         self.cancel_button.state(['!disabled'])
 
     def file_visit(self, address, visit):
@@ -1037,6 +1132,7 @@ class Hub:
     def cancel(self):
         self._clear_offer()
         if self.job:
+            releasing = getattr(self.job, 'releasing', False) is True
             if self.desktop is not None:
                 self.cancel_retry(self.job.peer.address)
                 self.desktop.cancel()
@@ -1044,7 +1140,7 @@ class Hub:
                 self.job.peer.cancel()
             self.job = self.desktop = None
             self._display_controls(True)
-            self.note.set('已取消连接')
+            self.note.set('已停止等待，请重新连接确认原桌面状态' if releasing else '已取消连接')
             self.cancel_button.state(['disabled'])
         elif self.retries and self.selected() in self.retries:
             address = self.selected()
@@ -1073,10 +1169,11 @@ class Hub:
                 self._display_controls(True)
                 self.refresh()
                 self.cancel_button.state(['disabled'])
-                self.note.set(job.error or '已完成')
+                self.note.set(job.error or ('已断开原桌面' if self.mode == 'release' else '已完成'))
                 if job.resume and job.retryable:
                     self.reconnect(job.resume, reason=job.error)
-                elif job.error and (job.authorization_required or job.changed):
+                elif job.error and (job.authorization_required or job.changed
+                                    or getattr(job, 'desktop_offer', None)):
                     self._offer(job)
                 guest = getattr(job.peer, 'temporary', False) is True
                 if guest and (job.error or self.mode != 'files'):

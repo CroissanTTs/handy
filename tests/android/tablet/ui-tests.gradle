@@ -1,0 +1,21 @@
+// Optional isolated Android UI tests. From the prepared android/ checkout run
+// gradle --offline --init-script ../tests/android/tablet/ui-tests.gradle :app:testNonRootDebugUnitTest --tests com.limelight.control.TabletUiTest
+// Gradle and the Robolectric API 34 runtime must already be cached locally.
+gradle.beforeProject { p ->
+    if (p.path != ':app') return
+    p.pluginManager.withPlugin('com.android.application') {
+        def root = p.rootProject.projectDir.parentFile
+        p.android.sourceSets.test.java.srcDir(new File(root, 'tests/android/tablet'))
+        p.android.testOptions.unitTests.includeAndroidResources = true
+        p.dependencies.add('testImplementation', 'junit:junit:4.13.2')
+        p.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.14.1')
+        p.tasks.withType(Test).configureEach {
+            maxHeapSize = '2100m'
+            systemProperty 'robolectric.dependency.repo.url', new File(System.getProperty('user.home'), '.m2/repository').toURI().toString()
+            if (p.hasProperty('handyTabletRender')) {
+                systemProperty 'handyTabletFrames', new File(root, '.cache/tablet69').toString()
+            }
+            testLogging { exceptionFormat 'full'; events 'passed', 'failed' }
+        }
+    }
+}

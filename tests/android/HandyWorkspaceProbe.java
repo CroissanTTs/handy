@@ -184,6 +184,33 @@ final class HandyWorkspaceProbe {
         measure();
     }
 
+    private void tabletList() throws Exception {
+        if((Boolean)HandyAppProbe.get(root,"tallTablet")) {
+            check((Boolean)call(root,"backToDevices"),"tablet-back");
+            measure();
+            check(find(root,"连接桌面")==null,"tablet-no-implicit-details");
+        }
+    }
+    private void verifyTabletFiles() throws Exception {
+        int before=actions.size();
+        check(find(root,"文件传输")==null,"tablet-no-global-files");
+        View old=find(root,"浏览 MacBook Pro 的文件");
+        tabletList();
+        check(find(root,"选择 MacBook Pro，在线").isSelected(),"tablet-selection-retained");
+        click("选择 工作室主机，在线");
+        check(old!=null&&old.performClick()&&actions.size()==before,"tablet-old-target");
+        click("浏览 工作室主机 的文件");
+        check("files".equals(actions.get(before))&&"station-0".equals(destinations.get(before)),"tablet-first-target");
+        tabletList();
+        click("选择 随身笔记本，在线");
+        click("浏览 随身笔记本 的文件");
+        check("files".equals(actions.get(before+1))&&"station-2".equals(destinations.get(before+1)),"tablet-second-target");
+        noAddresses(root);
+        render("files");
+        tabletList();
+        click("选择 MacBook Pro，在线");
+        output.putInt("fileActions",actions.size()-before);
+    }
     private void verifyFileTargets() throws Exception {
         int before=actions.size();
         click("浏览 工作室主机 的文件");
@@ -289,6 +316,7 @@ final class HandyWorkspaceProbe {
                 new Class<?>[]{Context.class,X509Certificate.class,String.class,String.class},
                 context,new Token(35),"192.0.2.233","192.0.2.233");
         check(label.startsWith("电脑 · "),"saved-peer-safe-name");
+        tabletList();
         click("选择 "+label+"，已配对");
         check(find(root,"连接桌面")!=null&&find(root,"浏览 "+label+" 的文件")!=null,"saved-peer");
         noAddresses(root);
@@ -412,16 +440,19 @@ final class HandyWorkspaceProbe {
     private void verify() throws Exception {
         measure();render("home");
         check(find(root,"添加电脑")!=null,"add");
+        boolean tablet=(Boolean)HandyAppProbe.get(root,"tablet");
+        boolean portrait=(Boolean)HandyAppProbe.get(root,"tallTablet");
         click("选择 MacBook Pro，在线");
         check(actions.isEmpty(),"no-implicit-session");
-        check(find(root,"选择 MacBook Pro，在线").isSelected(),"highlight-after-repeat");
+        if(!portrait)check(find(root,"选择 MacBook Pro，在线").isSelected(),"highlight-after-repeat");
         check(find(root,"连接桌面")!=null,"desktop");
-        click("连接桌面");click("鼠标");click("浏览 MacBook Pro 的文件");
-        check(actions.equals(java.util.Arrays.asList("desktop","mouse","files")),"destinations");
+        click("连接桌面");click(tablet?"仅键鼠":"鼠标");click("浏览 MacBook Pro 的文件");
+        check(actions.equals(java.util.Arrays.asList("desktop",tablet?"controller":"mouse","files")),"destinations");
         check(destinations.equals(java.util.Collections.nCopies(3,"station-1")),"selected-uuid");
         output.putInt("actions",actions.size());
-        verifyFileTargets();
+        if(tablet)verifyTabletFiles();else verifyFileTargets();
         verifyUpdates();
+        tabletList();
         click("快捷操作");render("shortcuts");
         click("设置");render("settings");
         profiles();

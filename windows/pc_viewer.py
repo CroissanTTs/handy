@@ -17,6 +17,24 @@ from windows import visuals as v
 
 EXIT_IMMERSIVE = object()
 
+# Explicit host choices shared with Apple 69. Window/responsive UI changes
+# never become a display request. A host may accept another supported size.
+DISPLAY_PRESETS = (('原始分辨率', None), ('1280 × 720', (1280, 720)), ('1600 × 900', (1600, 900)),
+                   ('1440 × 1080  ·  4:3', (1440, 1080)), ('1920 × 1080', (1920, 1080)))
+DISPLAY_REASONS = {'nearest_mode': '就近匹配', 'user_changed': '电脑已本地调整',
+                   'exact_rejected': '未支持所选分辨率', 'no_matching_mode': '无匹配分辨率',
+                   'display_failed': '分辨率切换失败', 'display_unavailable': '电脑无法切换分辨率'}
+
+
+def resolution_status(config, result, frame_size):
+    if result and result[:2] == frame_size:
+        reason = DISPLAY_REASONS.get(result[2])
+        if reason:
+            return '  ·  ' + reason
+    if config.get('adapt') and frame_size != (config.get('width'), config.get('height')):
+        return '  ·  未切到所选分辨率'
+    return ''
+
 
 def clipboard_default(features, resume=None):
     # Older receivers may assume v3 support without advertising a grant.
@@ -161,6 +179,7 @@ class Viewer:
     chrome_height = 0
     focus_tip = focus_timer = None
     win_option = None
+    resolution = None
     _minimized = False
     _epoch = 0
     _return_generation = None
@@ -223,6 +242,7 @@ class Viewer:
         self.text_detail = tk.BooleanVar(self.window, features.platform == 'macos')
         self.desktop.set_text_detail(self.text_detail.get())
         self.adapt = tk.BooleanVar(self.window, config['adapt'] and features.supports('display-mode'))
+        self.initial_adapt = self.adapt.get()
         self.mode = tk.StringVar(self.window, config['strategy'])
         self.rate = tk.IntVar(self.window, config['rate_kbps'])
         self.info = tk.StringVar(self.window)
@@ -257,7 +277,16 @@ class Viewer:
             for rate in ALLOWED_RATES:
                 picture.add_radiobutton(label=f'{rate} kbps', value=rate, variable=self.rate, command=self.configure)
             picture.add_separator()
-            if features.supports('display-mode'):
+            if features.viewport_modes and self.interactive and not self.temporary:
+                modes = tk.Menu(picture, tearoff=False, font=('Segoe UI', 10))
+                picture.add_cascade(label='临时桌面分辨率', menu=modes)
+                self.resolution = tk.IntVar(self.window, 4 if self.adapt.get() else 0)
+                for i, (label, _) in enumerate(DISPLAY_PRESETS):
+                    modes.add_radiobutton(label=label, value=i, variable=self.resolution,
+                                          command=self.choose_resolution)
+                modes.add_separator()
+                modes.add_command(label='断开后恢复，保留电脑本地改动', state='disabled')
+            elif features.supports('display-mode') and self.interactive and not self.temporary:
                 picture.add_checkbutton(label='远端临时切到 1920 × 1080', variable=self.adapt, command=self.configure)
         else:
             picture.add_command(label=f'已请求 {self.rate.get()} kbps，修改需重新连接', state='disabled')
@@ -292,7 +321,10 @@ class Viewer:
         clip.add_separator()
         if target != 'macos' or features.supports('clipboard-copy-v1'):
             clip.add_command(label='复制远端选中内容到本机', command=lambda: self.exchange(False, copy=True))
-        clip.add_command(label='发送并粘贴到远端', command=lambda: self.exchange(True, True))
+        if features.features is not None and features.supports('clipboard-v1') and not self.temporary:
+            clip.add_command(label='粘贴本机文字', command=self.paste_local_text)
+        clip.add_command(label='远端粘贴', command=lambda: self.chord((self.controls.shortcut_modifier, 86)))
+        clip.add_command(label='发送并粘贴到远端（含文件）', command=lambda: self.exchange(True, True))
         clip.add_command(label='本机复制内容 → 远端剪贴板', command=lambda: self.exchange(True))
         clip.add_command(label='远端复制内容 → 本机剪贴板', command=lambda: self.exchange(False))
         clip.add_separator()
@@ -308,6 +340,7 @@ class Viewer:
             clip.master.configure(state='disabled')
         elif not features.supports('clipboard-v1'):
             clip.delete(0, 'end')
+            clip.add_command(label='远端粘贴', command=lambda: self.chord((self.controls.shortcut_modifier, 86)))
             clip.add_command(label='对端未开放剪贴板', state='disabled')
             clip.add_command(label='请在被控端允许后重新连接', state='disabled')
         if not (features.supports('files-v1') or features.supports('files-v2')):
@@ -384,12 +417,13 @@ class Viewer:
         self.native = WindowMessages(self.window, current(self.events.put), self.canvas,
                                      current(self.key), current(self.commit))
         self.native.release_keys = current(self.release)
+        self.native.alt_escape = self.interactive
         if self.win_option is not None:
             self.native.win_shortcuts = self.win_option.get()
-            self.native.can_forward = current(
-                lambda: self.interactive and self.engaged and not self.resume_wait and self.frame is not None
-                and self.clip_job is None and not self.job.done.is_set() and not self.job.peer.cancelled.is_set()
-                and not self.desktop.legacy_wait and not self.desktop.waiting_for_frame)
+        self.native.can_forward = current(
+            lambda: self.interactive and self.engaged and not self.resume_wait and self.frame is not None
+            and self.clip_job is None and not self.job.done.is_set() and not self.job.peer.cancelled.is_set()
+            and not self.desktop.legacy_wait and not self.desktop.waiting_for_frame)
 
     def unmapped(self, event):
         if (event.widget is not self.window or self.closed or not self.foreground
@@ -455,6 +489,9 @@ class Viewer:
 
     def reconnect_plan(self, attempts=0):
         config = dict(self.config)
+        # A new session negotiates its own features before an explicit choice.
+        if config.pop('display_target', None) is not None:
+            config.update(width=1920, height=1080, adapt=False)
         if not self.interactive:
             config.update(input=False, adapt=False)
         return Reconnect(self.address, self.job.peer.fingerprint, config,
@@ -583,6 +620,8 @@ class Viewer:
 
     def escape_immersive(self, event=None):
         if self.immersive and self.foreground and not self.closed:
+            if event is not None and (getattr(event, 'state', 0) & 0x2000d or self.controls.modified_escape()):
+                return 'break'  # Tk fallback, including Windows' Alt state bit.
             self.fullscreen()
             return 'break'
 
@@ -617,6 +656,24 @@ class Viewer:
         if self.immersive:
             self.show_focus_tip()
 
+    def choose_resolution(self):
+        index = self.resolution.get()
+        if (not self.foreground or not self.current() or self.desktop.waiting_for_frame
+                or self.temporary or not self.interactive or not self.desktop.receiver.viewport_modes
+                or not 0 <= index < len(DISPLAY_PRESETS)):
+            previous = (self.config['width'], self.config['height']) if self.config['adapt'] else None
+            self.resolution.set(next((i for i, (_, size) in enumerate(DISPLAY_PRESETS) if size == previous), 0))
+            return
+        size = DISPLAY_PRESETS[index][1]
+        self.adapt.set(size is not None)
+        self.config['width'], self.config['height'] = size or (1920, 1080)
+        if size is not None:
+            self.config['display_target'] = 'viewport'
+        else:
+            self.config.pop('display_target', None)
+        self.cancel_clip()
+        self.configure()
+
     def configure(self):
         if not self.foreground or not self.current() or self.desktop.waiting_for_frame:
             return
@@ -627,10 +684,12 @@ class Viewer:
         self.config.update(strategy=self.mode.get(), video=self.mode.get() != 'office' and
                            self.desktop.receiver.supports('h264'),
                            adapt=self.adapt.get(), rate_kbps=self.rate.get())
-        self.hub.picture_settings[self.address] = self.rate.get(), self.adapt.get()
+        # Do not turn a temporary 4:3 selection into the old 1080p preference.
+        default_adapt = self.adapt.get() if self.resolution is None else getattr(self, 'initial_adapt', False)
+        self.hub.picture_settings[self.address] = self.rate.get(), default_adapt
         if self.hub.selected() == self.address and not self.hub.job:
             self.hub.rate.set(self.rate.get())
-            self.hub.adapt.set(self.adapt.get())
+            self.hub.adapt.set(default_adapt)
         self.desktop.send(dict(self.config))
         self.canvas.focus_set()
         self.route()
@@ -778,7 +837,9 @@ class Viewer:
         self.focused()
 
     def dispatch_win_shortcuts(self):
-        if self.win_option is None or self.native.shortcut_gate is None:
+        if self.win_option is None and getattr(self.native, 'alt_escape', False) is not True:
+            return
+        if self.native.shortcut_gate is None:
             return
         gate = self.native.shortcut_gate
         if gate.pending:
@@ -815,8 +876,10 @@ class Viewer:
             return
         if vk in pc_keymap.SYSTEM and self.win_option is not None and not self.native.win_shortcuts:
             return
-        if self.immersive and vk == 27:
-            if down and not params & (1 << 30):
+        if self.immersive and vk == 27 and down and not self.win_next and not self.controls.modified_escape():
+            # A missed Alt down (e.g. focus was changing) must never turn
+            # WM_SYSKEYDOWN / an auto-repeat into a standalone local Escape.
+            if not params & ((1 << 29) | (1 << 30)):
                 self.release()
                 self.engaged = False
                 self.events.put(EXIT_IMMERSIVE)
@@ -856,6 +919,15 @@ class Viewer:
             self.clipboard_shortcut(codes[1])
         else:
             self.chord(codes)
+
+    def paste_local_text(self):
+        # An explicit transfer is independent of the automatic shortcut setting.
+        features = self.desktop.receiver
+        if (self.temporary or features.features is None or not features.supports('clipboard-v1')
+                or not self.foreground or not self.current() or not self.interactive
+                or self.resume_wait or self.desktop.waiting_for_frame or self.clip_job):
+            return
+        self.exchange(True, paste=True, text_sequence=pc_clipboard.sequence())
 
     def clipboard_shortcut(self, action):
         if (not self.cross_keys or not self.foreground or not self.current() or not self.interactive
@@ -1180,7 +1252,7 @@ class Viewer:
         if self.frame and time.monotonic() - self.last_status > .5:
             status = self.desktop.status
             width, height = self.frame[1].size
-            detail = '  ·  未切到 1080p' if self.adapt.get() and (width,height) != (1920,1080) else ''
+            detail = resolution_status(self.config, self.desktop.display_result, (width, height))
             if self.desktop.receiver.platform == 'macos' and time.monotonic() - self.connected_at < 8:
                 detail += '  ·  画面 › 专注全屏'
             if self.tab_bar is not None and not self.pause_supported:

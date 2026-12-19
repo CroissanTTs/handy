@@ -119,6 +119,17 @@ def test_focus_overlay_preserves_drag_until_release_and_blocks_canvas_under_tool
     assert not view.desktop._take_commands()
 
 
+def test_immersive_tk_escape_binding_only_exits_for_unmodified_escape(tmp_path):
+    _, view, _ = pair_of_windows(tmp_path)
+    view.immersive = view.full = True
+    view.fullscreen = Mock()
+    for state in (0x20000, 0x8, 0x1, 0x4, 0x20004):
+        assert view.escape_immersive(SimpleNamespace(state=state)) == 'break'
+    view.fullscreen.assert_not_called()
+    assert view.escape_immersive(SimpleNamespace(state=0)) == 'break'
+    view.fullscreen.assert_called_once()
+
+
 def test_native_avc_preview_stays_on_fast_path_when_detail_is_enabled():
     from contextlib import closing
     from windows.office_adaptive import VIDEO_HEADER

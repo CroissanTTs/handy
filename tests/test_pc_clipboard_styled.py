@@ -68,11 +68,13 @@ def memory(monkeypatch):
     state.desktop = Desktop(user, kernel, sleep=lambda _:None)
     board = mobile_clipboard.Clipboard(state.desktop)
     monkeypatch.setattr(mobile_clipboard, '_local', lambda:board)
-    monkeypatch.setattr(pc_clipboard, 'clipboard', Mock(side_effect=AssertionError('legacy fallback')))
+    state.write_text = pc_clipboard.clipboard
+    legacy = Mock(side_effect=AssertionError('legacy fallback'))
+    monkeypatch.setattr(pc_clipboard, 'clipboard', legacy)
     yield state
     assert not state.pending
     assert not user.GetClipboardData.called and not user.GetForegroundWindow.called
-    assert not user.SendMessageTimeoutW.called and not pc_clipboard.clipboard.called
+    assert not user.SendMessageTimeoutW.called and not legacy.called
 
 
 def channel(service, peer):
@@ -155,7 +157,44 @@ def test_revoke_while_old_owner_handles_empty_clipboard_stops_all_new_content(me
     assert not memory.user.SetClipboardData.called and not memory.data
 
 
-def test_cancelled_task_does_not_write_after_native_lock_becomes_available(memory):
+def fake_text_publisher(memory, monkeypatch):
+    # Keep the real text writer and its context propagation, replacing every OS handle.
+    def library(name, **kwargs):
+        return {'user32': memory.user, 'kernel32': memory.kernel}[name]
+    monkeypatch.setattr(pc_clipboard, 'c', SimpleNamespace(**{**vars(c), 'WinDLL': library}))
+    monkeypatch.setattr(pc_clipboard, 'clipboard', memory.write_text)
+
+
+@pytest.mark.parametrize('revoke', [True, False])
+def test_plain_text_checks_same_viewer_after_empty_and_before_receipt(memory, monkeypatch, revoke):
+    fake_text_publisher(memory, monkeypatch)
+    replies = []
+
+    async def receive_note():
+        return dict(type='text', text='文字 🖱\n下一行')
+
+    async def send_note(value):
+        replies.append(value)
+
+    async def run():
+        await pc_clipboard.serve(None, None, receive_note, send_note, lambda: None,
+                                 authorize_styled=lambda: not revoke or memory.number == 10)
+        assert pc_clipboard._incoming_text_guard.get() is None
+
+    asyncio.run(run())
+    assert not memory.pending
+    if revoke:
+        assert not memory.user.SetClipboardData.called and not memory.data
+        assert replies == [dict(type='clipboard'), dict(type='error', code=-9)]
+    else:
+        assert memory.data == {13: '文字 🖱\n下一行\0'.encode('utf-16-le')}
+        assert replies == [dict(type='clipboard'), dict(type='done')]
+
+
+@pytest.mark.parametrize('plain', [False, True])
+def test_cancelled_task_does_not_write_after_native_lock_becomes_available(memory, monkeypatch, plain):
+    if plain:
+        fake_text_publisher(memory, monkeypatch)
     waiting, resume = threading.Event(), threading.Event()
     replies = []
     def wait_for_clipboard(_):
@@ -164,7 +203,7 @@ def test_cancelled_task_does_not_write_after_native_lock_becomes_available(memor
         return 1
     memory.user.OpenClipboard.side_effect = wait_for_clipboard
     async def receive_note():
-        return MESSAGE
+        return dict(type='text', text='typing') if plain else MESSAGE
     async def send_note(value):
         replies.append(value)
     async def run():

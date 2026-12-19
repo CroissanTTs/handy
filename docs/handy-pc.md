@@ -1,4 +1,6 @@
-# Handy Windows 0.15.0 RC 9 的电脑连接
+# Handy Windows 的电脑连接
+
+[Windows RC 20 和 Android RC 9](release-0.15.0-rc.20.md)增加已配对设备的桌面交接、粘贴本机文字和临时分辨率选择。Windows 控制画面里只有单独按 Esc 才退出全屏。Alt + Esc 按键位设置发往目标电脑。
 
 运行 `Handy.exe`。如果正在使用其他版本，先在[切换确认](release-0.15.0-rc.18.md)里决定是否切换。默认「关闭旧版并打开新版」，按 Esc 可保留当前连接。再次打开同一版本会唤回原窗口。
 

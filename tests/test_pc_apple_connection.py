@@ -29,7 +29,7 @@ def test_locked_mac_is_not_an_occupied_display_or_a_retry(service, monkeypatch):
         error = caught.value
         assert not isinstance(error, pc_client.SessionBusy)
         assert not pc_client.transient(error)
-        assert pc_ui.connection_error(error, 'auth') == 'Mac 已锁定，请在 Mac 解锁后重试'
+        assert pc_ui.connection_error(error, 'auth') == '暂时无法接入这台 Mac'
         assert viewer.frames.empty() and not host.pc_pairs.reviews()
         # This synthetic Windows host acquires a slot before delivering the
         # scripted Mac response. Wait for its asynchronous finally to finish.

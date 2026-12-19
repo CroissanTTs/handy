@@ -22,6 +22,8 @@ docs/collaboration/windows-apple-spaces.md
 patches/apple-63-control-arrows.patch
 patches/apple-64-launch-handoff.patch
 patches/apple-64-keyboard-104.patch
+patches/apple-69-control-parity.patch
+docs/collaboration/windows-apple-rc20.md
 docs/collaboration/windows-apple-rc9.md
 docs/collaboration/windows-bonjour.md
 docs/collaboration/windows-cadence-015.md
@@ -54,6 +56,7 @@ docs/handy-design/assets/brand/wordmark-ivory.svg
 docs/handy-design/assets/brand/windows/Handy.ico
 docs/handy-design/assets/brand/windows/Handy-tray-dark.ico
 docs/handy-design/assets/brand/windows/Handy-tray-light.ico
+docs/protocol/desktop-release-v1.md
 docs/protocol/device-hints.md
 docs/hotfix-0.1.1.md
 docs/hotfix-0.1.2.md
@@ -104,6 +107,8 @@ docs/release-0.15.0-rc.15.md
 docs/release-0.15.0-rc.16.md
 docs/release-0.15.0-rc.17.md
 docs/release-0.15.0-rc.18.md
+docs/release-0.15.0-rc.19.md
+docs/release-0.15.0-rc.20.md
 docs/release-0.2.0.md
 docs/release-0.3.0.md
 docs/release-0.3.1.md
@@ -161,6 +166,8 @@ scripts/test.ps1
 scripts/train-detail.py
 scripts/voice.lock.json
 tests/HandyNetworkTest.cs
+tests/android/tablet/TabletUiTest.java
+tests/android/tablet/ui-tests.gradle
 tests/android/HandyAppProbe.java
 tests/android/HandyFileProbe.java
 tests/android/HandyFileProvider.java
@@ -214,6 +221,7 @@ tests/java/OfficeFrameOrderTest.java
 tests/java/OfficeFrameTest.java
 tests/java/OfficeInputQueueTest.java
 tests/java/OfficePacketReaderTest.java
+tests/java/OfficeReleaseUiTest.java
 tests/java/OfficeStatusTest.java
 tests/java/OfficeTitlesTest.java
 tests/java/OfficeVideoFrameTest.java
@@ -221,6 +229,9 @@ tests/java/OfficeVideoLifecycleTest.java
 tests/java/OfficeVideoSurfaceTest.java
 tests/java/OfficeVoiceTest.java
 tests/java/OutputReceiptsTest.java.in
+tests/java/PcConfirmedPasteTest.java
+tests/java/PcDesktopReleaseTest.java
+tests/java/PcResolutionTest.java
 tests/java/PairingCompletionTest.java
 tests/java/PcIdentityTest.java
 tests/java/QrDecodeTest.java
@@ -281,9 +292,13 @@ tests/test_android_key_buttons.py
 tests/test_android_mobile_clipboard.py
 tests/test_android_mobile_sync.py
 tests/test_android_output_receipts.py
+tests/test_android_paste_confirmed.py
 tests/test_android_pc.py
+tests/test_android_release.py
+tests/test_android_resolution.py
 tests/test_android_voice_cancel.py
 tests/test_apple15_handoff.py
+tests/test_apple69_display.py
 tests/test_apple_discovery.py
 tests/test_apple_display_pause.py
 tests/test_approval_interop.py
@@ -433,6 +448,7 @@ windows/__init__.py
 windows/approval.py
 windows/bonjour.py
 windows/codec_check.py
+windows/desktop_release.py
 windows/diagnostics.py
 windows/file_access.py
 windows/file_grants.py
@@ -522,6 +538,8 @@ tests/name_ui_smoke.py
 tests/test_android_device_names.py
 tests/test_device_directory.py
 tests/test_device_name_vectors.py
+tests/test_desktop_release_client.py
+tests/test_desktop_release_host.py
 tests/test_device_names.py
 tests/test_gui_handover.py
 tests/test_instance.py

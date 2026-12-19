@@ -233,6 +233,15 @@ public final class OfficeDesktopLifecycleTest {
                     // 1280x720 at 340dpi, after system insets and the compact toolbar.
                     DesktopViewport crop=new DesktopViewport();
                     crop.resize(1280,448,1920,1080);
+                    check(crop.pixelAt(0,224)==-1&&crop.pixelAt(1279,224)==-1&&crop.pixelAt(Float.NaN,0)==-1,
+                            "letterbox and invalid contacts do not control an edge");
+                    for(int[] size:new int[][]{{1280,448},{1280,251},{760,461},{800,1220},{1366,1024}}) {
+                        crop.resize(size[0],size[1],1920,1080);
+                        for(int[] p:new int[][]{{0,0},{1,1},{417,311},{1267,512},{1919,1079}})
+                            check(crop.pixelAt(crop.screenX(p[0]+.5f),crop.screenY(p[1]+.5f))==((p[1]<<16)|p[0]),
+                                    "touch targets the same pixel after keyboard and orientation resize");
+                    }
+                    crop.resize(1280,448,1920,1080);
                     float x=crop.screenX(1080),y=crop.screenY(540);
                     crop.beginPinch();
                     crop.pinch(x,y,x,y+32,1.5f);
@@ -241,6 +250,8 @@ public final class OfficeDesktopLifecycleTest {
                     crop.pinch(x,y,x+19,y,1);
                     near(crop.screenX(1080),x+19);near(crop.screenY(540),y);
                     near(crop.factor(),2);
+                    check(crop.pixelAt(crop.screenX(1080.5f),crop.screenY(540.5f))==((540<<16)|1080),
+                            "touch must invert the zoom and pan transformation");
                     crop.beginPinch();
                     crop.pinch(x+19,y,x+19,y,.75f);
                     near(crop.screenX(960),640);near(crop.screenX(1080),714.6667f);

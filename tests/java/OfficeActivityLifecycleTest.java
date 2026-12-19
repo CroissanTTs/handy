@@ -100,14 +100,15 @@ public final class OfficeActivityLifecycleTest {
             package android.app;
             public class AlertDialog implements android.content.DialogInterface {
                 public static android.content.DialogInterface.OnClickListener selection;
-                public static android.content.DialogInterface.OnClickListener positive;
+                public static android.content.DialogInterface.OnClickListener positive,neutral,negative;
                 public static int selected;
                 public static void choose(int n){selection.onClick(new AlertDialog(),n);}
                 public void show(){}public void dismiss(){}
                 public static class Builder {
                     public Builder(Activity a){}public Builder setTitle(String t){return this;}public Builder setMessage(String t){return this;}
                     public Builder setPositiveButton(String t,android.content.DialogInterface.OnClickListener l){positive=l;return this;}
-                    public Builder setNegativeButton(String t,android.content.DialogInterface.OnClickListener l){return this;}
+                    public Builder setNegativeButton(String t,android.content.DialogInterface.OnClickListener l){negative=l;return this;}
+                    public Builder setNeutralButton(String t,android.content.DialogInterface.OnClickListener l){neutral=l;return this;}
                     public Builder setSingleChoiceItems(String[] t,int n,android.content.DialogInterface.OnClickListener l){selected=n;selection=l;return this;}
                     public Builder setOnCancelListener(android.content.DialogInterface.OnCancelListener l){return this;}
                     public AlertDialog create(){return new AlertDialog();}public AlertDialog show(){return create();}
@@ -180,6 +181,23 @@ public final class OfficeActivityLifecycleTest {
                 }
             }
             """);
+        sources.put("com/limelight/control/DesktopRelease.java","""
+            package com.limelight.control;
+            final class DesktopRelease {
+                enum Result { RELEASED, STALE, IDENTITY, UNCONFIRMED }
+                interface Binding {void verify() throws Exception;}
+                volatile Result outcome=Result.RELEASED;
+                volatile int calls;
+                boolean cancelled;
+                boolean available(){return !cancelled&&calls==0;}
+                long remainingMs(){return 55000;}
+                void cancel(){cancelled=true;}
+                Result request(Binding verifier){
+                    try{verifier.verify();}catch(Exception error){throw new AssertionError(error);}
+                    calls++;return outcome;
+                }
+            }
+            """);
         sources.put("com/limelight/control/OfficeConnection.java","""
             package com.limelight.control;
             public class OfficeConnection implements RemoteInput {
@@ -206,7 +224,21 @@ public final class OfficeActivityLifecycleTest {
                 boolean pc,pcInput=true,pcFiles=true;
                 public PcProof boundProof;
                 public void setPcPeer(PcProof proof){pc=true;split=false;boundProof=proof;}
+                boolean manualDesktop,ended;
+                DesktopRelease release;
+                void setSavedPcPeer(PcProof proof,boolean manual){setPcPeer(proof);manualDesktop=manual;}
+                boolean remoteEnded(){return ended;}
+                DesktopRelease takeDesktopRelease(){DesktopRelease v=release;release=null;return v;}
                 public boolean canReconfigure(){return !pc&&version2;}
+                boolean resolution;
+                int requestW,requestH,resolutionCalls;
+                boolean canChangeResolution(){return pc&&pcWindows&&resolution&&canUseInput()&&!controllerOnly;}
+                boolean requestResolution(int w,int h){
+                    if(!canChangeResolution()||w==requestW&&h==requestH)return false;
+                    requestW=w;requestH=h;resolutionCalls++;return true;
+                }
+                int requestWidth(){return requestW;}
+                int requestHeight(){return requestH;}
                 boolean pcWindows;
                 public boolean isMacPeer(){return pc&&!pcWindows;}
                 boolean pcVideoNegotiated(){return pc&&split;}
@@ -335,6 +367,7 @@ public final class OfficeActivityLifecycleTest {
                 public ConnectionScreen(android.app.Activity a,String name,String mode,Runnable retry,Runnable back){super(a);this.retry=retry;this.back=back;}
                 public void begin(){phase="connect";stage=null;code=null;retryEnabled=false;setVisibility(VISIBLE);}
                 public void progress(String title,String message){phase=title;}
+                public void showNotice(String title,String message){begin();retryEnabled=true;progress(title,message);}
                 public void showFailure(String stage,int code,String message,boolean connected,boolean retryable){this.stage=stage;this.code=code;retryEnabled=retryable;setVisibility(VISIBLE);}
                 public void hide(){setVisibility(GONE);}
             }
@@ -381,11 +414,19 @@ public final class OfficeActivityLifecycleTest {
             """);
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean requesting,paused;public boolean isRequestingVoicePermission(){return requesting;}public void onHostFocus(){}public boolean onPermissionsResult(int id,String[] names,int[] values){requesting=false;return true;}public void pause(){paused=true;}public void resume(){paused=false;}public void close(){}"));
         sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("public void close()","public boolean hidden,mac;public void setMacPeer(boolean v){mac=v;}public void setHidden(boolean h){hidden=h;}public void close()"));
+        sources.compute("com/limelight/control/OfficeToolbar.java",(key,s)->s.replace("public void enter()","void afterDialog(android.widget.Button button){}public void enter()"));
+        sources.compute("android/content/res/Configuration.java",(key,s)->s.replace("public int orientation=2;","public int orientation=2; public static int smallestScreenWidthDp;"));
+        sources.compute("android/content/pm/ActivityInfo.java",(key,s)->s.replace("public static final int SCREEN_ORIENTATION_PORTRAIT","public static final int SCREEN_ORIENTATION_USER=2,SCREEN_ORIENTATION_PORTRAIT"));
+        sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s.replace("boolean fullMouse(){return true;}",
+                "TrackpadInput.Direct direct;boolean browse;void desktopMode(Runnable choose,boolean b,TrackpadInput.Direct d){direct=d;browse=b;}void reserveKeyboard(int bottom,int end){}boolean fullMouse(){return !browse;}"));
+        sources.compute("com/limelight/control/ControlPanel.java",(key,s)->s.replace("EditorListener l,OfficeConnection connection)","EditorListener l,OfficeConnection connection,OfficeConnection localPaste)"));
+        sources.compute("com/limelight/control/OfficeDesktopView.java",(key,s)->s.replace("public void fitToScreen(){}",
+                "final DesktopViewport viewport=new DesktopViewport(); DesktopViewport viewport(){return viewport;}public void fitToScreen(){}"));
         sources.compute("android/content/SharedPreferences.java",(key,s)->s
                 .replace("public int getInt(String k,int d){return d;}","public static int cursorSize=-1;public int getInt(String k,int d){return \"desktop_cursor_size\".equals(k)&&cursorSize>=0?cursorSize:d;}")
                 .replace("public Editor putInt(String k,int v){return this;}","public Editor putInt(String k,int v){if(\"desktop_cursor_size\".equals(k))cursorSize=v;return this;}")
-                .replace("public static String resolution;", "public static String resolution; public static Boolean hover; public boolean getBoolean(String k,boolean d){return hover==null?d:hover;}")
-                .replace("public void apply()", "public Editor putBoolean(String k,boolean v){hover=v;return this;}public void apply()"));
+                .replace("public static String resolution;", "public static String resolution; public static Boolean hover; static java.util.Map<String,Boolean> flags=new java.util.HashMap<>(); public boolean getBoolean(String k,boolean d){return k.equals(\"desktop_hover\")?(hover==null?d:hover):flags.getOrDefault(k,d);}")
+                .replace("public void apply()", "public Editor putBoolean(String k,boolean v){if(k.equals(\"desktop_hover\"))hover=v;else flags.put(k,v);return this;}public void apply()"));
         sources.compute("com/limelight/control/OfficeCursorOverlay.java",(key,s)->s
                 .replace("void reading(android.view.View layer,boolean enabled)", "int size=-1;int pointerSize(){return size;}void setPointerSize(int value){size=value;}void setVideoLayer(android.view.View layer){}void reading(boolean enabled)"));
         sources.compute("com/limelight/control/SessionOverlay.java",(key,s)->s
@@ -868,7 +909,9 @@ public final class OfficeActivityLifecycleTest {
                     overlay.input.sendMouseMove((short)26,(short)4);
                     android.os.SystemClock.now+=1800;
                     report.invoke(a,s,800,400,18,22,true,true);
+                    set(s,"remoteCursor",true);
                     report.invoke(a,s,800,400,31,32,true,true);
+                    set(s,"remoteCursor",false);
                     check(controlled.getX()==57 && controlled.getY()==36 && c.inputs.size()==5,
                             "lagging video must not rewind the pointer between swipes");
                     overlay.input.sendMouseButtonDown((byte)3);overlay.input.sendMouseButtonUp((byte)3);
@@ -894,7 +937,7 @@ public final class OfficeActivityLifecycleTest {
                     android.app.AlertDialog.choose(0);
                     check(localCursor.size==0&&android.content.SharedPreferences.cursorSize==0,"small size applied and saved");
                     check(controlled.getX()==10&&controlled.getY()==20&&c.inputs.size()==9,"appearance cannot change remote input");
-                    call(a,"showPointerSettings");android.app.AlertDialog.choose(1);
+                    call(a,"showPointerSettings");android.app.AlertDialog.choose(2);
                     check(!((LocalPointer)get(a,"pointer")).isHover() && !android.content.SharedPreferences.hover,"user may select and save local-only motion");
                     c.inputs.clear();overlay.input.sendMouseMove((short)8,(short)2);
                     check(c.inputs.isEmpty(),"explicit local motion must not send OS motion");
@@ -966,7 +1009,7 @@ public final class OfficeActivityLifecycleTest {
                     reader(()->events.onFrame(heldRemote));Handler.drain();png.paint();
                     OfficeStatus localStatus=new OfficeStatus();localStatus.remoteCursor=false;events.onStatus(localStatus);events.onStatus(new OfficeStatus());Handler.drain();
                     check(lp.getX()==75,"late ownership status must not overwrite an active local gesture");overlay.gesture=false;
-                    call(a,"showPointerSettings");android.app.AlertDialog.choose(1);
+                    call(a,"showPointerSettings");android.app.AlertDialog.choose(2);
                     check(lp.isHover() && android.content.SharedPreferences.hover,"restore real-time motion and save the setting");
                     c.version2=false;int inputCount=c.inputs.size();overlay.input.sendMouseMove((short)2,(short)3);
                     check(c.inputs.size()==inputCount+1&&c.inputs.get(inputCount).equals("relative"),"v1 fallback must retain relative input without move_abs");
@@ -1052,6 +1095,72 @@ public final class OfficeActivityLifecycleTest {
                     delayedEvents.onInputReady();Handler.drain();
                     check(!delayedPanel.ready,"late side-channel events after pause cannot re-enable controls");
             """, """
+                    // PC desktop display requests are explicit and scoped to one authorized connection.
+                    {
+                        OfficeActivity tablet=new OfficeActivity();set(tablet,"root",new android.widget.FrameLayout(tablet));set(tablet,"resumed",true);
+                        set(tablet,"pcClient","d".repeat(64));
+                        android.content.res.Configuration.smallestScreenWidthDp=768;
+                        Object active=ctor.newInstance(tablet,"pc.invalid",pin);set(tablet,"session",active);build.invoke(tablet,active);
+                        OfficeConnection link=(OfficeConnection)get(active,"connection");link.pcWindows=true;
+                        OfficeConnection.Listener target=(OfficeConnection.Listener)active;
+                        target.onReady(800,400);target.onState(800,400,true,false,"disabled");Handler.drain();
+                        OfficeDesktopView view=(OfficeDesktopView)get(tablet,"desktop");
+                        reader(()->target.onFrame(new OfficeFrame(1,true,true)));Handler.drain();view.paint();
+                        SessionOverlay pad=(SessionOverlay)get(tablet,"overlay");
+                        check(link.resolutionCalls==0&&tablet.tabletControl(),"tablet starts with the actual computer size");
+                        for(int guard=0;guard<5;guard++){
+                            link.resolution=guard!=0;link.pcWindows=guard!=1;link.pcInput=guard!=2;
+                            set(tablet,"temporaryRoute",guard==3);set(tablet,"displayOnly",guard==4);
+                            android.app.AlertDialog.selection=null;call(tablet,"showResolution");
+                            check(android.app.AlertDialog.selection==null,"unsupported display request "+guard);
+                        }
+                        set(tablet,"displayOnly",false);
+                        int[][] modes={{1280,720},{1600,900},{1440,1080},{1920,1080},{0,0}};
+                        for(int n=0;n<modes.length;n++){
+                            call(tablet,"showResolution");
+                            check(android.app.AlertDialog.selected==n,"selected size should track active request");
+                            android.app.AlertDialog.choose((n+1)%5);
+                            check(link.requestW==modes[n][0]&&link.requestH==modes[n][1]&&link.resolutionCalls==n+1&&
+                                  !tablet.tabletControl(),"wait for actual dimensions after each explicit request");
+                            tablet.onConfigurationChanged(new android.content.res.Configuration());
+                            check(link.resolutionCalls==n+1,"rotation must never request another resolution");
+                            target.onState(800,400,true,n==0,n==0?"nearest_mode":n==1?"exact_rejected":n==2?"user_changed":"disabled");
+                            Handler.drain();
+                            check(!tablet.tabletControl()&&pad.info.contains("800 × 400"),"state is actual, input still waits for paint");
+                            if(n==0)check(pad.info.contains("就近匹配"),"near match must be visible");
+                            if(n==1)check(pad.info.contains("未接受"),"refusal must be visible");
+                            if(n==2)check(pad.info.contains("本地调整"),"respect local changes");
+                            final int seq=n+2;
+                            reader(()->target.onFrame(new OfficeFrame(seq,true,true)));Handler.drain();view.paint();
+                            check(tablet.tabletControl(),"new image restores the keyboard and mouse");
+                        }
+                        view.viewport.resize(800,400,800,400);
+                        LocalPointer point=(LocalPointer)get(tablet,"pointer");
+                        boolean startHover=point.isHover();
+                        if(startHover){tablet.showPointerSettings();android.app.AlertDialog.choose(2);}
+                        int actualX=(Integer)get(tablet,"remotePointerX");
+                        int actualY=(Integer)get(tablet,"remotePointerY");
+                        int countBefore=link.inputs.size();
+                        pad.input.sendMouseMove((short)15,(short)9);
+                        check(point.getX()==actualX+15&&link.inputs.size()==countBefore,
+                                "relative mouse movement stays local when hover is disabled");
+                        tablet.showPointerSettings();android.app.AlertDialog.choose(1);
+                        check(point.getX()==actualX&&point.getY()==actualY&&link.inputs.size()==countBefore,
+                                "switching to contact mode forgets the unsent relative point without moving the host");
+                        check(pad.direct!=null&&!pad.browse&&pad.direct.target(411,190),"direct mode targets visible desktop");
+                        check(((LocalPointer)get(tablet,"pointer")).getX()==411,"touch x must be the indicated pixel");
+                        tablet.showPointerSettings();android.app.AlertDialog.choose(2);
+                        check(!((OfficeCursorOverlay)get(tablet,"cursor")).shown,"hide direct cursor");
+                        tablet.showPointerSettings();android.app.AlertDialog.choose(0);
+                        check(pad.direct==null&&((OfficeCursorOverlay)get(tablet,"cursor")).shown,"independent mouse visibility");
+                        tablet.showPointerSettings();android.app.AlertDialog.choose(1);
+                        check(!((OfficeCursorOverlay)get(tablet,"cursor")).shown,"touch visibility remains independent");
+                        tablet.showPointerSettings();android.app.AlertDialog.choose(2);
+                        tablet.showPointerSettings();android.app.AlertDialog.choose(0);
+                        if(startHover){tablet.showPointerSettings();android.app.AlertDialog.choose(2);}
+                        tablet.onPause();
+                        android.content.res.Configuration.smallestScreenWidthDp=0;
+                    }
                     for(boolean videoPolicy:new boolean[]{true,false}) {
                         OfficeActivity win=new OfficeActivity();set(win,"root",new android.widget.FrameLayout(win));set(win,"resumed",true);
                         set(win,"pcClient","d".repeat(64));
@@ -1381,8 +1490,10 @@ public final class OfficeActivityLifecycleTest {
         arguments.addAll(java.util.List.of("-encoding","UTF-8","-d",classes.toString()));
         Path source=Path.of("android/app/src/main/java/com/limelight/control");
         for(String name:new String[]{"OfficeActivity.java","OfficeSessions.java","SpatialVideoLayer.java","LearnedVideoShader.java","LocalPointer.java","RemoteInput.java","TiltPointer.java","TiltSensor.java",
-                "VoiceInput.java","PanelInput.java","Macro.java"}) arguments.add(source.resolve(name).toString());
+                "VoiceInput.java","PanelInput.java","Macro.java","TrackpadInput.java","DesktopViewport.java"}) arguments.add(source.resolve(name).toString());
         arguments.add("tests/java/OfficeVoiceTest.java");
+        arguments.add(source.resolve("DesktopReleaseDialog.java").toString());
+        arguments.add("tests/java/OfficeReleaseUiTest.java");
         for(Map.Entry<String,String> entry:sources.entrySet()) {
             Path file=scratch.resolve(entry.getKey());Files.createDirectories(file.getParent());Files.writeString(file,entry.getValue());arguments.add(file.toString());
         }
@@ -1393,6 +1504,7 @@ public final class OfficeActivityLifecycleTest {
                 try {
                     loader.loadClass("com.limelight.control.ActivityAssertions").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
                     loader.loadClass("com.limelight.control.OfficeVoiceTest").getMethod("run").invoke(null);
+                    loader.loadClass("com.limelight.control.OfficeReleaseUiTest").getMethod("run",java.security.cert.X509Certificate.class).invoke(null,OfficePacketReaderTest.fixtureCertificate());
                 }
                 catch(java.lang.reflect.InvocationTargetException e){if(e.getCause() instanceof Error)throw (Error)e.getCause();throw new RuntimeException(e.getCause());}
             }

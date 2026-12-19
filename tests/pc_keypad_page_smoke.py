@@ -69,6 +69,10 @@ def run(channel):
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('request', lambda r: outside.append(r.resource_type) if r.url != HTML.as_uri() else None)
             page.goto(HTML.as_uri())
+            assert page.locator('#mac').get_attribute('aria-pressed') == 'true'
+            page.goto(HTML.as_uri() + '#windows')
+            page.reload()
+            assert page.locator('#win').get_attribute('aria-pressed') == 'true'
             for target in ('mac', 'win'):
                 verify(page, target)
             for scheme in ('dark', 'light'):

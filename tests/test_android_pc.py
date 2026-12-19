@@ -61,12 +61,14 @@ def java(tmp_path_factory):
             }
         }''', encoding='utf8')
     production = ['OfficeChannel', 'OfficeConnection', 'ChineseUi', 'OfficeInputQueue', 'OfficeFrame', 'OfficeFrameOrder',
-                  'OfficeVideoFrame', 'OfficeStatus', 'RemoteInput', 'FileTransfer', 'MobileSyncLink']
+                  'OfficeVideoFrame', 'OfficeStatus', 'RemoteInput', 'FileTransfer', 'MobileSyncLink',
+                  'DesktopRelease', 'ConfirmedPaste']
     subprocess.run([JDK/'javac.exe', '-encoding', 'UTF-8', '-cp', BC, '-d', classes,
                     source/'OfficeAuth.java', source/'OfficePacketReader.java', source/'HostAddress.java', source/'PcIdentity.java',
                     *(source/(name+'.java') for name in production), system, platform,
                     source.parent/'nvstream/input/KeyboardPacket.java', source.parent/'nvstream/http/LimelightCryptoProvider.java',
                     source/'PcPairing.java', context, atomic, 'tests/java/PcIdentityTest.java',
+                    'tests/java/PcDesktopReleaseTest.java', 'tests/java/PcConfirmedPasteTest.java',
                     'tests/java/OfficeMobileHintsTest.java'],
                    check=True, timeout=30)
     return str(classes) + os.pathsep + str(BC)
@@ -84,7 +86,7 @@ def host(directory, name):
 
 
 def verify_desktop(server, tls, fingerprint, public, controller, split=False, rejected_tls=None, hints=False,
-                   expected_name='Handy Android'):
+                   expected_name='Handy Android v2'):
     raw, _ = server.accept()
     raw.settimeout(8)
     with tls.wrap_socket(raw, server_side=True) as peer, ExitStack() as connections:
@@ -136,7 +138,7 @@ def verify_desktop(server, tls, fingerprint, public, controller, split=False, re
             send(controls, dict(type='hello', host=fingerprint, nonce=fresh))
             tag, proof = receive(controls)
             assert tag==b'J' and proof['codec']=='input-v1' and proof['session']==nonce
-            assert proof['name']==expected_name
+            assert proof['name']==('Handy Android' if expected_name=='Handy Android v2' else expected_name)
             assert pc_pairing.verify(proof, fingerprint, fresh)==public
             send(controls, dict(type='input_ready'))
             stamp = '331551AF-3127-4C11-831A-A30C983602AE'

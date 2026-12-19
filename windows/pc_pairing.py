@@ -19,7 +19,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 LOCK = threading.RLock()
-CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1', 'device-name-v1')
+DESKTOP_RELEASE = 'desktop-release-v1'
+CHANNELS = ('pair', 'adaptive-v3', 'adaptive-v4', 'input-v1', 'files-v1', 'files-v2', 'clipboard-v1', 'device-name-v1',
+            DESKTOP_RELEASE)
 PC_SPLIT_ALPN = 'handy-pc-v4'
 PC_TILES_ALPN = 'handy-pc-tiles-v1'
 WINDOWS_NAME_PREFIX = 'Handy Windows - '
@@ -103,7 +105,7 @@ def challenge(host, nonce, codec, name, *, session=None):
             or codec not in CHANNELS or not re.fullmatch(r'[\w. -]{1,63}', name) or not name.strip()):
         raise ValueError('无效的电脑身份')
     fields = ['LRPC1', host, nonce, codec, name]
-    if codec == 'input-v1':
+    if codec in ('input-v1', DESKTOP_RELEASE):
         if not isinstance(session, str) or not re.fullmatch('[A-Za-z0-9_-]{43}', session):
             raise ValueError('缺少有效的画面连接标识')
         fields.append(session)
@@ -132,7 +134,7 @@ def proof(key, host, nonce, codec, *, session=None, name=None):
 
 def verify(auth, host, nonce):
     fields = {'type', 'key', 'name', 'signature', 'codec'}
-    if auth.get('codec') == 'input-v1':
+    if auth.get('codec') in ('input-v1', DESKTOP_RELEASE):
         fields.add('session')
     if (set(auth) != fields or auth['type'] != 'pc_auth'
             or not re.fullmatch('[0-9a-f]{64}', auth['key']) or not re.fullmatch('[0-9a-f]{128}', auth['signature'])):

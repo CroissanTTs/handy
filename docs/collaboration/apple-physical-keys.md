@@ -1,13 +1,15 @@
 # Windows 与 Mac 之间的实体键
 
-## Windows RC 19 和 Apple 构建 64–67
+## Windows RC 19–20 和 Apple 构建 68–69
 
 Windows 和原 Apple 键表共有 82 个位置。Windows RC 19 为标准 104 键新增 22 个对应位置。[完整表](../protocol/pc-physical-keys-v2.json)保持[旧表](../protocol/pc-physical-keys-v1.json)的含义，另外覆盖 15 个数字区字符、Num Lock、Caps Lock、Insert、菜单、Print Screen、Scroll Lock 和 Pause。数字区 Enter 是原有位置。
 
-| 方向 | 当前能验证什么 | 还缺什么 |
+| 方向 | 当前支持 | 验证条件 |
 | --- | --- | --- |
-| Windows → Mac | 旧 Mac 可收兼容数字、小数点、四则运算和独立数字区回车。在 Windows 按过 Num Lock 之后松开仍保持最初的位置。 | 完整数字区直通和额外 7 键要求 Mac 在已授权桌面声明 `keyboard-104-v1`。 |
-| Mac → Windows | Windows 接收器已用模拟输入核对 104 个位置的按下与松开。Mac 本地组词允许直接提交文本。 | Mac 需合入扩展发送端，测试位置时请启用「持续按键直通」，控制 Windows 时在 Windows 上开启 Num Lock。 |
+| Windows → Mac | 构建 68 起的已授权桌面可声明 `keyboard-104-v1`。64–67 仍可收兼容数字、小数点、四则运算和独立数字区回车。 | 在被控 Mac 打开验键页。切换 Num Lock 后松开按键应保持按下时的位置。 |
+| Mac → Windows | Windows 接收器已用模拟输入核对 104 个位置的按下与松开。Mac 本地组词允许直接提交文本。 | 在 Mac 启用「持续按键直通」，在 Windows 打开 Num Lock 和[被控 Windows 验键页](keyboard-104-check.html#windows)。 |
+
+Windows RC 20 将单独的 Esc 与带修饰键的 Esc 分开处理。全屏且画面获得输入焦点时，前者退出全屏，后者依照远端键位设置处理。默认左右 Alt 对应左右 Option。远端系统仍可能留用组合键。
 
 ### 不涉及真实文件的检查方法
 
@@ -18,9 +20,9 @@ Windows 和原 Apple 键表共有 82 个位置。Windows RC 19 为标准 104 键
 
 ### Apple 端对接
 
-使用 `codex/windows` 分支最新的 [W-043 补丁](../../patches/apple-64-keyboard-104.patch)，含 Swift 源码、测试和完整键表。Mac 66 起已有 W-041 输入法插入点和 W-042 启动检查。当前补丁保留 `ime-caret-v1`，请勿重复套用 W-042。已经手工合入 104 键的分支只需对照差异。Windows RC 19 的可执行文件不需要因这次补丁调整而替换。
+[Apple 构建 68](https://github.com/CroissanTTs/handy/commit/f3ce689) 已合入 W-043。构建 69 与 Windows 的完整键位表一致，不需要重复应用[历史补丁](../../patches/apple-64-keyboard-104.patch)。双方已分别做过合成测试，真实键盘和本机保留组合键需要在两端再次确认。
 
-在 Apple 分支先用 `git apply --check` 检查，合入后执行 `swift test --package-path ipad` 和 `scripts/check-mac-entry.sh`，再做 Xcode 构建与机主在场的双向确认。两端保留仅查看、临时授权、后台、撤权、旧桌面与分离通道的限制。Windows 侧可以用 `python tests/pc_keypad_page_smoke.py --channel msedge` 或 `--channel chrome` 做独立的 Playwright 页面检查，测试不接入真实会话。
+Apple 端可执行 `swift test --package-path ipad` 和 `scripts/check-mac-entry.sh`，再做 Xcode 构建与机主在场的双向确认。两端保留仅查看、临时授权、后台、撤权、旧桌面与分离通道的限制。Windows 侧可以用 `python tests/pc_keypad_page_smoke.py --channel msedge` 或 `--channel chrome` 做独立的 Playwright 页面检查，测试不接入真实会话。
 
 ## 历史基线 · Windows RC 9 与 Apple 57 的实体键
 

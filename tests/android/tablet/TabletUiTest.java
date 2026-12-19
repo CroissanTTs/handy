@@ -1,0 +1,428 @@
+package com.limelight.control;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.net.Uri;
+import android.os.PersistableBundle;
+import android.view.ContextThemeWrapper;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.PairingManager;
+import com.limelight.ui.HandyUi;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.math.BigInteger;
+import java.security.Principal;
+import java.security.PublicKey;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.Assert.*;
+
+/** Synthetic controls only. No connection, service, real clipboard, input or screenshot. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34,application=Application.class,qualifiers="sw768dp-w1024dp-h768dp-land-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class TabletUiTest {
+    private static void layout(View view,int w,int h) {
+        for(int i=0;i<3;i++){
+            // Mimic the second traversal requested by an inset listener in a
+            // detached synthetic tree that has no ViewRootImpl to schedule it.
+            view.forceLayout();
+            view.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY));
+            view.layout(0,0,w,h);
+        }
+    }
+    private static void render(View view,String name) throws Exception {
+        String path=System.getProperty("handyTabletFrames");
+        if(path==null)return;
+        assertFalse(view.isAttachedToWindow());
+        File dir=new File(path);
+        if(!dir.isDirectory())assertTrue(dir.mkdirs());
+        Bitmap image=Bitmap.createBitmap(view.getWidth(),view.getHeight(),Bitmap.Config.ARGB_8888);
+        try(FileOutputStream out=new FileOutputStream(new File(dir,name+".png"))){
+            view.draw(new Canvas(image));
+            assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,out));
+        } finally {image.recycle();}
+    }
+    private static View find(View view,String name) {
+        if(view.getVisibility()!=View.VISIBLE)return null;
+        if(name.equals(String.valueOf(view.getContentDescription()))||
+                view instanceof TextView&&name.contentEquals(((TextView)view).getText()))return view;
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            View hit=find(group.getChildAt(i),name);
+            if(hit!=null)return hit;
+        }
+        return null;
+    }
+    private static View required(View view,String name) {
+        View hit=find(view,name);
+        assertNotNull(name,hit);
+        return hit;
+    }
+    private static void assertLabel(TextView button) {
+        Bitmap image=Bitmap.createBitmap(button.getWidth(),button.getHeight(),Bitmap.Config.ARGB_8888);
+        button.draw(new Canvas(image));
+        int text=button.getCurrentTextColor();
+        boolean bright=(text&255)>130;
+        int hits=0;
+        for(int row=4;row<image.getHeight()-4;row++)for(int col=4;col<image.getWidth()-4;col++){
+            int color=image.getPixel(col,row);
+            if(color!=0&&((color&255)>130)==bright)hits++;
+        }
+        image.recycle();
+        assertTrue("visible keyboard label "+button.getText(),hits>3);
+        assertEquals("full keyboard label "+button.getText(),0,button.getLayout().getEllipsisCount(0));
+    }
+    private static void click(View view,String name) {
+        View item=required(view,name);
+        while(item!=null&&!item.isClickable())item=(View)item.getParent();
+        assertNotNull(name,item);
+        assertTrue(name,item.isEnabled()&&item.performClick());
+    }
+    private static void drag(View view,float x,float y,float dx,float dy) {
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP}) {
+            MotionEvent e=MotionEvent.obtain(0,action==0?0:action==1?120:60,action,
+                    action==0?x:x+dx,action==0?y:y+dy,0);
+            try {assertTrue(view.dispatchTouchEvent(e));} finally {e.recycle();}
+        }
+    }
+    private static float y(View view) {
+        float result=0;
+        do {
+            result+=view.getY();
+            view=view.getParent() instanceof View parent?parent:null;
+        } while(view!=null);
+        return result;
+    }
+    private static float x(View view) {
+        float result=0;
+        do {
+            result+=view.getX();
+            view=view.getParent() instanceof View parent?parent:null;
+        } while(view!=null);
+        return result;
+    }
+    @Test public void movableGroupsKeepRemoteSurfaceAndDisconnectSeparate() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).create().get();
+        FrameLayout host=new FrameLayout(activity);
+        host.setBackgroundColor(0xff415064);
+        int[] invoked={0};
+        Runnable count=()->invoked[0]++;
+        View desktop=new View(activity);
+        desktop.setOnTouchListener((v,e)->{invoked[0]+=100;return true;});
+        host.addView(desktop);
+        TabletSessionTools controls=new TabletSessionTools(activity,host,count,count,count,count,count,count,count,false);
+        controls.render(true,"鼠标",true,true);
+        controls.rate("↓ 190KB/s");
+        layout(host,1024,768);
+        render(host,"tools");
+        View group=host.getChildAt(1),rail=host.getChildAt(2);
+        float top=group.getY();
+        drag(host,group.getX()+20,group.getY()+20,200,100);
+        assertTrue(group.getX()>160&&group.getY()>top+80);
+        float first=rail.getY();
+        drag(host,rail.getX()+26,rail.getY()+22,-20,-110);
+        assertTrue(rail.getY()<first-80);
+        assertEquals(0,invoked[0]);
+        click(host,"切换电脑");click(host,"输入");
+        assertEquals(2,invoked[0]);
+        click(host,"收起工具栏");
+        layout(host,1024,768);
+        assertNull(find(host,"断开"));assertNull(find(host,"输入"));
+        drag(host,rail.getX()+24,rail.getY()+26,-50,110);
+        assertNotNull(find(host,"展开工具栏"));
+        assertEquals(2,invoked[0]);
+        click(host,"展开工具栏");
+        controls.render(true,"触控",false,false);
+        for(int[] size:new int[][]{{768,1024},{1280,800},{800,600},{720,416}}) {
+            layout(host,size[0],size[1]);
+            assertNull(find(host,"输入"));assertNull(find(host,"文件"));
+            View close=required(host,"断开"),fold=required(host,"收起工具栏");
+            assertTrue("two complete controls must separate fold and disconnect",
+                    y(close)-y(fold)-fold.getHeight()>=96);
+            assertTrue(rail.getX()+rail.getWidth()<=size[0]);
+            assertTrue(rail.getY()+rail.getHeight()<=size[1]);
+            assertTrue(group.getX()+group.getWidth()<rail.getX());
+        }
+        controls.render(false,"鼠标",true,true);
+        assertNull(find(host,"断开"));
+        controls.close();
+        assertEquals(1,host.getChildCount());
+    }
+
+    @Test public void localPasteReadsOnlyPermittedSyntheticText() {
+        ClipboardManager board=RuntimeEnvironment.getApplication().getSystemService(ClipboardManager.class);
+        assertNotNull(board);
+        String source="合成文字\n另一行 👋";
+        board.setPrimaryClip(ClipData.newPlainText("",source));
+        assertEquals(source,LocalPaste.snapshot(board));
+        board.setPrimaryClip(ClipData.newHtmlText("",source,"<b>合成文字</b><br>另一行 👋"));
+        assertEquals(source,LocalPaste.snapshot(board));
+        board.setPrimaryClip(ClipData.newRawUri("",Uri.parse("content://invalid.test/fixture")));
+        assertNull(LocalPaste.snapshot(board));
+        board.setPrimaryClip(new ClipData("",new String[]{"text/plain"},new ClipData.Item(
+                source,null,null,Uri.parse("content://invalid.test/not-text"))));
+        assertNull(LocalPaste.snapshot(board));
+        for(String key:new String[]{ClipDescription.EXTRA_IS_SENSITIVE,ClipDescription.EXTRA_IS_REMOTE_DEVICE,"other"}) {
+            ClipData item=ClipData.newPlainText("",source);
+            PersistableBundle extras=new PersistableBundle();
+            extras.putBoolean(key,true);
+            item.getDescription().setExtras(extras);
+            board.setPrimaryClip(item);
+            assertNull(LocalPaste.snapshot(board));
+        }
+        ClipData multiple=ClipData.newPlainText("",source);
+        multiple.addItem(new ClipData.Item("another"));
+        board.setPrimaryClip(multiple);assertNull(LocalPaste.snapshot(board));
+    }
+
+    private static final class Input implements RemoteInput {
+        final List<String> events=new ArrayList<>();
+        public void sendMouseMove(short x,short y){events.add("move");}
+        public void sendMouseButtonDown(byte b){events.add("down");}
+        public void sendMouseButtonUp(byte b){events.add("up");}
+        public void sendMouseScroll(byte clicks){events.add("wheel");}
+        public void sendMouseHighResScroll(short amount){events.add("wheel");}
+        public void sendMouseHighResHScroll(short amount){events.add("wheel");}
+        public void sendKeyboardInput(short k,byte d,byte m,byte f){events.add("key");}
+        public void sendUtf8Text(String text){events.add("text");}
+    }
+
+    @Test public void keyboardAndSurfaceShareOneViewportEvenInShortLandscape() throws Exception {
+        // Attach a Context only. Never invoke OfficeActivity.onCreate or start a session.
+        OfficeActivity activity=Robolectric.buildActivity(OfficeActivity.class).get();
+        FrameLayout host=new FrameLayout(activity);
+        View media=new View(activity);
+        media.setBackgroundColor(0xff415064);
+        host.addView(media,new FrameLayout.LayoutParams(-1,-1));
+        Input remote=new Input();
+        SessionOverlay overlay=new SessionOverlay(activity,host,remote,()->{});
+        overlay.desktopMode(()->{},false,null);
+        overlay.setReady(true);overlay.setStatsVisible(false);
+        View pad=host.getChildAt(2);
+        assertEquals(View.VISIBLE,pad.getVisibility());
+        List<String> output=new ArrayList<>();
+        boolean[] allowed={false};
+        InputDock dock=new InputDock(activity,host,new InputDock.Host() {
+            public boolean active(){return true;}
+            public void typing(boolean open){}
+            public void reserve(int bottom,int end) {
+                overlay.reserveKeyboard(bottom,end);
+                FrameLayout.LayoutParams bounds=new FrameLayout.LayoutParams(-1,-1);
+                bounds.bottomMargin=bottom;
+                bounds.setMarginEnd(end);
+                media.setLayoutParams(bounds);
+            }
+            public boolean canMagnify(){return true;}
+            public void magnify(boolean on){}
+            public void text(String s){fail("unexpected committed text");}
+            public void key(String key){output.add(key);}
+            public void batch(){output.add("batch");}
+            public void voice(){output.add("voice");}
+            public void keys(){output.add("keys");}
+            public boolean hasPaste(){return true;}
+            public boolean canPaste(){return allowed[0];}
+            public void paste(){output.add("paste");}
+            public void error(String error){fail(error);}
+        });
+        dock.setAvailable(true);dock.tabletRail(true);
+        layout(host,1024,768);
+        assertNull(find(host,"展开输入菜单"));
+        dock.keyboard();
+        for(int[] size:new int[][]{{1024,380},{844,140},{640,118},{640,96},{844,72},{1024,355}}) {
+            int w=size[0],h=size[1];
+            layout(host,w,h);
+            render(host,"keyboard-"+w+"-"+h);
+            View fold=required(host,"收起虚拟键盘"),pop=required(host,"放大编辑，打开批量输出");
+            assertEquals(media.getWidth(),pad.getWidth());
+            assertEquals(media.getHeight(),pad.getHeight());
+            assertTrue(media.getWidth()>=118&&media.getHeight()>=60);
+            assertTrue("no overlap "+w+"×"+h+" media "+media.getWidth()+"×"+media.getHeight()+
+                    " button "+x(pop)+","+y(pop),x(pop)>=media.getRight()||y(pop)>=media.getBottom());
+            assertTrue(x(fold)+fold.getWidth()<=w&&y(fold)+fold.getHeight()<=h);
+            View quick=required(host,"左右滑动查看更多快捷键");
+            for(String key:List.of("看全图","复制","远端粘贴")) {
+                View b=required(host,key);
+                assertLabel((TextView)b);
+                assertTrue(key+" fits in the initial scroll position at "+w+"×"+h,
+                        x(b)>=x(quick)&&x(b)+b.getWidth()<=x(quick)+quick.getWidth()+1);
+            }
+        }
+        assertTrue(output.isEmpty());
+        View local=required(host,"粘贴本机");
+        assertFalse(local.isEnabled());
+        assertTrue(required(host,"远端粘贴").isEnabled());
+        allowed[0]=true;dock.refreshPaste();
+        click(host,"粘贴本机");click(host,"完整按键与快捷操作");click(host,"语音输入");
+        assertEquals(List.of("paste","keys","voice"),output);
+        assertFalse(dock.typing());
+        layout(host,1024,768);
+        assertEquals(768,pad.getHeight());assertEquals(1024,pad.getWidth());
+        assertTrue(remote.events.isEmpty());
+        dock.close();overlay.close();
+    }
+
+    @Test public void touchSwitchCancelsThePreviousPadAndHidesTheOldPointer() {
+        Activity activity=Robolectric.buildActivity(Activity.class).create().get();
+        FrameLayout host=new FrameLayout(activity);
+        Input remote=new Input();
+        SessionOverlay overlay=new SessionOverlay(activity,host,remote,()->{});
+        overlay.setReady(true);overlay.setStatsVisible(false);
+        overlay.desktopMode(()->{},false,null);
+        assertTrue(overlay.canStack());
+        layout(host,1024,768);
+        View pad=host.getChildAt(1);
+        MotionEvent down=MotionEvent.obtain(0,0,MotionEvent.ACTION_DOWN,200,250,0);
+        try {assertTrue(host.dispatchTouchEvent(down));} finally {down.recycle();}
+        overlay.desktopMode(()->{},false,(x,y)->true);
+        assertFalse(overlay.canStack());
+        MotionEvent up=MotionEvent.obtain(0,90,MotionEvent.ACTION_UP,200,250,0);
+        try {host.dispatchTouchEvent(up);} finally {up.recycle();}
+        assertTrue(remote.events.isEmpty());
+        assertEquals("触控",overlay.mouseSwitch().getText().toString());
+        drag(host,218,200,0,0);
+        assertEquals(List.of("down","up"),remote.events);
+        overlay.desktopMode(()->{},true,null);
+        assertEquals(View.GONE,pad.getVisibility());
+        OfficeDesktopView desktop=new OfficeDesktopView(activity);
+        OfficeCursorOverlay pointer=new OfficeCursorOverlay(activity,desktop);
+        pointer.setDesktop(1024,768);pointer.setPosition(512,384);pointer.setActive(true);
+        layout(desktop,1024,768);layout(pointer,1024,768);
+        Bitmap image=Bitmap.createBitmap(1024,768,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(image);
+        for(boolean shown:new boolean[]{true,false,true,false}) {
+            pointer.setShown(shown);
+            image.eraseColor(0);
+            pointer.draw(canvas);
+            boolean hit=false;
+            for(int row=366;row<=430;row++)for(int col=495;col<=560;col++)hit|=image.getPixel(col,row)!=0;
+            assertEquals(shown,hit);
+            assertFalse(desktop.isCursorShown());
+        }
+        image.recycle();pointer.close();desktop.close();overlay.close();
+    }
+
+    private static Context context(int w,int h,float font) {
+        Context app=RuntimeEnvironment.getApplication();
+        Configuration c=new Configuration(app.getResources().getConfiguration());
+        c.screenWidthDp=w;c.screenHeightDp=h;c.smallestScreenWidthDp=Math.min(w,h);
+        c.densityDpi=160;c.fontScale=font;c.orientation=w>h?2:1;
+        return new ContextThemeWrapper(app.createConfigurationContext(c),android.R.style.Theme_Material_NoActionBar);
+    }
+    private static ComputerDetails computer(int id) {
+        ComputerDetails item=new ComputerDetails();
+        item.uuid="sample-"+id;
+        item.name=id==1?"工作电脑":"MacBook Pro";
+        item.state=ComputerDetails.State.ONLINE;
+        item.pairState=PairingManager.PairState.PAIRED;
+        item.serverCert=new Token(id);
+        item.activeAddress=item.localAddress=new ComputerDetails.AddressTuple("192.0.2."+id,47989);
+        return item;
+    }
+    private static void resize(HandyWorkspace home,int w,int h) throws Exception {
+        layout(home,w,h);
+        // Detached views do not receive the posted resize callback.
+        var method=HandyWorkspace.class.getDeclaredMethod("build");
+        method.setAccessible(true);method.invoke(home);
+        layout(home,w,h);
+    }
+    @Test public void portraitListLandscapeSplitAndFilesFollowTheSelectedIdentity() throws Exception {
+        List<String> sent=new ArrayList<>();
+        Context app=context(768,1024,1f);
+        HandyUi.preferences(app).edit().putString("selection","stream/sample-1").commit();
+        HandyWorkspace home=new HandyWorkspace(app,(action,t,anchor)->sent.add(action+" "+t.uuid));
+        List<ComputerDetails> computers=List.of(computer(1),computer(2));
+        HandyDevices.remember(app,computers.get(0).serverCert,"tower");
+        HandyDevices.remember(app,computers.get(1).serverCert,"pro");
+        home.submit(computers);home.submit(computers);
+        layout(home,768,1024);
+        assertNull(find(home,"文件传输"));
+        assertNull(find(home,"连接桌面"));
+        render(home,"devices-portrait");
+        click(home,"选择 MacBook Pro，在线");
+        layout(home,768,1024);
+        assertTrue(sent.isEmpty());
+        assertNull(find(home,"选择 工作电脑，在线"));
+        render(home,"details-portrait");
+        click(home,"连接桌面");click(home,"仅键鼠");click(home,"浏览 MacBook Pro 的文件");
+        assertEquals(List.of("desktop sample-2","controller sample-2","files sample-2"),sent);
+        resize(home,1024,768);
+        render(home,"devices-landscape");
+        View row=required(home,"选择 MacBook Pro，在线");
+        assertTrue(row.isSelected());
+        assertTrue(x(row)+row.getWidth()<x(required(home,"连接桌面")));
+        View stale=required(home,"浏览 MacBook Pro 的文件");
+        click(home,"选择 工作电脑，在线");
+        layout(home,1024,768);
+        assertTrue(stale.performClick());
+        assertEquals(3,sent.size());
+        click(home,"浏览 工作电脑 的文件");
+        assertEquals("files sample-1",sent.get(3));
+        resize(home,768,1024);
+        assertNotNull(find(home,"浏览 工作电脑 的文件"));
+        assertTrue(home.backToDevices());
+        layout(home,768,1024);
+        assertTrue(required(home,"选择 工作电脑，在线").isSelected());
+        assertFalse(home.backToDevices());
+        assertEquals(4,sent.size());
+    }
+    @Test public void phoneRetainsIndependentMouseAndFileList() throws Exception {
+        for(int[] size:new int[][]{{390,844},{844,390},{640,320}}) {
+            Context app=context(size[0],size[1],1f);
+            HandyWorkspace home=new HandyWorkspace(app,(act,t,anchor)->{});
+            home.submit(List.of(computer(1),computer(2)));
+            layout(home,size[0],size[1]);
+            assertNotNull(find(home,"鼠标"));assertNotNull(find(home,"文件传输"));
+            assertNotNull(find(home,"连接桌面"));
+            render(home,"phone-"+size[0]);
+        }
+    }
+
+    // Deliberately not parseable as a real certificate. The workspace must only hash its DER bytes.
+    static final class Token extends X509Certificate {
+        final int i;
+        Token(int index) {i=index;}
+        public byte[] getEncoded() {return new byte[]{0x49,0x44,(byte)i};}
+        public String toString() {return "synthetic";}
+        public void checkValidity() {} public void checkValidity(Date d) {}
+        public void verify(PublicKey k) {} public void verify(PublicKey k, String p) {}
+        public Principal getIssuerDN(){return null;} public Principal getSubjectDN(){return null;}
+        public int getVersion(){return 0;} public BigInteger getSerialNumber(){return null;}
+        public Date getNotAfter(){return null;} public Date getNotBefore(){return null;}
+        public byte[] getTBSCertificate(){return null;} public byte[] getSignature(){return null;}
+        public String getSigAlgName(){return null;} public String getSigAlgOID(){return null;}
+        public byte[] getSigAlgParams(){return null;} public boolean[] getIssuerUniqueID(){return null;}
+        public boolean[] getSubjectUniqueID(){return null;} public boolean[] getKeyUsage(){return null;}
+        public int getBasicConstraints(){return -1;} public PublicKey getPublicKey(){return null;}
+        public boolean hasUnsupportedCriticalExtension(){return false;}
+        public Set<String> getCriticalExtensionOIDs(){return null;}
+        public Set<String> getNonCriticalExtensionOIDs(){return null;}
+        public byte[] getExtensionValue(String key){return null;}
+    }
+}

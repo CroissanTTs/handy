@@ -46,7 +46,7 @@ DESKTOP_CONFLICTS = {
     'approval_pending': '对方正在核对连接请求，请稍后重试',
     'temporary_access': '对方仍有临时访问，请先结束临时连接',
     'transfer_active': '另一台设备正在传输文件，请在传输结束后重试',
-    'desktop_transition': '原连接正在建立或释放，请稍后重试',
+    'desktop_transition': '桌面暂时被占用，原连接正在建立或释放，请稍后重试',
 }
 
 FILE_PERMISSION = '尚未获准传输文件。请在被控端为这台电脑开启「文件传输」后重试。'
@@ -155,9 +155,51 @@ class HostLocked(RemoteRejection):
 
 class SessionBusy(RemoteRejection):
     """No retry unless a pinned display is already resuming during handoff."""
-    def __init__(self, message, *, possible_release=False):
+    def __init__(self, message, *, possible_release=False, token=None, nonce=None):
         super().__init__(message)
         self.possible_release = possible_release
+        self._token = token
+        self._nonce = nonce
+
+    def desktop_offer(self, peer, config):
+        """Detach an offer only from the initial refusal of a saved desktop."""
+        token, self._token = self._token, None
+        if (not token or peer.phase != 'auth' or not peer.public_id or not peer.fingerprint
+                or peer.temporary or peer.visit or peer._approval or peer.renewal or peer.resume_pin
+                or config.get('role') != 'display' or config.get('display') is not True
+                or config.get('input', True) is not True):
+            return None
+        return DesktopOffer(peer, token, self._nonce)
+
+
+class DesktopOffer:
+    """One short-lived, in-memory choice. Never include the token in a status or repr."""
+    def __init__(self, peer, token, nonce):
+        self.address, self.port = peer.address, peer.port
+        self.fingerprint, self.public_id = peer.fingerprint, peer.public_id
+        self.nonce = nonce
+        self.expires = time.monotonic() + 55
+        self._token = token
+        self._lock = threading.Lock()
+
+    def validate(self, peer):
+        if (time.monotonic() >= self.expires or peer.cancelled.is_set()
+                or peer.temporary or peer.visit or peer._approval or peer.renewal or peer.resume_pin
+                or (peer.address, peer.port, peer.expected_pin, peer.expected_public_id) !=
+                   (self.address, self.port, self.fingerprint, self.public_id)):
+            raise IdentityChanged('授权或桌面状态已变化，请重新连接')
+
+    def take(self, peer):
+        with self._lock:
+            self.validate(peer)
+            if self._token is None:
+                raise PeerError('这次断开请求已使用，请重新检查桌面状态')
+            token, self._token = self._token, None
+            return token
+
+
+class DesktopEnded(PeerError):
+    """A deliberate remote stop on either lane must never schedule a reconnect."""
 
 
 class ResumeBusy(SessionBusy):
@@ -299,15 +341,17 @@ class Channel:
 
     def packet(self):
         length, = LENGTH.unpack(self.exact(4))
-        limit = 32769 if self.codec in ('files-v1', 'files-v2', device_names.CODEC) else MAX_FRAME + 1
+        limit = 32769 if self.codec in ('files-v1', 'files-v2', device_names.CODEC,
+                                        pc_pairing.DESKTOP_RELEASE) else MAX_FRAME + 1
         if not 2 <= length <= limit:
             raise PeerError('远端数据长度异常')
         # The desktop codec is set only after the pinned hello. The first
         # response to the signed display request is the only conflict offer.
-        return self.decode(self.exact(length), desktop_offer=self.codec in ('adaptive-v3', 'adaptive-v4'))
+        return self.decode(self.exact(length), desktop_offer=self.codec in ('adaptive-v3', 'adaptive-v4'),
+                           nonce=self.nonce)
 
     @staticmethod
-    def decode(raw, *, desktop_stream=False, desktop_offer=False):
+    def decode(raw, *, desktop_stream=False, desktop_offer=False, nonce=None):
         kind = raw[:1]
         if kind in (b'F', b'V', b'H'):
             return kind, raw[1:]
@@ -327,13 +371,20 @@ class Channel:
             if code == -3:
                 detail = value.get('reason') if desktop_offer else None
                 if detail == 'host_locked':
-                    raise HostLocked('Mac 已锁定，请在 Mac 解锁后重试')
+                    raise HostLocked('暂时无法接入这台 Mac')
                 if not isinstance(detail, str):
                     detail = None
                 # Legacy hosts omit reason, including during a delayed key
                 # release. An explicit unknown value never implies a retry.
                 releasing = desktop_offer and ('reason' not in value or detail == 'desktop_transition')
-                raise SessionBusy(DESKTOP_CONFLICTS.get(detail, MESSAGES[code]), possible_release=releasing)
+                token = value.get('release')
+                if (detail not in ('desktop_active', 'desktop_paused')
+                        or set(value) != {'type', 'code', 'reason', 'release'}
+                        or not isinstance(token, str) or token == nonce
+                        or not re.fullmatch('[A-Za-z0-9_-]{43}', token)):
+                    token = None
+                raise SessionBusy(DESKTOP_CONFLICTS.get(detail, MESSAGES[code]),
+                                  possible_release=releasing, token=token, nonce=nonce)
             if code == -4:
                 raise AccessRevoked(MESSAGES[code])
             if code == -7:
@@ -353,7 +404,7 @@ class Channel:
                 raise PeerError('无效的画面暂停确认')
         elif desktop_stream:
             if value['type'] in ('stop', 'disconnect'):
-                raise PeerError('对方已结束远程桌面')
+                raise DesktopEnded('对方已结束远程桌面')
             if value['type'] not in ('ping', 'status', 'state', 'keepalive'):
                 raise PeerError('收到不支持的桌面控制消息')
         return kind, value
@@ -622,8 +673,25 @@ class Peer:
             side.cancel()
         return side.connect('input-v1', session=session, traffic=traffic)
 
+    def release_desktop(self, offer):
+        """Fresh, pinned TLS, one signed request and one exact acknowledgement."""
+        if self.sock is not None or self.phase or not isinstance(offer, DesktopOffer):
+            raise PeerError('请从当前桌面占用提示重新检查')
+        self.expected_pin, self.expected_public_id = offer.fingerprint, offer.public_id
+        try:
+            with self.connect(pc_pairing.DESKTOP_RELEASE, release=offer) as channel:
+                if channel.receive('desktop_released') != {'type': 'desktop_released'}:
+                    raise PeerError('无效的断开确认')
+                offer.validate(self)
+        except IdentityChanged:
+            raise
+        except RemoteRejection:
+            raise PeerError('配对、权限或桌面状态已变化，请重新连接') from None
+        except (OSError, PeerError, ValueError, KeyError):
+            raise PeerError('未能确认断开结果，请重新检查桌面状态') from None
+
     def connect(self, codec, progress=lambda note: None, *, traffic=None, split=False, session=None,
-                dict_tiles=False, device_hints=False):
+                dict_tiles=False, device_hints=False, release=None):
         if self.cancelled.is_set():
             raise PeerError('已取消')
         if dict_tiles and not (split and codec == 'adaptive-v3'):
@@ -632,8 +700,12 @@ class Peer:
             raise PeerError('当前连接不支持双通道协商')
         if device_hints and codec != 'adaptive-v3':
             raise PeerError('仅桌面连接支持设备外观协商')
+        if (codec == pc_pairing.DESKTOP_RELEASE) != (release is not None):
+            raise PeerError('桌面断开需要当前授权和确认')
         if (codec == 'input-v1') != (session is not None):
             raise PeerError('输入通道缺少有效的画面绑定')
+        if release is not None:
+            session = release.take(self)
         endpoint = self.address, self.port
         if self._approval is not None and endpoint != self._approval[0]:
             raise IdentityChanged('配对目标已变化，请重新连接')
@@ -741,6 +813,9 @@ class Peer:
             if local.exists() and hashlib.sha256(ssl.PEM_cert_to_DER_cert(local.read_text())).hexdigest() == fingerprint:
                 raise PeerError('无法连接本机，请选择另一台电脑')
             channel = Channel(sock, traffic=traffic if codec in ('adaptive-v3', 'adaptive-v4', 'input-v1') else None)
+            if release is not None:
+                channel.codec = codec
+                sock.settimeout(5)
             if codec == device_names.CODEC:
                 channel.codec = codec
                 if not ssl.HAS_ALPN or sock.selected_alpn_protocol() != device_names.ALPN:
@@ -749,6 +824,10 @@ class Peer:
             hello = channel.receive('hello')
             if self.cancelled.is_set() or hello.get('host') != fingerprint:
                 raise PeerError('接收端身份验证失败或连接已取消')
+            if release is not None and (set(hello) != {'type', 'host', 'nonce'}
+                                        or not isinstance(hello.get('nonce'), str)
+                                        or hello['nonce'] in (session, release.nonce)):
+                raise PeerError('无效的主机验证消息')
             if offers:
                 selected = sock.selected_alpn_protocol() if ssl.HAS_ALPN else None
                 # Absence on the first, verified connection is the only legacy
@@ -775,6 +854,10 @@ class Peer:
             sock.settimeout(100 if codec == 'pair' else 35)
             if codec in ('input-v1', device_names.CODEC):
                 sock.settimeout(8)
+            if release is not None:
+                sock.settimeout(5)
+                verify_context()
+                release.validate(self)
             channel.send(auth)
             if codec == 'input-v1':
                 if channel.receive('input_ready') != {'type': 'input_ready'}:
@@ -812,7 +895,8 @@ class Peer:
                 channel.file_scope = files_hello['scope']
                 channel.file_write = files_hello['writable']
             elif codec == 'clipboard-v1':
-                channel.receive('clipboard')
+                if channel.receive('clipboard') != {'type': 'clipboard'}:
+                    raise PeerError('剪贴板授权响应无效')
             return channel
         except BaseException:
             sock.close()

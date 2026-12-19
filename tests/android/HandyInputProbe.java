@@ -243,13 +243,13 @@ final class HandyInputProbe {
         return null;
     }
 
-    private boolean resetZoom() {
+    private boolean chooseOption(String title) {
         for(View window:WindowInspector.getGlobalWindowViews()) {
             if(!window.hasWindowFocus() || window==activity.getWindow().getDecorView())continue;
             ListView list=listIn(window);
             if(list==null || list.isLayoutRequested())continue;
             for(int i=0;i<list.getCount();i++) {
-                if(!"重置手机画面缩放".equals(list.getItemAtPosition(i)))continue;
+                if(!String.valueOf(list.getItemAtPosition(i)).startsWith(title))continue;
                 View row=list.getChildAt(i-list.getFirstVisiblePosition());
                 if(row==null){list.setSelection(i);return false;}
                 return list.performItemClick(row,i,list.getItemIdAtPosition(i));
@@ -482,7 +482,7 @@ final class HandyInputProbe {
         onUi("toolbar",()->{
             View tools=(View)get(activity,"toolbarScroll");
             Rect bounds=new Rect();
-            for(String label:new String[]{"返回","鼠标 · 开","画面","文件","旋转","连接状态","更多"}) {
+            for(String label:new String[]{"返回","鼠标","画面","文件","旋转","连接状态","更多"}) {
                 Button b=find(tools,label);
                 if (b!=null&&(!b.getGlobalVisibleRect(bounds)||bounds.width()!=b.getWidth()))
                     throw new IllegalStateException("Partially visible desktop action");
@@ -513,7 +513,7 @@ final class HandyInputProbe {
             return true;
         });
         onUi("displaySettings",()->toolbarAction("画面"));
-        onUi("resetZoom",this::resetZoom);
+        onUi("resetZoom",()->chooseOption("重置本机画面缩放"));
         onUi("mouse",()->{
             if(!activity.hasWindowFocus())return false;
             verifyCrop(1,0);pointerAt(1032,572);
@@ -524,13 +524,15 @@ final class HandyInputProbe {
         timedHold();
         SystemClock.sleep(175);
         onUi("snapshotDesktop",()->{render("desktop",root);return true;});
+        onUi("browseSettings",()->toolbarAction("画面"));
+        onUi("browseOnly",()->chooseOption("浏览画面"));
         onUi("disable",()->{
-            View button=(View)get(get(activity,"overlay"),"mouseSwitch");
-            button.performClick();
+            if(!activity.hasWindowFocus())return false;
             if(((View)get(get(activity,"overlay"),"pad")).isShown())throw new IllegalStateException("Mode not off");
-            button.performClick();
-            return true;
+            return toolbarAction("画面");
         });
+        onUi("resumeMouse",()->chooseOption("退出浏览"));
+        onUi("resumeMouseFocus",activity::hasWindowFocus);
         click("launch","展开输入菜单");
         onUi("menu",()->{
             int last=-1;
@@ -620,7 +622,7 @@ final class HandyInputProbe {
             if(((View)get(activity,"videoLayer")).getScaleX()!=1f||
                     get(get(activity,"desktop"),"reading")!=null)
                 throw new IllegalStateException("Stuck in zoom");
-            for(String name:new String[]{"放大编辑，打开批量输出","复制","粘贴","收起虚拟键盘"}) {
+            for(String name:new String[]{"放大编辑，打开批量输出","复制","远端粘贴","收起虚拟键盘"}) {
                 Button b=find(root,name);
                 Rect visible=new Rect();
                 if(!clickable(b)||!b.getGlobalVisibleRect(visible)||visible.width()!=b.getWidth()
@@ -651,7 +653,7 @@ final class HandyInputProbe {
         // A remote copy followed immediately by paste must never consult a
         // local clipboard, even when the user has not opted into sharing.
         click("remoteCopy","复制");
-        click("remotePaste","粘贴");
+        click("remotePaste","远端粘贴");
         click("expand","放大编辑，打开批量输出");
         onUi("draft",()->{
             Object entry=get(panel,"batch");
