@@ -1,0 +1,287 @@
+diff --git a/windows/login_item.py b/windows/login_item.py
+new file mode 100644
+--- /dev/null
++++ b/windows/login_item.py
+@@ -0,0 +1,83 @@
++"""User-visible, opt-in launch of the installed Handy app at Windows sign-in.
++
++Display registration separately from the OS's startup permission. Only the user
++can change the latter in Windows Settings. No service or other user's profile.
++"""
++import ntpath
++import os
++from pathlib import Path
++import sys
++
++from windows import EXECUTABLE
++
++
++class LoginItem:
++    KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
++    NAME = 'Handy'
++    OFF, REGISTERED, OTHER_BUILD, UNAVAILABLE = range(4)
++
++    @classmethod
++    def installed(cls, data):
++        if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
++            return None
++        local = os.environ.get('LOCALAPPDATA')
++        if not local or Path(data) != Path(local) / 'LANRemote':
++            return None  # Never launch a different collection of user settings.
++        import winreg
++        try:
++            return cls(winreg, sys.executable)
++        except ValueError:
++            return None
++
++    def __init__(self, registry, executable):
++        self.registry = registry
++        self.command = f'"{executable}"'
++        if not self._recognized(self.command):
++            raise ValueError('Expected a local packaged Handy executable without options')
++
++    @staticmethod
++    def _recognized(command):
++        if not isinstance(command, str) or len(command.encode('utf-16-le', 'surrogatepass')) > 520:
++            return False
++        path = command[1:-1]
++        drive, tail = ntpath.splitdrive(path)
++        return (command == f'"{path}"' and len(drive) == 2 and drive[1] == ':' and drive[0].isascii()
++                and drive[0].isalpha() and tail.startswith('\\') and ntpath.normpath(path) == path
++                and not any(char in tail for char in '"<>:|?*') and all(ord(char) >= 32 for char in tail)
++                and ntpath.basename(path).casefold() == EXECUTABLE.casefold())
++
++    def _read(self, key):
++        try:
++            value, kind = self.registry.QueryValueEx(key, self.NAME)
++        except FileNotFoundError:
++            return self.OFF, None
++        if kind != self.registry.REG_SZ or not self._recognized(value):
++            return self.UNAVAILABLE, None
++        return (self.REGISTERED if value.casefold() == self.command.casefold() else self.OTHER_BUILD), value
++
++    def snapshot(self):
++        reg = self.registry
++        try:
++            with reg.OpenKey(reg.HKEY_CURRENT_USER, self.KEY, 0, reg.KEY_QUERY_VALUE) as key:
++                return self._read(key)
++        except FileNotFoundError:
++            return self.OFF, None
++        except OSError:
++            return self.UNAVAILABLE, None
++
++    def update(self, previous, enable):
++        """Only called by the Settings action, after confirming a moved build."""
++        reg = self.registry
++        if previous[0] not in ((self.OFF, self.OTHER_BUILD) if enable else (self.REGISTERED,)):
++            return False
++        try:
++            with reg.CreateKeyEx(reg.HKEY_CURRENT_USER, self.KEY, 0, reg.KEY_QUERY_VALUE | reg.KEY_SET_VALUE) as key:
++                if self._read(key) != previous:
++                    return False
++                if enable:
++                    reg.SetValueEx(key, self.NAME, 0, reg.REG_SZ, self.command)
++                else:
++                    reg.DeleteValue(key, self.NAME)
++                return self._read(key)[0] == (self.REGISTERED if enable else self.OFF)
++        except OSError:
++            return False
+diff --git a/windows/host.py b/windows/host.py
+--- a/windows/host.py
++++ b/windows/host.py
+@@ -17,4 +17,5 @@
+ from windows.host_core import host_uri, load_connection_address, save_connection_address
+ from windows.host_runtime import HostRuntime
++from windows.login_item import LoginItem
+ from windows.host_ui import FONT, PANEL, SOFT, WHITE, Home, VERSION
+ from windows import network_access
+@@ -62,4 +63,5 @@
+         self.approval_prompt = False
+         self.network = (network_access.NetworkAccess(runtime.data) if network_access.packaged() else None)
++        self.login_item = LoginItem.installed(runtime.data) if self.network else None
+         self.approval_window = None
+         self.approval_timer = None
+@@ -216,4 +218,22 @@
+         else:
+             self.status.set('地址已复制，可在另一台设备上粘贴')
++
++    def edit_login_item(self, previous, enable):
++        item = self.login_item
++        if previous[0] == item.OTHER_BUILD:
++            if not messagebox.askyesno('切换启动版本', '已登记另一位置的 Handy。改为登录后打开当前版本？',
++                                       parent=self.root, default='no'):
++                return
++        if not item.update(previous, enable):
++            self.status.set('未能更新启动项。请重新查看登记状态或检查系统设置。')
++        else:
++            self.status.set('已登记 Handy 登录启动，请在 Windows 启动应用中确认允许。'
++                            if enable else '已移除 Handy 登录启动项。')
++
++    def startup_settings(self):
++        try:
++            os.startfile('ms-settings:startupapps')
++        except OSError:
++            self.status.set('请在 Windows 设置的应用中查看启动项。')
+
+     def auto_start(self):
+diff --git a/windows/host_ui.py b/windows/host_ui.py
+--- a/windows/host_ui.py
++++ b/windows/host_ui.py
+@@ -992,4 +992,31 @@
+         t.button(slot, '修改名称', self.rename_local).pack(side='left', padx=(0, t.u(7)))
+         t.button(slot, '更改外观', self.edit_local).pack(side='left')
++        item = getattr(app, 'login_item', None)
++        if item is not None:
++            startup = self._row(appearance, 'monitor', '登录后自动启动 Handy', '仅当前用户。系统可单独禁用已登记的应用。')
++            enabled = tk.BooleanVar(self.root, False)
++            snapshot = None
++
++            def sync(*_):
++                nonlocal snapshot
++                snapshot = item.snapshot()
++                state = snapshot[0]
++                enabled.set(state == item.REGISTERED)
++                toggle.configure(text={item.OFF: '未登记', item.REGISTERED: '已登记',
++                                       item.OTHER_BUILD: '切换版本', item.UNAVAILABLE: '不可用'}[state])
++                toggle.state(['disabled' if state == item.UNAVAILABLE else '!disabled'])
++
++            def change():
++                try:
++                    app.edit_login_item(snapshot, enabled.get())
++                finally:
++                    sync()
++
++            toggle = ttk.Checkbutton(startup, style='Switch.TCheckbutton', variable=enabled,
++                                     command=change, cursor='hand2')
++            toggle.pack(side='left', padx=(0, t.u(8)))
++            t.button(startup, '系统设置', app.startup_settings).pack(side='left')
++            startup.bind('<Map>', sync)
++            sync()
+         group = ttk.Frame(page, style='Panel.TFrame', padding=(t.u(24), t.u(8)))
+         group.pack(fill='both', expand=True)
+diff --git a/tests/test_login_item.py b/tests/test_login_item.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_login_item.py
+@@ -0,0 +1,121 @@
++"""In-memory Windows sign-in registration. Never import or mutate real user settings."""
++from contextlib import nullcontext
++from unittest.mock import Mock
++
++import pytest
++
++from windows.login_item import LoginItem
++
++
++class Registry:
++    HKEY_CURRENT_USER = 1
++    KEY_QUERY_VALUE, KEY_SET_VALUE = 2, 4
++    REG_SZ = 7
++
++    def __init__(self):
++        self.value = None
++        self.writes = []
++        self.denied = False
++
++    def OpenKey(self, hive, key, _, rights):
++        assert hive == self.HKEY_CURRENT_USER and key == LoginItem.KEY
++        assert rights in (self.KEY_QUERY_VALUE, self.KEY_QUERY_VALUE | self.KEY_SET_VALUE)
++        if self.denied:
++            raise PermissionError
++        return nullcontext(self)
++
++    CreateKeyEx = OpenKey
++
++    def QueryValueEx(self, key, name):
++        assert key is self and name == 'Handy'
++        if self.value is None:
++            raise FileNotFoundError
++        return self.value
++
++    def SetValueEx(self, key, name, _, kind, command):
++        assert key is self and name == 'Handy' and kind == self.REG_SZ
++        self.value = command, kind
++        self.writes.append(command)
++
++    def DeleteValue(self, key, name):
++        assert key is self and name == 'Handy'
++        self.value = None
++        self.writes.append(None)
++
++
++def test_visible_user_setting_and_explicit_remove():
++    r = Registry()
++    item = LoginItem(r, r'C:\My Applications\Handy.exe')
++    blank = item.snapshot()
++    assert blank[0] == item.OFF and not r.writes
++    assert item.update(blank, True)
++    ready = item.snapshot()
++    assert ready[0] == item.REGISTERED
++    assert not item.update(blank, True)
++    assert item.update(ready, False) and item.snapshot() == blank
++    assert r.writes == [r'"C:\My Applications\Handy.exe"', None]
++
++
++def test_moved_package_and_concurrent_changes():
++    r = Registry()
++    first = LoginItem(r, r'C:\Previous\Handy.exe')
++    second = LoginItem(r, r'D:\测试\Handy.exe')
++    assert first.update(first.snapshot(), True)
++    old = second.snapshot()
++    assert old[0] == second.OTHER_BUILD and not second.update(old, False)
++    assert second.update(old, True)
++    assert not second.update(old, True)
++    r.denied = True
++    assert second.snapshot()[0] == second.UNAVAILABLE
++    assert not first.update(old, True)
++    assert len(r.writes) == 2
++
++
++@pytest.mark.parametrize('invalid', [
++    r'Handy.exe', r'C:\app\HandyCheck.exe', r'C:\app\Handy.exe" --extra',
++    r'\\server\share\Handy.exe', r'C:\..\app\Handy.exe', 'C:\\' + 'a'*256 + '\\Handy.exe'
++])
++def test_never_register_non_product_commands(invalid):
++    r = Registry()
++    with pytest.raises(ValueError):
++        LoginItem(r, invalid)
++    item = LoginItem(r, r'C:\app\Handy.exe')
++    for r.value in [(f'"{invalid}"', r.REG_SZ), (item.command, 0)]:
++        assert item.snapshot()[0] == item.UNAVAILABLE
++        assert not item.update(item.snapshot(), True)
++        assert not item.update(item.snapshot(), False)
++    assert not r.writes
++
++
++def test_switching_location_requires_confirmation_and_preserves_pause(monkeypatch):
++    from windows.host import Companion
++    app = Companion.__new__(Companion)
++    app.root, app.status = object(), Mock()
++    app.auto_start = Mock()
++    r = Registry()
++    old = LoginItem(r, r'C:\First\Handy.exe')
++    assert old.update(old.snapshot(), True)
++    app.login_item = LoginItem(r, r'D:\Second\Handy.exe')
++    previous = app.login_item.snapshot()
++    decision = Mock(return_value=False)
++    monkeypatch.setattr('windows.host.messagebox.askyesno', decision)
++    app.edit_login_item(previous, True)
++    assert r.writes == [old.command]
++    assert decision.call_args.kwargs['default'] == 'no'
++    decision.return_value = True
++    app.edit_login_item(previous, True)
++    assert r.writes == [old.command, app.login_item.command]
++    app.edit_login_item(app.login_item.snapshot(), False)
++    assert r.value is None
++    app.auto_start.assert_not_called()
++
++
++def test_settings_only_opens_os_startup_page_on_click(monkeypatch):
++    from windows.host import Companion
++    app = Companion.__new__(Companion)
++    app.status = Mock()
++    open_page = Mock(side_effect=OSError)
++    monkeypatch.setattr('windows.host.os.startfile', open_page, raising=False)
++    app.startup_settings()
++    open_page.assert_called_once_with('ms-settings:startupapps')
++    app.status.set.assert_called_once()
