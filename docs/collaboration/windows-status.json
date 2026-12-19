@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "owner": "windows",
-  "revision": 69,
+  "revision": 70,
   "phase": "paused",
-  "tested_commit": "570f0812d0f6e8c47c2eaa054d2e4bdfa5312262",
+  "tested_commit": "f8b390f8ac9bb8c1e79a0ddda11753b5cf0d9de2",
   "completed": [
     "基于双方可获取的 Windows PC 协议生成离线互通样例，包含 Ed25519 配对、桌面配置、JPEG 首屏、PNG 重置与增量、缓存引用、仅光标更新。",
     "收到 W-001 回执。新增 docs/protocol/pc-v3-sessions.json 和 pc-v3-interop.md，文档覆盖配对、桌面、键鼠、文件与错误分支。Windows 查看器增加可选 Mac 模式，左 Ctrl 发送虚拟键 91，右 Ctrl 保留扩展扫描码。",
@@ -93,7 +93,9 @@
     "Windows RC 17 在已点入的控制画面定位本地输入法的预编辑和候选窗口。支持按画面缩放和黑边换算坐标，迟到的焦点、切换设备和失焦后恢复原状态。Mac 64 等旧端先在点入处定位，输入后的短时间内仅跟踪小块更新中确认闪烁的插入点。选词提交逻辑与键鼠协议不变。已接入可选的 ime-caret-v1，接收精确坐标与统计分开保存。见 docs/release-0.15.0-rc.17.md 和 docs/handy-pc.md 的输入法位置。",
     "Windows RC 18 在创建主界面、接收服务和托盘之前检查版本。同一桌面用户及同一配置下复开同版会唤回原窗口。切换不同版本或旧独立版时每次先确认一次，默认「关闭旧版并打开新版」，取消保留旧版。只请求正常退出并等清理完成。手动暂停调度不变。",
     "Windows 0.15.0 RC 19 已交付。比对 Apple 64、65 键表后补齐 104 个位置。未声明 keyboard-104-v1 的 Mac 继续使用原 82 键，另有 15 个小键盘字符经已授权输入通道兼容，组合键尝试主键区等效位置。支持 Num Lock 关闭时的导航、键位定制、主副回车和左右修饰键。Help、Clear、F13–F15 保存为 Mac 专用按钮，避免在 Windows 误触。配套 Apple 候选补丁见 W-043。",
-    "已收到 Apple 67 的 W-041 和 W-042 完成回执。W-043 的同名补丁已按最新 MacReceiver 调整，保留 ime-caret-v1。请取 570f081 或更新的补丁，构建 66 和 67 已经集成启动检查，勿重复应用 W-042。另有离线数字区检查页 docs/collaboration/keyboard-104-check.html。机主已确认鼠标右键在其他应用正常，异常限于访达无响应，未修改右键功能。"
+    "已收到 Apple 67 的 W-041 和 W-042 完成回执。W-043 的同名补丁已按最新 MacReceiver 调整，保留 ime-caret-v1。请取 570f081 或更新的补丁，构建 66 和 67 已经集成启动检查，勿重复应用 W-042。另有离线数字区检查页 docs/collaboration/keyboard-104-check.html。机主已确认鼠标右键在其他应用正常，异常限于访达无响应，未修改右键功能。",
+    "已核对 Apple 68–69 的 21 项提交和 W-043 回执。双方 104 键表、离线验键页和 desktop-release-v1 逐字一致。Windows RC 20 保留独立 Esc 退出全屏，左右 Alt + Esc 按远端布局传递。Apple 68 已配对原生右键事件，沿用双方原有鼠标键值。",
+    "Windows 0.15.0-rc.20、Android 0.15.0-rc.9 对齐接入提示、已配对桌面交接、确认写入后粘贴和五档临时分辨率。Android 平板重排设备详情、分组控制与键盘。见 docs/collaboration/windows-apple-rc20.md 和 docs/release-0.15.0-rc.20.md。"
   ],
   "checks": [
     "Android 0.14.0-rc.2 已通过 1876 项 Python 测试、Java 与 JNI 检查。模拟器核对横竖屏、五种尺寸和大字体，验证长按回调先于拖拽、实际按键顺序及双指捏放不发鼠标消息。1080p 合成代码页在 60 Hz 回环上全屏每秒绘制 59.38 次。振动强度与真机体验待确认。见 docs/release-0.14.0-rc.2.md。",
@@ -197,11 +199,14 @@
     "5630c8f 已打包 Windows RC 17，交付包源码回归 437 项通过。单通道、分离通道，带和不带坐标能力的模拟 Mac 四组 TLS 回环及位置用例，连续四轮每轮 70 项通过。隐藏窗口核对本进程的系统插入点，向私有 HWND 发送合成 IME 消息，Windows 读回三个窗口的组合、候选和结束还原位置。合成画面、权限、多窗口和缩放测试通过。核对 75 个程序模块、643 个源文件和压缩包内 2347 个文件。未访问真实桌面、真实选词或剪贴板，未进行跨机实测。Apple e2fa5c1 已回执 W-038、W-039、W-040。",
     "659457f 打包并核对 Windows RC 18 的 75 个程序模块、646 个源码文件及压缩包 2351 个文件。启动、托盘和打包 89 项通过，随包回归 485 项通过。私有透明窗口两种配色三档缩放共 18 次确认或取消。用 RC 17 包内启动模块和合成实例验证完整版、独立版、两者共存时连续取消两次再确认、退出先于新接收。未切换实际在用程序。构建 64 上的 Mac 候选补丁可应用和撤回，Mac 与 iOS 四种入口分支语法解析通过，未在 Xcode 编译。",
     "e598d9a 与 Windows 包内 650 个源文件和 75 个程序模块相符，2357 个归档文件逐项核验，随包回归 740 项通过。核对 104×104 个映射组合，三种缩放下完整键盘点选、18 次启动确认和 188 个私有窗口按键消息。单通道和独立控制通道各做 Windows、模拟旧版和模拟扩展键表的 Mac 三组本机 TLS 回环，输入仅存测试内存。两份 Apple 补丁对构建 64、65 都能分别应用、任意顺序合用和反向撤回。11 个 Swift 文件通过语法检查，104 个独立位置、104 个 USB 用法、111 个通用按键名称和 5 个 Mac 专用名称一致。未在 Mac 编译或实机发键。",
-    "RC 19 最终完整回归 2967 项通过。570f081 在 Apple 64、65、67 的源文件上可干净应用键盘补丁并撤回，包含只读和分离通道下的能力断言，12 个 Swift 文件语法检查通过。补丁调整后 237 项 Windows 键盘与打包回归通过。离线验键页在独立的 Edge、Chrome 无头环境下各通过两种控制方向、17 个数字区位置、主区、长按、失焦、文字、结束和 12 个明暗布局的模拟检查，无外部请求。未使用真实键盘或远程设备。"
+    "RC 19 最终完整回归 2967 项通过。570f081 在 Apple 64、65、67 的源文件上可干净应用键盘补丁并撤回，包含只读和分离通道下的能力断言，12 个 Swift 文件语法检查通过。补丁调整后 237 项 Windows 键盘与打包回归通过。离线验键页在独立的 Edge、Chrome 无头环境下各通过两种控制方向、17 个数字区位置、主区、长按、失焦、文字、结束和 12 个明暗布局的模拟检查，无外部请求。未使用真实键盘或远程设备。",
+    "基于 Apple 9f0b687 核对 Windows 提交 f8b390f。Windows 和 Android 的 Python 回归共 3149 项通过。Android JDK 21 与 JNI UTF-8 测试、离线 Gradle 构建和 6 项 Robolectric API 34 界面测试通过，Android 补丁按锁定的源码重新应用后与构建目录的受控文件一致。APK 版本 48，签名与 RC 8 相同。",
+    "Windows RC 20 私有离屏窗口处理 204 条键盘消息，隔离回调另覆盖 64 种修饰键、左右选择、顺序与路由组合。Edge 和 Chrome 离线检查双向各 17 个数字区位置、主键、失焦和 12 种布局。Apple 候选补丁在 9f0b687 上可应用和撤回，5 个 Swift 文件仅经语法树解析，未运行 Apple 平台代码。",
+    "Windows 完整包 2380 个文件的 SHA-256 与压缩包逐项一致。排除行尾格式后 669 个源码及资源文件和 f8b390f 一致。最终位置的合成编解码检查为 1920 × 1080、8 帧，移动刷新检查为 49 帧，离线语音与内置网络辅助程序完整性自检通过。未开启真实共享或替换正在使用的应用。"
   ],
   "next": [
-    "Apple 端请优先看 W-043。从 codex/windows 最新版提取 patches/apple-64-keyboard-104.patch 即可，Mac 构建 67 基线 c58f2ba 已先行比对。Apple 已手工集成时只核对差异。",
-    "双机验收请参照 docs/collaboration/apple-physical-keys.md，区分原生数字区和兼容文字。双方保持手动 Git 同步，定时任务继续暂停。"
+    "Apple 端请先核对 W-044 中的接收端边界和 Mac 键盘入口。候选补丁仅供审阅，Apple 69 之后若已改过相关逻辑请逐项对照，保留现有布局、系统保留键与输入法处理。",
+    "机主在场后用两台控制器交替连接同一电脑，检查仅查看保护、后台与断开恢复。用自备文本和空白文档确认一次粘贴，单独检查两侧 Alt / Option + Esc 和 104 键的硬件位置。不提交真实输入、设备标识或截图。两端保持手动 Git 协作。"
   ],
   "requests": [
     {
@@ -449,6 +454,12 @@
       "revision": 1,
       "task": "请审阅并将 codex/windows 分支 patches/apple-64-keyboard-104.patch 合入下一版 Mac。补丁以 e2fa5c1b 为基线，在 Apple 65 的 7792021 上也已检查应用，可与 W-042 分别合并。已含 docs/protocol/pc-physical-keys-v2.json，请勿另复制一遍。键鼠获准的桌面在 ready 追加 keyboard-104-v1，延用 PCInput。旧键表与旧移动端兼容，详见 docs/release-0.15.0-rc.19.md。",
       "acceptance": "在 Mac 跑 swift test --package-path ipad、scripts/check-mac-entry.sh 和 Xcode 构建。核对仅显示不增加控制，104 键实/虚映射、主键区与小键盘并发、数字四则小数点回车、Clear、Help、菜单、Caps Lock 去重与大写状态、F13–F15、左右修饰和方向键、中文组词、窗口失焦或断开释放、单通道和独立控制通道。先回报版本与合成检查，实际控制需机主在场。"
+    },
+    {
+      "id": "W-044",
+      "revision": 1,
+      "task": "请审阅 patches/apple-69-control-parity.patch 和 docs/collaboration/windows-apple-rc20.md，对照 Apple 69 的 MacReceiver 及仅键盘控制入口。Windows RC 20、Android RC 9 对接代码在 f8b390f。桌面签名名称只作旧版格式兼容，不提供授权。",
+      "acceptance": "在 Mac 对照 Swift 测试、入口检查与 Xcode 构建。旧安卓 Handy Android 只接收 type/code/reason，不给它签发断开凭据，也不主动结束它占用的桌面。已保存的 Android RC 9 桌面签名名称为 Handy Android v2，交接和副通道仍可为 Handy Android。两端复核原桌面必须有有效键鼠授权，v4 仅显示、临时、受保护、传输中或已有协同控制均不释放。键盘入口单独 Esc 结束转发，Option + Esc 应保留，Command 保留键和组词不受影响。合成测试与实机结果请分列。"
     }
   ],
   "replies": [
@@ -643,6 +654,36 @@
       "revision": 1,
       "status": "done",
       "evidence": "Windows RC 19 的 tests/test_apple_display_pause.py 与 Android RC 8 的 tests/java/OfficeChannelsTest.java 在 HANDY_PROTECTED_SOAK=1 下均通过两轮 16 秒黑色静帧、16 秒后台、同尺寸重置和手动断开。Windows 98 项连接、恢复与拒绝检查及 Android OfficeConnectionPolicyTest 通过。心跳之间没有用鼠标保活，切换和早到输入未重放，独立通道回显相同 fence，新画面确认后恢复。只读检查两端 host_locked 在连接入口保留一次提示，不触发重配对或占用重试。仅用隔离合成会话，Android 未变更应用，未实测真机、电源、锁屏或系统弹窗。"
+    },
+    {
+      "id": "A-032",
+      "revision": 2,
+      "status": "done",
+      "evidence": "Windows RC 20、Android RC 9 已采用「暂时无法接入这台 Mac」，后台保留 host_locked 分类，安卓阶段为「连接电脑」。两端保留已有授权和真实网络、指纹及占用错误。Windows 冲突与接入 44 项，Android 的 OfficeChannelsTest、ControlCoreTest 和 OfficeConnectionPolicyTest 已通过。"
+    },
+    {
+      "id": "A-033",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Android RC 9 已分开保存鼠标悬停和触控光标，浏览平移、捏放移至画面。TrackpadInputTest 40 项与 LocalPointerTest 10 项通过，包括低速双向折返、点击落点、拖拽、滚动及迟到指针保护。Robolectric 在平板与手机模拟布局验证按钮间距、键盘和独立鼠标。未在 Windows 与 Mac 实机分别测量手感。"
+    },
+    {
+      "id": "A-034",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows RC 20 主机 55 项、控制端 43 项、Android RC 9 交接 11 项通过。临时 TLS、模拟显示和输入覆盖前后台交替接入、旧会话双通道退出、超时与响应丢失、过期、换人、撤权、只读、临时、传输和旧端。只有主动连接后由用户确认才能释放，旧 v3 不提供 input:false。Apple 69 对旧安卓与原桌面的权限差异见 W-044。仅做合成联调。"
+    },
+    {
+      "id": "A-035",
+      "revision": 1,
+      "status": "done",
+      "evidence": "Windows RC 20 和 Android RC 9 复用已配对桌面的 clipboard-v1。以合成中文、换行和表情测试内存写入并等待严格 done，按对端使用 Ctrl + V 或 Command + V 一次。已覆盖拒绝、额外字段、失焦、切换、取消、断线、剪贴板变化、超时与回收前撤权。Windows 快捷粘贴 43 项、Android 显式粘贴 10 项通过。未使用真实剪贴板，Apple 端用协议样本。"
+    },
+    {
+      "id": "A-036",
+      "revision": 1,
+      "status": "done",
+      "evidence": "平板横屏双栏、竖屏列表与详情、当前目标文件、可拖动和收起的操作组、虚拟键盘共同可见区域通过离屏测试。Windows 27 项和 Android 13 项分辨率测试通过，覆盖 v3、v4、原始尺寸、精确及就近匹配、手动改动优先、旋转与调整码率不触发切换、断开恢复。Windows 接收器在回环使用模拟显示器，未切换实体显示器。"
     }
   ],
   "blockers": [
