@@ -485,6 +485,35 @@ final class MacVideoEncoderTests: XCTestCase {
         }
     }
 
+    func testSeparatedVerticalSamplesOfASidewaysDragDoNotProveScrolling() async throws {
+        // A window moves sideways between the two probes. Both probes see
+        // pure vertical shifts, but their edges no longer line up.
+        let w = 1024, h = 768
+        for pendingAtTurn in [true, false] {
+            let enc = MacFrameEncoder(strategy: .auto, dictionary: true, cadence: .smooth)
+            let decoder = PCDecoder(dictionary: true)
+            for i in 0...15 {
+                let x = 96 + min(max(i - 3, 0), 9) * 5
+                let frame = try i < 2 ? MacTestPicture.motion(i, width: w, height: h)
+                    : MacTestPicture.draw(w, h) { canvas in
+                        for y in 0..<416 {
+                            canvas.setFillColor(red: CGFloat(y % 113) / 113, green: CGFloat(y % 127) / 127,
+                                                blue: 1, alpha: 1)
+                            canvas.fill(CGRect(x: x, y: 96 + 3 * i + y, width: 640, height: 1))
+                        }
+                    }
+                let n = UInt32(i + 1)
+                let pending = i >= 3 && (i < 13 || pendingAtTurn)
+                let sent = try await enc.encode(frame, sequence: n, at: Double(i) * 0.0201,
+                    deltaLimit: pending ? 32_000 : nil, videoLimit: pending ? 65_536 : nil)
+                let packet = try XCTUnwrap(sent)
+                let kind = try OfficeWire.header(packet.wire.prefix(5)).kind
+                XCTAssertEqual(try decoder.decode(kind, packet.wire.dropFirst(5))?.sequence, n)
+                if i >= 2 { XCTAssertTrue(packet.isVideo, "Lost predictor on frame \(n)") }
+            }
+        }
+    }
+
     func testFullVideoWindowDrainsForSustainedScrollingWithoutLosingTheReference() async throws {
         // Each new capture starts while the preceding H is awaiting its
         // ACK. Constant motion must not lock auto into lossy video forever.

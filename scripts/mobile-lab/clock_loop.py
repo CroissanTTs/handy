@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from bridge import Bridge
 from build import ROOT, check_output_dir
-from measures import MOTION, SMOOTH, headless_window, motion_window, pointer_window, region_window
+from measures import MOTION, SMOOTH, controller_limit, controller_window, headless_window, motion_window, pointer_window, region_window
 from run import load, rendezvous
 
 
@@ -23,7 +23,8 @@ async def finish(process):
         raise
 
 
-async def measure(root, work, scene, regions='off', view=False, drop_one=False):
+async def measure(root, work, scene, regions='off', view=False, drop_one=False, refresh=None):
+    limit = controller_limit(scene, refresh, drop_one)
     if drop_one and scene != 'full60':
         raise ValueError('A single encoder skip requires full60')
     nonce = str(uuid4())
@@ -44,6 +45,8 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False):
         async with Bridge(info['port'], *limits) as link:
             env = {'PATH': os.environ['PATH'], 'LAB_CLOCK_DIR': str(work), 'LAB_NONCE': nonce,
                    'LAB_LEAF': info['leaf'], 'LAB_PORT': str(link.local)}
+            if limit is not None:
+                env['LAB_REFRESH_LIMIT'] = str(limit)
             if pointer:
                 env['LAB_POINTER'] = '1'
             if window:
@@ -64,12 +67,15 @@ async def measure(root, work, scene, regions='off', view=False, drop_one=False):
         row = region_window(scene, regions, view, host_data, client_data, link.down.delivered, link.up.delivered)
     elif pointer:
         row = pointer_window(host_data, client_data, link.down.delivered, link.up.delivered)
+    elif limit is not None:
+        row = controller_window(limit, host_data, client_data, link.down.delivered, link.up.delivered, scene=scene)
     elif scene in MOTION:
         row = motion_window(scene, host_data, client_data, link.down.delivered, link.up.delivered,
                             drop_one=drop_one)
     else:
         row = headless_window(scene, host_data, client_data)
-    row.update(measurement='mac-headless', ms_rtt=link.rtt, kbps_down=link.kbps,
+    row.update(measurement='mac-headless' if limit is None else 'mac-controller-callback',
+               ms_rtt=link.rtt, kbps_down=link.kbps,
                kbps_media=1024 if scene == 'weak' else 4096)
     return row
 
@@ -81,6 +87,8 @@ if __name__ == '__main__':
     parser.add_argument('--regions', choices=('off', 'host', 'sink', 'both'), default='off')
     parser.add_argument('--view', action='store_true')
     parser.add_argument('--drop-one', action='store_true', help='skip the second full60 encoder tick once')
+    parser.add_argument('--controller-refresh', choices=('auto', '30', '60'),
+                        help='full60, scroll60 or drag60 via PCConnection callbacks, without a physical display')
     args = parser.parse_args()
     with (ROOT/'.tmp/mobile-lab.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -88,7 +96,8 @@ if __name__ == '__main__':
         if (folder/'device').exists():
             raise ValueError('Finish the simulator run first')
         with tempfile.TemporaryDirectory(dir=folder, prefix='clock-') as directory:
-            result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view, args.drop_one))
+            result = asyncio.run(measure(folder, Path(directory), args.scene, args.regions, args.view,
+                                         args.drop_one, args.controller_refresh))
         line = json.dumps(result)
         with (folder/'clock.jsonl').open('a') as f:
             print(line, file=f)

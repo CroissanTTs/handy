@@ -2,11 +2,13 @@
 import CryptoKit
 import Foundation
 
-/// Timing control for HostProbe. Immediately acknowledge each decoded frame.
+/// Acknowledge immediately for decoder tests, or use PCConnection's actual
+/// main-actor presentation and acknowledgement path for a controller test.
 /// No window exists here. Do not use this sink as evidence of rendered FPS.
 @main
 private struct ClockSink {
-    static func main() throws {
+    @MainActor
+    static func main() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let root = env["LAB_CLOCK_DIR"], let nonce = env["LAB_NONCE"], UUID(uuidString: nonce) != nil,
               let expected = env["LAB_LEAF"], let port = UInt16(env["LAB_PORT"] ?? ""), port > 1024 else {
@@ -14,6 +16,33 @@ private struct ClockSink {
         }
         let dir = URL(fileURLWithPath: root)
         let key = Curve25519.Signing.PrivateKey()
+        try enroll(dir, key, port, expected, nonce)
+
+        if let raw = env["LAB_REFRESH_LIMIT"] {
+            guard let n = Int(raw), let limit = PCRefreshLimit(rawValue: n),
+                  env["LAB_POINTER"] == nil, env["LAB_WINDOW"] == nil, env["LAB_WINDOWS"] == nil else {
+                throw LabError.invalid
+            }
+            try await controller(dir, key, port, expected, limit)
+            return
+        }
+
+        if env["LAB_POINTER"] == "1" {
+            try pointer(dir, key, port, expected)
+            return
+        }
+        if let scene = env["LAB_WINDOW"] {
+            try WindowSink.run(dir, key, port, expected, scene: scene, view: env["LAB_VIEW"] == "1")
+            return
+        }
+
+        try immediate(dir, key, port, expected, env)
+    }
+
+    // These two control paths use only PCSession's serial queue. Keep their
+    // synchronous waits separate from PCConnection's main-actor callbacks.
+    private static func enroll(_ dir: URL, _ key: Curve25519.Signing.PrivateKey,
+                               _ port: UInt16, _ expected: String, _ nonce: String) throws {
         var matched = false
         let paired = DispatchSemaphore(value: 0)
         let pair = PCSession(identity: key, mode: .desktop, pair: true) { event in
@@ -27,16 +56,10 @@ private struct ClockSink {
         }
         pair.start(host: "127.0.0.1", pin: nil, port: port)
         guard paired.wait(timeout: .now() + 12) == .success, matched else { throw LabError.invalid }
+    }
 
-        if env["LAB_POINTER"] == "1" {
-            try pointer(dir, key, port, expected)
-            return
-        }
-        if let scene = env["LAB_WINDOW"] {
-            try WindowSink.run(dir, key, port, expected, scene: scene, view: env["LAB_VIEW"] == "1")
-            return
-        }
-
+    private static func immediate(_ dir: URL, _ key: Curve25519.Signing.PrivateKey,
+                                  _ port: UInt16, _ expected: String, _ env: [String: String]) throws {
         let done = DispatchSemaphore(value: 0)
         weak var sink: PCSession?
         var received: [Double] = []
@@ -90,6 +113,47 @@ private struct ClockSink {
         client.start(host: "127.0.0.1", pin: expected, port: port)
         guard done.wait(timeout: .now() + 34) == .success, complete else { throw LabError.invalid }
         client.stop()
+    }
+
+    @MainActor
+    private static func controller(_ dir: URL, _ key: Curve25519.Signing.PrivateKey,
+                                   _ port: UInt16, _ pin: String, _ limit: PCRefreshLimit) async throws {
+        var times = [Double](), sequences = [UInt32]()
+        var sentText = false, split = false, failed = false, finished = false
+        weak var sink: PCConnection?
+        let client = PCConnection(host: "127.0.0.1", port: port, pin: pin, identity: key,
+                                  mode: .desktop, pair: false, strategy: .auto, rate: .kbps4096,
+                                  refresh: limit, autoReconnect: false) { event in
+            switch event {
+            case .features(let features):
+                split = features.macOS && features.splitDesktop && features.splitInput && features.dictionaryTiles
+            case .frame(let frame):
+                let time = labClock()
+                guard split, frame.image.width == 1920, frame.image.height == 1080,
+                      frame.includesPixels else { failed = true; return }
+                times.append(time)
+                sequences.append(frame.sequence)
+                let elapsed = time - times[0]
+                if !sentText && elapsed >= 0.25 {
+                    sentText = true
+                    sink?.input(.text("Handy 端侧合成校验"))
+                }
+                if elapsed >= 18.5 { finished = true }
+            case .closed, .check, .reconnecting, .paired: failed = true
+            default: break
+            }
+        }
+        sink = client
+        defer { client.stop() }
+        let start = labClock()
+        client.start()
+        while !finished && !failed && labClock() - start < 34 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        guard finished, !failed, sentText, split else { throw LabError.invalid }
+        try output(["times": times, "sequences": sequences, "split": split,
+                    "refresh_limit": limit.rawValue, "controller_decode": WindowSink.controllerSamples()],
+                   to: dir.appendingPathComponent("sink.json"))
     }
 
     /// A real split PCSession carries only generated coordinates. The host

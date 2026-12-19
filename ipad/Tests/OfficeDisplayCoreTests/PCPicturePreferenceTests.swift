@@ -45,15 +45,58 @@ final class PCPicturePreferenceTests: XCTestCase {
             var t = 0.0
             for i in 1...120 {
                 t += clock.wait(at: t)
-                XCTAssertEqual(t, Double(i) * interval, accuracy: 0.00001)
+                // Only the initial 4 ms phase allowance is available. A
+                // saturated producer still needs one period per later frame.
+                XCTAssertEqual(t, Double(i) * interval - 0.004, accuracy: 0.00001)
                 t += 0.0008
                 clock.delivered(at: t)
             }
             XCTAssertEqual(clock.wait(at: 10), 0)
             clock.delivered(at: 10)
-            XCTAssertEqual(clock.wait(at: 10), interval, accuracy: 0.00001)
+            XCTAssertEqual(clock.wait(at: 10), interval - 0.004, accuracy: 0.00001)
             clock.reset()
             XCTAssertEqual(clock.wait(at: 10), 0)
+        }
+    }
+
+    func testPacketJitterDoesNotShiftEveryFollowingDeadline() {
+        for limit in [PCRefreshLimit.thirty, .sixty] {
+            let period = 1 / Double(limit.rawValue)
+            var clock = PCPictureClock(limit)
+            clock.delivered(at: 0)
+            // An early frame pays against its nominal slot. A late one must
+            // not push the next deadline forward by another three milliseconds.
+            let early = period - 0.003
+            XCTAssertEqual(clock.wait(at: early), 0)
+            clock.delivered(at: early)
+            XCTAssertEqual(clock.wait(at: early), period + 0.003 - 0.004, accuracy: 1e-7)
+            let late = 2 * period + 0.003
+            clock.delivered(at: late)
+            XCTAssertEqual(clock.wait(at: late), max(period - 0.007, period * 2 / 3), accuracy: 1e-7)
+            XCTAssertEqual(clock.wait(at: 3 * period), 0)
+            clock.delivered(at: 10)
+            XCTAssertEqual(clock.wait(at: 10), period - 0.004, accuracy: 1e-7)
+        }
+    }
+
+    func testFastProducerCannotBorrowAnUnboundedNumberOfSlotsOrCatchUpAfterAStall() {
+        for limit in [PCRefreshLimit.thirty, .sixty] {
+            let period = 1 / Double(limit.rawValue)
+            var clock = PCPictureClock(limit)
+            var previous = -1.0, count = 0
+            for tick in 0...4800 {
+                let now = Double(tick) / 480
+                guard clock.wait(at: now) == 0 else { continue }
+                XCTAssertGreaterThanOrEqual(now - previous, period * 2 / 3 - 1e-7)
+                XCTAssertGreaterThanOrEqual(now, Double(count) * period - 0.004 - 1e-7)
+                previous = now
+                count += 1
+                clock.delivered(at: now)
+            }
+            XCTAssertEqual(count, 10 * limit.rawValue + 1)
+            XCTAssertEqual(clock.wait(at: 14), 0)
+            clock.delivered(at: 14)
+            XCTAssertGreaterThan(clock.wait(at: 14 + period / 2), 0)
         }
     }
 

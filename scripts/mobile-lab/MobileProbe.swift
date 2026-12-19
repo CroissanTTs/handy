@@ -124,6 +124,7 @@ private final class Probe: ObservableObject {
     let remote: Remote
     let name: String
     let rasterHeight: Int
+    let refreshLimit: PCRefreshLimit
     let token: String
     let directory: URL
     let expected: String
@@ -143,6 +144,7 @@ private final class Probe: ObservableObject {
     var color: Int?
     var sawAt: Double?
     var badFrame = false
+    weak var lastLinkImage: CGImage?
     var live: (UInt32, CGImage)?
     var split = false
     var sizes: [[Int]] = []
@@ -160,6 +162,12 @@ private final class Probe: ObservableObject {
               height == 1080 || (name == "full60" && (height == 720 || height == 900)) else {
             fatalError("Unsupported lab video dimensions.")
         }
+        guard let raw = Int(env["LAB_REFRESH_LIMIT"] ?? "0"), let limit = PCRefreshLimit(rawValue: raw),
+              limit == .automatic || ["full60", "scroll60", "drag60"].contains(name),
+              PCPicturePreference(refresh: limit).save(expected, in: prefs) else {
+            fatalError("Invalid synthetic controller preference.")
+        }
+        refreshLimit = limit
         rasterHeight = height
         self.name = name
         layerSamples = env["LAB_LAYERS"] == "1" ? LayerSamples() : nil
@@ -211,6 +219,7 @@ private final class Probe: ObservableObject {
         }
         if frame.includesPixels {
             delivered.append(t)
+            if name == "link" { lastLinkImage = frame.image }
             sequences.append(frame.sequence)
             layerSamples?.note(frame)
             // Retain just one decoded snapshot. Hash it after the timed playback.
@@ -304,21 +313,27 @@ private final class Probe: ObservableObject {
                     throw LabError.invalid
                 }
             }
+            // The app continues immediately after the synthetic host approves.
+            // Observe that transition synchronously, then verify the saved
+            // binding. Polling pending can miss it within a single actor turn.
+            var approvalTime: Double?
+            let approval = remote.$pending.compactMap { $0 }.first().sink { pin in
+                if pin == self.expected { approvalTime = labClock() }
+            }
+            defer { approval.cancel() }
             let began = labClock()
             remote.connect()
             try await wait("pairing", limit: 12) { remote.code != nil }
             try proof(remote.code!, nonce: token).write(to: directory.appendingPathComponent("proof"), options: .atomic)
-            try await wait("approval", limit: 10) { remote.pending != nil }
-            guard remote.pending == expected else { throw LabError.invalid }
-            let confirmed = labClock()
-            remote.confirm()
+            try await wait("approval", limit: 10) { MemoryStore.saved != nil }
+            guard let confirmed = approvalTime, MemoryStore.saved == expected else { throw LabError.invalid }
             if let nameBook {
                 errorStep = "offline alias"
                 guard MemoryStore.saved == expected else { throw LabError.invalid }
                 try await nameBook.update(.host("127.0.0.1"), alias: "不应向外发出", share: true)
             }
             try await wait("desktop", limit: 25) { remote.ready && remote.frame != nil }
-            guard let first = delivered.first else { throw LabError.invalid }
+            guard let first = delivered.first, remote.refreshLimit == refreshLimit else { throw LabError.invalid }
             // Wait for presentation ACK and first paint before enabling probe input.
             try await Task.sleep(nanoseconds: 250_000_000)
             let readOnly = remote.mode == .view
@@ -341,13 +356,24 @@ private final class Probe: ObservableObject {
                 _ = try await click(0)
                 try await orientation(.landscapeRight)
                 try await wait("retained", limit: 3, ms: 50) { visible(0) }
+                let zoom = DesktopZoom(scale: 2, center: CGPoint(x: 0.43, y: 0.56))
+                remote.zoomFromTouch(zoom, generation: remote.inputGeneration)
+                guard remote.desktopZoom == zoom else { throw LabError.invalid }
                 let old = remote.inputGeneration
+                let previous = remote.routedInput
                 try Data().write(to: directory.appendingPathComponent("interrupt"), options: .atomic)
-                try await wait("recover", limit: 20) { remote.recovery != nil && remote.ready }
-                guard remote.needsResume, !remote.canInput, remote.inputGeneration != old,
-                      remote.recovery?.interruptions == 1 else { throw LabError.invalid }
+                try await wait("retained picture", limit: 10) { remote.pausedPicture != nil && !remote.ready }
+                guard let still = remote.pausedPicture, still.image === lastLinkImage, still.zoom == zoom,
+                      remote.frame == nil, !remote.canInput else { throw LabError.invalid }
                 remote.input(.text("must not be delivered"))
-                remote.resumeInput()
+                try await wait("recover", limit: 20) { remote.recovery != nil && remote.ready && remote.frame != nil }
+                guard !remote.needsResume, remote.canInput, remote.inputGeneration != old,
+                      remote.pausedPicture == nil, remote.frame?.image !== still.image, remote.desktopZoom == zoom,
+                      remote.recovery?.interruptions == 1, try !remote.sendDraft("stale input", generation: old)
+                else { throw LabError.invalid }
+                previous(.text("stale gesture"))
+                remote.zoomFromTouch(DesktopZoom(), generation: remote.inputGeneration)
+                payload["verified_resume"] = true
                 try await Task.sleep(nanoseconds: 150_000_000)
                 try text()
                 _ = try await click(1)
@@ -379,6 +405,7 @@ private final class Probe: ObservableObject {
                       after.local.name == "苹果样例", MemoryStore.saved == expected else { throw LabError.invalid }
                 payload["directory_verified"] = true
             }
+            payload["refresh_limit"] = remote.refreshLimit.rawValue
             payload["resumed"] = remote.recovery != nil
             payload["split"] = split
             payload["dictionary"] = remote.features?.dictionaryTiles == true
@@ -445,7 +472,7 @@ private struct ProbeView: View {
     @ObservedObject var remote: Remote
     var body: some View {
         ZStack {
-            if remote.ready { Desktop(remote: remote) }
+            if remote.ready || remote.pausedPicture != nil { Desktop(remote: remote) }
             else { Color.black }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

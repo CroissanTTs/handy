@@ -5,6 +5,80 @@ from measures import LinkClock, percentile, report, validate, packet_window, liv
 
 
 class Measurements(unittest.TestCase):
+    def test_controller_preference_only_allowed_for_a_continuous_motion_scene(self):
+        from measures import controller_limit
+        from run import run
+        self.assertIsNone(controller_limit('new', None))
+        for scene in ('full60', 'scroll60', 'drag60'):
+            for name, rate in (('auto', 0), ('30', 30), ('60', 60)):
+                self.assertEqual(controller_limit(scene, name), rate)
+        for scene, name, skip in [('new', 'auto', False), ('link', '30', False), ('full60', '60', True),
+                                  ('full60', '120', False), ('coding', '60', False)]:
+            with self.subTest(scene=scene), self.assertRaises(ValueError):
+                run(None, 'pad', scene, refresh=name, drop_one=skip)
+
+    def test_controller_callback_rates_skip_only_coalesced_frames(self):
+        from measures import controller_window
+        times = [10, 11.5, 12, 12.5, 13, 13.6, 14]
+        frames = list(enumerate(times, 1))
+        # 4 and 6 are decoded but superseded before their main-actor deadline.
+        shown = [(n, t) for n, t in frames if n not in (4, 6)]
+        host = dict(source_hz=60, fps_limit=60, pairs=1, reviews=1, streams=1, texts=1,
+                    clicks=0, incorrect=0, fallback=False, pauses=0, video_skips=0,
+                    packets=[[t, 110, 'H' if n > 1 else 'V'] for n, t in frames],
+                    starts=[[n, t-.005] for n, t in frames],
+                    receipts=[[n, t+.020] for n, t in shown])
+        client = dict(split=True, refresh_limit=30, sequences=[n for n, _ in shown],
+                      controller_decode=[[n, t+.010, 1.5] for n, t in frames],
+                      times=[t+.016 for _, t in shown])
+        lane = [(t+.025, 150) for t in times]
+
+        def check(h=host, c=client, value=30):
+            return controller_window(value, h, c, lane, lane, begin=2, end=4)
+
+        row = check()
+        self.assertEqual((row['pixels_s'], row['decoded_s'], row['accepted_s']), (2, 2, 1))
+        self.assertEqual((row['coalesced'], row['peak_down_kB_s']), (2, .3))
+        self.assertEqual(row['decode_ms'], [1.5, 1.5])
+        self.assertEqual(row['capture_to_callback_ms'], [21, 21])
+        self.assertEqual(row['capture_to_ack_ms'], [25, 25])
+        self.assertEqual(row['decode_to_callback_ms'], [6, 6])
+        self.assertEqual(row['first_gap_over_40ms']['coalesced'], 1)
+        self.assertEqual(row['first_gap_over_40ms']['edge'], 1)
+        self.assertIsNone(row['worst_adjacent_gap_ms'])
+        dense = dict(host, receipts=[[n, t+.020] for n, t in frames])
+        whole = dict(client, sequences=[n for n, _ in frames], times=[t+.016 for _, t in frames])
+        all_frames = check(h=dense, c=whole)
+        self.assertEqual(all_frames['first_gap_over_40ms']['capture'], 3)
+        self.assertEqual(all_frames['worst_adjacent_gap_ms']['kinds'], 'HH')
+        self.assertEqual(all_frames['worst_adjacent_gap_ms']['capture'], 600)
+        self.assertEqual(all_frames['worst_adjacent_gap_ms']['callback'], 600)
+        self.assertNotIn('rendered_s', row)
+        deltas = dict(host, packets=[[t, 110, 'F'] for t in times])
+        for scene in ('scroll60', 'drag60'):
+            change = controller_window(30, deltas, client, lane, lane, begin=2, end=4, scene=scene)
+            self.assertEqual((change['scene'], change['video']), (scene, 0))
+        with self.assertRaises(ValueError):
+            check(h=deltas)
+        for value in (0, 60):
+            self.assertEqual(check(c=dict(client, refresh_limit=value), value=value)['refresh_limit'], value)
+        for stream in ((lane, []), ([], lane)):
+            with self.assertRaises(ValueError):
+                controller_window(30, host, client, *stream, begin=2, end=4)
+        for invalid in (dict(pairs=2), dict(pauses=1), dict(fallback=True), dict(video_skips=1), dict(packets=[]),
+                        dict(receipts=host['receipts'][:2]), dict(starts=host['starts'][1:]),
+                        dict(receipts=host['receipts'][:3] + [[4, 12.52]] + host['receipts'][3:])):
+            with self.subTest(host=invalid.keys()), self.assertRaises(ValueError):
+                check(h=dict(host, **invalid))
+        for invalid in (dict(refresh_limit=60), dict(split=False), dict(sequences=[1, 2, 3, 3, 7]),
+                        dict(sequences=[1, 2, 4, 5, 7]), dict(sequences=[]), dict(sequences=[1]), dict(times=[]),
+                        dict(controller_decode=client['controller_decode'][:-1]),
+                        dict(controller_decode=[[1, 10.010, float('nan')]] + client['controller_decode'][1:])):
+            with self.subTest(client=invalid.keys()), self.assertRaises(ValueError):
+                check(c=dict(client, **invalid))
+        with self.assertRaises(ValueError):
+            check(c=dict(client, refresh_limit=120), value=120)
+
     def test_pointer_roundtrip_matches_coordinates_and_keeps_merged_moves_visible(self):
         from measures import pointer_window
         times = [10 + n/4 for n in range(21)]
@@ -963,11 +1037,11 @@ class Measurements(unittest.TestCase):
     def test_link_requires_two_paints_and_both_orientations(self):
         host = dict(pairs=1, reviews=1, streams=2, texts=2, clicks=2, incorrect=0, source_hz=30, fps_limit=30)
         app = dict(split=True, dictionary=True, device='pad', echo_ms=[63.1, 70], arrive_ms=[51, 50],
-                   resumed=True, recover_ms=1230, attempts=1, viewport_pt=[[834, 1150], [1150, 834]])
+                   resumed=True, verified_resume=True, recover_ms=1230, attempts=1, viewport_pt=[[834, 1150], [1150, 834]])
         validate('link', 'pad', host, app)
         for key, value in [('arrive_ms', [80, 60]), ('echo_ms', [63.1]),
                            ('viewport_pt', [[834, 1150], [834, 1150]]),
-                           ('attempts', 0), ('recover_ms', 0), ('resumed', False)]:
+                           ('attempts', 0), ('recover_ms', 0), ('resumed', False), ('verified_resume', False)]:
             with self.assertRaises(ValueError):
                 validate('link', 'pad', host, dict(app, **{key: value}))
         with self.assertRaises(ValueError):

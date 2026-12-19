@@ -464,6 +464,108 @@ def verified_video_skip(scene, host, client):
     return {'forced_video_skip': 1}
 
 
+def controller_limit(scene, choice, drop_one=False):
+    if choice is None:
+        return None
+    if scene not in MOTION or drop_one or choice not in ('auto', '30', '60'):
+        raise ValueError('Controller refresh tests require uninterrupted 60 Hz motion')
+    return {'auto': 0, '30': 30, '60': 60}[choice]
+
+
+def controller_window(limit, host, client, down, up, begin=2, end=18, *, scene='full60'):
+    """Synthetic motion through PCConnection. An acceptance is a main-actor callback."""
+    if (scene not in MOTION or type(limit) is not int or limit not in (0, 30, 60)
+            or type(client.get('refresh_limit')) is not int or client['refresh_limit'] != limit
+            or client['split'] is not True or host['fps_limit'] != 60 or host['source_hz'] != 60
+            or any(host[k] != 1 for k in ('pairs', 'reviews', 'texts', 'streams'))
+            or any(host[k] for k in ('incorrect', 'clicks', 'fallback', 'pauses', 'video_skips'))
+            or end - begin < 1):
+        raise ValueError('unverified controller session')
+    packets, accepted = host['packets'], client['times']
+    if not packets or not accepted or not client['sequences']:
+        raise ValueError('empty controller trace')
+    row = report(packets, down, up, accepted, begin, end)
+    lo, hi = packets[0][0] + begin, packets[0][0] + end
+    if (not row['pixels_s'] or not row['down_kB_s'] or not row['up_kB_s']
+            or row['cursor'] or (scene == 'full60' and not row['video'])):
+        raise ValueError('missing transport or continuous motion for this scene')
+
+    def trace(samples, dense):
+        result = {}
+        last_id, last_time = 0, 0
+        for n, t in samples:
+            if (not isinstance(n, (float, int)) or isinstance(n, bool) or not math.isfinite(n)
+                    or int(n) != n or n <= last_id or (dense and n != last_id + 1)
+                    or not math.isfinite(t) or t <= 0 or t < last_time):
+                raise ValueError('unordered controller trace')
+            last_id, last_time = n, t
+            result[n] = t
+        return result
+
+    ids = client['sequences']
+    starts = trace(host['starts'], True)
+    decoded = trace(((n, t) for n, t, _ in client['controller_decode']), True)
+    receipts = trace(host['receipts'], False)
+    callbacks = trace(zip(ids, accepted, strict=True), False)
+    if (not decoded or any(type(n) is not int for n in ids) or ids[0] != 1
+            or len(decoded) > len(packets) or len(packets) > len(starts)
+            or any(t < starts[n] for n, t in decoded.items())
+            or any(n not in decoded or t < decoded[n] for n, t in callbacks.items())
+            or any(n not in callbacks or t < callbacks[n] for n, t in receipts.items())):
+        raise ValueError('unmatched controller clocks')
+
+    # An ACK for a later frame retires gaps. Do not assign it to skipped callbacks.
+    shown = [n for n, t in callbacks.items() if lo <= t < hi]
+    if not shown or any(n not in receipts for n in shown):
+        raise ValueError('missing controller acceptance or acknowledgement')
+    subset = [n for n, t in decoded.items() if lo <= t < hi]
+    durations = {n: ms for n, _, ms in client['controller_decode']}
+    if not subset or any(not math.isfinite(ms) or ms < 0 for ms in durations.values()):
+        raise ValueError('invalid controller decoder timings')
+
+    def ms(values):
+        values = list(values)
+        return [percentile(values, p) for p in (.5, .95)]
+
+    edges = [lo, *(callbacks[n] for n in shown), hi]
+    gaps = [1000 * (b - a) for a, b in zip(edges, edges[1:])]
+    # Compare the same pair of adjacent frames at each stage. Do not call a
+    # deliberate coalescing interval a host stall, or infer device scanout.
+    stalls = dict(edge=int(gaps[0] > 40) + int(gaps[-1] > 40), coalesced=0,
+                  capture=0, write=0, decode=0, callback=0)
+    worst = None
+    for a, b in zip(shown, shown[1:]):
+        interval = 1000 * (callbacks[b] - callbacks[a])
+        if interval <= 40:
+            continue
+        if b != a + 1:
+            stalls['coalesced'] += 1
+            continue
+        left, right = packets[a-1], packets[b-1]
+        gap = dict(capture=1000 * (starts[b] - starts[a]), write=1000 * (right[0] - left[0]),
+                   decode=1000 * (decoded[b] - decoded[a]), callback=interval)
+        stalls[next(stage for stage, value in gap.items() if value > 40)] += 1
+        if worst is None or interval > worst['callback']:
+            worst = dict(gap, packet_bytes=[left[1], right[1]], kinds=left[2] + right[2])
+    if worst:
+        for stage in ('capture', 'write', 'decode', 'callback'):
+            worst[stage] = round(worst[stage], 2)
+    first, startup_gap, session_peak = startup_window(starts[1], accepted, lo, down)
+    row.update(scene=scene, refresh_limit=limit, source_hz=60, fps_limit=60,
+               decoded_s=round(len(subset) / (end - begin), 3),
+               coalesced=sum(n not in callbacks for n in subset),
+               decode_ms=ms(durations[n] for n in subset),
+               decode_to_callback_ms=ms(1000 * (callbacks[n] - decoded[n]) for n in shown),
+               capture_to_callback_ms=ms(1000 * (callbacks[n] - starts[n]) for n in shown),
+               capture_to_ack_ms=ms(1000 * (receipts[n] - starts[n]) for n in shown),
+               callback_gap_ms=ms(gaps), max_callback_gap_ms=round(max(gaps), 2),
+               stalls_40ms=sum(stalls.values()), first_gap_over_40ms=stalls,
+               worst_adjacent_gap_ms=worst, first_capture_callback_ms=first,
+               startup_max_callback_gap_ms=startup_gap, session_peak_down_kB_s=session_peak,
+               peak_down_kB_s=peak_rate(down, lo, hi), hardware=host.get('hardware'))
+    return row
+
+
 def motion_window(scene, host, client, down, up, begin=2, end=18, *, drop_one=False):
     """Same 1080p window for encrypted traffic and frame timing, without a UI."""
     if (scene not in MOTION or host['fps_limit'] != 60
@@ -837,7 +939,8 @@ def validate(scenario, device, host, client):
             or device not in ('phone', 'pad') or host['reviews'] != 1
             or len(sizes) != (2 if reconnect else 1) or sizes[-1][0] <= sizes[-1][1]
             or any(min(w, h) <= 0 for w, h in sizes)
-            or (reconnect and (sizes[0][0] >= sizes[0][1] or client['attempts'] < 1
+            or (reconnect and (client.get('verified_resume') is not True
+                               or sizes[0][0] >= sizes[0][1] or client['attempts'] < 1
                                or not 0 < client['recover_ms'] < 20000))
             or len(decoded) != count or any(not 0 < a <= b for a, b in zip(decoded, samples))
             or client['device'] != device or client['split'] is not True or client['resumed'] != reconnect

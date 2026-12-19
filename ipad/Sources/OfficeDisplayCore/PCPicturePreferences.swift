@@ -48,20 +48,31 @@ public struct PCPicturePreference: Codable, Equatable, Sendable {
 struct PCPictureClock {
     let limit: PCRefreshLimit
     private var deadline: TimeInterval?
+    private var earliest: TimeInterval?
 
     init(_ limit: PCRefreshLimit) { self.limit = limit }
 
     func wait(at now: TimeInterval) -> TimeInterval {
-        guard let deadline, now.isFinite else { return 0 }
-        return max(0, deadline - now)
+        guard let earliest, now.isFinite else { return 0 }
+        return max(0, earliest - now)
     }
 
     mutating func delivered(at now: TimeInterval) {
         guard limit != .automatic, now.isFinite else { return }
-        let period = 1 / Double(limit.rawValue)
-        let base = deadline.flatMap { abs(now - $0) < 0.002 ? $0 : nil } ?? now
-        deadline = base + period
+        let interval = 1 / Double(limit.rawValue)
+        // Charge each callback to its nominal slot. Recover a small late wake
+        // across several slots without trying to catch up after a full stall.
+        let next: TimeInterval
+        if let prior = deadline, abs(now - prior) < interval {
+            next = max(prior, now - interval / 2) + interval
+        } else {
+            next = now + interval
+        }
+        deadline = next
+        // A packet may use up to 4 ms of the next slot. The timer and a new
+        // packet use the same boundary. Early arrivals never advance the clock.
+        earliest = max(next - 0.004, now + interval * 2 / 3)
     }
 
-    mutating func reset() { deadline = nil }
+    mutating func reset() { deadline = nil; earliest = nil }
 }

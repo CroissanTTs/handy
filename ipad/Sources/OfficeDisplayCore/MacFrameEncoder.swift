@@ -610,7 +610,11 @@ actor MacFrameEncoder {
     private var motionWindow: ClosedRange<TimeInterval>?
     private var lastSmoothVideo: TimeInterval?
     private var tileRunBegan: TimeInterval?
-    private var videoScrollCheck: (at: TimeInterval, hold: TimeInterval?)?
+    private struct ScrollCheck {
+        let at: TimeInterval
+        let scroll: Scroll?
+    }
+    private var videoScrollCheck: ScrollCheck?
     private var videoEncoder: MacVideoEncoder?
     private let submitVideo: MacVideoEncoder.Submit
     private let cadence: MacStreamCadence
@@ -922,7 +926,7 @@ actor MacFrameEncoder {
         let recentVideo = smoothVideo && lastSmoothVideo.map { (0..<0.25).contains(now - $0) } == true
         var tileCandidate: TimeInterval?
         let scrollCheck = recentVideo && strategy == .auto && regionBasis == nil ? videoScrollCheck : nil
-        var nextCheck: (at: TimeInterval, hold: TimeInterval?)?
+        var nextCheck: ScrollCheck?
 
         // A small moving pane often travels vertically for a few frames
         // while turning. Give it longer than a full-page scroll before
@@ -931,13 +935,20 @@ actor MacFrameEncoder {
             let p = scroll.destination
             return p.width * p.height < w * h / 2 ? 0.20 : 0.10
         }
-        func sustained(_ delay: TimeInterval) -> Bool {
-            guard let check = scrollCheck, check.hold == delay else { return false }
-            return (delay..<0.25).contains(now - check.at)
+        func sustained(_ scroll: Scroll) -> Bool {
+            let delay = hold(scroll)
+            guard let check = scrollCheck, let prior = check.scroll,
+                  hold(prior) == delay, (delay..<0.25).contains(now - check.at) else { return false }
+            // Two vertical samples can bracket a sideways window drag. A
+            // scrolling document may vary in width, but both edges of the
+            // moving pane should not have translated together.
+            let a = prior.destination, b = scroll.destination
+            let left = b.x - a.x, right = left + b.width - a.width
+            return min(left, right) <= 4 && max(left, right) >= -4
         }
         func keepPredictor(scroll: Scroll? = nil) -> Bool {
             let delay = scroll.map(hold) ?? 0.10
-            if scroll != nil && sustained(delay) { return false }
+            if let scroll, sustained(scroll) { return false }
             let began = tileRunBegan ?? now
             guard videoEncoder != nil, recentVideo, (0..<delay).contains(now - began) else { return false }
             tileCandidate = began
@@ -1003,16 +1014,16 @@ actor MacFrameEncoder {
                 // An ACK can stay one frame behind indefinitely. Give a
                 // sustained scroll a way out of this H-only group. At most
                 // ten probes per second, none on a video-only preference.
-                if let scrollCheck, (0..<(scrollCheck.hold ?? 0.10)).contains(now - scrollCheck.at) {
+                if let scrollCheck, (0..<(scrollCheck.scroll.map(hold) ?? 0.10)).contains(now - scrollCheck.at) {
                     nextCheck = scrollCheck
                 } else {
-                    let delay: TimeInterval? = bitmap.scroll(from: previous).flatMap {
-                        bitmap.residuals(from: previous, after: $0) != nil ? hold($0) : nil
+                    let scroll = bitmap.scroll(from: previous).flatMap {
+                        bitmap.residuals(from: previous, after: $0) != nil ? $0 : nil
                     }
                     // Never send COPY while an H picture is unacknowledged.
                     // Drain first, then recheck the pixels and byte limit.
-                    if let delay, sustained(delay) { throw NeedsDrain() }
-                    nextCheck = (now, delay)
+                    if let scroll, sustained(scroll) { throw NeedsDrain() }
+                    nextCheck = ScrollCheck(at: now, scroll: scroll)
                 }
             }
             do {

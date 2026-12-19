@@ -94,7 +94,8 @@ final class MacPairingTests: XCTestCase {
 
         func listen(input: Bool = true, display: Bool = true, files: URL? = nil,
                     device: Bool = false, writable: Bool = false, clipboard: Bool = false,
-                    pause: Bool = true, caret: MacCaretSource? = nil) async throws {
+                    pause: Bool = true, caret: MacCaretSource? = nil,
+                    cadence: MacStreamCadence = .standard) async throws {
             receiver?.stop()
             port = nil
             pending = nil
@@ -103,7 +104,7 @@ final class MacPairingTests: XCTestCase {
             receiver = try MacReceiver(identity: identity, loopback: true, sharedFolder: files,
                 deviceFiles: device, fileWrite: writable, allowDisplay: display, allowInput: input,
                 clipboard: board, controllerSize: { (128, 64) }, caretSource: caret,
-                deviceKind: caret == nil ? nil : .mac,
+                cadence: cadence, deviceKind: caret == nil ? nil : .mac,
                 pairings: book, allowDisplayPause: pause, onDisplayPause: { [weak self] in self?.pauseChanges.append($0) },
                 onDesktopConflict: { [weak self] in self?.conflicts.append($0) },
                 capture: { [unowned self] in
@@ -1059,6 +1060,64 @@ final class MacPairingTests: XCTestCase {
         XCTAssertEqual(server.receiver.pairings?.peers.count, 1)
         XCTAssertNil(server.pending)
         XCTAssertTrue(server.incoming.isEmpty)
+    }
+
+    /// Verify the production connection, cumulative acknowledgments and pause boundary.
+    /// This uses a 128 × 64 test pattern, not a physical display or a video benchmark.
+    @MainActor
+    func testControllerRefreshLimitAndResumeUseOnlyCurrentPictures() async throws {
+        for limit in PCRefreshLimit.allCases {
+            let server = try Host()
+            try await server.listen(cadence: .smooth)
+            defer { server.receiver.stop() }
+            let viewer = Host.Key()
+            try await server.pair(viewer)
+            let initialReviews = server.reviews
+            var times = [TimeInterval](), sequences = [UInt32](), positions = [Int]()
+            let connection = PCConnection(host: "127.0.0.1", port: try XCTUnwrap(server.port?.rawValue),
+                pin: server.identity.fingerprint, identity: viewer, mode: .desktop, pair: false,
+                refresh: limit, autoReconnect: false) { event in
+                switch event {
+                case .frame(let frame):
+                    times.append(ProcessInfo.processInfo.systemUptime)
+                    sequences.append(frame.sequence)
+                    positions.append(frame.x)
+                case .closed, .reconnecting, .check, .paired:
+                    XCTFail("Changing a local presentation limit cannot require a new session")
+                default: break
+                }
+            }
+            defer { connection.stop() }
+            connection.start()
+            try await server.waitUntil { times.count >= 34 }
+            // Ignore the preview and initial geometry change. Scheduler delays can
+            // reduce throughput, so only test the upper bound, never a minimum fps.
+            let duration = times[33] - times[3]
+            if limit != .automatic {
+                // Allow one half-period of previous timer slip and the 4 ms early edge.
+                XCTAssertGreaterThanOrEqual(duration, 29.5 / Double(limit.rawValue) - 0.005)
+            }
+            XCTAssertTrue(zip(sequences, sequences.dropFirst()).allSatisfy { $0 < $1 })
+            print("Synthetic desktop limit \(limit.rawValue), 30 intervals \(Int(duration * 1000)) ms, sequence delta \(Int(sequences[33]) - Int(sequences[3]))")
+            let before = times.count
+            connection.enterBackground()
+            try await server.waitUntil { server.pauseChanges == [true] }
+            let paused = server.captures
+            server.pattern.apply(.move(93, 28))
+            try await Task.sleep(nanoseconds: 90_000_000)
+            XCTAssertEqual(times.count, before)
+            XCTAssertEqual(server.captures, paused)
+            connection.enterForeground()
+            try await server.waitUntil { times.count >= before + 6 }
+            XCTAssertTrue(positions.dropFirst(before).allSatisfy { $0 == 93 })
+            XCTAssertEqual(server.pauseChanges, [true, false])
+            XCTAssertEqual(server.reviews, initialReviews)
+            XCTAssertTrue(server.incoming.isEmpty)
+            connection.stop()
+            let stopped = times.count
+            try await Task.sleep(nanoseconds: 60_000_000)
+            XCTAssertEqual(times.count, stopped)
+        }
     }
 
     @MainActor

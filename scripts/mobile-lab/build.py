@@ -81,7 +81,7 @@ def sink(path, *, regions=False):
         raise ValueError('PCSession instrumentation point changed')
     copy = path/source.name
     copy.write_text(text.replace(needle, needle +
-                    '\n        WindowSink.decoded.append([Double(frame.sequence), (now-began)*1000])'))
+                    '\n        WindowSink.record(frame.sequence, milliseconds: (now-began)*1000)'))
     sources = sorted(p for p in CORE.glob('*.swift') if p != source)
     flags = ['-D', 'HANDY_REGION_LAB'] if regions else []
     binary = 'clock-sink-regions' if regions else 'clock-sink'

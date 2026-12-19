@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from bridge import Bridge
 from build import APP, BUNDLE, ROOT, check_output_dir
-from measures import MOTION, SMOOTH, click_delivery, full_video_window, layer_window, live_background, peak_rate, percentile, prepared_source, presentation_window, report, startup_pair, startup_transition, startup_window, validate, verified_video_skip
+from measures import MOTION, SMOOTH, click_delivery, controller_limit, full_video_window, layer_window, live_background, peak_rate, percentile, prepared_source, presentation_window, report, startup_pair, startup_transition, startup_window, validate, verified_video_skip
 
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-5'
 DEVICES = {'phone': 'iPhone-17-Pro', 'pad': 'iPad-Pro-11-inch-M5-12GB'}
@@ -152,7 +152,8 @@ def summary(kind, scene, host, app, link, art):
                 fallback=host['fallback'] or app.get('fallback'), hw_encoder=host.get('hardware'),
                 repairs=host['repairs'], skipped=host['skipped'])
     if scene == 'link':
-        info.update(recover_ms=app['recover_ms'], attempts=app['attempts'], resumed=app['resumed'])
+        info.update(recover_ms=app['recover_ms'], attempts=app['attempts'], resumed=app['resumed'],
+                    verified_resume=app['verified_resume'])
     else:
         _, begin, end = CASES[scene]
         info.update(report(packets, link.down.delivered, link.up.delivered, frames, begin, end))
@@ -245,7 +246,7 @@ def prepared_raster(height, app):
 
 
 async def measure(path, directory, kind, scene, device, *, binary, layers=False, prepared=False,
-                  prepared_height=1080, drop_one=False):
+                  prepared_height=1080, drop_one=False, limit=None):
     nonce = str(uuid4())
     container = Path(sim('get_app_container', device, BUNDLE, 'data'))
     if not container.is_absolute() or device not in container.parts or not container.is_dir():
@@ -267,6 +268,7 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
             viewer = 'coding' if scene in ('source60', 'trial60') else scene
             env = {**os.environ, 'SIMCTL_CHILD_LAB_NONCE': nonce, 'SIMCTL_CHILD_LAB_SCENE': viewer,
                    'SIMCTL_CHILD_LAB_HEIGHT': str(prepared_height),
+                   'SIMCTL_CHILD_LAB_REFRESH_LIMIT': str(limit or 0),
                    'SIMCTL_CHILD_LAB_LAYERS': '1' if layers else '0',
                    'SIMCTL_CHILD_LAB_DURATION': str(seconds), 'SIMCTL_CHILD_LAB_PORT': str(link.local),
                    'SIMCTL_CHILD_LAB_LEAF': listener['leaf']}
@@ -288,6 +290,10 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
         raise ValueError('simulator sampling mode does not match this run')
     report = load(directory/'host.json')
     source = prepared_source(scene, prepared, report.get('source_rgb_sha256'))
+    if limit is not None:
+        if type(app.get('refresh_limit')) is not int or app['refresh_limit'] != limit:
+            raise ValueError('simulator did not load the saved controller preference')
+        source['refresh_limit'] = limit
     if prepared:
         source['raster'] = prepared_raster(prepared_height, app)
     if drop_one:
@@ -296,7 +302,8 @@ async def measure(path, directory, kind, scene, device, *, binary, layers=False,
 
 
 def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, prepared_height=1080,
-        drop_one=False):
+        drop_one=False, refresh=None):
+    limit = controller_limit(action, refresh, drop_one)
     if drop_one and (action != 'full60' or prepared):
         raise ValueError('A single encoder skip requires the regular full60 source')
     if prepared_height not in (1080, 900, 720) or (prepared_height != 1080 and not prepared):
@@ -329,7 +336,7 @@ def run(path, kind, action, *, layers=False, host_folder=None, prepared=False, p
         directory = Path(tmp)
         result = asyncio.run(measure(path, directory, kind, action, device, binary=binary,
                                      layers=layers, prepared=prepared, prepared_height=prepared_height,
-                                     drop_one=drop_one))
+                                     drop_one=drop_one, limit=limit))
     if host_folder is not None:
         result['alternate_host'] = True
     line = json.dumps(result, ensure_ascii=False)
@@ -345,6 +352,8 @@ if __name__ == '__main__':
     parser.add_argument('kind', choices=DEVICES)
     parser.add_argument('action', choices=['new', 'boot', 'install', *CASES, 'dispose'])
     parser.add_argument('--layers', action='store_true', help='sample layer image identity on a 60 Hz source')
+    parser.add_argument('--controller-refresh', choices=('auto', '30', '60'),
+                        help='exercise a per-computer preference on full60, scroll60 or drag60')
     parser.add_argument('--drop-one', action='store_true', help='skip the second full60 encoder tick once')
     parser.add_argument('--prepared-height', type=int, choices=(1080, 900, 720), default=1080,
                         help='pre-scale the prepared Apple video before opening the connection')
@@ -355,4 +364,4 @@ if __name__ == '__main__':
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         run(check_output_dir(args.path), args.kind, args.action, layers=args.layers,
             host_folder=args.host_folder, prepared=args.prepared_motion, prepared_height=args.prepared_height,
-            drop_one=args.drop_one)
+            drop_one=args.drop_one, refresh=args.controller_refresh)

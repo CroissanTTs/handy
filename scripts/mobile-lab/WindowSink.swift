@@ -8,6 +8,21 @@ import Foundation
 /// Wait for that queue's close callback before reading the buffers.
 enum WindowSink {
     static var decoded = [[Double]]()
+    private static let measureController = ProcessInfo.processInfo.environment["LAB_REFRESH_LIMIT"] != nil
+    private static let lock = NSLock()
+    private static var controllerTrace = [[Double]]()
+
+    static func record(_ sequence: UInt32, milliseconds: Double) {
+        if measureController {
+            let time = labClock()
+            lock.withLock { controllerTrace.append([Double(sequence), time, milliseconds]) }
+        } else {
+            decoded.append([Double(sequence), milliseconds])
+        }
+    }
+
+    // PCConnection delivers to the main actor while PCSession can still decode.
+    static func controllerSamples() -> [[Double]] { lock.withLock { controllerTrace } }
 
     static func run(_ dir: URL, _ key: Curve25519.Signing.PrivateKey, _ port: UInt16, _ pin: String,
                     scene: String, view: Bool) throws {
