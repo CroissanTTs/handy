@@ -157,6 +157,8 @@ def test_ui_clears_stale_drag_and_move_before_restoring_control(tmp_path):
     viewer.interactive, viewer.win_next, viewer.engaged = True, True, True
     viewer.closed = viewer.resume_wait = viewer.frame_wait = False
     viewer.native, viewer.window, viewer.canvas, viewer.note = Mock(), Mock(), Mock(), Mock()
+    viewer.canvas.winfo_width.return_value = 320
+    viewer.canvas.winfo_height.return_value = 240
     viewer.keyboard, viewer.marker, viewer.cursor = Mock(), Mock(), Mock()
     viewer.keyboard.get.return_value = True
     viewer.window.focus_get.return_value = viewer.canvas
@@ -177,6 +179,7 @@ def test_ui_clears_stale_drag_and_move_before_restoring_control(tmp_path):
     viewer.window.after_cancel.assert_called_once_with('pending-paint')
     assert viewer.point(Mock(x=1, y=1)) is None
     viewer.confirm_paint(8)
+    viewer.native.position_ime.assert_not_called()
     assert desk.waiting_for_frame and viewer.frame_wait
     assert len(desk._take_commands()) == 2
     desk._pending[10] = (desk._started, 0)
@@ -184,6 +187,9 @@ def test_ui_clears_stale_drag_and_move_before_restoring_control(tmp_path):
     viewer.confirm_paint(10)
     assert not viewer.frame_wait and not desk.waiting_for_frame
     assert viewer.native.enabled and desk._take_commands() == [dict(type='ack', sequence=10)]
+    # No old drag coordinates survive. The portrait frame is centered with
+    # 100 px side bars, and its hidden pointer falls back to the image center.
+    viewer.native.position_ime.assert_called_once_with((160, 111, 18))
 
 
 def test_inflight_old_decode_cannot_replace_canvas_or_ack_after_resize(tmp_path, monkeypatch):
